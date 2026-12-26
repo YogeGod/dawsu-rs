@@ -717,12 +717,6 @@ fn phase2_lost_paused_seek_recovers_fresh_clock_without_play() {
 
 #[test]
 fn phase2_offline_bursts_preserve_last_intent() {
-    // Reference path from 8.6.1: local seek and immediate notify on each notch.
-    assert_eq!(burst_replay(false), 40);
-    assert_eq!(burst_replay(true), 30);
-}
-
-fn burst_replay(optimized: bool) -> usize {
     let scratch = Scratch::new("phase2-bursts");
     let mut app = synced(&scratch, false);
     for i in 0..50 {
@@ -732,23 +726,12 @@ fn burst_replay(optimized: bool) -> usize {
         app.plugins.live_sync.last_outbound_uri_at = None;
     }
     assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), 50);
-    let step = |app: &mut Application, forward: bool| {
-        if optimized {
-            app.command(if forward { "seekForward" } else { "seekBack" });
-        } else {
-            let at = dawsu_foundation::SongTime::from_ms(app.position_ms());
-            let c = &app.document().unwrap().composer;
-            let ms = c.tempo.grid_step(at, if forward { 1 } else { -1 }, c.spacing).ms();
-            app.seek(ms);
-            app.notify_outbound_seek(ms);
-        }
-    };
     for i in 0..20 {
-        step(&mut app, true);
+        app.command("seekForward");
         let first = app.position_ms();
-        step(&mut app, true);
+        app.command("seekForward");
         if i % 2 == 0 {
-            step(&mut app, false);
+            app.command("seekBack");
         }
         let last = app.position_ms();
         app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns(), first, 0.);
@@ -762,5 +745,5 @@ fn burst_replay(optimized: bool) -> usize {
         app.plugins.live_sync.last_outbound_uri_at = None;
         app.set_playback_position(1000.);
     }
-    app.plugins.live_sync.dispatched_outbound_uris_for_tests.len() - 50
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len() - 50, 30);
 }

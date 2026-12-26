@@ -179,8 +179,8 @@ impl Application {
         &self.jobs.async_jobs.drum_presets.presets
     }
 
-    /// A job that writes files runs (a bounce, a sound set save, a sample preset job, the Export
-    /// after a Save). Closing the window waits for it; `is_busy` stays narrow so the editing buttons keep working.
+    /// A job that writes files runs (a bounce, a sample preset job, the Export after a Save).
+    /// Closing the window waits for it; `is_busy` stays narrow so the editing buttons keep working.
     pub fn has_disk_write_in_flight(&self) -> bool {
         self.jobs.async_jobs.has_disk_write_in_flight() || self.exports_after_save()
     }
@@ -321,45 +321,19 @@ mod tests {
     use crate::drum_sample_presets::save_preset;
     use crate::drum_view::{DrumMapAction, DrumView};
     use crate::drum_view_presets::PresetAction;
+    use crate::tests::{open, until};
     use dawsu_foundation::SampleIdentity;
     use dawsu_hitsounding::MomentId;
     use dawsu_hitsounding::drums::DrumAudio;
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{Duration, Instant};
 
     /// One normal hit with a clap, both on index-1 beatmap files.
     const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Drums\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1500,1,8,1:1:1:0:\n";
 
     /// A 16-bit mono WAV of `n` samples at `level`.
     fn wav(n: usize, level: i16) -> Vec<u8> {
-        let data = (n * 2) as u32;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36 + data).to_le_bytes());
-        out.extend_from_slice(b"WAVEfmt ");
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&44_100u32.to_le_bytes());
-        out.extend_from_slice(&88_200u32.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&data.to_le_bytes());
-        for _ in 0..n {
-            out.extend_from_slice(&level.to_le_bytes());
-        }
-        out
-    }
-
-    fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !done(app) {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        dawsu_test_support::wav16(44_100, 1, &vec![level; n])
     }
 
     #[test]
@@ -373,8 +347,7 @@ mod tests {
         fs::write(dir.join("drum-hitnormal36.wav"), wav(128, 1200)).unwrap();
         fs::write(dir.join("sibling.osu"), MAP.replace("1:1:1:0:", "1:1:3:0:")).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(path);
-        wait(&mut app, |a| !a.jobs.busy);
+        open(&mut app, path);
         let target = |index| crate::drum_library::drum_osu_target(SampleSet::Drum, Hitsound::Normal, index);
         let staged = |level| crate::lane_edit::stage_sample_bytes("wav", wav(128, level)).unwrap();
         let row = app.document().unwrap().composer.lanes.iter().position(|l| *l == target(0)).unwrap();
@@ -402,9 +375,7 @@ mod tests {
         let root = scratch.path("data");
         fs::create_dir_all(&root).unwrap();
         let mut app = Application::headless_with_projects(root);
-        app.request_open(path);
-        wait(&mut app, |a| !a.jobs.busy);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, path);
         let map = app.document().unwrap().path.clone();
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
@@ -424,7 +395,7 @@ mod tests {
         let audio = DrumAudio { lane: "Skin|normal-hitclap".into(), slot: "Skin|normal-hitclap".into(), bytes: wav(32, 5000) };
         let id = save_preset(app.data_root(), "Kit", &[], vec![audio]).unwrap().0;
         drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Apply { id })).unwrap();
-        wait(&mut app, |a| !a.sample_preset_job_running());
+        until(&mut app, "the preset job", |a| !a.sample_preset_job_running());
         assert_eq!(app.take_sample_preset_result().expect("the job reports"), Ok("Applied 1 of 1 samples.".into()));
         let hits: Vec<SampleIdentity> = app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hits().cloned().collect();
         assert_eq!(hits.len(), 1, "both merged lanes play the one new sample: {hits:?}");
@@ -442,8 +413,7 @@ mod tests {
         let root = scratch.path("data");
         fs::create_dir_all(&root).unwrap();
         let mut app = Application::headless_with_projects(root);
-        app.request_open(path);
-        wait(&mut app, |a| !a.jobs.busy);
+        open(&mut app, path);
         let map = app.document().unwrap().path.clone();
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
@@ -458,7 +428,7 @@ mod tests {
         let export = DrumMapAction::Preset(PresetAction::Export { id, path: out.clone() });
         let err = drums.apply_action_and_sync(&mut app, &map, export).unwrap_err();
         assert!(err.contains("Wait for the current sample preset job"), "{err}");
-        wait(&mut app, |a| !a.sample_preset_job_running());
+        until(&mut app, "the preset job", |a| !a.sample_preset_job_running());
         assert!(!out.exists(), "a refused save writes no file");
     }
 }

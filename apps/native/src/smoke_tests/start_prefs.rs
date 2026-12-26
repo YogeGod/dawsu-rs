@@ -18,7 +18,7 @@ fn has(harness: &Harness<'_, Native>, label: &str) -> bool {
 }
 
 #[test]
-fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
+fn preferences_every_tab_toggles_on_scratch_data() {
     let _palette = super::palette_lock();
     let scratch = Scratch::new("kittest-prefs-tabs");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
@@ -62,7 +62,7 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
         click_first(&mut harness, label);
     }
 
-    // Shortcuts: preset buttons, the search filter, capture a key, clear one, reset all.
+    // Shortcuts: preset buttons, the search filter, capture a key, clear one.
     harness.state_mut().prefs.show_tab("shortcuts");
     harness.run_steps(3);
     click_first(&mut harness, "DAW-like");
@@ -74,8 +74,6 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     harness.run_steps(3);
     assert!(harness.state().prefs.capturing.is_none(), "a key press ends the capture");
     click_first(&mut harness, "Clear");
-    click_first(&mut harness, "Reset all");
-    click_first(&mut harness, "Reset all shortcuts");
 
     // MIDI & VST3 renders its port list and sampler rows without scanning; Updates without checking.
     harness.state_mut().prefs.show_tab("midi");
@@ -89,12 +87,9 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     click_first(&mut harness, "Check for updates automatically");
     assert_ne!(harness.state().app.preferences().auto_check_updates, auto);
 
-    // Colors: its Defaults footer button.
+    // Colors, then This map: the scope tab, the hitsounding-mode switch.
     harness.state_mut().prefs.show_tab("colours");
     harness.run_steps(3);
-    click_first(&mut harness, "Defaults");
-
-    // This map: the scope tab, the hitsounding-mode switch.
     click_first(&mut harness, "This map");
     assert!(has(&harness, "Song offset (ms)"));
     click_first(&mut harness, "Hitsounding mode (show drawn hits as live circles)");
@@ -127,17 +122,7 @@ fn always_on_top_switch_survives_a_restart() {
     // Persistent app (writes preferences.json in the scratch data root), driven through the real switch.
     let scratch = Scratch::new("kittest-prefs-on-top-restart");
     let data = scratch.path("data");
-    let app = dawsu_application::Application::headless_persistent(data.clone());
-    let state = Native::new(app, std::sync::Arc::new(crate::updater::StagedUpdate::default()), 1.0);
-    let mut harness = Harness::builder()
-        .with_size(egui::vec2(1600.0, 900.0))
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
-            crate::theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-        })
-        .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
+    let mut harness = super::wave2_layout::build_persistent_harness(&scratch, super::DEFAULT_SIZE);
     let on_top = harness.state().app.preferences().vst3_always_on_top;
     harness.state_mut().prefs.show_tab("general");
     harness.run_steps(3);

@@ -1,15 +1,11 @@
 //! Keysound domain model and `.dawsuks` v1 project serialization.
 
-use dawsu_foundation::{MidiEvent, MidiEventKind, TempoMap, TimeDivision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
 /// Current `.dawsuks` project schema version.
 pub const PROJECT_VERSION: u32 = 1;
-
-/// MIDI controller number of the sustain (damper) pedal.
-const SUSTAIN_CONTROLLER: u8 = 64;
 
 /// Default ticks per quarter note used when synthesizing a tempo map without an imported MIDI.
 pub const DEFAULT_TICKS_PER_QUARTER: u16 = 480;
@@ -231,60 +227,6 @@ impl KeysoundTrack {
             })
             .collect()
     }
-
-    /// Converts unmuted notes on this track into sorted MIDI events for the instrument engine
-    /// (TDD Responsibility 10: the audio engine never sees a track), with a sustain pedal
-    /// (CC64) down and up at the edges of each sustain span while the track's pedal switch is on.
-    /// No production caller today: the bounce and playback take note lengths from
-    /// `sounding_ends_ms`, which honors the same switch.
-    pub fn to_midi_events(&self, tempo_map: &TempoMap) -> Vec<MidiEvent> {
-        if self.muted {
-            return Vec::new();
-        }
-        let mut events = Vec::with_capacity(self.notes.len() * 2 + self.sustain_spans.len() * 2 + 1);
-        let to_tick = |ms: f64| tempo_map.ms_to_tick(ms).round().max(0.0) as u64;
-        for span in self.sustain_spans.iter().filter(|_| self.use_sustain_pedal) {
-            if !(span.start_ms.is_finite() && span.end_ms.is_finite() && span.end_ms > span.start_ms) {
-                continue;
-            }
-            for (ms, value) in [(span.start_ms, 127), (span.end_ms, 0)] {
-                events.push(MidiEvent {
-                    tick: to_tick(ms),
-                    kind: MidiEventKind::ControlChange { channel: self.channel & 0x0F, controller: SUSTAIN_CONTROLLER, value },
-                });
-            }
-        }
-        if let Some(program) = self.instrument.program {
-            events.push(MidiEvent { tick: 0, kind: MidiEventKind::ProgramChange { channel: self.channel & 0x0F, program: program.min(127) } });
-        }
-        for note in &self.notes {
-            if note.muted {
-                continue;
-            }
-            let start_tick = tempo_map.ms_to_tick(note.start_ms).round().max(0.0) as u64;
-            let end_tick = (tempo_map.ms_to_tick(note.end_ms).round().max(0.0) as u64).max(start_tick);
-            events.push(MidiEvent {
-                tick: start_tick,
-                kind: MidiEventKind::NoteOn { channel: self.channel & 0x0F, pitch: note.pitch.min(127), velocity: note.velocity.clamp(1, 127) },
-            });
-            events.push(MidiEvent { tick: end_tick, kind: MidiEventKind::NoteOff { channel: self.channel & 0x0F, pitch: note.pitch.min(127), velocity: 0 } });
-        }
-        // Sort by tick, placing NoteOff before NoteOn at identical ticks so retriggers are clean.
-        // A NoteOff at the pedal-down tick comes first (the note is not held, as in
-        // `sounding_ends_ms`), and a pedal up comes before the next pedal down.
-        events.sort_by_key(|ev| {
-            let order = match ev.kind {
-                MidiEventKind::ProgramChange { .. } => 0u8,
-                MidiEventKind::NoteOff { .. } => 1u8,
-                MidiEventKind::ControlChange { value, .. } if value < 64 => 2u8,
-                MidiEventKind::ControlChange { .. } => 3u8,
-                MidiEventKind::NoteOn { .. } => 4u8,
-                _ => 5u8,
-            };
-            (ev.tick, order)
-        });
-        events
-    }
 }
 
 /// An editor-only time signature (TDD Responsibility 4).
@@ -343,27 +285,11 @@ impl Default for KeysoundDocument {
 }
 
 impl KeysoundDocument {
-    /// Returns a [`TempoMap`] built from this document's tempo points and PPQN.
-    pub fn tempo_map(&self) -> TempoMap {
-        let tpq = self.ticks_per_quarter.max(1);
-        TempoMap::from_changes(TimeDivision::TicksPerQuarter(tpq), self.tempo_points.iter().map(|p| (p.tick, p.us_per_quarter)))
-    }
-
     /// Adds a new track with the next available id and returns its id.
     pub fn add_track(&mut self, name: impl Into<String>, channel: u8, is_drum: bool) -> u64 {
         let next_id = self.tracks.iter().map(|t| t.id).max().map_or(1, |m| m + 1);
         self.tracks.push(KeysoundTrack::new(next_id, name, channel, is_drum));
         next_id
-    }
-
-    /// Renames the track with `track_id`, returning `true` if found.
-    pub fn rename_track(&mut self, track_id: u64, new_name: impl Into<String>) -> bool {
-        if let Some(track) = self.tracks.iter_mut().find(|t| t.id == track_id) {
-            track.name = new_name.into();
-            true
-        } else {
-            false
-        }
     }
 
     pub fn delete_track(&mut self, track_id: u64) -> Option<KeysoundTrack> {
@@ -480,7 +406,8 @@ mod tests {
     #[test]
     fn project_round_trips_through_dawsuks_v1_json() {
         let mut project = KeysoundProject::new("audio.mp3", "Artist - Song (Mapper) [Normal].osu");
-        let track_id = project.document.add_track("Lead Piano", 0, false);
+        project.document.add_track("Lead Piano", 0, false);
+        project.document.tracks[0].name = "Grand Piano".into();
         project.document.tracks[0].color = Some("#5ac8fa".into());
         project.document.tracks[0].notes.push(KeysoundNote {
             start_ms: 1000.0,
@@ -493,7 +420,6 @@ mod tests {
         });
         project.document.bookmarks.push(Bookmark { time_ms: 1000.0, label: "Chorus".into() });
 
-        assert!(project.document.rename_track(track_id, "Grand Piano"));
         let json = project.to_json().expect("serialize .dawsuks");
         assert!(json.contains("\"version\": 1"));
         assert!(json.contains("\"tracks\""));
@@ -512,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn track_lifecycle_and_midi_event_conversion() {
+    fn track_lifecycle() {
         let mut doc = KeysoundDocument::default();
         let t1 = doc.add_track("Bass", 1, false);
         let t2 = doc.add_track("Drums", 9, true);
@@ -520,41 +446,6 @@ mod tests {
         assert!(doc.delete_track(t2).is_some());
         assert_eq!(doc.tracks.len(), 1);
         assert_eq!(doc.tracks[0].id, t1);
-
-        doc.tracks[0].instrument.program = Some(33);
-        doc.tracks[0].notes.push(KeysoundNote::new(0.0, 500.0, 48, 96));
-        let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
-        assert_eq!(events.len(), 3);
-        assert_eq!(events[0].kind, MidiEventKind::ProgramChange { channel: 1, program: 33 });
-        assert_eq!(events[1].kind, MidiEventKind::NoteOn { channel: 1, pitch: 48, velocity: 96 });
-        assert_eq!(events[2].kind, MidiEventKind::NoteOff { channel: 1, pitch: 48, velocity: 0 });
-        assert_eq!(events[2].tick, 480);
-    }
-
-    #[test]
-    fn midi_events_carry_the_sustain_pedal_at_span_edges() {
-        let mut doc = KeysoundDocument::default();
-        doc.add_track("Piano", 2, false);
-        let track = &mut doc.tracks[0];
-        // At 120 BPM, 480 ticks per quarter: 1 ms = 0.96 ticks.
-        track.notes.push(KeysoundNote::new(0.0, 500.0, 60, 100));
-        track.sustain_spans = vec![SustainSpan { start_ms: 500.0, end_ms: 1000.0 }, SustainSpan { start_ms: 1000.0, end_ms: 1500.0 }];
-        let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
-        let pedal = |value| MidiEventKind::ControlChange { channel: 2, controller: 64, value };
-        let kinds: Vec<(u64, MidiEventKind)> = events.iter().map(|e| (e.tick, e.kind.clone())).collect();
-        assert_eq!(
-            kinds,
-            vec![
-                (0, MidiEventKind::NoteOn { channel: 2, pitch: 60, velocity: 100 }),
-                // Released as the pedal goes down: the note is not held.
-                (480, MidiEventKind::NoteOff { channel: 2, pitch: 60, velocity: 0 }),
-                (480, pedal(127)),
-                // Back-to-back spans: up before the next down.
-                (960, pedal(0)),
-                (960, pedal(127)),
-                (1440, pedal(0)),
-            ]
-        );
     }
 
     #[test]
@@ -577,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn with_the_sustain_pedal_switched_off_notes_stop_at_their_own_end_and_no_pedal_is_sent() {
+    fn with_the_sustain_pedal_switched_off_notes_stop_at_their_own_end() {
         let mut doc = KeysoundDocument::default();
         doc.add_track("Piano", 2, false);
         let track = &mut doc.tracks[0];
@@ -588,12 +479,6 @@ mod tests {
 
         track.use_sustain_pedal = false;
         assert_eq!(track.sounding_ends_ms(), vec![200.0, 300.0]);
-        let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
-        assert!(
-            !events.iter().any(|e| matches!(e.kind, MidiEventKind::ControlChange { controller: 64, .. })),
-            "no pedal events when the switch is off: {events:?}"
-        );
-        assert_eq!(events.len(), 4);
     }
 
     #[test]

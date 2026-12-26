@@ -483,6 +483,18 @@ mod tests {
     const EMPTY_OSU: &[u8] = b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Empty\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
     const ONE_HIT_OSU: &[u8] = b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Test\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n";
 
+    /// What a check sees of a mapset without other files, where every sample check gives `sample_result`.
+    fn input<'a>(root: &'a Path, sample_result: Result<(), &'static str>) -> VerificationInput<'a> {
+        VerificationInput {
+            root: Some(root),
+            is_hitsound_only: false,
+            planned_write_names: Vec::new(),
+            planned_write_lower: HashSet::new(),
+            after_disk_files: Vec::new(),
+            check_samples: Box::new(move |_, _, _| sample_result.map_err(str::to_owned)),
+        }
+    }
+
     #[test]
     fn planned_file_replace_file_resets_diff_cache() {
         let raw_old = b"osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Test\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
@@ -526,14 +538,7 @@ mod tests {
             Some(&file),
             None,
         );
-        let input = VerificationInput {
-            root: Some(&root),
-            is_hitsound_only: false,
-            planned_write_names: Vec::new(),
-            planned_write_lower: HashSet::new(),
-            after_disk_files: Vec::new(),
-            check_samples: Box::new(|_, _, _| Ok(())),
-        };
+        let input = input(&root, Ok(()));
         let report = verify_single_planned_file(&planned, None, &input);
         assert!(report.passed, "expected pass, got: {report:?}");
         assert_eq!(report.checks.len(), 4);
@@ -550,14 +555,7 @@ mod tests {
     fn verify_single_planned_file_catches_parse_structure_hitsounds_and_sample_errors() {
         let scratch = dawsu_test_support::Scratch::new("verify-fail-paths");
         let root = scratch.path("");
-        let ok_input = VerificationInput {
-            root: Some(&root),
-            is_hitsound_only: false,
-            planned_write_names: Vec::new(),
-            planned_write_lower: HashSet::new(),
-            after_disk_files: Vec::new(),
-            check_samples: Box::new(|_, _, _| Ok(())),
-        };
+        let ok_input = input(&root, Ok(()));
 
         // 1. Parse failure (missing osu file format header)
         let bad_header = OsuFile::read(b"[Metadata]\nVersion:Broken\n".to_vec()).file;
@@ -607,14 +605,7 @@ mod tests {
         let empty_file = OsuFile::read(EMPTY_OSU.to_vec()).file;
         let planned_empty =
             PlannedFile::new(scratch.path("empty.osu"), empty_file.clone(), None, VerifyExpectation::NewEmptyDiff, false, Some(&empty_file), None);
-        let bad_sample_input = VerificationInput {
-            root: Some(&root),
-            is_hitsound_only: false,
-            planned_write_names: Vec::new(),
-            planned_write_lower: HashSet::new(),
-            after_disk_files: Vec::new(),
-            check_samples: Box::new(|_, _, _| Err("Missing staged sample".into())),
-        };
+        let bad_sample_input = input(&root, Err("Missing staged sample"));
         let rep_sample = verify_single_planned_file(&planned_empty, None, &bad_sample_input);
         assert!(!rep_sample.passed);
         assert!(!rep_sample.checks[3].passed);
@@ -635,14 +626,7 @@ mod tests {
         let build_calls = Cell::new(0usize);
         let err1 = verify_planned_files_pre_write(std::slice::from_ref(&planned), false, || {
             build_calls.set(build_calls.get() + 1);
-            VerificationInput {
-                root: Some(&root),
-                is_hitsound_only: false,
-                planned_write_names: Vec::new(),
-                planned_write_lower: HashSet::new(),
-                after_disk_files: Vec::new(),
-                check_samples: Box::new(|_, _, _| Ok(())),
-            }
+            input(&root, Ok(()))
         })
         .unwrap_err();
         assert!(err1.contains("changed since this review"), "got: {err1}");
@@ -651,14 +635,7 @@ mod tests {
         // Stage 2: cached failed verification fails before lazy build_input (even for hitsound_only).
         let err2 = verify_planned_files_pre_write(std::slice::from_ref(&planned), true, || {
             build_calls.set(build_calls.get() + 1);
-            VerificationInput {
-                root: Some(&root),
-                is_hitsound_only: true,
-                planned_write_names: Vec::new(),
-                planned_write_lower: HashSet::new(),
-                after_disk_files: Vec::new(),
-                check_samples: Box::new(|_, _, _| Ok(())),
-            }
+            VerificationInput { is_hitsound_only: true, ..input(&root, Ok(())) }
         })
         .unwrap_err();
         assert!(err2.contains("Cached preview failure"), "got: {err2}");
@@ -666,31 +643,13 @@ mod tests {
 
         // Stage 3: disk matches and cached report passed -> build_input runs and fresh check catches sample error.
         let mut planned_ok = PlannedFile::new(path.clone(), file.clone(), Some(EMPTY_OSU.to_vec()), VerifyExpectation::NewEmptyDiff, false, Some(&file), None);
-        let summary = verify_planned_files(
-            std::slice::from_mut(&mut planned_ok),
-            &HashMap::new(),
-            &VerificationInput {
-                root: Some(&root),
-                is_hitsound_only: false,
-                planned_write_names: Vec::new(),
-                planned_write_lower: HashSet::new(),
-                after_disk_files: Vec::new(),
-                check_samples: Box::new(|_, _, _| Ok(())),
-            },
-        );
+        let summary = verify_planned_files(std::slice::from_mut(&mut planned_ok), &HashMap::new(), &input(&root, Ok(())));
         assert!(summary.passed);
         assert!(planned_ok.verification().is_some_and(|v| v.passed));
 
         let err3 = verify_planned_files_pre_write(std::slice::from_ref(&planned_ok), false, || {
             build_calls.set(build_calls.get() + 1);
-            VerificationInput {
-                root: Some(&root),
-                is_hitsound_only: false,
-                planned_write_names: Vec::new(),
-                planned_write_lower: HashSet::new(),
-                after_disk_files: Vec::new(),
-                check_samples: Box::new(|_, _, _| Err("Late sample conflict".into())),
-            }
+            input(&root, Err("Late sample conflict"))
         })
         .unwrap_err();
         assert!(err3.contains("Late sample conflict"), "got: {err3}");

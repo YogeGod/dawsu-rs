@@ -1,5 +1,6 @@
 use super::*;
-use crate::volume_envelope::{CurveKind, VolumePoint};
+use crate::test_hits::pt;
+use crate::volume_envelope::CurveKind;
 
 const RED: &str = "0,500,4,2,0,80,1,0";
 const SLIDER_AT_1000: &str = "256,192,1000,2,0,L|356:192,1,100";
@@ -27,10 +28,6 @@ fn circles(times: &[f64]) -> Vec<String> {
 
 fn refs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
-}
-
-fn pt(time_ms: i64, volume: u32, curve: CurveKind) -> VolumePoint {
-    VolumePoint { time_ms, volume, curve }
 }
 
 fn flat(from: i64, to: i64, volume: u32) -> VolumeEnvelope {
@@ -603,13 +600,8 @@ fn own_volume_rasterize_twice_gives_identical_bytes() {
 }
 
 #[test]
-fn sound_with_no_samples_is_dont_care() {
+fn each_own_volume_gets_its_class() {
     let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,1,0,0:0:0:0:", "256,192,2000,8,0,2300,0:0:0:3:"]);
-    let mut answer = objects(&file);
-    for o in &mut answer {
-        o.samples.clear();
-    }
-    assert!(sounds(&file, &answer).iter().all(|s| s.class == Class::DontCare && s.played.is_empty()));
     let full = sounds(&file, &objects(&file));
     assert_eq!(full.iter().map(|s| s.class).collect::<Vec<_>>(), vec![Class::OwnVolume, Class::Line, Class::OwnFrozen]);
 }

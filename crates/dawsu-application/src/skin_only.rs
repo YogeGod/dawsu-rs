@@ -166,6 +166,7 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use crate::app_playback::cue_schedule::build_cues;
+    use crate::tests::wait;
     use crate::*;
     use dawsu_audio::ScheduledSound;
     use dawsu_foundation::CustomIndex;
@@ -175,13 +176,8 @@ mod tests {
     const MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,2,2,100,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
 
     fn wave(frames: u16) -> Vec<u8> {
-        let data = frames as u32 * 2;
-        let mut bytes = b"RIFF".to_vec();
-        bytes.extend((36 + data).to_le_bytes());
-        bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-        bytes.extend(data.to_le_bytes());
-        bytes.extend((0..frames).flat_map(|i| ((i % 300) as i16 * 100).to_le_bytes()));
-        bytes
+        let samples: Vec<i16> = (0..frames).map(|i| (i % 300) as i16 * 100).collect();
+        dawsu_test_support::wav16(48_000, 1, &samples)
     }
 
     fn soft(sound: Hitsound, index: u32) -> SampleIdentity {
@@ -206,24 +202,8 @@ mod tests {
         std::fs::write(&map, MAP).unwrap();
         let mut app = Application::headless();
         app.shell.preferences.default_samples = defaults;
-        app.request_open(map);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, map);
         app
-    }
-
-    fn settle(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
     }
 
     fn frames(clip: Option<&Arc<AudioClip>>) -> Option<usize> {
@@ -330,10 +310,10 @@ mod tests {
             let placed = (0..rows).find(|&row| app.paint_hits_on_lane(row, 900.0, 1100.0) > 0);
             assert!(placed.is_some(), "an edit to save");
             app.save();
-            settle(&mut app);
+            wait(&mut app);
             if app.save_review_pending() {
                 app.answer_save_review(true);
-                settle(&mut app);
+                wait(&mut app);
             }
             assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
             assert_eq!(app.skin_sounds_only(), on);

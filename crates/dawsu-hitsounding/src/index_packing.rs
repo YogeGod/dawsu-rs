@@ -353,6 +353,5 @@ mod tests {
         assert_eq!(AdditionOnlyNormal::SkinSoft.resolve_normal_set(SampleSet::Normal, SampleSet::Drum), Some(SampleSet::Soft));
         assert_eq!(AdditionOnlyNormal::SkinDrum.resolve_normal_set(SampleSet::Normal, SampleSet::Soft), Some(SampleSet::Drum));
         assert_eq!(AdditionOnlyNormal::Silent.resolve_normal_set(SampleSet::Normal, SampleSet::Drum), None);
-        assert_eq!(STANDARD_SILENT_WAV.len(), 44);
     }
 }

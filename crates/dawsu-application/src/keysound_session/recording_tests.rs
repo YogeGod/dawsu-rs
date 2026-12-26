@@ -22,7 +22,7 @@ fn other_difficulty(app: &Application) -> PathBuf {
 
 /// The name of the open difficulty, once nothing opens or saves any more.
 fn opened(app: &mut Application) -> String {
-    super::tests::poll_until_idle(app);
+    crate::tests::wait(app);
     crate::project_file::moved::difficulty_name(&app.document().unwrap().path)
 }
 

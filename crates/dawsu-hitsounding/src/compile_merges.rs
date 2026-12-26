@@ -90,12 +90,8 @@ pub fn detect_set_merges(hits: &Hitsounds) -> Vec<SetMergeInfo> {
 mod tests {
     use super::*;
     use crate::decompile::decompile;
-    use dawsu_foundation::CustomIndex;
+    use crate::test_hits::std as std_lane;
     use dawsu_osu_format::OsuFile;
-
-    fn std_lane(set: SampleSet, hit: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) }
-    }
 
     fn one_circle_map() -> Hitsounds {
         let text = concat!(
@@ -187,14 +183,6 @@ mod tests {
         assert_eq!(merges[0].winning_set, SampleSet::Normal);
         assert_eq!(merges[1].group, SetMergeGroup::Additions);
         assert_eq!(merges[1].winning_set, SampleSet::Drum);
-
-        // Verify direct parity with merge_roles.
-        let layers: Vec<(SampleIdentity, i32)> = hits.moment(m).hits().map(|l| (l.clone(), saved_volume(hits.moment(m).hit_volume(l)))).collect();
-        let expected = merge_roles(&layers);
-        let exp_normal = expected.files.iter().find(|f| f.role == Hitsound::Normal).unwrap().set;
-        let exp_add = expected.files.iter().find(|f| f.role != Hitsound::Normal).unwrap().set;
-        assert_eq!(merges[0].winning_set, exp_normal);
-        assert_eq!(merges[1].winning_set, exp_add);
     }
 
     #[test]

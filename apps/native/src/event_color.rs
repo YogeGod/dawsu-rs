@@ -117,23 +117,23 @@ pub fn note_colors_radios(ui: &mut egui::Ui, data_root: &std::path::Path) -> boo
 }
 
 /// Resolves direct fill color for a Hitsounds/Drums hit diamond (`W3-Q2` Option A):
-/// - Muted hit or muted row -> `MUTED_HIT` (`custom = false`)
-/// - Explicit event override -> direct RGB fill (`custom = true`)
-/// - Track/lane custom color, only in [`NoteColors::Lane`] -> direct RGB fill (`custom = true`)
-/// - Default -> classic `theme::volume_colour(volume)` (`custom = false`)
-pub fn resolve_hitsound_fill(mode: NoteColors, muted: bool, volume: Option<i32>, track_hex: Option<&str>, event_rgb: Option<[u8; 3]>) -> (Color32, bool) {
+/// - Muted hit or muted row -> `MUTED_HIT`
+/// - Explicit event override -> direct RGB fill
+/// - Track/lane custom color, only in [`NoteColors::Lane`] -> direct RGB fill
+/// - Default -> classic `theme::volume_colour(volume)`
+pub fn resolve_hitsound_fill(mode: NoteColors, muted: bool, volume: Option<i32>, track_hex: Option<&str>, event_rgb: Option<[u8; 3]>) -> Color32 {
     let Some(vol) = volume.filter(|_| !muted) else {
-        return (crate::theme::MUTED_HIT, false);
+        return crate::theme::MUTED_HIT;
     };
     if let Some([r, g, b]) = event_rgb {
-        return (Color32::from_rgb(r, g, b), true);
+        return Color32::from_rgb(r, g, b);
     }
     if mode == NoteColors::Lane
         && let Some(c) = track_hex.and_then(parse_hex_color32)
     {
-        return (c, true);
+        return c;
     }
-    (crate::theme::volume_colour(vol), false)
+    crate::theme::volume_colour(vol)
 }
 
 /// Resolves direct fill color for a Keysounds piano-roll note or velocity stem:
@@ -250,35 +250,29 @@ mod tests {
     #[test]
     fn hitsound_fill_precedence_respects_muted_event_track_default() {
         let lane = NoteColors::Lane;
-        let (c, custom) = resolve_hitsound_fill(lane, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
+        let c = resolve_hitsound_fill(lane, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
         assert_eq!(c, crate::theme::MUTED_HIT);
-        assert!(!custom);
 
-        let (c, custom) = resolve_hitsound_fill(lane, false, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
-        assert_eq!(c, Color32::from_rgb(0xf5, 0x9e, 0x0b));
-        assert!(custom, "explicit event override must beat track color");
+        let c = resolve_hitsound_fill(lane, false, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
+        assert_eq!(c, Color32::from_rgb(0xf5, 0x9e, 0x0b), "explicit event override must beat track color");
 
-        let (c, custom) = resolve_hitsound_fill(lane, false, Some(90), Some("#10b981"), None);
-        assert_eq!(c, Color32::from_rgb(0x10, 0xb9, 0x81));
-        assert!(custom, "track color must beat default volume ramp");
+        let c = resolve_hitsound_fill(lane, false, Some(90), Some("#10b981"), None);
+        assert_eq!(c, Color32::from_rgb(0x10, 0xb9, 0x81), "track color must beat default volume ramp");
 
-        let (c, custom) = resolve_hitsound_fill(lane, false, Some(90), None, None);
-        assert_eq!(c, crate::theme::volume_colour(90));
-        assert!(!custom, "default falls back to classic volume ramp");
+        let c = resolve_hitsound_fill(lane, false, Some(90), None, None);
+        assert_eq!(c, crate::theme::volume_colour(90), "default falls back to classic volume ramp");
     }
 
     #[test]
     fn volume_mode_fills_with_volume_and_keeps_muted_and_per_hit_colors() {
         let volume = NoteColors::Volume;
-        let (c, custom) = resolve_hitsound_fill(volume, false, Some(90), Some("#10b981"), None);
+        let c = resolve_hitsound_fill(volume, false, Some(90), Some("#10b981"), None);
         assert_eq!(c, crate::theme::volume_colour(90), "a lane color does not hide the volume");
-        assert!(!custom);
-        let (c, _) = resolve_hitsound_fill(volume, false, Some(20), Some("#10b981"), None);
+        let c = resolve_hitsound_fill(volume, false, Some(20), Some("#10b981"), None);
         assert_eq!(c, crate::theme::volume_colour(20));
-        let (c, custom) = resolve_hitsound_fill(volume, false, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
+        let c = resolve_hitsound_fill(volume, false, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
         assert_eq!(c, Color32::from_rgb(0xf5, 0x9e, 0x0b), "a per-hit color still wins");
-        assert!(custom);
-        let (c, _) = resolve_hitsound_fill(volume, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
+        let c = resolve_hitsound_fill(volume, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
         assert_eq!(c, crate::theme::MUTED_HIT, "muted still wins");
         assert_eq!(NoteColors::default(), NoteColors::Volume, "Volume is the default");
     }

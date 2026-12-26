@@ -65,6 +65,24 @@ impl Repo {
         Builds::load(&self.dirs.builds()).unwrap().builds
     }
 
+    /// Marks the step `text` of the list as passed.
+    fn pass(&self, text: &str) {
+        let mut ticks = Ticks::default();
+        ticks.set_mark(self.list().items.iter().find(|i| i.text == text).unwrap(), Some(Mark::Passed), "", "");
+        ticks.save(&self.dirs.ticks()).unwrap();
+    }
+
+    /// Records a last build, 6000 seconds before `NOW`, of a commit that does not exist.
+    fn last_build_gone(&self) {
+        let gone = BuildEntry {
+            build: "1234567".into(),
+            commit: "1234567890abcdef1234567890abcdef12345678".into(),
+            fingerprint: String::new(),
+            time_ms: (NOW - 6000) * 1000,
+        };
+        Builds::default().append(gone, &self.dirs.builds()).unwrap();
+    }
+
     fn head(&self) -> String {
         git(&self.dir, &["rev-parse", "HEAD"]).unwrap().trim().to_owned()
     }
@@ -145,9 +163,7 @@ fn a_same_commit_rebuild_keeps_the_list_adds_new_run_log_steps_and_writes_no_bui
     r.write_run_log("2026-12-11-x", "100000-a.md", b"## Manual test\n\n1. Open a map\n2. Save it\n", NOW - 60);
     r.build(NOW);
     let first = r.list();
-    let mut ticks = Ticks::default();
-    ticks.set_mark(first.items.iter().find(|i| i.text == "Save it").unwrap(), Some(Mark::Passed), "", "");
-    ticks.save(&r.dirs.ticks()).unwrap();
+    r.pass("Save it");
     r.write_run_log("2026-12-11-x", "120000-b.md", b"## Manual test\n\n1. Undo twice\n", NOW + 60);
 
     let report = r.build(NOW + 120);
@@ -164,10 +180,7 @@ fn a_new_commit_carries_unticked_items_as_earlier_and_drops_ticked_ones() {
     r.commit("a.txt", "a", "feat: first", NOW - 7200);
     r.write_run_log("2026-12-11-x", "100000-a.md", b"## Manual test\n\n1. Open a map\n2. Save it\n", NOW - 60);
     r.build(NOW);
-    let first = r.list();
-    let mut ticks = Ticks::default();
-    ticks.set_mark(first.items.iter().find(|i| i.text == "Save it").unwrap(), Some(Mark::Passed), "", "");
-    ticks.save(&r.dirs.ticks()).unwrap();
+    r.pass("Save it");
     r.commit("b.txt", "b", "fix: second", NOW + 100);
 
     let report = r.build(NOW + 200);
@@ -201,13 +214,7 @@ fn a_previous_commit_that_no_longer_exists_falls_back_to_since_for_commits_and_c
     let r = repo("checklist-gone");
     r.commit("CHANGELOG.md", "- Old bullet\n", "feat: old", NOW - 7200);
     r.commit("CHANGELOG.md", "- Old bullet\n- New bullet\n", "fix: new", NOW - 5000);
-    let gone = BuildEntry {
-        build: "1234567".into(),
-        commit: "1234567890abcdef1234567890abcdef12345678".into(),
-        fingerprint: String::new(),
-        time_ms: (NOW - 6000) * 1000,
-    };
-    Builds::default().append(gone, &r.dirs.builds()).unwrap();
+    r.last_build_gone();
 
     let report = r.build(NOW);
     assert!(report.since_fallback);
@@ -268,9 +275,7 @@ fn an_edited_step_shows_its_new_wording_as_a_new_step() {
     let r = repo("checklist-steps-edited");
     r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n", "docs: steps", NOW - 7200);
     r.build(NOW - 7000);
-    let mut ticks = Ticks::default();
-    ticks.set_mark(r.list().items.iter().find(|i| i.text == "Click it — it jumps.").unwrap(), Some(Mark::Passed), "", "");
-    ticks.save(&r.dirs.ticks()).unwrap();
+    r.pass("Click it — it jumps.");
     // One real rewording, one change only in case and full stop (same hash), one untouched.
     r.commit_steps("## Mascot\n- Click it — it jumps high.\n- hover it — it perks up\n- Drag it — it swings.\n", "docs: reword", NOW - 5000);
 
@@ -308,10 +313,7 @@ fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unt
     let r = repo("checklist-steps-later");
     r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n", "docs: steps", NOW - 7200);
     r.build(NOW - 7000);
-    let first = r.list();
-    let mut ticks = Ticks::default();
-    ticks.set_mark(first.items.iter().find(|i| i.text == "Hover it — it perks up.").unwrap(), Some(Mark::Passed), "", "");
-    ticks.save(&r.dirs.ticks()).unwrap();
+    r.pass("Hover it — it perks up.");
     r.commit_steps(
         "## Chat\n- Press Send — an answer appears.\n\n## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n",
         "docs: more steps",
@@ -334,13 +336,7 @@ fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unt
 fn an_unknown_last_commit_takes_every_step_and_a_dirty_build_reads_the_working_tree() {
     let r = repo("checklist-steps-gone");
     r.commit_steps("## Mascot\n- Click it — it jumps.\n", "docs: steps", NOW - 7200);
-    let gone = BuildEntry {
-        build: "1234567".into(),
-        commit: "1234567890abcdef1234567890abcdef12345678".into(),
-        fingerprint: String::new(),
-        time_ms: (NOW - 6000) * 1000,
-    };
-    Builds::default().append(gone, &r.dirs.builds()).unwrap();
+    r.last_build_gone();
     r.build(NOW - 5000);
     assert_eq!(steps(&r.list()), [step("Mascot", "Click it — it jumps.", false)]);
 
@@ -362,7 +358,7 @@ fn a_dirty_build_reads_new_changelog_bullets_from_the_working_tree() {
     assert_eq!(new_texts(&list, Source::Changelog), ["Not committed yet"]);
     let builds = r.builds();
     assert!(builds[1].build.ends_with("-dirty"));
-    assert_eq!(report.key, builds[1].key());
+    assert_eq!(report.key, build_key(&builds[1].build, &builds[1].fingerprint));
     assert_ne!(report.key, builds[1].build, "a dirty key carries the fingerprint");
     assert!(new_texts(&list, Source::Commit).is_empty());
 }

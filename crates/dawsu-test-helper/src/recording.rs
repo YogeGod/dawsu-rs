@@ -214,12 +214,7 @@ impl Recorder {
     pub fn box_points(&self) -> Rect {
         self.box_points
     }
-
-    /// Bytes of PNG kept so far.
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

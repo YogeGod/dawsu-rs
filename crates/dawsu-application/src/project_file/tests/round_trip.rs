@@ -1,26 +1,25 @@
 //! A project packed on one computer opens on another, in another folder, with everything in it.
 
 use super::*;
+use crate::tests::{keysounds_elsewhere, until, wave};
 use crate::{Application, FxSlotConfig, MixerFxSession};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::MomentId;
-use std::time::{Duration, Instant};
-
-/// A 16-bit mono WAV of 200 equal samples.
-pub(super) fn wave(value: i16) -> Vec<u8> {
-    let mut wav = b"RIFF\xb4\x01\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x90\x01\0\0".to_vec();
-    wav.extend((0..200).flat_map(|_| value.to_le_bytes()));
-    wav
-}
 
 pub(super) fn settle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy || app.jobs.song_loading {
-        app.poll();
-        assert!(Instant::now() < deadline, "a job timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(app, "the job", |app| !app.jobs.busy && !app.jobs.song_loading);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+}
+
+/// Saves everything there is to save, also when some hits have to stay out.
+pub(super) fn save_all(app: &mut Application) {
+    app.save();
+    settle(app);
+    if app.save_review_pending() {
+        app.answer_save_review(true);
+        settle(app);
+    }
+    assert!(!app.is_dirty(), "saved");
 }
 
 pub(super) fn open_app(computer: &Computer, defaults: &Path, map: &Path) -> Application {
@@ -59,13 +58,7 @@ pub(super) fn edited(scratch: &Scratch, here: &Computer, defaults: &Path) -> Pat
         let loose = hits.add_moment(SongTime::from_ms(1750.0), 80);
         hits.add_hit(loose, hit(SampleSet::Drum, Hitsound::Clap, 0));
     });
-    app.save();
-    settle(&mut app);
-    if app.save_review_pending() {
-        app.answer_save_review(true);
-        settle(&mut app);
-    }
-    assert!(!app.is_dirty(), "saved");
+    save_all(&mut app);
     drop(app);
 
     here.save_session(&map, |s| {
@@ -186,10 +179,7 @@ fn an_old_editor_session_and_an_open_keysound_file_come_along() {
     std::fs::create_dir_all(&legacy).unwrap();
     let old = br#"{"Version":3,"LocatorLeft":21,"SongOffset":-3.5,"Unanchored":[{"Lane":"Skin|soft-hitclap","Time":250}]}"#;
     std::fs::write(legacy.join(format!("Hard-{}.json", hash[..12].to_uppercase())), old).unwrap();
-    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
-    keysounds.document.add_track("Elsewhere", 0, false);
-    let elsewhere = scratch.path("mine.dawsuks");
-    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
+    let elsewhere = keysounds_elsewhere(&scratch);
 
     let request =
         PackRequest { map: &map, roots: DataRoots { legacy: Some(&legacy), ..here.roots() }, open_keysounds: Some(&elsewhere), origin: None, plugins: &[] };

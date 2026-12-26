@@ -106,24 +106,23 @@ mod tests {
     use crate::compile::{Compiled, Placement, compile};
     use crate::decompile::{Decompiled, decompile};
     use crate::model::MomentId;
+    use crate::test_hits::std;
     use crate::verify::verify_compiled_osu;
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+    use dawsu_foundation::{Hitsound, SampleSet};
     use dawsu_osu_format::OsuFile;
 
-    fn std(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-    }
+    /// One circle on a red line with custom index 1.
+    const ONE_CIRCLE: &str = concat!(
+        "osu file format v14\r\n",
+        "[General]\r\nMode:0\r\n",
+        "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+        "[TimingPoints]\r\n0,500,4,1,1,60,1,0\r\n",
+        "[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n",
+    );
 
     #[test]
     fn skin_index_0_and_index_1_compile_natively_with_zero_mixes() {
-        let raw = concat!(
-            "osu file format v14\r\n",
-            "[General]\r\nMode:0\r\n",
-            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
-            "[TimingPoints]\r\n0,500,4,1,1,60,1,0\r\n",
-            "[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n",
-        );
-        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let file = OsuFile::read(ONE_CIRCLE.as_bytes().to_vec()).file;
         let Decompiled::Done(mut hits) = decompile(&file, &[], &|| false, &mut |_, _| {}) else {
             panic!("decompile");
         };
@@ -138,15 +137,8 @@ mod tests {
 
     #[test]
     fn skin_fallback_uses_index_0_when_folder_shadows_index_1() {
-        let raw = concat!(
-            "osu file format v14\r\n",
-            "[General]\r\nMode:0\r\n",
-            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
-            "[TimingPoints]\r\n0,500,4,1,1,60,1,0\r\n",
-            "[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n",
-        );
         let folder = vec!["soft-hitclap.wav".to_string()];
-        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let file = OsuFile::read(ONE_CIRCLE.as_bytes().to_vec()).file;
         let Decompiled::Done(mut hits) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else {
             panic!("decompile");
         };

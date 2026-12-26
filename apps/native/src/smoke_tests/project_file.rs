@@ -1,7 +1,7 @@
 //! A `.dawsuhs` project on screen: its name in the title, the questions about unsaved work, and a
 //! close that waits until the file is written.
 
-use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until, warp_snapshot_guard};
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, settle_jobs, step_until, warp_snapshot_guard};
 use crate::Native;
 use crate::project_title::title;
 use dawsu_application::Application;
@@ -48,6 +48,17 @@ pub(super) fn shoot(harness: &mut Harness<'_, Native>, name: &str) {
         let _guard = warp_snapshot_guard();
         harness.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
     }
+}
+
+pub(super) fn says(harness: &Harness<'_, Native>, text: &str) -> bool {
+    harness.query_all_by_label_contains(text).next().is_some()
+}
+
+/// Clicks the button and waits for the job it starts.
+pub(super) fn click(harness: &mut Harness<'_, Native>, label: &str) {
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
+    harness.run_steps(2);
+    settle_jobs(harness, label);
 }
 
 /// Another window that opens the file. True when it asks about unsaved work.

@@ -117,21 +117,13 @@ fn build(
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::SilentProcessor;
     use crate::*;
     use dawsu_audio::{ScheduledSound, Shape};
     use dawsu_editor_composer::HitKey;
     use dawsu_test_support::Scratch;
 
     const MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n100,100,2000,2,0,L|380:100,1,280\n256,192,3000,1,2,0:0:0:0:\n";
-
-    struct SilentDrumProcessor;
-    impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
 
     fn std_lane(sound: Sound) -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound, index: dawsu_foundation::CustomIndex::new(0) }
@@ -149,14 +141,7 @@ mod tests {
     fn open(app: &mut Application, scratch: &Scratch, name: &str, bytes: &[u8]) {
         let map = scratch.path(name);
         std::fs::write(&map, bytes).unwrap();
-        app.request_open(map);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(app, map);
     }
 
     /// Every lane and played sample of the open document gets its own one-sample clip.
@@ -192,7 +177,7 @@ mod tests {
         app.bump_revision_and_push_graph();
         app.doc_session.document.as_mut().unwrap().composer.listen_muted.push(HitKey { moment: 0, lane: normal() });
         let (mut handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentProcessor));
         handle.set_routed_notes(HashMap::from([(whistle(), 42)]));
         app.plugins.drum_vst = Some(handle);
         app

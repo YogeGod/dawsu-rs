@@ -1,5 +1,6 @@
 use super::*;
 use crate::mapset_overview::RowStatus;
+use crate::tests::poll_until;
 use crate::{OpenSource, Preferences};
 use dawsu_test_support::Scratch;
 use std::collections::BTreeMap;
@@ -35,20 +36,9 @@ fn app(scratch: &Scratch) -> Application {
     Application::create(Preferences::default(), false, None, None, false, scratch.path("data"))
 }
 
-fn until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-    for _ in 0..5000 {
-        app.poll();
-        if done(app) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("timed out waiting for {what}");
-}
-
 fn read_all(app: &mut Application, folders: &[PathBuf]) {
     app.show_mapset_peeks(folders);
-    until(app, "the peeks", |a| !a.mapset_peeks_in_flight());
+    poll_until(app, "the peeks", |a| !a.mapset_peeks_in_flight());
 }
 
 fn versions(app: &Application, folder: &Path) -> Vec<String> {
@@ -116,14 +106,12 @@ fn a_check_that_finds_nothing_new_changes_nothing() {
     read_all(&mut app, std::slice::from_ref(&set));
     let before = (app.editor_view.view_revision, peek_revision(&app, &set));
     app.recheck_mapset_peeks();
-    app.show_mapset_peeks(std::slice::from_ref(&set));
-    until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
+    read_all(&mut app, std::slice::from_ref(&set));
     assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
     // A difficulty that is gone does change it.
     std::fs::remove_file(set.join("A - S (m) [Easy].osu")).unwrap();
     app.recheck_mapset_peeks();
-    app.show_mapset_peeks(std::slice::from_ref(&set));
-    until(&mut app, "the third check", |a| !a.mapset_peeks_in_flight());
+    read_all(&mut app, std::slice::from_ref(&set));
     assert_eq!(versions(&app, &set), ["Hard"]);
     assert!(app.editor_view.view_revision > before.0 && peek_revision(&app, &set) > before.1);
 }
@@ -135,7 +123,7 @@ fn rows_arrive_one_by_one_and_the_window_never_waits() {
     let mut app = app(&scratch);
     app.jobs.async_jobs.mapset_peek.hold.store(true, SeqCst);
     app.show_mapset_peeks(std::slice::from_ref(&set)); // Returns while the worker is held.
-    until(&mut app, "the first row", |a| a.mapset_peek(&set).is_some_and(|p| p.rows.len() == 1));
+    poll_until(&mut app, "the first row", |a| a.mapset_peek(&set).is_some_and(|p| p.rows.len() == 1));
     for _ in 0..20 {
         app.show_mapset_peeks(std::slice::from_ref(&set));
         std::thread::sleep(Duration::from_millis(1));
@@ -145,7 +133,7 @@ fn rows_arrive_one_by_one_and_the_window_never_waits() {
     assert!(app.mapset_peeks_in_flight() && app.has_active_background_jobs());
     let (view, peeked) = (app.editor_view.view_revision, peek_revision(&app, &set));
     app.jobs.async_jobs.mapset_peek.hold.store(false, SeqCst);
-    until(&mut app, "the rest", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the rest", |a| !a.mapset_peeks_in_flight());
     assert_eq!(state(&app, &set), MapState::Unfinished);
     assert!(app.editor_view.view_revision > view && peek_revision(&app, &set) > peeked);
 }
@@ -160,8 +148,7 @@ fn a_difficulty_that_cannot_be_read_is_no_change_either() {
     assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 2);
     let before = (app.editor_view.view_revision, peek_revision(&app, &set));
     app.recheck_mapset_peeks();
-    app.show_mapset_peeks(std::slice::from_ref(&set));
-    until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
+    read_all(&mut app, std::slice::from_ref(&set));
     assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
 }
 
@@ -187,7 +174,7 @@ fn coming_back_into_view_reads_only_what_changed() {
     app.show_mapset_peeks(&[]);
     app.show_mapset_peeks(std::slice::from_ref(&set));
     assert_eq!(state(&app, &set), MapState::NoHitsounds, "the last answer stays while it is checked again");
-    until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the second check", |a| !a.mapset_peeks_in_flight());
     assert_eq!(versions(&app, &set), ["Easy", "Hard", "New"]);
     assert_eq!(state(&app, &set), MapState::Done);
     assert_eq!(revision(&app, &set, "Easy"), easy, "an unchanged file is not read again");
@@ -201,10 +188,10 @@ fn a_mapset_that_scrolls_away_is_dropped_and_read_when_it_is_back() {
     let mut app = app(&scratch);
     app.jobs.async_jobs.mapset_peek.hold.store(true, SeqCst);
     app.show_mapset_peeks(&sets[..4]);
-    until(&mut app, "two running checks", |a| sets[..2].iter().all(|s| a.mapset_peek(s).unwrap().rows.len() == 1));
+    poll_until(&mut app, "two running checks", |a| sets[..2].iter().all(|s| a.mapset_peek(s).unwrap().rows.len() == 1));
     app.show_mapset_peeks(&sets[4..]);
     app.jobs.async_jobs.mapset_peek.hold.store(false, SeqCst);
-    until(&mut app, "the set on screen", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the set on screen", |a| !a.mapset_peeks_in_flight());
     assert_eq!(state(&app, &sets[4]), MapState::Done);
     for set in &sets[..4] {
         assert_eq!(state(&app, set), MapState::Checking, "{}", set.display());
@@ -274,7 +261,7 @@ fn a_crash_in_the_reader_ends_the_check_and_the_next_one_works() {
     assert_eq!(states.iter().filter(|s| **s == MapState::Unknown).count(), 1, "{states:?}");
     assert_eq!(states.iter().filter(|s| **s == MapState::Done).count(), 3, "{states:?}");
     app.recheck_mapset_peeks();
-    until(&mut app, "the next check", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the next check", |a| !a.mapset_peeks_in_flight());
     assert!(sets.iter().all(|s| state(&app, s) == MapState::Done));
 }
 
@@ -284,7 +271,7 @@ fn a_save_checks_the_mapsets_on_screen_again() {
     let set = mapset(&scratch, "Set", &[("Hard", 30, 0)]);
     let mut app = app(&scratch);
     app.open_now(OpenSource::Map(set.join("A - S (m) [Hard].osu")));
-    until(&mut app, "the open", |a| !a.jobs.busy);
+    poll_until(&mut app, "the open", |a| !a.jobs.busy);
     read_all(&mut app, std::slice::from_ref(&set));
     let volume = |app: &Application| app.mapset_peek(&set).unwrap().rows[0].hits[0].1;
     assert_eq!(volume(&app), 100);
@@ -297,7 +284,7 @@ fn a_save_checks_the_mapsets_on_screen_again() {
     std::thread::sleep(Duration::from_millis(40));
     assert_eq!(volume(&app), 100, "a peek shows the saved file");
     app.save();
-    until(&mut app, "the save and the check after it", |a| !a.jobs.busy && !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the save and the check after it", |a| !a.jobs.busy && !a.mapset_peeks_in_flight());
     assert_eq!(volume(&app), 40, "{:?}", app.shell.error);
 }
 
@@ -323,22 +310,22 @@ fn shared_base_and_keysound_jobs_check_the_mapsets_on_screen_again() {
         outcome: Err("only the check matters here".into()),
     };
     assert!(tx.send(output).is_ok());
-    until(&mut app, "the check after Shared Base", |a| state(a, &set) == MapState::Unfinished);
+    poll_until(&mut app, "the check after Shared Base", |a| state(a, &set) == MapState::Unfinished);
 
-    until(&mut app, "the end of it", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the end of it", |a| !a.mapset_peeks_in_flight());
     std::thread::sleep(Duration::from_millis(40));
     write_diff(&set, "Hard", 30, 30);
     let (tx, rx) = mpsc::channel();
     app.jobs.async_jobs.keysounds_bounce = Some(rx);
     assert!(tx.send(Err("only the check matters here".into())).is_ok());
-    until(&mut app, "the check after keysounds", |a| state(a, &set) == MapState::Done);
+    poll_until(&mut app, "the check after keysounds", |a| state(a, &set) == MapState::Done);
 
     // The Shared Base worker crashed halfway: some difficulties can be written.
-    until(&mut app, "the end of that", |a| !a.mapset_peeks_in_flight());
+    poll_until(&mut app, "the end of that", |a| !a.mapset_peeks_in_flight());
     std::thread::sleep(Duration::from_millis(40));
     write_diff(&set, "Hard", 30, 0);
     let (tx, rx) = mpsc::channel();
     app.jobs.async_jobs.shared_base_apply_all = Some(rx);
     drop(tx);
-    until(&mut app, "the check after a crash", |a| state(a, &set) == MapState::NoHitsounds);
+    poll_until(&mut app, "the check after a crash", |a| state(a, &set) == MapState::NoHitsounds);
 }

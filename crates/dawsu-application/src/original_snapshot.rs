@@ -26,18 +26,14 @@ pub(crate) fn interrupted(folder: &Path) -> String {
 pub(crate) const INTERRUPTED: &str = "Interrupted mapset change";
 
 pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
-    acquire(data, folder, true)
-}
-
-fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, String> {
-    let (file, marker) = acquire_for_save(data, folder, wait)?;
+    let (file, marker) = acquire_for_save(data, folder, true)?;
     if marker.try_exists().map_err(err)? {
         return Err(interrupted(folder));
     }
     Ok(file)
 }
 
-// Only Save can validate a previous Save journal. Other writers use acquire.
+// Only Save can validate a previous Save journal. Other writers use lock.
 pub(crate) fn acquire_for_save(data: &Path, folder: &Path, wait: bool) -> Result<(std::fs::File, PathBuf), String> {
     let dir = data.join("mapset-locks");
     std::fs::create_dir_all(&dir).map_err(err)?;
@@ -49,11 +45,6 @@ pub(crate) fn acquire_for_save(data: &Path, folder: &Path, wait: bool) -> Result
         file.try_lock().map_err(err)?;
     }
     Ok((file, path.with_extension("journal")))
-}
-pub(crate) fn try_writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
-    let guard = acquire(data, folder, false)?;
-    capture_locked(data, folder)?;
-    Ok(guard)
 }
 
 pub(crate) fn writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
@@ -540,6 +531,7 @@ pub(crate) fn undo_revert(data_root: &Path, mapset_folder: &Path) -> Result<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::wait;
     use crate::{Application, Preferences, pending};
     use dawsu_foundation::digest::sha256_hex;
     use dawsu_test_support::Scratch;
@@ -556,10 +548,7 @@ mod tests {
         let path = folder.join("Hitsounds.osu");
         std::fs::write(&path, b"first").unwrap();
         record_map(&data, &path, true).unwrap();
-        let dir = snapshot_dir(&data, &folder);
-        let originals = osu_entries(&dir).unwrap();
-        let meta = verified_meta(&dir, &originals).unwrap();
-        restore_from_dir(&data, &folder, &dir, &meta, &[], None, &["Hitsounds.osu".into()], true).unwrap();
+        revert_setting_aside(&data, &folder, &["Hitsounds.osu".into()]).unwrap();
         std::fs::write(&path, b"second").unwrap();
         record_map(&data, &path, true).unwrap();
         undo_revert(&data, &folder).unwrap();
@@ -643,15 +632,12 @@ mod tests {
         std::fs::write(marker, b"incomplete").unwrap();
         assert!(lock(&data, &folder).is_err());
     }
-    fn test_root(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("dawsu-orig-snap-{tag}-{}", now_unix_ms()))
-    }
 
     #[test]
     fn capture_once_is_immutable_and_restore_creates_pre_revert_backup() {
-        let root = test_root("immutable");
-        let data_root = root.join("data");
-        let mapset = root.join("mapset");
+        let scratch = Scratch::new("orig-snap-immutable");
+        let data_root = scratch.path("data");
+        let mapset = scratch.path("mapset");
         std::fs::create_dir_all(&mapset).unwrap();
 
         let osu_a = mapset.join("DiffA.osu");
@@ -679,15 +665,13 @@ mod tests {
         assert_eq!(pre_revert_dirs.len(), 1);
         let backed_up = pre_revert_dirs[0].path().join("DiffA.osu");
         assert_eq!(std::fs::read(&backed_up).unwrap(), edited_bytes);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn deleted_diff_stays_deleted_unless_explicitly_included() {
-        let root = test_root("deleted-diff");
-        let data_root = root.join("data");
-        let mapset = root.join("mapset");
+        let scratch = Scratch::new("orig-snap-deleted-diff");
+        let data_root = scratch.path("data");
+        let mapset = scratch.path("mapset");
         std::fs::create_dir_all(&mapset).unwrap();
 
         let osu_a = mapset.join("Easy.osu");
@@ -720,15 +704,13 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(std::fs::read(&osu_a).unwrap(), orig_a);
         assert_eq!(std::fs::read(&osu_b).unwrap(), orig_b);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn different_beatmap_set_id_refuses_revert_and_writes_nothing() {
-        let root = test_root("mismatch-set-id");
-        let data_root = root.join("data");
-        let mapset = root.join("mapset");
+        let scratch = Scratch::new("orig-snap-mismatch-set-id");
+        let data_root = scratch.path("data");
+        let mapset = scratch.path("mapset");
         std::fs::create_dir_all(&mapset).unwrap();
 
         let osu_a = mapset.join("DiffA.osu");
@@ -744,16 +726,14 @@ mod tests {
         assert_eq!(err, format!("This mapset looks like a different download than the one dawsu! saved on {date}."));
         assert_eq!(std::fs::read(&osu_a).unwrap(), other);
         assert!(!data_root.join("backups").exists(), "refused revert must create no backup");
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn undo_revert_restores_from_newest_pre_revert_backup() {
-        let root = test_root("undo-revert");
-        let data_root = root.join("data");
-        let mapset = root.join("mapset");
-        let other_mapset = root.join("other-mapset");
+        let scratch = Scratch::new("orig-snap-undo-revert");
+        let data_root = scratch.path("data");
+        let mapset = scratch.path("mapset");
+        let other_mapset = scratch.path("other-mapset");
         std::fs::create_dir_all(&mapset).unwrap();
         std::fs::create_dir_all(&other_mapset).unwrap();
 
@@ -777,8 +757,6 @@ mod tests {
         let restored = undo_revert(&data_root, &mapset).unwrap();
         assert_eq!(restored, 1);
         assert_eq!(std::fs::read(&osu_a).unwrap(), edit_2);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -813,28 +791,15 @@ mod tests {
         std::fs::write(&map, &edited).unwrap();
 
         app.begin_preview_revert().unwrap();
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(&mut app);
         app.begin_revert_mapset(&[]).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out waiting for revert reopen & sweep");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(&mut app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
         assert_eq!(ledger.entries().unwrap().len(), 1);
         std::fs::remove_file(folder.join(&mix_name)).unwrap();
         app.begin_undo_mapset_revert().unwrap();
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(&mut app);
         assert_eq!(std::fs::read(&map).unwrap(), edited.as_bytes());
         assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
     }

@@ -1,16 +1,9 @@
 //! Which lane a drum row's key names, for numbered samples.
+use super::*;
 
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::drums::lane_for_key;
-use dawsu_hitsounding::rules::read_sample_file_name;
-use dawsu_hitsounding::{Lane, LaneSource};
-
-fn skin(set: SampleSet, sound: Hitsound, index: u32) -> Lane {
-    Lane { identity: SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }, source: LaneSource::Skin }
-}
-
+/// A lane for a sample file in the folder; unlike the parent's, only for a sample osu! knows by its name.
 fn file(name: &str) -> Lane {
-    Lane { identity: read_sample_file_name(name).unwrap(), source: LaneSource::File(name.into()) }
+    Lane { identity: dawsu_hitsounding::rules::read_sample_file_name(name).unwrap(), source: LaneSource::File(name.into()) }
 }
 
 #[test]

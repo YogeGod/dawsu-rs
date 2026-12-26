@@ -126,17 +126,12 @@ fn every_save_pack_map_plays_the_same_after_clean_up() {
 /// The local corpus (not committed): set `DAWSU_CORPUS` to its folder.
 #[test]
 fn the_local_corpus_plays_the_same_after_clean_up() {
-    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
-        eprintln!("skipped: DAWSU_CORPUS is not set");
-        return;
-    };
+    let Some(files) = dawsu_test_support::corpus_files() else { return };
     let (mut maps, mut removed, mut lines) = (0, 0, 0);
-    let mut paths: Vec<_> = std::fs::read_dir(&corpus).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "osu")).collect();
-    paths.sort();
-    for path in paths {
+    for (name, path) in files {
         let file = read(&std::fs::read(&path).unwrap());
         lines += file.timing_points().len();
-        removed += plays_the_same(&path.file_name().unwrap().to_string_lossy(), &file);
+        removed += plays_the_same(&name, &file);
         maps += 1;
     }
     eprintln!("corpus: {maps} maps, {removed} of {lines} timing lines removed");

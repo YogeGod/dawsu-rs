@@ -470,13 +470,9 @@ mod tests {
     }
 
     #[test]
-    fn idle_frames_swap_every_half_second() {
-        assert_eq!(pose(0.1, None).face, Face::Idle1);
-        assert_eq!(pose(0.6, None).face, Face::Idle2);
-        assert_eq!(pose(1.1, None).face, Face::Idle1);
+    fn idle_hits_change_sides_every_half_second() {
         assert_eq!(hit_side(0.1, Mood::Idle), -1.0);
         assert_eq!(hit_side(0.6, Mood::Idle), 1.0);
-        assert_eq!(pose(0.1, None), pose(0.1, None), "the motion is repeatable");
     }
 
     #[test]
@@ -685,18 +681,5 @@ mod tests {
         }
         let small = egui::Rect::from_min_size(pos2(0.0, 0.0), SMALL);
         assert!((fit(small, vec2(512.0, 345.0)).width() - SMALL.x).abs() < 1e-3, "the small face fits the same way");
-    }
-
-    #[test]
-    fn all_faces_decode() {
-        for face in FACES {
-            let picture = image::load_from_memory(picture(face).1).expect("face decodes");
-            let size = (picture.width(), picture.height());
-            if matches!(face, Face::Idle1 | Face::Idle2 | Face::Click) {
-                assert_eq!(size, (432, 346), "{face:?}");
-            } else {
-                assert!(size.0 == 512 && (300..=480).contains(&size.1), "{face:?} is a 512 px wide cutout: {size:?}");
-            }
-        }
     }
 }

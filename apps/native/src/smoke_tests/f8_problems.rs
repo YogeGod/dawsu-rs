@@ -1,5 +1,6 @@
 //! P3-01 S5: F8 / Shift+F8 and the status bar's Next problem step through Save's problems.
 
+use super::export_review_list::position;
 use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, settle_jobs};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV;
@@ -7,10 +8,6 @@ use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use std::fs;
-
-fn position(harness: &egui_kittest::Harness<'_, crate::Native>) -> f64 {
-    harness.state().app.position_ms()
-}
 
 #[test]
 fn f8_and_shift_f8_step_forward_and_back_through_two_problems() {
@@ -108,7 +105,7 @@ fn written_hit_with_late_finish_is_not_reported_as_unsavable() {
     let app = &mut h.state_mut().app;
     let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(5) };
     app.command("selectAll");
-    app.set_selection_lane_scope(Some([normal].into())).unwrap();
+    app.set_selection_volume_scope(dawsu_application::SelectionVolumeScope::SelectedLanes([normal].into())).unwrap();
     app.selection_volume(13, false);
     assert!(app.is_dirty());
     assert!(app.output_problems().is_empty());

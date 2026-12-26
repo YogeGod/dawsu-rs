@@ -100,12 +100,6 @@ pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
     )
 }
 
-/// Whether a column starts a hit: its height jumps well over the column before it.
-#[cfg(test)]
-pub fn is_onset(prev_height: f32, height: f32) -> bool {
-    height >= 4.0 && height > prev_height * 1.6 + 2.0
-}
-
 /// Minimum spacing between two transient lines, in waveform bins, so one attack gives one line.
 pub const TRANSIENT_COOLDOWN_COLS: usize = 5;
 
@@ -235,39 +229,6 @@ fn refine_transient_drum(raw_drum: usize, flux: [f32; 3], peak_bands: [f32; 3]) 
     raw_drum
 }
 
-/// One rendered waveform column fed to [`detect_transients`].
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TransientColumn {
-    /// Screen X center of the column.
-    pub x: f32,
-    /// Top Y of the waveform peak in this column (clamped to `song_row`).
-    pub top: f32,
-    /// Bottom Y of the waveform peak in this column (clamped to `song_row`).
-    pub bottom: f32,
-    /// Normalized peak amplitude (`0.0..=1.0`, independent of vertical zoom).
-    pub amp: f32,
-    /// Normalized `[low, mid, high]` drum band energies (`0.0..=1.0`).
-    pub bands: [f32; 3],
-}
-
-/// One discrete transient marker to draw on the waveform.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TransientLine {
-    /// Column index into the input slice.
-    pub column: usize,
-    /// Screen X center of the transient line.
-    pub x: f32,
-    /// Vertical span (`top..=bottom`) on the waveform, strictly within `song_row`.
-    pub top: f32,
-    pub bottom: f32,
-    /// Dominant drum band (`0` = Kick, `1` = Snare, `2` = Hats).
-    pub drum: usize,
-    /// Vivid, full-alpha instrument color (`transient_colors()[drum]`).
-    pub color: Color32,
-}
-
 /// Dominant drum band for normalized `[low, mid, high]` energies: `0` = Kick, `1` = Snare, `2` = Hats.
 pub fn dominant_drum(bands: [f32; 3]) -> usize {
     if bands[0] >= bands[1] && bands[0] >= bands[2] {
@@ -277,78 +238,6 @@ pub fn dominant_drum(bands: [f32; 3]) -> usize {
     } else {
         2
     }
-}
-
-/// Detects discrete drum transients across rendered waveform columns using per-band positive
-/// onset flux over a short local rolling baseline (catching kicks, snares, and hats even inside
-/// loud compressed mixes) plus an overall amplitude jump check for silence-to-attack hits.
-/// Returns at most one line per attack, colored by the triggering drum band (`transient_colors()`).
-#[cfg(test)]
-pub fn detect_transients(columns: &[TransientColumn]) -> Vec<TransientLine> {
-    const MIN_AMP: f32 = 0.12;
-    const BASELINE_WIN: usize = 4;
-    const AMP_RATIO: f32 = 1.40;
-    const AMP_DELTA: f32 = 0.08;
-    const BAND_FLUX_RATIO: f32 = 1.32;
-    const BAND_FLUX_DELTA: f32 = 0.14;
-    const MAX_PEAK_LOOKAHEAD: usize = 2;
-
-    if columns.len() < 2 {
-        return Vec::new();
-    }
-    let palette = transient_colors();
-    let mut out = Vec::new();
-    let mut i = 1;
-    while i < columns.len() {
-        let prev = &columns[i - 1];
-        let cur = &columns[i];
-        if cur.amp < MIN_AMP {
-            i += 1;
-            continue;
-        }
-        let win_start = i.saturating_sub(BASELINE_WIN);
-        let win = &columns[win_start..i];
-        let inv_n = 1.0 / win.len() as f32;
-        let amp_base = win.iter().map(|c| c.amp).sum::<f32>() * inv_n;
-        let amp_jump = cur.amp > prev.amp && cur.amp > amp_base * AMP_RATIO + AMP_DELTA;
-
-        let mut best_band: Option<(usize, f32)> = None;
-        for b in 0..3 {
-            let cur_e = cur.amp * cur.bands[b];
-            let prev_e = prev.amp * prev.bands[b];
-            let base_e = win.iter().map(|c| c.amp * c.bands[b]).sum::<f32>() * inv_n;
-            let flux = cur_e - base_e;
-            if cur_e > prev_e && flux >= BAND_FLUX_DELTA && cur_e > base_e * BAND_FLUX_RATIO + 0.03 && best_band.is_none_or(|(_, best_flux)| flux > best_flux) {
-                best_band = Some((b, flux));
-            }
-        }
-
-        if amp_jump || best_band.is_some() {
-            // Walk at most 2 columns forward while the attack is still climbing so a 2-3 px ramp
-            // places ONE crisp line on the attack's peak instead of smearing across columns.
-            let mut peak = i;
-            let limit = (i + MAX_PEAK_LOOKAHEAD).min(columns.len() - 1);
-            let track_band = best_band.map(|(b, _)| b);
-            while peak < limit {
-                let climbing = match track_band {
-                    Some(b) => columns[peak + 1].amp * columns[peak + 1].bands[b] > columns[peak].amp * columns[peak].bands[b],
-                    None => columns[peak + 1].amp > columns[peak].amp,
-                };
-                if climbing {
-                    peak += 1;
-                } else {
-                    break;
-                }
-            }
-            let hit = &columns[peak];
-            let drum = track_band.unwrap_or_else(|| dominant_drum(hit.bands));
-            out.push(TransientLine { column: peak, x: hit.x, top: hit.top, bottom: hit.bottom, drum, color: palette[drum] });
-            i = peak + TRANSIENT_COOLDOWN_COLS;
-        } else {
-            i += 1;
-        }
-    }
-    out
 }
 
 /// `trackShade`: a slider track's fill, the combo colour 38 % of the way from #111111.
@@ -746,13 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn an_onset_is_a_clear_jump_over_the_column_before() {
-        assert!(is_onset(2.0, 30.0));
-        assert!(!is_onset(28.0, 30.0), "a steady level is no onset");
-        assert!(!is_onset(0.0, 2.0), "a tiny column is no onset");
-    }
-
-    #[test]
     fn drum_marker_tracks_the_attack_instead_of_the_later_peak() {
         let mut bins = vec![bin(0., 0., 0., 0.); 20];
         for (i, amp) in [0.45, 0.65, 0.9, 1.].into_iter().enumerate() {
@@ -763,60 +645,52 @@ mod tests {
 
     #[test]
     fn a_single_sharp_kick_attack_produces_one_orange_transient_line() {
-        let col = |i: usize, amp: f32, bands: [f32; 3]| TransientColumn { x: 100.0 + i as f32, top: 40.0 - amp * 30.0, bottom: 40.0 + amp * 30.0, amp, bands };
-        let kick_bands = [1.0, 0.15, 0.05];
-        // Sharp 1-column kick attack with exponential decay.
-        let mut sharp: Vec<TransientColumn> = (0..40)
-            .map(|i| {
-                let amp = if i < 15 { 0.03 } else { 0.92 * 0.82_f32.powi((i - 15) as i32) };
-                col(i, amp, kick_bands)
-            })
-            .collect();
-        let lines = detect_transients(&sharp);
+        let kick = |amp: f32| bin(amp, 1.0, 0.15, 0.05);
+        // Sharp 1-bin kick attack with exponential decay.
+        let mut sharp: Vec<WaveBin> = (0..40).map(|i| kick(if i < 15 { 0.03 } else { 0.92 * 0.82_f32.powi(i - 15) })).collect();
+        let lines = detect_bin_transients(&sharp);
         assert_eq!(lines.len(), 1, "one sharp kick attack must yield exactly 1 transient line: {lines:?}");
-        assert_eq!(lines[0].column, 15);
+        assert_eq!(lines[0].bin, 15);
         assert_eq!(lines[0].drum, 0, "kick is dominant low band");
         assert_eq!(lines[0].color, transient_colors()[0], "kick transient line uses vivid orange Kick color");
         assert_eq!(lines[0].color.a(), 255, "transient line must be full alpha");
 
-        // 2-column ramped attack still yields exactly 1 line (not smeared across adjacent columns).
-        sharp[15] = col(15, 0.48, kick_bands);
-        sharp[16] = col(16, 0.95, kick_bands);
-        sharp[17] = col(17, 0.72, kick_bands);
-        let ramped = detect_transients(&sharp);
+        // 2-bin ramped attack still yields exactly 1 line, at the attack and not at the later peak.
+        sharp[15] = kick(0.48);
+        sharp[16] = kick(0.95);
+        sharp[17] = kick(0.72);
+        let ramped = detect_bin_transients(&sharp);
         assert_eq!(ramped.len(), 1, "ramped kick attack must not smear into multiple lines: {ramped:?}");
-        assert_eq!(ramped[0].column, 16);
+        assert_eq!(ramped[0].bin, 15);
         assert_eq!(ramped[0].color, transient_colors()[0]);
     }
 
     #[test]
     fn a_steady_tone_produces_no_transient_lines() {
-        let steady: Vec<TransientColumn> =
-            (0..120).map(|i| TransientColumn { x: i as f32, top: 10.0, bottom: 70.0, amp: 0.8, bands: [0.2, 0.85, 0.1] }).collect();
-        assert!(detect_transients(&steady).is_empty(), "a steady tone must produce 0 false transient lines");
+        let steady = vec![bin(0.8, 0.2, 0.85, 0.1); 120];
+        assert!(detect_bin_transients(&steady).is_empty(), "a steady tone must produce 0 false transient lines");
     }
 
     #[test]
     fn loud_compressed_mix_detects_kick_snare_and_hat_bursts_without_false_positives() {
         // Brickwalled continuous guitars/mix (~0.84 amp throughout) with discrete drum bursts.
-        let mut cols: Vec<TransientColumn> =
-            (0..100).map(|i| TransientColumn { x: i as f32, top: 6.0, bottom: 78.0, amp: 0.84, bands: [0.18, 0.70, 0.22] }).collect();
+        let mut bins = vec![bin(0.84, 0.18, 0.70, 0.22); 100];
         // Kick burst at 20 (low jumps while mid stays dominant/high).
-        cols[20] = TransientColumn { x: 20.0, top: 2.0, bottom: 82.0, amp: 0.93, bands: [0.76, 0.68, 0.20] };
-        cols[21] = TransientColumn { x: 21.0, top: 4.0, bottom: 80.0, amp: 0.88, bands: [0.45, 0.69, 0.21] };
+        bins[20] = bin(0.93, 0.76, 0.68, 0.20);
+        bins[21] = bin(0.88, 0.45, 0.69, 0.21);
         // Snare crack at 45 (mid jumps over guitar floor).
-        cols[45] = TransientColumn { x: 45.0, top: 2.0, bottom: 82.0, amp: 0.95, bands: [0.18, 0.96, 0.26] };
-        cols[46] = TransientColumn { x: 46.0, top: 5.0, bottom: 79.0, amp: 0.86, bands: [0.18, 0.78, 0.23] };
+        bins[45] = bin(0.95, 0.18, 0.96, 0.26);
+        bins[46] = bin(0.86, 0.18, 0.78, 0.23);
         // Cymbal/hat burst at 70 (high jumps).
-        cols[70] = TransientColumn { x: 70.0, top: 4.0, bottom: 80.0, amp: 0.90, bands: [0.18, 0.68, 0.82] };
-        cols[71] = TransientColumn { x: 71.0, top: 5.0, bottom: 79.0, amp: 0.86, bands: [0.18, 0.69, 0.50] };
+        bins[70] = bin(0.90, 0.18, 0.68, 0.82);
+        bins[71] = bin(0.86, 0.18, 0.69, 0.50);
 
-        let lines = detect_transients(&cols);
+        let lines = detect_bin_transients(&bins);
         let [kick, snare, hats] = transient_colors();
         assert_eq!(lines.len(), 3, "loud mix must yield exactly 3 discrete drum lines: {lines:?}");
-        assert_eq!((lines[0].column, lines[0].drum, lines[0].color), (20, 0, kick));
-        assert_eq!((lines[1].column, lines[1].drum, lines[1].color), (45, 1, snare));
-        assert_eq!((lines[2].column, lines[2].drum, lines[2].color), (70, 2, hats));
+        assert_eq!((lines[0].bin, lines[0].drum, lines[0].color), (20, 0, kick));
+        assert_eq!((lines[1].bin, lines[1].drum, lines[1].color), (45, 1, snare));
+        assert_eq!((lines[2].bin, lines[2].drum, lines[2].color), (70, 2, hats));
     }
 
     #[test]

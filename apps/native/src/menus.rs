@@ -653,7 +653,7 @@ mod tests {
         click_submenu_item(&mut harness, "View", "Note colors", "Lane color");
         assert_eq!(note_colors(), NoteColors::Lane);
         assert_eq!(read_note_colors(&root), NoteColors::Lane, "the choice is saved");
-        let lane = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None).0;
+        let lane = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None);
         assert_eq!(lane, egui::Color32::from_rgb(0x10, 0xb9, 0x81), "Lane color mode fills with the lane color");
         // A frame reads the saved choice back from the app's data folder (the restart path).
         let other = scratch.path("other-data");
@@ -665,7 +665,7 @@ mod tests {
         click_submenu_item(&mut harness, "View", "Note colors", "Volume");
         assert_eq!(note_colors(), NoteColors::Volume);
         assert_eq!(read_note_colors(&root), NoteColors::Volume);
-        let volume = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None).0;
+        let volume = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None);
         assert_eq!(volume, crate::theme::volume_colour(40), "Volume mode fills with the volume color");
     }
 

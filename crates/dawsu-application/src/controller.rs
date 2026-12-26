@@ -448,7 +448,7 @@ mod tests {
         let mut c = Composer::new(hits);
         let normal = c.hitsounds().moments()[0].hits().next().unwrap().clone();
         c.add(1000.0, clap(), 80, 5.0);
-        c.volume(80, false);
+        c.volume_for_lanes(80, false, None);
         assert!(c.volume_for_lanes(50, false, Some(&BTreeSet::from([clap()]))));
         (c, normal)
     }
@@ -500,16 +500,9 @@ mod tests {
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((78, 63), 88));
         c.undo();
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((80, 50), 100));
-    }
 
-    #[test]
-    fn ctrl_dragging_a_spread_never_takes_a_sound_under_5_percent() {
-        let (mut c, normal) = normal_80_clap_50();
-        c.selected.replace([HitKey { moment: 0, lane: clap() }, HitKey { moment: 1, lane: normal.clone() }]);
-        let second = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
-        let at = |y: f64| PointerInput { y, ..bar(1000.0, 80.0, Mods::CTRL) };
-        // The mean of 80, 50 and 100 is 76.7; moving up 180 px puts each sound 4 times as far from it,
-        // which would take the clap to -30.
+        // Moving up 180 px puts each sound 4 times as far from the mean, which would take the clap
+        // to -30: a spread never takes a sound under 5%.
         let mut stroke = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None, ToolKind::Select).unwrap();
         stroke.finish(&mut c, at(-180.0));
         assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((90, 5), 100));

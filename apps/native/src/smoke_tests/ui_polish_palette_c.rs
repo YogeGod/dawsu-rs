@@ -120,61 +120,29 @@ fn playhead_hit_lighting_lights_unmuted_diamonds_only_when_playing() {
     let view = crate::timeline::View { start_ms: hit_ms - 100.0, ms_per_px: 1.0, ..Default::default() };
     let empty = std::collections::HashSet::new();
 
-    let mut stopped = DiamondBatch::with_capacity(2);
-    paint_row_hits(
-        &mut stopped,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &row,
-        &view,
-        200.0,
-        1000.0,
-        100.0,
-        85.0,
-        30.0,
-        &empty,
-        None,
-        HitLighting { playhead_ms: hit_ms, playing: false, reduced_motion: false },
-    );
-    assert_eq!(stopped.fill_positions().len(), 4, "stopped frame pushes only the resting 4-vertex diamond");
-
-    let mut playing = DiamondBatch::with_capacity(2);
-    paint_row_hits(
-        &mut playing,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &row,
-        &view,
-        200.0,
-        1000.0,
-        100.0,
-        85.0,
-        30.0,
-        &empty,
-        None,
-        HitLighting { playhead_ms: hit_ms, playing: true, reduced_motion: false },
-    );
-    assert_eq!(playing.fill_positions().len(), 8, "active playback hit adds subtle outer halo behind diamond");
-
-    let mut muted_row = row;
-    muted_row.muted = true;
-    let mut muted_playing = DiamondBatch::with_capacity(2);
-    paint_row_hits(
-        &mut muted_playing,
-        &mut Vec::new(),
-        &mut Vec::new(),
-        &muted_row,
-        &view,
-        200.0,
-        1000.0,
-        100.0,
-        85.0,
-        30.0,
-        &empty,
-        None,
-        HitLighting { playhead_ms: hit_ms, playing: true, reduced_motion: false },
-    );
-    assert_eq!(muted_playing.fill_positions().len(), 4, "muted lane does not light up during playback");
+    let painted_corners = |row: &crate::timeline::Row, playing: bool| {
+        let mut batch = DiamondBatch::with_capacity(2);
+        paint_row_hits(
+            &mut batch,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            row,
+            &view,
+            200.0,
+            1000.0,
+            100.0,
+            85.0,
+            30.0,
+            &empty,
+            None,
+            HitLighting { playhead_ms: hit_ms, playing, reduced_motion: false },
+        );
+        batch.fill_positions().len()
+    };
+    assert_eq!(painted_corners(&row, false), 4, "stopped frame pushes only the resting 4-vertex diamond");
+    assert_eq!(painted_corners(&row, true), 8, "active playback hit adds subtle outer halo behind diamond");
+    row.muted = true;
+    assert_eq!(painted_corners(&row, true), 4, "muted lane does not light up during playback");
 }
 
 #[test]

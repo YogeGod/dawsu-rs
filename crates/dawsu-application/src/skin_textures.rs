@@ -560,15 +560,16 @@ pub(crate) fn extract_lazer_resources(bytes: &[u8], wanted: &[(&str, &str)], val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_test_support::Scratch;
 
+    /// Needs an installed osu!lazer. Without one, as on GitHub, it returns early and checks nothing.
     #[test]
-    fn extracts_all_13_legacy_skin_pngs_from_local_lazer() {
+    fn extracts_every_legacy_skin_png_from_local_lazer() {
         let Some(path) = find_lazer_resources() else {
             return;
         };
         let bytes = std::fs::read(&path).expect("read osu.Game.Resources.dll");
         let extracted = extract_legacy_pngs(&bytes).expect("parse .NET metadata and extract PNGs");
-        assert!(extracted.len() >= 13, "expected at least 13 classic skin PNGs, got {}", extracted.len());
         for &(_, key) in WANTED_CLASSIC_RESOURCES {
             let png = extracted.get(key).unwrap_or_else(|| panic!("missing {key}"));
             assert!(png.starts_with(PNG_MAGIC), "{key} does not start with PNG magic bytes");
@@ -577,8 +578,8 @@ mod tests {
 
     #[test]
     fn skin_ini_non_ascii_6_byte_key_does_not_panic_and_traversal_prefix_is_blocked() {
-        let base = std::env::temp_dir().join(format!("dawsu-skin-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = Scratch::new("skin-escape");
+        let base = scratch.dir();
         let skin_dir = base.join("my-skin");
         std::fs::create_dir_all(&skin_dir).expect("create skin dir");
 
@@ -598,15 +599,12 @@ mod tests {
             Some(b"DEFAULT_ZERO".as_slice()),
             "traversal HitCirclePrefix must be rejected and fall back to default-0.png inside skin_dir"
         );
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn skin_ini_valid_nested_subfolder_prefix_still_loads() {
-        let base = std::env::temp_dir().join(format!("dawsu-skin-nested-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let skin_dir = base.join("my-skin");
+        let scratch = Scratch::new("skin-nested");
+        let skin_dir = scratch.path("my-skin");
         std::fs::create_dir_all(skin_dir.join("fonts")).expect("create nested dir");
         std::fs::write(skin_dir.join("hitcircle.png"), b"CIRCLE_OK").expect("write hitcircle");
         std::fs::write(skin_dir.join("fonts").join("num-0.png"), b"NESTED_ZERO").expect("write nested digit");
@@ -614,7 +612,5 @@ mod tests {
 
         let loaded = load_skin_from_dir_raw(&skin_dir).expect("load nested skin");
         assert_eq!(loaded.digits[0].as_deref(), Some(b"NESTED_ZERO".as_slice()));
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 }

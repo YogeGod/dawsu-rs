@@ -152,13 +152,7 @@ fn a_restored_recovery_copy_plays_its_pending_layer_and_saves_it() {
     let scratch = Scratch::new("pending-recovery");
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, app.shell.data_root.clone());
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    let mut restored = restored_copy(&mut app);
     assert!(restored.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
     assert_eq!(restored.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
     save_through_summary(&mut restored, scratch.path("backups"));
@@ -284,29 +278,7 @@ fn the_project_lists_kept_pending_files_before_the_osu_is_written() {
     app.save_session().unwrap();
     let document = app.document().unwrap();
     let mut project = app.doc_session.project.clone().unwrap();
-    let plan = prepare_save(
-        PrepareSaveInput {
-            file: document.compile_base.clone(),
-            hits: document.composer.hitsounds(),
-            written: &document.written,
-            expected: document.file.original_bytes().to_vec(),
-            path: &document.path,
-            backups: scratch.path("backups"),
-            hs: false,
-            owned: &BTreeSet::new(),
-            defaults: Path::new(""),
-            pending: &document.pending,
-            project: Some(&project),
-            review: false,
-            clean_redundant_greenlines: false,
-            silent_hitnormals: true,
-            beat_divisor_override: None,
-        },
-        &|| false,
-        &mut Vec::new(),
-        &mut |_, _| {},
-    )
-    .unwrap();
+    let plan = prepare(&scratch, document, document.composer.hitsounds(), false, Some(&project), &mut Vec::new()).unwrap();
     // The `.osu` write fails, as a crash right after the project write would leave it.
     std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
     assert!(plan.apply(Some(&mut project), &|| false).is_err());
@@ -359,15 +331,6 @@ fn the_ledger_lists_each_sample_file_a_save_creates_and_drops_a_taken_back_one()
 
 #[test]
 fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo_step_and_saves_cleanly() {
-    struct NullBlockProcessor;
-    impl drum_vst::DrumBlockProcessor for NullBlockProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
-
     let scratch = Scratch::new("vst-render-staging");
     let mapset_dir = scratch.path("mapset");
     std::fs::create_dir_all(&mapset_dir).unwrap();
@@ -400,8 +363,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     }
     let undo_steps_before = app.document().unwrap().composer.history.position();
 
-    let (mut handle, _) =
-        drum_vst::DrumVstLiveHandle::new("vst3-1".into(), "TestDrums".into(), "TestDrums.vst3".into(), None, true, Box::new(NullBlockProcessor));
+    let (mut handle, _) = drum_vst::DrumVstLiveHandle::new("vst3-1".into(), "TestDrums".into(), "TestDrums.vst3".into(), None, true, Box::new(SilentProcessor));
     handle.set_routed_notes(HashMap::from([(kick_lane.clone(), 36)]));
     app.plugins.drum_vst = Some(handle);
 
@@ -411,15 +373,7 @@ fn vst_drum_render_stages_avoids_existing_mapset_file_switches_lanes_in_one_undo
     let (plan, outputs) = app
         .render_drum_vst_to_wavs_with(VelocityExportMode::default(), |_vst3, _id, plan, staging_dir| {
             observed_staging_dir = Some(staging_dir.to_path_buf());
-            vst3::execute_vst3_drum_export_with(plan, staging_dir, 44_100, |_events, raw_path, _opts| {
-                let mut raw = Vec::new();
-                for sample in [0.5_f32, -0.5, 0.25, -0.25] {
-                    raw.extend_from_slice(&sample.to_le_bytes());
-                }
-                std::fs::write(raw_path, raw).unwrap();
-                Ok(false)
-            })
-            .map_err(|e| e.to_string())
+            crate::app_drum_vst::tests::fake_render(plan, staging_dir)
         })
         .unwrap();
 

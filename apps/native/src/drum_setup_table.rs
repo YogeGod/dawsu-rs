@@ -341,7 +341,7 @@ fn sound_row(
                 }
 
                 // 2. Pitch (short label; click / Ctrl+click / Shift+click selects row for group editing).
-                let effective_note = row.midi_note.or_else(|| Some(drum_row_to_midi_note(&row.name, row.midi_note)));
+                let effective_note = row.midi_note.or_else(|| Some(drum_row_to_midi_note(&row.name)));
                 let pitch_resp = ui
                     .add_sized(
                         egui::vec2(34.0, 22.0),

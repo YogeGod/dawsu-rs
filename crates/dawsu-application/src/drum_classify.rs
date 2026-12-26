@@ -265,44 +265,38 @@ mod tests {
         Lane { identity: SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }, source: LaneSource::Skin }
     }
 
+    /// The drum map for these files, each with what it sounds like.
+    fn detect_files(sounds: &[(&str, Arc<AudioClip>)]) -> DrumMap {
+        let lanes: Vec<Lane> = sounds.iter().map(|(name, _)| file_lane(name)).collect();
+        auto_detect_drum_map(&lanes, |id| sounds.iter().zip(&lanes).find(|(_, lane)| lane.identity == *id).map(|((_, clip), _)| clip.clone()))
+    }
+
+    /// The name of the row that `file` got.
+    fn row_of<'a>(kit: &'a DrumMap, file: &str) -> Option<&'a str> {
+        kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{file}"))).map(|r| r.name.as_str())
+    }
+
     #[test]
     fn recognizes_misleading_osu_sample_names_by_audio_and_sorts_toms_and_duplicates() {
-        let lanes = vec![
+        let kit = detect_files(&[
             // Misleading osu! names: whistle contains a kick, normal contains a snare!
-            file_lane("soft-hitwhistle.wav"),
-            file_lane("drum-hitnormal.wav"),
-            file_lane("soft-hitnormal.wav"),
-            file_lane("drum-hitclap.wav"),
-            file_lane("drum-hitfinish.wav"),
-            file_lane("normal-hitclap.wav"),
-            file_lane("normal-hitwhistle.wav"),
-            file_lane("normal-hitfinish.wav"),
-            file_lane("soft-hitfinish.wav"),
-            file_lane("soft-hitclap.wav"),
+            ("soft-hitwhistle.wav", kick_clip()),
+            ("drum-hitnormal.wav", snare_clip()),
+            ("soft-hitnormal.wav", clap_clip()),
+            ("drum-hitclap.wav", tom_clip(100.0)),
+            ("drum-hitfinish.wav", tom_clip(260.0)),
+            ("normal-hitclap.wav", tom_clip(175.0)),
+            ("normal-hitwhistle.wav", hat_clip(0.025, 140.0)),
+            ("normal-hitfinish.wav", hat_clip(0.160, 420.0)),
+            ("soft-hitfinish.wav", hat_clip(0.450, 1100.0)),
+            ("soft-hitclap.wav", ride_clip()),
             // Custom filename overrides + silent file that must stay unassigned.
-            file_lane("custom_subkick_01.wav"),
-            file_lane("unused-silence.wav"),
-        ];
-
-        let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
-        clips.insert(SampleIdentity::File("soft-hitwhistle.wav".into()), kick_clip());
-        clips.insert(SampleIdentity::File("drum-hitnormal.wav".into()), snare_clip());
-        clips.insert(SampleIdentity::File("soft-hitnormal.wav".into()), clap_clip());
-        clips.insert(SampleIdentity::File("drum-hitclap.wav".into()), tom_clip(100.0));
-        clips.insert(SampleIdentity::File("drum-hitfinish.wav".into()), tom_clip(260.0));
-        clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), tom_clip(175.0));
-        clips.insert(SampleIdentity::File("normal-hitwhistle.wav".into()), hat_clip(0.025, 140.0));
-        clips.insert(SampleIdentity::File("normal-hitfinish.wav".into()), hat_clip(0.160, 420.0));
-        clips.insert(SampleIdentity::File("soft-hitfinish.wav".into()), hat_clip(0.450, 1100.0));
-        clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), ride_clip());
-        clips.insert(SampleIdentity::File("custom_subkick_01.wav".into()), tom_clip(190.0));
-        clips.insert(SampleIdentity::File("unused-silence.wav".into()), silent_clip());
-
-        let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
+            ("custom_subkick_01.wav", tom_clip(190.0)),
+            ("unused-silence.wav", silent_clip()),
+        ]);
         kit.validate().expect("auto-detected kit must pass DrumMap::validate");
 
-        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
-
+        let find = |file: &str| row_of(&kit, file);
         assert_eq!(find("soft-hitwhistle.wav"), Some("Kick"));
         assert_eq!(find("custom_subkick_01.wav"), Some("Kick 2"));
         assert_eq!(find("drum-hitnormal.wav"), Some("Snare"));
@@ -478,14 +472,8 @@ mod tests {
             (f1 + f2) * (-t / 0.025).exp()
         });
 
-        let lanes = vec![file_lane("soft-hitclap.wav"), file_lane("normal-hitclap.wav"), file_lane("normal-hitwhistle.wav")];
-        let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
-        clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), heavy_snare);
-        clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), tight_snare);
-        clips.insert(SampleIdentity::File("normal-hitwhistle.wav".into()), woodblock);
-
-        let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
-        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
+        let kit = detect_files(&[("soft-hitclap.wav", heavy_snare), ("normal-hitclap.wav", tight_snare), ("normal-hitwhistle.wav", woodblock)]);
+        let find = |file: &str| row_of(&kit, file);
         assert_eq!(find("soft-hitclap.wav"), Some("Snare"));
         assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"));
         assert_eq!(find("normal-hitwhistle.wav"), Some("Perc"));
@@ -524,14 +512,8 @@ mod tests {
             boom + click
         });
 
-        let lanes = vec![file_lane("soft-hitclap.wav"), file_lane("normal-hitclap.wav"), file_lane("drum-hitnormal.wav")];
-        let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
-        clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), sub_heavy_snare);
-        clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), deep_snare);
-        clips.insert(SampleIdentity::File("drum-hitnormal.wav".into()), clicky_kick);
-
-        let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
-        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
+        let kit = detect_files(&[("soft-hitclap.wav", sub_heavy_snare), ("normal-hitclap.wav", deep_snare), ("drum-hitnormal.wav", clicky_kick)]);
+        let find = |file: &str| row_of(&kit, file);
         assert_eq!(find("soft-hitclap.wav"), Some("Snare"), "sub-heavy snare must not classify as Kick");
         assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"), "deep low-tuned snare must not classify as Kick");
         assert_eq!(find("drum-hitnormal.wav"), Some("Kick"), "clicky metal kick must stay Kick");

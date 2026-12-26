@@ -6,11 +6,12 @@
 //! - Non-clipped Tap-Record status pill with accurate `A–;` copy + `Escape` and click disarm.
 
 use super::{
-    CRAMPED_SIZE, CTRL, Scratch, assert_rect_in_viewport, build_harness, build_harness_with_size, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map,
-    selection_count, settle_jobs, step_until,
+    CRAMPED_SIZE, CTRL, Scratch, SilentDrumProcessor, assert_rect_in_viewport, build_harness, build_harness_with_size, copy_fixture_map,
+    copy_synthetic_multi_diff, open_copied_map, selection_count, settle_jobs, step_until,
 };
 use dawsu_application::drum_view::DrumMapAction;
-use dawsu_application::drum_vst::{DrumBlockProcessor, DrumVstLiveHandle, ShmEvent};
+use dawsu_application::drum_vst::DrumVstLiveHandle;
+use dawsu_test_support::wav16;
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use std::path::{Path, PathBuf};
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Debug)]
-struct TestDroppedFile(PathBuf);
+pub(super) struct TestDroppedFile(pub(super) PathBuf);
 impl egui::DroppedFile for TestDroppedFile {
     fn path(&self) -> &Path {
         &self.0
@@ -28,34 +29,17 @@ impl egui::DroppedFile for TestDroppedFile {
     }
 }
 
-struct SilentDrumProcessor;
-impl DrumBlockProcessor for SilentDrumProcessor {
-    fn process_block(&mut self, _sample_rate: f64, _events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-        left.fill(0.0);
-        right.fill(0.0);
-        true
-    }
+/// Drops the file `path` on the window at `at`.
+fn drop_file(harness: &mut egui_kittest::Harness<'_, crate::Native>, at: egui::Pos2, path: PathBuf) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(at));
+    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(path)));
+    harness.run_steps(3);
+    harness.input_mut().dropped_files.clear();
+    harness.run_steps(2);
 }
 
 fn write_pcm_wav(path: &Path, sample_val: i16) {
-    let mut wav = Vec::with_capacity(44 + 480);
-    let data_bytes: u32 = 480;
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&48_000u32.to_le_bytes());
-    wav.extend_from_slice(&96_000u32.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for _ in 0..240 {
-        wav.extend_from_slice(&sample_val.to_le_bytes());
-    }
-    std::fs::write(path, wav).unwrap();
+    std::fs::write(path, wav16(48_000, 1, &[sample_val; 240])).unwrap();
 }
 
 #[test]
@@ -226,11 +210,7 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
     let before_id = harness.state().app.document().unwrap().composer.lanes[before_row].clone();
     let drop_pt = header_rect.center();
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(drop_wav.clone())));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, drop_wav.clone());
 
     assert_eq!(harness.state().app.error(), None, "valid WAV drop must succeed");
     let after_row = harness.state().app.active_lane();
@@ -242,23 +222,13 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
 
     // 2. Dropping a corrupt WAV reports an error without corrupting lanes.
     let lanes_before_corrupt = harness.state().app.document().unwrap().composer.lanes.len();
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(corrupt_wav)));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, corrupt_wav);
     assert!(harness.state().app.error().is_some() || harness.state().app.status().contains("Not added"), "corrupt WAV drop must report failure cleanly");
     assert_eq!(harness.state().app.document().unwrap().composer.lanes.len(), lanes_before_corrupt);
     harness.state_mut().app.set_error(None);
 
     // 3. Add an unmapped drum row (visible with hide_unassigned = false) and drop a WAV onto it.
-    {
-        let native = harness.state_mut();
-        let doc = native.app.document().unwrap().path.clone();
-        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::SetHideUnassigned { on: false }).unwrap();
-        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::AddRow).unwrap();
-    }
-    harness.run_steps(3);
+    super::drum_map_setup::add_unassigned_row(&mut harness);
     let geom = harness.state().view.drop_geom;
     let unmapped_slot = harness
         .state()
@@ -270,11 +240,7 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
     let unmapped_pt = egui::pos2(geom.outer.left() + 60.0, geom.rows_top + (unmapped_slot as f32 + 0.5) * geom.row_h);
     let drum_rows_before = harness.state().lanes.rows.len();
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(unmapped_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(second_wav.clone())));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, unmapped_pt, second_wav);
 
     assert_eq!(harness.state().app.error(), None, "unmapped drum drop must succeed");
     assert!(harness.state().lanes.rows.len() > drum_rows_before, "unmapped drum row must now be bound to a mapped lane");
@@ -292,11 +258,7 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
         native.app.install_drum_vst_for_test(handle);
     }
     harness.run_steps(2);
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(drop_wav)));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, drop_wav);
     assert!(
         harness.state().app.status().contains("Drum VST3 still overrides live playback"),
         "expected VST3 override status, got: {}",
@@ -378,20 +340,12 @@ fn top_bar_search_button_keeps_transport_centered_with_long_map_name() {
     }
 }
 
-#[test]
-fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidation() {
-    let scratch = Scratch::new("kittest-w1-drum-drop-edge");
+/// Drums mode with kick_a.wav on row 0, where the identical-audio kick_b.wav merges in as its second member.
+pub(super) fn open_with_a_merged_row(scratch: &Scratch) -> egui_kittest::Harness<'static, crate::Native> {
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
     write_pcm_wav(&folder.join("kick_a.wav"), 4_000);
     write_pcm_wav(&folder.join("kick_b.wav"), 4_000);
-    let replacement = scratch.path("tight_kick.wav");
-    write_pcm_wav(&replacement, 20_000);
-    let corrupt_wav = scratch.path("corrupt_drop.wav");
-    let corrupt_mp3 = scratch.path("corrupt_drop.mp3");
-    std::fs::write(&corrupt_wav, b"not valid wav").unwrap();
-    std::fs::write(&corrupt_mp3, b"not valid mp3").unwrap();
-
     let map_path = folder.join("dawsu! - Merged Drop (Tests) [Test].osu");
     std::fs::write(
         &map_path,
@@ -399,26 +353,34 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
     )
     .unwrap();
 
-    let mut harness = build_harness(&scratch);
+    let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map_path);
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     settle_jobs(&mut harness, "entering Drums mode on merged map");
+    let native = harness.state_mut();
+    let canonical = native.app.document().unwrap().path.clone();
+    native.drums.apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::NewMap).unwrap();
+    native
+        .drums
+        .apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|kick_a.wav".into()) })
+        .unwrap();
+    harness
+}
 
-    // Assign kick_a.wav to row 0 so identical-audio kick_b.wav merges into row 0 (members.len() == 2)
-    // and attach an enabled Drum VST3.
-    {
-        let native = harness.state_mut();
-        let canonical = native.app.document().unwrap().path.clone();
-        native.drums.apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::NewMap).unwrap();
-        native
-            .drums
-            .apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|kick_a.wav".into()) })
-            .unwrap();
-        let (handle, _src) =
-            DrumVstLiveHandle::new("vst-corrupt-test".into(), "Test Kit".into(), "TestKit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
-        native.app.install_drum_vst_for_test(handle);
-    }
+#[test]
+fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidation() {
+    let scratch = Scratch::new("kittest-w1-drum-drop-edge");
+    let replacement = scratch.path("tight_kick.wav");
+    write_pcm_wav(&replacement, 20_000);
+    let corrupt_wav = scratch.path("corrupt_drop.wav");
+    let corrupt_mp3 = scratch.path("corrupt_drop.mp3");
+    std::fs::write(&corrupt_wav, b"not valid wav").unwrap();
+    std::fs::write(&corrupt_mp3, b"not valid mp3").unwrap();
+
+    let mut harness = open_with_a_merged_row(&scratch);
+    let (handle, _src) = DrumVstLiveHandle::new("vst-corrupt-test".into(), "Test Kit".into(), "TestKit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+    harness.state_mut().app.install_drum_vst_for_test(handle);
     harness.run_steps(3);
 
     let (lane_idx, header_rect) =
@@ -427,11 +389,7 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
     let drop_pt = header_rect.center();
 
     // 1. Corrupt WAV drop with active Drum VST3 must keep "Not added" status and NOT claim replacement/VST3 override.
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(corrupt_wav)));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, corrupt_wav);
     assert!(
         harness.state().app.status().contains("Not added"),
         "corrupt WAV with active VST3 must keep Not added status, got: {}",
@@ -441,11 +399,7 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
 
     // 2. Corrupt MP3 drop must NOT push a spurious MP3 hitsound health warning.
     let warnings_before = harness.state().app.warnings().len();
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(corrupt_mp3)));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, corrupt_mp3);
     assert_eq!(
         harness.state().app.warnings().len(),
         warnings_before,
@@ -455,11 +409,7 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
 
     // 3. Valid WAV drop on merged multi-lane row consolidates lanes, notes merged consolidation,
     //    AND appends the Drum VST3 override notice without losing the merged status.
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
-    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(replacement)));
-    harness.run_steps(3);
-    harness.input_mut().dropped_files.clear();
-    harness.run_steps(2);
+    drop_file(&mut harness, drop_pt, replacement);
     let status = harness.state().app.status().to_string();
     assert!(status.contains("merged"), "expected merged-row status clarity, got: {status}");
     assert!(status.contains("Drum VST3 still overrides live playback"), "expected appended VST3 override notice, got: {status}");

@@ -198,12 +198,6 @@ pub struct CommandRegistry<C> {
     known_areas: Vec<CommandArea>,
 }
 
-/// A feature that declares and binds commands. Lives for the whole app run; finds documents only
-/// when a handler runs.
-pub trait CommandContributor<C> {
-    fn register(&self, registry: &mut CommandRegistry<C>);
-}
-
 impl<C> Default for CommandRegistry<C> {
     fn default() -> Self {
         CommandRegistry { definitions: Vec::new(), bindings: Vec::new(), mouse: Vec::new(), known_areas: areas::ALL.to_vec() }
@@ -239,10 +233,6 @@ impl<C> CommandRegistry<C> {
 
     pub fn mouse(&mut self, area: CommandArea, actions: &[MouseAction]) {
         self.mouse.extend(actions.iter().map(|a| (area, *a)));
-    }
-
-    pub fn contribute(&mut self, contributor: &dyn CommandContributor<C>) {
-        contributor.register(self);
     }
 }
 
@@ -336,18 +326,6 @@ impl KeyMap {
             }
         }
         map
-    }
-
-    /// Gives `id` the combinations no command has yet, if `id` has no keys yet.
-    pub fn take(&mut self, id: &str, combinations: &[KeyCombination]) {
-        if self.keys.iter().any(|(i, k)| i == id && !k.is_empty()) {
-            return;
-        }
-        let free: Vec<KeyCombination> = combinations.iter().copied().filter(|c| self.command_for(*c).is_none()).collect();
-        if !free.is_empty() {
-            self.keys.retain(|(i, _)| i != id);
-            self.keys.push((id.to_owned(), free));
-        }
     }
 
     /// A user's key change: `id` gets exactly `combinations`. Those it did not have yet are taken
@@ -457,11 +435,6 @@ impl<C> CommandCatalog<C> {
         self.definitions.iter().find(|d| d.answers_to(id))
     }
 
-    /// The ids in `ids` no command answers to (a key file or preferences loaded from 3.1.x).
-    pub fn unknown_ids<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-        ids.into_iter().filter(|id| self.find(id).is_none()).map(str::to_owned).collect()
-    }
-
     /// The binding that handles command `id` in the focused scope, else in Global.
     fn binding_for(&self, id: &str, focused: EditorScope) -> Option<&Binding<C>> {
         let def = self.definitions.iter().position(|d| d.answers_to(id))?;
@@ -476,15 +449,6 @@ impl<C> CommandCatalog<C> {
             ids.iter().find_map(|id| self.binding_for(id, focused).filter(|b| b.area.scope == scope).map(|b| &self.definitions[b.definition]))
         };
         in_scope(focused).or_else(|| in_scope(EditorScope::Global))
-    }
-
-    /// Whether command `id` could run now in the focused scope.
-    pub fn can_run(&self, context: &C, id: &str, focused: EditorScope) -> bool {
-        match self.binding_for(id, focused).map(|b| &b.handler) {
-            Some(Handler::Plain { can_run, .. }) => can_run.is_none_or(|f| f(context)),
-            Some(Handler::Family { can_run, value, .. }) => can_run.is_none_or(|f| f(context, *value)),
-            None => false,
-        }
     }
 
     /// Runs command `id` (current or legacy) in the focused scope.

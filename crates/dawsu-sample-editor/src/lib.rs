@@ -210,7 +210,7 @@ mod tests {
         let low_sr_curve = evaluate_eq_response_db(&extreme, 1, &[100.0, 1_000.0]);
         assert!(low_sr_curve.iter().all(|v| v.is_finite()));
 
-        // Exact 0.0 fade endpoints after EQ + Compressor AND bit-identical pre/post split.
+        // Exact 0.0 fade endpoints after EQ + Compressor.
         let mut combo_bands = default_eq_bands();
         combo_bands[0].gain_db = 6.0;
         let combo = SampleEditRecipe {
@@ -224,8 +224,6 @@ mod tests {
             ..Default::default()
         };
         let whole = render_sample_with_layer(&mid, None, &combo).unwrap();
-        let split = finalize_post_fx(render_pre_fx(&mid, None, &combo).unwrap(), None, &combo);
-        assert_eq!(whole.clip.samples, split.clip.samples, "pre+post split must be bit-identical");
         assert_eq!(whole.clip.samples[0], 0.0);
         assert_eq!(*whole.clip.samples.last().unwrap(), 0.0);
     }

@@ -1,36 +1,37 @@
-#[cfg(test)]
+/// 48 kHz mono, a tone.
+fn test_wav(frames: u32, freq_hz: f32) -> Vec<u8> {
+    let phase = |i: u32| 2.0 * std::f32::consts::PI * freq_hz * (i as f32 / 48_000.0);
+    let samples: Vec<i16> = (0..frames).map(|i| (phase(i).sin() * 18_000.0) as i16).collect();
+    dawsu_test_support::wav16(48_000, 1, &samples)
+}
+
 mod sample_file_clip {
+    use super::super::until;
+    use super::test_wav;
     use crate::*;
     use dawsu_test_support::Scratch;
-
-    fn wave(frames: u16) -> Vec<u8> {
-        let data = frames as u32 * 2;
-        let mut bytes = b"RIFF".to_vec();
-        bytes.extend((36 + data).to_le_bytes());
-        bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-        bytes.extend(data.to_le_bytes());
-        bytes.extend((0..frames).flat_map(|i| (i as i16 * 100).to_le_bytes()));
-        bytes
-    }
 
     #[test]
     fn a_library_sample_is_decoded_once_for_its_audition_and_its_outline_until_the_file_changes() {
         let scratch = Scratch::new("sample-file-clip");
         let path = scratch.path("clap.wav");
-        std::fs::write(&path, wave(4)).unwrap();
+        std::fs::write(&path, test_wav(4, 440.0)).unwrap();
         let mut app = Application::headless();
-        app.audition_sample_file(&path).unwrap();
-        let first = app.sample_file_clip(&path).unwrap();
-        let (ms, _) = app.sample_file_outline(&path, 4).unwrap();
-        assert!(Arc::ptr_eq(&first, &app.sample_file_clip(&path).unwrap()), "the outline reused the audition's clip");
-        assert!((ms - 4000.0 / 48000.0).abs() < 1e-9);
-        std::fs::write(&path, wave(8)).unwrap();
-        let (ms, _) = app.sample_file_outline(&path, 4).unwrap();
-        assert!((ms - 8000.0 / 48000.0).abs() < 1e-9, "a changed file is decoded again");
+        let request = |app: &mut Application, auto_play| app.request_media_preview_file("clap".into(), "clap".into(), path.clone(), None, auto_play);
+        let loading = |app: &Application| app.media_preview_snapshot().unwrap().loading;
+        let ms = |app: &Application| app.media_preview_snapshot().unwrap().outline.unwrap().ms;
+        request(&mut app, true);
+        until(&mut app, "the audition", |app| !loading(app));
+        request(&mut app, false);
+        assert!(!loading(&app), "the outline reused the audition's clip");
+        assert!((ms(&app) - 4000.0 / 48000.0).abs() < 1e-9);
+        std::fs::write(&path, test_wav(8, 440.0)).unwrap();
+        request(&mut app, false);
+        until(&mut app, "the outline", |app| !loading(app));
+        assert!((ms(&app) - 8000.0 / 48000.0).abs() < 1e-9, "a changed file is decoded again");
     }
 }
 
-#[cfg(test)]
 mod local_default_samples {
     use crate::*;
     use dawsu_test_support::Scratch;
@@ -47,7 +48,6 @@ mod local_default_samples {
     }
 }
 
-#[cfg(test)]
 mod shipped_default_sounds {
     use crate::*;
     use dawsu_foundation::CustomIndex;
@@ -97,65 +97,31 @@ mod shipped_default_sounds {
     }
 }
 
-#[cfg(test)]
 mod drum_stem_monitor {
+    use super::super::{open, until};
+    use super::test_wav;
     use crate::*;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
-    fn test_wav(frames: u32, freq_hz: f32) -> Vec<u8> {
-        let data = frames * 2;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + data).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-        wav.extend(data.to_le_bytes());
-        for i in 0..frames {
-            let phase = 2.0 * std::f32::consts::PI * freq_hz * (i as f32 / 48_000.0);
-            let sample = (phase.sin() * 18_000.0) as i16;
-            wav.extend(sample.to_le_bytes());
-        }
-        wav
-    }
-
-    fn wait_open(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    }
+    const MAP: &[u8] =
+        b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
     fn wait_audio(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.song_loading || app.playback.drum_stem_loading {
-            app.poll();
-            assert!(Instant::now() < deadline, "audio decode job timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
-    fn headless_with_projects(data_root: PathBuf) -> Application {
-        let mut app = Application::headless();
-        app.doc_session.project_root = Some(data_root.join("projects"));
-        app.shell.data_root = data_root;
-        app
+        until(app, "the song and the drums", |app| !app.jobs.song_loading && !app.playback.drum_stem_loading);
     }
 
     #[cfg(feature = "stem-separation")]
     #[test]
     fn delayed_guide_decode_cannot_replace_the_song_after_switch_or_clear() {
         let scratch = Scratch::new("late-guide");
-        let mut app = headless_with_projects(scratch.path("data"));
+        let mut app = Application::headless_with_projects(scratch.path("data"));
         let open_song = |app: &mut Application, name: &str| {
             let folder = scratch.path(name);
             std::fs::create_dir_all(&folder).unwrap();
             let map = folder.join("Map.osu");
             std::fs::write(folder.join("song.wav"), test_wav(48000, if name == "first" { 440. } else { 880. })).unwrap();
-            std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
-            app.request_open(map);
-            wait_open(app);
+            std::fs::write(&map, MAP).unwrap();
+            open(app, map);
             wait_audio(app);
         };
         let stem = scratch.path("stem.wav");
@@ -164,7 +130,7 @@ mod drum_stem_monitor {
         for switch in [true, false] {
             app.load_drum_stem(stem.clone());
             // Hold the real worker response until after the document transition.
-            let late = app.playback.drum_stem_job.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            let late = app.playback.drum_stem_job.take().unwrap().recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             assert!(matches!(late, JobResult::DrumStemReady { clip: Some(_), .. }));
             if switch {
                 open_song(&mut app, "second");
@@ -189,31 +155,24 @@ mod drum_stem_monitor {
         std::fs::create_dir_all(stem.parent().unwrap()).unwrap();
         std::fs::write(&stem, test_wav(48000, 90.0)).unwrap();
         let map = scratch.path("Sibling.osu");
-        std::fs::write(
-            &map,
-            b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
-        let mut app = headless_with_projects(root.clone());
-        app.request_open(map.clone());
-        wait_open(&mut app);
+        std::fs::write(&map, MAP).unwrap();
+        let mut app = Application::headless_with_projects(root.clone());
+        open(&mut app, map.clone());
         wait_audio(&mut app);
         assert_eq!(app.drum_stem_path(), Some(stem.as_path()));
         assert!(app.has_drum_stem());
         assert!(!app.is_monitoring_stem());
         app.clear_drum_stem();
         app.close_document();
-        app.request_open(map.clone());
-        wait_open(&mut app);
+        open(&mut app, map.clone());
         wait_audio(&mut app);
         assert!(!app.has_drum_stem(), "explicit Clear survives reopen");
         app.close_document();
         let other_map = scratch.path("Other.osu");
         std::fs::copy(&map, &other_map).unwrap();
         std::fs::write(&song, test_wav(48000, 400.0)).unwrap();
-        let mut other = headless_with_projects(root);
-        other.request_open(other_map);
-        wait_open(&mut other);
+        let mut other = Application::headless_with_projects(root);
+        open(&mut other, other_map);
         wait_audio(&mut other);
         assert!(!other.has_drum_stem());
         assert!(other.drum_guide_waveform().is_none());
@@ -223,20 +182,15 @@ mod drum_stem_monitor {
     fn drum_stem_decodes_async_swaps_clip_and_coloured_waveform_and_persists_in_session() {
         let scratch = Scratch::new("drum-stem-monitor");
         let map = scratch.path("Map.osu");
-        std::fs::write(
-            &map,
-            b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
+        std::fs::write(&map, MAP).unwrap();
         // Song: 1 second high-ish tone (2000 Hz); Stem: 2 seconds bass tone (90 Hz) so length & colour differ.
         std::fs::write(scratch.path("song.wav"), test_wav(48_000, 2000.0)).unwrap();
         let stem_path = scratch.path("drums.wav");
         std::fs::write(&stem_path, test_wav(48_000 * 2, 90.0)).unwrap();
 
         let data_root = scratch.path("data");
-        let mut app = headless_with_projects(data_root.clone());
-        app.request_open(map.clone());
-        wait_open(&mut app);
+        let mut app = Application::headless_with_projects(data_root.clone());
+        open(&mut app, map.clone());
         wait_audio(&mut app);
 
         assert!(!app.has_drum_stem());
@@ -283,9 +237,8 @@ mod drum_stem_monitor {
         assert!(!app.has_drum_stem());
         assert!(!app.is_monitoring_stem());
 
-        let mut reopened = headless_with_projects(data_root);
-        reopened.request_open(map);
-        wait_open(&mut reopened);
+        let mut reopened = Application::headless_with_projects(data_root);
+        open(&mut reopened, map);
         wait_audio(&mut reopened);
         assert!(reopened.has_drum_stem(), "reopening map restores persisted drum_stem_path");
         assert!(!reopened.is_monitoring_stem(), "reopen starts monitoring song until toggled");

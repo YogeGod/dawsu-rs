@@ -20,7 +20,6 @@ pub struct PdcEdgeDelay {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PdcPlan {
     pub topo_order: Vec<u32>,
-    pub arrival_latency: Vec<(u32, u32)>,
     pub edge_delays: Vec<PdcEdgeDelay>,
     pub total_latency: u32,
 }
@@ -29,11 +28,6 @@ impl PdcPlan {
     /// Returns the compensation delay along edge `from -> to`, or `0` if absent.
     pub fn delay_for_edge(&self, from: u32, to: u32) -> u32 {
         self.edge_delays.iter().find(|edge| edge.from == from && edge.to == to).map_or(0, |edge| edge.delay_samples)
-    }
-
-    /// Returns the cumulative arrival latency before node `id` begins processing.
-    pub fn arrival_of(&self, id: u32) -> u32 {
-        self.arrival_latency.iter().find(|(node_id, _)| *node_id == id).map_or(0, |(_, lat)| *lat)
     }
 }
 
@@ -107,8 +101,8 @@ pub(crate) fn solve_dag_delays_in_place(
     Ok(total_latency)
 }
 
-/// Computes topological order, arrival latencies, compensation delays per directed edge, and
-/// overall graph latency for a weighted DAG. Rejects cycles and unknown/duplicate node IDs.
+/// Computes topological order, compensation delays per directed edge, and overall graph latency
+/// for a weighted DAG. Rejects cycles and unknown/duplicate node IDs.
 pub fn compute_pdc(nodes: &[PdcNode]) -> Result<PdcPlan, String> {
     let mut own_latency = Vec::with_capacity(nodes.len());
     for (idx, node) in nodes.iter().enumerate() {
@@ -135,14 +129,13 @@ pub fn compute_pdc(nodes: &[PdcNode]) -> Result<PdcPlan, String> {
         solve_dag_delays_in_place(&own_latency, &edges, &mut edge_delay_vals, &mut in_degree, &mut topo, &mut arrival).map_err(str::to_string)?;
 
     let topo_order = topo.iter().map(|&idx| nodes[idx].id).collect();
-    let arrival_latency = nodes.iter().enumerate().map(|(idx, node)| (node.id, arrival[idx])).collect();
     let edge_delays = edges
         .iter()
         .enumerate()
         .map(|(edge_idx, &(from, to))| PdcEdgeDelay { from: nodes[from].id, to: nodes[to].id, delay_samples: edge_delay_vals[edge_idx] })
         .collect();
 
-    Ok(PdcPlan { topo_order, arrival_latency, edge_delays, total_latency })
+    Ok(PdcPlan { topo_order, edge_delays, total_latency })
 }
 
 /// Pre-allocated, lock-free stereo delay line with 10 ms click-free crossfade on delay changes.
@@ -267,9 +260,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(plan.total_latency, 512);
-        assert_eq!(plan.arrival_of(0), 0);
-        assert_eq!(plan.arrival_of(16), 0);
-        assert_eq!(plan.arrival_of(master), 512);
         assert_eq!(plan.delay_for_edge(0, master), 512);
         assert_eq!(plan.delay_for_edge(16, master), 0);
     }
@@ -289,8 +279,6 @@ mod tests {
         // Parallel send 16 -> 20 -> 2: 100 + 250 = 350 -> edge 20->2 needs +50.
         // Direct 16 -> 2: 100 -> edge 16->2 needs +300.
         // Edge 1 -> 3: node 1 takes 128, node 2 finishes at 464 -> edge 1->3 needs +336.
-        assert_eq!(plan.arrival_of(20), 100);
-        assert_eq!(plan.arrival_of(2), 400);
         assert_eq!(plan.delay_for_edge(16, 20), 0);
         assert_eq!(plan.delay_for_edge(16, 2), 300);
         assert_eq!(plan.delay_for_edge(20, 2), 50);

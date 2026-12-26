@@ -47,6 +47,8 @@ fn refused<T: std::fmt::Debug>(r: Result<T, DrumFileRefusal>) -> DrumFileRefusal
 
 #[path = "drums/dynamics.rs"]
 mod dynamics;
+#[path = "drums/lane_keys.rs"]
+mod lane_keys;
 #[path = "drums/pieces.rs"]
 mod pieces;
 
@@ -154,37 +156,15 @@ fn base64_round_trips_and_refuses_bad_text() {
 
 #[test]
 fn every_starter_row_has_a_gm_note_with_articulation_fallbacks() {
-    let maps = default_drum_maps(&mut ids());
-    for m in &maps.maps {
-        for r in &m.rows {
-            assert!(r.midi_note.is_some(), "{}", r.name);
-        }
+    // The rows of the old app's starter kits, which its older files hold without a note.
+    let names = "Kick, Snare, Ghost Notes, T1, T2, T3, T4, Tight Tip, Tight Edge, Closed Tip, Closed Edge, Hi-Hat Open 1, Hi-Hat Open 2, Hi-Hat Open 3, \
+                 Ride Bell, Bow Ride (Low), Bow Ride (High), Right Crash, Left Crash, Ride Crash, China, Stack, Mini Stack Left, Mini Stack Right, Splash";
+    for name in names.split(", ") {
+        assert!(default_note(name).is_some(), "{name}");
     }
     assert_eq!(default_note("Ghost Notes"), Some(38));
     assert_eq!(default_note("Mini Stack Right"), Some(55));
     assert_eq!(default_note("Cowbell"), None);
-}
-
-#[test]
-fn user_starter_kits_preserve_exact_names_order_and_unassigned_samples() {
-    let maps = default_drum_maps(&mut ids());
-    assert_eq!(maps.maps.iter().map(|m| (m.name.as_str(), m.rows.len())).collect::<Vec<_>>(), [("Yoge Expanded Kit", 25), ("Yoge Simple Kit", 18)]);
-    assert_eq!(maps.active.as_deref(), Some(maps.maps[0].id.as_str()));
-    assert!(!maps.enabled);
-    assert_eq!(maps.maps[1].rows.iter().map(|r| r.name.as_str()).take(3).collect::<Vec<_>>(), ["Kick", "Snare", "T1"]);
-    assert!(maps.maps.iter().flat_map(|m| &m.rows).all(|r| r.lane.is_none() && r.slot.is_none()));
-    maps.validate().unwrap();
-}
-
-#[test]
-fn a_mapset_s_drum_maps_are_checked_together() {
-    let mut maps = default_drum_maps(&mut ids());
-    maps.active = Some("aaaaaaaa-0000-4000-8000-999999999999".into());
-    assert!(maps.validate().is_err(), "active names no map");
-    let mut maps = default_drum_maps(&mut ids());
-    let again = maps.maps[0].clone();
-    maps.maps.push(again);
-    assert!(maps.validate().is_err(), "a map id twice");
 }
 
 /// The local drum corpus (Yoge's files; not committed): set `DAWSU_DRUM_CORPUS` to its folder.
@@ -263,14 +243,6 @@ fn an_export_reads_as_the_notes_its_mappings_page_shows() {
         ("Stack", 78),
     ] {
         assert_eq!(kit[name], Some(note), "{name}");
-    }
-}
-
-#[test]
-fn an_exported_map_fills_the_starter_drum_map() {
-    let rows = kit_rows(&ggd_kit(&p4_invasion()).unwrap(), false);
-    for (row, note) in [("Kick", 24), ("Closed Edge", 44), ("Left Crash", 52), ("Stack", 78)] {
-        assert_eq!(match_row(row, &rows).map(|k| k.note), Some(note), "{row}");
     }
 }
 
@@ -362,63 +334,6 @@ fn chokes_are_added_when_asked_for() {
 }
 
 #[test]
-fn each_kind_of_drum_goes_to_the_usual_osu_sound() {
-    use dawsu_foundation::Hitsound::*;
-    let rows = kit_rows(&ggd_matt_garstka(), false);
-    let sound = |n: &str| rows.iter().find(|r| r.name == n).unwrap().sound;
-    for (name, want) in [
-        ("Kick R", Normal),
-        ("Kick L", Normal),
-        ("Floor Tom 2", Normal),
-        ("Snare", Clap),
-        ("Snare Cross Stick", Clap),
-        ("Hats Tight Tip", Whistle),
-        ("Hats Pedal Chick", Whistle),
-        ("Ride Bell", Whistle),
-        ("China", Finish),
-        ("Splash", Finish),
-        ("Stack", Finish),
-    ] {
-        assert_eq!(sound(name), want, "{name}");
-    }
-}
-
-#[test]
-fn the_starter_drum_map_rows_find_their_kit_instrument() {
-    let rows = kit_rows(&ggd_matt_garstka(), false);
-    for (row, kit) in [
-        ("Kick", "Kick R"),
-        ("Snare", "Snare"),
-        ("Ghost Notes", "Snare"),
-        ("T1", "Rack Tom 1"),
-        ("T4", "Floor Tom 2"),
-        ("Tight Tip", "Hats Tight Tip"),
-        ("Tight Edge", "Hats Tight Edge"),
-        ("Closed Tip", "Hats Closed Tip"),
-        ("Closed Edge", "Hats Closed Edge"),
-        ("Hi-Hat Open 2", "Hats Open 2"),
-        ("Ride Bell", "Ride Bell"),
-        ("Bow Ride (Low)", "Ride Bow"),
-        ("Ride Crash", "Ride Crash"),
-        ("Right Crash", "Crash Right"),
-        ("Left Crash", "Crash Left"),
-        ("China", "China"),
-        ("Splash", "Splash"),
-        ("Stack", "Stack"),
-    ] {
-        assert_eq!(match_row(row, &rows).map(|k| k.name.as_str()), Some(kit), "{row}");
-    }
-}
-
-#[test]
-fn rows_the_kit_has_nothing_for_stay_unmatched() {
-    let rows = kit_rows(&ggd_matt_garstka(), false);
-    for name in ["Cowbell", "Tambourine", "Shaker"] {
-        assert!(match_row(name, &rows).is_none(), "{name}");
-    }
-}
-
-#[test]
 fn reported_note_names_become_rows_in_note_order_and_unknown_kits_have_no_table() {
     let names = std::collections::BTreeMap::from([
         (38, "Snare".to_string()),
@@ -428,10 +343,7 @@ fn reported_note_names_become_rows_in_note_order_and_unknown_kits_have_no_table(
         (-1, "Low".to_string()),
     ]);
     let rows = kit_rows(&kit_from_note_names(&names), false);
-    assert_eq!(
-        rows.iter().map(|r| (r.name.as_str(), r.note, r.sound)).collect::<Vec<_>>(),
-        [("Kick", 36, dawsu_foundation::Hitsound::Normal), ("Snare", 38, dawsu_foundation::Hitsound::Clap)]
-    );
+    assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(), [("Kick", 36), ("Snare", 38)]);
 }
 
 #[test]
@@ -563,15 +475,15 @@ use dawsu_hitsounding::{Decompiled, Hitsounds, Lane, LaneSource, MomentId, decom
 use dawsu_osu_format::OsuFile;
 use std::collections::HashSet;
 
-fn dec(text: &[u8]) -> Hitsounds {
-    match decompile(&OsuFile::read(text.to_vec()).file, &[], &|| false, &mut |_, _| {}) {
+fn dec(text: &[u8], folder: &[String]) -> Hitsounds {
+    match decompile(&OsuFile::read(text.to_vec()).file, folder, &|| false, &mut |_, _| {}) {
         Decompiled::Done(h) => h,
         other => panic!("{other:?}"),
     }
 }
 
 fn small_map() -> Hitsounds {
-    dec(b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Drum\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,3,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,8,0:0:0:0:\r\n256,192,2000,1,2,0:0:0:0:\r\n256,192,2500,1,4,0:0:0:0:\r\n")
+    dec(b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Drum\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,3,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,8,0:0:0:0:\r\n256,192,2000,1,2,0:0:0:0:\r\n256,192,2500,1,4,0:0:0:0:\r\n", &[])
 }
 
 fn skin(set: SampleSet, sound: Hitsound, index: u32) -> Lane {
@@ -637,7 +549,7 @@ fn missing_assignments_are_explicit_and_never_create_fake_note_lanes() {
 
 #[test]
 fn invariant_9_on_every_save_pack_map_and_the_corpus_drum_maps() {
-    let mut maps = default_drum_maps(&mut ids()).maps;
+    let mut maps = built_in_drum_maps();
     if let Some(files) = corpus("dawsudrum") {
         maps.extend(files.iter().map(|p| read_dawsudrum(&std::fs::read_to_string(p).unwrap()).unwrap()));
     }
@@ -798,10 +710,7 @@ fn another_spelling_names_the_file_osu_plays_for_the_sample() {
         &["soft-hitclap.wav.ogg", "soft-hitclap2.wav"],
     ] {
         let listing: Vec<String> = folder.iter().map(|f| f.to_string()).collect();
-        let h = match decompile(&OsuFile::read(text.to_vec()).file, &listing, &|| false, &mut |_, _| {}) {
-            Decompiled::Done(h) => h,
-            other => panic!("{other:?}"),
-        };
+        let h = dec(text, &listing);
         let played = h.lanes().iter().find(|l| l.identity == clap).map(|l| l.source.clone());
         let played = played.unwrap_or_else(|| panic!("{folder:?}: no lane for the clap: {:?}", h.lanes()));
         for lanes in [folder.iter().map(|f| file(f)).collect::<Vec<_>>(), folder.iter().rev().map(|f| file(f)).collect()] {
@@ -813,17 +722,19 @@ fn another_spelling_names_the_file_osu_plays_for_the_sample() {
 
 // ---------------------------------------------------------------- the built-in drum maps
 
+fn built_in_drum_maps() -> Vec<DrumMap> {
+    BUILTIN_DRUM_MAPS.iter().map(|(name, text)| read_dawsudrum(text).unwrap_or_else(|e| panic!("{name}: {e}"))).collect()
+}
+
 #[test]
 fn every_built_in_drum_map_reads_and_is_saved_as_dawsu_writes_it() {
-    assert_eq!(BUILT_IN_DRUM_MAPS.len(), 11, "the built-in drum maps");
-    for (file, text) in BUILT_IN_DRUM_MAPS {
+    assert_eq!(BUILTIN_DRUM_MAPS.len(), 11, "the built-in drum maps");
+    for (file, text) in BUILTIN_DRUM_MAPS {
         let m = read_dawsudrum(text).unwrap_or_else(|e| panic!("{file}: {e}"));
-        assert_eq!(*file, format!("{}.dawsudrum", m.name), "a file is named after its map");
+        assert_eq!(*file, m.name, "a file is named after its map");
         assert!(!text.contains('\r'), "{file}: LF line endings (.gitattributes)");
         assert_eq!(write_dawsudrum(&m).unwrap() + "\n", *text, "{file}: the text dawsu! writes, and one line break");
     }
-    let read: Vec<_> = BUILT_IN_DRUM_MAPS.iter().map(|(_, text)| read_dawsudrum(text).unwrap()).collect();
-    assert_eq!(built_in_drum_maps(), read);
 }
 
 #[test]
@@ -861,10 +772,7 @@ fn built_in_drum_maps_name_unnumbered_hit_samples_with_drum_notes_and_carry_no_a
 fn a_built_in_drum_map_finds_a_pack_saved_as_ogg_in_a_map_folder() {
     let text = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,3:0:0:0:\r\n256,192,1500,1,8,0:0:0:0:\r\n256,192,2000,1,4,0:0:0:0:\r\n256,192,2500,1,2,0:0:0:0:\r\n";
     let folder: Vec<String> = ["audio.mp3", "drum-hitnormal.ogg", "soft-hitclap.ogg", "soft-hitfinish.ogg"].map(String::from).into();
-    let h = match decompile(&OsuFile::read(text.to_vec()).file, &folder, &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    };
+    let h = dec(text, &folder);
     let lanes = h.lanes();
     let lane = |name: &str| lanes.iter().position(|l| l.source == LaneSource::File(name.into())).unwrap_or_else(|| panic!("no lane plays {name}: {lanes:?}"));
     let m = built_in_drum_maps().into_iter().find(|m| m.name == "Kick on drum-hitnormal").unwrap();

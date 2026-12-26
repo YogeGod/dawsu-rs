@@ -1,13 +1,9 @@
 //! Export preview slot, running worker handle, status projection, and deferred manifest commit.
 
 use super::check::Worker;
-#[cfg(test)]
-use super::transaction;
-use super::{ExportOptions, PreviewOrigin, Stale, hitsound_only, osz};
+use super::{ExportOptions, PreviewOrigin, hitsound_only, osz};
 use crate::{OutputProblem, export_manifest, output};
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(test)]
-use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -84,7 +80,6 @@ pub(crate) struct Slot {
     pub(super) osz_write: Option<mpsc::Receiver<osz::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
     pub(crate) stamp: Option<String>,
-    pub(crate) pending_manifest: Option<PendingManifestCommit>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
     pub(super) write_id: Option<u64>,
     /// Where the last hitsound-only Export wrote, for Open folder. Kept when Export closes.
@@ -92,7 +87,7 @@ pub(crate) struct Slot {
     /// The last Export write's result: files written, or why nothing was.
     pub(super) written: Option<usize>,
     pub(super) write_error: Option<String>,
-    /// Default-copy choices carried over between previews, and what the last write wrote.
+    /// Default-copy choices carried over between previews.
     pub(crate) copies: crate::default_copies::Choices,
     /// What the running Direct write does, for its message.
     pub(crate) exported: Option<crate::output::Exported>,
@@ -165,11 +160,6 @@ impl Slot {
         self.copies.write.clear();
     }
 
-    #[cfg(test)]
-    pub(super) fn finish_manifest_worker(&mut self, data: &Path) {
-        self.cleanup_work = transaction::commit(data, self.pending_manifest.take().unwrap()).unwrap();
-    }
-
     /// Collects the clean-up's report once its worker finished.
     pub(super) fn poll_cleanup(&mut self) -> bool {
         let Some(job) = &self.cleanup_job else { return false };
@@ -220,7 +210,6 @@ pub struct ExportStatus<'a> {
     pub preview: Option<&'a ExportPreview>,
     /// The preview was made from another difficulty or an older edit.
     pub stale: bool,
-    pub stale_reason: Option<Stale>,
     /// Options wait for main's job or a drag to end.
     pub waiting: bool,
     pub running: bool,

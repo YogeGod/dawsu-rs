@@ -1,13 +1,11 @@
-//! Import [`TimedMidi`] tracks into [`KeysoundTrack`]s and [`KeysoundDocument`]s.
+//! Import [`TimedMidi`] tracks into [`KeysoundTrack`]s.
 //!
 //! Follows TDD Responsibility 7 (one track per MIDI track and channel) and Invariant 6
 //! (importing the same MIDI file twice gives equal tracks), with General MIDI channel 9
 //! (0-indexed, i.e. MIDI Channel 10) automatically flagged as a drum track.
 
-use crate::model::{
-    DEFAULT_TICKS_PER_QUARTER, EditorTimeSignature, InstrumentSettings, KeysoundDocument, KeysoundNote, KeysoundTrack, SustainSpan, TempoPoint,
-};
-use dawsu_foundation::{TimeDivision, TimedMidi};
+use crate::model::{InstrumentSettings, KeysoundNote, KeysoundTrack, SustainSpan};
+use dawsu_foundation::TimedMidi;
 use std::collections::BTreeMap;
 
 /// General MIDI percussion channel (0-indexed; Channel 10 in 1-based MIDI numbering).
@@ -98,33 +96,10 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
     out
 }
 
-/// Imports a [`TimedMidi`] into a complete [`KeysoundDocument`] including its tempo map and
-/// editor-only time signatures.
-pub fn import_timed_midi(timed: &TimedMidi) -> KeysoundDocument {
-    let ticks_per_quarter = match timed.division {
-        TimeDivision::TicksPerQuarter(tpq) => tpq,
-        TimeDivision::Smpte { .. } => DEFAULT_TICKS_PER_QUARTER,
-    };
-
-    let tempo_points = timed.tempo_map.changes().iter().map(|c| TempoPoint { tick: c.tick, time_ms: c.time_ms, us_per_quarter: c.us_per_quarter }).collect();
-
-    let time_signatures = if timed.time_signatures.is_empty() {
-        vec![EditorTimeSignature { time_ms: 0.0, numerator: 4, denominator: 4 }]
-    } else {
-        timed
-            .time_signatures
-            .iter()
-            .map(|ts| EditorTimeSignature { time_ms: ts.time_ms, numerator: ts.signature.numerator, denominator: ts.signature.denominator })
-            .collect()
-    };
-
-    KeysoundDocument { tracks: import_midi_tracks(timed), ticks_per_quarter, tempo_points, time_signatures, bookmarks: Vec::new() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_foundation::{MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiTrack, TimeSignature};
+    use dawsu_foundation::{MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiTrack, TimeDivision, TimeSignature};
 
     fn sample_multichannel_midi() -> TimedMidi {
         let track0 = MidiTrack {
@@ -158,22 +133,22 @@ mod tests {
     #[test]
     fn imports_one_track_per_midi_track_and_channel_with_drum_detection() {
         let timed = sample_multichannel_midi();
-        let doc = import_timed_midi(&timed);
+        let tracks = import_midi_tracks(&timed);
 
-        assert_eq!(doc.tracks.len(), 2);
-        assert_eq!(doc.tracks[0].channel, 0);
-        assert!(!doc.tracks[0].is_drum);
-        assert_eq!(doc.tracks[0].instrument.program, Some(4));
-        assert_eq!(doc.tracks[0].name, "Keys & Kit (Ch 1)");
-        assert_eq!(doc.tracks[0].notes.len(), 1);
-        assert_eq!(doc.tracks[0].notes[0].pitch, 60);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].channel, 0);
+        assert!(!tracks[0].is_drum);
+        assert_eq!(tracks[0].instrument.program, Some(4));
+        assert_eq!(tracks[0].name, "Keys & Kit (Ch 1)");
+        assert_eq!(tracks[0].notes.len(), 1);
+        assert_eq!(tracks[0].notes[0].pitch, 60);
 
-        assert_eq!(doc.tracks[1].channel, 9);
-        assert!(doc.tracks[1].is_drum);
-        assert!(doc.tracks[1].instrument.is_drum);
-        assert_eq!(doc.tracks[1].name, "Keys & Kit (Ch 10)");
-        assert_eq!(doc.tracks[1].notes.len(), 1);
-        assert_eq!(doc.tracks[1].notes[0].pitch, 36);
+        assert_eq!(tracks[1].channel, 9);
+        assert!(tracks[1].is_drum);
+        assert!(tracks[1].instrument.is_drum);
+        assert_eq!(tracks[1].name, "Keys & Kit (Ch 10)");
+        assert_eq!(tracks[1].notes.len(), 1);
+        assert_eq!(tracks[1].notes[0].pitch, 36);
     }
 
     #[test]

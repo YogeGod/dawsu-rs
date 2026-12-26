@@ -76,6 +76,14 @@ fn press(harness: &mut Harness<'_, Native>, key: egui::Key) {
     settle(harness);
 }
 
+/// The left button goes down and up at `at`, one step for each.
+fn press_and_release(harness: &mut Harness<'_, Native>, at: egui::Pos2) {
+    for pressed in [true, false] {
+        harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
+        harness.step();
+    }
+}
+
 /// The unfolded song's folder name.
 fn open(harness: &Harness<'_, Native>) -> Option<String> {
     let folder = harness.state().start.list.open_folder()?;
@@ -153,10 +161,7 @@ fn a_double_click_opens_the_mapset() {
     let at = harness.get_by_label("Song: Alpha").rect().left_center() + vec2(120.0, 0.0);
     harness.event(egui::Event::PointerMoved(at));
     for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-            harness.step();
-        }
+        press_and_release(&mut harness, at);
     }
     step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
     assert!(harness.state().app.document().unwrap().path.to_string_lossy().contains("[Hitsounds]"), "the hitsound difficulty opens");
@@ -185,10 +190,7 @@ fn a_double_click_opens_the_song_it_started_on() {
         harness.event(egui::Event::PointerMoved(at));
         harness.step();
         for _ in 0..2 {
-            for pressed in [true, false] {
-                harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-                harness.step();
-            }
+            press_and_release(&mut harness, at);
             harness.run_steps(6);
         }
         match opens {
@@ -221,10 +223,7 @@ fn a_double_click_in_the_songs_folder_opens_what_that_row_opens() {
     harness.event(egui::Event::PointerMoved(at));
     harness.step();
     for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-            harness.step();
-        }
+        press_and_release(&mut harness, at);
         harness.run_steps(4);
     }
     step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
@@ -246,10 +245,7 @@ fn a_song_low_in_the_window_scrolls_into_sight_as_it_unfolds() {
         assert!(view.bottom() - lowest.bottom() < lines::ROW_H, "{lowest:?} in {view:?}");
         let at = lowest.left_center() + vec2(140.0, 0.0);
         harness.event(egui::Event::PointerMoved(at));
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() });
-            harness.step();
-        }
+        press_and_release(&mut harness, at);
         settle(&mut harness);
         harness.run_steps(30);
         let shown = harness.state().start.list.open_rect.unwrap();

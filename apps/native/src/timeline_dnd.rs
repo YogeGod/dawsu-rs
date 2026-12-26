@@ -260,7 +260,6 @@ pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes:
 /// Active vertical drag-to-reorder gesture on one or more selected timeline lane headers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaneReorderDrag {
-    pub lane_idx: usize,
     pub moving_lanes: Vec<usize>,
     pub moving_keys: Vec<String>,
     pub group: Option<&'static str>,
@@ -335,13 +334,8 @@ fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes
 }
 
 /// Returns whether `x` lies in a movable lane header's drag zone (left number/icon strip or
-/// lane name zone, excluding M/S, family fold arrow, VST tag, and +/- buttons).
-#[cfg(test)]
-pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32) -> bool {
-    in_lane_reorder_zone_with_merge(geom, row, x, None)
-}
-
-/// Like [`in_lane_reorder_zone`], also excluding an active amber sample-set merge pill span.
+/// lane name zone, excluding M/S, family fold arrow, VST tag, +/- buttons, and an active amber
+/// sample-set merge pill span).
 pub fn in_lane_reorder_zone_with_merge(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32, merge_badge: Option<(f32, f32)>) -> bool {
     if let Some((badge_left, badge_right)) = merge_badge
         && x >= badge_left
@@ -442,7 +436,7 @@ pub fn handle_lane_reorder(
                         moving_lanes.push(lane_idx);
                     }
                     let moving_keys = moving_lanes.iter().map(|&i| lanes.rows[i].colour_key.clone()).collect();
-                    *drag_state = Some(LaneReorderDrag { lane_idx, moving_lanes, moving_keys, group: row.group, origin_y: p.y, dragging: false, target: None });
+                    *drag_state = Some(LaneReorderDrag { moving_lanes, moving_keys, group: row.group, origin_y: p.y, dragging: false, target: None });
                 }
             }
         }
@@ -731,43 +725,24 @@ mod tests {
 
     fn sample_row(can_replace: bool) -> Row {
         Row {
-            scene_row: 0,
             key: "k".into(),
-            members: vec![0],
             keys: vec!["k".into()],
             colour_key: "Skin|normal-hitnormal".into(),
             member_colour_keys: vec!["Skin|normal-hitnormal".into()],
-            colour: None,
-            name: "Hit".into(),
-            caption: None,
-            set: "Normal".into(),
             icon: LaneIcon::Normal,
             group: Some("normal"),
-            muted: false,
-            solo: false,
-            family: None,
-            family_head: false,
-            layer: false,
             can_add_layer: true,
             remove: Some(true),
             can_replace,
             default_name: "Hit".into(),
-            hit_count: 0,
             source_key: "k".into(),
-            vst: None,
-            hits_ms: Vec::new(),
-            volumes: Vec::new(),
-            gains: Vec::new(),
-            on_object: Vec::new(),
-            selected: Vec::new(),
-            hit_colors: Vec::new(),
-            piece: None,
+            ..crate::inspector::tests::row("Hit", "Normal", &[], &[])
         }
     }
 
-    #[test]
-    fn hit_test_rejects_non_replaceable_lane_and_outside_positions() {
-        let geom = LaneDropGeometry {
+    /// Two rows of 40 px from y 200 on, with the header from x 100 to 340.
+    fn two_row_geometry() -> LaneDropGeometry {
+        LaneDropGeometry {
             timeline: Rect::from_min_max(Pos2::new(100.0, 80.0), Pos2::new(900.0, 700.0)),
             outer: Rect::from_min_max(Pos2::new(100.0, 200.0), Pos2::new(900.0, 500.0)),
             time_left: 340.0,
@@ -775,16 +750,26 @@ mod tests {
             row_h: 40.0,
             first_slot: 0,
             last_slot: 1,
-        };
-        let lanes = Lanes {
-            rows: vec![sample_row(false), sample_row(true)],
-            header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)],
-            others: Default::default(),
-            overview: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
-        };
+        }
+    }
+
+    /// Rows of 40 px from y 100 on, with a 250 px header at the left edge.
+    fn header_250_geometry(last_slot: usize) -> LaneDropGeometry {
+        LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
+            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
+            time_left: 250.0,
+            rows_top: 100.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot,
+        }
+    }
+
+    #[test]
+    fn hit_test_rejects_non_replaceable_lane_and_outside_positions() {
+        let geom = two_row_geometry();
+        let lanes = Lanes { rows: vec![sample_row(false), sample_row(true)], header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)], ..Default::default() };
         // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
         assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 220.0), true), None);
         // Outside timeline rect (e.g. Browser or Inspector) returns None.
@@ -800,23 +785,11 @@ mod tests {
 
     #[test]
     fn hit_test_targets_unmapped_drum_rows_instead_of_adding_unrelated_lanes() {
-        let geom = LaneDropGeometry {
-            timeline: Rect::from_min_max(Pos2::new(100.0, 80.0), Pos2::new(900.0, 700.0)),
-            outer: Rect::from_min_max(Pos2::new(100.0, 200.0), Pos2::new(900.0, 500.0)),
-            time_left: 340.0,
-            rows_top: 200.0,
-            row_h: 40.0,
-            first_slot: 0,
-            last_slot: 1,
-        };
+        let geom = two_row_geometry();
         let lanes = Lanes {
             rows: vec![sample_row(true)],
             header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
-            others: Default::default(),
-            overview: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
+            ..Default::default()
         };
         assert!(matches!(
             hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
@@ -829,46 +802,31 @@ mod tests {
 
     #[test]
     fn reorder_zone_excludes_family_arrow_vst_tag_and_plus_minus() {
-        let geom = LaneDropGeometry {
-            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
-            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
-            time_left: 250.0,
-            rows_top: 100.0,
-            row_h: 40.0,
-            first_slot: 0,
-            last_slot: 0,
-        };
+        let geom = header_250_geometry(0);
+        let draggable = |row: &Row, x: f32| in_lane_reorder_zone_with_merge(&geom, row, x, None);
         let mut row = sample_row(true);
         row.family_head = true;
         row.vst = Some(true);
         // Left handle strip (< 60) is draggable; M/S (62..114) is not.
-        assert!(in_lane_reorder_zone(&geom, &row, 20.0));
-        assert!(!in_lane_reorder_zone(&geom, &row, 70.0));
+        assert!(draggable(&row, 20.0));
+        assert!(!draggable(&row, 70.0));
         // Family fold arrow (120..134) must not start a reorder drag.
-        assert!(!in_lane_reorder_zone(&geom, &row, 126.0));
+        assert!(!draggable(&row, 126.0));
         // Name zone (134..right-2) is draggable (right = 250-4-22-18-30 = 176).
-        assert!(in_lane_reorder_zone(&geom, &row, 150.0));
+        assert!(draggable(&row, 150.0));
         // VST tag (176..206) must not start a reorder drag.
-        assert!(!in_lane_reorder_zone(&geom, &row, 185.0));
+        assert!(!draggable(&row, 185.0));
         // Without the VST tag the name zone grows to the + button (right = 250-4-22-18 = 206):
         // the name is draggable, + (206..224) and − (224..246) are not.
         row.vst = None;
-        assert!(in_lane_reorder_zone(&geom, &row, 185.0));
-        assert!(!in_lane_reorder_zone(&geom, &row, 210.0));
-        assert!(!in_lane_reorder_zone(&geom, &row, 230.0));
+        assert!(draggable(&row, 185.0));
+        assert!(!draggable(&row, 210.0));
+        assert!(!draggable(&row, 230.0));
     }
 
     #[test]
     fn reorder_zone_with_merge_excludes_amber_merge_pill() {
-        let geom = LaneDropGeometry {
-            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
-            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
-            time_left: 250.0,
-            rows_top: 100.0,
-            row_h: 40.0,
-            first_slot: 0,
-            last_slot: 0,
-        };
+        let geom = header_250_geometry(0);
         let row = sample_row(true);
         let with_merge = crate::timeline::header_layout::header_slots_with_merge(geom.outer.left(), geom.time_left, &row, 4);
         let badge = with_merge.merge_badge.expect("merge pill fits at 250 px");
@@ -878,15 +836,7 @@ mod tests {
 
     #[test]
     fn resolve_reorder_target_handles_contiguous_and_non_contiguous_multi_lane_blocks() {
-        let geom = LaneDropGeometry {
-            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
-            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
-            time_left: 250.0,
-            rows_top: 100.0,
-            row_h: 40.0,
-            first_slot: 0,
-            last_slot: 3,
-        };
+        let geom = header_250_geometry(3);
         let make_row = |key: &str| {
             let mut r = sample_row(true);
             r.colour_key = key.into();
@@ -895,16 +845,11 @@ mod tests {
         let lanes = Lanes {
             rows: vec![make_row("a"), make_row("b"), make_row("c"), make_row("d")],
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2), HeaderRow::Lane(3)],
-            others: Default::default(),
-            overview: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
+            ..Default::default()
         };
 
         // Contiguous block [a, b]: dropping above a, between a/b, or before c is a no-op; before d or after d moves.
         let contiguous = LaneReorderDrag {
-            lane_idx: 0,
             moving_lanes: vec![0, 1],
             moving_keys: vec!["a".into(), "b".into()],
             group: Some("normal"),
@@ -922,7 +867,6 @@ mod tests {
 
         // Non-contiguous block [a, c]: dropping right above c still uses non-moving anchor "d".
         let non_contig = LaneReorderDrag {
-            lane_idx: 0,
             moving_lanes: vec![0, 2],
             moving_keys: vec!["a".into(), "c".into()],
             group: Some("normal"),
@@ -974,7 +918,6 @@ mod tests {
             ..Default::default()
         };
         let drag = |lane_idx: usize, key: &str| LaneReorderDrag {
-            lane_idx,
             moving_lanes: vec![lane_idx],
             moving_keys: vec![key.into()],
             group: None,

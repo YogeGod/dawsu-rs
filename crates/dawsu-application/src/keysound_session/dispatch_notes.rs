@@ -83,14 +83,6 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             let note = track.notes.get_mut(index).ok_or("Note index out of range")?;
             note.end_ms = end_ms.max(note.start_ms + 20.0);
         }
-        "delete_note" => {
-            let id = track_id.ok_or("Missing trackId")?;
-            let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
-            let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
-            if index < track.notes.len() {
-                track.notes.remove(index);
-            }
-        }
         // The roll's Erase drag: every note it crossed, as one undo step.
         "delete_notes" => {
             let id = track_id.ok_or("Missing trackId")?;

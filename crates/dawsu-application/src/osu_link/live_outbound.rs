@@ -415,6 +415,21 @@ mod tests {
         reject_up: Option<bool>,
     }
 
+    impl FakeWindowSys {
+        /// osu!'s editor is window 42 and has [Insane] open. dawsu!, window 1, is in front.
+        fn with_editor() -> Self {
+            Self {
+                windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
+                foreground: 1,
+                allow_focus: true,
+                keys: Vec::new(),
+                space_held_ms: 0,
+                stalled: false,
+                reject_up: None,
+            }
+        }
+    }
+
     impl OsuWindowSystem for FakeWindowSys {
         fn responsive(&mut self, _: isize) -> bool {
             !self.stalled
@@ -456,15 +471,7 @@ mod tests {
     #[test]
     fn restart_latency_keeps_the_raised_editor_until_the_confirmed_toggle() {
         use std::time::Duration;
-        let mut sys = FakeWindowSys {
-            windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
-            foreground: 42,
-            allow_focus: true,
-            keys: Vec::new(),
-            space_held_ms: 0,
-            stalled: false,
-            reject_up: None,
-        };
+        let mut sys = FakeWindowSys { foreground: 42, ..FakeWindowSys::with_editor() };
         for ms in [0, 40, 84] {
             assert!(!finish_seek_focus(&mut sys, 1, 42, Some(Duration::from_millis(ms))));
             assert_eq!(sys.foreground, 42);
@@ -486,15 +493,7 @@ mod tests {
 
     #[test]
     fn stalled_editor_with_stale_title_never_receives_space() {
-        let mut sys = FakeWindowSys {
-            windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
-            foreground: 1,
-            allow_focus: true,
-            keys: Vec::new(),
-            space_held_ms: 0,
-            stalled: true,
-            reject_up: None,
-        };
+        let mut sys = FakeWindowSys { stalled: true, ..FakeWindowSys::with_editor() };
         assert!(responsive_editor(&mut sys, "Song [Insane]").is_err());
         let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
         assert!(sys.keys.is_empty(), "sent keys to stalled editor");
@@ -505,15 +504,7 @@ mod tests {
     #[test]
     fn refused_press_or_release_is_reported_without_repeating_the_toggle() {
         for up in [false, true] {
-            let mut sys = FakeWindowSys {
-                windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
-                foreground: 1,
-                allow_focus: true,
-                keys: Vec::new(),
-                space_held_ms: 0,
-                stalled: false,
-                reject_up: Some(up),
-            };
+            let mut sys = FakeWindowSys { reject_up: Some(up), ..FakeWindowSys::with_editor() };
             let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
             assert!(result.is_err());
             assert_eq!(sys.keys.iter().filter(|(_, released)| !released).count(), 1);
@@ -528,29 +519,13 @@ mod tests {
         assert!(!window_title_matches_expected("osu!  - Camellia - Song (Mapper) [Hard].osu", "Song [Insane]"));
         assert!(!window_title_matches_expected("Notepad - Song [Insane]", "Song [Insane]"));
 
-        let mut sys = FakeWindowSys {
-            windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
-            foreground: 1,
-            allow_focus: true,
-            keys: Vec::new(),
-            space_held_ms: 0,
-            stalled: false,
-            reject_up: None,
-        };
+        let mut sys = FakeWindowSys::with_editor();
         play_pause_stable_with(&mut sys, "Song [Insane]", None).unwrap();
         assert_eq!(sys.foreground, 1);
         assert_eq!(sys.keys, vec![(VK_SPACE, false), (VK_SPACE, true)]);
 
         assert!((60..=80).contains(&sys.space_held_ms), "stable missed short presses during focus handoff: {} ms", sys.space_held_ms);
-        let mut blocked = FakeWindowSys {
-            windows: vec![(42, "osu!  - Camellia - Song (Mapper) [Insane].osu".into())],
-            foreground: 1,
-            allow_focus: false,
-            keys: Vec::new(),
-            space_held_ms: 0,
-            stalled: false,
-            reject_up: None,
-        };
+        let mut blocked = FakeWindowSys { allow_focus: false, ..FakeWindowSys::with_editor() };
         assert!(play_pause_stable_with(&mut blocked, "Song [Insane]", None).is_err());
         assert!(blocked.keys.is_empty());
         sys.foreground = 42;

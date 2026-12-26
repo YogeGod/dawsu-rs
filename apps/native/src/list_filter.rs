@@ -327,54 +327,25 @@ mod tests {
     fn capture_unfocused_keys_records_letters_backspace_and_escape() {
         let ctx = egui::Context::default();
         let mut query = String::new();
-        ctx.run_ui(
-            egui::RawInput {
-                events: vec![
-                    egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE },
-                    egui::Event::Key { key: egui::Key::R, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE },
-                ],
-                ..Default::default()
-            },
-            |ui| {
-                capture_unfocused_keys(ui.ctx(), &mut query);
-            },
-        )
-        .textures_delta
-        .clear();
+        // One frame with these key presses; true when an Escape is left for the popup.
+        let press = |keys: &[egui::Key], query: &mut String| {
+            let event = |&key: &egui::Key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            let mut esc_left = true;
+            ctx.run_ui(egui::RawInput { events: keys.iter().map(event).collect(), ..Default::default() }, |ui| {
+                capture_unfocused_keys(ui.ctx(), query);
+                esc_left = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
+            })
+            .textures_delta
+            .clear();
+            esc_left
+        };
+        press(&[egui::Key::P, egui::Key::R], &mut query);
         assert_eq!(query, "pr");
 
-        ctx.run_ui(
-            egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Backspace,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-                ..Default::default()
-            },
-            |ui| {
-                capture_unfocused_keys(ui.ctx(), &mut query);
-            },
-        )
-        .textures_delta
-        .clear();
+        press(&[egui::Key::Backspace], &mut query);
         assert_eq!(query, "p");
 
-        let mut esc_left = true;
-        ctx.run_ui(
-            egui::RawInput {
-                events: vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
-                ..Default::default()
-            },
-            |ui| {
-                capture_unfocused_keys(ui.ctx(), &mut query);
-                esc_left = ui.ctx().input(|i| i.key_pressed(egui::Key::Escape));
-            },
-        )
-        .textures_delta
-        .clear();
+        let esc_left = press(&[egui::Key::Escape], &mut query);
         assert_eq!(query, "");
         assert!(!esc_left, "first Escape must clear query without closing popup");
     }

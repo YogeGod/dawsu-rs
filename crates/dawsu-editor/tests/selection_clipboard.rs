@@ -42,7 +42,6 @@ fn r3_retain_passes_a_removed_primary_on_and_clears_it_when_nothing_is_left() {
 fn r3a_the_clipboard_keeps_times_relative_to_the_first_item_and_pastes_at_the_playhead() {
     let mut c = Clipboard::new();
     c.copy([(t(1500.0), "b"), (t(1000.0), "a"), (t(1750.0), "c")]);
-    assert_eq!(c.span_ms(), 750.0);
     let pasted = c.paste_at(t(4000.0));
     assert_eq!(pasted, vec![(t(4000.0), "a"), (t(4500.0), "b"), (t(4750.0), "c")]);
 }

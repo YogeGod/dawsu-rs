@@ -5,9 +5,9 @@
 //! - `Application` raw `pub` field ratchet (no new raw `pub` view fields).
 //! - Single workspace-wide 800 non-test LOC cap + legacy file ratchet (+25 LOC hotfix margin).
 //! - Standalone test files <= 1,200 LOC; no raw `fs::write(`, `DirEntry::metadata` or hand-written
-//!   `\\?\` strips in production code (legacy ratchets); Drum Detection / Node Graph stay removed.
+//!   `\\?\` strips (legacy ratchet) in production code; Drum Detection / Node Graph stay removed.
 
-use dawsu_test_support::rust_source::{cargo_production_dependencies, collect_production_rs_files, non_test_lines, non_test_loc, production_files};
+use dawsu_test_support::rust_source::{cargo_production_dependencies, non_test_lines, non_test_loc, production_files};
 use dawsu_test_support::workspace_root;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -30,38 +30,20 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
-fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
+/// Every crate in `crates/` and `apps/` with its `src` folder, except this one, which only tests use.
+fn workspace_source_roots() -> Vec<(String, PathBuf)> {
     let root = workspace_root();
-    let crates = [
-        "crates/dawsu-foundation",
-        "crates/dawsu-export",
-        "crates/dawsu-osu-format",
-        "crates/dawsu-hitsounding",
-        "crates/dawsu-keysounding",
-        "crates/dawsu-audio",
-        "crates/dawsu-audio-instruments",
-        "crates/dawsu-vst3",
-        "crates/dawsu-stems",
-        "crates/dawsu-songs",
-        "crates/dawsu-mv-client",
-        "crates/dawsu-media-pool",
-        "crates/dawsu-sound-sets",
-        "crates/dawsu-live-sync",
-        "crates/dawsu-sample-analysis",
-        "crates/dawsu-sample-editor",
-        "crates/dawsu-updater",
-        "crates/dawsu-test-helper",
-        "crates/dawsu-editor",
-        "crates/dawsu-editor-composer",
-        "crates/dawsu-application",
-        "apps/native",
-        "apps/ui-workbench",
-    ];
-    crates.into_iter().map(|rel| (rel, root.join(rel).join("src"))).collect()
-}
-
-fn dependency_names(manifest_text: &str) -> Vec<String> {
-    cargo_production_dependencies(manifest_text)
+    let mut roots = Vec::new();
+    for group in ["crates", "apps"] {
+        for entry in fs::read_dir(root.join(group)).unwrap() {
+            let dir = entry.unwrap().path();
+            if dir.join("Cargo.toml").is_file() && !dir.ends_with("dawsu-test-support") {
+                roots.push((format!("{group}/{}", dir.file_name().unwrap().to_str().unwrap()), dir.join("src")));
+            }
+        }
+    }
+    roots.sort();
+    roots
 }
 
 #[test]
@@ -124,7 +106,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
 
     for &(crate_path, allowed) in cases {
         let text = fs::read_to_string(workspace_root().join(crate_path).join("Cargo.toml")).unwrap();
-        let deps = dependency_names(&text);
+        let deps = cargo_production_dependencies(&text);
         if crate_path == "crates/dawsu-foundation" {
             assert!(deps.is_empty(), "dawsu-foundation must have zero dependencies (stdlib only), found: {deps:?}");
             continue;
@@ -141,7 +123,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
 fn dawsu_application_does_not_add_new_external_dependencies() {
     let allowed_external = ["serde", "serde_json"];
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/Cargo.toml")).unwrap();
-    for dep in dependency_names(&text) {
+    for dep in cargo_production_dependencies(&text) {
         if !dep.starts_with("dawsu-") {
             assert!(
                 allowed_external.contains(&dep.as_str()),
@@ -156,7 +138,7 @@ fn no_oncelock_result_in_production_code() {
     let root = workspace_root();
     let mut violations = Vec::new();
     for (_crate_rel, src_dir) in workspace_source_roots() {
-        for path in collect_production_rs_files(&src_dir) {
+        for path in production_files(&src_dir) {
             let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
             let text = fs::read_to_string(&path).unwrap();
             for (line_no, line) in non_test_lines(&text) {
@@ -172,29 +154,22 @@ fn no_oncelock_result_in_production_code() {
     assert!(violations.is_empty(), "never cache fallible init in OnceLock<Result<...>>:\n{}", violations.join("\n"));
 }
 
+/// The numbered `lines` of `lib.rs` between `pub struct Application {` and its closing brace.
+fn application_struct_body(lines: impl IntoIterator<Item = (usize, String)>) -> Vec<(usize, String)> {
+    let mut lines = lines.into_iter().skip_while(|(_, line)| !line.trim().starts_with("pub struct Application {"));
+    assert!(lines.next().is_some(), "could not locate `pub struct Application` in lib.rs");
+    lines.take_while(|(_, line)| line.trim() != "}").collect()
+}
+
 #[test]
 fn application_struct_does_not_add_new_raw_pub_fields() {
     let legacy_pub_fields: [&str; 0] = [];
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
-    let lines = non_test_lines(&text);
-    let mut in_app_struct = false;
-    let mut found_struct = false;
     let mut unexpected = Vec::new();
     let mut seen_legacy = BTreeSet::new();
 
-    for (line_no, line) in lines {
-        let trimmed = line.trim();
-        if !in_app_struct {
-            if trimmed.starts_with("pub struct Application {") {
-                in_app_struct = true;
-                found_struct = true;
-            }
-            continue;
-        }
-        if trimmed == "}" {
-            break;
-        }
-        if let Some(rest) = trimmed.strip_prefix("pub ") {
+    for (line_no, line) in application_struct_body(non_test_lines(&text)) {
+        if let Some(rest) = line.trim().strip_prefix("pub ") {
             let field = rest.split(':').next().unwrap_or("").trim();
             if let Some(&allowed) = legacy_pub_fields.iter().find(|&&f| f == field) {
                 seen_legacy.insert(allowed);
@@ -204,7 +179,6 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
         }
     }
 
-    assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
     let stale: Vec<&str> = legacy_pub_fields.into_iter().filter(|f| !seen_legacy.contains(f)).collect();
     assert!(stale.is_empty(), "stale legacy_pub_fields entries (ratchet down list now that fields are encapsulated): {stale:?}");
     assert!(unexpected.is_empty(), "new raw `pub` field(s) added to Application:\n{}", unexpected.join("\n"));
@@ -214,22 +188,10 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
 fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
     const MAX_TOP_LEVEL_FIELDS: usize = 15;
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
-    let mut in_app_struct = false;
-    let mut found_struct = false;
     let mut fields = Vec::new();
 
-    for line in text.lines() {
+    for (_, line) in application_struct_body(text.lines().map(str::to_owned).enumerate()) {
         let trimmed = line.trim();
-        if !in_app_struct {
-            if trimmed.starts_with("pub struct Application {") {
-                in_app_struct = true;
-                found_struct = true;
-            }
-            continue;
-        }
-        if trimmed == "}" {
-            break;
-        }
         if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') {
             continue;
         }
@@ -241,7 +203,6 @@ fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
         }
     }
 
-    assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
     assert!(!fields.is_empty(), "parsed zero top-level fields inside `pub struct Application`");
     assert!(
         fields.len() <= MAX_TOP_LEVEL_FIELDS,
@@ -266,7 +227,7 @@ fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
 
 // ---------------------------------------------------------------------------------------------
 // AGENTS.md rules that used to exist only as text (IDEA-2):
-// - standalone test files <= 1,200 LOC (+ legacy ratchet),
+// - standalone test files <= 1,200 LOC,
 // - no raw `fs::write(` in production code (use `dawsu_foundation::safe_write`),
 // - no `DirEntry::metadata` in production code (NTFS `$I30` cache),
 // - one `\\?\` stripper (`dawsu_foundation::path`),
@@ -274,18 +235,6 @@ fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
 // ---------------------------------------------------------------------------------------------
 
 const MAX_TEST_FILE_LOC: usize = 1200;
-
-/// Standalone test files that were over 1,200 lines when this ratchet was added.
-/// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] = &[];
-
-/// Production files that still call raw `fs::write(` (number of calls). Convert them to
-/// `dawsu_foundation::safe_write` and lower or remove the entry; never add new files here.
-const LEGACY_RAW_FS_WRITE: &[(&str, usize)] = &[];
-
-/// Production files that still read `DirEntry::metadata` (number of calls). Switch them to
-/// `entry.file_type()` + live `fs::metadata(&path)`; never add new files here.
-const LEGACY_DIR_ENTRY_METADATA: &[(&str, usize)] = &[];
 
 /// Production files outside `dawsu-foundation` that still strip `\\?\` themselves.
 /// Route them through `dawsu_foundation::path`; never add new files here.
@@ -448,13 +397,13 @@ fn standalone_test_files_respect_loc_cap_and_ratchet() {
         })
         .collect();
     assert!(values.contains_key("crates/dawsu-test-support/tests/architecture.rs"));
-    let failures = ratchet_failures("standalone test file LOC (split the file)", &values, LEGACY_MAX_TEST_FILE_LOC, MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);
+    let failures = ratchet_failures("standalone test file LOC (split the file)", &values, &[], MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "test-file LOC cap ({MAX_TEST_FILE_LOC}) violations:\n{}", failures.join("\n"));
 }
 
 #[test]
 fn no_new_raw_fs_write_in_production_code() {
-    let failures = hit_rule_failures("raw `fs::write(` (use dawsu_foundation::safe_write)", LEGACY_RAW_FS_WRITE, raw_fs_write_lines, |rel| {
+    let failures = hit_rule_failures("raw `fs::write(` (use dawsu_foundation::safe_write)", &[], raw_fs_write_lines, |rel| {
         rel == "crates/dawsu-foundation/src/safe_write.rs"
     });
     assert!(failures.is_empty(), "raw fs::write violations:\n{}", failures.join("\n"));
@@ -462,8 +411,7 @@ fn no_new_raw_fs_write_in_production_code() {
 
 #[test]
 fn no_new_dir_entry_metadata_in_production_code() {
-    let failures =
-        hit_rule_failures("`DirEntry::metadata` (use entry.file_type() + fs::metadata(&path))", LEGACY_DIR_ENTRY_METADATA, dir_entry_metadata_lines, |_| false);
+    let failures = hit_rule_failures("`DirEntry::metadata` (use entry.file_type() + fs::metadata(&path))", &[], dir_entry_metadata_lines, |_| false);
     assert!(failures.is_empty(), "DirEntry::metadata violations:\n{}", failures.join("\n"));
 }
 
@@ -796,7 +744,7 @@ fn gui_test_helper_release_scanners_go_red_on_planted_samples() {
 fn crates_declaring_architecture_tests_in_agents_md_have_them() {
     let root = workspace_root();
     for (rel, _) in workspace_source_roots() {
-        let agents_path = root.join(rel).join("AGENTS.md");
+        let agents_path = root.join(&rel).join("AGENTS.md");
         let Ok(agents) = fs::read_to_string(&agents_path) else {
             continue;
         };

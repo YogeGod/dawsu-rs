@@ -193,11 +193,6 @@ fn read_state(app: &mut Application, instance_id: &str) -> Option<String> {
 }
 
 impl Application {
-    #[cfg(test)]
-    pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<serde_json::Value, String>> {
-        self.jobs.async_jobs.keysounds_vst3_load_result.take()
-    }
-
     /// Finished Keysounds VST3 load result, or `None` while the background load runs.
     pub fn poll_keysounds_vst3_load(&mut self) -> Option<Result<serde_json::Value, String>> {
         if let Some(result) = self.jobs.async_jobs.keysounds_vst3_load_result.take() {
@@ -812,7 +807,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(60);
         let result = loop {
             app.poll_async_jobs();
-            if let Some(result) = app.take_keysounds_vst3_load_result() {
+            if let Some(result) = app.jobs.async_jobs.keysounds_vst3_load_result.take() {
                 break result;
             }
             assert!(Instant::now() < deadline, "load timed out");

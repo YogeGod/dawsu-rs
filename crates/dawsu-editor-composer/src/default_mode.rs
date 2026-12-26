@@ -531,6 +531,15 @@ mod tests {
         assert_eq!(c.history.position(), pos_before);
     }
 
+    /// Draws a default Soft clap at `ms` as one step.
+    fn insert_soft_clap(c: &mut Composer, ms: f64) -> crate::HitKey {
+        let row = row_of(c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        let placed = c.insert(SongTime::from_ms(ms), row as i32).expect("placed");
+        c.commit();
+        placed
+    }
+
     /// Draws a default hit on the 1000 ms moment and gives it a color and a strike.
     fn draw_colored(c: &mut Composer, set: SampleSet, sound: Hitsound) {
         let lane = canonical_default_lane(set, sound);
@@ -565,10 +574,7 @@ mod tests {
     fn default_mode_a_whistle_that_changes_its_bank_keeps_its_color_and_strike() {
         let mut c = test_composer();
         draw_colored(&mut c, SampleSet::Drum, Hitsound::Whistle);
-        let clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
-        c.begin("Insert");
-        c.insert(SongTime::from_ms(1000.0), clap as i32).expect("placed");
-        c.commit();
+        insert_soft_clap(&mut c, 1000.0);
         assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Clap), Some((None, None)), "the drawn clap has no color of its own");
         assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Whistle), Some((Some("#123456"), Some(40))));
     }
@@ -692,11 +698,8 @@ mod tests {
     fn default_mode_nudge_onto_a_moment_keeps_its_index_2_hit() {
         let (mut c, normal2) = composer_with_index_2_hit();
         // The skin clap of a new 1500 ms hit, nudged onto 1000 ms.
-        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
-        c.begin("Insert");
-        let placed = c.insert(SongTime::from_ms(1500.0), row as i32).expect("placed");
-        c.commit();
-        c.selected.replace([crate::HitKey { moment: placed.moment, lane: placed.lane }]);
+        let placed = insert_soft_clap(&mut c, 1500.0);
+        c.selected.replace([placed]);
         c.nudge_ms(-500.0);
         assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "the clap moved");
         assert_index_2_hit_kept(&c, &normal2);
@@ -705,12 +708,9 @@ mod tests {
     #[test]
     fn default_mode_drag_move_onto_a_moment_keeps_its_index_2_hit() {
         let (mut c, normal2) = composer_with_index_2_hit();
-        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
-        c.begin("Insert");
-        let placed = c.insert(SongTime::from_ms(2000.0), row as i32).expect("placed");
-        c.commit();
+        let placed = insert_soft_clap(&mut c, 2000.0);
         c.begin("Move hits");
-        c.move_items_in_view(&[crate::HitKey { moment: placed.moment, lane: placed.lane }], -1000.0, 0, None);
+        c.move_items_in_view(&[placed], -1000.0, 0, None);
         c.commit();
         assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "the clap moved");
         assert_index_2_hit_kept(&c, &normal2);
@@ -720,10 +720,7 @@ mod tests {
     fn default_mode_paste_onto_a_moment_keeps_its_index_2_hit() {
         let (mut c, normal2) = composer_with_index_2_hit();
         let soft_clap = canonical_default_lane(SampleSet::Soft, Hitsound::Clap);
-        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
-        c.begin("Insert");
-        let placed = c.insert(SongTime::from_ms(2000.0), row as i32).expect("placed");
-        c.commit();
+        let placed = insert_soft_clap(&mut c, 2000.0);
         c.selected.replace([crate::HitKey { moment: placed.moment, lane: soft_clap.clone() }]);
         c.copy();
         assert_eq!(c.paste(1000.0), crate::PasteReport { added: 1, skipped: 0 });

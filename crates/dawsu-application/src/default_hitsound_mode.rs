@@ -131,7 +131,6 @@ mod tests {
     use dawsu_hitsounding::compile::mix_reason;
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{Duration, Instant};
 
     fn open_minimal_map(scratch: &Scratch) -> Application {
         let path = scratch.path("DefaultMode.osu");
@@ -146,14 +145,7 @@ mod tests {
         );
         fs::write(&path, raw).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, path);
         app
     }
 

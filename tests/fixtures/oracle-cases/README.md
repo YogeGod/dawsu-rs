@@ -8,7 +8,7 @@ Small maps written for the lazer oracle, committed with their results in `tests/
 - `green-before-first-red.osu`: a slider before a green line placed before the first red line (velocity 1), and one after it (velocity 0.6 with the red line's beat length).
 - `slider-node-long-entries.osu`: slider node entries with three to five parts, which lazer reads as the node's own index, volume and file name (`ConvertHitObjectParser.cs:127` and `:231-237`); one has a negative volume, read as 0.
 
-The `raster-*.osu` files are the volume-curve rasterizer's outputs (plan P3-05 § 8.3 S2), not hand-edited: their inputs and curves are in `crates/dawsu-hitsounding/tests/volume_raster.rs` (`raster_cases`), which checks that re-rasterizing gives these bytes and writes them when `DAWSU_WRITE_RASTER_CASES` is set. `rasterized_cases_play_curve_volumes_in_lazer` (`tests/oracle.rs`) checks that lazer plays the curve's volumes.
+The `raster-*.osu` files are the volume-curve rasterizer's outputs (plan P3-05 § 8.3 S2), not hand-edited: their curves are in `crates/dawsu-hitsounding/tests/common/mod.rs` (`raster_curve`) and their inputs in `crates/dawsu-hitsounding/tests/volume_raster.rs` (`raster_cases`), which checks that re-rasterizing gives these bytes and writes them when `DAWSU_WRITE_RASTER_CASES` is set. `rasterized_cases_play_curve_volumes_in_lazer` (`tests/oracle.rs`) checks that lazer plays the curve's volumes.
 
 - `raster-ramp-circles.osu`: 8 circles under a ramp 100 -> 40; the rasterizer edits a mapper's green line and adds one line per volume change.
 - `raster-slider-tail-mute.osu`: a slider whose tail reads a mapper's 5 % line inside the span; the head and body follow the curve, the tail stays at 5 %.

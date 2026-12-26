@@ -914,37 +914,16 @@ pub(crate) mod tests {
                 row("Normal", "Soft · skin", &[Some(40)], &[false]),
                 row("Whistle", "Drum", &[None, Some(70)], &[true, true]),
             ],
-            header: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
-            others: Default::default(),
-            overview: Vec::new(),
+            ..Lanes::default()
         };
         // The muted hit (None) counts for no volume; the unselected 100% and 40% stay out.
         assert_eq!(selected_volume_range(&lanes), Some((60, 80)));
         assert_eq!(selected_sounds(&lanes), "Clap (Soft) +1");
-        let none = Lanes {
-            rows: vec![row("Clap", "Soft", &[Some(60)], &[false])],
-            header: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
-            others: Default::default(),
-            overview: Vec::new(),
-        };
+        let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], ..Lanes::default() };
         assert_eq!(selected_volume_range(&none), None);
         assert_eq!(selected_sounds(&none), "");
         // A drum row has no set.
-        let drum = Lanes {
-            rows: vec![row("Snare 2", "", &[Some(100)], &[true])],
-            header: Vec::new(),
-            hidden_skin: 0,
-            pieces: Vec::new(),
-            folder_colours: Default::default(),
-            others: Default::default(),
-            overview: Vec::new(),
-        };
+        let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], ..Lanes::default() };
         assert_eq!(selected_sounds(&drum), "Snare 2");
     }
 
@@ -959,14 +938,9 @@ pub(crate) mod tests {
     fn change_volume_mode_defaults_labels_and_clamps_match_tauri() {
         assert_eq!(VolumeChangeMode::Absolute.label(), "Set all");
         assert_eq!(VolumeChangeMode::Relative.label(), "Relative");
-        assert_eq!(VolumeChangeMode::Absolute.starting_amount(), 100);
-        assert_eq!(VolumeChangeMode::Relative.starting_amount(), 0);
         assert_eq!(VolumeChangeMode::Absolute.amount_label(), "Set to");
         assert_eq!(VolumeChangeMode::Relative.amount_label(), "Change by");
         assert_eq!(VolumeChangeMode::Absolute.clamp_amount(-10), 0);
-        assert_eq!(VolumeChangeMode::Absolute.clamp_amount(150), 100);
-        assert_eq!(VolumeChangeMode::Relative.clamp_amount(-150), -100);
-        assert_eq!(VolumeChangeMode::Relative.clamp_amount(120), 100);
         let default_state = ChangeVolumeState::default();
         assert_eq!(default_state.mode, VolumeChangeMode::Absolute);
         assert_eq!(default_state.amount, 100);

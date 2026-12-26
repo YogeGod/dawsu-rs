@@ -350,13 +350,8 @@ impl Mixer {
         self.voices.clear();
     }
 
-    /// Plays `clip` in place of the current Listen clip, or stops Listen with `None`. Lane
-    /// auditions keep playing either way.
-    pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
-        self.listen_from(clip, 0.0, false);
-    }
-
-    /// Plays `clip` starting at `start_frame` with optional looping, or stops Listen with `None`.
+    /// Plays `clip` in place of the current Listen clip, starting at `start_frame` with optional
+    /// looping, or stops Listen with `None`. Lane auditions keep playing either way.
     pub fn listen_from(&mut self, clip: Option<Arc<AudioClip>>, start_frame: f64, looping: bool) {
         self.listen = clip.and_then(|clip| {
             let len = clip.samples.len() / clip.channels.max(1);
@@ -697,13 +692,24 @@ fn still_plays(cue: &ScheduledSound, active: &ActiveCue, position: f64) -> bool 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-    fn clip(value: f32, frames: usize) -> Arc<AudioClip> {
+    pub(crate) fn clip(value: f32, frames: usize) -> Arc<AudioClip> {
         Arc::new(AudioClip { samples: vec![value; frames * 2], channels: 2, sample_rate: 1000 })
+    }
+
+    /// Song and hitsounds into the master, which has the effects `on_master`.
+    fn fx_graph(sample_rate: u32, on_master: Vec<FxInsertSpec>) -> Box<MixerFxGraph> {
+        let strips = vec![
+            FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+            FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_MASTER, inserts: on_master, outputs: vec![] },
+        ];
+        Box::new(MixerFxGraph::new(sample_rate, strips).unwrap())
     }
 
     fn render(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
@@ -739,17 +745,17 @@ mod tests {
     #[test]
     fn listen_replaces_and_stops_its_one_clip_and_leaves_auditions_alone() {
         let mut mixer = Mixer::new(1000);
-        mixer.listen(Some(clip(0.25, 10)));
+        mixer.listen_from(Some(clip(0.25, 10)), 0.0, false);
         assert_eq!(render(&mut mixer, 2), [0.25; 4]);
         // A second Listen replaces the first instead of mixing with it.
-        mixer.listen(Some(clip(0.5, 10)));
+        mixer.listen_from(Some(clip(0.5, 10)), 0.0, false);
         assert_eq!(render(&mut mixer, 1), [0.5; 2]);
         mixer.audition(clip(0.125, 10), 1.0);
         assert_eq!(render(&mut mixer, 1), [0.625; 2]);
-        mixer.listen(None);
+        mixer.listen_from(None, 0.0, false);
         assert_eq!(render(&mut mixer, 1), [0.125; 2]);
         // A clip that runs out ends on its own.
-        mixer.listen(Some(clip(0.25, 2)));
+        mixer.listen_from(Some(clip(0.25, 2)), 0.0, false);
         render(&mut mixer, 3);
         assert!(mixer.listen.is_none());
     }
@@ -834,11 +840,12 @@ mod tests {
         assert!((frame[3] - 0.5).abs() < 1e-6);
     }
 
-    struct ConstantLiveSource {
-        left_value: f32,
-        right_value: f32,
-        last_sample_rate: Arc<AtomicU32>,
-        last_playing: Arc<AtomicBool>,
+    #[derive(Default)]
+    pub(crate) struct ConstantLiveSource {
+        pub(crate) left_value: f32,
+        pub(crate) right_value: f32,
+        pub(crate) last_sample_rate: Arc<AtomicU32>,
+        pub(crate) last_playing: Arc<AtomicBool>,
     }
 
     impl LiveAudioSource for ConstantLiveSource {
@@ -960,20 +967,15 @@ mod tests {
     #[test]
     fn mixer_cycle_wrap_splits_live_block_and_resets_once() {
         struct WrapRecorder {
-            resets: usize,
             was_reset: bool,
-            calls: Vec<(usize, f64, bool)>,
         }
         impl LiveAudioSource for WrapRecorder {
             fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
                 left.fill(0.0);
                 right.fill(0.0);
             }
-            fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, position_ms: f64, _speed: f64) {
-                let post_reset = self.was_reset;
-                self.was_reset = false;
-                self.calls.push((left.len(), position_ms, post_reset));
-                if post_reset {
+            fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, _position_ms: f64, _speed: f64) {
+                if std::mem::take(&mut self.was_reset) {
                     // Simulate re-trigger at cycle.left sounding immediately in sub-block 2.
                     left.fill(0.5);
                     right.fill(0.5);
@@ -983,7 +985,6 @@ mod tests {
                 }
             }
             fn reset(&mut self) {
-                self.resets += 1;
                 self.was_reset = true;
             }
         }
@@ -997,8 +998,7 @@ mod tests {
         mixer.limiter_enabled = false;
         mixer.cycle = Some((cycle_left, cycle_right));
         mixer.seek(cycle_right - 64.0 * ms_per_frame);
-        let calls_box = Box::new(WrapRecorder { resets: 0, was_reset: false, calls: Vec::new() });
-        mixer.set_live_source(Some(calls_box));
+        mixer.set_live_source(Some(Box::new(WrapRecorder { was_reset: false })));
 
         let mut out = vec![0.0_f32; 256 * 2];
         mixer.render(&mut out, 2);
@@ -1009,9 +1009,6 @@ mod tests {
         assert!((out[64 * 2] - 0.5).abs() < 1e-6);
         assert!((out[255 * 2] - 0.5).abs() < 1e-6);
         assert_eq!(mixer.cycle_wraps, 1);
-
-        // Retrieve source via set_live_source(None)? Box<dyn LiveAudioSource> can't downcast directly,
-        // so also inspect cycle_wraps == 1 and position_ms == cycle_left + 192 * ms_per_frame.
         let expected_pos = cycle_left + 192.0 * ms_per_frame;
         assert!((mixer.position_ms - expected_pos).abs() < 1e-6, "expected {}, got {}", expected_pos, mixer.position_ms);
     }
@@ -1052,18 +1049,8 @@ mod tests {
         assert!(out.iter().all(|s| s.is_finite()));
 
         // MixerFxGraph path: identical clamped position advance and finite output.
-        let graph = MixerFxGraph::new(
-            sr,
-            vec![
-                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
-                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_MASTER, inserts: vec![FxInsertSpec::new(Box::new(UnityFx))], outputs: vec![] },
-            ],
-        )
-        .unwrap();
         let mut fx_mixer = Mixer::new(sr);
-        fx_mixer.set_fx_graph(Some(Box::new(graph)));
+        fx_mixer.set_fx_graph(Some(fx_graph(sr, vec![FxInsertSpec::new(Box::new(UnityFx))])));
         fx_mixer.playing = true;
         fx_mixer.speed = 4.0;
         out.fill(0.0);
@@ -1105,19 +1092,9 @@ mod tests {
         assert!(direct.listen.is_none(), "non-looping listen voice should clear at end");
 
         // FX-graph path: same start-frame + looping behavior.
-        let graph = MixerFxGraph::new(
-            sr,
-            vec![
-                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
-                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
-            ],
-        )
-        .unwrap();
         let mut fx_mixer = Mixer::new(sr);
         fx_mixer.limiter_enabled = false;
-        fx_mixer.set_fx_graph(Some(Box::new(graph)));
+        fx_mixer.set_fx_graph(Some(fx_graph(sr, vec![])));
         fx_mixer.listen_from(Some(clip), 2.0, true);
         let mut fx_out = vec![0.0_f32; 6];
         fx_mixer.render(&mut fx_out, 1);
@@ -1179,18 +1156,8 @@ mod tests {
         assert!((mixer.position_ms - 30.3).abs() < 1e-6, "position must advance by 10 * 1.53 = 15.3 ms, got {}", mixer.position_ms);
 
         // FX graph path also skips stretcher when song_gain == 0.0.
-        let graph = MixerFxGraph::new(
-            48_000,
-            vec![
-                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
-                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
-                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
-            ],
-        )
-        .unwrap();
         let mut fx_muted = Mixer::new(48_000);
-        fx_muted.set_fx_graph(Some(Box::new(graph)));
+        fx_muted.set_fx_graph(Some(fx_graph(48_000, vec![])));
         fx_muted.song = Some(clip(0.5, 4800));
         fx_muted.speed = 1.5;
         fx_muted.keep_pitch = true;
@@ -1232,7 +1199,7 @@ mod tests {
         };
         let song = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.song = Some(clip);
         let audition = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.audition(clip, 1.0);
-        let listen = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.listen(Some(clip));
+        let listen = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.listen_from(Some(clip), 0.0, false);
         let plain_hit = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 1.0]);
         let quieter_right = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 0.5]);
         let (right, mono): (&[f32], &[f32]) = (&[0.0, 0.8], &[0.8]);

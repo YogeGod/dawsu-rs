@@ -514,13 +514,12 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sample_checks::encode_pcm16_wav;
+    use crate::sample_editor::tests::open_test_map;
     use crate::sample_editor_vst_chain::process_clip_through_vst3_chain;
     use dawsu_audio::AudioClip;
-    use dawsu_audio_instruments::host::{CTX_FLAG_PLAYING, ShmProcessContext};
+    use dawsu_audio_instruments::host::ShmProcessContext;
     use std::collections::VecDeque;
     use std::sync::atomic::AtomicUsize;
-    use std::time::{Duration, Instant};
 
     struct DelayAndTailMock {
         latency: u32,
@@ -531,9 +530,6 @@ mod tests {
         gain: f32,
         fail_after_blocks: Option<usize>,
         blocks_processed: usize,
-        saw_playing_ctx: bool,
-        saw_advancing_time: bool,
-        last_time: i64,
         render_count: Arc<AtomicUsize>,
     }
 
@@ -548,9 +544,6 @@ mod tests {
                 gain,
                 fail_after_blocks: None,
                 blocks_processed: 0,
-                saw_playing_ctx: false,
-                saw_advancing_time: false,
-                last_time: -1,
                 render_count: Arc::new(AtomicUsize::new(0)),
             }
         }
@@ -570,7 +563,7 @@ mod tests {
         fn process_audio_block(
             &mut self,
             _sample_rate: f64,
-            ctx: Option<&ShmProcessContext>,
+            _ctx: Option<&ShmProcessContext>,
             in_l: &[f32],
             in_r: &[f32],
             out_l: &mut [f32],
@@ -584,15 +577,6 @@ mod tests {
             }
             self.blocks_processed += 1;
             self.render_count.fetch_add(1, Ordering::Relaxed);
-            if let Some(c) = ctx {
-                if (c.state_flags & CTX_FLAG_PLAYING) != 0 {
-                    self.saw_playing_ctx = true;
-                }
-                if self.last_time >= 0 && c.project_time_samples > self.last_time {
-                    self.saw_advancing_time = true;
-                }
-                self.last_time = c.project_time_samples;
-            }
             for i in 0..in_l.len() {
                 let x_l = in_l[i] * self.gain;
                 let x_r = in_r[i] * self.gain;
@@ -680,33 +664,8 @@ mod tests {
         assert!((out_dry.samples[0] - 0.5).abs() < 1e-4, "timeout must fall back to dry audio");
     }
 
-    fn open_test_map(name: &str) -> (dawsu_test_support::Scratch, Application, PathBuf) {
-        let scratch = dawsu_test_support::Scratch::new(name);
-        let map_dir = scratch.path("mapset");
-        std::fs::create_dir_all(&map_dir).unwrap();
-        let osu_path = map_dir.join("test.osu");
-        let samples: Vec<f32> = (0..4410).map(|i| (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 44_100.0).sin() as f32 * 0.4).collect();
-        std::fs::write(map_dir.join("normal-hitclap.wav"), encode_pcm16_wav(&samples, 44_100, 1).unwrap()).unwrap();
-        let osu = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: A\nCreator: C\nVersion: Normal\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
-        std::fs::write(&osu_path, osu).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.open_now(crate::OpenSource::Map(osu_path.clone()));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.document().is_none() || app.has_active_background_jobs() {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        (scratch, app, osu_path)
-    }
-
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.has_active_background_jobs() {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out settling jobs");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::until(app, "the jobs", |app| !app.has_active_background_jobs());
     }
 
     #[test]

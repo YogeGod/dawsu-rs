@@ -5,12 +5,14 @@ use crate::smoke_tests::{
     CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map, step_until,
 };
 use dawsu_application::ExportWriteMode;
-use dawsu_test_support::Scratch;
+use dawsu_foundation::safe_write::write_new;
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_test_support::{Scratch, wav16};
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// Export's button for a map with one other difficulty.
@@ -34,6 +36,30 @@ pub(crate) fn open_export(harness: &mut Harness<'_, Native>) {
     settle(harness);
     click_menu_item(harness, "File", "Export…");
     ready(harness, ONE);
+}
+
+/// A mapset open in the window with a default soft clap drawn on the hit of a custom hitnormal: osu!
+/// needs a sample mix there. Also its folder and its other difficulty.
+pub(crate) fn map_with_a_default_copy(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf, PathBuf) {
+    const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
+    let mapset = scratch.path("mapset");
+    fs::create_dir_all(&mapset).unwrap();
+    let source = mapset.join("dawsu! - Journey (Tests) [Hitsounds].osu");
+    let target = mapset.join("dawsu! - Journey (Tests) [Hard].osu");
+    // 1000 ms: the mapset's own hitnormal at index 3; 2000 ms: a default soft clap (index 1).
+    let hits = "256,192,1000,1,0,1:0:3:100:\n256,192,2000,1,8,2:2:1:100:\n";
+    write_new(&source, format!("{}{hits}", HEAD.replace("DIFF", "Hitsounds")).as_bytes()).unwrap();
+    let circles = "128,192,1000,1,0,0:0:0:0:\n384,192,2000,1,0,0:0:0:0:\n";
+    write_new(&target, format!("{}{circles}", HEAD.replace("DIFF", "Hard")).as_bytes()).unwrap();
+    write_new(&mapset.join("normal-hitnormal3.wav"), &wav16(48_000, 1, &[0x2000; 2])).unwrap();
+
+    let mut harness = build_harness(scratch);
+    open_copied_map(&mut harness, source);
+    let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+    let row = harness.state().app.document().unwrap().composer.lanes.iter().position(|lane| *lane == clap).expect("soft clap lane");
+    harness.state_mut().app.set_insert_volume(100);
+    assert_eq!(harness.state_mut().app.paint_hits_on_lane(row, 1000.0, 1000.0), 1);
+    (harness, mapset, target)
 }
 
 /// Opens the first difficulty's row, for a picture.
@@ -64,10 +90,6 @@ pub(crate) fn export(harness: &mut Harness<'_, Native>, label: &str) {
     step_until(harness, Duration::from_secs(10), |native| !native.export.open || native.export.error.is_some());
     harness.run_steps(3);
     assert!(!harness.state().export.open, "{:?}", harness.state().export.error);
-}
-
-fn shown(path: &Path) -> String {
-    crate::prompts::display_path(&path.to_string_lossy())
 }
 
 fn shows(harness: &Harness<'_, Native>, texts: &[&str]) {
@@ -163,20 +185,27 @@ fn fails_to_write(harness: &mut Harness<'_, Native>) {
     assert!(error.as_deref().is_some_and(|error| error.contains("export conflicts")), "{error:?}");
 }
 
+/// The window ready to write into the hitsound-only folder, where a file of the user is in the way.
+/// Also the other difficulty and that file.
+fn ready_with_a_conflict(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf, PathBuf) {
+    let (source, target) = copy_synthetic_multi_diff(scratch);
+    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
+    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
+    fs::write(&conflict, b"user file").unwrap();
+    let mut harness = build_harness(scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    harness.get_by_label("Hitsound-only folder").click();
+    ready(&mut harness, ONE);
+    (harness, target, conflict)
+}
+
 /// The check after a change made while Export writes fails too: its reason is the newer one, and
 /// Try again only checks.
 #[test]
 fn a_failed_check_after_a_failed_write_tells_its_own_reason() {
     let scratch = Scratch::new("kittest-export-both-failed");
-    let (source, target) = copy_synthetic_multi_diff(&scratch);
-    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
-    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
-    fs::write(&conflict, b"user file").unwrap();
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    open_export(&mut harness);
-    harness.get_by_label("Hitsound-only folder").click();
-    ready(&mut harness, ONE);
+    let (mut harness, target, conflict) = ready_with_a_conflict(&scratch);
 
     start_writing(&mut harness, ONE);
     let record = break_the_check(&scratch, &target);
@@ -222,15 +251,7 @@ fn volume_curves_that_are_not_used_are_named() {
 #[test]
 fn a_change_during_the_write_loses_nothing() {
     let scratch = Scratch::new("kittest-export-change-while-writing");
-    let (source, target) = copy_synthetic_multi_diff(&scratch);
-    let conflict = scratch.path("data").join("exports").join("mapset-hitsound-only").join(target.file_name().unwrap());
-    fs::create_dir_all(conflict.parent().unwrap()).unwrap();
-    fs::write(&conflict, b"user file").unwrap();
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    open_export(&mut harness);
-    harness.get_by_label("Hitsound-only folder").click();
-    ready(&mut harness, ONE);
+    let (mut harness, _, conflict) = ready_with_a_conflict(&scratch);
 
     start_writing(&mut harness, ONE);
     harness.state_mut().export.choices.copy_volumes ^= true;
@@ -264,7 +285,7 @@ fn a_failed_export_says_why_and_can_be_tried_again() {
     open_export(&mut harness);
     harness.get_by_label("Hitsound-only folder").click();
     ready(&mut harness, ONE);
-    shows(&harness, &[&shown(&folder)]);
+    shows(&harness, &[&crate::prompts::display_path(&folder.to_string_lossy())]);
     harness.get_by_role_and_label(Role::Button, ONE).click();
     step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
     harness.run_steps(10);

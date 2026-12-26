@@ -225,7 +225,7 @@ fn a_copy_with_only_keysounds_opens_after_a_save_in_osu() {
     let mut app = desk.open();
     note(&mut app, 1000.0);
     act(&mut app, json!({ "kind": "add_note", "trackId": 1, "startMs": 1000.0, "endMs": 1200.0, "pitch": 64, "velocity": 100 }));
-    act(&mut app, json!({ "kind": "export_keysounds_to_hitsounds", "format": "wav16" }));
+    bounce_keysounds(&mut app, json!({ "kind": "export_keysounds_to_hitsounds", "format": "wav16" })).unwrap();
     save(&mut app);
     note(&mut app, 2000.0);
     app.autosave_recovery_now();
@@ -372,32 +372,45 @@ fn long_map(version: &str, apart: usize) -> String {
     )
 }
 
-/// osu! makes [Insane] out of [Hard] and [Hard] out of [Normal]. The saved keysounds go along, and
-/// the unsaved ones of the old [Hard] never land in the new one.
+/// [Normal] with a saved keysound at 5000 ms, and [Hard] with one at 1000 ms, which is open. Also
+/// the files of [Hard], [Insane] (not there yet) and [Normal].
+fn open_hard_beside_normal(desk: &mut Desk) -> (Application, [PathBuf; 3]) {
+    let files = ["Hard", "Insane", "Normal"].map(|name| desk.map.with_file_name(format!("song [{name}].osu")));
+    let [hard, _, normal] = &files;
+    std::fs::remove_file(&desk.map).unwrap();
+    std::fs::write(hard, long_map("Hard", 250)).unwrap();
+    std::fs::write(normal, long_map("Normal", 370)).unwrap();
+    desk.map = normal.clone();
+    let mut app = desk.open();
+    note(&mut app, 5000.0);
+    save(&mut app);
+    drop(app);
+    desk.map = hard.clone();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    save(&mut app);
+    (app, files)
+}
+
+/// osu! makes [Insane] out of [Hard] and [Hard] out of [Normal].
+fn rename_in_osu([hard, insane, normal]: &[PathBuf; 3]) {
+    std::fs::remove_file(normal).unwrap();
+    std::fs::write(insane, long_map("Insane", 250)).unwrap();
+    std::fs::write(hard, long_map("Hard", 370)).unwrap();
+}
+
+/// The saved keysounds go along, and the unsaved ones of the old [Hard] never land in the new one.
 #[test]
 fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
     for opened_first in [false, true] {
         let mut desk = Desk::new("keysound-crash-name-taken");
-        let [hard, insane, normal] = ["Hard", "Insane", "Normal"].map(|name| desk.map.with_file_name(format!("song [{name}].osu")));
-        std::fs::remove_file(&desk.map).unwrap();
-        std::fs::write(&hard, long_map("Hard", 250)).unwrap();
-        std::fs::write(&normal, long_map("Normal", 370)).unwrap();
         // Nothing but keysounds was ever saved, and neither window closed well.
-        desk.map = normal.clone();
-        let mut app = desk.open();
-        note(&mut app, 5000.0);
-        save(&mut app);
-        drop(app);
-        desk.map = hard.clone();
-        let mut app = desk.open();
-        note(&mut app, 1000.0);
-        save(&mut app);
+        let (mut app, files) = open_hard_beside_normal(&mut desk);
         note(&mut app, 2000.0);
         app.autosave_recovery_now();
         drop(app);
-        std::fs::remove_file(&normal).unwrap();
-        std::fs::write(&insane, long_map("Insane", 250)).unwrap();
-        std::fs::write(&hard, long_map("Hard", 370)).unwrap();
+        rename_in_osu(&files);
+        let [hard, insane, _] = files;
 
         if opened_first {
             drop(desk.open());
@@ -428,22 +441,8 @@ fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
 #[test]
 fn a_note_drawn_during_a_reload_that_finds_another_difficulty_is_kept() {
     let mut desk = Desk::new("keysound-reload-name-taken");
-    let [hard, insane, normal] = ["Hard", "Insane", "Normal"].map(|name| desk.map.with_file_name(format!("song [{name}].osu")));
-    std::fs::remove_file(&desk.map).unwrap();
-    std::fs::write(&hard, long_map("Hard", 250)).unwrap();
-    std::fs::write(&normal, long_map("Normal", 370)).unwrap();
-    desk.map = normal.clone();
-    let mut app = desk.open();
-    note(&mut app, 5000.0);
-    save(&mut app);
-    drop(app);
-    desk.map = hard.clone();
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    save(&mut app);
-    std::fs::remove_file(&normal).unwrap();
-    std::fs::write(&insane, long_map("Insane", 250)).unwrap();
-    std::fs::write(&hard, long_map("Hard", 370)).unwrap();
+    let (mut app, files) = open_hard_beside_normal(&mut desk);
+    rename_in_osu(&files);
     app.start_reload_from_disk("Reloaded changes from disk", false);
     note(&mut app, 2000.0);
     wait(&mut app);

@@ -2,8 +2,7 @@
 //! Sample Editor's title, the Media list's lane names and the Rebuild checklist's search.
 
 use super::media_browser::write_wav;
-use super::overview_screen::click_at;
-use super::{build_harness, open_copied_map, settle_jobs, step_until};
+use super::{build_harness, click_at, open_copied_map, settle_jobs, step_until};
 use crate::Native;
 use dawsu_test_support::Scratch;
 use eframe::egui;

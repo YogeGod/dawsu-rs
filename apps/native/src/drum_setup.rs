@@ -590,71 +590,18 @@ mod tests {
         assert_eq!(compute_move_destination(3, 4, 4), 3);
     }
 
-    /// A 16-bit mono WAV of `n` samples at `level`.
-    fn wav(n: usize, level: i16) -> Vec<u8> {
-        let data = (n * 2) as u32;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"RIFF");
-        out.extend_from_slice(&(36 + data).to_le_bytes());
-        out.extend_from_slice(b"WAVEfmt ");
-        out.extend_from_slice(&16u32.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&44_100u32.to_le_bytes());
-        out.extend_from_slice(&88_200u32.to_le_bytes());
-        out.extend_from_slice(&2u16.to_le_bytes());
-        out.extend_from_slice(&16u16.to_le_bytes());
-        out.extend_from_slice(b"data");
-        out.extend_from_slice(&data.to_le_bytes());
-        for _ in 0..n {
-            out.extend_from_slice(&level.to_le_bytes());
-        }
-        out
-    }
-
     /// Issue #129 (PL-I129): Drum Map Setup's Save carries the samples of the preset chosen in
     /// "Include samples from preset", through the preset worker; there is no separate button.
     #[test]
     fn kittest_drum_map_setup_save_includes_preset_samples() {
-        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map};
-        use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, read_dawsudrum, write_dawsudrum};
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map, seed_smoke_preset};
+        use dawsu_hitsounding::drums::read_dawsudrum;
         use dawsu_test_support::Scratch;
         use egui_kittest::kittest::Queryable;
 
         let scratch = Scratch::new("kittest-drum-map-save-with-samples");
         let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save With Samples (Tests) [Test].osu");
-        // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
-        let mut rows = Vec::new();
-        let mut audio = Vec::new();
-        for (i, set) in ["normal", "soft", "drum"].into_iter().enumerate() {
-            for (j, sound) in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"].into_iter().enumerate() {
-                let key = format!("Skin|{set}-{sound}");
-                let n = (i * 4 + j) as u64;
-                rows.push(DrumRow {
-                    id: format!("e3000000-0000-4000-8000-{n:012x}"),
-                    name: format!("{set} {sound}"),
-                    lane: None,
-                    slot: Some(key.clone()),
-                    midi_note: None,
-                    choke_group: None,
-                    input_note: None,
-                    midi_channel: None,
-                    strength: None,
-                    input_velocity: None,
-                    snap_divisor: None,
-                    muted: false,
-                    piece: None,
-                    kind: dawsu_hitsounding::drums::DrumKind::Other,
-                    color: None,
-                });
-                audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: wav(64 + n as usize, 1000 + n as i16) });
-            }
-        }
-        let id = "e4000000-0000-4000-8000-000000000001";
-        let preset = DrumMap { id: id.into(), name: "Export kit".into(), rows, audio };
-        let dir = scratch.path("data").join("drum-maps").join("sample-presets");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(format!("{id}.dawsudrum")), write_dawsudrum(&preset).unwrap()).unwrap();
+        seed_smoke_preset(&scratch);
 
         let mut harness = build_harness(&scratch);
         open_copied_map(&mut harness, map_path);
@@ -672,7 +619,7 @@ mod tests {
         assert!(harness.query_by_label("Save map with these samples…").is_none(), "no separate button");
         harness.get_by_value("No samples").click();
         harness.run_steps(2);
-        harness.get_by_label("Export kit").click();
+        harness.get_by_label("Smoke kit").click();
         harness.run_steps(2);
 
         let out = scratch.path("Exported.dawsudrum");
@@ -831,36 +778,12 @@ mod tests {
         assert!(harness.state().app.error().is_none());
     }
 
-    /// A `.vst3` bundle whose `moduleinfo.json` names one instrument (no sidecar needed).
-    fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
-        let bundle = root.join(format!("{name}.vst3"));
-        fs_create(&bundle.join("Contents").join("Resources"));
-        #[cfg(target_os = "windows")]
-        let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
-        #[cfg(target_os = "macos")]
-        let inner = bundle.join("Contents").join("MacOS").join(name);
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
-        fs_create(inner.parent().unwrap());
-        std::fs::write(&inner, b"bin").unwrap();
-        let info = serde_json::json!({
-            "Factory Info": { "Vendor": "Test Audio" },
-            "Classes": [{ "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class", "Name": name, "Sub Categories": ["Instrument"] }]
-        });
-        std::fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
-        bundle
-    }
-
-    fn fs_create(dir: &Path) {
-        std::fs::create_dir_all(dir).unwrap();
-    }
-
     /// R-VST3-SINGLE-LOAD: "Load VST3 file…" reads only the chosen plug-in and lists it; the
     /// plug-in in the library folder stays unscanned, and Scan VST3 never runs.
     #[test]
     fn kittest_load_vst3_file_reads_only_that_plugin() {
         use crate::smoke_tests::step_until;
-        use dawsu_test_support::Scratch;
+        use dawsu_test_support::{Scratch, moduleinfo_bundle};
         use egui_kittest::kittest::Queryable;
 
         let scratch = Scratch::new("kittest-drum-vst3-single-pick");

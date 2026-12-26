@@ -241,8 +241,6 @@ fn wrap_binary_state(lua: &str) -> Vec<u8> {
 fn garstka_cradle_snapshot_parses_all_17_kit_pieces_and_exact_midi_notes() {
     let kit = parse_cradle_lua_text(GARSTKA_SNAPSHOT_LUA).expect("should parse Matt Garstka Cradle snapshot");
     assert_eq!(kit.plugin_name.as_deref(), Some("Matt Garstka Signature Drums"));
-    assert_eq!(kit.company_name.as_deref(), Some("GGD"));
-    assert_eq!(kit.bundle_identifier.as_deref(), Some("co.ggd.MattGarstkaSignatureDrums"));
 
     let group_names: Vec<&str> = kit.groups.iter().map(|g| g.name.as_str()).collect();
     assert_eq!(

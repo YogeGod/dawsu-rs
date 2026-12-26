@@ -66,6 +66,30 @@ fn timeline_x_for_ms(native: &crate::Native, ms: f64) -> f32 {
     native.view.drop_geom.time_left + native.view.x_of(ms)
 }
 
+/// Puts the pointer on `pos` and a left click there into the next frame.
+fn queue_click(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: Pos2) {
+    harness.input_mut().events.push(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        super::mouse_button(harness, pos, PointerButton::Primary, pressed, Modifiers::NONE);
+    }
+}
+
+/// The map from 0 ms at 4 ms per px, with the simulated playback stopped at 0 ms.
+fn stopped_at_the_start(name: &str) -> (Scratch, egui_kittest::Harness<'static, crate::Native>) {
+    let scratch = Scratch::new(name);
+    let map = write_tempo_shift_map(&scratch, 1000);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+    harness.run_steps(2);
+    let native = harness.state_mut();
+    native.view.start_ms = 0.0;
+    native.view.ms_per_px = 4.0;
+    native.app.seek_timeline(0.0);
+    native.app.set_simulated_playing_for_tests(Some(false));
+    harness.run_steps(1);
+    (scratch, harness)
+}
+
 #[test]
 fn ruler_menu_uses_clicked_time_and_leaves_playhead_alone_until_seek() {
     let scratch = Scratch::new("ruler-menu");
@@ -112,9 +136,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
 
     // 1. Plain click at 1148 ms snaps to 1/4 grid in 120 BPM section (125 ms steps -> 1125 ms).
     let click_1148 = Pos2::new(timeline_x_for_ms(harness.state(), 1148.0), lower_ruler_y);
-    harness.input_mut().events.push(Event::PointerMoved(click_1148));
-    harness.input_mut().events.push(Event::PointerButton { pos: click_1148, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: click_1148, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    queue_click(&mut harness, click_1148);
     harness.step();
     assert!(
         (harness.state().app.position_ms() - 1125.0).abs() < 1e-6,
@@ -196,9 +218,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
     let x_95 = time_left + (timeline_right - time_left) * 0.95;
     let expected_raw = harness.state().view.ms_of(x_95 - time_left);
     let near_right = Pos2::new(x_95, lower_ruler_y);
-    harness.input_mut().events.push(Event::PointerMoved(near_right));
-    harness.input_mut().events.push(Event::PointerButton { pos: near_right, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: near_right, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    queue_click(&mut harness, near_right);
     harness.step();
     assert!((harness.state().app.position_ms() - expected_raw).abs() < 0.5);
     assert_eq!(harness.state().view.start_ms, start_before, "clicking near 95% ruler width with Follow Off must never yank view.start_ms");
@@ -207,20 +227,7 @@ fn ruler_click_and_drag_snap_unless_ctrl_held() {
 #[test]
 fn press_during_playback_suspends_follow_and_stop_resumes() {
     let _palette = super::palette_lock();
-    let scratch = Scratch::new("fix04-follow-fsm");
-    let map = write_tempo_shift_map(&scratch, 1000);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map);
-    harness.run_steps(2);
-
-    {
-        let native = harness.state_mut();
-        native.view.start_ms = 0.0;
-        native.view.ms_per_px = 4.0;
-        native.app.seek_timeline(0.0);
-        native.app.set_simulated_playing_for_tests(Some(false));
-    }
-    harness.run_steps(1);
+    let (_scratch, mut harness) = stopped_at_the_start("fix04-follow-fsm");
     assert_eq!(harness.state().follow.mode, FollowMode::Off);
 
     // 1. Start playback via Space with FollowMode::Off -> advancing past 90% and out of view never writes start_ms.
@@ -248,9 +255,7 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     // 4. Press on the timeline lanes during playback -> transitions to FollowMode::Suspended!
     let lane_rect = harness.state().view.header_rects[0].1;
     let lane_canvas_pt = Pos2::new(lane_rect.right() + 180.0, lane_rect.center().y);
-    harness.input_mut().events.push(Event::PointerMoved(lane_canvas_pt));
-    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    queue_click(&mut harness, lane_canvas_pt);
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
 
@@ -287,9 +292,7 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
 
-    harness.input_mut().events.push(Event::PointerMoved(lane_canvas_pt));
-    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: lane_canvas_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    queue_click(&mut harness, lane_canvas_pt);
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Suspended);
 
@@ -356,20 +359,7 @@ fn late_first_hit_and_reload_keep_viewport_while_bookmark_reveals_and_idle_repai
 fn centre_follow_near_song_start_stays_active_when_view_clamps() {
     // The timeline clamps `view.start_ms` to -1000 ms. A centred playhead near 0 ms asks for a
     // scroll left of that clamp; the clamp must not count as a user pan that suspends Follow.
-    let scratch = Scratch::new("fix04-centre-clamp");
-    let map = write_tempo_shift_map(&scratch, 1000);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map);
-    harness.run_steps(2);
-
-    {
-        let native = harness.state_mut();
-        native.view.start_ms = 0.0;
-        native.view.ms_per_px = 4.0;
-        native.app.seek_timeline(0.0);
-        native.app.set_simulated_playing_for_tests(Some(false));
-    }
-    harness.run_steps(1);
+    let (_scratch, mut harness) = stopped_at_the_start("fix04-centre-clamp");
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
     harness.run_steps(1);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center").click();
@@ -449,9 +439,7 @@ fn osu_preset_follow_and_center_stay_locked_through_editing_zoom_and_seek() {
     harness.run_steps(2);
 
     let edit_pt = Pos2::new(lane_rect.right() + 180.0, lane_rect.center().y);
-    harness.input_mut().events.push(Event::PointerMoved(edit_pt));
-    harness.input_mut().events.push(Event::PointerButton { pos: edit_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: edit_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    queue_click(&mut harness, edit_pt);
     harness.run_steps(2);
     assert_centered(&harness, "after editing click during playback in osu! preset");
 

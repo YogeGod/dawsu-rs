@@ -537,7 +537,6 @@ impl Application {
                 }
                 JobResult::Output(result) => match result {
                     Err(e) => {
-                        self.save_export.export.pending_manifest = None;
                         self.save_export.export.exported = None;
                         self.publish_kept_after_failed_write();
                         self.shell.status = "Output did not complete".into();

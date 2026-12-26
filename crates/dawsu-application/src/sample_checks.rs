@@ -318,20 +318,6 @@ pub fn auto_fix_wav_pcm(samples: &[f32], sample_rate: u32, channels: usize) -> R
     Ok(FixedWav { wav, sample_rate, channels, trimmed_ms, padded_ms, replaced_with_silent_wav: false })
 }
 
-/// Auto-fixes an in-memory PCM WAV buffer if it has any RC health issue.
-/// Returns `Ok(None)` when the WAV is already healthy or not a recognized PCM WAV.
-pub fn auto_fix_wav_bytes(wav: &[u8]) -> Result<Option<FixedWav>, String> {
-    let Some(parsed) = parse_pcm_wav(wav) else {
-        return Ok(None);
-    };
-    let report = inspect_pcm("", &parsed.samples, parsed.sample_rate, parsed.channels, wav.len(), true);
-    // Channel balance is informational. Never rewrite a mix for these notices alone.
-    if report.issues.iter().all(|i| matches!(i, SampleHealthIssue::StereoImbalance { .. } | SampleHealthIssue::SilentChannel { .. })) {
-        return Ok(None);
-    }
-    auto_fix_wav_pcm(&parsed.samples, parsed.sample_rate, parsed.channels).map(Some)
-}
-
 /// Whether `bytes` are a WAV without audio, as mappers use to silence a hitsound: the standard
 /// blank or, in ranked maps, one with another sample rate or two channels.
 pub fn is_blank_wav(bytes: &[u8]) -> bool {
@@ -471,6 +457,13 @@ mod tests {
         samples
     }
 
+    /// The check of the mapset's sample files that opening the difficulty `map` runs.
+    pub(super) fn audit_map(map: &Path) -> Vec<SampleHealthReport> {
+        let document = crate::Document::read(map).unwrap();
+        let song = document.file.value("General", "AudioFilename");
+        audit_folder(document.path.parent().unwrap(), &document.files, song.as_deref())
+    }
+
     #[test]
     fn healthy_drum_hit_passes_with_zero_issues() {
         let pcm = drum_hit_pcm(80.0, 0.0, 2);
@@ -594,9 +587,7 @@ mod tests {
         let late_path = scratch.path("soft-hitclap2.wav");
         fs::write(&late_path, &late_wav).unwrap();
 
-        let mut app = crate::Application::headless();
-        app.doc_session.document = Some(crate::Document::read(&map).unwrap());
-        let reports = app.audit_mapset_samples().unwrap();
+        let reports = audit_map(&map);
         assert_eq!(reports.len(), 1, "{reports:?}");
         assert_eq!(reports[0].name, "soft-hitclap2.wav");
         assert!(reports[0].issues.iter().any(|i| matches!(i, SampleHealthIssue::LateImpact { .. })));
@@ -621,16 +612,27 @@ mod tests {
         let source = crate::output::Source::from_document(&doc);
 
         // A mix dawsu! makes is always trimmed (owner Q10, 2026-12-10); Export lists the trim.
-        let plan_default =
-            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, false, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
+        let plan_default = crate::output::generate(&source, &|| false).unwrap();
         assert_eq!(plan_default.mixes.len(), 1);
         assert!(plan_default.sample_warnings.is_empty(), "the trimmed mix is healthy, got {:?}", plan_default.sample_warnings);
         let warning_lines = plan_default.sample_warning_lines();
         assert!(warning_lines.iter().any(|line| line.contains("trimmed 15.0 ms of silence")), "{warning_lines:?}");
 
         // Opt-in (auto_fix = true) gives the same healthy mix.
-        let plan_fixed =
-            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, true, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
+        let plan_fixed = crate::output::generate_report_with_options_and_format(
+            &source,
+            Path::new(""),
+            None,
+            None,
+            false,
+            true,
+            crate::MixFormat::Wav16,
+            Some(&[]),
+            &|| false,
+            &mut Vec::new(),
+            &mut |_, _| {},
+        )
+        .unwrap();
         assert_eq!(plan_fixed.mixes.len(), 1);
         assert!(plan_fixed.sample_warnings.is_empty(), "auto-fixed staged mix should be healthy, got {:?}", plan_fixed.sample_warnings);
     }

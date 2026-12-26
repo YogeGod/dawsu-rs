@@ -1,6 +1,6 @@
 use crate::drum_vst;
 use crate::waveform::WaveBin;
-use crate::{Application, Document, JobResult, OutputBackend, OutputDevice, Preferences, open_preferred_audio, sample_watch, toggle, waveform};
+use crate::{Application, Document, JobResult, OutputBackend, OutputDevice, Preferences, open_preferred_audio, toggle, waveform};
 use dawsu_audio::{AudioClip, AudioEngine, AudioTelemetryHandle, ScheduledSound};
 use dawsu_foundation::SampleIdentity;
 use dawsu_media_pool::wave::WaveLevels;
@@ -553,34 +553,6 @@ impl Application {
             a.audition(clip.clone(), gain * self.lane_gain(lane));
         }
     }
-    pub fn audition_sample_file(&mut self, source: &Path) -> Result<(), String> {
-        if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current operation before previewing a sample.".into());
-        }
-        let clip = self.sample_file_clip(source)?;
-        if let Some(audio) = &self.playback.audio {
-            audio.audition(clip, 1.0);
-        }
-        Ok(())
-    }
-    /// The length in ms and the outline (`AudioClip::peaks`) of a sample file on disk.
-    pub fn sample_file_outline(&mut self, source: &Path, bars: usize) -> Result<(f64, Vec<f32>), String> {
-        let clip = self.sample_file_clip(source)?;
-        Ok((clip.duration_ms(), clip.peaks(bars)))
-    }
-    /// A sample file's audio, decoded again only when the file changed on disk since the last call.
-    pub(crate) fn sample_file_clip(&mut self, source: &Path) -> Result<Arc<AudioClip>, String> {
-        let stamp = sample_watch::file_stamp(source).ok_or_else(|| format!("Reading {}", source.display()))?;
-        if let Some((path, kept, clip)) = &self.playback.sample_file
-            && path == source
-            && *kept == stamp
-        {
-            return Ok(clip.clone());
-        }
-        let clip = dawsu_audio::decode(source)?;
-        self.playback.sample_file = Some((source.to_path_buf(), stamp, clip.clone()));
-        Ok(clip)
-    }
     pub fn is_muted(&self, lane: &SampleIdentity) -> bool {
         self.playback.muted.contains(lane)
     }
@@ -751,18 +723,9 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use crate::mapset_overview::PlaybackTarget;
+    use crate::tests::{SilentProcessor, until};
     use crate::*;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
-
-    struct SilentDrumProcessor;
-    impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
 
     fn lane(sound: Hitsound) -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(0) }
@@ -772,15 +735,6 @@ mod tests {
         format!(
             "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:{version}\nCreator:m\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n{objects}"
         )
-    }
-
-    fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !done(app) {
-            assert!(Instant::now() < deadline, "timed out waiting for {what}");
-            app.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
     }
 
     fn sorted(mut cues: Vec<drum_vst::DrumMidiCue>) -> Vec<drum_vst::DrumMidiCue> {
@@ -808,11 +762,9 @@ mod tests {
         std::fs::write(&hard, diff("Hard", "256,192,500,1,0,0:0:0:0:\n256,192,1500,1,8,0:0:0:0:\n")).unwrap();
 
         let mut app = Application::headless();
-        app.request_open(open.clone());
-        poll_until(&mut app, "the open job", |a| !a.jobs.busy);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, open);
         let (mut handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+            drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentProcessor));
         handle.set_routed_notes(HashMap::from([(lane(Hitsound::Normal), 36), (lane(Hitsound::Clap), 38)]));
         app.plugins.drum_vst = Some(handle);
         let at = |cues: &[drum_vst::DrumMidiCue]| cues.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
@@ -824,10 +776,10 @@ mod tests {
 
         // A soloed closed difficulty is the playback target: its cues reach the schedule.
         app.request_mapset_overview(true, None);
-        poll_until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 2);
+        until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 2);
         let hard_row = app.mapset_overview().rows.iter().find(|r| r.version == "Hard").unwrap().path.clone();
         app.set_overview_solo(Some(hard_row.clone())).unwrap();
-        poll_until(&mut app, "the listen job", |a| !a.jobs.async_jobs.mapset_overview.playback.job_running());
+        until(&mut app, "the listen job", |a| !a.jobs.async_jobs.mapset_overview.playback.job_running());
         assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard_row));
         let scheduled = resync_and_read_back(&mut app);
         assert_eq!(scheduled, sorted(app.playback_cues(app.document().unwrap()).1));

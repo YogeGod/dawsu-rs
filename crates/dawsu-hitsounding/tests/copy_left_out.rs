@@ -1,9 +1,12 @@
 //! Export the rest (owner, 2026-12-22): a hit that does not fit a target is left out, the target
 //! keeps what it plays there now, and every other hit is still copied.
 
+mod common;
+
+use common::{dec, dec_with as dec_in, plan, plan_in};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
-use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, Place, Placement, ProblemKind, compile, decompile, verify_compiled_osu};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, MomentOutcome, TargetPlan};
+use dawsu_hitsounding::{Compiled, Place, Placement, ProblemKind, compile, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
 
 /// A timing line with custom index 2, so a skin sound needs a green line of its own on every
@@ -12,37 +15,11 @@ const CROWDED: &str = "0,500,4,2,2,70,1,0\r\n3005,-100,4,2,2,70,0,0";
 const SKIN: &str = "0,500,4,2,0,70,1,0";
 
 fn map(timing: &str, objects: &[&str]) -> OsuFile {
-    let objects = objects.join("\r\n");
-    OsuFile::read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n{objects}\r\n").into_bytes()).file
-}
-
-fn dec(file: &OsuFile) -> Hitsounds {
-    dec_in(file, &[])
-}
-
-fn dec_in(file: &OsuFile, folder: &[String]) -> Hitsounds {
-    match decompile(file, folder, &|| false, &mut |_, _| {}) {
-        Decompiled::Done(hits) => hits,
-        other => panic!("{other:?}"),
-    }
+    common::map_with("osu file format v14", "Soft", timing, &objects.join("\r\n"))
 }
 
 fn leaving_out() -> CopyOptions {
     CopyOptions { leave_out: true, ..CopyOptions::default() }
-}
-
-fn plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan {
-    plan_in(source, target, &[], options)
-}
-
-fn plan_in(source: &OsuFile, target: &OsuFile, folder: &[String], options: &CopyOptions) -> TargetPlan {
-    match copy_hitsounds(&dec_in(source, folder), source, std::slice::from_ref(target), folder, options, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut outcomes) => match outcomes.remove(0) {
-            TargetOutcome::Planned(plan) => *plan,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
 }
 
 fn line(file: &OsuFile, start: &str) -> Vec<u8> {

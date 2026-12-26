@@ -13,12 +13,6 @@ const AWAY: &str = "300,50,9000,1,0,0:0:0:0:\n";
 
 type Voices = Vec<(i64, String, i32)>;
 
-fn cold(scratch: &Scratch, path: &Path) -> Application {
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    open(&mut app, path.to_path_buf());
-    app
-}
-
 /// The map as a dawsu! that knows nothing about it reads it.
 fn as_osu_saved(scratch: &Scratch, path: &Path) -> Voices {
     let mut app = Application::headless_with_projects(scratch.path("unrelated"));
@@ -68,7 +62,7 @@ pub(super) fn other_volume(text: String, time: i64) -> String {
     text.replace(&line, &format!("{}\r\n", parts.join(":")))
 }
 
-fn files_in(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn files_in(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

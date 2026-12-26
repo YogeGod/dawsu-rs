@@ -208,37 +208,16 @@ mod tests {
 
     fn sample_row(colour_key: &str, members: &[&str]) -> Row {
         Row {
-            scene_row: 0,
             key: colour_key.into(),
-            members: vec![0],
             keys: vec![colour_key.into()],
             colour_key: colour_key.into(),
             member_colour_keys: members.iter().map(|s| (*s).to_owned()).collect(),
-            colour: None,
-            name: "Lane".into(),
-            caption: None,
-            set: "Soft".into(),
             icon: LaneIcon::Whistle,
             group: Some("soft"),
-            muted: false,
-            solo: false,
-            family: None,
-            family_head: false,
-            layer: false,
-            can_add_layer: false,
-            remove: None,
             can_replace: true,
             default_name: "Lane".into(),
-            hit_count: 0,
             source_key: colour_key.into(),
-            vst: None,
-            hits_ms: Vec::new(),
-            volumes: Vec::new(),
-            gains: Vec::new(),
-            on_object: Vec::new(),
-            selected: Vec::new(),
-            hit_colors: Vec::new(),
-            piece: None,
+            ..crate::inspector::tests::row("Lane", "Soft", &[], &[])
         }
     }
 
@@ -337,32 +316,13 @@ SliderTickRate:1
 
         // Toggle hits across different addition sample sets at 1000 ms and 2000 ms:
         // [Hitsounds].osu has Soft Clap at 1000 ms and Drum Finish at 2000 ms (single timing point, custom index 0).
-        let soft_clap_row = harness
-            .state()
-            .lanes
-            .rows
-            .iter()
-            .find(|r| r.colour_key == "Skin|soft-hitclap")
-            .unwrap_or_else(|| {
-                panic!(
-                    "Soft Clap row missing; rows = {:?}",
-                    harness.state().lanes.rows.iter().map(|r| (&r.name, &r.set, &r.colour_key, &r.members)).collect::<Vec<_>>()
-                )
-            })
-            .members[0];
-        let drum_finish_row = harness
-            .state()
-            .lanes
-            .rows
-            .iter()
-            .find(|r| r.colour_key == "Skin|drum-hitfinish")
-            .unwrap_or_else(|| {
-                panic!(
-                    "Drum Finish row missing; rows = {:?}",
-                    harness.state().lanes.rows.iter().map(|r| (&r.name, &r.set, &r.colour_key, &r.members)).collect::<Vec<_>>()
-                )
-            })
-            .members[0];
+        let row_of = |colour_key: &str| {
+            let rows = &harness.state().lanes.rows;
+            let found = rows.iter().find(|r| r.colour_key == colour_key);
+            let all = || rows.iter().map(|r| (&r.name, &r.set, &r.colour_key, &r.members)).collect::<Vec<_>>();
+            found.unwrap_or_else(|| panic!("{colour_key} row missing; rows = {:?}", all())).members[0]
+        };
+        let (soft_clap_row, drum_finish_row) = (row_of("Skin|soft-hitclap"), row_of("Skin|drum-hitfinish"));
         assert!(harness.state_mut().app.toggle_step_hit(drum_finish_row, 1000.0));
         assert!(harness.state_mut().app.toggle_step_hit(soft_clap_row, 2000.0));
         harness.run_steps(2);

@@ -1,18 +1,18 @@
 //! A small osu!.db (format 20211103, osu! mode stars only) for tests and pictures of the song list.
 
 /// One difficulty in osu!.db.
-pub(crate) struct DbMap<'a> {
-    pub(crate) artist: &'a str,
-    pub(crate) title: &'a str,
-    pub(crate) creator: &'a str,
-    pub(crate) version: &'a str,
-    pub(crate) folder: &'a str,
+pub struct DbMap<'a> {
+    pub artist: &'a str,
+    pub title: &'a str,
+    pub creator: &'a str,
+    pub version: &'a str,
+    pub folder: &'a str,
     /// The .osu file's name.
-    pub(crate) file: &'a str,
-    pub(crate) stars: f64,
+    pub file: &'a str,
+    pub stars: f64,
     /// 0 when osu! does not know it.
-    pub(crate) bpm: f64,
-    pub(crate) length_ms: i32,
+    pub bpm: f64,
+    pub length_ms: i32,
 }
 
 impl Default for DbMap<'_> {
@@ -21,7 +21,7 @@ impl Default for DbMap<'_> {
     }
 }
 
-pub(crate) fn osu_db(maps: &[DbMap<'_>]) -> Vec<u8> {
+pub fn osu_db(maps: &[DbMap<'_>]) -> Vec<u8> {
     fn string(out: &mut Vec<u8>, s: &str) {
         out.push(0x0b);
         out.push(u8::try_from(s.len()).expect("short test string"));

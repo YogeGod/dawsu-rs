@@ -17,8 +17,7 @@ pub mod ws_client;
 
 pub use clock_lock::{ClockLock, LeaderStep, SyncAction, TransportState, snap_osu_rate};
 pub use diff_merge::{
-    ExternalMomentEdit, MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult, apply_conflict_resolution, apply_merge_edits, apply_merge_to_hitsounds,
-    compute_three_way_merge,
+    ExternalMomentEdit, MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult, apply_conflict_resolution, apply_merge_edits, compute_three_way_merge,
 };
 pub use editor_mem::{
     LiveEdgeSound, LiveEditorDiff, LiveEditorTracker, LiveHitObject, LiveObjectHitsoundDelta, LiveObjectKind, LiveSelectionSnapshot, OSU_BEAT_DIVISORS,

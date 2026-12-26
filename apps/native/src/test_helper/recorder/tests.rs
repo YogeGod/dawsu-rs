@@ -7,10 +7,6 @@ fn screen() -> Rect {
     Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))
 }
 
-fn boxed(rect: Rect) -> BoxTool {
-    BoxTool::Done(rect)
-}
-
 /// A recorder with a fake source, already in the box stage.
 fn recorder(auto: bool) -> (Recorder, Arc<Mutex<Log>>) {
     let (fake, log) = FakeFrames::new(auto);
@@ -32,7 +28,7 @@ fn record_is_refused_without_a_box() {
     let (mut rec, _) = recorder(true);
     let mut tool = BoxTool::Armed;
     assert_eq!(rec.start(screen(), 1.0, &mut tool).err(), Some(Refused::NoBox));
-    let mut tool = boxed(Rect::from_min_size(pos2(2000.0, 1000.0), vec2(50.0, 50.0)));
+    let mut tool = BoxTool::Done(Rect::from_min_size(pos2(2000.0, 1000.0), vec2(50.0, 50.0)));
     assert_eq!(rec.start(screen(), 1.0, &mut tool).err(), Some(Refused::NoBox), "a box outside the window is no box");
     assert!(matches!(rec.stage, Stage::Boxing));
 }
@@ -54,14 +50,14 @@ fn record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     assert_eq!(log.lock().unwrap().warm_ups, 1, "one warm-up shot when the box tool opens");
     assert!(log.lock().unwrap().passes.is_empty(), "the warm-up is not a picture of the bug");
     // Record checks again (the window may have grown since the drag).
-    let mut tool = boxed(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0)));
+    let mut tool = BoxTool::Done(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0)));
     assert_eq!(rec.start(screen(), 1.25, &mut tool).err(), Some(Refused::TooLarge));
 }
 
 #[test]
 fn the_box_is_clamped_to_the_window_and_taken_from_the_box_tool() {
     let (mut rec, _) = recorder(true);
-    let mut tool = boxed(Rect::from_min_max(pos2(1500.0, 800.0), pos2(1700.0, 1000.0)));
+    let mut tool = BoxTool::Done(Rect::from_min_max(pos2(1500.0, 800.0), pos2(1700.0, 1000.0)));
     let started = rec.start(screen(), 1.0, &mut tool).unwrap();
     assert_eq!(started.box_points.min, [1500.0, 800.0]);
     assert_eq!(started.box_points.max, [1600.0, 900.0]);
@@ -69,22 +65,9 @@ fn the_box_is_clamped_to_the_window_and_taken_from_the_box_tool() {
     assert!(rec.wants_state, "the app state is taken on the next pass");
 }
 
-/// Starts a recording and runs `step` at the given egui times; returns the finish and the
-/// last wake.
-fn run(rec: &mut Recorder, ctx: &egui::Context, times: impl IntoIterator<Item = f64>) -> (Option<Finished>, Wake) {
-    let mut finished = None;
-    let mut wake = Wake::None;
-    for now in times {
-        let (f, w) = rec.step(ctx, now);
-        finished = finished.or(f);
-        wake = w;
-    }
-    (finished, wake)
-}
-
 fn recording(auto: bool) -> (Recorder, Arc<Mutex<Log>>, Started) {
     let (mut rec, log) = recorder(auto);
-    let mut tool = boxed(Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 100.0)));
+    let mut tool = BoxTool::Done(Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 100.0)));
     let started = rec.start(screen(), 1.0, &mut tool).unwrap();
     (rec, log, started)
 }
@@ -145,8 +128,9 @@ fn recording_stops_asking_at_5_seconds_with_slow_frames() {
 fn a_stop_ends_the_asking_at_once() {
     let ctx = context(1.0);
     let (mut rec, _, _started) = recording(true);
-    let (finished, _) = run(&mut rec, &ctx, [0.0, 0.02, 0.3]);
-    assert_eq!(finished, None);
+    for now in [0.0, 0.02, 0.3] {
+        assert_eq!(rec.step(&ctx, now).0, None, "still recording at {now} s");
+    }
     rec.stop();
     let (finished, wake) = rec.step(&ctx, 0.32);
     assert_eq!(finished, Some(Finished { asked: 2, stopped: true }));
@@ -226,7 +210,7 @@ fn the_collapsed_mascot_stays_clear_of_the_box_and_hides_for_a_whole_window_box(
 fn esc_stops_a_recording_and_enter_records_only_when_no_text_box_has_the_keyboard() {
     let key = |key: Key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     let (mut rec, _) = recorder(true);
-    let done = boxed(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0)));
+    let done = BoxTool::Done(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0)));
     let mut input = egui::RawInput { events: vec![key(Key::Enter), key(Key::A)], ..Default::default() };
     rec.input(&mut input, &done, false);
     assert_eq!(input.events.len(), 2, "the chat has the keyboard: its Enter stays");

@@ -2,8 +2,11 @@
 //! curve each osu!-mode map rasterizes, passes the self-check, and rasterizes again to the same
 //! bytes. Taiko, catch and mania maps are refused by design (`RasterError::UnsupportedMode`).
 
+mod common;
+
+use common::raster_curve;
 use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-use dawsu_hitsounding::volume_raster::{Raster, RasterError, rasterize};
+use dawsu_hitsounding::volume_raster::{RasterError, rasterize};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::save_pack_files;
 
@@ -16,33 +19,21 @@ fn test_curve(file: &OsuFile) -> VolumeEnvelope {
     let times: Vec<f64> = file.hit_objects().iter().map(|o| o.time()).collect();
     let first = times.iter().copied().fold(f64::INFINITY, f64::min);
     let last = times.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    if !first.is_finite() || !last.is_finite() {
-        return VolumeEnvelope::default();
-    }
     let at = |k: f64| (first + (last - first) * k).round() as i64;
     let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
     VolumeEnvelope::new(vec![pt(at(1.0 / 3.0), 100, CurveKind::Linear), pt(at(0.5), 30, CurveKind::Linear), pt(at(2.0 / 3.0), 80, CurveKind::Step)])
 }
 
-/// Every save-pack map with its rasterizer result. Only taiko, catch and mania maps may be refused.
-fn rasterized() -> Vec<(String, OsuFile, Result<Raster, RasterError>)> {
-    let files = save_pack_files();
-    assert!(!files.is_empty(), "the save pack is missing");
-    files
-        .into_iter()
-        .map(|(name, path)| {
-            let file = read(&std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}")));
-            let result = rasterize(&file, &test_curve(&file), &[]);
-            (name, file, result)
-        })
-        .collect()
-}
-
+/// A second run changes nothing. Only taiko, catch and mania maps may be refused.
 #[test]
 fn every_save_pack_map_rasterizes_and_self_checks() {
+    let files = save_pack_files();
+    assert!(!files.is_empty(), "the save pack is missing");
     let (mut osu, mut changed, mut objects_written) = (0, 0, 0);
-    for (name, file, result) in rasterized() {
-        match result {
+    for (name, path) in files {
+        let file = read(&std::fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}")));
+        let curve = test_curve(&file);
+        match rasterize(&file, &curve, &[]) {
             Ok(r) => {
                 osu += 1;
                 objects_written += r.edited_objects;
@@ -50,6 +41,9 @@ fn every_save_pack_map_rasterizes_and_self_checks() {
                     changed += 1;
                 }
                 assert_eq!(r.file.hit_objects().len(), file.hit_objects().len(), "{name}");
+                let twice = rasterize(&read(&r.file.to_bytes()), &curve, &[]).unwrap_or_else(|e| panic!("{name}: second run: {e}"));
+                assert_eq!(twice.file.to_bytes(), r.file.to_bytes(), "{name}");
+                assert_eq!((twice.added, twice.edited_lines, twice.edited_objects), (0, 0, 0), "{name}");
             }
             Err(RasterError::UnsupportedMode { mode }) => assert!(matches!(mode, 1 | 3), "{name}: mode {mode}"),
             Err(e) => panic!("{name}: {e}"),
@@ -60,25 +54,12 @@ fn every_save_pack_map_rasterizes_and_self_checks() {
     assert!(objects_written > 0, "the test curve wrote no own-volume object");
 }
 
-#[test]
-fn every_save_pack_map_rasterizes_twice_to_identical_bytes() {
-    for (name, file, result) in rasterized() {
-        let Ok(once) = result else { continue };
-        let reread = read(&once.file.to_bytes());
-        let twice = rasterize(&reread, &test_curve(&file), &[]).unwrap_or_else(|e| panic!("{name}: second run: {e}"));
-        assert_eq!(twice.file.to_bytes(), once.file.to_bytes(), "{name}");
-        assert_eq!((twice.added, twice.edited_lines, twice.edited_objects), (0, 0, 0), "{name}");
-    }
-}
-
 /// The five hand-made rasterizer oracle cases (plan P3-05 § 8.3 S2): `(name, timing lines, hit
-/// objects, curve)`. Their rasterized outputs are committed as `tests/fixtures/oracle-cases/<name>.osu`
-/// and checked against osu!lazer in `tests/oracle.rs` (`rasterized_cases_play_curve_volumes_in_lazer`,
-/// which repeats each curve).
-type RasterCase = (&'static str, &'static [&'static str], &'static [&'static str], VolumeEnvelope);
+/// objects)`. Their rasterized outputs are committed as `tests/fixtures/oracle-cases/<name>.osu`
+/// and checked against osu!lazer in `tests/oracle.rs` (`rasterized_cases_play_curve_volumes_in_lazer`).
+type RasterCase = (&'static str, &'static [&'static str], &'static [&'static str]);
 
 fn raster_cases() -> Vec<RasterCase> {
-    let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
     vec![
         (
             "raster-ramp-circles",
@@ -93,13 +74,11 @@ fn raster_cases() -> Vec<RasterCase> {
                 "256,192,1600,1,0,0:0:0:0:",
                 "256,192,1700,1,0,0:0:0:0:",
             ],
-            VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1700, 40, CurveKind::Step)]),
         ),
         (
             "raster-slider-tail-mute",
             &["1000,500,4,1,0,80,1,0", "1350,-100,4,1,0,5,0,0", "1400,-100,4,1,0,80,0,0"],
             &["256,192,1000,2,0,L|356:192,1,100", "256,192,1500,1,0,0:0:0:0:"],
-            VolumeEnvelope::new(vec![pt(900, 50, CurveKind::Step), pt(2000, 50, CurveKind::Step)]),
         ),
         (
             "raster-red-in-span",
@@ -112,7 +91,6 @@ fn raster_cases() -> Vec<RasterCase> {
                 "256,192,1700,1,0,0:0:0:0:",
                 "256,192,1900,1,0,0:0:0:0:",
             ],
-            VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1900, 40, CurveKind::Step)]),
         ),
         (
             "raster-own-volume-circles",
@@ -124,13 +102,11 @@ fn raster_cases() -> Vec<RasterCase> {
                 "256,192,1600,1,0,0:0:0:0:",
                 "256,192,3000,1,0,0:0:0:40:",
             ],
-            VolumeEnvelope::new(vec![pt(900, 90, CurveKind::Linear), pt(2000, 30, CurveKind::Step)]),
         ),
         (
             "raster-before-first-red",
             &["1000,500,4,1,0,80,1,0"],
             &["256,192,500,1,0,0:0:0:0:", "256,192,700,1,0,0:0:0:0:", "256,192,1000,1,0,0:0:0:0:", "256,192,1500,1,0,0:0:0:0:"],
-            VolumeEnvelope::new(vec![pt(400, 30, CurveKind::Linear), pt(1600, 90, CurveKind::Step)]),
         ),
     ]
 }
@@ -152,7 +128,8 @@ fn raster_case_input(name: &str, timing: &[&str], objects: &[&str]) -> Vec<u8> {
 fn rasterizer_output_matches_committed_oracle_inputs() {
     let cases = raster_cases();
     assert_eq!(cases.len(), 5);
-    for (name, timing, objects, curve) in cases {
+    for (name, timing, objects) in cases {
+        let curve = raster_curve(name);
         let input = raster_case_input(name, timing, objects);
         let raster = rasterize(&read(&input), &curve, &[]).unwrap_or_else(|e| panic!("{name}: {e}"));
         let out = raster.file.to_bytes();

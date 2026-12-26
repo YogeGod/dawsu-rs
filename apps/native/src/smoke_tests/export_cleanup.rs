@@ -21,7 +21,7 @@ fn export_names_the_old_mix_and_moves_it_out() {
     fs::write(&stale, STALE_BYTES).unwrap();
     // An earlier dawsu! export owns the mix (same bytes), and no difficulty uses it any more.
     let data_root = scratch.path("data");
-    let mut manifest = export_manifest::load_manifest(&data_root, &mapset);
+    let mut manifest = export_manifest::ExportOwnershipManifest { version: export_manifest::MANIFEST_VERSION, ..Default::default() };
     manifest.owned_samples.insert(STALE.into(), dawsu_foundation::digest::sha256_hex(STALE_BYTES));
     export_manifest::save_manifest(&data_root, &mapset, &manifest).unwrap();
 

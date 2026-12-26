@@ -123,4 +123,4 @@ which is why a row finds `.ogg` and `.mp3` copies of its file.
 Each file is exactly the text dawsu! writes for its drum map, with LF line endings and one line
 break added at the end; a test checks that it still is. Edit a file by hand only if the result is
 what dawsu! would write, and keep each file's name equal to the map's name plus `.dawsudrum`. A new
-preset needs its own file, its own GUIDs and an entry in `BUILT_IN_DRUM_MAPS` in `src/drums.rs`.
+preset needs its own file, its own GUIDs and an entry in `BUILTIN_DRUM_MAPS` in `src/drums.rs`.

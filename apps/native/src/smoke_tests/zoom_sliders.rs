@@ -3,13 +3,13 @@
 //! right edge.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
-use super::{CRAMPED_SIZE, build_harness, build_harness_with_size, open_copied_map};
+use super::{CRAMPED_SIZE, build_harness, build_harness_with_size, open_copied_map, press};
 use dawsu_test_support::Scratch;
-use eframe::egui::{Event, Modifiers, PointerButton, Pos2, vec2};
+use eframe::egui::{Event, Pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-fn opened(scratch: &Scratch) -> (std::path::PathBuf, Harness<'static, crate::Native>) {
+pub(super) fn opened(scratch: &Scratch) -> (std::path::PathBuf, Harness<'static, crate::Native>) {
     let map = write_tempo_shift_map(scratch, 1000);
     let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map.clone());
@@ -23,16 +23,16 @@ fn opened(scratch: &Scratch) -> (std::path::PathBuf, Harness<'static, crate::Nat
     (map, harness)
 }
 
-fn click(harness: &mut Harness<'_, crate::Native>, pt: Pos2) {
+pub(super) fn click(harness: &mut Harness<'_, crate::Native>, pt: Pos2) {
     harness.input_mut().events.push(Event::PointerMoved(pt));
     harness.step();
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    press(harness, pt, true);
+    press(harness, pt, false);
     harness.step();
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.run_steps(2);
 }
 
-fn span_ms(native: &crate::Native) -> f64 {
+/// Visible time span of the timeline, in ms.
+pub(super) fn span_ms(native: &crate::Native) -> f64 {
     f64::from(native.view.drop_geom.timeline.right() - native.view.drop_geom.time_left) * native.view.ms_per_px
 }
 

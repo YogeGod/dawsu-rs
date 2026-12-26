@@ -19,7 +19,6 @@ import {
   lastPassedCommit,
   nodeTestLabel,
   parsePorcelainZ,
-  resolveTargetDir,
   resolveUseNextest,
   rustSteps,
   stopEarlyReason,
@@ -36,41 +35,6 @@ for (const skill of ["gemini-api-cli", "idea-mine", "test-helper"]) {
     assert.equal(readSkill(".claude"), readSkill(".agents"), `Sync .claude/skills/${skill}/SKILL.md from .agents`);
   });
 }
-
-test("resolveTargetDir gives precedence to envTargetDir, then metadataTargetDir, then repo/target", () => {
-  assert.equal(
-    resolveTargetDir({
-      envTargetDir: "E:\\dev-caches\\cargo-target",
-      metadataTargetDir: "E:\\other\\target",
-      repoDir: repoRoot,
-    }),
-    resolve(repoRoot, "E:\\dev-caches\\cargo-target")
-  );
-  assert.equal(
-    resolveTargetDir({
-      envTargetDir: "custom-target",
-      metadataTargetDir: "E:\\other\\target",
-      repoDir: repoRoot,
-    }),
-    resolve(repoRoot, "custom-target")
-  );
-  assert.equal(
-    resolveTargetDir({
-      envTargetDir: "   ",
-      metadataTargetDir: "E:\\dev-caches\\cargo-target",
-      repoDir: repoRoot,
-    }),
-    resolve(repoRoot, "E:\\dev-caches\\cargo-target")
-  );
-  assert.equal(
-    resolveTargetDir({
-      envTargetDir: "",
-      metadataTargetDir: "",
-      repoDir: repoRoot,
-    }),
-    join(repoRoot, "target")
-  );
-});
 
 test("isRustAffectingPath returns false for docs, scripts, and empty inputs", () => {
   const nonRustPaths = [

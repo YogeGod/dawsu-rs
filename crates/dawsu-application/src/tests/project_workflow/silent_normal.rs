@@ -139,14 +139,7 @@ fn slider_volumes(app: &Application) -> (i32, i32) {
 fn recovered(mut app: Application) -> Application {
     let last = app.document().unwrap().composer.hitsounds().moments().len() - 1;
     draw(&mut app, last, 33, &[skin(SampleSet::Soft, Hitsound::Normal)]);
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, app.shell.data_root.clone());
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
-    restored
+    restored_copy(&mut app)
 }
 
 /// The blanks dawsu! made are no sounds the mapper drew, so the timeline has no lane for them.
@@ -557,10 +550,6 @@ fn silent_normal_copy_hitsounds_adds_the_blank_as_export_does() {
     }
 }
 
-fn skin_at_one(set: SampleSet) -> SampleIdentity {
-    SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(1) }
-}
-
 /// The blank beside a sound without a number has none either. A hit at that number that is heard
 /// from the skin keeps its sound.
 #[test]
@@ -577,7 +566,7 @@ fn silent_normal_export_adds_a_blank_beside_a_sound_without_a_number() {
         let mut app = opened(&scratch, &path);
         draw(&mut app, 0, 80, &[dawsu_hitsounding::rules::read_sample_file_name("drum-hitclap.wav").unwrap()]);
         if skin_kick {
-            draw(&mut app, 1, 80, &[skin_at_one(SampleSet::Soft)]);
+            draw(&mut app, 1, 80, &[dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal.wav").unwrap()]);
         }
         export(&mut app, &scratch, crate::ExportOptions { base, ..to(&[&easy, &hard]) }).unwrap();
         let mut expected = vec!["drum-hitclap.wav", if skin_kick { "normal-hitnormal.wav" } else { "soft-hitnormal.wav" }];
@@ -598,8 +587,7 @@ fn silent_normal_export_to_two_difficulties_keeps_the_skin_hitnormal_of_the_othe
     fs::write(&hard, format!("{MAP}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
     let mut app = opened(&scratch, &path);
     draw(&mut app, 0, 80, std::slice::from_ref(&clap));
-    let kick =
-        SampleIdentity::Standard { set: SampleSet::Soft, sound: dawsu_foundation::Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(5) };
+    let kick = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal5.wav").unwrap();
     draw(&mut app, 1, 80, &[kick, clap]);
     export(&mut app, &scratch, to(&[&easy, &hard])).unwrap();
     assert_eq!(osu_plays(&hard), ["drum-hitclap5.wav", "skin soft-hitnormal"]);

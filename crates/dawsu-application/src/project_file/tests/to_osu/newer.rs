@@ -76,10 +76,6 @@ fn after_the_map_moved_the_hits_of_the_project_never_count_as_changed_in_osu() {
     // osu! still has what dawsu! wrote.
     let plan = desk.plan(&Choices::default());
     assert_eq!((hard(&plan).chosen, hard(&plan).unsure, hard(&plan).kept, hard(&plan).changes), (true, false, 0, true));
-    // With a change there, the last version of the other folder is not one of this folder.
-    desk.edit(&desk.osu("hard.osu"), CLAP, NO_CLAP);
-    let plan = desk.plan(&Choices::default());
-    assert_eq!((hard(&plan).chosen, hard(&plan).unsure, hard(&plan).kept), (false, true, 0));
 }
 
 #[test]
@@ -243,6 +239,7 @@ fn a_difficulty_that_sat_out_in_the_new_folder_is_still_not_judged() {
     std::fs::rename(desk.scratch.path("osu"), desk.scratch.path("moved")).unwrap();
     desk.target = "moved";
     desk.edit(&desk.project("hard.osu"), OSU_CLAP, PLAIN);
+    // With a change there, the last version of the other folder is not one of this folder.
     desk.edit(&desk.osu("hard.osu"), CLAP, NO_CLAP);
     for _ in 0..2 {
         let plan = desk.export();

@@ -566,10 +566,4 @@ impl Application {
         state.cache.clear();
         state.timing = None;
     }
-
-    /// Test seam: asks for a refresh.
-    #[cfg(test)]
-    pub(crate) fn overview_rerun(&mut self) {
-        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
-    }
 }

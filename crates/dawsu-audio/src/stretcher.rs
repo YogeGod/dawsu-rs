@@ -1,25 +1,6 @@
 //! Offline and real-time pitch-preserving time stretching via `signalsmith-stretch`.
 
 use crate::AudioClip;
-use std::sync::Arc;
-
-pub fn stretch(audio: &AudioClip, speed: f64) -> Result<Arc<AudioClip>, String> {
-    if !speed.is_finite() || !(0.25..=1.5).contains(&speed) {
-        return Err("Playback speed must be between 25% and 150%".into());
-    }
-    let frames = audio.samples.len() / audio.channels.max(1);
-    let frames = (frames as f64 / speed).round() as usize;
-    let count = frames.checked_mul(audio.channels).ok_or("Stretched audio is too large")?;
-    if count > 300_000_000 {
-        return Err("This song is too large for the current offline speed cache".into());
-    }
-    let mut output = vec![0.0; count];
-    let mut processor = signalsmith_stretch::Stretch::preset_default(audio.channels as u32, audio.sample_rate);
-    if !processor.exact(&audio.samples, &mut output) {
-        return Err("The time stretcher could not process this audio".into());
-    }
-    Ok(Arc::new(AudioClip { samples: output, channels: audio.channels, sample_rate: audio.sample_rate }))
-}
 
 /// Offline pitch-shift and time-stretch for short or long samples via `signalsmith-stretch`.
 ///
@@ -274,12 +255,12 @@ impl SongStretcher {
 mod streaming_stretch_tests {
     use super::*;
     use crate::Mixer;
+    use std::sync::Arc;
 
-    fn stereo_sine(sample_rate: u32, seconds: usize, freq_hz: f32) -> Arc<AudioClip> {
-        let frames = sample_rate as usize * seconds;
+    fn stereo_sine(sample_rate: u32, frames: usize, freq_hz: f32, gain: f32) -> Arc<AudioClip> {
         let mut samples = Vec::with_capacity(frames * 2);
         for i in 0..frames {
-            let v = (2.0 * std::f32::consts::PI * freq_hz * i as f32 / sample_rate as f32).sin() * 0.5;
+            let v = (2.0 * std::f32::consts::PI * freq_hz * i as f32 / sample_rate as f32).sin() * gain;
             samples.push(v);
             samples.push(v);
         }
@@ -289,7 +270,7 @@ mod streaming_stretch_tests {
     #[test]
     fn mixer_streams_pitch_preserving_stretch_at_half_and_one_point_five_speed() {
         let rate = 48_000;
-        let song = stereo_sine(rate, 4, 220.0);
+        let song = stereo_sine(rate, 4 * 48_000, 220.0, 0.5);
 
         for speed in [0.5_f64, 1.5_f64] {
             let mut mixer = Mixer::new(rate);
@@ -317,14 +298,7 @@ mod streaming_stretch_tests {
     #[test]
     fn keep_pitch_toggle_switches_between_stretched_and_direct_playback() {
         let rate = 48_000u32;
-        let frames = 48_000usize;
-        let mut samples = Vec::with_capacity(frames * 2);
-        for i in 0..frames {
-            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5;
-            samples.push(v);
-            samples.push(v);
-        }
-        let song = Arc::new(AudioClip { samples, channels: 2, sample_rate: rate });
+        let song = stereo_sine(rate, 48_000, 440.0, 0.5);
 
         let mut direct = Mixer::new(rate);
         direct.song = Some(song.clone());
@@ -355,14 +329,7 @@ mod streaming_stretch_tests {
     fn pitch_time_stretch_clip_handles_identity_short_20ms_clips_pitch_shift_and_duration_cap() {
         let rate = 48_000u32;
         // Short 20 ms stereo hitsound (960 frames) — far below signalsmith's internal latency.
-        let short_frames = 960usize;
-        let mut short_samples = Vec::with_capacity(short_frames * 2);
-        for i in 0..short_frames {
-            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.6;
-            short_samples.push(v);
-            short_samples.push(v);
-        }
-        let short = AudioClip { samples: short_samples, channels: 2, sample_rate: rate };
+        let short = stereo_sine(rate, 960, 440.0, 0.6);
 
         // 1. Identity bypass returns exact bit-identical samples.
         let id = pitch_time_stretch_clip(&short, 0.0, 1.0, 60.0).unwrap();
@@ -378,14 +345,7 @@ mod streaming_stretch_tests {
         }
 
         // 3. Pitch +12 st doubles zero-crossing count on a 200 ms 440 Hz tone while preserving length.
-        let tone_frames = (rate / 5) as usize;
-        let mut tone_samples = Vec::with_capacity(tone_frames * 2);
-        for i in 0..tone_frames {
-            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5;
-            tone_samples.push(v);
-            tone_samples.push(v);
-        }
-        let tone = AudioClip { samples: tone_samples, channels: 2, sample_rate: rate };
+        let tone = stereo_sine(rate, (rate / 5) as usize, 440.0, 0.5);
         let up_oct = pitch_time_stretch_clip(&tone, 12.0, 1.0, 60.0).unwrap();
         assert_eq!(up_oct.samples.len(), tone.samples.len());
         let zc = |buf: &[f32]| -> usize {
@@ -403,7 +363,7 @@ mod streaming_stretch_tests {
     #[test]
     fn mixer_skips_stretcher_when_song_muted_and_avoids_reprime_clicks_under_sync_rate_trim() {
         let rate = 48_000u32;
-        let song = stereo_sine(rate, 4, 220.0);
+        let song = stereo_sine(rate, 4 * rate as usize, 220.0, 0.5);
         let mut buf = vec![0.0_f32; 512 * 2];
 
         // 1. song_gain == 0.0 ("Song in osu!stable" routing): stretcher is completely skipped.
@@ -443,7 +403,7 @@ mod streaming_stretch_tests {
 
         // 2b. Verify zero audible pitch drift on BOTH song bus (AllInDawsu) and hitsound/keysound
         //     cues under +/-2% Live Sync rate trim (440 Hz tone stays ~440 Hz, not +/-9 Hz shifted).
-        let tone_440 = stereo_sine(rate, 2, 440.0);
+        let tone_440 = stereo_sine(rate, 2 * rate as usize, 440.0, 0.5);
         let zc_hz = |pcm: &[f32]| -> f64 {
             let left: Vec<f32> = pcm.as_chunks::<2>().0.iter().skip(2048).map(|f| f[0]).collect();
             let crossings = left.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();

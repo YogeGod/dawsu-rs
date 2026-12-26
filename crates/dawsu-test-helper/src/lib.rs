@@ -30,7 +30,7 @@ pub mod tokens;
 
 pub use ideas::{IdeaError, QueueClaim, is_valid_idea_id, queue_claim, resolve_idea_dir};
 pub use lock::{AppLock, LockOutcome};
-pub use mailbox::{HelperDirs, MailError, MessageName, Received, Receiver, SendOutcome, Sender, SkipReason, TakeReport, wait_for_pending};
+pub use mailbox::{HelperDirs, MailError, MessageName, Received, Receiver, SendOutcome, Sender, SkipReason, TakeReport};
 pub use protocol::{Direction, Element, Envelope, HighlightTarget, Message, ProtocolError, Rect};
 
 /// Most bytes one message file may hold.

@@ -14,25 +14,10 @@ fn map(version: &str, mode: i32) -> String {
     )
 }
 
-fn diff_name(version: &str) -> String {
-    format!("Artist - Song (m) [{version}].osu")
-}
-
 fn write_diff(folder: &Path, version: &str, mode: i32) -> PathBuf {
     let path = folder.join(diff_name(version));
     std::fs::write(&path, map(version, mode)).unwrap();
     path
-}
-
-fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-    for _ in 0..5000 {
-        app.poll();
-        if done(app) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("timed out waiting for {what}");
 }
 
 fn open_map(app: &mut Application, path: &Path) {
@@ -92,6 +77,14 @@ impl Set {
 
     fn path(&self, version: &str) -> PathBuf {
         self.folder.join(diff_name(version))
+    }
+
+    /// Opens a difficulty of another mapset, `Songs/Other`.
+    fn open_other_folder(&mut self) {
+        let other = self.scratch.path("Songs/Other");
+        std::fs::create_dir_all(&other).unwrap();
+        let other_map = write_diff(&other, "Hard", 0);
+        open_map(&mut self.app, &other_map);
     }
 }
 
@@ -158,10 +151,7 @@ fn curves_load_once_per_folder_change_not_per_frame() {
         s.app.request_mapset_overview(true, None);
     }
     assert_eq!(gates.loads.load(SeqCst), 1, "same folder reads the file once");
-    let other = s.scratch.path("Songs/Other");
-    std::fs::create_dir_all(&other).unwrap();
-    let other_map = write_diff(&other, "Hard", 0);
-    open_map(&mut s.app, &other_map);
+    s.open_other_folder();
     show_and_load(&mut s.app, 1);
     for _ in 0..50 {
         s.app.request_mapset_overview(true, None);
@@ -328,10 +318,7 @@ fn folder_change_flushes_dirty_curves() {
     assert!(s.app.volume_curve_edit(&hard, add(2000, 30)), "dirty while the first write runs");
     let latest = s.app.volume_curves().curves().clone();
     let path = s.curves_path();
-    let other = s.scratch.path("Songs/Other");
-    std::fs::create_dir_all(&other).unwrap();
-    let other_map = write_diff(&other, "Hard", 0);
-    open_map(&mut s.app, &other_map);
+    s.open_other_folder();
     assert!(s.app.volume_curves().curves().is_empty());
     gates.write_permits.store(usize::MAX, SeqCst);
     // The file may be mid-replace while polled: a failed read or parse just means "not yet".
@@ -361,10 +348,7 @@ fn closing_waits_for_the_curves_of_the_mapset_before() {
     gates.write_permits.store(0, SeqCst);
     let hard = s.path("Hard");
     assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
-    let other = s.scratch.path("Songs/Other");
-    std::fs::create_dir_all(&other).unwrap();
-    let other_map = write_diff(&other, "Hard", 0);
-    open_map(&mut s.app, &other_map);
+    s.open_other_folder();
     poll_until(&mut s.app, "the next load to start", |a| {
         a.request_mapset_overview(true, None);
         a.volume_curve_gates().threads.lock().unwrap().iter().filter(|(what, _)| *what == "load").count() == 2
@@ -409,10 +393,7 @@ fn folder_change_drops_state_and_history() {
     assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
     s.app.set_group_editing(Some(GroupMode::Absolute));
     settle_writes(&mut s.app);
-    let other = s.scratch.path("Songs/Other");
-    std::fs::create_dir_all(&other).unwrap();
-    let other_map = write_diff(&other, "Hard", 0);
-    open_map(&mut s.app, &other_map);
+    s.open_other_folder();
     let vc = s.app.volume_curves();
     assert!(vc.curves().is_empty() && !vc.can_undo() && !vc.can_redo() && vc.group().is_none());
     assert_eq!(vc.load_state(), CurveLoad::Loading);
@@ -437,8 +418,7 @@ fn missing_file_gives_empty_curves() {
 #[test]
 fn corrupt_file_is_kept_aside_before_first_write() {
     let corrupt = b"{ \"version\": 1, \"curves\": { not json".to_vec();
-    let bytes = corrupt.clone();
-    let mut s = set_with("vc-corrupt", THREE, move |projects, folder| write_file(&storage_path(projects, folder), &bytes), true);
+    let mut s = set_with("vc-corrupt", THREE, |projects, folder| write_file(&storage_path(projects, folder), &corrupt), true);
     assert_eq!(s.app.volume_curves().load_state(), CurveLoad::Ready);
     assert!(s.app.volume_curves().curves().is_empty());
     let status = s.app.volume_curves().status().unwrap().to_string();
@@ -459,8 +439,7 @@ fn corrupt_file_is_kept_aside_before_first_write() {
 #[test]
 fn newer_version_file_is_read_only_and_never_overwritten() {
     let newer = br#"{"version":2,"curves":{"artist - song (m) [hard].osu":{"points":[{"timeMs":0,"volume":50,"curve":"bezier"}]}},"extra":true}"#.to_vec();
-    let bytes = newer.clone();
-    let mut s = set_with("vc-newer", THREE, move |projects, folder| write_file(&storage_path(projects, folder), &bytes), true);
+    let mut s = set_with("vc-newer", THREE, |projects, folder| write_file(&storage_path(projects, folder), &newer), true);
     assert_eq!(s.app.volume_curves().load_state(), CurveLoad::ReadOnly);
     assert_eq!(s.app.volume_curves().status(), Some("Volume curves were saved by a newer dawsu!; editing is off"));
     let hard = s.path("Hard");
@@ -469,10 +448,7 @@ fn newer_version_file_is_read_only_and_never_overwritten() {
     for _ in 0..20 {
         s.app.poll();
     }
-    let other = s.scratch.path("Songs/Other");
-    std::fs::create_dir_all(&other).unwrap();
-    let other_map = write_diff(&other, "Hard", 0);
-    open_map(&mut s.app, &other_map);
+    s.open_other_folder();
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(std::fs::read(s.curves_path()).unwrap(), newer, "read-only never writes, not even on a flush");
     assert!(s.app.volume_curve_gates().writes_held.load(SeqCst) == 0 && s.app.volume_curve_gates().writes_done.load(SeqCst) == 0);
@@ -556,13 +532,12 @@ fn shared_base_envelopes_are_not_read_as_levels() {
         "volume_envelope":{"points":[{"timeMs":1000,"volume":40}]},
         "volume_envelopes_by_diff":{"artist - song (m) [hard].osu":{"points":[{"timeMs":1000,"volume":30}]}}}"#
         .to_vec();
-    let bytes = base.clone();
     let mut s = set_with(
         "vc-not-base",
         THREE,
-        move |projects, folder| {
+        |projects, folder| {
             let path = crate::base_layer::storage_path(projects, &folder.join(diff_name("Hard"))).unwrap();
-            write_file(&path, &bytes);
+            write_file(&path, &base);
         },
         true,
     );
@@ -583,7 +558,7 @@ fn state_survives_row_refresh() {
     let revisions: Vec<u64> = s.app.mapset_overview().rows.iter().map(|r| r.revision).collect();
     std::thread::sleep(Duration::from_millis(30));
     std::fs::write(&easy, map("Easy", 0).replace("2000,1,0", "3000,1,0")).unwrap();
-    s.app.refresh_overview_rows_for_tests();
+    s.app.rerun_mapset_overview();
     poll_until(&mut s.app, "the row refresh", |a| {
         a.request_mapset_overview(true, None);
         a.mapset_overview().rows.iter().map(|r| r.revision).collect::<Vec<_>>() != revisions && !a.mapset_overview_in_flight()

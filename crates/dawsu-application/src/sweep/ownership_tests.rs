@@ -1,5 +1,5 @@
 use crate::{Application, export_manifest::*, original_snapshot, pending::PendingSample};
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, wav16};
 use std::{fs, path::PathBuf};
 
 fn setup(s: &Scratch) -> (Application, PathBuf, ExportOwnershipManifest) {
@@ -13,7 +13,7 @@ fn sample_setup(s: &Scratch, played: bool) -> (Application, PathBuf, ExportOwner
     let name = if played { "voice.wav" } else { "" };
     fs::write(&path, format!("osu file format v14\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:80:{name}\n")).unwrap();
     if played {
-        fs::write(root.join("voice.wav"), b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0ab").unwrap();
+        fs::write(root.join("voice.wav"), wav16(48_000, 1, &[25_185])).unwrap();
     }
     let mut app = Application::headless();
     app.shell.data_root = s.path("data");

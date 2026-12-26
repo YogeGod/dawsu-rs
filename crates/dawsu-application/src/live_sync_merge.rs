@@ -591,6 +591,8 @@ fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending
 
 #[cfg(test)]
 mod tests {
+    use crate::live_sync_live_edits::tests::circle_delta;
+    use crate::tests::wait;
     use crate::{Application, save_document};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use dawsu_hitsounding::{Decompiled, MomentId, decompile};
@@ -624,31 +626,23 @@ SliderTickRate: 1
 256,192,2000,1,0,0:0:0:0:
 ";
 
-    const EXTERNAL_UPDATED_MAP: &str = "\
-osu file format v14
+    /// [`BASE_MAP`] with one circle more and a whistle on the last one.
+    fn external_updated_map() -> String {
+        let header = BASE_MAP.split_once("256,192,").unwrap().0;
+        format!("{header}256,192,500,1,0,0:0:0:0:\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,2,0:0:0:0:\n")
+    }
 
-[General]
-Mode: 0
-SampleSet: Normal
-
-[Metadata]
-Title: LiveSyncTest
-Artist: Tester
-Creator: Mapper
-Version: Hard
-
-[Difficulty]
-SliderMultiplier: 1.4
-SliderTickRate: 1
-
-[TimingPoints]
-0,500,4,1,0,100,1,0
-
-[HitObjects]
-256,192,500,1,0,0:0:0:0:
-256,192,1000,1,0,0:0:0:0:
-256,192,2000,1,2,0:0:0:0:
-";
+    /// Reads the map from the disk and takes over what changed there.
+    #[track_caller]
+    fn merge_from_disk(app: &mut Application) {
+        let doc = app.document().unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!("expected the new disk map");
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+    }
 
     fn hit(sound: Hitsound) -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
@@ -663,25 +657,17 @@ SliderTickRate: 1
         crate::keysound_session::handle(&mut app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
         if during_review {
             app.review_save();
-            wait_idle(&mut app);
+            wait(&mut app);
             assert!(app.save_review_pending(), "{:?}", app.shell.error);
         }
-        app.apply_live_osu_hitsound_deltas(&[dawsu_live_sync::LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: dawsu_live_sync::LiveObjectKind::Circle,
-            sound_type: 2,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: vec![],
-        }]);
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
         assert!(app.edit_disputed());
         if during_review {
             app.answer_save_review(true);
         } else {
             app.review_save();
         }
-        wait_idle(&mut app);
+        wait(&mut app);
         assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
         assert!(!target.exists() && app.has_dirty_keysounds());
         assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("Pick Take osu! or Keep dawsu!")));
@@ -704,7 +690,7 @@ SliderTickRate: 1
         std::fs::write(&map, BASE_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
         let schedule = |app: &Application| {
             let hits = app.document().unwrap().composer.hitsounds();
             let clip = std::sync::Arc::new(dawsu_audio::AudioClip { samples: vec![0.5], channels: 1, sample_rate: 44100 });
@@ -715,13 +701,7 @@ SliderTickRate: 1
         assert!(!before.is_empty());
         let text = BASE_MAP.replace("0,500,4", "0,1e-13,4");
         std::fs::write(&map, &text).unwrap();
-        let doc = app.document().unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.doc_session.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!("expected timing update")
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        merge_from_disk(&mut app);
         assert_eq!(schedule(&app), before);
         let doc = app.document().unwrap();
         assert_eq!(doc.file.to_bytes(), text.as_bytes());
@@ -737,18 +717,13 @@ SliderTickRate: 1
         std::fs::write(&map, &text).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
         app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
         let doc = app.doc_session.document.as_mut().unwrap();
         doc.owned_hs_circles.insert(doc.compile_base.hit_objects()[0].line());
         doc.pending.add("pending.wav", b"sample").unwrap();
         std::fs::write(&map, text.replace("[HitObjects]", "\n[HitObjects]")).unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.doc_session.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!()
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        merge_from_disk(&mut app);
         app
     }
 
@@ -770,14 +745,13 @@ SliderTickRate: 1
         let map = scratch.path("slider.osu");
         let text = BASE_MAP.replace("256,192,2000,1,0,0:0:0:0:", "100,100,2000,2,0,L|660:100,1,560,0|0,0:0|0:0,0:0:0:0:");
         std::fs::write(&map, &text).unwrap();
-        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-        std::fs::write(scratch.path("soft-slidertick3.wav"), wav).unwrap();
+        std::fs::write(scratch.path("soft-slidertick3.wav"), dawsu_test_support::wav16(48_000, 1, &[0x4000])).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
         app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
         app.save();
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
         (map, text, app)
     }
@@ -787,13 +761,7 @@ SliderTickRate: 1
         let scratch = Scratch::new("merge-saved-tick");
         let (map, text, mut app) = saved_slider(&scratch);
         std::fs::write(&map, text.replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,2,0:0:0:0:")).unwrap();
-        let doc = app.document().unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!()
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        merge_from_disk(&mut app);
         assert!(!app.is_dirty());
         assert_eq!(app.slider_tick_override_at(2500.), None);
     }
@@ -806,13 +774,7 @@ SliderTickRate: 1
         assert!(app.is_dirty());
         let saved = std::fs::read_to_string(&map).unwrap();
         std::fs::write(&map, saved.replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,2,0:0:0:0:")).unwrap();
-        let doc = app.document().unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!()
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        merge_from_disk(&mut app);
         assert!(app.is_dirty());
         assert_eq!(app.slider_tick_override_at(2500.), None);
     }
@@ -834,19 +796,10 @@ SliderTickRate: 1
         assert!(!doc.files.iter().any(|name| name == "pending.wav"));
     }
 
-    fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out waiting for app job");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     #[test]
     fn disk_merge_refreshes_object_snaps_after_insert_move_and_delete() {
         let scratch = Scratch::new("live-sync-snap-refresh");
-        let mut app = merge_fixture(&scratch, &EXTERNAL_UPDATED_MAP.replace("2000,1,2", "2300,1,2").replace("256,192,1000,1,0,0:0:0:0:\n", ""));
+        let mut app = merge_fixture(&scratch, &external_updated_map().replace("2000,1,2", "2300,1,2").replace("256,192,1000,1,0,0:0:0:0:\n", ""));
         let times = |c: &dawsu_editor_composer::Composer| c.object_times().iter().map(|t| t.ms()).collect::<Vec<_>>();
         assert_eq!(times(&app.document().unwrap().composer), [500.0, 2300.0]);
         app.command("undo");
@@ -858,18 +811,12 @@ SliderTickRate: 1
         std::fs::write(&map, BASE_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
         app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(Hitsound::Clap), 100, 1.0);
         app.autosave_recovery_now();
         assert!(app.recovery.autosave_id.is_some());
         std::fs::write(&map, external).unwrap();
-        let doc = app.document().unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!("expected the new disk map");
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        merge_from_disk(&mut app);
         assert!(app.recovery.autosave_id.is_none(), "the old disk revision must not be offered for recovery");
         app
     }
@@ -879,7 +826,7 @@ SliderTickRate: 1
         let id = app.recovery.autosave_id.clone().expect("merged edits must be autosaved");
         let mut reopened = Application::headless_with_projects(scratch.path("data"));
         reopened.restore_recovery(&id).unwrap();
-        wait_idle(&mut reopened);
+        wait(&mut reopened);
         assert!(reopened.error().is_none(), "{:?}", reopened.error());
         let moments = reopened.document().unwrap().composer.hitsounds().moments();
         assert!(moments.iter().any(|m| m.time().ms() == 1000.0 && m.has_hit(&hit(Hitsound::Clap))));
@@ -890,7 +837,7 @@ SliderTickRate: 1
     #[test]
     fn disk_merge_recovers_orphan_and_sound_set_placement_after_deletion() {
         let scratch = Scratch::new("live-sync-restore-orphan");
-        let mut app = merge_fixture(&scratch, &EXTERNAL_UPDATED_MAP.replace("256,192,1000,1,0,0:0:0:0:\n", ""));
+        let mut app = merge_fixture(&scratch, &external_updated_map().replace("256,192,1000,1,0,0:0:0:0:\n", ""));
         app.doc_session.document.as_mut().unwrap().composer.apply("Place set", |hits| {
             assert_eq!(hits.moment(MomentId(0)).place(), dawsu_hitsounding::Place::NoObject);
             hits.place_sound_set(MomentId(0), "set", "digest", 100, &[("member".into(), hit(Hitsound::Clap), 100)]).unwrap();
@@ -905,16 +852,16 @@ SliderTickRate: 1
     #[test]
     fn disk_merge_recovers_unsaved_edits_against_new_disk_bytes() {
         let scratch = Scratch::new("live-sync-restore-before-save");
-        let mut app = merge_fixture(&scratch, EXTERNAL_UPDATED_MAP);
+        let mut app = merge_fixture(&scratch, &external_updated_map());
         assert_merge_recovers(&mut app, &scratch);
     }
 
     #[test]
     fn disk_merge_recovers_after_save_and_another_edit() {
         let scratch = Scratch::new("live-sync-restore-after-save");
-        let mut app = merge_fixture(&scratch, EXTERNAL_UPDATED_MAP);
+        let mut app = merge_fixture(&scratch, &external_updated_map());
         app.save();
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(app.error().is_none() && !app.has_dirty_beatmap(), "{:?}", app.error());
         app.doc_session.document.as_mut().unwrap().composer.add(500.0, hit(Hitsound::Finish), 100, 1.0);
         let reopened = assert_merge_recovers(&mut app, &scratch);
@@ -929,7 +876,7 @@ SliderTickRate: 1
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(app.error().is_none(), "{:?}", app.error());
 
         // Make a local unsaved hitsound edit at moment A (1000 ms -> Clap).
@@ -940,7 +887,7 @@ SliderTickRate: 1
 
         // Externally write a new circle at 500 ms (shifting LineIds!) + add Whistle at moment B (2000 ms).
         std::thread::sleep(Duration::from_millis(35));
-        std::fs::write(&map, EXTERNAL_UPDATED_MAP).unwrap();
+        std::fs::write(&map, external_updated_map()).unwrap();
         let gen_before = app.document_generation();
 
         // Trigger off-thread Live Sync disk parse and poll until the 3-way merge commits.
@@ -995,7 +942,7 @@ SliderTickRate: 1
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
-        wait_idle(&mut app);
+        wait(&mut app);
 
         let user_song_gain = app.preferences().song_gain;
         assert!(user_song_gain > 0.0);
@@ -1058,7 +1005,7 @@ SliderTickRate: 1
         std::fs::write(&map, BASE_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
-        wait_idle(&mut app);
+        wait(&mut app);
         app.shell.preferences.live_sync_enabled = true;
         app.shell.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
         app.shell.preferences.live_sync_auto_push_edits = true;
@@ -1073,18 +1020,9 @@ SliderTickRate: 1
         let scratch = Scratch::new("pending-ack");
         let mut app = pending_fixture(&scratch);
         app.save();
-        wait_idle(&mut app);
-        let change = |sound_type| dawsu_live_sync::LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: dawsu_live_sync::LiveObjectKind::Circle,
-            sound_type,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: vec![],
-        };
-        app.apply_live_osu_hitsound_deltas(&[change(8)]);
-        assert!(app.apply_live_osu_hitsound_deltas(&[change(0)]));
+        wait(&mut app);
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 8, 0)]);
+        assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 0, 0)]));
         assert!(app.plugins.live_sync.pending_conflicts.is_empty());
     }
 
@@ -1093,16 +1031,10 @@ SliderTickRate: 1
         let scratch = Scratch::new("pending-clap");
         let mut app = pending_fixture(&scratch);
         app.save();
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(!app.is_dirty(), "{:?}", app.error());
-        let doc = app.document().unwrap();
-        std::fs::write(&doc.path, EXTERNAL_UPDATED_MAP).unwrap();
-        let super::DiskParseOutcome::Parsed(parsed) =
-            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
-        else {
-            panic!()
-        };
-        app.apply_live_sync_disk_merge(*parsed);
+        std::fs::write(&app.document().unwrap().path, external_updated_map()).unwrap();
+        merge_from_disk(&mut app);
         let hits = app.document().unwrap().composer.hitsounds();
         assert!(hits.moments().iter().any(|m| m.time().ms() == 1000. && m.has_hit(&hit(Hitsound::Clap))));
         assert!(hits.moments().iter().any(|m| m.time().ms() == 2000. && m.has_hit(&hit(Hitsound::Whistle))));
@@ -1113,18 +1045,9 @@ SliderTickRate: 1
     fn pending_clap_survives_live_changes_and_conflicts_block_save() {
         let scratch = Scratch::new("pending-live");
         let mut app = pending_fixture(&scratch);
-        let change = |time| dawsu_live_sync::LiveObjectHitsoundDelta {
-            start_time_ms: time,
-            end_time_ms: time,
-            kind: dawsu_live_sync::LiveObjectKind::Circle,
-            sound_type: 2,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: vec![],
-        };
-        assert!(app.apply_live_osu_hitsound_deltas(&[change(2000)]));
+        assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(2000, 2, 0)]));
         assert!(app.plugins.live_sync.auto_push_due.is_some());
-        app.apply_live_osu_hitsound_deltas(&[change(1000)]);
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
         assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Clap)));
         assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
         app.save();
@@ -1139,7 +1062,7 @@ SliderTickRate: 1
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map.clone());
-        wait_idle(&mut app);
+        wait(&mut app);
 
         app.shell.preferences.live_sync_enabled = true;
         app.shell.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
@@ -1173,7 +1096,7 @@ SliderTickRate: 1
         app.plugins.live_sync.clock_lock.ingest_sample(now - 10_000_000, 1100.);
         app.poll_live_sync_auto_push();
         assert!(app.is_busy(), "auto-push should trigger background save once debounce elapses");
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(!app.is_dirty(), "document should be clean after auto-push save");
         assert!(app.plugins.live_sync.outbound_job.is_none());
         assert!(app.live_sync_view().delivery_status.unwrap().contains("Reload"));

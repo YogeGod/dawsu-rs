@@ -49,12 +49,8 @@ impl Row {
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
 /// one row per drum with its lanes' hits on it, and a name-only row for a drum with no lane. The
 /// view adds no lanes; turning it off shows the lanes again.
-#[cfg(test)]
-pub fn drum_lanes_of(scene: &SceneSnapshot, drums: &[DrumRowSnapshot]) -> Lanes {
-    drum_lanes_with(scene, drums, &crate::popovers::LaneOptions::default())
-}
-
-/// The Drums view's rows through the lane options: a drum shows when one of its lanes is used and
+///
+/// Through the lane options a drum shows when one of its lanes is used and
 /// its name or one of its lanes' names matches the filter (Tauri `eligible(entry.row, entry.name, …)`).
 /// A kit piece shows when one of its sounds does; its own name matches for all of them.
 pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {

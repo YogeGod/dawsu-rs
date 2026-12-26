@@ -807,9 +807,6 @@ pub(crate) mod win {
         #[test]
         #[ignore]
         fn live_probe_running_osu_stable_readonly() {
-            use crate::editor_mem::LiveEditorTracker;
-            use crate::editor_mem::win as editor_win;
-
             let FoundOsu::Stable { handle, exe_path } = find_osu_process() else {
                 panic!("osu!stable is not currently running");
             };

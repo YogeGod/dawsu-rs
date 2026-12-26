@@ -180,8 +180,6 @@ pub enum ProtocolError {
     WrongDirection(&'static str),
     /// A field is not in its allowed form (for example a path-shaped `idea_id`).
     BadField { field: &'static str, value: String },
-    /// `v` is not [`PROTOCOL_VERSION`].
-    Version(u32),
 }
 
 impl fmt::Display for ProtocolError {
@@ -190,7 +188,6 @@ impl fmt::Display for ProtocolError {
             ProtocolError::TooLarge(n) => write!(f, "message is {n} bytes, more than {} allowed", crate::MAX_MESSAGE_BYTES),
             ProtocolError::WrongDirection(kind) => write!(f, "`{kind}` does not travel this way"),
             ProtocolError::BadField { field, value } => write!(f, "`{field}` is not allowed: {value:?}"),
-            ProtocolError::Version(v) => write!(f, "protocol version {v} is not {PROTOCOL_VERSION}"),
         }
     }
 }
@@ -212,11 +209,8 @@ impl Envelope {
         Ok(bytes)
     }
 
-    /// Checks the version, the direction and every id-shaped field.
+    /// Checks the direction and every id-shaped field. `Receiver` skips other versions before this.
     pub fn validate(&self, expected: Direction) -> Result<(), ProtocolError> {
-        if self.v != PROTOCOL_VERSION {
-            return Err(ProtocolError::Version(self.v));
-        }
         if self.message.direction() != expected {
             return Err(ProtocolError::WrongDirection(self.message.kind()));
         }
@@ -374,9 +368,6 @@ mod tests {
         let mut reply = Envelope::new("s1", Message::Reply { text: "hi".into() });
         reply.session = r"..\x".into();
         assert!(reply.validate(Direction::ToApp).is_err());
-        let mut reply = Envelope::new("s1", Message::Reply { text: "hi".into() });
-        reply.v = 2;
-        assert_eq!(reply.validate(Direction::ToApp), Err(ProtocolError::Version(2)));
         let nan = Envelope::new("s1", Message::Highlight { target: HighlightTarget::NodeId { node_id: 1 }, seconds: f32::NAN });
         assert!(nan.validate(Direction::ToApp).is_err());
     }

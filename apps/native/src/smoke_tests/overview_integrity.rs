@@ -2,7 +2,7 @@
 //! the rows, the marks, the main difficulty and its picker, the list of differences). Scratch
 //! mapsets only; nothing here edits a real map.
 
-use super::overview_screen::{click_at, names_w, osu_bytes, row_rect};
+use super::overview_screen::{canonical, names_w, osu_bytes, row_rect};
 use super::*;
 use crate::overview_screen::{Screen, differences, integrity};
 use dawsu_application::mapset_overview::integrity::{MasterPick, RowIntegrity};
@@ -110,6 +110,13 @@ fn rows_say_how_they_compare_with_the_main_difficulty() {
     assert!(badge_label(&harness, "Hitsounds").is_none());
 }
 
+/// A difficulty with one timing line and one object.
+fn map_text(version: &str, sample_set: &str, line: &str, object: &str) -> String {
+    format!(
+        "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: {sample_set}\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:{version}\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n{line}\n\n[HitObjects]\n{object}\n"
+    )
+}
+
 /// `[Hitsounds]` and `[Hard]` share one slider of a 3.6 ms span (as the S1 test
 /// `blocking_problem_is_counted_not_compared`); the open master's node 1 gets its own volume.
 #[test]
@@ -117,13 +124,8 @@ fn blocked_row_badge_explains_green_line_fix() {
     let scratch = Scratch::new("ovi-blocked");
     let folder = scratch.path("mapset");
     fs::create_dir_all(&folder).unwrap();
-    let map = |version: &str| {
-        format!(
-            "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Normal\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:{version}\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n100,100,1000,2,0,L|101:100,3,1\n"
-        )
-    };
     for version in ["Hitsounds", "Hard"] {
-        fs::write(folder.join(file_name(version)), map(version)).unwrap();
+        fs::write(folder.join(file_name(version)), map_text(version, "Normal", "0,500,4,2,1,60,1,0", "100,100,1000,2,0,L|101:100,3,1")).unwrap();
     }
     let mut harness = open_and_wait(&scratch, folder.join(file_name("Hitsounds")), 2, &["Hard"]);
     let node1 = {
@@ -151,13 +153,8 @@ fn blocked_slider_head_badge_and_import_hover_name_the_slider_head() {
     let scratch = Scratch::new("ovi-blocked-head");
     let folder = scratch.path("mapset");
     fs::create_dir_all(&folder).unwrap();
-    let map = |version: &str, line: &str, object: &str| {
-        format!(
-            "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:{version}\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n{line}\n\n[HitObjects]\n{object}\n"
-        )
-    };
-    fs::write(folder.join(file_name("Hitsounds")), map("Hitsounds", "0,500,4,2,1,50,1,0", "256,192,1000,1,8,0:0:0:0:")).unwrap();
-    fs::write(folder.join(file_name("Hard")), map("Hard", "0,500,4,2,0,60,1,0", "100,100,1000,2,0,L|300:100,1,200")).unwrap();
+    fs::write(folder.join(file_name("Hitsounds")), map_text("Hitsounds", "Soft", "0,500,4,2,1,50,1,0", "256,192,1000,1,8,0:0:0:0:")).unwrap();
+    fs::write(folder.join(file_name("Hard")), map_text("Hard", "Soft", "0,500,4,2,0,60,1,0", "100,100,1000,2,0,L|300:100,1,200")).unwrap();
     let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
     wav.extend(100i16.to_le_bytes());
     fs::write(folder.join("soft-sliderslide.wav"), wav).unwrap();
@@ -175,10 +172,7 @@ fn blocked_slider_head_badge_and_import_hover_name_the_slider_head() {
 fn master_picker_appears_when_ambiguous_and_picking_rechecks() {
     let scratch = Scratch::new("ovi-picker");
     let hs = mapset(&scratch, &["HS"]);
-    let mut harness = build_harness(&scratch);
-    open_copied_map_to_overview(&mut harness, hs.clone());
-    step_until(&mut harness, Duration::from_secs(20), |n| n.app.mapset_overview().rows.len() == 3 && !n.app.mapset_overview_in_flight());
-    harness.run_steps(3);
+    let mut harness = open_and_wait(&scratch, hs.clone(), 3, &[]);
     assert!(matches!(harness.state().app.mapset_master(), MasterPick::Ambiguous(_)));
     assert_eq!(picker(&harness).as_deref(), Some(integrity::PICK), "the picker asks for a master");
     assert!(harness.query_by_label_contains("Two or more hitsound difficulties").is_some());
@@ -203,10 +197,6 @@ fn master_picker_appears_when_ambiguous_and_picking_rechecks() {
     assert!(matches!(harness.state().app.mapset_master(), MasterPick::Ambiguous(_)));
 }
 
-fn canonical(path: &std::path::Path) -> PathBuf {
-    fs::canonicalize(path).unwrap()
-}
-
 /// The rows that say they are the main difficulty.
 fn master_row(harness: &Harness<'_, Native>, versions: &[&str]) -> Vec<String> {
     versions.iter().filter(|v| is_main(harness, v)).map(|v| v.to_string()).collect()
@@ -221,10 +211,7 @@ fn pinned_row_follows_master_pick_not_first_is_hs() {
     let text = fs::read_to_string(&hs).unwrap();
     fs::write(&hs, &text[..text.find("[HitObjects]").unwrap() + "[HitObjects]\n".len()]).unwrap();
     let hard = hs.with_file_name(file_name("Hard"));
-    let mut harness = build_harness(&scratch);
-    open_copied_map_to_overview(&mut harness, hard.clone());
-    step_until(&mut harness, Duration::from_secs(20), |n| n.app.mapset_overview().rows.len() == 2 && !n.app.mapset_overview_in_flight());
-    harness.run_steps(3);
+    let mut harness = open_and_wait(&scratch, hard.clone(), 2, &[]);
     let first = harness.state().app.mapset_overview().rows[0].clone();
     assert!(first.is_hs && first.version == "Hitsounds", "{first:?}");
     assert_eq!(harness.state().app.mapset_master(), MasterPick::None);
@@ -376,10 +363,7 @@ fn import_button_is_off_when_master_closed_or_nothing_flagged() {
     // The master ([Hitsounds], automatic) is closed: [Hard] is the open document.
     let scratch = Scratch::new("ovi-import-off-closed");
     let hs = mapset(&scratch, &[]);
-    let mut harness = build_harness(&scratch);
-    open_copied_map_to_overview(&mut harness, hs.with_file_name(file_name("Hard")));
-    step_until(&mut harness, Duration::from_secs(20), |n| n.app.mapset_overview().rows.len() == 2 && !n.app.mapset_overview_in_flight());
-    harness.run_steps(3);
+    let mut harness = open_and_wait(&scratch, hs.with_file_name(file_name("Hard")), 2, &[]);
     assert_eq!(harness.state().overview.screen, Screen::Overview);
     assert!(harness.state().app.mapset_master().path().is_some(), "a master is picked");
     import_off(&mut harness);

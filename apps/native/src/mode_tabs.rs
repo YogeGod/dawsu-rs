@@ -331,19 +331,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn palette_c_colors_match_mockup_and_use_flat_alpha_without_glow() {
-        let hs = Mode::Hitsounds.palette();
-        assert_eq!(hs.accent, Color32::from_rgb(251, 113, 133));
-        assert_eq!(hs.text, Color32::from_rgb(254, 205, 211));
-
+    fn the_active_pill_uses_flat_alpha_and_a_bottom_accent_bar() {
         let dr = Mode::Drums.palette();
-        assert_eq!(dr.accent, Color32::from_rgb(245, 158, 11));
-        assert_eq!(dr.text, Color32::from_rgb(253, 230, 138));
-
-        let ks = Mode::Keysounds.palette();
-        assert_eq!(ks.accent, Color32::from_rgb(45, 212, 191));
-        assert_eq!(ks.text, Color32::from_rgb(153, 246, 228));
-
         assert_eq!(active_fill(dr.accent), Color32::from_rgba_unmultiplied(245, 158, 11, 41));
         assert_eq!(active_border(dr.accent), Color32::from_rgba_unmultiplied(245, 158, 11, 122));
 

@@ -1,16 +1,15 @@
 //! Core `Vst3Manager` coordinating plug-in discovery, sidecar `HostSession` lifecycle,
 //! native editor windows, MIDI preview notes, and WAV bouncing.
 
-use crate::offline::{render_midi_batches_standalone, run_offline_drum_export, scan_dirs_with_blacklist};
+use crate::offline::{run_offline_drum_export, scan_dirs_with_blacklist};
 use crate::pick::{PickJob, ScanCacheStore};
 use crate::types::{
-    BounceCancelToken, BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, Vst3DrumExportPlan, Vst3Error,
-    Vst3RenderTarget, Vst3ScanReport,
+    BounceCancelToken, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, Vst3DrumExportPlan, Vst3Error, Vst3ScanReport,
 };
 use crate::warnings::PluginWarningQueue;
 use dawsu_audio_instruments::MidiStateTracker;
-use dawsu_audio_instruments::bounce::{trim_and_fade_tail, write_wav_f32, write_wav_i16};
-use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
+use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_i16};
+use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, Vst3HostConfig};
 use dawsu_audio_instruments::scanner::{Vst3Blacklist, Vst3PluginInfo, default_vst3_dirs};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -204,21 +203,9 @@ impl Vst3Manager {
         Ok(report)
     }
 
-    /// Clears all persisted blacklist entries and re-scans the configured search directories.
-    pub fn retry_blocked_plugins(&mut self) -> Result<Vst3ScanReport, Vst3Error> {
-        self.blacklist.clear();
-        self.save_blacklist();
-        self.scan_plugins()
-    }
-
     /// Returns the plug-ins cached from the most recent scan.
     pub fn scanned_plugins(&self) -> &[Vst3PluginInfo] {
         &self.scanned_plugins
-    }
-
-    /// Loads a VST3 instrument in a dedicated sidecar process at 44.1 kHz.
-    pub fn load_instrument(&mut self, plugin_path: impl Into<PathBuf>, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
-        self.load_plugin_at_rate(plugin_path, plugin_uid, PluginRole::Instrument, false, 44_100)
     }
 
     /// Loads a VST3 instrument in a dedicated sidecar process at `sample_rate_hz`.
@@ -229,11 +216,6 @@ impl Vst3Manager {
         sample_rate_hz: u32,
     ) -> Result<LoadedPluginSummary, Vst3Error> {
         self.load_plugin_at_rate(plugin_path, plugin_uid, PluginRole::Instrument, false, sample_rate_hz)
-    }
-
-    /// Loads a VST3 audio effect in a dedicated sidecar process.
-    pub fn load_effect(&mut self, plugin_path: impl Into<PathBuf>, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
-        self.load_effect_at_rate(plugin_path, plugin_uid, 44_100)
     }
 
     /// Loads a VST3 audio effect in a dedicated sidecar process at `sample_rate_hz`.
@@ -438,43 +420,9 @@ impl Vst3Manager {
         }
     }
 
-    /// Renders a MIDI event sequence through a loaded VST3 instance to a WAV file via the sidecar.
-    pub fn bounce_midi_to_wav(
-        &mut self,
-        instance_id: &str,
-        mut events: Vec<MidiEvent>,
-        out_path: impl AsRef<Path>,
-        options: &BounceOptions,
-    ) -> Result<BounceOutput, Vst3Error> {
-        Self::ensure_closed_midi_events(&mut events);
-        dawsu_audio_instruments::enforce_same_pitch_note_off_gap_frames(&mut events, options.sample_rate);
-        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
-        let path = out_path.as_ref().to_path_buf();
-        let request = RenderRequest {
-            out_path: path.clone(),
-            max_frames: options.max_frames,
-            quiet_frames: options.quiet_frames,
-            threshold: f64::from(options.silence_threshold),
-            events,
-        };
-        let rendered = instance.session.render(&request)?;
-        Ok(BounceOutput { path, frames: rendered.frames as usize, sample_rate: options.sample_rate, peak: rendered.peak, truncated: rendered.truncated })
-    }
-
     /// Executes a [`Vst3DrumExportPlan`] by bouncing every [`crate::Vst3BounceJob`] through an isolated
-    /// `--offline` VST3 host into `out_dir/<filename>` as a valid stereo WAV file.
-    pub fn execute_vst3_drum_export(
-        &mut self,
-        instance_id: &str,
-        plan: &Vst3DrumExportPlan,
-        out_dir: impl AsRef<Path>,
-        sample_rate: u32,
-    ) -> Result<Vec<BounceOutput>, Vst3Error> {
-        self.execute_vst3_drum_export_with_options(instance_id, plan, out_dir, sample_rate, true, None)
-    }
-
-    /// Executes a [`Vst3DrumExportPlan`] with explicit `-60 dBFS` `auto_trim` control and
-    /// cooperative cancellation.
+    /// `--offline` VST3 host into `out_dir/<filename>` as a valid stereo WAV file, with explicit
+    /// `-60 dBFS` `auto_trim` control and cooperative cancellation.
     pub fn execute_vst3_drum_export_with_options(
         &mut self,
         instance_id: &str,
@@ -504,51 +452,14 @@ impl Vst3Manager {
         )
     }
 
-    /// Renders a batch of MIDI event lists through an isolated `--offline` VST3 host and returns
-    /// interleaved stereo `f32` buffers at `sample_rate`. Copies state from `target.live_instance_id`
-    /// when loaded, otherwise falls back to `target.saved_state_b64`.
-    pub fn render_midi_batches_via_vst3(
-        &mut self,
-        target: Vst3RenderTarget<'_>,
-        batches: &[Vec<MidiEvent>],
-        sample_rate: u32,
-        cancel: Option<&BounceCancelToken>,
-    ) -> Result<Vec<Vec<f32>>, Vst3Error> {
-        let Vst3RenderTarget { live_instance_id, plugin_path, plugin_uid, saved_state_b64 } = target;
-        let host_executable = self.host_executable()?;
-        let warnings = Arc::clone(&self.warnings);
-        let state_b64 = live_instance_id
-            .and_then(|id| warnings.state_or_warn(self.get_plugin_state(id), plugin_path))
-            .filter(|s| !s.is_empty())
-            .or_else(|| saved_state_b64.filter(|s| !s.is_empty()).map(str::to_owned));
-        let shm_name = self.next_shm_name();
-        let tmp_dir = std::env::temp_dir().join(format!("dawsu-ks-vst3-{}-{}", std::process::id(), shm_name));
-        render_midi_batches_standalone(
-            host_executable,
-            shm_name,
-            tmp_dir,
-            plugin_path.to_path_buf(),
-            plugin_uid,
-            state_b64,
-            batches,
-            sample_rate,
-            cancel,
-            &warnings,
-        )
-    }
-
-    /// Bounces interleaved stereo `f32` audio directly to a WAV file using `bounce.rs`.
+    /// Bounces interleaved stereo `f32` audio directly to a 16-bit WAV file using `bounce.rs`.
     pub fn bounce_audio_to_wav(interleaved_stereo: &[f32], out_path: impl AsRef<Path>, options: &BounceOptions) -> Result<BounceOutput, Vst3Error> {
         let path = out_path.as_ref().to_path_buf();
         let threshold = options.silence_threshold.max(0.0);
-        let trimmed = trim_and_fade_tail(interleaved_stereo, threshold, options.sample_rate, options.tail_fade_ms);
+        let trimmed = trim_and_fade_tail(interleaved_stereo, threshold, options.sample_rate, DEFAULT_TAIL_FADE_MS);
         let peak = trimmed.iter().copied().filter(|s| s.is_finite()).fold(0.0_f32, |acc, s| acc.max(s.abs()));
 
-        let frames = match options.format {
-            BounceFormat::Pcm16 => write_wav_i16(&path, &trimmed, options.sample_rate, None),
-            BounceFormat::Float32 => write_wav_f32(&path, &trimmed, options.sample_rate, None),
-        }
-        .map_err(|err| Vst3Error::Bounce(err.to_string()))?;
+        let frames = write_wav_i16(&path, &trimmed, options.sample_rate, None).map_err(|err| Vst3Error::Bounce(err.to_string()))?;
 
         Ok(BounceOutput { path, frames, sample_rate: options.sample_rate, peak, truncated: false })
     }
@@ -556,11 +467,6 @@ impl Vst3Manager {
     /// Lists all currently loaded VST3 plug-in instances and their live status.
     pub fn list_loaded(&mut self) -> Vec<LoadedPluginSummary> {
         self.instances.values_mut().map(LoadedInstance::summary).collect()
-    }
-
-    /// Number of currently loaded VST3 plug-in instances.
-    pub fn loaded_count(&self) -> usize {
-        self.instances.len()
     }
 }
 
@@ -579,27 +485,20 @@ fn sidecar_binary_names() -> &'static [&'static str] {
 mod tests {
     use super::*;
     use crate::types::{VelocityExportMode, Vst3DrumHit, plan_vst3_drum_export};
+    use dawsu_test_support::{Scratch, moduleinfo_bundle};
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("dawsu-vst3-mgr-{label}-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn scan_empty_and_missing_paths_succeeds_without_sidecar() {
-        let empty_dir = make_temp_dir("empty");
+        let scratch = Scratch::new("vst3-mgr-empty");
+        let empty_dir = scratch.dir().to_path_buf();
         let missing_dir = empty_dir.join("does-not-exist");
         let missing_sidecar = empty_dir.join("dawsu-vst3-host.exe");
 
-        let mut manager = Vst3Manager::with_search_dirs(vec![missing_dir, empty_dir.clone()]).with_host_executable(&missing_sidecar);
+        let mut manager = Vst3Manager::with_search_dirs(vec![missing_dir, empty_dir]).with_host_executable(&missing_sidecar);
 
         assert!(!manager.is_sidecar_available());
         let report = manager.scan_plugins().unwrap();
-        let _ = fs::remove_dir_all(&empty_dir);
 
         assert!(report.discovered_paths.is_empty());
         assert!(report.plugins.is_empty());
@@ -610,12 +509,12 @@ mod tests {
 
     #[test]
     fn graceful_missing_sidecar_error_on_scan_and_load() {
-        let root = make_temp_dir("missing-sidecar");
-        let plugin_path = root.join("Vital.vst3");
+        let scratch = Scratch::new("vst3-mgr-missing-sidecar");
+        let plugin_path = scratch.path("Vital.vst3");
         fs::write(&plugin_path, b"placeholder").unwrap();
-        let missing_sidecar = root.join("dawsu-vst3-host.exe");
+        let missing_sidecar = scratch.path("dawsu-vst3-host.exe");
 
-        let mut manager = Vst3Manager::with_search_dirs(vec![root.clone()]).with_host_executable(&missing_sidecar);
+        let mut manager = Vst3Manager::with_search_dirs(vec![scratch.dir().to_path_buf()]).with_host_executable(&missing_sidecar);
 
         let scan_err = manager.scan_plugins().unwrap_err();
         assert!(
@@ -624,20 +523,17 @@ mod tests {
         );
         assert!(scan_err.to_string().contains("not built yet"));
 
-        let load_inst_err = manager.load_instrument(&plugin_path, None).unwrap_err();
+        let load_inst_err = manager.load_instrument_at_rate(&plugin_path, None, 44_100).unwrap_err();
         assert!(matches!(load_inst_err, Vst3Error::SidecarNotBuilt { .. }));
 
-        let load_fx_err = manager.load_effect(&plugin_path, None).unwrap_err();
+        let load_fx_err = manager.load_effect_at_rate(&plugin_path, None, 44_100).unwrap_err();
         assert!(matches!(load_fx_err, Vst3Error::SidecarNotBuilt { .. }));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn state_listing_and_missing_instance_errors() {
         let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(PathBuf::from("nonexistent-dawsu-vst3-host"));
 
-        assert_eq!(manager.loaded_count(), 0);
         assert!(manager.list_loaded().is_empty());
         assert!(manager.scanned_plugins().is_empty());
 
@@ -652,10 +548,6 @@ mod tests {
             manager.send_preview_note("vst3-99", MidiPreviewNote { channel: 0, note: 60, velocity: 100, duration_ms: 250 }),
             Err(Vst3Error::PluginNotFound(_))
         ));
-        assert!(matches!(
-            manager.bounce_midi_to_wav("vst3-99", Vec::new(), Path::new("out.wav"), &BounceOptions::default()),
-            Err(Vst3Error::PluginNotFound(_))
-        ));
     }
 
     #[test]
@@ -666,49 +558,31 @@ mod tests {
     }
 
     #[test]
-    fn bounce_audio_to_wav_writes_trimmed_pcm16_and_float32() {
-        let root = make_temp_dir("bounce");
+    fn bounce_audio_to_wav_writes_trimmed_pcm16() {
+        let scratch = Scratch::new("vst3-mgr-bounce");
         let stereo = [0.5_f32, -0.5, 0.25, -0.25, 0.0, 0.0];
-
-        let pcm_path = root.join("hit_pcm16.wav");
-        let pcm_out = Vst3Manager::bounce_audio_to_wav(
-            &stereo,
-            &pcm_path,
-            &BounceOptions { sample_rate: 48_000, format: BounceFormat::Pcm16, silence_threshold: 0.001, ..BounceOptions::default() },
-        )
-        .unwrap();
-        assert_eq!(pcm_out.frames, 2);
-        assert_eq!(pcm_out.sample_rate, 48_000);
-        assert!((pcm_out.peak - 0.5).abs() < 1e-6);
-        assert!(!pcm_out.truncated);
-        assert!(pcm_path.is_file());
-
-        let f32_path = root.join("hit_f32.wav");
-        let f32_out = Vst3Manager::bounce_audio_to_wav(
-            &stereo,
-            &f32_path,
-            &BounceOptions { sample_rate: 44_100, format: BounceFormat::Float32, silence_threshold: 0.001, ..BounceOptions::default() },
-        )
-        .unwrap();
-        assert_eq!(f32_out.frames, 2);
-        assert_eq!(f32_out.sample_rate, 44_100);
-        assert!(f32_path.is_file());
-
-        let _ = fs::remove_dir_all(&root);
+        for sample_rate in [48_000, 44_100] {
+            let path = scratch.path(&format!("hit_{sample_rate}.wav"));
+            let options = BounceOptions { sample_rate, silence_threshold: 0.001, ..BounceOptions::default() };
+            let out = Vst3Manager::bounce_audio_to_wav(&stereo, &path, &options).unwrap();
+            assert_eq!(out.frames, 2);
+            assert_eq!(out.sample_rate, sample_rate);
+            assert!((out.peak - 0.5).abs() < 1e-6);
+            assert!(!out.truncated);
+            assert!(path.is_file());
+        }
     }
 
     #[test]
     fn execute_vst3_drum_export_reports_sidecar_not_built_gracefully() {
-        let root = make_temp_dir("drum-export-no-sidecar");
-        let missing_sidecar = root.join("dawsu-vst3-host.exe");
+        let scratch = Scratch::new("vst3-mgr-drum-export-no-sidecar");
+        let missing_sidecar = scratch.path("dawsu-vst3-host.exe");
         let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(&missing_sidecar);
 
         let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 85, name: "Kick".into() }];
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
-        let err = manager.execute_vst3_drum_export("vst3-1", &plan, &root, 48_000).unwrap_err();
+        let err = manager.execute_vst3_drum_export_with_options("vst3-1", &plan, scratch.dir(), 48_000, true, None).unwrap_err();
         assert!(matches!(err, Vst3Error::SidecarNotBuilt { .. }));
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -725,34 +599,12 @@ mod tests {
 
     #[test]
     fn moduleinfo_fast_scan_and_blacklist_retry_work_without_sidecar() {
-        let root = make_temp_dir("moduleinfo-blacklist");
+        let scratch = Scratch::new("vst3-mgr-moduleinfo-blacklist");
+        let root = scratch.dir().to_path_buf();
         let missing_sidecar = root.join("dawsu-vst3-host.exe");
         let blacklist_file = root.join("vst3-blacklist.json");
 
-        let good = root.join("GoodSynth.vst3");
-        fs::create_dir_all(good.join("Contents").join("Resources")).unwrap();
-        #[cfg(target_os = "windows")]
-        let good_inner = good.join("Contents").join("x86_64-win").join("GoodSynth.vst3");
-        #[cfg(target_os = "macos")]
-        let good_inner = good.join("Contents").join("MacOS").join("GoodSynth");
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let good_inner = good.join("Contents").join("x86_64-linux").join("GoodSynth.so");
-        fs::create_dir_all(good_inner.parent().unwrap()).unwrap();
-        fs::write(&good_inner, b"good-bin").unwrap();
-        fs::write(
-            good.join("Contents").join("Resources").join("moduleinfo.json"),
-            serde_json::json!({
-                "Factory Info": { "Vendor": "GoodAudio" },
-                "Classes": [{
-                    "CID": "0123456789ABCDEF0123456789ABCDEF",
-                    "Category": "Audio Module Class",
-                    "Name": "GoodSynth",
-                    "Sub Categories": ["Instrument"]
-                }]
-            })
-            .to_string(),
-        )
-        .unwrap();
+        let good = moduleinfo_bundle(&root, "GoodSynth");
 
         let wrong_arch = root.join("WrongArch.vst3");
         fs::create_dir_all(wrong_arch.join("Contents").join("Resources")).unwrap();
@@ -790,17 +642,19 @@ mod tests {
         assert_eq!(blocked_report.blocked.len(), 1);
         assert_eq!(blocked_report.blocked[0].path, good);
 
-        let retried = reloaded.retry_blocked_plugins().unwrap();
+        // Retry blocked plug-ins, as the scan in the background does it.
+        let (blacklist, reset) = reloaded.blacklist_snapshot(true);
+        let (retried, blacklist, changed) = scan_dirs_with_blacklist(reloaded.host_executable(), &[root], blacklist).unwrap();
+        reloaded.apply_scan_result(&retried, blacklist, reset || changed);
         assert_eq!(retried.plugins.len(), 1);
         assert!(retried.blocked.is_empty());
         assert!(Vst3Blacklist::load(&blacklist_file).entries.is_empty());
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn open_editor_never_sends_owner_and_preserves_topmost_crash_error() {
-        let root = make_temp_dir("open-editor-no-owner");
+        let scratch = Scratch::new("vst3-mgr-open-editor-no-owner");
+        let root = scratch.dir().to_path_buf();
 
         #[cfg(windows)]
         let (ok_host, crash_host) = {
@@ -872,6 +726,5 @@ mod tests {
             "expected TOPMOST crash cause to surface directly, got {err:?}"
         );
         let _ = manager.unload_plugin(&crash_loaded.id);
-        let _ = fs::remove_dir_all(&root);
     }
 }

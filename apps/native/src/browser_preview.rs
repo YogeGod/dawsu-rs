@@ -1,10 +1,9 @@
 //! Shared Design C preview and actions for the Media dock and F3.
 
-use crate::browser::outline_bars;
 use crate::browser_table::format_compact_duration;
 use dawsu_application::media_pool::AudioFileMetadata;
 use dawsu_application::media_preview::MediaPreviewSnapshot;
-use eframe::egui::{self, Color32, CornerRadius, FontId, RichText, Sense, Stroke};
+use eframe::egui::{self, Color32, FontId, RichText, Sense, Stroke};
 
 pub enum PreviewAction {
     TogglePlay,
@@ -267,38 +266,6 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     ui.ctx().request_repaint();
                 }
                 if wave_resp.on_hover_text("Click the waveform to play it again").clicked() {
-                    action = Some(PreviewAction::PlayOrRestart);
-                }
-            } else if let Some(outline) = snapshot.and_then(|s| s.outline.as_ref()) {
-                let peaks: Vec<f64> = outline.peaks.iter().map(|v| f64::from(*v)).collect();
-                let bars = outline_bars(&peaks);
-                let playhead_frac = snapshot.filter(|s| s.playing && s.duration_ms > 0.0).map(|s| (s.position_ms / s.duration_ms).clamp(0.0, 1.0) as f32);
-                let playhead_x = playhead_frac.map(|f| inner.left() + inner.width() * f);
-
-                if !bars.is_empty() {
-                    let step_w = f64::from(inner.width()) / bars.len() as f64;
-                    let h = f64::from(inner.height());
-                    let wave = p.accent_text();
-                    for (x, y, width, height) in bars {
-                        let min_x = inner.left() + (x * step_w) as f32;
-                        let bar_w = ((width * step_w) as f32).max(1.5);
-                        let min_y = inner.top() + (y * h) as f32;
-                        let bar_h = ((height * h) as f32).max(2.0);
-                        let bar_rect = egui::Rect::from_min_size(egui::pos2(min_x, min_y), egui::vec2(bar_w, bar_h));
-                        let color = match playhead_x {
-                            Some(px) if bar_rect.center().x <= px => wave,
-                            Some(_) => Color32::from_rgba_unmultiplied(p.muted.r(), p.muted.g(), p.muted.b(), 140),
-                            None => wave.gamma_multiply(0.73),
-                        };
-                        ui.painter().rect_filled(bar_rect, CornerRadius::same(crate::theme::RADIUS_MARK), color);
-                    }
-                }
-                if let Some(px) = playhead_x {
-                    ui.painter()
-                        .line_segment([egui::pos2(px, wave_rect.top() + 3.0), egui::pos2(px, wave_rect.bottom() - 3.0)], Stroke::new(1.5, Color32::WHITE));
-                    ui.ctx().request_repaint();
-                }
-                if wave_resp.on_hover_text("Click waveform to replay").clicked() {
                     action = Some(PreviewAction::PlayOrRestart);
                 }
             } else {

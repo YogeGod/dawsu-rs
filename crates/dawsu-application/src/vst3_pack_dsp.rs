@@ -383,14 +383,8 @@ mod tests {
         // Layer 0 active in frames 0..50 at 0.4; Layer 1 active in frames 50..100 at 0.4.
         let mut l0 = vec![0.0f32; 100 * 2];
         let mut l1 = vec![0.0f32; 100 * 2];
-        for f in 0..50 {
-            l0[f * 2] = 0.4;
-            l0[f * 2 + 1] = 0.4;
-        }
-        for f in 50..100 {
-            l1[f * 2] = 0.4;
-            l1[f * 2 + 1] = 0.4;
-        }
+        l0[..50 * 2].fill(0.4);
+        l1[50 * 2..].fill(0.4);
         // Layer 0 at -3 dB, Layer 1 at -9.0206 dB (6.0206 dB quieter -> exact 0.5 ratio).
         let file = make_file("drum-hitnormal.wav", vec![layer(36, -3.0), layer(35, -9.0206)], recipe.clone());
 

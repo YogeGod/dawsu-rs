@@ -1,6 +1,7 @@
 //! A store that is not on the list in `stores.rs` fails here.
 
 use super::*;
+use crate::tests::wait;
 use dawsu_test_support::{rust_source, workspace_root};
 use std::collections::BTreeSet;
 
@@ -30,14 +31,14 @@ fn every_file_that_keys_data_by_a_map_is_known() {
     let crates = workspace_root().join("crates");
     let mut found = BTreeSet::new();
     for name in ["dawsu-application", "dawsu-sound-sets", "dawsu-export", "dawsu-vst3", "dawsu-live-sync", "dawsu-stems"] {
-        for path in rust_source::collect_production_rs_files(&crates.join(name).join("src")) {
+        for path in rust_source::production_files(&crates.join(name).join("src")) {
             let source = std::fs::read_to_string(&path).unwrap();
             let keyed = rust_source::non_test_lines(&source).iter().any(|(_, line)| {
                 let code = line.split("//").next().unwrap_or("");
                 code.contains("path_digest(") || code.contains("mapset_key(") || code.contains("sha256_hex(") && code.contains("to_string_lossy()")
             });
             let name = path.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
-            // Test modules that a file other than `mod.rs` declares are listed as production files.
+            // Test modules with a `#[path]` are listed as production files.
             if keyed && !name.contains("/tests/") && !name.ends_with("tests.rs") {
                 found.insert(name);
             }
@@ -56,19 +57,10 @@ fn every_folder_dawsu_makes_for_a_map_is_on_the_list() {
     fill_records(&here, &map);
     let mut app = crate::Application::headless_with_projects(here.data.clone());
     app.request_open(map);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait(&mut app);
     app.command("addNumberedLayer");
     app.save();
-    while app.jobs.busy {
-        app.poll();
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait(&mut app);
     let listed: BTreeSet<&str> = stores::PACKED.iter().copied().chain(stores::NOT_PACKED.iter().map(|(name, _)| *name)).collect();
     let made: Vec<String> = std::fs::read_dir(&here.data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert!(made.len() > 5, "{made:?}");

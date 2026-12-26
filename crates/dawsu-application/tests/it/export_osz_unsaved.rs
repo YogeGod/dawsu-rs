@@ -6,26 +6,14 @@
 //! offers "Save & Export…" (Save first, then the archive holds the Save bytes) or "Export saved
 //! files as-is…" (the archive holds the last saved bytes). This test pins both results.
 
+use super::export_osz::minimal_osu;
+use crate::poll_until_idle;
 use dawsu_application::Application;
 use dawsu_osu_format::{OszImport, OszLimits, import_osz};
 use dawsu_test_support::Scratch;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 const MAP: &str = "Artist - Song (Tester) [Normal].osu";
-
-fn poll_until_idle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.is_busy() {
-        assert!(Instant::now() < deadline, "timed out waiting for background job: {}", app.status());
-        app.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-fn map_text() -> String {
-    "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Tester\nVersion:Normal\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".into()
-}
 
 /// The `.osu` bytes inside the archive at `osz`.
 fn osu_bytes_in(osz: &Path, songs: &Path) -> Vec<u8> {
@@ -50,7 +38,7 @@ fn export_osz_with_unsaved_edits_packs_the_saved_file_and_save_first_packs_the_s
     let mapset = scratch.path("Mapset");
     std::fs::create_dir_all(&mapset).unwrap();
     let map_path = mapset.join(MAP);
-    let before = map_text().into_bytes();
+    let before = minimal_osu("Artist", "Song").into_bytes();
     std::fs::write(&map_path, &before).unwrap();
     std::fs::write(mapset.join("audio.mp3"), b"mp3-bytes").unwrap();
     let out = scratch.path("Output");

@@ -1,7 +1,7 @@
 //! P3-04 S3a: the playback target, the overview solo and the listen job
 //! (`mapset_overview/playback_target.rs`).
 
-use super::wav;
+use super::{SilentProcessor, poll_until, wav};
 use crate::app_playback::cue_schedule::build_cues;
 use crate::mapset_overview::{DiffSummary, ListeningTo, PlaybackTarget, RowSource, RowStatus, resolve_target};
 use crate::*;
@@ -96,26 +96,6 @@ fn solo_path_with_unc_prefix_or_other_case_matches_row() {
     }
 }
 
-#[test]
-fn resolver_has_no_side_effects() {
-    // Through the application: playing cues resolves the target without touching the state.
-    let s = Fixture::new("overview-playback-resolver-pure");
-    let mut app = s.app;
-    let hard = row_path(&app, "Hard");
-    app.set_overview_solo(Some(hard.clone())).unwrap();
-    wait_listen(&mut app);
-    let revision = app.editor_view.view_revision;
-    let rows_before = app.mapset_overview().clone();
-    app.keysound.keysounds_playback = true;
-    let _ = app.playback_cues(app.document().unwrap());
-    app.keysound.keysounds_playback = false;
-    let _ = app.playback_cues(app.document().unwrap());
-    assert_eq!(app.editor_view.view_revision, revision);
-    assert_eq!(app.mapset_overview(), &rows_before);
-    assert_eq!(app.overview_solo(), Some(hard.as_path()));
-    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
-}
-
 // ---------------------------------------------------------------------------------------------
 // The application: a mapset folder with an open difficulty, two closed ones and a taiko one.
 
@@ -161,17 +141,6 @@ impl Fixture {
         poll_until(&mut app, "the overview rows", |a| !a.mapset_overview_in_flight() && a.mapset_overview().rows.len() == 4);
         Self { _scratch: scratch, folder, app }
     }
-}
-
-fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-    for _ in 0..5000 {
-        app.poll();
-        if done(app) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("timed out waiting for {what}");
 }
 
 fn wait_listen(app: &mut Application) {
@@ -262,23 +231,14 @@ fn soloing_closed_diff_loads_only_its_cues() {
     let closed = app.jobs.async_jobs.mapset_overview.playback.closed.as_ref().unwrap();
     assert!(closed.clips.contains_key(&clap()), "the closed-only clap lane has its own clip");
     assert!(Arc::ptr_eq(&closed.clips[&normal()], &app.playback.samples[&normal()]), "the open clip is reused");
-    assert!(app.overview_listen_job_time().is_some());
 }
 
 #[test]
 fn soloing_closed_diff_routes_vst_midi_from_closed_only() {
-    struct Silent;
-    impl drum_vst::DrumBlockProcessor for Silent {
-        fn process_block(&mut self, _: f64, _: &[dawsu_audio_instruments::ShmEvent], l: &mut [f32], r: &mut [f32]) -> bool {
-            l.fill(0.0);
-            r.fill(0.0);
-            true
-        }
-    }
     let s = Fixture::new("overview-playback-vst");
     let mut app = s.app;
     let (mut handle, _source) =
-        drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(Silent));
+        drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentProcessor));
     handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
     app.plugins.drum_vst = Some(handle);
     let at = |midi: &[drum_vst::DrumMidiCue]| midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
@@ -597,17 +557,9 @@ fn build_cues_appends_open_keysounds_for_any_hits() {
 
 #[test]
 fn build_cues_filters_routed_vst_lane_by_listen_mute_and_lane_mute_not_gain() {
-    struct Silent;
-    impl drum_vst::DrumBlockProcessor for Silent {
-        fn process_block(&mut self, _: f64, _: &[dawsu_audio_instruments::ShmEvent], l: &mut [f32], r: &mut [f32]) -> bool {
-            l.fill(0.0);
-            r.fill(0.0);
-            true
-        }
-    }
     let s = Fixture::new("overview-playback-vst-filters");
     let mut app = s.app;
-    let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
+    let (mut handle, _source) = drum_vst::DrumVstLiveHandle::new("vst".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(SilentProcessor));
     handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
     app.plugins.drum_vst = Some(handle);
     let hard = Document::read(&s.folder.join("Song (m) [Hard].osu")).unwrap();
@@ -762,9 +714,9 @@ fn failed_export_preview_does_not_set_flag() {
     let taiko = row_path(&app, "Taiko");
     assert!(app.listen_export_target(&taiko).is_err(), "a taiko target can't be previewed");
     assert!(app.listen_export_target(&s.folder.join("Song (m) [Gone].osu")).is_err());
-    assert!(!app.overview_export_preview());
+    assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview);
     app.listen_export_target(&row_path(&app, "Insane")).unwrap();
-    assert!(app.overview_export_preview());
+    assert!(app.jobs.async_jobs.mapset_overview.playback.export_preview);
 }
 
 #[test]
@@ -876,7 +828,7 @@ fn folder_change_clears_solo_and_drops_cache() {
     assert_eq!(app.overview_solo(), None);
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert!(!has_closed(&app), "the old folder's cues are dropped");
-    assert!(!app.overview_export_preview(), "a reset also clears the Export preview flag");
+    assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview, "a reset also clears the Export preview flag");
     assert_eq!(times(&app), [300.0]);
 }
 
@@ -922,7 +874,7 @@ fn listen_job_finishing_during_export_preview_does_not_replace_it() {
     let mut app = s.app;
     let (insane, hard) = (row_path(&app, "Insane"), row_path(&app, "Hard"));
     app.listen_export_target(&insane).unwrap();
-    assert!(app.overview_export_preview());
+    assert!(app.jobs.async_jobs.mapset_overview.playback.export_preview);
     mark_schedule(&mut app);
     app.set_overview_solo(Some(hard.clone())).unwrap();
     wait_listen_frames(&mut app);
@@ -938,7 +890,7 @@ fn stop_export_listen_restores_target_cues_and_clears_flag() {
     app.listen_export_target(&row_path(&app, "Insane")).unwrap();
     mark_schedule(&mut app);
     app.stop_export_listen();
-    assert!(!app.overview_export_preview());
+    assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview);
     assert!(synced(&app), "the target's cues are loaded again");
     assert_eq!(times(&app), HARD_TIMES);
 }

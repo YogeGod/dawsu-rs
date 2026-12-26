@@ -455,21 +455,8 @@ mod tests {
     use std::time::Duration;
 
     fn write_wav(path: &Path, rate: u32, channels: u16, frames: usize) {
-        let data_len = (frames * usize::from(channels) * 2) as u32;
-        let mut bytes = b"RIFF".to_vec();
-        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
-        bytes.extend_from_slice(b"WAVEfmt ");
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes());
-        bytes.extend_from_slice(&channels.to_le_bytes());
-        bytes.extend_from_slice(&rate.to_le_bytes());
-        bytes.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
-        bytes.extend_from_slice(&(channels * 2).to_le_bytes());
-        bytes.extend_from_slice(&16_u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data_len.to_le_bytes());
-        bytes.resize(44 + data_len as usize, 0);
-        std::fs::write(path, bytes).unwrap();
+        let silence = vec![0; frames * usize::from(channels)];
+        std::fs::write(path, dawsu_test_support::wav16(rate, channels, &silence)).unwrap();
     }
 
     #[test]

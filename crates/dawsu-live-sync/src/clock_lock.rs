@@ -245,10 +245,6 @@ impl ClockLock {
         self.awaiting_play_ack = false;
     }
 
-    pub fn rate(&self) -> f64 {
-        self.rate
-    }
-
     pub fn last_drift_ms(&self) -> f64 {
         self.last_drift_ms
     }
@@ -863,7 +859,7 @@ mod tests {
             for k in 0..=10 {
                 clock.ingest_sample(k * 8_000_000, 191_548. + (k * 8) as f64 * rate);
             }
-            assert_eq!(clock.rate(), rate);
+            assert_eq!(clock.rate, rate);
         }
     }
 
@@ -1181,7 +1177,7 @@ mod tests {
             song_ms += 8.0;
         }
         assert_eq!(clock.transport(), TransportState::Playing);
-        assert_eq!(clock.rate(), 1.0);
+        assert_eq!(clock.rate, 1.0);
 
         // Trigger Lockstep Cycle wrap (3000 -> 1000 ms) via await_outbound_seek(rearm_from_paused=true).
         clock.await_outbound_seek(t_ns, 1_000.0, 500_000_000, true);

@@ -630,7 +630,7 @@ pub fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time: f64) 
 #[cfg(test)]
 mod open_audit_tests {
     use crate::Application;
-    use std::time::{Duration, Instant};
+    use crate::tests::open;
 
     const MAP: &str = "osu file format v14\n[General]\nAudioFilename: SONG\nMode:0\n[Metadata]\nVersion:VERSION\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
@@ -642,14 +642,7 @@ mod open_audit_tests {
         std::fs::write(&path, &source).unwrap();
         let mut app = Application::headless();
         app.doc_session.project_root = Some(scratch.path("projects"));
-        app.request_open(path.clone());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "open timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, path.clone());
         assert!(app.warnings().iter().any(|w| w.contains("Soft in osu!stable")), "{:?}", app.warnings());
         let hits = app.document().unwrap().composer.hitsounds();
         let cues = dawsu_hitsounding::cue_list(hits, &[], &[]);
@@ -671,14 +664,7 @@ mod open_audit_tests {
 
         let mut app = Application::headless();
         app.doc_session.project_root = Some(scratch.path("projects"));
-        app.request_open(normal);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "open timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, normal);
 
         let mp3 = |w: &&String| w.contains("is an MP3");
         assert!(app.warnings().iter().filter(mp3).any(|w| w.contains("soft-hitclap.mp3") && w.contains("WAV or OGG")), "{:?}", app.warnings());

@@ -551,6 +551,7 @@ mod tests {
     use dawsu_test_support::Scratch;
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
+    use std::path::PathBuf;
 
     fn two_samples() -> Vec<Value> {
         vec![json!({ "filename": "ks-a.wav", "durationMs": 100, "usageCount": 3 }), json!({ "filename": "ks-b.wav", "durationMs": 120, "usageCount": 1 })]
@@ -558,11 +559,16 @@ mod tests {
 
     /// A map open with a `[Keysounds]` difficulty already in its folder.
     fn harness_with_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
+        harness_opening(scratch, |map, _keysounds| map)
+    }
+
+    /// A mapset with a `[Keysounds]` difficulty; `pick` gets the map and that difficulty and says which one opens.
+    fn harness_opening(scratch: &Scratch, pick: fn(PathBuf, PathBuf) -> PathBuf) -> Harness<'static, Native> {
         let (source, target) = copy_synthetic_multi_diff(scratch);
         let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
         std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
         let mut harness = build_harness(scratch);
-        open_copied_map(&mut harness, source);
+        open_copied_map(&mut harness, pick(source, keysounds));
         harness
     }
 
@@ -598,19 +604,10 @@ mod tests {
     }
 
     /// The `[Keysounds]` difficulty itself open: Commit would overwrite the open file.
-    fn harness_on_keysounds_diff(scratch: &Scratch) -> Harness<'static, Native> {
-        let (source, target) = copy_synthetic_multi_diff(scratch);
-        let keysounds = source.with_file_name("dawsu! - Journey (Tests) [Keysounds].osu");
-        std::fs::copy(&target, &keysounds).expect("copy a [Keysounds] difficulty");
-        let mut harness = build_harness(scratch);
-        open_copied_map(&mut harness, keysounds);
-        harness
-    }
-
     #[test]
     fn kittest_keys_commit_on_the_open_keysounds_diff_is_off_and_its_error_names_the_button() {
         let scratch = Scratch::new("bounce-keys-open-target");
-        let mut harness = harness_on_keysounds_diff(&scratch);
+        let mut harness = harness_opening(&scratch, |_map, keysounds| keysounds);
         put_keys_preview(&mut harness);
         harness.run_steps(2);
         assert!(disabled(&harness, "Commit 2 Keysounds to [Keysounds] →"), "Commit cannot overwrite the open difficulty");

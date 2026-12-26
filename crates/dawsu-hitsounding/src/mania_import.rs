@@ -107,10 +107,7 @@ fn legacy_to_identity(sample: &LegacySample) -> SampleIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn std_lane(set: SampleSet, hit: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) }
-    }
+    use crate::test_hits::std as std_lane;
 
     #[test]
     fn refuses_non_mania_beatmaps() {

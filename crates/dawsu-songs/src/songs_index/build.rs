@@ -1,45 +1,16 @@
 //! Index construction, reconciliation, and osu! database discovery.
 
-use super::binary::{cache_file_path, load_cache_file, parse_collection_db, parse_osu_db, parse_osu_db_records};
-use super::scan::{scan_folders_parallel, scan_songs_folder_fallback};
+use super::binary::{cache_file_path, load_cache_file, parse_collection_db, parse_osu_db_records};
+use super::scan::scan_folders_parallel;
 use super::{
-    CACHE_VERSION, FileStamp, FolderRecord, IndexedMapset, MAX_LOCAL_NEWER_RESCAN, OsuDbFingerprint, SOURCE_FOLDER_SCAN, SOURCE_OSU_DB, STATUS_UNKNOWN,
-    SongMapsetEntry, SongsFingerprint, SongsIndex, SubfolderInfo, carry_db_stats, list_subfolders,
+    FileStamp, FolderRecord, IndexedMapset, MAX_LOCAL_NEWER_RESCAN, OsuDbFingerprint, SOURCE_FOLDER_SCAN, SOURCE_OSU_DB, STATUS_UNKNOWN, SongsFingerprint,
+    SongsIndex, SubfolderInfo, carry_db_stats, list_subfolders,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// Build the Songs folder index, using `osu!.db` when available
-/// and falling back to a parallel header-only `.osu` scan otherwise.
-pub fn build_songs_index(songs_dir: &Path) -> Vec<SongMapsetEntry> {
-    build_songs_index_with_source(songs_dir).0
-}
-
-/// Same as [`build_songs_index`], also reporting which source populated it
-/// (`"osu!.db"` or `"folder-scan"`).
-pub fn build_songs_index_with_source(songs_dir: &Path) -> (Vec<SongMapsetEntry>, &'static str) {
-    if let Some(db_path) = discover_osu_db(songs_dir)
-        && let Ok(bytes) = read_file_with_share_retry(&db_path)
-        && let Ok(entries) = parse_osu_db(&bytes, songs_dir)
-        && !entries.is_empty()
-    {
-        return (entries, "osu!.db");
-    }
-    (scan_songs_folder_fallback(songs_dir), "folder-scan")
-}
-
-/// Loads from the on-disk `.sidx` cache when fresh, reconciles deltas / `osu!.db`,
-/// and persists the updated `.sidx` cache under `cache_root`.
-pub fn load_or_build_songs_index(songs_dir: &Path, cache_root: &Path, force_refresh: bool) -> SongsIndex {
-    let (index, needs_save) = build_songs_index_from_cache(songs_dir, cache_root, force_refresh);
-    if needs_save {
-        let _ = index.save_to_cache(cache_root);
-    }
-    index
-}
 
 /// Builds a [`SongsIndex`] using `.sidx` and `osu!.db` without writing the `.sidx` file yet.
 /// Returns `(index, needs_save)` so callers with generation guards can skip stale disk writes.
@@ -49,16 +20,12 @@ pub fn build_songs_index_from_cache(songs_dir: &Path, cache_root: &Path, force_r
     let subfolders = list_subfolders(songs_dir);
     let live_fp = SongsFingerprint { songs_dir: songs_dir.to_path_buf(), songs_dir_mtime, osu_db: osu_db_fp.clone() };
     let cached = load_cache_file(&cache_file_path(cache_root, songs_dir), songs_dir);
-    // A v2 record has no separate Unicode artist/title, source or stats: it only tells which
-    // folders hold locally made difficulties, and is read again instead of reused.
-    let cached_is_current = cached.as_ref().is_some_and(|c| c.version == CACHE_VERSION);
 
     // 1. WarmDb: `.sidx` already matches live `osu!.db`; only delta-scan new/changed folders.
     if !force_refresh
         && let Some(db_fp) = osu_db_fp.as_ref()
         && let Some(c) = cached.as_ref()
         && c.source_kind == SOURCE_OSU_DB
-        && cached_is_current
         && c.osu_db.as_ref().is_some_and(|prev| db_fp_matches(prev, db_fp))
     {
         let (records, changed) = reconcile_cached_records(&c.records, &subfolders);
@@ -94,7 +61,7 @@ pub fn build_songs_index_from_cache(songs_dir: &Path, cache_root: &Path, force_r
                         && !prev.from_osu_db
                         && has_extra_diffs(prev, db_rec)
                     {
-                        if !force_refresh && cached_is_current && prev.folder_mtime == live.mtime {
+                        if !force_refresh && prev.folder_mtime == live.mtime {
                             // Keep the local diffs, but osu!.db's fresh stats win for the
                             // diffs it knows.
                             let mut kept = prev.clone();
@@ -109,7 +76,6 @@ pub fn build_songs_index_from_cache(songs_dir: &Path, cache_root: &Path, force_r
                         locally_newer.push(live.clone());
                     }
                 } else if !force_refresh
-                    && cached_is_current
                     && let Some(prev) = cached_by_key.remove(key)
                     && prev.folder_mtime == live.mtime
                 {
@@ -165,10 +131,7 @@ pub fn build_songs_index_from_cache(songs_dir: &Path, cache_root: &Path, force_r
 
         // C3: On `!force_refresh`, rescue from `.sidx` and stamp the LIVE observed `osu!.db`
         // fingerprint in RAM so typing does not re-read and re-fail a corrupt DB per keystroke.
-        if !force_refresh
-            && cached_is_current
-            && let Some(c) = cached
-        {
+        if !force_refresh && let Some(c) = cached {
             let (records, changed) = reconcile_cached_records(&c.records, &subfolders);
             let index = finalize_songs_index(songs_dir, "cache", c.source_kind, live_fp, c.osu_db, records, c.player_name);
             return (index, changed);
@@ -178,7 +141,6 @@ pub fn build_songs_index_from_cache(songs_dir: &Path, cache_root: &Path, force_r
     // 3. WarmScan (`osu!.db` absent, valid `.sidx`, `!force_refresh`).
     if !force_refresh
         && osu_db_fp.is_none()
-        && cached_is_current
         && let Some(c) = cached
     {
         let (records, changed) = reconcile_cached_records(&c.records, &subfolders);

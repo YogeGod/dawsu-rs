@@ -199,4 +199,4 @@ pub fn query_browser(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

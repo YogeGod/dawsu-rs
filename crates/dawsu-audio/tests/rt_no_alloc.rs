@@ -126,18 +126,16 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
         .map(|i| ScheduledSound { at_ms: i as f64 * 100.0, end_ms: None, clip: cue_clip.clone(), gain: 0.7, strip_id: 0, shape: Default::default() })
         .collect();
 
-    // Off-thread setup: build schedule + live source outside the RT callback measurement.
+    // Off-thread setup: build schedule + live sources outside the RT callback measurement.
     let mut harness = RtBenchHarness::new(sample_rate, channels);
     let prebuilt_load = harness.prepare_load(Some(song.clone()), cues.clone(), 2.0);
-    let mut live_a: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
-    let mut ks_live_a: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
     let mut out = vec![0.0_f32; 512 * channels];
 
     // Push initial state and live source before measuring, then push further pre-built
     // RT-safe commands mid-run without allocating inside the measured section.
     harness.push_prepared_load(prebuilt_load);
-    harness.set_live_source(live_a.take());
-    harness.set_keysounds_live_source(ks_live_a.take());
+    harness.set_live_source(Some(Box::new(SilentLiveSource)));
+    harness.set_keysounds_live_source(Some(Box::new(SilentLiveSource)));
     harness.play(true);
     harness.cycle(Some((100.0, 2500.0)));
     harness.keep_pitch(true);
@@ -145,8 +143,6 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     // Pre-allocate second Load slot & schedule before entering RT measurement.
     let prebuilt_reload = harness.prepare_load(Some(song), cues, 1.5);
     let mut reload_opt = Some(prebuilt_reload);
-    let audition_clip = Some(cue_clip);
-    let listen_opt = Some(listen_clip);
 
     // Single warm-up buffer to ensure OS page commit before strict measurement.
     harness.fill(&mut out);
@@ -159,17 +155,10 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
             120 => harness.set_sync_rate_ratio(1.02),
             150 => harness.set_spectrum_tap_enabled(true),
             180 => harness.set_sync_rate_ratio(0.98),
-            200 => {
-                if let Some(clip) = audition_clip.clone() {
-                    harness.audition(clip, 0.8);
-                }
-            }
+            // The test keeps a handle on both clips, so the callback is never the one that frees them.
+            200 => harness.audition(cue_clip.clone(), 0.8),
             250 => harness.stop_auditions(),
-            300 => {
-                if let Some(clip) = listen_opt.clone() {
-                    harness.listen(Some(clip));
-                }
-            }
+            300 => harness.listen(Some(listen_clip.clone())),
             400 => harness.keep_pitch(false),
             500 => {
                 if let Some(load) = reload_opt.take() {
@@ -203,10 +192,9 @@ fn reversed_cycle_skip_performs_zero_rust_allocations() {
     let song = sine_clip(sample_rate, sample_rate as usize * 8, channels, 440.0);
     let mut harness = RtBenchHarness::new(sample_rate, channels);
     let load = harness.prepare_load(Some(song), Vec::new(), 1.0);
-    let mut live: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
     let mut out = vec![0.0_f32; 512 * channels];
     harness.push_prepared_load(load);
-    harness.set_live_source(live.take());
+    harness.set_live_source(Some(Box::new(SilentLiveSource)));
     // R = 100 ms before L = 2500 ms: playback skips 100..2500 every time it passes R.
     harness.cycle(Some((2500.0, 100.0)));
     harness.play(true);

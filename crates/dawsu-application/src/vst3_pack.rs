@@ -29,8 +29,6 @@ pub use vst3_pack_dsp::*;
 pub const PACK_SAMPLE_RATE: u32 = 44_100;
 /// The longest a pack sample may be; longer tails are cut with a short fade.
 pub const PACK_MAX_MS: u32 = 10_000;
-/// The peak every pack file is normalized to.
-pub const PACK_PEAK_DBFS: f32 = -1.0;
 /// The velocity a row renders at unless the user picks another.
 pub const DEFAULT_VELOCITY: u8 = 100;
 /// How long each rendered note is held before its note-off.
@@ -207,15 +205,6 @@ pub fn layer_events(layer: PackLayer, sample_rate: u32) -> Vec<MidiEvent> {
 /// Individual MIDI batches for every layer of one [`PackFile`].
 pub fn file_layer_batches(file: &PackFile, sample_rate: u32) -> Vec<Vec<MidiEvent>> {
     file.layers.iter().copied().map(|layer| layer_events(layer, sample_rate)).collect()
-}
-
-/// The MIDI of one file: every layer's note-on at frame 0, its note-off after [`NOTE_MS`].
-pub fn file_events(file: &PackFile, sample_rate: u32) -> Vec<MidiEvent> {
-    let off = (NOTE_MS * u64::from(sample_rate.max(1)) / 1000).max(1);
-    let mut events: Vec<MidiEvent> =
-        file.layers.iter().map(|l| MidiEvent { frame: 0, status: 0x90 | (l.channel & 0x0F), data1: l.note & 0x7F, data2: l.velocity.clamp(1, 127) }).collect();
-    events.extend(file.layers.iter().map(|l| MidiEvent { frame: off, status: 0x80 | (l.channel & 0x0F), data1: l.note & 0x7F, data2: 0 }));
-    events
 }
 
 /// Worker side: renders every layer in one standalone pass with `render` (one interleaved stereo
@@ -478,16 +467,8 @@ impl Application {
     }
 
     /// Renders the pack on the sample preset worker through the loaded Drum VST3; the outcome is
-    /// [`Self::take_sample_preset_result`]. Refuses a folder inside the open mapset.
-    pub fn start_vst3_pack(&mut self, mut req: PackRequest) -> Result<(), String> {
-        req.folder = external_pack_folder(self.document().map(|d| d.path.as_path()), &req.folder)?;
-        if req.replace {
-            return Err("Review the pack folder before replacing files.".into());
-        }
-        self.launch_pack(req, None)
-    }
-
-    /// Export only the reviewed mapping, checking the same destinations before render and publication.
+    /// [`Self::take_sample_preset_result`]. Export only the reviewed mapping, checking the same
+    /// destinations before render and publication.
     pub fn start_reviewed_vst3_pack(&mut self, review: PackReview) -> Result<(), String> {
         self.launch_pack(review.request, Some(review.batch))
     }
@@ -710,32 +691,13 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_drum_vst::tests::row;
     use dawsu_foundation::{Hitsound, SampleSet, Sound};
     use dawsu_test_support::Scratch;
     use std::collections::BTreeMap;
 
     fn sound(set: SampleSet, hit: Hitsound, index: u32) -> SampleIdentity {
         SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) }
-    }
-
-    fn row(name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
-        DrumRow {
-            id: name.into(),
-            name: name.into(),
-            lane: lane.map(Into::into),
-            slot: None,
-            midi_note: note,
-            choke_group: None,
-            input_note: None,
-            midi_channel: None,
-            strength: None,
-            input_velocity: None,
-            snap_divisor: None,
-            muted: false,
-            piece: None,
-            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
-            color: None,
-        }
     }
 
     fn map(rows: Vec<DrumRow>) -> DrumMap {
@@ -815,8 +777,8 @@ mod tests {
         let skin_lane = lane_slot_identity(&crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal"));
         assert_eq!(crate::drum_preset_jobs::slot_identity(&plan[0].slot_key), skin_lane, "the preset fits a row on the skin's drum-hitnormal");
         assert_eq!(crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal1"), skin_lane, "and a row on index 1 without its file");
-        let events = file_events(&plan[0], 1000);
-        assert_eq!(events.iter().filter(|e| e.frame == 0 && e.status == 0x99).count(), 2, "layers start together");
+        let batches = file_layer_batches(&plan[0], 1000);
+        assert_eq!(batches.iter().flatten().filter(|e| e.frame == 0 && e.status == 0x99).count(), 2, "layers start together");
     }
 
     /// The audio of a pack file: the instrument's name comes after it.
@@ -872,7 +834,7 @@ mod tests {
             let frames = audio.len() / 4;
             assert!(frames <= (PACK_SAMPLE_RATE as usize * PACK_MAX_MS as usize) / 1000, "capped at 10 s");
             let peak = audio.chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap();
-            let want = (10f32.powf(PACK_PEAK_DBFS / 20.0) * 32767.0) as u16;
+            let want = (10f32.powf(-1.0 / 20.0) * 32767.0) as u16;
             assert!(peak.abs_diff(want) <= 2, "peak {peak} at -1 dBFS ({want})");
             let instrument = if name == "drum-hitnormal.wav" { &req.files[0] } else { &req.files[1] }.names.join(" + ");
             assert_eq!(dawsu_audio::read_wav_title(&folder.join(name)), Some(instrument), "the file knows its instrument");
@@ -892,32 +854,10 @@ mod tests {
         let mapset = scratch.path("mapset");
         std::fs::create_dir_all(mapset.join("pack")).unwrap();
         let osu = mapset.join("Map.osu");
-        std::fs::write(
-            &osu,
-            b"osu file format v14
-[General]
-Mode:0
-[TimingPoints]
-0,500,4,1,0,100,1,0
-[HitObjects]
-256,192,1000,1,0,0:0:0:0:
-",
-        )
-        .unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(osu);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         for folder in [mapset.clone(), mapset.join("pack"), mapset.join("new-pack")] {
-            let error = app.start_vst3_pack(request(folder)).unwrap_err();
+            let error = PackReview::check(request(folder), Some(&osu)).err().expect("the folder is refused");
             assert!(error.contains("outside the open mapset"), "{error}");
         }
-        assert!(!app.sample_preset_job_running(), "nothing was started");
     }
 
     #[test]

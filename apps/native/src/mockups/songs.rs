@@ -2,7 +2,7 @@
 //! simpler ones, some hitsounded, some not, some half.
 
 use super::lanterns;
-use crate::smoke_tests::osu_db::{DbMap, osu_db};
+use dawsu_test_support::osu_db::{DbMap, osu_db};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 

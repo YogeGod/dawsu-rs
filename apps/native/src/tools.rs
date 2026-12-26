@@ -622,6 +622,7 @@ pub fn pointer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::timeline::tests::opened;
     use dawsu_test_support::Scratch;
 
     /// The ▾ tooltip names no key: tapping 4 picks Erase, not the overflow menu.
@@ -640,34 +641,7 @@ mod tests {
     /// The Ramp tool in the volume lane ramps every hit between the press and the release.
     #[test]
     fn a_ramp_in_the_volume_lane_ramps_the_hits_between() {
-        let scratch = Scratch::new("native-ramp");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14
-
-[General]
-Mode:0
-
-[Metadata]
-Version:Hard
-
-[TimingPoints]
-0,500,4,1,0,100,1,0
-
-[HitObjects]
-256,192,1000,1,0,0:0:0:0:
-256,192,1500,1,0,0:0:0:0:
-256,192,2000,1,0,0:0:0:0:
-",
-        )
-        .unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("native-ramp", "256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
         app.set_tool(ToolKind::Ramp);
         let none = egui::Modifiers::NONE;
         let rows = [crate::timeline::lanes(&app).rows[0].scene_row];
@@ -681,15 +655,7 @@ Version:Hard
     /// timeline sends it: the press carries the right button, the release does not.
     #[test]
     fn select_right_click_on_a_hit_erases_it() {
-        let scratch = Scratch::new("native-select-right");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n").unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("native-select-right", "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
         let row = crate::timeline::lanes(&app).rows[0].scene_row;
         app.set_tool(ToolKind::Select);
         let none = egui::Modifiers::NONE;
@@ -710,15 +676,7 @@ Version:Hard
 
     #[test]
     fn draw_places_a_snapped_hit_and_erase_removes_it() {
-        let scratch = Scratch::new("native-tools");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n").unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("native-tools", "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
         let row = crate::timeline::lanes(&app).rows[0].scene_row;
         assert_eq!(hits_on(&app, row), [1000.0, 2000.0]);
         app.set_snap_options(true, 1, 4, SnapMode::Grid);

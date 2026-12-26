@@ -81,13 +81,11 @@ fn turning_the_helper_off_removes_the_mascot_and_stops_the_thread() {
     let (mut harness, _) = build_helper_harness_with(&scratch, SIZE, 1.0, helper::ALL_ON);
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_some());
-    #[cfg(feature = "test-helper")]
     let alive = with_helper(&harness, |h| h.worker_alive());
     harness.state_mut().app.update_preferences(|p| p.helper.enabled = false);
     harness.step();
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_none(), "off: no mascot");
-    #[cfg(feature = "test-helper")]
     assert!(!with_helper(&harness, |h| h.has_worker()), "off: the worker is let go");
     let deadline = Instant::now() + Duration::from_secs(60);
     while alive.load(Ordering::SeqCst) {
@@ -99,7 +97,6 @@ fn turning_the_helper_off_removes_the_mascot_and_stops_the_thread() {
     harness.step();
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_some(), "on again: the mascot is back");
-    #[cfg(feature = "test-helper")]
     assert!(with_helper(&harness, |h| h.has_worker()), "on again: the worker runs");
 }
 

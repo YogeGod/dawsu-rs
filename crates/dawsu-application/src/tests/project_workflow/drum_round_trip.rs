@@ -339,7 +339,7 @@ fn starter_round_trip(mode: crate::HsStarterMode) {
     )
     .unwrap();
     let mut app = Application::headless_with_projects(scratch.path("data"));
-    let path = app.create_hitsound_diff(&source, false, Some(mode)).unwrap();
+    let path = app.create_hitsound_diff(&source, Some(mode)).unwrap();
     open(&mut app, path.clone());
     let canonical = app.document().unwrap().path.clone();
     let mut drums = DrumView::for_editor();
@@ -404,7 +404,7 @@ fn starter_round_trip(mode: crate::HsStarterMode) {
             let unrelated = composer.lanes.iter().position(|lane| !targets.contains(lane)).unwrap();
             app.set_active_lane(unrelated);
             assert!(app.capture_retrospective(None, None).unwrap_err().contains("shared MIDI note"));
-            assert_eq!(app.keysound.midi_recorder.retrospective.midi_len(), 1);
+            assert_eq!(app.keysound.midi_recorder.retrospective.midi.len(), 1);
             app.set_active_lane(row);
             app.capture_retrospective(None, None).map(|summary| summary.committed_hits)
         }
@@ -516,12 +516,7 @@ fn starter_round_trip(mode: crate::HsStarterMode) {
     assert_eq!(policy, dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent);
     let options = crate::ExportOptions { targets: app.export_targets(), addition_only_normal: policy, ..Default::default() };
     app.request_export_preview(options).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.export_status().running || app.export_status().waiting {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut app, "the preview", |app| !app.export_status().running && !app.export_status().waiting);
     let status = app.export_status();
     assert_eq!(status.error, None);
     let id = status.preview.unwrap().id;

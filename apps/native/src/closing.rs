@@ -74,7 +74,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         }
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
-        // A bounce or sound set save still writes files: `is_busy` does not count them.
+        // A bounce still writes files: `is_busy` does not count it.
         if app.exports_after_save() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
@@ -171,27 +171,6 @@ mod tests {
 
     const MAP: &str = "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nTitle: Close Test\nArtist: Tester\nCreator: Mapper\nVersion: Normal\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,0,1,0,0:0:0:0:kick.wav\n";
 
-    /// A 2-frame stereo 16-bit WAV.
-    fn tiny_wav() -> Vec<u8> {
-        let mut v = Vec::new();
-        v.extend_from_slice(b"RIFF");
-        v.extend_from_slice(&44u32.to_le_bytes());
-        v.extend_from_slice(b"WAVEfmt ");
-        v.extend_from_slice(&16u32.to_le_bytes());
-        v.extend_from_slice(&1u16.to_le_bytes());
-        v.extend_from_slice(&2u16.to_le_bytes());
-        v.extend_from_slice(&44_100u32.to_le_bytes());
-        v.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
-        v.extend_from_slice(&4u16.to_le_bytes());
-        v.extend_from_slice(&16u16.to_le_bytes());
-        v.extend_from_slice(b"data");
-        v.extend_from_slice(&8u32.to_le_bytes());
-        for s in [8_000i16, 8_000, -8_000, -8_000] {
-            v.extend_from_slice(&s.to_le_bytes());
-        }
-        v
-    }
-
     fn poll_until(app: &mut Application, done: impl Fn(&Application) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !done(app) {
@@ -213,13 +192,10 @@ mod tests {
         output.textures_delta.clear();
     }
 
-    /// PL-FINDING-11: a sound set save writes files, but `is_busy()` does not count it.
+    /// PL-FINDING-11: a bounce counts as a job that writes files, but `is_busy()` does not count this one.
     #[test]
-    fn close_waits_for_a_running_sound_set_save() {
-        let scratch = Scratch::new("closing-sound-set-save");
-        let library = scratch.path("library");
-        std::fs::create_dir_all(&library).unwrap();
-        std::fs::write(scratch.path("kick.wav"), tiny_wav()).unwrap();
+    fn close_waits_for_a_running_keysounds_bounce() {
+        let scratch = Scratch::new("closing-keysounds-bounce");
         let map = scratch.path("Normal.osu");
         std::fs::write(&map, MAP).unwrap();
 
@@ -227,25 +203,21 @@ mod tests {
         app.request_open(map);
         poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
         app.reset_fresh_open_for_tests();
-        app.update_preferences(|p| p.hitsound_library = Some(library.clone()));
-        let map = app.document().unwrap().path.clone();
-        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
-        app.select_box(-1.0, 1000.0, &rows, false, None);
-        app.spawn_save_sound_set_from_selection(map, "KickSet".into()).expect("save starts");
-        assert!(!app.is_busy(), "the save is not in is_busy(): the close guard needs its own check");
+        app.spawn_keysounds_bounce(serde_json::json!({ "kind": "preview_bounce" }), true).expect("the bounce starts");
+        assert!(!app.is_busy(), "the bounce is not in is_busy(): the close guard needs its own check");
 
-        // Not polled: the save's job slot stays set until the next poll.
+        // Not polled: the bounce's job slot stays set until the next poll.
         let ctx = egui::Context::default();
         let mut state = Closing::default();
         request_close(&ctx, &mut app, &mut state);
-        assert!(!state.allowed, "the window must not close while a saved hit save writes files");
+        assert!(!state.allowed, "the window must not close while a bounce runs");
         assert_eq!(app.error(), Some("Wait for the current job to finish."));
 
         poll_until(&mut app, |a| !a.has_active_background_jobs());
-        app.take_save_sound_set_result().expect("save result").expect("saved");
+        app.take_keysounds_bounce_result().expect("bounce result").expect("bounced");
         app.set_error(None);
         request_close(&ctx, &mut app, &mut state);
-        assert!(state.allowed, "the window closes once the save is done");
+        assert!(state.allowed, "the window closes once the bounce is done");
     }
 
     /// [Normal] beside [Hard], just saved with "Also export to my difficulties" on: the Export runs.

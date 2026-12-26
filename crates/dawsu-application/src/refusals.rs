@@ -97,7 +97,6 @@ pub(crate) fn write(outcome: &SaveOutcome) -> String {
     match outcome {
         SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave => unreachable!("a finished write is not a refusal"),
         SaveOutcome::ChangedOnDisk => "the file changed on disk after the review, so it was not written. Review again.".into(),
-        SaveOutcome::AlreadyExists => "a file with this name appeared after the review, so it was not written. Review again.".into(),
     }
 }
 
@@ -161,7 +160,7 @@ mod tests {
             import,
         );
         assert_plain(&[OszExport::TargetInsideFolder, OszExport::Cancelled], export_osz);
-        assert_plain(&[SaveOutcome::ChangedOnDisk, SaveOutcome::AlreadyExists], write);
+        assert_plain(&[SaveOutcome::ChangedOnDisk], write);
         assert_plain(&[Refusal::NotUtf8, Refusal::NotFound, Refusal::RedLine, Refusal::WrongKind, Refusal::CannotFill, Refusal::LineBreak], line);
         let path = PathRefusal { path: "C:/a.wav".into(), reason: "absolute and network paths are not allowed" };
         assert_plain(&[path], file_name);

@@ -93,8 +93,6 @@ enum Which {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
-    /// No samples: plays nothing a line could change.
-    DontCare,
     /// A circle or spinner with its own volume above 5 %.
     OwnVolume,
     /// A circle or spinner with an own volume of 1-5 % (or one the rules answer does not play).
@@ -124,7 +122,6 @@ struct Sound {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Expect {
-    Skip,
     Old,
     Target(i32),
 }
@@ -142,11 +139,10 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
     let (mut frozen, mut own_volume) = (0, 0);
     let mut frozen_objects = Vec::new();
     let mut writes = Vec::new();
-    let mut expect = vec![Expect::Skip; pre.len()];
+    let mut expect = vec![Expect::Old; pre.len()];
     let mut items = Vec::new();
     for (i, s) in pre.iter().enumerate() {
         match s.class {
-            Class::DontCare => {}
             Class::OwnVolume => {
                 own_volume += 1;
                 expect[i] = match curve.level_at(s.time) {
@@ -246,7 +242,6 @@ fn sounds(file: &OsuFile, objects: &[ObjectAnswer]) -> Vec<Sound> {
     let hit: HashMap<LineId, HitObject> = file.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
     let mut out = Vec::new();
     let mut push = |which, line, own, first, last, time, played: Vec<i32>, class| {
-        let class = if played.is_empty() { Class::DontCare } else { class };
         out.push(Sound { which, line, own, first, last, time, played, class });
     };
     for a in objects {
@@ -352,7 +347,6 @@ fn self_check(
     }
     for ((before, after), want) in pre.iter().zip(&post).zip(expect) {
         let ok = match want {
-            Expect::Skip => true,
             Expect::Old => after.played == before.played,
             Expect::Target(t) => after.played.iter().all(|v| v == t),
         };

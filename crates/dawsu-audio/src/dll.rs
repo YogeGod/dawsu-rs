@@ -120,10 +120,6 @@ impl AudioClockDll {
         self.generation = generation;
     }
 
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
     /// Steps the DLL once per audio callback and returns the smoothed [`ClockSnapshot`].
     pub fn update(&mut self, now_ns: i64, period_frames: u32, sample_rate: u32, song_ms: f64, speed: f64, playing: bool) -> ClockSnapshot {
         let frames = period_frames.max(1);
@@ -287,7 +283,6 @@ mod tests {
 
         // Reset bumps generation and restarts cleanly after a Seek/Cycle jump without drift leak.
         dll.reset(3);
-        assert_eq!(dll.generation(), 3);
         let jump_ns = 10_000_000_000_i64;
         let snap = dll.update(jump_ns, frames, rate, 12_345.0, 1.5, true);
         assert_eq!(snap.generation, 3);

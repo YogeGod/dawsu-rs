@@ -314,7 +314,6 @@ impl PreparedSave {
                 })
             }
             Ok(SaveOutcome::ChangedOnDisk) => Err(publication.failed(DIFFICULTY_CHANGED.into())),
-            Ok(SaveOutcome::AlreadyExists) => Err(publication.failed("The target already exists".into())),
             Err(error) => Err(publication.failed(error.to_string())),
         }
     }

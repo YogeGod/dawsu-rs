@@ -2,7 +2,7 @@
 //! - Allowed `dawsu-*` dependencies only (`dawsu-foundation`).
 //! - Zero references to domain, editor, graph, application, or UI crates in production sources.
 
-use dawsu_test_support::rust_source::{cargo_production_dependencies, collect_production_rs_files, non_test_lines};
+use dawsu_test_support::rust_source::{cargo_production_dependencies, non_test_lines, production_files};
 use std::fs;
 use std::path::PathBuf;
 
@@ -21,7 +21,7 @@ fn crate_references_allowed_dawsu_dependencies_only() {
 fn no_forbidden_domain_editor_graph_or_ui_references() {
     let banned = ["dawsu_osu_format", "dawsu_hitsounding", "dawsu_keysounding", "dawsu_editor", "dawsu_application", "dawsu_native", "eframe", "egui"];
     let src_dir = manifest_dir().join("src");
-    for path in collect_production_rs_files(&src_dir) {
+    for path in production_files(&src_dir) {
         let rel = path.strip_prefix(&src_dir).unwrap().display();
         let text = fs::read_to_string(&path).unwrap();
         for (line_no, line) in non_test_lines(&text) {

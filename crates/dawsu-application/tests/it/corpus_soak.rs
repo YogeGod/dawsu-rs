@@ -6,9 +6,9 @@ use dawsu_test_support::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CORPUS_DIR: &str = r"E:\GitHub\dawsu-hitsounding-editor\corpus";
+pub(super) const CORPUS_DIR: &str = r"E:\GitHub\dawsu-hitsounding-editor\corpus";
 
-fn corpus_osu_files() -> Vec<PathBuf> {
+pub(super) fn corpus_osu_files() -> Vec<PathBuf> {
     let root = Path::new(CORPUS_DIR);
     if !root.is_dir() {
         return Vec::new();
@@ -37,13 +37,8 @@ fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
     let original_bytes = fs::read(source).map_err(|e| format!("read failed: {e}"))?;
     fs::write(&copy, &original_bytes).map_err(|e| format!("write copy failed: {e}"))?;
 
-    let mut doc = match Document::read(&copy) {
-        Ok(d) => d,
-        Err(e) => {
-            // Non-standard modes or intentionally malformed corpus files may be rejected cleanly.
-            return Err(format!("Document::read rejected cleanly: {e}"));
-        }
-    };
+    // Non-standard modes or intentionally malformed corpus files may be rejected cleanly.
+    let mut doc = Document::read(&copy).map_err(|e| format!("Document::read rejected cleanly: {e}"))?;
 
     // 1. No-op save must leave the .osu file byte-identical.
     let noop_result = save_document(&doc, backups.clone()).map_err(|e| format!("no-op save failed: {e}"))?;
@@ -58,22 +53,14 @@ fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
     let target_time = first_moment.map(|m| m.time().ms()).unwrap_or(1000.0);
 
     // Pick a standard hitsound not already on the first moment, matching its set/index if any.
-    let existing_set = first_moment
+    let (existing_set, existing_index) = first_moment
         .and_then(|m| {
             m.hits().find_map(|id| match id {
-                SampleIdentity::Standard { set, .. } => Some(*set),
+                SampleIdentity::Standard { set, index, .. } => Some((*set, *index)),
                 _ => None,
             })
         })
-        .unwrap_or(SampleSet::Normal);
-    let existing_index = first_moment
-        .and_then(|m| {
-            m.hits().find_map(|id| match id {
-                SampleIdentity::Standard { index, .. } => Some(*index),
-                _ => None,
-            })
-        })
-        .unwrap_or_else(|| CustomIndex::new(0));
+        .unwrap_or((SampleSet::Normal, CustomIndex::new(0)));
 
     let candidate_sound = [Hitsound::Clap, Hitsound::Whistle, Hitsound::Finish, Hitsound::Normal]
         .into_iter()
@@ -129,22 +116,21 @@ fn corpus_sample_soak_25_maps() {
         return;
     }
     let step = (files.len() / 25).max(1);
-    let mut tested = 0usize;
+    let mut passed = 0usize;
     let mut rejected = 0usize;
     let mut failures = Vec::new();
 
     for (idx, path) in files.iter().step_by(step).take(25).enumerate() {
-        tested += 1;
         match soak_one_map(path, idx) {
-            Ok(()) => {}
-            Err(msg) if msg.starts_with("Document::read rejected cleanly:") => {
-                rejected += 1;
-            }
+            Ok(()) => passed += 1,
+            Err(msg) if msg.starts_with("Document::read rejected cleanly:") => rejected += 1,
             Err(msg) => failures.push(format!("{}: {msg}", path.display())),
         }
     }
-    eprintln!("corpus_sample_soak_25_maps: tested={tested}, passed={}, rejected={rejected}, failed={}", tested - rejected - failures.len(), failures.len());
+    let tested = passed + rejected + failures.len();
+    eprintln!("corpus_sample_soak_25_maps: tested={tested}, passed={passed}, rejected={rejected}, failed={}", failures.len());
     assert!(failures.is_empty(), "Corpus sample soak failures:\n{}", failures.join("\n"));
+    assert!(passed > 0, "all {tested} maps were rejected, so no round trip was checked");
 }
 
 #[test]
@@ -155,29 +141,21 @@ fn corpus_full_soak_all_maps() {
         eprintln!("Skipping corpus_full_soak_all_maps: corpus not present at {CORPUS_DIR}");
         return;
     }
-    let mut tested = 0usize;
+    let mut passed = 0usize;
     let mut rejected = 0usize;
     let mut review_refused = 0usize;
     let mut failures = Vec::new();
 
     for (idx, path) in files.iter().enumerate() {
-        tested += 1;
         match soak_one_map(path, idx) {
-            Ok(()) => {}
-            Err(msg) if msg.starts_with("Document::read rejected cleanly:") => {
-                rejected += 1;
-            }
-            Err(msg) if msg.starts_with("Save needs review (expected safety refusal):") => {
-                review_refused += 1;
-            }
+            Ok(()) => passed += 1,
+            Err(msg) if msg.starts_with("Document::read rejected cleanly:") => rejected += 1,
+            Err(msg) if msg.starts_with("Save needs review (expected safety refusal):") => review_refused += 1,
             Err(msg) => failures.push(format!("{}: {msg}", path.display())),
         }
     }
-    eprintln!(
-        "corpus_full_soak_all_maps: tested={tested}, passed={}, rejected={rejected}, review_refused={review_refused}, failed={}",
-        tested - rejected - review_refused - failures.len(),
-        failures.len()
-    );
+    let tested = files.len();
+    eprintln!("corpus_full_soak_all_maps: tested={tested}, passed={passed}, rejected={rejected}, review_refused={review_refused}, failed={}", failures.len());
     assert!(
         failures.is_empty(),
         "Corpus full soak failures ({}/{}):\n{}",
@@ -185,6 +163,7 @@ fn corpus_full_soak_all_maps() {
         tested,
         failures.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
     );
+    assert!(passed > 0, "all {tested} maps were rejected or refused, so no round trip was checked");
 }
 
 #[test]

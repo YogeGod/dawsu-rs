@@ -16,7 +16,6 @@ pub struct Summary {
     pub can_redo: bool,
     pub dirty: bool,
     pub active_track_id: Option<u64>,
-    pub chord_conflicts: Vec<Chord>,
     pub tracks: Vec<Track>,
     pub vst3_plugins: Vec<Plugin>,
     pub loaded_plugins: Vec<Value>,
@@ -58,27 +57,6 @@ pub struct Note {
     pub synced: Option<bool>,
 }
 
-/// A chord: notes of one track landing on one hit object, which osu! plays one sample for.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Chord {
-    pub time_ms: f64,
-    pub track_id: u64,
-    pub pitches: Vec<u8>,
-    pub suggested_name: String,
-}
-
-/// The resolver's two ways (`CHORD_STRATEGIES`): its id, label and what it does.
-#[cfg(test)]
-pub const CHORD_STRATEGIES: [(&str, &str, &str); 2] = [
-    (
-        "flatten_polyphonic",
-        "Flatten Chord to 1 Polyphonic Sample (Recommended)",
-        "Renders all chord notes together into one reusable sample on the hit circle.",
-    ),
-    ("top_note_only", "Top Note Only", "Keeps the highest melody note on the hit circle and mutes lower voices."),
-];
-
 /// Returns whether `track_id` is audible under current Mute and Solo rules.
 pub fn is_track_audible(summary: Option<&Summary>, track_id: u64) -> bool {
     let Some(summary) = summary else { return true };
@@ -93,54 +71,17 @@ pub fn is_track_audible(summary: Option<&Summary>, track_id: u64) -> bool {
 }
 
 /// `isTrackVst3Active`: true when `choice` is the VST3 already loaded on `track`.
-pub fn is_track_vst3_active(track: Option<&Track>, choice_id: &str, choice_path: &str, fallback_id: &str) -> bool {
+pub fn is_track_vst3_active(track: Option<&Track>, choice_id: &str, choice_path: &str) -> bool {
     let Some(track) = track.filter(|t| t.has_vst3) else { return false };
     if let Some(uid) = track.vst3_uid.as_deref().filter(|s| !s.is_empty()) {
         return choice_id == uid;
     }
-    if let Some(path) = track.vst3_path.as_deref().filter(|s| !s.is_empty()) {
-        return !choice_path.is_empty() && choice_path == path;
-    }
-    !fallback_id.is_empty() && choice_id == fallback_id
+    track.vst3_path.as_deref().is_some_and(|path| !path.is_empty() && choice_path == path)
 }
 
-/// `formatChordPitches`: "C4 + E4 + G4", low to high.
-#[cfg(test)]
-pub fn format_chord_pitches(pitches: &[u8]) -> String {
-    let mut sorted = pitches.to_vec();
-    sorted.sort_unstable();
-    sorted.iter().map(|p| pitch_name(*p)).collect::<Vec<_>>().join(" + ")
-}
-
-/// `chordMarks`: the chords in view as marks on the ruler, left to right: each mark's x and its
-/// chords (indexes into `conflicts`); chords under 8 px from a mark share it.
-#[cfg(test)]
-pub fn chord_marks(conflicts: &[Chord], start: f64, zoom: f64, width: f64) -> Vec<(f64, Vec<usize>)> {
-    let mut seen: Vec<(usize, f64)> =
-        conflicts.iter().enumerate().map(|(i, c)| (i, (c.time_ms - start) * zoom)).filter(|(_, x)| *x >= 0.0 && *x <= width).collect();
-    seen.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let mut marks: Vec<(f64, Vec<usize>)> = Vec::new();
-    for (i, x) in seen {
-        match marks.last_mut() {
-            Some(last) if x - last.0 < 8.0 => last.1.push(i),
-            _ => marks.push((x, vec![i])),
-        }
-    }
-    marks
-}
-
-/// `chordMarkTitle`: a mark's tooltip, its chords and where to resolve them.
-#[cfg(test)]
-pub fn chord_mark_title(chords: &[&Chord]) -> String {
-    let mut lines: Vec<String> = chords.iter().map(|c| format!("Chord {}", c.pitches.iter().map(|p| pitch_name(*p)).collect::<Vec<_>>().join(" "))).collect();
-    lines.push("Resolve chords from Generate in the Inspector.".into());
-    lines.join("\n")
-}
-
-/// `generateFooter`: the chord row's text (only while chords need resolving), and whether Generate
-/// is off (no model, busy, or no notes).
-pub fn generate_footer(chords: usize, any_notes: bool, loading: bool) -> (String, bool) {
-    (if chords > 0 { format!("{} to resolve", count(chords, "chord")) } else { String::new() }, loading || !any_notes)
+/// Whether Generate is off (busy, or no notes).
+pub fn generate_is_off(any_notes: bool, loading: bool) -> bool {
+    loading || !any_notes
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -199,17 +140,6 @@ pub fn scale_pitch_mask(root: f64, scale: &str) -> u16 {
     let intervals = SCALES.iter().find(|s| s.0 == scale).unwrap_or(&SCALES[0]).2;
     let r = (js_round(if root.is_nan() { 0.0 } else { root }) as i64).rem_euclid(12);
     intervals.iter().fold(0, |mask, &i| mask | 1 << ((r + i64::from(i)) % 12))
-}
-
-/// `visibleRollPitches`: the roll's rows, highest first; folded to the scale when asked.
-#[cfg(test)]
-pub fn visible_roll_pitches(root: f64, scale: &str, fold: bool) -> Vec<u8> {
-    let base: Vec<u8> = (ROLL_LOW..=ROLL_HIGH).rev().collect();
-    if !fold || scale == "chromatic" {
-        return base;
-    }
-    let mask = scale_pitch_mask(root, scale);
-    base.into_iter().filter(|p| mask >> (p % 12) & 1 == 1).collect()
 }
 
 pub fn pitch_name(pitch: u8) -> String {
@@ -854,10 +784,6 @@ mod tests {
         for m in c["masks"].as_array().unwrap() {
             assert_eq!(u64::from(scale_pitch_mask(f(&m[0]), m[1].as_str().unwrap())), m[2].as_u64().unwrap(), "{m}");
         }
-        for p in c["pitches"].as_array().unwrap() {
-            let want: Vec<u8> = p[3].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as u8).collect();
-            assert_eq!(visible_roll_pitches(f(&p[0]), p[1].as_str().unwrap(), p[2].as_bool().unwrap()), want, "{}", p[1]);
-        }
         for n in c["names"].as_array().unwrap() {
             let pitch = n[0].as_u64().unwrap() as u8;
             assert_eq!(pitch_name(pitch), n[1].as_str().unwrap());
@@ -998,32 +924,9 @@ mod tests {
     }
 
     #[test]
-    fn chords_match_the_js() {
-        let c = cases();
-        let conflicts: Vec<Chord> = serde_json::from_value(c["chordConflicts"].clone()).unwrap();
-        for m in c["chordMarks"].as_array().unwrap() {
-            let got = chord_marks(&conflicts, f(&m[0]), f(&m[1]), f(&m[2]));
-            let want = m[3].as_array().unwrap();
-            assert_eq!(got.len(), want.len(), "{m}");
-            for ((x, indexes), w) in got.iter().zip(want) {
-                let ids: Vec<usize> = w[1].as_array().unwrap().iter().map(|i| i.as_u64().unwrap() as usize).collect();
-                assert_eq!((*x, indexes.clone()), (f(&w[0]), ids), "{m}");
-                let chords: Vec<&Chord> = indexes.iter().map(|i| &conflicts[*i]).collect();
-                assert_eq!(chord_mark_title(&chords), w[2].as_str().unwrap());
-            }
-        }
-        for x in c["chordPitches"].as_array().unwrap() {
-            let pitches: Vec<u8> = x[0].as_array().unwrap().iter().map(|p| p.as_u64().unwrap() as u8).collect();
-            assert_eq!(format_chord_pitches(&pitches), x[1].as_str().unwrap());
-        }
-        for x in c["chordFooters"].as_array().unwrap().iter().skip(1) {
-            let m = &x[0];
-            let got = generate_footer(m["chordCount"].as_u64().unwrap() as usize, m["anyNotes"].as_bool().unwrap(), m["loading"].as_bool().unwrap_or(false));
-            assert_eq!(got, (x[1]["chords"].as_str().unwrap().to_string(), x[1]["disabled"].as_bool().unwrap()), "{x}");
-        }
-        let strategies = c["chordStrategies"].as_array().unwrap();
-        for ((id, label, about), s) in CHORD_STRATEGIES.iter().zip(strategies) {
-            assert_eq!((*id, *label, *about), (s["id"].as_str().unwrap(), s["label"].as_str().unwrap(), s["description"].as_str().unwrap()));
+    fn generate_is_off_as_in_the_js() {
+        for x in cases()["generateOff"].as_array().unwrap() {
+            assert_eq!(generate_is_off(x["anyNotes"].as_bool().unwrap(), x["loading"].as_bool().unwrap()), x["off"].as_bool().unwrap(), "{x}");
         }
     }
 
@@ -1080,21 +983,20 @@ mod tests {
     }
 
     #[test]
-    fn is_track_vst3_active_matches_by_uid_path_or_fallback() {
+    fn is_track_vst3_active_matches_by_uid_or_path() {
         let by_uid = Track { has_vst3: true, vst3_uid: Some("uid-1".into()), vst3_path: Some("/a.vst3".into()), ..Track::default() };
-        assert!(is_track_vst3_active(Some(&by_uid), "uid-1", "/other.vst3", ""));
-        assert!(!is_track_vst3_active(Some(&by_uid), "uid-2", "/a.vst3", "uid-2"));
+        assert!(is_track_vst3_active(Some(&by_uid), "uid-1", "/other.vst3"));
+        assert!(!is_track_vst3_active(Some(&by_uid), "uid-2", "/a.vst3"));
 
         let by_path = Track { has_vst3: true, vst3_uid: None, vst3_path: Some("/a.vst3".into()), ..Track::default() };
-        assert!(is_track_vst3_active(Some(&by_path), "any", "/a.vst3", ""));
-        assert!(!is_track_vst3_active(Some(&by_path), "any", "/b.vst3", "any"));
+        assert!(is_track_vst3_active(Some(&by_path), "any", "/a.vst3"));
+        assert!(!is_track_vst3_active(Some(&by_path), "any", "/b.vst3"));
 
-        let fallback = Track { has_vst3: true, vst3_uid: None, vst3_path: None, ..Track::default() };
-        assert!(is_track_vst3_active(Some(&fallback), "uid-x", "", "uid-x"));
-        assert!(!is_track_vst3_active(Some(&fallback), "uid-x", "", ""));
+        let nameless = Track { has_vst3: true, vst3_uid: None, vst3_path: None, ..Track::default() };
+        assert!(!is_track_vst3_active(Some(&nameless), "uid-x", ""));
 
         let unloaded = Track { has_vst3: false, vst3_uid: Some("uid-1".into()), ..Track::default() };
-        assert!(!is_track_vst3_active(Some(&unloaded), "uid-1", "/a.vst3", "uid-1"));
-        assert!(!is_track_vst3_active(None, "uid-1", "/a.vst3", "uid-1"));
+        assert!(!is_track_vst3_active(Some(&unloaded), "uid-1", "/a.vst3"));
+        assert!(!is_track_vst3_active(None, "uid-1", "/a.vst3"));
     }
 }

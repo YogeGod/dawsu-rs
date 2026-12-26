@@ -1,8 +1,7 @@
-//! Timeline maths and snap (Responsibilities 4 and 4a); locators and bookmarks (Responsibility 5).
+//! Timeline maths and snap (Responsibilities 4 and 4a); bookmarks (Responsibility 5).
 
 use dawsu_editor::tempo::{Snap, SnapMode, SnapSpacing, SnapSpacingError, TempoMap, TimingSection};
-use dawsu_editor::time_axis::TimeAxis;
-use dawsu_editor::transport::{BookmarkList, Locators};
+use dawsu_editor::transport::BookmarkList;
 use dawsu_foundation::SongTime;
 
 fn t(ms: f64) -> SongTime {
@@ -28,11 +27,6 @@ fn r4_snap_spacing_is_whole_beats_or_one_nth_of_a_beat() {
     assert_eq!(SnapSpacing::new(2, 3), Err(SnapSpacingError::LongAndFraction));
     assert_eq!(SnapSpacing::fraction(7).unwrap().step_ms(700.0), 100.0);
     assert_eq!(SnapSpacing::new(4, 1).unwrap().step_ms(500.0), 2000.0);
-    let offered: Vec<String> = SnapSpacing::OPTIONS.iter().map(|s| format!("{}/{}", s.beats(), s.divisions())).collect();
-    assert_eq!(offered, ["4/1", "3/1", "2/1", "1/1", "1/2", "1/3", "1/4", "1/5", "1/6", "1/7", "1/8", "1/9"]);
-    assert_eq!(SnapSpacing::fraction(4).unwrap().neighbour(1), SnapSpacing::fraction(5).unwrap());
-    assert_eq!(SnapSpacing::fraction(9).unwrap().neighbour(1), SnapSpacing::fraction(9).unwrap(), "clamped at the finest");
-    assert_eq!(SnapSpacing::new(4, 1).unwrap().neighbour(-1), SnapSpacing::new(4, 1).unwrap());
 }
 
 #[test]
@@ -98,28 +92,6 @@ fn r4_bar_and_beat_count_bars_across_red_lines() {
 }
 
 #[test]
-fn r4_time_axis_converts_both_ways_and_zooms_around_a_point() {
-    let mut axis = TimeAxis::default();
-    axis.end_ms = 120_000.0;
-    axis.set_left(t(1000.0));
-    axis.set_zoom(0.5);
-    assert_eq!(axis.x(t(1200.0)), 100.0);
-    assert!(close(axis.time(100.0), 1200.0));
-    let anchor = axis.time(300.0);
-    axis.zoom_at(2.0, 300.0);
-    assert!(close(axis.time(300.0), anchor.ms()), "the time under the pointer stays put");
-    assert_eq!(axis.zoom(), 1.0);
-    axis.set_zoom(50.0);
-    assert_eq!(axis.zoom(), TimeAxis::MAX_ZOOM);
-    axis.set_left(t(-9000.0));
-    assert_eq!(axis.left().ms(), TimeAxis::MIN_LEFT_MS);
-    axis.set_left(t(1e9));
-    assert_eq!(axis.left().ms(), 120_000.0);
-    assert!((TimeAxis::slider_from_zoom(TimeAxis::zoom_from_slider(0.3)) - 0.3).abs() < 1e-12);
-    assert!((TimeAxis::zoom_from_slider(0.0) - TimeAxis::MIN_ZOOM).abs() < 1e-12);
-}
-
-#[test]
 fn r4a_snap_switches_on_and_off_with_grid_grid_relative_and_objects_modes() {
     let map = tempo();
     let objects = [t(300.0), t(1100.0), t(1900.0)];
@@ -137,23 +109,6 @@ fn r4a_snap_switches_on_and_off_with_grid_grid_relative_and_objects_modes() {
     assert_eq!(snap.time(&map, &objects, t(1400.0)), t(1100.0));
     assert_eq!(snap.time(&map, &objects, t(1600.0)), t(1900.0));
     assert_eq!(snap.time(&map, &[], t(1600.0)), t(1600.0), "no objects: unchanged");
-}
-
-#[test]
-fn r5_locators_and_the_cycle_switch_are_plain_times() {
-    let mut l = Locators::default();
-    assert_eq!(l.left, None);
-    l.set_left(t(1000.0));
-    l.set_right(t(500.0));
-    assert!(l.is_reversed());
-    l.to_range(t(4000.0), t(2000.0));
-    assert_eq!((l.left, l.right), (Some(t(2000.0)), Some(t(4000.0))));
-    assert!(!l.cycle_on);
-    l.toggle_cycle();
-    assert!(l.cycle_on);
-    l.toggle_cycle();
-    assert_eq!(l.loop_range(t(100.0), t(900.0)), t(100.0));
-    assert!(l.cycle_on);
 }
 
 #[test]

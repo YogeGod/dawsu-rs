@@ -2,7 +2,7 @@
 //!
 //! Parses `.mid` / `.midi` files via `dawsu_foundation::midi`, maps MIDI pitches to
 //! hitsound lanes via `dawsu_hitsounding::drums::render_notes` (with Middle-C 60+ and
-//! active-lane fallbacks), and applies all imported hits via [`Composer::add_batch`]
+//! active-lane fallbacks), and applies all imported hits via [`Composer::add_batch_with_volumes`]
 //! as a single undo step (`"Import MIDI"`).
 
 use dawsu_editor::tempo::{TempoMap, TimingSection};
@@ -43,8 +43,7 @@ pub struct MidiInspectResult {
     pub mapped_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MidiImportOptions {
     pub path: String,
     pub tracks: Vec<usize>,
@@ -52,12 +51,10 @@ pub struct MidiImportOptions {
     pub offset_ms: f64,
     pub snap: bool,
     /// Each hit takes its volume from the note velocity (true), or gets no own volume and the
-    /// velocity only ranks overlapping notes (false). Saved before as `followVolume`.
-    #[serde(alias = "followVolume")]
+    /// velocity only ranks overlapping notes (false).
     pub velocity_as_volume: bool,
     /// With a drum kit on: the lane key the user picked for a note the kit has no drum for. Such
     /// a note without a pick is left out.
-    #[serde(default)]
     pub picked_lanes: BTreeMap<u8, String>,
 }
 
@@ -422,96 +419,28 @@ mod tests {
     use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
     use dawsu_osu_format::OsuFile;
 
-    fn push_vlq(out: &mut Vec<u8>, mut v: u32) {
-        let mut buf = [0u8; 4];
-        let mut n = 0;
-        buf[n] = (v & 0x7F) as u8;
-        n += 1;
-        v >>= 7;
-        while v > 0 {
-            buf[n] = ((v & 0x7F) as u8) | 0x80;
-            n += 1;
-            v >>= 7;
-        }
-        for i in (0..n).rev() {
-            out.push(buf[i]);
-        }
-    }
-
-    fn build_track(body: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(8 + body.len());
-        out.extend_from_slice(b"MTrk");
-        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-        out.extend_from_slice(body);
-        out
-    }
-
-    fn build_smf_format1(tpq: u16, tracks: &[Vec<u8>]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(b"MThd");
-        out.extend_from_slice(&6u32.to_be_bytes());
-        out.extend_from_slice(&1u16.to_be_bytes()); // Format 1
-        out.extend_from_slice(&(tracks.len() as u16).to_be_bytes());
-        out.extend_from_slice(&tpq.to_be_bytes());
-        for t in tracks {
-            out.extend_from_slice(&build_track(t));
-        }
-        out
-    }
-
+    /// 120 BPM. Track 1 is Drums on channel 9 (GM Ch 10): Kick (36) at beat 0, Snare (38) at beat 1,
+    /// Hat (42) at beat 2. Track 2 is Synth on channel 0: C4 (60) at beat 0, C#4 (61) at beat 1.
     fn synthesized_format1_midi() -> Vec<u8> {
-        // Track 0: Tempo track at 120 BPM (500,000 us/quarter = 0x07A120), no notes.
-        let mut t0 = Vec::new();
-        push_vlq(&mut t0, 0);
-        t0.extend_from_slice(&[0xFF, 0x51, 3, 0x07, 0xA1, 0x20]);
-        push_vlq(&mut t0, 0);
-        t0.extend_from_slice(&[0xFF, 0x2F, 0]);
-
-        // Track 1: Drums on channel 9 (GM Ch 10): Kick (36) at beat 0, Snare (38) at beat 1, Hat (42) at beat 2.
-        let mut t1 = Vec::new();
-        push_vlq(&mut t1, 0);
-        t1.extend_from_slice(&[0xFF, 0x03, 5]);
-        t1.extend_from_slice(b"Drums");
-        // Kick 36 at tick 0
-        push_vlq(&mut t1, 0);
-        t1.extend_from_slice(&[0x99, 36, 110]);
-        push_vlq(&mut t1, 120);
-        t1.extend_from_slice(&[0x89, 36, 0]);
-        // Snare 38 at tick 480 (beat 1 = 500 ms at 120 BPM)
-        push_vlq(&mut t1, 360);
-        t1.extend_from_slice(&[0x99, 38, 100]);
-        push_vlq(&mut t1, 120);
-        t1.extend_from_slice(&[0x89, 38, 0]);
-        // Closed Hi-Hat 42 at tick 960 (beat 2 = 1000 ms at 120 BPM)
-        push_vlq(&mut t1, 360);
-        t1.extend_from_slice(&[0x99, 42, 85]);
-        push_vlq(&mut t1, 120);
-        t1.extend_from_slice(&[0x89, 42, 0]);
-        push_vlq(&mut t1, 0);
-        t1.extend_from_slice(&[0xFF, 0x2F, 0]);
-
-        // Track 2: Synth on channel 0: C4 (60) at beat 0, C#4 (61) at beat 1.
-        let mut t2 = Vec::new();
-        push_vlq(&mut t2, 0);
-        t2.extend_from_slice(&[0xFF, 0x03, 5]);
-        t2.extend_from_slice(b"Synth");
-        push_vlq(&mut t2, 0);
-        t2.extend_from_slice(&[0x90, 60, 95]);
-        push_vlq(&mut t2, 240);
-        t2.extend_from_slice(&[0x80, 60, 0]);
-        push_vlq(&mut t2, 240);
-        t2.extend_from_slice(&[0x90, 61, 90]);
-        push_vlq(&mut t2, 240);
-        t2.extend_from_slice(&[0x80, 61, 0]);
-        push_vlq(&mut t2, 0);
-        t2.extend_from_slice(&[0xFF, 0x2F, 0]);
-
-        build_smf_format1(480, &[t0, t1, t2])
+        let division = TimeDivision::TicksPerQuarter(480);
+        let track = |name: &str, channel: u8, length: u64, notes: &[(u64, u8, u8)]| {
+            let note = |&(beat, pitch, velocity): &(u64, u8, u8)| {
+                let (start_tick, end_tick) = (beat * 480, beat * 480 + length);
+                let ms = |tick: u64| tick as f64 * 500.0 / 480.0;
+                MidiNote { channel, pitch, velocity, start_tick, end_tick, start_ms: ms(start_tick), end_ms: ms(end_tick) }
+            };
+            let notes = notes.iter().map(note).collect();
+            TimedTrack { index: 0, name: Some(name.into()), notes, program_changes: Vec::new(), sustain_events: Vec::new() }
+        };
+        let tracks = vec![track("Drums", 9, 120, &[(0, 36, 110), (1, 38, 100), (2, 42, 85)]), track("Synth", 0, 240, &[(0, 60, 95), (1, 61, 90)])];
+        let tempo_map = MidiTempoMap::from_changes(division, [(0, 500_000)]);
+        TimedMidi { format: MidiFormat::MultiTrack, division, tempo_map, time_signatures: Vec::new(), tracks }.to_bytes()
     }
 
-    fn test_hitsounds() -> Hitsounds {
-        let osu = b"osu file format v14\n\n[General]\nMode: 0\n\n[TimingPoints]\n1000,400,4,1,0,100,1,0\n\n[HitObjects]\n";
-        let file = OsuFile::read(osu.to_vec()).file;
+    const EMPTY_MAP: &str = "osu file format v14\n\n[General]\nMode: 0\n\n[TimingPoints]\n1000,400,4,1,0,100,1,0\n\n[HitObjects]\n";
+
+    fn test_hitsounds(map: &str) -> Hitsounds {
+        let file = OsuFile::read(map.as_bytes().to_vec()).file;
         match decompile(&file, &[], &|| false, &mut |_, _| {}) {
             Decompiled::Done(hs) => hs,
             _ => panic!("minimal osu file must decompile"),
@@ -521,7 +450,7 @@ mod tests {
     #[test]
     fn inspects_synthesized_format_1_midi() {
         let bytes = synthesized_format1_midi();
-        let hs = test_hitsounds();
+        let hs = test_hitsounds(EMPTY_MAP);
         let result = inspect_midi_bytes("song.mid", "song.mid", &bytes, &hs, None).expect("inspect");
 
         assert_eq!(result.name, "song.mid");
@@ -547,7 +476,7 @@ mod tests {
     #[test]
     fn imports_midi_notes_as_single_undo_step() {
         let bytes = synthesized_format1_midi();
-        let hs = test_hitsounds();
+        let hs = test_hitsounds(EMPTY_MAP);
         let mut composer = Composer::new(hs);
         // Beatmap at 150 BPM (400 ms per beat) starting at 1000 ms.
         composer.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(1000.0), beat_length_ms: 400.0, beats_per_bar: 4 }]);
@@ -658,12 +587,7 @@ mod tests {
     #[test]
     fn exports_hitsounds_and_keysounds_to_midi_and_roundtrips() {
         let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
-        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
-        let hitsounds = match decompile(&osu, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(hs) => hs,
-            _ => panic!("minimal osu file must decompile"),
-        };
-        let composer = Composer::new(hitsounds);
+        let composer = Composer::new(test_hitsounds(map));
 
         let mut ks = dawsu_keysounding::KeysoundProject::new("audio.mp3", "Keysounds");
         let tid = ks.document.add_track("Lead Synth", 0, false);
@@ -685,23 +609,5 @@ mod tests {
         assert_eq!(ks_track.notes[0].pitch, 64);
         assert_eq!(ks_track.notes[0].velocity, 110);
         assert!((ks_track.notes[0].start_ms - 500.0).abs() < 2.0);
-    }
-
-    /// PL-FINDING-50: the option says what it does (velocity becomes each hit's volume), and
-    /// options saved under the old `followVolume` key still load with the same meaning.
-    #[test]
-    fn velocity_as_volume_option_keeps_the_old_follow_volume_key() {
-        let base = serde_json::json!({ "path": "a.mid", "tracks": [0], "useBeatmapTempo": true, "offsetMs": 0.0, "snap": true });
-        let with = |key: &str, on: bool| {
-            let mut v = base.clone();
-            v[key] = serde_json::json!(on);
-            serde_json::from_value::<MidiImportOptions>(v).expect("options load")
-        };
-        for on in [true, false] {
-            assert_eq!(with("followVolume", on), with("velocityAsVolume", on), "the old key keeps its meaning");
-            let saved = serde_json::to_value(with("velocityAsVolume", on)).unwrap();
-            assert_eq!(saved["velocityAsVolume"], serde_json::json!(on));
-            assert!(saved.get("followVolume").is_none(), "new saves use the new name");
-        }
     }
 }

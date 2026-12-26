@@ -2,10 +2,11 @@
 //! call, so nothing reaches GitHub; the sign-in is kept in memory, never the Credential Manager.
 
 use super::test_helper::{build_helper_harness_with, open_panel, step_until_helper, with_helper};
+use super::test_helper_report::{click, write};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     CANCEL_LABEL, FakeFrames, ISSUE_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, Open, PREVIEW_LABEL, PUBLIC_NOTE, REPORT_SAVE, Route, SEND_LABEL,
-    SHARE_SHOT_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender, TEXT_LABEL,
+    SHARE_SHOT_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender,
 };
 use dawsu_application::HelperPreferences;
 use dawsu_test_helper::send::token_store::{MemoryStore, SignIn, TokenStore};
@@ -82,23 +83,6 @@ fn tester(scratch: &Scratch, sender: Sender) -> Harness<'static, Native> {
     with_helper(&h, |p| p.panel.bubble = None);
     h.run_steps(2);
     h
-}
-
-fn click(h: &mut Harness<'static, Native>, label: &str) {
-    // The form scrolls in a short window: bring the button into view first.
-    h.get_by_label(label).scroll_to_me();
-    h.run_steps(2);
-    h.get_by_label(label).hover();
-    h.run_steps(2);
-    h.get_by_label(label).click();
-    h.run_steps(2);
-}
-
-fn write(h: &mut Harness<'static, Native>, text: &str) {
-    h.get_by_label(TEXT_LABEL).click();
-    h.run_steps(2);
-    h.get_by_label(TEXT_LABEL).type_text(text);
-    h.run_steps(2);
 }
 
 fn json(r: &Request) -> serde_json::Value {

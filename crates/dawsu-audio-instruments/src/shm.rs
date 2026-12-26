@@ -46,7 +46,7 @@ mod imp {
         pub(super) fn CloseHandle(h_object: Handle) -> i32;
     }
 
-    fn wide(s: &str) -> Vec<u16> {
+    pub(super) fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
@@ -400,6 +400,7 @@ mod tests {
     use std::ffi::c_void;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
 
     type Handle = *mut c_void;
     const FILE_MAP_ALL_ACCESS: u32 = 0x000F_001F;
@@ -407,15 +408,44 @@ mod tests {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     const WAIT_OBJECT_0: u32 = 0;
 
-    use super::imp::{CloseHandle, MapViewOfFile, SetEvent, UnmapViewOfFile, WaitForSingleObject};
+    use super::imp::{CloseHandle, MapViewOfFile, SetEvent, UnmapViewOfFile, WaitForSingleObject, wide};
 
     unsafe extern "system" {
         fn OpenFileMappingW(dw_desired_access: u32, b_inherit_handle: i32, lp_name: *const u16) -> Handle;
         fn OpenEventW(dw_desired_access: u32, b_inherit_handle: i32, lp_name: *const u16) -> Handle;
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
+    /// Plays the sidecar until `stop`: opens the shared objects of `name`, says so on `ready`, and lets `answer`
+    /// fill in each block that is asked for.
+    fn run_sidecar(name: &str, ready: mpsc::Sender<()>, stop: &AtomicBool, mut answer: impl FnMut(*mut ShmBlock, u32)) {
+        let map_name = wide(&format!("Local\\{name}"));
+        let req_name = wide(&format!("Local\\{name}-req"));
+        let done_name = wide(&format!("Local\\{name}-done"));
+        unsafe {
+            let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr());
+            assert!(!mapping.is_null());
+            let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<ShmBlock>());
+            assert!(!view.is_null());
+            let shm = view.cast::<ShmBlock>();
+            let req = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, req_name.as_ptr());
+            let done = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, done_name.as_ptr());
+            assert!(!req.is_null() && !done.is_null());
+            let _ = ready.send(());
+
+            while !stop.load(Ordering::Relaxed) {
+                if WaitForSingleObject(req, 50) != WAIT_OBJECT_0 {
+                    continue;
+                }
+                let req_seq = (*shm).request_seq.load(Ordering::Acquire);
+                answer(shm, req_seq);
+                (*shm).done_seq.store(req_seq, Ordering::Release);
+                SetEvent(done);
+            }
+            CloseHandle(req);
+            CloseHandle(done);
+            UnmapViewOfFile(view);
+            CloseHandle(mapping);
+        }
     }
 
     #[test]
@@ -423,51 +453,25 @@ mod tests {
         let name = format!("dawsu_v4_fx_test_{}", std::process::id());
         let mut channel = ShmChannel::create(&name, 48_000.0).unwrap();
         channel.set_timeout_override_ms(Some(500));
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
-        let name_bg = name.clone();
 
         let worker = std::thread::spawn(move || {
-            let map_name = wide(&format!("Local\\{name_bg}"));
-            let req_name = wide(&format!("Local\\{name_bg}-req"));
-            let done_name = wide(&format!("Local\\{name_bg}-done"));
-            unsafe {
-                let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr());
-                assert!(!mapping.is_null());
-                let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<ShmBlock>());
-                assert!(!view.is_null());
-                let shm = &mut *view.cast::<ShmBlock>();
-                let req = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, req_name.as_ptr());
-                let done = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, done_name.as_ptr());
-                assert!(!req.is_null() && !done.is_null());
-                let _ = ready_tx.send(());
-
-                while !stop_bg.load(Ordering::Relaxed) {
-                    if WaitForSingleObject(req, 50) != WAIT_OBJECT_0 {
-                        continue;
-                    }
-                    let req_seq = shm.request_seq.load(Ordering::Acquire);
-                    assert_ne!(shm.flags.load(Ordering::Relaxed) & SHM_FLAG_HAS_AUDIO_IN, 0);
-                    assert_eq!(shm.context.time_sig_num, 3);
-                    assert_eq!(shm.context.tempo, 175.0);
-                    let n = shm.frames as usize;
-                    for i in 0..n {
-                        shm.left[i] = shm.in_left[i] * 0.5;
-                        shm.right[i] = shm.in_right[i] * 0.25;
-                    }
-                    shm.latency_samples.store(256, Ordering::Release);
-                    shm.tail_samples.store(1024, Ordering::Release);
-                    shm.restart_flags.fetch_or(RESTART_LATENCY_CHANGED, Ordering::AcqRel);
-                    shm.status.store(if req_seq == 2 { STATUS_RESTARTING } else { 0 }, Ordering::Release);
-                    shm.done_seq.store(req_seq, Ordering::Release);
-                    SetEvent(done);
+            run_sidecar(&name, ready_tx, &stop_bg, |shm, req_seq| unsafe {
+                assert_ne!((*shm).flags.load(Ordering::Relaxed) & SHM_FLAG_HAS_AUDIO_IN, 0);
+                let context = (*shm).context;
+                assert_eq!(context.time_sig_num, 3);
+                assert_eq!(context.tempo, 175.0);
+                for i in 0..(*shm).frames as usize {
+                    (*shm).left[i] = (*shm).in_left[i] * 0.5;
+                    (*shm).right[i] = (*shm).in_right[i] * 0.25;
                 }
-                CloseHandle(req);
-                CloseHandle(done);
-                UnmapViewOfFile(view);
-                CloseHandle(mapping);
-            }
+                (*shm).latency_samples.store(256, Ordering::Release);
+                (*shm).tail_samples.store(1024, Ordering::Release);
+                (*shm).restart_flags.fetch_or(RESTART_LATENCY_CHANGED, Ordering::AcqRel);
+                (*shm).status.store(if req_seq == 2 { STATUS_RESTARTING } else { 0 }, Ordering::Release);
+            });
         });
 
         let ctx = ShmProcessContext { state_flags: CTX_FLAG_PLAYING, time_sig_num: 3, time_sig_den: 4, tempo: 175.0, ..ShmProcessContext::default() };
@@ -505,52 +509,28 @@ mod tests {
         let mut channel = ShmChannel::create(&name, 48_000.0).unwrap();
         channel.set_max_spin_us(0);
         channel.set_timeout_override_ms(Some(2));
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_bg = stop.clone();
-        let name_bg = name.clone();
         let clobbered = Arc::new(AtomicBool::new(false));
         let clobbered_bg = clobbered.clone();
 
         let worker = std::thread::spawn(move || {
-            let map_name = wide(&format!("Local\\{name_bg}"));
-            let req_name = wide(&format!("Local\\{name_bg}-req"));
-            let done_name = wide(&format!("Local\\{name_bg}-done"));
-            unsafe {
-                let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr());
-                let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<ShmBlock>());
-                let shm = &mut *view.cast::<ShmBlock>();
-                let req = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, req_name.as_ptr());
-                let done = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, done_name.as_ptr());
-                let _ = ready_tx.send(());
-
-                while !stop_bg.load(Ordering::Relaxed) {
-                    if WaitForSingleObject(req, 50) != WAIT_OBJECT_0 {
-                        continue;
-                    }
-                    let req_seq = shm.request_seq.load(Ordering::Acquire);
-                    let in0 = shm.in_left[0];
-                    if req_seq == 1 {
-                        // Simulate slow block longer than caller timeout; verify caller never clobbers SHM!
-                        std::thread::sleep(std::time::Duration::from_millis(35));
-                    }
-                    if shm.request_seq.load(Ordering::Acquire) != req_seq || (shm.in_left[0] - in0).abs() > 1e-6 {
-                        clobbered_bg.store(true, Ordering::Relaxed);
-                    }
-                    let n = shm.frames as usize;
-                    for i in 0..n {
-                        shm.left[i] = shm.in_left[i] * 2.0;
-                        shm.right[i] = shm.in_right[i] * 2.0;
-                    }
-                    shm.status.store(0, Ordering::Release);
-                    shm.done_seq.store(req_seq, Ordering::Release);
-                    SetEvent(done);
+            run_sidecar(&name, ready_tx, &stop_bg, |shm, req_seq| unsafe {
+                let in0 = (*shm).in_left[0];
+                if req_seq == 1 {
+                    // Simulate slow block longer than caller timeout; verify caller never clobbers SHM!
+                    std::thread::sleep(std::time::Duration::from_millis(35));
                 }
-                CloseHandle(req);
-                CloseHandle(done);
-                UnmapViewOfFile(view);
-                CloseHandle(mapping);
-            }
+                if (*shm).request_seq.load(Ordering::Acquire) != req_seq || ((*shm).in_left[0] - in0).abs() > 1e-6 {
+                    clobbered_bg.store(true, Ordering::Relaxed);
+                }
+                for i in 0..(*shm).frames as usize {
+                    (*shm).left[i] = (*shm).in_left[i] * 2.0;
+                    (*shm).right[i] = (*shm).in_right[i] * 2.0;
+                }
+                (*shm).status.store(0, Ordering::Release);
+            });
         });
 
         let in_slow = [0.25_f32; 64];

@@ -1,12 +1,11 @@
 //! Shared VST3 DTOs, error types, cancellation token, and pure drum-export planner.
 
-use dawsu_audio_instruments::bounce::DEFAULT_TAIL_FADE_MS;
 use dawsu_audio_instruments::host::HostError;
 use dawsu_audio_instruments::scanner::{ScanError, Vst3PluginInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -90,19 +89,6 @@ pub struct Vst3ScanReport {
     pub sidecar_available: bool,
 }
 
-/// Output sample encoding when bouncing audio to WAV.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BounceFormat {
-    #[default]
-    Pcm16,
-    Float32,
-}
-
-fn default_tail_fade_ms() -> f32 {
-    DEFAULT_TAIL_FADE_MS
-}
-
 /// Options controlling offline VST3 rendering and WAV bouncing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BounceOptions {
@@ -110,21 +96,11 @@ pub struct BounceOptions {
     pub max_frames: u64,
     pub quiet_frames: u64,
     pub silence_threshold: f32,
-    pub format: BounceFormat,
-    #[serde(default = "default_tail_fade_ms")]
-    pub tail_fade_ms: f32,
 }
 
 impl Default for BounceOptions {
     fn default() -> Self {
-        Self {
-            sample_rate: 48_000,
-            max_frames: 48_000 * 10,
-            quiet_frames: 48_000 / 2,
-            silence_threshold: 1e-4,
-            format: BounceFormat::Pcm16,
-            tail_fade_ms: DEFAULT_TAIL_FADE_MS,
-        }
+        Self { sample_rate: 48_000, max_frames: 48_000 * 10, quiet_frames: 48_000 / 2, silence_threshold: 1e-4 }
     }
 }
 
@@ -212,7 +188,6 @@ pub struct Vst3HitAssignment {
     pub time_ms: f64,
     pub pitch: u8,
     pub original_volume: u8,
-    pub tier_volume: u8,
     pub midi_velocity: u8,
     pub filename: String,
     pub job_index: usize,
@@ -221,17 +196,9 @@ pub struct Vst3HitAssignment {
 /// Complete VST3 drum export plan pairing deduplicated bounce jobs with per-hit assignments.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Vst3DrumExportPlan {
-    pub mode: VelocityExportMode,
     pub jobs: Vec<Vst3BounceJob>,
     pub assignments: Vec<Vst3HitAssignment>,
     pub saved_files_vs_exact: usize,
-}
-
-pub struct Vst3RenderTarget<'a> {
-    pub live_instance_id: Option<&'a str>,
-    pub plugin_path: &'a Path,
-    pub plugin_uid: Option<String>,
-    pub saved_state_b64: Option<&'a str>,
 }
 
 fn sanitize_drum_slug(name: &str, pitch: u8) -> String {
@@ -321,7 +288,6 @@ pub fn plan_vst3_drum_export(hits: &[Vst3DrumHit], mode: VelocityExportMode) -> 
                         time_ms: hit.time_ms,
                         pitch: hit.pitch,
                         original_volume: hit.volume,
-                        tier_volume,
                         midi_velocity,
                         filename: filename.clone(),
                         job_index,
@@ -334,7 +300,7 @@ pub fn plan_vst3_drum_export(hits: &[Vst3DrumHit], mode: VelocityExportMode) -> 
     assignments.sort_by_key(|a| a.hit_index);
     let saved_files_vs_exact = exact_file_count.saturating_sub(jobs.len());
 
-    Vst3DrumExportPlan { mode, jobs, assignments, saved_files_vs_exact }
+    Vst3DrumExportPlan { jobs, assignments, saved_files_vs_exact }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,7 +361,6 @@ mod tests {
             volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 250.0, pitch: 36, volume, name: "Kick".to_string() }).collect();
 
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
-        assert_eq!(plan.mode, VelocityExportMode::Tiered { max_interval: 20 });
         assert_eq!(plan.jobs.len(), 3);
         assert_eq!(plan.saved_files_vs_exact, 4);
         assert_eq!(plan.assignments.len(), hits.len());
@@ -457,7 +422,6 @@ mod tests {
             volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 125.0, pitch: 38, volume, name: "Snare".to_string() }).collect();
 
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::ExactPerVolume);
-        assert_eq!(plan.mode, VelocityExportMode::ExactPerVolume);
         assert_eq!(plan.jobs.len(), 7);
         assert_eq!(plan.saved_files_vs_exact, 0);
         assert_eq!(plan.assignments.len(), 8);

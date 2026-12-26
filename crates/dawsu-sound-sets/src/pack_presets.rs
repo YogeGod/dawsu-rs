@@ -13,8 +13,6 @@ use dawsu_hitsounding::drums::{DrumMap, DrumRow, write_dawsudrum};
 use dawsu_hitsounding::rules::read_sample_file_name;
 use serde::Deserialize;
 use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 macro_rules! define_pack_presets {
     ($($file:literal => $drum_map:literal),* $(,)?) => {
@@ -190,7 +188,7 @@ impl PackPreset {
                 {
                     return Err(format!("{who}: the file for {} needs a plain name inside the pack", s.slot));
                 }
-                // `find_files` lists the pack folder and one level of subfolders, no deeper.
+                // A pack is matched by its folder and one level of subfolders, no deeper.
                 if f.matches('/').count() > 1 {
                     return Err(format!("{who}: the file for {} is at most one folder deep in the pack", s.slot));
                 }
@@ -241,54 +239,6 @@ impl PackPreset {
     pub fn drum_map_text(&self) -> Result<String, String> {
         write_dawsudrum(&self.drum_map()).map(|text| text + "\n").map_err(|e| format!("{}: {e}", self.id))
     }
-
-    /// Finds the pack's files in a folder the user downloaded: each sample's file by name in any
-    /// case, or the same name as `.wav`, `.ogg` or `.mp3`. Reads the folder listing only.
-    pub fn find_files(&self, folder: &Path) -> PackFiles {
-        let mut names: Vec<(String, PathBuf)> = Vec::new();
-        let mut list = |dir: &Path, prefix: &str| {
-            let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
-            let mut dirs = Vec::new();
-            for entry in entries.flatten() {
-                // NTFS-safe: `file_type()`, never `entry.metadata()`.
-                let Ok(kind) = entry.file_type() else { continue };
-                let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
-                let relative = format!("{prefix}{name}");
-                if kind.is_file() {
-                    names.push((relative.to_lowercase(), entry.path()));
-                } else if kind.is_dir() {
-                    dirs.push((entry.path(), format!("{relative}/")));
-                }
-            }
-            dirs
-        };
-        for (dir, prefix) in list(folder, "") {
-            list(&dir, &prefix);
-        }
-        let mut found = Vec::new();
-        let mut missing = Vec::new();
-        for s in &self.samples {
-            let wanted = s.file.clone().unwrap_or_else(|| format!("{}.wav", s.slot)).to_lowercase();
-            // The extension is only in the last part: `v1.2/kick` has none.
-            let name_start = wanted.rfind('/').map_or(0, |i| i + 1);
-            let stem = wanted[name_start..].rfind('.').map_or(wanted.as_str(), |dot| &wanted[..name_start + dot]);
-            let candidates = [wanted.clone(), format!("{stem}.wav"), format!("{stem}.ogg"), format!("{stem}.mp3")];
-            match candidates.iter().find_map(|c| names.iter().find(|(n, _)| n == c)) {
-                Some((_, path)) => found.push((s.slot.clone(), path.clone())),
-                None => missing.push(s.file.clone().unwrap_or_else(|| format!("{}.wav", s.slot))),
-            }
-        }
-        PackFiles { found, missing }
-    }
-}
-
-/// What [`PackPreset::find_files`] found in a folder.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PackFiles {
-    /// `(slot, file)` for each sample found, in the preset's order.
-    pub found: Vec<(String, PathBuf)>,
-    /// The pack file names not found (the slot's own name for a sample with no `file`).
-    pub missing: Vec<String>,
 }
 
 /// The built-in pack presets, read. A built-in that does not read is a bug a test catches.

@@ -1,20 +1,12 @@
 //! Headless journey for the velocity bar: split a note in Rebuild, move an edge with the keyboard,
 //! and get one lane that unfolds.
 
-use super::{Scratch, build_harness, copy_fixture_map, open_copied_map, settle_jobs};
+use super::{Scratch, SilentDrumProcessor, build_harness, copy_fixture_map, open_copied_map, settle_jobs};
 use crate::Native;
-use dawsu_application::drum_vst::{DrumBlockProcessor, DrumVstLiveHandle, ShmEvent};
+use dawsu_application::drum_vst::DrumVstLiveHandle;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-
-struct Silent;
-
-impl DrumBlockProcessor for Silent {
-    fn process_block(&mut self, _: f64, _: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
-        true
-    }
-}
 
 #[test]
 fn the_velocity_bar_splits_plays_and_rebuilds_a_snare() {
@@ -25,7 +17,7 @@ fn the_velocity_bar_splits_plays_and_rebuilds_a_snare() {
     settle_jobs(&mut h, "after opening the map");
     h.get_by_label("Drums").click();
     h.run_steps(3);
-    let (handle, _source) = DrumVstLiveHandle::new("vst".into(), "GGD Matt Garstka".into(), "kit.vst3".into(), None, true, Box::new(Silent));
+    let (handle, _source) = DrumVstLiveHandle::new("vst".into(), "GGD Matt Garstka".into(), "kit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
     {
         let n = h.state_mut();
         n.app.install_drum_vst_for_test(handle);

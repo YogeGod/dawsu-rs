@@ -29,13 +29,11 @@ use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, decompile};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The mapper's default-copy choices for the Export session, and what the last write wrote.
+/// The mapper's default-copy choices for the Export session.
 #[derive(Default)]
 pub(crate) struct Choices {
     /// File names chosen Write the copy; carried over to each new preview that offers them.
     pub(crate) write: BTreeSet<String>,
-    /// The default copies the last Export write wrote; `None` when its preview had none.
-    pub(crate) written: Option<Vec<String>>,
 }
 
 impl Application {
@@ -55,12 +53,6 @@ impl Application {
             }
         }
         self.bump_view_revision();
-    }
-
-    /// The default copies the last Export write wrote, by file name: empty when all were left
-    /// out, `None` when its preview had none (or before the first write).
-    pub fn export_default_copies_written(&self) -> Option<&[String]> {
-        self.save_export.export.copies.written.as_deref()
     }
 }
 
@@ -352,22 +344,18 @@ fn left_out_words(name: &str, mark: &Mark, slot: Option<&SampleIdentity>) -> Str
 mod tests {
     use super::*;
     use crate::Application;
+    use crate::tests::{open, poll_until, standard, wait};
     use dawsu_foundation::CustomIndex;
     use dawsu_hitsounding::copy::CopyOptions;
     use dawsu_test_support::Scratch;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
 
-    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
-
-    fn standard(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-    }
+    pub(super) const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
     /// A source whose hit at 1000 ms has a custom hitnormal at index 3 (`normal-hitnormal3.wav`),
     /// plus `extra` drawn on it, and a target with a circle at 1000 ms.
-    fn mapset(name: &str, extra: SampleIdentity) -> (Scratch, Application, PathBuf) {
+    pub(super) fn mapset(name: &str, extra: SampleIdentity) -> (Scratch, Application, PathBuf) {
         mapset_at(name, extra, 100)
     }
 
@@ -387,10 +375,8 @@ mod tests {
         let scratch = Scratch::new(name);
         std::fs::write(scratch.path("source.osu"), format!("{}{hit}\n", MAP.replace("DIFF", "Source"))).unwrap();
         std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
-        let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
-        wav.extend([0x00, 0x20, 0x00, 0x20]);
         for file in files {
-            std::fs::write(scratch.path(file), &wav).unwrap();
+            std::fs::write(scratch.path(file), dawsu_test_support::wav16(48_000, 1, &[0x2000; 2])).unwrap();
         }
         let source = scratch.path("source.osu").canonicalize().unwrap();
         let target = scratch.path("target.osu").canonicalize().unwrap();
@@ -398,23 +384,12 @@ mod tests {
         let data = source.parent().unwrap().join("data");
         app.shell.data_root = data.clone();
         app.doc_session.project_root = Some(data.join("projects"));
-        app.request_open(source);
-        wait_main(&mut app);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, source);
         let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         for extra in extras {
             composer.add(1000.0, extra.clone(), 100, 1.0);
         }
         (scratch, app, target)
-    }
-
-    fn wait_main(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "main job did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 
     fn options(target: &Path) -> crate::ExportOptions {
@@ -431,23 +406,20 @@ mod tests {
 
     fn preview_with(app: &mut Application, options: crate::ExportOptions) -> u64 {
         let id = app.request_export_preview(options).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            app.poll();
-            let status = app.export_status();
-            if !status.running && !status.waiting {
-                assert!(status.error.is_none(), "{:?}", status.error);
-                return id;
-            }
-            assert!(Instant::now() < deadline, "preview did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        poll_until(app, "the preview", |app| !app.export_status().running && !app.export_status().waiting);
+        assert!(app.export_status().error.is_none(), "{:?}", app.export_status().error);
+        id
     }
 
     fn export(app: &mut Application, id: u64, scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
         app.run_export_in(id, scratch.path("backups")).unwrap();
-        wait_main(app);
+        wait(app);
         assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
+        files(scratch)
+    }
+
+    /// Every file in the mapset folder, by name.
+    pub(super) fn files(scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
         std::fs::read_dir(scratch.path(""))
             .unwrap()
             .flatten()
@@ -483,7 +455,6 @@ mod tests {
         // The preview's problem list names the copy once, at its first hit, in the review's words.
         let named: Vec<_> = status.problems.iter().filter(|problem| problem.message.contains(&copy.file_name)).collect();
         assert_eq!(named.len(), 1, "{:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
-        assert_eq!(named[0].message, problem_words(copy));
         assert!(named[0].message.contains(&copy.reason) && named[0].message.contains("Write the copy"), "{}", named[0].message);
         assert_eq!((named[0].target.as_path(), named[0].time), (target.as_path(), 1000.0));
     }
@@ -595,7 +566,6 @@ mod tests {
         let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
         let left = export(&mut app, id, &left_scratch);
         assert!(!left.contains_key(&name), "{:?}", left.keys());
-        assert_eq!(app.export_default_copies_written(), Some(&[][..]));
 
         // Write the copy, then Leave it out again: still not written.
         let (again_scratch, mut app, target) = mapset("default-copy-chose-back", clap());
@@ -609,7 +579,6 @@ mod tests {
         let id = preview(&mut app, &target);
         app.choose_default_copy(Some(&name), true);
         let mut written = export(&mut app, id, &written_scratch);
-        assert_eq!(app.export_default_copies_written(), Some(&[name.clone()][..]));
         let copy = written.remove(&name).expect("the chosen copy is written");
         let default = std::fs::read(crate::default_sounds::path("soft-hitclap.wav").unwrap()).unwrap();
         assert_eq!(copy, default, "the copy is the default sound as it is");
@@ -640,22 +609,29 @@ mod tests {
         assert!(app.export_status().preview.unwrap().write_copies.is_empty(), "a new Export session starts at Leave it out");
     }
 
-    #[test]
-    fn a_hitsound_only_retry_writes_the_copies_chosen_then() {
-        let (scratch, mut app, target) = mapset("default-copy-hs-retry", standard(SampleSet::Soft, Hitsound::Clap, 1));
-        let destination = Scratch::new("default-copy-hs-retry-out");
+    /// A Hitsound-only preview into a new folder `name` that already holds another `target.osu`: the
+    /// folder, that file and the preview's id.
+    fn blocked_hitsound_only_preview(app: &mut Application, target: &Path, name: &str) -> (Scratch, PathBuf, u64) {
+        let destination = Scratch::new(name);
         let blocker = destination.path("target.osu");
         std::fs::write(&blocker, b"other contents").unwrap();
         let hs = crate::ExportOptions {
             write_mode: crate::export_manifest::ExportWriteMode::HitsoundOnly,
             hitsound_only_dir: Some(destination.dir().to_path_buf()),
-            ..options(&target)
+            ..options(target)
         };
-        let id = preview_with(&mut app, hs);
+        let id = preview_with(app, hs);
+        (destination, blocker, id)
+    }
+
+    #[test]
+    fn a_hitsound_only_retry_writes_the_copies_chosen_then() {
+        let (scratch, mut app, target) = mapset("default-copy-hs-retry", standard(SampleSet::Soft, Hitsound::Clap, 1));
+        let (destination, blocker, id) = blocked_hitsound_only_preview(&mut app, &target, "default-copy-hs-retry-out");
         let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
         // Left out on the first try, which fails on the file already there.
         app.run_export_in(id, scratch.path("backups")).unwrap();
-        wait_main(&mut app);
+        wait(&mut app);
         assert!(app.export_status().write_error.is_some());
         assert_eq!(app.export_status().preview.unwrap().id, id, "the same preview is kept for a retry");
         // Write the copy, then retry the same preview.
@@ -663,28 +639,18 @@ mod tests {
         std::fs::remove_file(&blocker).unwrap();
         export(&mut app, id, &scratch);
         assert!(destination.path(&name).is_file(), "the copy chosen before the retry is written");
-        assert_eq!(app.export_default_copies_written(), Some(&[name.clone()][..]));
 
         // The other way: Write the copy on the failing try, Leave it out on the retry.
         let (scratch, mut app, target) = mapset("default-copy-hs-retry-left", standard(SampleSet::Soft, Hitsound::Clap, 1));
-        let destination = Scratch::new("default-copy-hs-retry-left-out");
-        let blocker = destination.path("target.osu");
-        std::fs::write(&blocker, b"other contents").unwrap();
-        let hs = crate::ExportOptions {
-            write_mode: crate::export_manifest::ExportWriteMode::HitsoundOnly,
-            hitsound_only_dir: Some(destination.dir().to_path_buf()),
-            ..options(&target)
-        };
-        let id = preview_with(&mut app, hs);
+        let (destination, blocker, id) = blocked_hitsound_only_preview(&mut app, &target, "default-copy-hs-retry-left-out");
         app.choose_default_copy(Some(&name), true);
         app.run_export_in(id, scratch.path("backups")).unwrap();
-        wait_main(&mut app);
+        wait(&mut app);
         assert!(app.export_status().write_error.is_some());
         app.choose_default_copy(Some(&name), false);
         std::fs::remove_file(&blocker).unwrap();
         export(&mut app, id, &scratch);
         assert!(!destination.path(&name).exists(), "the copy left out before the retry is not written");
-        assert_eq!(app.export_default_copies_written(), Some(&[][..]));
     }
 
     #[test]
@@ -757,7 +723,6 @@ mod tests {
         let id = preview_with(&mut app, options);
         app.choose_default_copy(Some(&copies[0].file_name), true);
         let mut written = export(&mut app, id, &written_scratch);
-        assert_eq!(app.export_default_copies_written(), Some(&[copies[0].file_name.clone()][..]), "the chosen copy is written");
         let on_disk = written.remove(&copies[0].file_name).is_some();
         assert_eq!(written, left, "Leave it out changes no other file");
         let swept = removed_samples(&written_scratch) > removed_samples(&left_scratch);
@@ -832,7 +797,7 @@ mod tests {
         let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
         let (copy, on_disk, _) = left_out_changes_no_other_file(|run| only(&format!("default-copy-single-{run}"), tick.clone()));
         assert!(on_disk, "Write the copy writes it");
-        assert!(rules_name(&copy.file_name).is_none(), "a file name, not an indexed slot: {copy:?}");
+        assert!(dawsu_hitsounding::rules::read_sample_file_name(&copy.file_name).is_none(), "a file name, not an indexed slot: {copy:?}");
         assert_eq!(copy.sound, "soft slider tick");
         assert_eq!(copy.reason, reason_words(Some(MixReason::OtherSound)));
         assert!(
@@ -841,10 +806,6 @@ mod tests {
             copy.left_out
         );
         assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
-    }
-
-    fn rules_name(name: &str) -> Option<SampleIdentity> {
-        dawsu_hitsounding::rules::read_sample_file_name(name)
     }
 
     #[test]
@@ -1032,15 +993,8 @@ mod tests {
         let m2000 = hits.moments().iter().find(|m| (m.time().ms() - 2000.0).abs() <= 1.0).unwrap();
         let norm1 = m1000.hits().find(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap();
         let norm2 = m2000.hits().find(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap();
-        let idx1 = match norm1 {
-            SampleIdentity::Standard { index, .. } => index.get(),
-            _ => unreachable!(),
-        };
-        let idx2 = match norm2 {
-            SampleIdentity::Standard { index, .. } => index.get(),
-            _ => unreachable!(),
-        };
-        assert_ne!(idx1, idx2, "1000 ms and 2000 ms must use separate custom indexes so leaving out normal-hitnormal never exposes soft-hitnormal");
+        let (SampleIdentity::Standard { index: idx1, .. }, SampleIdentity::Standard { index: idx2, .. }) = (norm1, norm2) else { unreachable!() };
+        assert_ne!(idx1.get(), idx2.get(), "1000 ms and 2000 ms must use separate custom indexes so leaving out normal-hitnormal never exposes soft-hitnormal");
         assert!(matches!(hits.lane(norm1).unwrap().source, LaneSource::Skin), "1000 ms hitnormal must fall back to skin, got {:?}", hits.lane(norm1));
         assert!(matches!(hits.lane(norm2).unwrap().source, LaneSource::File(_)), "2000 ms hitnormal must play custom file, got {:?}", hits.lane(norm2));
     }

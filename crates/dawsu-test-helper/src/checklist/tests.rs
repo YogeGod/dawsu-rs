@@ -282,8 +282,8 @@ fn ticks_and_builds_round_trip_and_a_dirty_key_carries_the_fingerprint() {
 
     let builds_path = scratch.path("builds.json");
     let entry = BuildEntry { build: "abc1234-dirty".into(), commit: "abc1234ffff".into(), fingerprint: "0123456789abcdef".into(), time_ms: 5 };
-    assert_eq!(entry.key(), "abc1234-dirty-01234567");
-    assert_eq!(BuildEntry { fingerprint: String::new(), ..entry.clone() }.key(), "abc1234-dirty");
+    assert_eq!(build_key(&entry.build, &entry.fingerprint), "abc1234-dirty-01234567");
+    assert_eq!(build_key(&entry.build, ""), "abc1234-dirty");
     Builds::load(&builds_path).unwrap().append(entry.clone(), &builds_path).unwrap();
     assert_eq!(Builds::load(&builds_path).unwrap().last(), Some(&entry));
 

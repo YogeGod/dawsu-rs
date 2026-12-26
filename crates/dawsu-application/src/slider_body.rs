@@ -145,26 +145,6 @@ impl Application {
         })
     }
 
-    /// Edits the currently selected slider's body sounds (selection-guarded wrapper around
-    /// [`Self::edit_slider_body_at`]).
-    pub fn edit_slider_body(
-        &mut self,
-        index: usize,
-        set: Option<SampleSet>,
-        whistle_set: Option<Option<SampleSet>>,
-        whistle: bool,
-        volume: i32,
-    ) -> Result<(), String> {
-        if self.jobs.busy || self.is_stroke_open() {
-            return Err("Finish the current edit before changing a slider body".into());
-        }
-        let doc = self.doc_session.document.as_ref().ok_or("Open a difficulty first")?;
-        if doc.selected_slider_body_index() != Some(index) {
-            return Err("Select a hit point on the slider to change its body sounds".into());
-        }
-        self.edit_slider_body_at(index, set, whistle_set, whistle, volume)
-    }
-
     /// Edits slider body `index` directly (without requiring selection first), e.g. from a
     /// right-click on the Song objects bar or instant controls in the Inspector.
     pub fn edit_slider_body_at(
@@ -360,11 +340,6 @@ impl Application {
             .map(|(time_ms, pair)| (time_ms.round() as i64, (pair.sound.sample_set, pair.sound.custom_index)))
             .collect();
         SliderDrawerSnapshot { bodies, tick_overrides }
-    }
-
-    /// Returns read-only summaries for every slider body in the open difficulty.
-    pub fn slider_bodies_summary(&self) -> Vec<SliderBodyInfo> {
-        self.slider_drawer_snapshot().bodies
     }
 
     /// Toggles or sets a slider body's `sliderslide` sample set in one Undo step.
@@ -715,35 +690,21 @@ fn sync_slider_body_volume(hits: &mut dawsu_hitsounding::Hitsounds, index: usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_test_support::Scratch;
-    use std::{
-        fs,
-        time::{Duration, Instant},
-    };
+    use crate::tests::{open, wait};
+    use dawsu_test_support::{Scratch, wav16};
+    use std::fs;
 
     #[test]
     fn a_slider_body_volume_under_5_percent_becomes_5() {
-        let fixture = Scratch::new("slider-body-volume-floor");
-        let path = fixture.path("Slider.osu");
         let map = concat!(
             "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
             "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
             "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:\n",
         );
-        fs::write(&path, map).unwrap();
-        let mut app = Application::headless();
-        app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "slider fixture did not open");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        let (_fixture, _path, mut app) = open_tick_map("slider-body-volume-floor", map);
         app.command("selectAll");
         let whistle = app.document().unwrap().composer.hitsounds().bodies()[0].whistle();
-        app.edit_slider_body(0, None, None, whistle, 2).unwrap();
+        app.edit_slider_body_at(0, None, None, whistle, 2).unwrap();
 
         let hits = app.document().unwrap().composer.hitsounds();
         assert_eq!(hits.bodies()[0].volume(), 5, "typing 2 gives 5");
@@ -814,7 +775,6 @@ mod tests {
             "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:\n",
         );
         fs::write(&path, map).unwrap();
-        let header = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
         for (name, amplitude) in [
             ("soft-sliderslide.wav", 4096i16),
             ("soft-slidertick.wav", 4096),
@@ -824,22 +784,13 @@ mod tests {
             ("drum-sliderwhistle.wav", 20480),
             ("drum-slidertick.wav", 24576),
         ] {
-            let mut wave = header.to_vec();
-            wave.extend(amplitude.to_le_bytes());
-            fs::write(fixture.path(name), wave).unwrap();
+            fs::write(fixture.path(name), wav16(48_000, 1, &[amplitude])).unwrap();
         }
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "slider fixture did not open");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, path);
         app.command("selectAll");
-        app.edit_slider_body(0, Some(SampleSet::Drum), None, true, 80).unwrap();
+        app.edit_slider_body_at(0, Some(SampleSet::Drum), None, true, 80).unwrap();
 
         let doc = app.document().unwrap();
         let end = doc.composer.hitsounds().bodies()[0].end().ms();
@@ -853,7 +804,7 @@ mod tests {
         assert!(cues.iter().any(|cue| cue.at_ms > 1000.0 && cue.end_ms.is_none() && cue.clip.samples == [0.75]), "missing changed tick");
 
         for (choice, amplitude) in [(Some(SampleSet::Normal), 0.125), (None, 0.625)] {
-            app.edit_slider_body(0, None, Some(choice), true, 80).unwrap();
+            app.edit_slider_body_at(0, None, Some(choice), true, 80).unwrap();
             let doc = app.document().unwrap();
             assert_eq!(doc.composer.hitsounds().bodies()[0].whistle_set(), choice);
             assert!(
@@ -877,21 +828,11 @@ mod tests {
             "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:\n",
         );
         fs::write(&path, map).unwrap();
-        let header = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-        let mut wave = header.to_vec();
-        wave.extend(8192i16.to_le_bytes());
-        fs::write(fixture.path("soft-sliderwhistle.wav"), &wave).unwrap();
+        fs::write(fixture.path("soft-sliderwhistle.wav"), wav16(48_000, 1, &[8192])).unwrap();
 
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, path);
 
         assert_eq!(app.slider_body_for_object(0), Some(0));
         assert_eq!(app.slider_body_for_object(99), None);
@@ -919,24 +860,7 @@ mod tests {
 
     #[test]
     fn slider_lane_toggles_and_custom_tick_greenline_override_round_trip() {
-        let fixture = Scratch::new("slider-lanes-and-tick-override");
-        let path = fixture.path("SliderLanesUnit.osu");
-        let map = concat!(
-            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
-            "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
-            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
-        );
-        fs::write(&path, map).unwrap();
-        let mut app = Application::headless();
-        app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        let (_fixture, _path, mut app) = open_tick_map("slider-lanes-and-tick-override", TICK_MAP);
 
         // Toggle slide lane: Soft -> Drum (cycling since already Soft), Undo restores Soft.
         assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
@@ -983,50 +907,21 @@ mod tests {
 
     #[test]
     fn clearing_a_saved_tick_override_removes_its_green_lines_from_the_osu() {
-        let fixture = Scratch::new("slider-tick-override-after-save");
-        let path = fixture.path("SliderTickSaved.osu");
-        let map = concat!(
-            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
-            "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
-            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
-        );
-        fs::write(&path, map).unwrap();
-        let mut app = Application::headless();
-        app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path.clone());
-        let wait = |app: &mut Application| {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while app.jobs.busy {
-                app.poll();
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        };
-        let save = |app: &mut Application| {
-            app.save();
-            wait(app);
-            if app.save_review_pending() {
-                app.answer_save_review(true);
-                wait(app);
-            }
-            assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
-        };
+        let (_fixture, path, mut app) = open_tick_map("slider-tick-override-after-save", TICK_MAP);
         let custom_lines = |path: &std::path::Path| {
             let text = fs::read_to_string(path).unwrap();
             let timing = text.split("[TimingPoints]").nth(1).unwrap().split("\n\n").next().unwrap().to_owned();
             timing.lines().filter(|l| l.split(',').nth(4).and_then(|i| i.trim().parse::<i32>().ok()).is_some_and(|i| i >= 2)).count()
         };
-        wait(&mut app);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 
         let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
         app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
-        save(&mut app);
+        save_now(&mut app);
         assert_eq!(custom_lines(&path), 1, "the saved .osu holds the override line");
 
         app.set_slider_tick_override(0, tick_ms, None).unwrap();
         assert_eq!(app.slider_tick_override_at(tick_ms), None, "clearing after Save removes the override");
-        save(&mut app);
+        save_now(&mut app);
         assert_eq!(custom_lines(&path), 0, "the next Save leaves no override line in the .osu");
     }
 
@@ -1036,33 +931,29 @@ mod tests {
         "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
     );
 
+    /// [`TICK_MAP`] with the mapper's own green lines at its tick: SV, kiai and custom index 2.
+    const MAPPER_SV_MAP: &str = concat!(
+        "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+        "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
+        "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+    );
+
     fn open_tick_map(name: &str, map: &str) -> (Scratch, std::path::PathBuf, Application) {
         let fixture = Scratch::new(name);
         let path = fixture.path("TickUndo.osu");
         fs::write(&path, map).unwrap();
         let mut app = Application::headless();
         app.shell.preferences.default_samples = fixture.path("defaults");
-        app.request_open(path.clone());
-        wait_idle(&mut app);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, path.clone());
         (fixture, path, app)
-    }
-
-    fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 
     fn save_now(app: &mut Application) {
         app.save();
-        wait_idle(app);
+        wait(app);
         if app.save_review_pending() {
             app.answer_save_review(true);
-            wait_idle(app);
+            wait(app);
         }
         assert!(app.shell.error.is_none() && !app.is_dirty(), "{:?}", app.shell.error);
     }
@@ -1210,12 +1101,7 @@ mod tests {
 
     #[test]
     fn a_tick_sample_beside_a_mappers_sv_line_at_the_same_time_can_be_undone() {
-        let map = concat!(
-            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
-            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
-            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
-        );
-        let (_fixture, _path, mut app) = open_tick_map("tick-beside-mapper-sv", map);
+        let (_fixture, _path, mut app) = open_tick_map("tick-beside-mapper-sv", MAPPER_SV_MAP);
         let before = osu_text(&app);
         app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 3))).unwrap();
         assert_eq!(app.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 3)), "the later line at the same time plays, as in osu!");
@@ -1225,12 +1111,7 @@ mod tests {
 
     #[test]
     fn a_mappers_tick_green_line_with_sv_or_kiai_is_never_removed() {
-        let map = concat!(
-            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
-            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
-            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
-        );
-        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-kept", map);
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-kept", MAPPER_SV_MAP);
         assert!(app.slider_body_info(0).unwrap().tick_times_ms.iter().any(|&t| (t - 1500.0).abs() < 1.0));
         let before = osu_text(&app);
         let position = app.document().unwrap().composer.history.position();
@@ -1246,12 +1127,7 @@ mod tests {
 
     #[test]
     fn a_mappers_index_2_line_at_a_tick_is_not_shown_or_auditioned_as_a_custom_tick() {
-        let map = concat!(
-            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
-            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
-            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
-        );
-        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-not-custom", map);
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-not-custom", MAPPER_SV_MAP);
         let tick_ms = *app.slider_body_info(0).unwrap().tick_times_ms.iter().find(|&&t| (t - 1500.0).abs() < 1.0).expect("a tick at 1500 ms");
 
         // Display: neither the Inspector nor the SliderSamples lanes call the mapper's line custom.

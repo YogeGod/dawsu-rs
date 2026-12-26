@@ -918,18 +918,8 @@ mod tests {
     /// A 2 s mono 16-bit WAV of a loud 1 kHz tone at 22.05 kHz.
     fn tone_wav() -> Vec<u8> {
         let (rate, frames) = (22_050u32, 44_100u32);
-        let mut bytes = Vec::new();
-        for part in [&b"RIFF"[..], &(36 + frames * 2).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes()] {
-            bytes.extend_from_slice(part);
-        }
-        for part in [&rate.to_le_bytes()[..], &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &(frames * 2).to_le_bytes()] {
-            bytes.extend_from_slice(part);
-        }
-        for i in 0..frames {
-            let v = (i as f32 * std::f32::consts::TAU * 1_000.0 / rate as f32).sin() * 20_000.0;
-            bytes.extend_from_slice(&(v as i16).to_le_bytes());
-        }
-        bytes
+        let tone = |i: u32| ((i as f32 * std::f32::consts::TAU * 1_000.0 / rate as f32).sin() * 20_000.0) as i16;
+        dawsu_test_support::wav16(rate, 1, &(0..frames).map(tone).collect::<Vec<i16>>())
     }
 
     /// In the whole editor: the song's levels arrive from the worker, the Song row shows the

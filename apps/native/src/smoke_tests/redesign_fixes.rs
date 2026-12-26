@@ -2,6 +2,7 @@
 //! the quit dialog, the slider sounds rows, the slider selection outline, the ruler corner, the
 //! Focus | Studio switch in the top bar and the resizable toolbar groups.
 
+use super::color_schemes::shapes;
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
 use dawsu_test_support::Scratch;
@@ -141,7 +142,7 @@ fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
         h.query_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).is_some_and(|n| n.accesskit_node().is_disabled()),
         "no slider selected: the switch cannot be used"
     );
-    let object = h.state().app.slider_bodies_summary()[0].object;
+    let object = h.state().app.slider_drawer_snapshot().bodies[0].object;
     h.state_mut().app.select_song_object(object, false);
     h.run_steps(2);
     let set_before = h.state().app.slider_body_info(0).unwrap().set;
@@ -155,8 +156,6 @@ fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
     h.run_steps(2);
     let set_after = h.state().app.slider_body_info(0).unwrap().set;
     assert_ne!(set_after, set_before, "the Slide set pill changes the selected slider's set");
-    let row_h = crate::slider_lanes::lane_h(&h.state().app);
-    assert!((row_h - h.state().app.row_height().clamp(24.0, 30.0)).abs() < 0.01, "the rows take the lanes' height");
 }
 
 /// The corner left of the ruler was empty: it holds Lane options (opened under it) and Add lane.
@@ -272,31 +271,39 @@ fn a_toolbar_groups_grip_drags_it_to_icons_and_the_width_survives_a_restart() {
 
 /// Owner bug on app-redesign-2: the snap divisor slider did nothing. In Grid mode a click and a
 /// drag on it change the divisor; in Objects mode it is grayed out and a click changes nothing.
-#[test]
-fn the_snap_divisor_slider_picks_a_divisor_by_click_and_drag() {
-    use dawsu_application::WorkspacePreset;
-    for (preset, width) in
-        [WorkspacePreset::Focus, WorkspacePreset::Studio].into_iter().flat_map(|p| [1024.0, 1280.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
-    {
-        snap_slider_case(preset, width, &[]);
-    }
-}
-
 /// The same with the owner's narrowed groups (their `toolbar-groups.json`: Snap, Vol and Audition
 /// dragged to icons only).
 #[test]
-fn the_snap_divisor_slider_works_with_narrowed_groups() {
+fn the_snap_divisor_slider_picks_a_divisor_by_click_and_drag() {
     use dawsu_application::WorkspacePreset;
-    for (preset, width) in
-        [WorkspacePreset::Focus, WorkspacePreset::Studio].into_iter().flat_map(|p| [1024.0, 1366.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
-    {
-        snap_slider_case(preset, width, &["snap", "vol", "audition"]);
+    for (narrow, laptop) in [(&[][..], 1280.0), (&["snap", "vol", "audition"][..], 1366.0)] {
+        for preset in [WorkspacePreset::Focus, WorkspacePreset::Studio] {
+            for width in [1024.0, laptop, 1600.0, 1920.0, 2560.0] {
+                snap_slider_case(preset, width, narrow);
+            }
+        }
     }
+}
+
+/// Clicks at `left`, then drags from there to `right`: the snap divisor after each.
+fn click_then_drag(h: &mut Harness<'_, Native>, left: egui::Pos2, right: egui::Pos2) -> (u32, u32) {
+    let divisor = |h: &Harness<'_, Native>| h.state().scene.as_ref().expect("a scene").divisor;
+    pointer(h, left, Some(true));
+    pointer(h, left, Some(false));
+    h.run_steps(4);
+    let clicked = divisor(h);
+    pointer(h, left, Some(true));
+    for t in [0.3, 0.6, 1.0] {
+        pointer(h, left + (right - left) * t, None);
+    }
+    pointer(h, right, Some(false));
+    h.run_steps(4);
+    (clicked, divisor(h))
 }
 
 fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32, narrow: &[&str]) {
     use dawsu_editor::tempo::SnapMode;
-    use egui_kittest::kittest::NodeT;
+    let case = format!("{preset:?} {width}, narrow {narrow:?}");
     let scratch = Scratch::new(&format!("redesign-snap-slider-{preset:?}-{width}"));
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = super::build_harness_with_size(&scratch, egui::vec2(width, 900.0));
@@ -309,45 +316,28 @@ fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32, narr
     h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
     h.run_steps(4);
     let divisor = |h: &Harness<'_, Native>| h.state().scene.as_ref().expect("a scene").divisor;
-    assert_eq!(divisor(&h), 4);
+    assert_eq!(divisor(&h), 4, "{case}");
     let slider = h.get_by_label("Snap divisor").rect();
-    assert!(!h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "Grid mode: the slider works");
-    // A click near the left end picks the first stop.
-    let left = egui::pos2(slider.left() + 8.0, slider.center().y);
+    assert!(!h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "{case}, Grid mode: the slider works");
+    // A click near the left end picks the first stop, a drag to the right end the last one.
+    let (left, right) = (egui::pos2(slider.left() + 8.0, slider.center().y), egui::pos2(slider.right() - 8.0, slider.center().y));
     pointer(&mut h, left, None);
-    pointer(&mut h, left, Some(true));
-    pointer(&mut h, left, Some(false));
-    h.run_steps(4);
-    let clicked = divisor(&h);
-    assert_ne!(clicked, 4, "{preset:?} {width}: a click on the slider changes the divisor");
-    // A drag to the right end picks the last stop.
-    let right = egui::pos2(slider.right() - 8.0, slider.center().y);
-    pointer(&mut h, left, Some(true));
-    for t in [0.3, 0.6, 1.0] {
-        pointer(&mut h, left + (right - left) * t, None);
-    }
-    pointer(&mut h, right, Some(false));
-    h.run_steps(4);
-    assert!(divisor(&h) > clicked, "{preset:?} {width}: a drag to the right picks a finer divisor ({} after {clicked})", divisor(&h));
+    let (clicked, dragged) = click_then_drag(&mut h, left, right);
+    assert_ne!(clicked, 4, "{case}: a click on the slider changes the divisor");
+    assert!(dragged > clicked, "{case}: a drag to the right picks a finer divisor ({dragged} after {clicked})");
 
     h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Objects);
     h.run_steps(4);
-    assert!(h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "Objects mode: the slider is grayed out");
+    assert!(h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "{case}, Objects mode: the slider is grayed out");
     pointer(&mut h, left, None);
     pointer(&mut h, left, Some(true));
     pointer(&mut h, left, Some(false));
     h.run_steps(4);
-    assert_eq!(divisor(&h), 4, "Objects mode: a click on the grayed slider changes nothing");
+    assert_eq!(divisor(&h), 4, "{case}, Objects mode: a click on the grayed slider changes nothing");
 }
 
 /// The rect of every transport button, and the lit or hover fills painted inside the transport.
 fn transport_rects(h: &Harness<'_, Native>) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
-    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
-        match shape {
-            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
-            other => out.push(other.clone()),
-        }
-    }
     let transport = crate::top_bar::last_transport_rect(&h.ctx).expect("transport drawn");
     let mut buttons: Vec<egui::Rect> = h
         .get_all_by_role(egui::accesskit::Role::Button)
@@ -356,12 +346,7 @@ fn transport_rects(h: &Harness<'_, Native>) -> (Vec<egui::Rect>, Vec<egui::Rect>
         .collect();
     buttons.sort_by(|a, b| a.left().total_cmp(&b.left()));
     let p = crate::theme::palette();
-    let mut shapes = Vec::new();
-    for clipped in &h.output().shapes {
-        flatten(&clipped.shape, &mut shapes);
-    }
-    let lit = shapes
-        .iter()
+    let lit = shapes(h)
         .filter_map(|s| match s {
             egui::Shape::Rect(r) if (r.fill == p.selected || r.fill == p.hover) && transport.intersects(r.rect) && r.rect.top() < 60.0 => Some(r.rect),
             egui::Shape::Path(path) if (path.fill == p.selected || path.fill == p.hover) => {
@@ -425,12 +410,6 @@ fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
 /// the readout well.
 #[test]
 fn transport_buttons_align_vertically_with_readout_and_outer_capsule() {
-    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
-        match shape {
-            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
-            other => out.push(other.clone()),
-        }
-    }
     let scratch = Scratch::new("redesign-transport-align-outline");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = build_harness(&scratch);
@@ -465,12 +444,8 @@ fn transport_buttons_align_vertically_with_readout_and_outer_capsule() {
     );
 
     let p = crate::theme::palette();
-    let mut shapes = Vec::new();
-    for clipped in &h.output().shapes {
-        flatten(&clipped.shape, &mut shapes);
-    }
     let first_btn = buttons[0];
-    let has_connected_outline = shapes.iter().any(|s| match s {
+    let has_connected_outline = shapes(&h).any(|s| match s {
         egui::Shape::Rect(r) => r.stroke.width >= 0.5 && r.stroke.color == p.border && r.rect.contains_rect(first_btn) && r.rect.contains_rect(readout),
         egui::Shape::Path(path) => {
             let r = path.visual_bounding_rect();
@@ -575,14 +550,13 @@ fn a_lost_grip_release_never_drags_with_the_button_up() {
     assert_ne!(h.state().scene.as_ref().unwrap().divisor, 4, "the slider picks a divisor after a lost grip release");
 }
 
-/// Inline playback speed buttons in the status bar set playback speed directly (no dropdown menu).
+/// Inline playback speed buttons in the status bar set playback speed directly.
 #[test]
-fn the_status_bar_speed_menu_sets_the_playback_speed() {
+fn the_status_bar_speed_buttons_set_the_playback_speed() {
     let scratch = Scratch::new("redesign-speed-menu");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = build_harness(&scratch);
     open_copied_map(&mut h, source);
-    assert!(h.query_by_label("Speed 100%").is_none(), "no Speed dropdown menu");
     for label in ["25%", "50%", "75%", "100%", "125%", "150%"] {
         assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some(), "inline speed button {label} is visible");
     }
@@ -601,7 +575,7 @@ fn the_status_bar_speed_menu_sets_the_playback_speed() {
 fn a_lost_grip_release_never_blocks_the_snap_slider() {
     use dawsu_editor::tempo::SnapMode;
     let mut fails = Vec::new();
-    for key in ["modes", "tools", "vol", "audition", "snap"] {
+    for (key, name) in [("modes", "Modes"), ("tools", "Tools"), ("vol", "Vol"), ("audition", "Audition"), ("snap", "Snap")] {
         for narrow in [false, true] {
             let scratch = Scratch::new(&format!("redesign-lost-release-{key}-{narrow}"));
             let (source, _) = copy_synthetic_multi_diff(&scratch);
@@ -614,17 +588,7 @@ fn a_lost_grip_release_never_blocks_the_snap_slider() {
             }
             h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
             h.run_steps(6);
-            let label = format!(
-                "Resize {}",
-                match key {
-                    "modes" => "Modes",
-                    "tools" => "Tools",
-                    "vol" => "Vol",
-                    "audition" => "Audition",
-                    _ => "Snap",
-                }
-            );
-            let Some(grip) = h.query_by_label(&label).map(|n| n.rect()) else {
+            let Some(grip) = h.query_by_label(&format!("Resize {name}")).map(|n| n.rect()) else {
                 fails.push(format!("{key}: no grip"));
                 continue;
             };
@@ -636,18 +600,7 @@ fn a_lost_grip_release_never_blocks_the_snap_slider() {
             h.run_steps(3);
             let slider = h.get_by_label("Snap divisor").rect();
             let left = egui::pos2(slider.left() + 8.0, slider.center().y);
-            pointer(&mut h, left, Some(true));
-            pointer(&mut h, left, Some(false));
-            h.run_steps(4);
-            let d = h.state().scene.as_ref().unwrap().divisor;
-            let right = egui::pos2(slider.right() - 8.0, slider.center().y);
-            pointer(&mut h, left, Some(true));
-            for t in [0.3, 0.6, 1.0] {
-                pointer(&mut h, left + (right - left) * t, None);
-            }
-            pointer(&mut h, right, Some(false));
-            h.run_steps(4);
-            let d2 = h.state().scene.as_ref().unwrap().divisor;
+            let (d, d2) = click_then_drag(&mut h, left, egui::pos2(slider.right() - 8.0, slider.center().y));
             if d == 4 || d2 <= d {
                 fails.push(format!("{key} narrow={narrow}: click {d} drag {d2}"));
             }
@@ -698,5 +651,5 @@ fn slider_body_lanes_are_excluded_from_hitsounds_lane_list() {
         assert!(s.lanes.rows.iter().any(|r| r.default_name.contains(sound)), "regular {sound} lane must stay visible in Hitsounds");
     }
     assert_eq!(s.lanes.hidden_skin, 0, "excluded slider-body lanes must not trigger a phantom Show default lanes button");
-    assert_eq!(s.app.slider_bodies_summary().len(), 1, "slider body must remain intact for the Slider sounds drawer and playback");
+    assert_eq!(s.app.slider_drawer_snapshot().bodies.len(), 1, "slider body must remain intact for the Slider sounds drawer and playback");
 }

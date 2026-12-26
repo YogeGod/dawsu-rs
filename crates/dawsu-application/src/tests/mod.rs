@@ -44,15 +44,62 @@ mod volume_curves;
 mod volume_export;
 mod volume_write;
 
-fn open(app: &mut Application, path: PathBuf) {
-    app.request_open(path);
+/// Polls until `done`, for at most 60 seconds. `what` names it when that is too long.
+#[track_caller]
+pub(crate) fn until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
+    while !done(app) {
         app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+        assert!(Instant::now() < deadline, "timed out waiting for {what}: {} {:?}", app.shell.status, app.shell.error);
+        std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// [`until`] with one poll before the first look, for work that only starts in that poll.
+#[track_caller]
+pub(crate) fn poll_until(app: &mut Application, what: &str, done: impl FnMut(&mut Application) -> bool) {
+    app.poll();
+    until(app, what, done);
+}
+
+/// Polls until the job that blocks the editor (open, save, export) is done. It may end with an error.
+#[track_caller]
+pub(crate) fn wait(app: &mut Application) {
+    until(app, "the job", |app| !app.jobs.busy);
+}
+
+/// Opens the map and waits for it. It has to open without an error.
+#[track_caller]
+pub(crate) fn open(app: &mut Application, path: impl Into<PathBuf>) {
+    app.request_open(path.into());
+    wait(app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+}
+
+/// An editor with `text` open as the file `name`, and that file.
+#[track_caller]
+pub(crate) fn open_text(scratch: &Scratch, name: &str, text: &str) -> (Application, PathBuf) {
+    let map = scratch.path(name);
+    std::fs::write(&map, text).unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map.clone());
+    (app, map)
+}
+
+/// Starts a Keysounds bounce as the window does and waits for its answer. The `kind` says which one;
+/// those that start with "preview" write nothing.
+#[track_caller]
+pub(crate) fn bounce_keysounds(app: &mut Application, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+    let preview_only = payload["kind"].as_str().unwrap().starts_with("preview");
+    app.spawn_keysounds_bounce(payload, preview_only)?;
+    keysounds_bounced(app)
+}
+
+/// The answer of the Keysounds bounce that runs.
+#[track_caller]
+pub(crate) fn keysounds_bounced(app: &mut Application) -> Result<serde_json::Value, String> {
+    until(app, "the Keysounds bounce", |app| app.jobs.async_jobs.keysounds_bounce_result.is_some());
+    app.take_keysounds_bounce_result().unwrap()
 }
 
 const SLIDER_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
@@ -67,23 +114,53 @@ const LEFT_OUT_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet:
 /// (ADR 0042 point 6); this one sits inside it, so Save leaves the body and its head out.
 const LEFT_OUT_HEAD_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n2005,-100,4,1,0,70,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n";
 
-fn wav(path: &Path, frame: i16) {
-    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-    wav.extend(frame.to_le_bytes());
-    std::fs::write(path, wav).unwrap();
-}
-
-fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
-    SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(0) }
-}
-
-fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+/// A map with a red line at 0 ms (120 BPM) and these lines as its objects.
+pub(crate) fn sample_osu(version: &str, objects: &[&str]) -> String {
+    let mut out = format!(
+        "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: Artist\nCreator: Mapper\nVersion: {version}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n"
+    );
+    for obj in objects {
+        out.push_str(obj);
+        out.push('\n');
     }
+    out
+}
+
+fn wav(path: &Path, frame: i16) {
+    std::fs::write(path, dawsu_test_support::wav16(48_000, 1, &[frame])).unwrap();
+}
+
+/// A 16-bit mono WAV of 200 equal samples.
+pub(crate) fn wave(value: i16) -> Vec<u8> {
+    dawsu_test_support::wav16(48_000, 1, &[value; 200])
+}
+
+/// A keysound project called Mine with one track, Elsewhere, saved outside dawsu!'s own place.
+pub(crate) fn keysounds_elsewhere(scratch: &Scratch) -> PathBuf {
+    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
+    keysounds.document.add_track("Elsewhere", 0, false);
+    let elsewhere = scratch.path("mine.dawsuks");
+    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
+    elsewhere
+}
+
+/// A drum plug-in that is loaded and plays nothing.
+pub(crate) struct SilentProcessor;
+impl drum_vst::DrumBlockProcessor for SilentProcessor {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[drum_vst::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+        left.fill(0.0);
+        right.fill(0.0);
+        true
+    }
+}
+
+/// The lane of a hitsound, with the custom index (0 is the skin).
+pub(crate) fn standard(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
+    SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }
+}
+
+pub(crate) fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
+    standard(set, sound, 0)
 }
 
 /// Saves like Ctrl+S, confirming the Save hitsounds summary when Save leaves moments out.
@@ -133,20 +210,38 @@ pub(crate) fn forget_circle_times(session: &Path) {
     std::fs::write(session, serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
+/// The file name of a difficulty in the volume curve tests.
+fn diff_name(version: &str) -> String {
+    format!("Artist - Song (m) [{version}].osu")
+}
+
+/// `(x, y, time, type)` of every hit object, in file order.
+fn objects(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
+    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(',').take(4).collect::<Vec<_>>().join(",")).collect()
+}
+
 fn tail_id(hits: &Hitsounds) -> dawsu_hitsounding::MomentId {
     dawsu_hitsounding::MomentId(hits.moments().iter().position(|m| matches!(m.place(), dawsu_hitsounding::Place::SliderNode { node: 1, .. })).unwrap())
 }
 
-fn open_left_out_fixture(scratch: &Scratch, project: bool) -> (Application, PathBuf) {
+/// A mapset with these bytes as its one difficulty, open, with or without a folder for its project.
+fn open_map(scratch: &Scratch, bytes: &[u8], project: bool) -> (Application, PathBuf) {
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
     let map = folder.join("a.osu");
-    std::fs::write(&map, LEFT_OUT_MAP).unwrap();
+    std::fs::write(&map, bytes).unwrap();
     let mut app = Application::headless();
     if project {
         app.doc_session.project_root = Some(scratch.path("projects"));
     }
     open(&mut app, map.clone());
+    (app, map)
+}
+
+fn open_left_out_fixture(scratch: &Scratch, project: bool) -> (Application, PathBuf) {
+    let (mut app, map) = open_map(scratch, LEFT_OUT_MAP, project);
     app.set_hs_mode(true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Draw claps", |hits| {
         let tail = tail_id(hits);

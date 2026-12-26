@@ -107,16 +107,6 @@ pub(crate) fn place(mascot: Rect, size: Vec2, screen: Rect) -> Placement {
     Placement { rect, tip, left }
 }
 
-/// The relative luminance of `c` (WCAG 2), for the contrast test.
-#[cfg(test)]
-fn luminance(c: Color32) -> f64 {
-    let channel = |v: u8| {
-        let v = f64::from(v) / 255.0;
-        if v <= 0.039_28 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
-}
-
 /// Draws `bubble` next to `mascot`. Returns true when the owner clicked it away.
 pub(crate) fn show(ctx: &egui::Context, bubble: &Bubble, mascot: Rect, now: f64, crop: Option<Rect>) -> bool {
     let alpha = bubble.alpha(now);
@@ -160,36 +150,12 @@ mod tests {
         Rect::from_min_size(min, mascot::SIZE)
     }
 
-    #[test]
-    fn bubble_stays_inside_the_window_at_every_edge_and_corner() {
-        let far = SCREEN.max - mascot::SIZE;
-        let spots = [
-            pos2(0.0, 300.0),   // left edge
-            pos2(far.x, 300.0), // right edge
-            pos2(600.0, 0.0),   // top edge
-            pos2(600.0, far.y), // bottom edge
-            pos2(0.0, 0.0),     // corners
-            pos2(far.x, 0.0),
-            pos2(0.0, far.y),
-            pos2(far.x, far.y),
-        ];
-        for min in spots {
-            let mascot = mascot_at(min);
-            let spot = place(mascot, SIZE, SCREEN);
-            assert!(SCREEN.contains_rect(spot.rect), "mascot at {min:?}: bubble {:?} leaves the window", spot.rect);
-            assert!(!spot.rect.intersects(mascot), "mascot at {min:?}: bubble {:?} covers the mascot", spot.rect);
-            assert!(SCREEN.contains(spot.tip), "the tail points inside the window");
-            // Beside the mascot, never above or below it, so the panel keeps its place.
-            assert!(spot.rect.bottom() > mascot.top() && spot.rect.top() < mascot.bottom(), "mascot at {min:?}: bubble beside it");
-        }
-    }
-
     /// Guard test for T9 item 3 (it passed before T9; `place` needed no change): wherever the
     /// owner drops the mascot, its bubble sits beside it, on a side with room, and never under it.
     /// A window narrower than about 604 pt (two bubbles and the mascot) can still overlap.
     #[test]
     fn bubble_never_covers_a_dragged_mascot_anywhere_in_the_window() {
-        for screen in [Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)), Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 600.0))] {
+        for screen in [SCREEN, Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)), Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 600.0))] {
             let far = screen.max - mascot::SIZE;
             for i in 0..=20 {
                 for j in 0..=10 {
@@ -198,6 +164,9 @@ mod tests {
                     let spot = place(mascot, SIZE, screen);
                     assert!(!spot.rect.intersects(mascot), "mascot at {min:?}: bubble {:?} covers it", spot.rect);
                     assert!(screen.contains_rect(spot.rect), "mascot at {min:?}: bubble {:?} leaves {screen:?}", spot.rect);
+                    assert!(screen.contains(spot.tip), "the tail points inside the window");
+                    // Beside the mascot, never above or below it, so the panel keeps its place.
+                    assert!(spot.rect.bottom() > mascot.top() && spot.rect.top() < mascot.bottom(), "mascot at {min:?}: bubble beside it");
                 }
             }
         }
@@ -245,8 +214,7 @@ mod tests {
 
     #[test]
     fn bubble_text_is_readable_on_its_fill() {
-        let (text, fill) = (luminance(TEXT), luminance(FILL));
-        let ratio = (fill.max(text) + 0.05) / (fill.min(text) + 0.05);
+        let ratio = crate::schemes::contrast32(TEXT, FILL);
         assert!(ratio >= 7.0, "text contrast {ratio:.1}:1 (WCAG AAA is 7:1)");
     }
 }

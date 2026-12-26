@@ -92,6 +92,16 @@ impl ToolTarget for Fake {
         self.snap.time(&self.tempo, &[], time)
     }
 
+    fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime> {
+        const STEP_MS: f64 = 125.0;
+        let (start, end) = (self.snap(from), self.snap(to));
+        let steps = ((end.ms() - start.ms()) / STEP_MS).round() as i32;
+        if !self.snap.on || steps == 0 {
+            return vec![end];
+        }
+        (1..=steps.abs()).map(|n| SongTime::from_ms(start.ms() + f64::from(n * steps.signum()) * STEP_MS)).collect()
+    }
+
     fn snap_offset(&self, from: SongTime, raw_ms: f64) -> f64 {
         self.snap.offset(&self.tempo, &[], from, raw_ms)
     }

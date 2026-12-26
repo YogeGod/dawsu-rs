@@ -1,9 +1,6 @@
 //! Simple getters, setters, and view-revision mutators on [`Application`].
 
-use crate::{
-    Application, ColorSchemePreference, Document, KeyMap, MIN_ZOOM, PlatformRequest, Preferences, drum_view, drum_vst, normalize_autosave_interval_secs,
-    output, vst3,
-};
+use crate::{Application, Document, KeyMap, MIN_ZOOM, PlatformRequest, Preferences, drum_view, drum_vst, normalize_autosave_interval_secs, output, vst3};
 
 impl Application {
     pub fn document(&self) -> Option<&Document> {
@@ -204,14 +201,6 @@ impl Application {
         f(&mut self.shell.preferences);
         self.bump_view_revision();
     }
-    pub fn set_ui_scale_pct(&mut self, pct: u16) {
-        let clamped = pct.clamp(90, 200);
-        if self.shell.preferences.ui_scale_pct == clamped {
-            return;
-        }
-        self.shell.preferences.ui_scale_pct = clamped;
-        self.save_preferences();
-    }
     /// Sets how often a dirty difficulty gets a timed recovery copy, snapped to an offered
     /// choice. The next poll uses it; Off also removes this session's timed copy.
     pub fn set_autosave_interval_secs(&mut self, secs: u32) {
@@ -225,39 +214,11 @@ impl Application {
             self.drop_autosave();
         }
     }
-    pub fn set_color_scheme(&mut self, scheme: Option<ColorSchemePreference>) {
-        if self.shell.preferences.color_scheme == scheme {
-            return;
-        }
-        self.shell.preferences.color_scheme = scheme;
-        self.save_preferences();
-    }
     pub fn set_midi_input_port(&mut self, port: Option<String>) {
         if self.shell.preferences.midi_input_port == port {
             return;
         }
         self.shell.preferences.midi_input_port = port;
-        self.save_preferences();
-    }
-    pub fn set_setup_checklist_dismissed(&mut self, dismissed: bool) {
-        if self.shell.preferences.setup_checklist_dismissed == dismissed {
-            return;
-        }
-        self.shell.preferences.setup_checklist_dismissed = dismissed;
-        self.save_preferences();
-    }
-    pub fn set_practice_tried(&mut self, tried: bool) {
-        if self.shell.preferences.practice_tried == tried {
-            return;
-        }
-        self.shell.preferences.practice_tried = tried;
-        self.save_preferences();
-    }
-    pub fn set_preview_skin(&mut self, skin: Option<String>) {
-        if self.shell.preferences.preview_skin == skin {
-            return;
-        }
-        self.shell.preferences.preview_skin = skin;
         self.save_preferences();
     }
     pub fn set_active_lane(&mut self, lane: usize) {

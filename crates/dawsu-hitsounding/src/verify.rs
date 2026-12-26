@@ -339,7 +339,7 @@ mod tests {
     use super::*;
     use crate::compile::{Compiled, Placement, compile};
     use crate::model::MomentId;
-    use dawsu_foundation::CustomIndex;
+    use crate::test_hits::skin;
 
     const SAMPLE_MAP: &str = "\
 osu file format v14\r\n\
@@ -357,10 +357,6 @@ SliderTickRate:1\r\n\
 [HitObjects]\r\n\
 256,192,1000,1,0,0:0:0:0:\r\n\
 100,100,2000,2,0,L|200:100,1,140\r\n";
-
-    fn skin(set: SampleSet, sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
-    }
 
     fn decompile_ok(file: &OsuFile, folder: &[String]) -> Hitsounds {
         match decompile(file, folder, &|| false, &mut |_, _| {}) {

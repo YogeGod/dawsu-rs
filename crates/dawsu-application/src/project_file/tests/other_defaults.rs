@@ -1,8 +1,9 @@
 //! Task 4: another computer has other default sounds. The project opens there with the hits that
 //! were drawn, saves, and keeps its finished mixes as they are.
 
-use super::round_trip::{edited, open_app, settle, wave};
+use super::round_trip::{edited, open_app, save_all, settle};
 use super::*;
+use crate::tests::wave;
 
 /// The mapset files that are sounds dawsu! rendered or the mapper made, with their bytes.
 fn sounds(folder: &Path) -> BTreeMap<String, Vec<u8>> {
@@ -39,13 +40,7 @@ fn a_project_opens_and_saves_where_the_default_sounds_differ() {
         let loose = hits.moments().iter().position(|m| m.place() == dawsu_hitsounding::Place::NoObject).unwrap();
         hits.set_volume(dawsu_hitsounding::MomentId(loose), 55);
     });
-    app.save();
-    settle(&mut app);
-    if app.save_review_pending() {
-        app.answer_save_review(true);
-        settle(&mut app);
-    }
-    assert!(!app.is_dirty(), "saved");
+    save_all(&mut app);
     assert_eq!(sounds(&folder), before, "every sound in the map is as it was");
     let edited = app.document().unwrap().composer.hitsounds().clone();
     drop(app);

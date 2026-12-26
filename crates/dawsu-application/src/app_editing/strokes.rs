@@ -6,7 +6,6 @@ use dawsu_editor::tools::ToolKind;
 use dawsu_editor::volume_ramp::RampShape;
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
-use std::collections::BTreeSet;
 
 impl Application {
     pub fn set_tool(&mut self, tool: ToolKind) {
@@ -294,13 +293,6 @@ impl Application {
         self.editor_view.selection_volume_scope = scope;
         self.bump_view_revision();
         Ok(())
-    }
-
-    pub fn set_selection_lane_scope(&mut self, lanes: Option<BTreeSet<SampleIdentity>>) -> Result<(), String> {
-        self.set_selection_volume_scope(match lanes {
-            Some(lanes) => crate::SelectionVolumeScope::SelectedLanes(lanes),
-            None => crate::SelectionVolumeScope::AllLanes,
-        })
     }
 
     pub fn selection_volume(&mut self, v: i32, relative: bool) {

@@ -4,7 +4,7 @@
 
 use super::{
     CRAMPED_SIZE, CTRL, assert_label_in_viewport, assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff,
-    open_copied_map, replace_focused_text, selection_count, step_until, total_hits,
+    drag, open_copied_map, press, replace_focused_text, selection_count, step_until, total_hits,
 };
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
@@ -12,7 +12,7 @@ use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[test]
 fn design_c_editor_font_coverage_and_readout_widths() {
@@ -122,41 +122,8 @@ fn design_c_mixer_uses_the_centre_and_restores_the_saved_height() {
     }
 }
 
-/// Performs a real primary-button click at `pos` on the egui canvas.
-fn click_canvas(harness: &mut Harness<'_, crate::Native>, pos: egui::Pos2) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-    harness.run_steps(2);
-}
-
-/// Performs a real primary-button box drag from `from` to `to` on the egui canvas.
-fn drag_canvas(harness: &mut Harness<'_, crate::Native>, from: egui::Pos2, to: egui::Pos2) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(to));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: to,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
-}
-
 #[test]
 fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
-    let t0 = Instant::now();
     let scratch = Scratch::new("kittest-timeline-journey");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
     let original_bytes = fs::read(&source).expect("read original .osu");
@@ -196,7 +163,11 @@ fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
     assert_rect_in_viewport(egui::Rect::from_center_size(click_pos, egui::vec2(4.0, 4.0)), harness.ctx.content_rect(), "painted lane draw target");
 
     // Click actual painted lane rect to place a hit.
-    click_canvas(&mut harness, click_pos);
+    harness.input_mut().events.push(egui::Event::PointerMoved(click_pos));
+    harness.step();
+    press(&mut harness, click_pos, true);
+    press(&mut harness, click_pos, false);
+    harness.step();
     assert_eq!(total_hits(harness.state()), hits_before + 1, "Clicking painted lane rect with Draw tool must place a hit");
     assert!(harness.state().app.is_dirty(), "Placing a hit must mark document dirty");
     assert!(
@@ -212,7 +183,7 @@ fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
     // 4. Box-select the newly placed hit on the painted lane rect.
     let box_from = egui::pos2(click_pos.x - 12.0, click_pos.y - 10.0);
     let box_to = egui::pos2(click_pos.x + 12.0, click_pos.y + 10.0);
-    drag_canvas(&mut harness, box_from, box_to);
+    drag(&mut harness, egui::PointerButton::Primary, box_from, box_to);
     assert_eq!(selection_count(harness.state()), 1, "Box-selecting the placed hit must select 1 hit");
     assert!(
         harness.query_by_role_and_label(egui::accesskit::Role::Button, "Selection · 1 hit").is_some(),
@@ -248,12 +219,10 @@ fn timeline_tools_draw_select_delete_undo_redo_and_save_on_disk() {
     assert_ne!(saved_bytes, original_bytes, "Ctrl+S must persist the placed hit to disk");
     let saved_text = String::from_utf8(saved_bytes).expect("saved .osu must be valid UTF-8");
     assert!(saved_text.contains("[HitObjects]"));
-    eprintln!("[timing] timeline_tools_journey: {} ms", t0.elapsed().as_millis());
 }
 
 #[test]
 fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
-    let t0 = Instant::now();
     let scratch = Scratch::new("kittest-inspector-journey");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
 
@@ -376,12 +345,10 @@ fn inspector_editing_volume_additions_undo_and_text_focus_isolation() {
     harness.run_steps(2);
     assert_eq!(total_hits(harness.state()), hits_before_typing);
     assert!(harness.state().app.error().is_none());
-    eprintln!("[timing] inspector_journey: {} ms", t0.elapsed().as_millis());
 }
 
 #[test]
 fn edit_dialogs_quantize_repeat_scale_cancel_apply_and_undo() {
-    let t0 = Instant::now();
     let scratch = Scratch::new("kittest-edit-dialogs");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
 
@@ -494,12 +461,10 @@ fn edit_dialogs_quantize_repeat_scale_cancel_apply_and_undo() {
     let vols_reverted: Vec<Vec<Option<i32>>> = harness.state().lanes.rows.iter().map(|r| r.volumes.clone()).collect();
     assert_eq!(vols_reverted, vols_before, "Ctrl+Z must revert Scale by volume cleanly");
     assert!(harness.state().app.error().is_none());
-    eprintln!("[timing] edit_dialogs_journey: {} ms", t0.elapsed().as_millis());
 }
 
 #[test]
 fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
-    let t0 = Instant::now();
     let scratch = Scratch::new("kittest-phase2-cramped");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
 
@@ -540,7 +505,6 @@ fn timeline_inspector_and_edit_dialog_fit_cramped_viewport() {
     harness.run_steps(2);
     assert!(!harness.state().edit_dialog.is_open());
     assert!(harness.state().app.error().is_none());
-    eprintln!("[timing] phase2_cramped: {} ms", t0.elapsed().as_millis());
 }
 
 #[test]
@@ -631,10 +595,10 @@ fn workspace_drag_grips_persist_dimensions() {
     let right = h.state().zones.right_zone.unwrap();
     let mixer = h.state().mixer_rect.unwrap();
     for (from, delta) in [(left.right_center() - egui::vec2(3., 0.), egui::vec2(45., 0.)), (right.left_center() + egui::vec2(3., 0.), egui::vec2(-52., 0.))] {
-        drag_canvas(&mut h, from, from + delta);
+        drag(&mut h, egui::PointerButton::Primary, from, from + delta);
     }
     let from = h.state().mixer_rect.unwrap().center_top() + egui::vec2(0., 2.);
-    drag_canvas(&mut h, from, from - egui::vec2(0., 36.));
+    drag(&mut h, egui::PointerButton::Primary, from, from - egui::vec2(0., 36.));
     let check = |n: &crate::Native| {
         assert!((n.zones.left_inspector.unwrap().width() - left.width() - 45.).abs() < 2.);
         assert!((n.zones.right_zone.unwrap().width() - right.width() - 52.).abs() < 2.);
@@ -723,7 +687,7 @@ fn compact_panel_escape_then_drag_allows_immediate_undo_and_redo() {
     assert!(n.zones.right_zone.is_none());
     let (_, r) = n.view.header_rects.iter().find(|(i, _)| n.lanes.rows[*i].hits_ms.contains(&1000.)).unwrap();
     let from = egui::pos2(r.right() + n.view.x_of(1000.), r.center().y);
-    drag_canvas(&mut h, from, from + egui::vec2(32., 0.));
+    drag(&mut h, egui::PointerButton::Primary, from, from + egui::vec2(32., 0.));
     let start = |n: &crate::Native| n.scene.as_ref().unwrap().selection.as_ref().unwrap().start;
     let moved = start(h.state());
     assert!(moved > 1000. && h.state().app.is_dirty());

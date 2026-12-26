@@ -4,6 +4,7 @@
 use super::*;
 use crate::project::{DrumVstSession, LaneLayout, lane_key};
 use crate::project_file::{links, save_id, working};
+use crate::tests::{keysounds_elsewhere, poll_until, until, wave};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::MomentId;
 use dawsu_test_support::Scratch;
@@ -13,13 +14,6 @@ mod lanes;
 mod to_osu;
 
 const MAP: &str = "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.wav\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:Artist\r\nCreator:Mapper\r\nVersion:Hard\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n";
-
-/// A 16-bit mono WAV of 200 equal samples.
-fn wave(value: i16) -> Vec<u8> {
-    let mut wav = b"RIFF\xb4\x01\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x90\x01\0\0".to_vec();
-    wav.extend((0..200).flat_map(|_| value.to_le_bytes()));
-    wav
-}
 
 fn clap() -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) }
@@ -70,15 +64,7 @@ impl Desk {
 }
 
 fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        app.poll();
-        if !app.is_mapset_busy() && !app.is_song_loading() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "a job timed out: {}", app.status());
-        std::thread::sleep(Duration::from_millis(3));
-    }
+    poll_until(app, "the job", |app| !app.is_mapset_busy() && !app.is_song_loading());
 }
 
 fn settle(app: &mut Application) {
@@ -553,12 +539,7 @@ fn crash_and_continue(desk: &Desk, mut app: Application) -> Application {
 
 fn save_until(app: &mut Application, stop: impl Fn(&Application) -> bool) {
     app.save();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !stop(app) {
-        assert!(Instant::now() < deadline, "{}", app.status());
-        app.poll();
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    until(app, "that step of the Save", |app| stop(app));
 }
 
 fn is_packing(app: &Application) -> bool {
@@ -988,10 +969,7 @@ fn unsaved_keysounds_after_a_crash_come_back_inside_the_project() {
 fn keysounds_opened_from_a_file_stay_with_their_difficulty_in_the_project() {
     let desk = Desk::new("open-project-opened-keysounds");
     let mut app = desk.project();
-    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
-    keysounds.document.add_track("Elsewhere", 0, false);
-    let elsewhere = desk.scratch.path("mine.dawsuks");
-    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
+    let elsewhere = keysounds_elsewhere(&desk.scratch);
     app.keysounds_action(&serde_json::json!({"kind": "load_dawsuks", "path": elsewhere.to_string_lossy()})).unwrap();
     app.save();
     settle(&mut app);

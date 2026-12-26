@@ -42,14 +42,6 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-export function resolveTargetDir({ envTargetDir = "", metadataTargetDir = "", repoDir = repo } = {}) {
-  const envTrimmed = String(envTargetDir ?? "").trim();
-  if (envTrimmed) return resolve(repoDir, envTrimmed);
-  const metaTrimmed = String(metadataTargetDir ?? "").trim();
-  if (metaTrimmed) return resolve(repoDir, metaTrimmed);
-  return join(repoDir, "target");
-}
-
 // Embedded by a dawsu-test-helper test, although it sits outside every crate.
 const MOCKUP_TEMPLATE = ".agents/skills/test-helper/mockup-template.html";
 

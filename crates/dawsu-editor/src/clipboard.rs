@@ -39,9 +39,4 @@ impl<T: Clone> Clipboard<T> {
     pub fn paste_at(&self, at: SongTime) -> Vec<(SongTime, T)> {
         self.entries.iter().map(|(offset, item)| (SongTime::from_ms(at.ms() + offset), item.clone())).collect()
     }
-
-    /// The time from the first item to the last.
-    pub fn span_ms(&self) -> f64 {
-        self.entries.last().map_or(0.0, |(offset, _)| *offset)
-    }
 }

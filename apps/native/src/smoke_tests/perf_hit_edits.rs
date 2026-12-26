@@ -11,15 +11,14 @@
 //! that frame's shapes, as the real window pays both before the GPU upload. It prints p50, p95 and
 //! max per phase, and the share of frames over 16 ms. The test skips when the map is missing.
 
-use super::open_copied_map;
-use crate::{Native, theme, updater};
+use super::{build_harness_drawing, open_copied_map, total_hits};
+use crate::Native;
 use dawsu_application::Application;
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -53,27 +52,15 @@ fn copy_mapset(scratch: &Scratch, src: &Path) -> Option<PathBuf> {
 }
 
 fn build_timed_harness(scratch: &Scratch) -> H {
-    let app = Application::headless_with_projects(scratch.path("data"));
-    let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
-    Harness::builder()
-        // Leave enough visible lanes and grid cells for the 200 placements to stay distinct.
-        .with_size(egui::vec2(2560.0, 1440.0))
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
-            theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-        })
-        .build_ui_state(
-            |ui, native: &mut Native| {
-                let t = Instant::now();
-                let span = crate::perf_probe::Span::new("draw_ui");
-                native.draw_ui(ui);
-                drop(span);
-                DRAW_NS.store(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
-            },
-            state,
-        )
+    // Leave enough visible lanes and grid cells for the 200 placements to stay distinct.
+    let size = egui::vec2(2560.0, 1440.0);
+    build_harness_drawing(Application::headless_with_projects(scratch.path("data")), size, |ui, native| {
+        let t = Instant::now();
+        let span = crate::perf_probe::Span::new("draw_ui");
+        native.draw_ui(ui);
+        drop(span);
+        DRAW_NS.store(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    })
 }
 
 /// One frame's cost: `draw_ui` plus tessellating its shapes.
@@ -113,10 +100,6 @@ fn visible_rows(h: &H) -> Vec<(usize, egui::Rect)> {
 /// The hit on lane row `idx` nearest `ms`.
 fn nearest_on_row(h: &H, idx: usize, ms: f64) -> Option<f64> {
     h.state().lanes.rows.get(idx)?.hits_ms.iter().copied().min_by(|a, b| (a - ms).abs().total_cmp(&(b - ms).abs()))
-}
-
-fn total_hits(h: &H) -> usize {
-    super::total_hits(h.state())
 }
 
 struct Stats(Vec<Duration>, Vec<(&'static str, Duration, Duration, u32)>);
@@ -220,7 +203,7 @@ fn measure_showcase(panels: bool) {
         assert!(lanes >= 57 && h.state().mixer_rect.is_some() && h.state().mixer.spectrum.open && h.state().zones.right_zone.is_some());
         eprintln!("Dense showcase: Mixer, Browser and Spectrum open");
     }
-    let hits0 = total_hits(&h);
+    let hits0 = total_hits(h.state());
     eprintln!("perf_hit_edits: lanes={lanes} visible={} hits={hits0} objects={}", rows.len(), h.state().song.points.len());
     assert!(rows.len() >= 2, "need visible lanes");
     let width = h.state().view.drop_geom.outer.right() - h.state().view.drop_geom.time_left;
@@ -245,7 +228,7 @@ fn measure_showcase(panels: bool) {
         placed.push((ms, idx, row));
     }
     let place = Stats::of(place);
-    let hits1 = total_hits(&h);
+    let hits1 = total_hits(h.state());
     eprintln!("perf_hit_edits: placed {} hits", hits1 as i64 - hits0 as i64);
     assert!(hits1 >= hits0 + 150, "the Draw clicks must place hits ({hits0} -> {hits1})");
 
@@ -280,7 +263,7 @@ fn measure_showcase(panels: bool) {
     h.run_steps(2);
     crate::perf_probe::take();
     let mut erase = Vec::new();
-    let before_erase = total_hits(&h);
+    let before_erase = total_hits(h.state());
     for &(ms, idx, row) in placed.iter().skip(1).step_by(4).take(50) {
         let p = at(&h, nearest_on_row(&h, idx, ms).unwrap_or(ms), row);
         push(&mut h, egui::Event::PointerMoved(p));
@@ -291,7 +274,7 @@ fn measure_showcase(panels: bool) {
         erase.push(frame(&mut h));
     }
     let erase = Stats::of(erase);
-    let after_erase = total_hits(&h);
+    let after_erase = total_hits(h.state());
     eprintln!("perf_hit_edits: erased {} hits", before_erase as i64 - after_erase as i64);
     assert!(after_erase + 25 <= before_erase, "the Erase clicks must delete hits ({before_erase} -> {after_erase})");
     h.state_mut().app.set_tool(ToolKind::Select);

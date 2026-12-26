@@ -1,6 +1,6 @@
 //! Export to osu! on screen: which window Export… opens, what it lists, and the two file windows.
 
-use super::project_file::{WAIT, bookmark, shoot, with_project};
+use super::project_file::{WAIT, bookmark, says, shoot, with_project};
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
 use crate::to_osu::{AGREE, PICK_FOR_TEST, USE_PROJECT};
@@ -14,18 +14,12 @@ const EXPORT: &str = "Export to osu!";
 
 /// A 16-bit mono WAV of 200 equal samples.
 fn wave(value: i16) -> Vec<u8> {
-    let mut wav = b"RIFF\xb4\x01\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x90\x01\0\0".to_vec();
-    wav.extend((0..200).flat_map(|_| value.to_le_bytes()));
-    wav
+    dawsu_test_support::wav16(48_000, 1, &[value; 200])
 }
 
 fn checked(harness: &mut Harness<'_, Native>) {
     step_until(harness, WAIT, |n| n.app.to_osu().is_some_and(|window| !window.is_checking() && (window.plan().is_some() || window.error().is_some())));
     harness.run_steps(2);
-}
-
-fn says(harness: &Harness<'_, Native>, text: &str) -> bool {
-    harness.query_all_by_label_contains(text).next().is_some()
 }
 
 /// The map in osu! that the project was made from.

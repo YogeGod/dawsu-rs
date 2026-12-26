@@ -4,13 +4,11 @@ use crate::Application;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-#[cfg(test)]
-pub(crate) use dawsu_vst3::execute_vst3_drum_export_with;
 pub use dawsu_vst3::{
-    AUTO_TRIM_MINUS_60_DBFS, BlacklistEntry, BounceCancelToken, BounceFormat, BounceOptions, BounceOutput, InstalledVst3, LoadedPluginSummary, MidiPreviewNote,
+    AUTO_TRIM_MINUS_60_DBFS, BlacklistEntry, BounceCancelToken, BounceOptions, BounceOutput, InstalledVst3, LoadedPluginSummary, MidiPreviewNote,
     OfflineRenderer, PluginRole, PluginWarningQueue, SCAN_CACHE_FILE, ScanError, ScanSkip, SilenceCheck, VelocityExportMode, Vst3Blacklist, Vst3BounceJob,
-    Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3PickDone, Vst3PickFor, Vst3PluginInfo, Vst3RenderTarget, Vst3ScanReport,
-    default_vst3_dirs, discover_vst3_paths_in, execute_vst3_drum_export_with_options, list_installed_vst3, list_installed_vst3_in, plan_vst3_drum_export,
+    Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3PickDone, Vst3PickFor, Vst3PluginInfo, Vst3ScanReport, default_vst3_dirs,
+    discover_vst3_paths_in, execute_vst3_drum_export_with_options, list_installed_vst3, list_installed_vst3_in, plan_vst3_drum_export,
     render_midi_batches_standalone, resolve_vst3_binary, run_offline_drum_export, scan_dirs_with_blacklist, scan_plugin, try_scan_moduleinfo, uids_equivalent,
 };
 
@@ -101,30 +99,9 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_test_support::Scratch;
+    use dawsu_test_support::{Scratch, moduleinfo_bundle};
     use dawsu_vst3::warnings::no_sound_message;
-    use std::fs;
-    use std::path::PathBuf;
     use std::time::Duration;
-
-    fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
-        let bundle = root.join(format!("{name}.vst3"));
-        fs::create_dir_all(bundle.join("Contents").join("Resources")).unwrap();
-        #[cfg(target_os = "windows")]
-        let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
-        #[cfg(target_os = "macos")]
-        let inner = bundle.join("Contents").join("MacOS").join(name);
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
-        fs::create_dir_all(inner.parent().unwrap()).unwrap();
-        fs::write(&inner, b"bin").unwrap();
-        let info = serde_json::json!({
-            "Factory Info": { "Vendor": "Test Audio" },
-            "Classes": [{ "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class", "Name": name, "Sub Categories": ["Instrument"] }]
-        });
-        fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
-        bundle
-    }
 
     fn wait_pick(app: &mut Application, for_: Vst3PickFor) -> Vst3PickDone {
         for _ in 0..500 {

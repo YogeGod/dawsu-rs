@@ -63,17 +63,35 @@ pub fn non_test_lines(source: &str) -> Vec<(usize, String)> {
     out
 }
 
+/// Fails when a `.rs` file below `dir`, its tests included, has one of `banned` in a line that is not a comment.
+pub fn assert_no_reference_to(banned: &[&str], dir: &Path) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            assert_no_reference_to(banned, &path);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            let text = fs::read_to_string(&path).unwrap();
+            for (idx, line) in text.lines().enumerate().filter(|(_, line)| !line.trim_start().starts_with("//")) {
+                for word in banned {
+                    assert!(!line.contains(word), "{}:{}: forbidden reference `{word}`: {line}", path.display(), idx + 1);
+                }
+            }
+        }
+    }
+}
+
 /// Counts non-test lines of code in `source` (excluding `#[cfg(test)]` items).
 pub fn non_test_loc(source: &str) -> usize {
     non_test_lines(source).len()
 }
 
-/// Collects production `.rs` files under `src_dir`, excluding `src/tests/**` and any sibling
-/// file/directory gated by `#[cfg(test)] mod <name>;` in its parent `lib.rs`/`main.rs`/`mod.rs`.
-pub fn collect_production_rs_files(src_dir: &Path) -> Vec<PathBuf> {
+/// Collects production `.rs` files under `src`, excluding `src/tests/**` and any file/directory
+/// gated by `#[cfg(test)] mod <name>;` in its parent (`hitsound_only.rs` declaring
+/// `#[cfg(test)] mod tests;` lives in `hitsound_only/tests.rs`).
+pub fn production_files(src: &Path) -> Vec<PathBuf> {
     let mut excluded_paths = HashSet::new();
     let mut out = Vec::new();
-    walk_src_dir(src_dir, src_dir, &mut excluded_paths, &mut out);
+    walk_src_dir(src, src, &mut excluded_paths, &mut out);
     out.sort();
     out
 }
@@ -83,17 +101,15 @@ fn walk_src_dir(root_src: &Path, dir: &Path, excluded: &mut HashSet<PathBuf>, ou
         fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())).map(|e| e.expect("dir entry").path()).collect();
     entries.sort();
 
-    // First pass: scan module root files (`lib.rs`, `main.rs`, `mod.rs`) for `#[cfg(test)] mod <name>;`.
-    for path in &entries {
-        if let Some(name) = path.file_name().and_then(|n| n.to_str())
-            && matches!(name, "lib.rs" | "main.rs" | "mod.rs")
-            && path.is_file()
-        {
-            let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-            for mod_name in parent_gated_test_mods(&text) {
-                excluded.insert(dir.join(format!("{mod_name}.rs")));
-                excluded.insert(dir.join(&mod_name));
-            }
+    // First pass: scan the files for `#[cfg(test)] mod <name>;`. The modules of `lib.rs`, `main.rs` and
+    // `mod.rs` are in `dir` itself, those of `foo.rs` in `foo/`.
+    for path in entries.iter().filter(|p| p.extension().is_some_and(|e| e == "rs") && p.is_file()) {
+        let is_mod_root = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "lib.rs" | "main.rs" | "mod.rs"));
+        let child_dir = if is_mod_root { dir.to_path_buf() } else { path.with_extension("") };
+        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        for mod_name in parent_gated_test_mods(&text) {
+            excluded.insert(child_dir.join(format!("{mod_name}.rs")));
+            excluded.insert(child_dir.join(mod_name));
         }
     }
 
@@ -112,25 +128,6 @@ fn walk_src_dir(root_src: &Path, dir: &Path, excluded: &mut HashSet<PathBuf>, ou
     }
 }
 
-/// `collect_production_rs_files`, minus test modules gated in a non-`mod.rs` parent
-/// (`hitsound_only.rs` declaring `#[cfg(test)] mod tests;` lives in `hitsound_only/tests.rs`).
-pub fn production_files(src: &Path) -> Vec<PathBuf> {
-    let files = collect_production_rs_files(src);
-    let mut gated = Vec::new();
-    for path in &files {
-        let is_mod_root = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "lib.rs" | "main.rs" | "mod.rs"));
-        if is_mod_root {
-            continue;
-        }
-        let child_dir = path.with_extension("");
-        for name in parent_gated_test_mods(&fs::read_to_string(path).unwrap()) {
-            gated.push(child_dir.join(format!("{name}.rs")));
-            gated.push(child_dir.join(name));
-        }
-    }
-    files.into_iter().filter(|p| !gated.iter().any(|g| p.starts_with(g))).collect()
-}
-
 /// Finds external module names declared under `#[cfg(test)] mod <name>;` in `source`.
 pub fn parent_gated_test_mods(source: &str) -> Vec<String> {
     let mut mods = Vec::new();
@@ -145,36 +142,38 @@ pub fn parent_gated_test_mods(source: &str) -> Vec<String> {
 
 fn extract_external_mod_name(item: &str) -> Option<String> {
     let bytes = item.as_bytes();
-    let mut i = 0;
-    loop {
-        i = skip_ws_and_comments(bytes, i);
-        if i + 1 < bytes.len() && bytes[i] == b'#' && bytes[i + 1] == b'[' {
-            i = skip_bracket_group(bytes, i + 1);
-            continue;
-        }
-        break;
-    }
-    let (tok, next) = read_ident(bytes, i)?;
-    let mut pos = next;
-    let kw = if tok == "pub" {
-        pos = skip_ws_and_comments(bytes, pos);
-        if pos < bytes.len() && bytes[pos] == b'(' {
-            pos = skip_paren_group(bytes, pos);
-        }
-        pos = skip_ws_and_comments(bytes, pos);
-        let (k, n) = read_ident(bytes, pos)?;
-        pos = n;
-        k
-    } else {
-        tok
-    };
+    let (kw, pos) = read_keyword_after_visibility(bytes, skip_attributes(bytes, 0))?;
     if kw != "mod" {
         return None;
     }
-    pos = skip_ws_and_comments(bytes, pos);
-    let (name, after_name) = read_ident(bytes, pos)?;
+    let (name, after_name) = read_ident(bytes, skip_ws_and_comments(bytes, pos))?;
     let after = skip_ws_and_comments(bytes, after_name);
     if after < bytes.len() && bytes[after] == b';' { Some(name.to_owned()) } else { None }
+}
+
+/// Skips stacked `#[...]` attributes, and whitespace and comments around them.
+fn skip_attributes(bytes: &[u8], mut i: usize) -> usize {
+    loop {
+        i = skip_ws_and_comments(bytes, i);
+        if i + 1 < bytes.len() && bytes[i] == b'#' && bytes[i + 1] == b'[' {
+            i = skip_group(bytes, i + 1, b'[', b']');
+            continue;
+        }
+        return i;
+    }
+}
+
+/// The first word of an item after an optional `pub` / `pub(...)`, and the offset past it.
+fn read_keyword_after_visibility(bytes: &[u8], start: usize) -> Option<(&str, usize)> {
+    let (first, next) = read_ident(bytes, start)?;
+    if first != "pub" {
+        return Some((first, next));
+    }
+    let mut pos = skip_ws_and_comments(bytes, next);
+    if pos < bytes.len() && bytes[pos] == b'(' {
+        pos = skip_group(bytes, pos, b'(', b')');
+    }
+    read_ident(bytes, skip_ws_and_comments(bytes, pos))
 }
 
 /// Computes merged byte ranges for all items/fields/statements annotated with `#[cfg(test)]`.
@@ -205,10 +204,7 @@ pub fn cfg_test_item_ranges(source: &str) -> Vec<Range<usize>> {
 }
 
 fn match_cfg_test_attr(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start) != Some(&b'#') || bytes.get(start + 1) != Some(&b'[') {
-        return None;
-    }
-    let end = skip_bracket_group(bytes, start + 1);
+    let end = skip_group(bytes, start + 1, b'[', b']');
     let inner = std::str::from_utf8(&bytes[start + 2..end.saturating_sub(1)]).ok()?;
     let compact: String = inner.chars().filter(|c| !c.is_whitespace()).collect();
     if compact == "cfg(test)" { Some(end) } else { None }
@@ -223,17 +219,8 @@ enum ItemKind {
 }
 
 fn find_annotated_item_end(bytes: &[u8], after_attr: usize) -> usize {
-    let mut i = after_attr;
     // Skip any stacked attributes following `#[cfg(test)]`.
-    loop {
-        i = skip_ws_and_comments(bytes, i);
-        if i + 1 < bytes.len() && bytes[i] == b'#' && bytes[i + 1] == b'[' {
-            i = skip_bracket_group(bytes, i + 1);
-            continue;
-        }
-        break;
-    }
-
+    let mut i = skip_attributes(bytes, after_attr);
     let kind = classify_item_kind(bytes, i);
     let mut brace_depth = 0usize;
     let mut paren_depth = 0usize;
@@ -307,24 +294,8 @@ fn classify_item_kind(bytes: &[u8], start: usize) -> ItemKind {
     if bytes.get(start) == Some(&b'{') {
         return ItemKind::BlockOrSemi;
     }
-    let mut pos = start;
-    let Some((first, next)) = read_ident(bytes, pos) else {
+    let Some((kw, pos)) = read_keyword_after_visibility(bytes, start) else {
         return ItemKind::FieldOrExpr;
-    };
-    pos = next;
-    let kw = if first == "pub" {
-        pos = skip_ws_and_comments(bytes, pos);
-        if pos < bytes.len() && bytes[pos] == b'(' {
-            pos = skip_paren_group(bytes, pos);
-        }
-        pos = skip_ws_and_comments(bytes, pos);
-        let Some((k, n)) = read_ident(bytes, pos) else {
-            return ItemKind::FieldOrExpr;
-        };
-        pos = n;
-        k
-    } else {
-        first
     };
 
     // Handle `const fn` / `async fn` / `unsafe fn` / `extern "C" fn` vs `const X: ...;`.
@@ -375,8 +346,9 @@ fn skip_ws_and_comments(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
-fn skip_bracket_group(bytes: &[u8], start: usize) -> usize {
-    debug_assert_eq!(bytes[start], b'[');
+/// The offset past the group that starts at `start` with `open` and ends with its `close`.
+fn skip_group(bytes: &[u8], start: usize, open: u8, close: u8) -> usize {
+    debug_assert_eq!(bytes[start], open);
     let mut depth = 0usize;
     let mut i = start;
     while i < bytes.len() {
@@ -384,39 +356,13 @@ fn skip_bracket_group(bytes: &[u8], start: usize) -> usize {
             i = next;
             continue;
         }
-        match bytes[i] {
-            b'[' => depth += 1,
-            b']' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return i + 1;
-                }
+        if bytes[i] == open {
+            depth += 1;
+        } else if bytes[i] == close {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return i + 1;
             }
-            _ => {}
-        }
-        i += 1;
-    }
-    bytes.len()
-}
-
-fn skip_paren_group(bytes: &[u8], start: usize) -> usize {
-    debug_assert_eq!(bytes[start], b'(');
-    let mut depth = 0usize;
-    let mut i = start;
-    while i < bytes.len() {
-        if let Some(next) = skip_non_code(bytes, i) {
-            i = next;
-            continue;
-        }
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return i + 1;
-                }
-            }
-            _ => {}
         }
         i += 1;
     }
@@ -523,13 +469,7 @@ fn skip_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
 fn skip_char_literal(bytes: &[u8], start: usize) -> Option<usize> {
     // Distinguish char/byte literals (`'{'`, `'\\'`, `'\''`, `'\u{7b}'`) from lifetimes (`'a`).
     let rest = bytes.get(start + 1..)?;
-    if rest.is_empty() {
-        return None;
-    }
-    if rest[0] == b'\\' {
-        if start + 2 >= bytes.len() {
-            return None;
-        }
+    if *rest.first()? == b'\\' {
         // Skip the backslash and the immediately escaped byte unconditionally so `'\\'` and `'\''`
         // cannot mis-parse the escaped char or skip past the closing `'`.
         let mut i = start + 3;

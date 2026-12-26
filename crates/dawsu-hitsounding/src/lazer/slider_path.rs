@@ -2,7 +2,7 @@
 //   osu.Game/Rulesets/Objects/Legacy/ConvertHitObjectParser.cs (convertPathType, convertPathString,
 //   convertPoints, mergeControlPointsLists, readPoint)
 //   osu.Game/Rulesets/Objects/SliderPath.cs (calculatePath, calculateSubPath, calculateLength, Distance,
-//   PositionAt, GetPathToProgress, indexOfDistance, progressToDistance, interpolateVertices)
+//   PositionAt, indexOfDistance, progressToDistance, interpolateVertices)
 // Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence (ADR 0027).
 //
 // Slider times need only the path's distance; the map preview also draws the path and the ball.
@@ -172,24 +172,6 @@ impl SliderGeometry {
     pub fn position_at(&self, progress: f64) -> Vector2 {
         let d = self.progress_to_distance(progress);
         self.interpolate_vertices(self.index_of_distance(d), d)
-    }
-
-    /// `SliderPath.GetPathToProgress`: the path from progress `p0` to `p1`.
-    pub fn path_to_progress(&self, p0: f64, p1: f64) -> Vec<Vector2> {
-        let d0 = self.progress_to_distance(p0);
-        let d1 = self.progress_to_distance(p1);
-        let mut path = Vec::new();
-        let mut i = 0;
-        while i < self.points.len() && self.cumulative[i] < d0 {
-            i += 1;
-        }
-        path.push(self.interpolate_vertices(i, d0));
-        while i < self.points.len() && self.cumulative[i] <= d1 {
-            path.push(self.points[i]);
-            i += 1;
-        }
-        path.push(self.interpolate_vertices(i, d1));
-        path
     }
 
     fn progress_to_distance(&self, progress: f64) -> f64 {
@@ -417,11 +399,5 @@ mod tests {
         // Progress is clamped to 0 to 1, as lazer's progressToDistance does.
         assert_eq!(g.position_at(2.0), Vector2::new(100.0, 100.0));
         assert_eq!(g.position_at(-1.0), Vector2::ZERO);
-    }
-
-    #[test]
-    fn the_path_to_a_progress_stops_part_way() {
-        let g = geometry_of("L|400:200|400:300", Some(200.0));
-        assert_eq!(g.path_to_progress(0.0, 0.75), vec![Vector2::ZERO, Vector2::ZERO, Vector2::new(100.0, 0.0), Vector2::new(100.0, 50.0)]);
     }
 }

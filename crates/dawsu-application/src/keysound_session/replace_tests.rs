@@ -2,19 +2,11 @@
 
 use super::*;
 use crate::async_jobs::vst3_remember::restore_plan;
+use crate::tests::wait;
 use dawsu_keysounding::KeysoundProject;
 use dawsu_test_support::Scratch;
 
 const PLUGIN: &str = "C:/VST3/Vital.vst3";
-
-fn wait(app: &mut Application) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(std::time::Instant::now() < deadline, "{}", app.status());
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
 
 fn fixture(name: &str) -> (Scratch, Application) {
     let (scratch, _, mut app) = super::tests::setup_fixture(name, "0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:\r\n", Application::headless_with_projects);

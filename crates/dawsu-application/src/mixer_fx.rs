@@ -102,6 +102,7 @@ impl Application {
         self.jobs.async_jobs.drop_mixer_fx_loads();
     }
 
+    #[cfg(test)]
     pub(crate) fn restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
         if let Some(a) = &self.playback.audio {
             a.clear_fx_graph();
@@ -297,6 +298,7 @@ pub(crate) mod tests {
     use crate::project::lane_key;
     use dawsu_audio::{AudioClip, AudioEffectProcessor, Mixer, MixerFxGraph, STRIP_DRY, STRIP_LANE_BASE, ScheduledSound};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_test_support::Scratch;
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -432,12 +434,10 @@ pub(crate) mod tests {
         }
     }
 
-    fn make_temp_mapset(label: &str) -> (PathBuf, PathBuf) {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("dawsu-mixer-fx-{label}-{nanos}"));
-        let data_root = root.join("data");
-        let mapset = root.join("mapset");
-        std::fs::create_dir_all(&data_root).unwrap();
+    fn make_temp_mapset(label: &str) -> (Scratch, PathBuf) {
+        let scratch = Scratch::new(label);
+        let mapset = scratch.path("mapset");
+        std::fs::create_dir_all(scratch.path("data")).unwrap();
         std::fs::create_dir_all(&mapset).unwrap();
         let osu = mapset.join("test [Diff].osu");
         std::fs::write(
@@ -463,27 +463,23 @@ Version: Diff
 ",
         )
         .unwrap();
-        (root, osu)
+        (scratch, osu)
     }
 
-    fn open_test_app(root: &Path, osu: &Path, mock: Arc<Mutex<MockHostState>>) -> Application {
-        let mut app = Application::headless_with_projects(root.join("data"));
+    fn open_test_app(scratch: &Scratch, osu: &Path, mock: Arc<Mutex<MockHostState>>) -> Application {
+        let mut app = Application::headless_with_projects(scratch.path("data"));
         app.install_mock_fx_host(Box::new(MockHostHandle { inner: Arc::clone(&mock) }));
         app.open_now(crate::OpenSource::Map(osu.to_path_buf()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.is_busy() && std::time::Instant::now() < deadline {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        crate::tests::until(&mut app, "the map", |app| !app.is_busy());
         assert!(app.document().is_some(), "expected open document, error={:?}", app.error());
         app
     }
 
     #[test]
     fn a_copied_insert_keeps_its_settings_and_one_undo_removes_it() {
-        let (root, osu) = make_temp_mapset("copy-insert");
+        let (scratch, osu) = make_temp_mapset("copy-insert");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let song = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), Some("UID".into()), Some("EQ".into())).unwrap();
         let id = song.strips["song"][0].slot_id.clone();
         app.mixer_fx_set_wet_dry("song", &id, 0.25).unwrap();
@@ -510,14 +506,13 @@ Version: Diff
         let copy = &copied.strips["master"][0];
         assert_eq!((copy.available, copy.unavailable_reason.as_deref(), copy.wet_dry), (false, Some("the file is gone"), 0.25));
         assert_eq!(app.plugins.mixer_fx.session().strips["master"][0].state_a_b64.as_deref(), Some("turned"));
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn a_window_that_closes_for_another_one_keeps_what_was_set_in_it() {
-        let (root, osu) = make_temp_mapset("window-swap");
+        let (scratch, osu) = make_temp_mapset("window-swap");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let mut ids = Vec::new();
         for plugin in ["Eq", "Limiter"] {
             let all = app.mixer_fx_add_insert("song", format!("C:/Plugins/{plugin}.vst3"), None, None).unwrap();
@@ -531,7 +526,6 @@ Version: Diff
         assert_eq!(swapped.strips["song"].iter().map(|slot| slot.editor_open).collect::<Vec<_>>(), [false, true]);
         let on = app.plugins.mixer_fx.effects_that_are_on(&mut app.plugins.vst3, "song");
         assert_eq!(on[0].state_a_b64.as_deref(), Some("turned"), "a render has the settings the user hears");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -574,9 +568,9 @@ Version: Diff
         ];
         let (mut seen, mut expected) = (Vec::new(), Vec::new());
         for (name, on, bank, steps) in cases {
-            let (root, osu) = make_temp_mapset("undo-knobs");
+            let (scratch, osu) = make_temp_mapset("undo-knobs");
             let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-            let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+            let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
             let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
             let turn = || mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = "turned".into());
             steps(&mut app, &added.strips["song"][0].slot_id, &turn);
@@ -584,7 +578,6 @@ Version: Diff
             let knobs: Vec<String> = mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.clone()).collect();
             seen.push((name, !slot.bypassed, slot.active_bank, knobs));
             expected.push((name, on, bank, vec!["turned".to_owned()]));
-            let _ = std::fs::remove_dir_all(root);
         }
         assert_eq!(seen, expected);
     }
@@ -592,9 +585,9 @@ Version: Diff
     /// Some plug-ins write the same settings in other bytes each time. The steps still know each other.
     #[test]
     fn undo_leaves_the_knobs_alone_when_a_plug_in_writes_its_settings_anew_each_time() {
-        let (root, osu) = make_temp_mapset("undo-new-bytes");
+        let (scratch, osu) = make_temp_mapset("undo-new-bytes");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
         let id = added.strips["song"][0].slot_id.clone();
         let write = |state: &str| mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = state.into());
@@ -607,14 +600,13 @@ Version: Diff
         app.mixer_fx_undo().unwrap();
         assert!(!app.mixer_fx_snapshot().strips["song"][0].bypassed, "both steps are undone");
         assert_eq!(mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.as_str()).collect::<Vec<_>>(), ["turned"]);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn what_is_set_in_an_open_window_is_kept_by_a_save_and_by_leaving_the_map() {
-        let (root, osu) = make_temp_mapset("window-save");
+        let (scratch, osu) = make_temp_mapset("window-save");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let all = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
         app.mixer_fx_open_editor("song", &all.strips["song"][0].slot_id).unwrap();
         let path = app.document().unwrap().path.clone();
@@ -624,7 +616,7 @@ Version: Diff
             project.settings.mixer_fx.unwrap().strips["song"][0].state_a_b64.clone().unwrap()
         };
         turn("turned");
-        app.save_with_backups(root.join("backups"));
+        app.save_with_backups(scratch.path("backups"));
         while app.is_busy() {
             app.poll();
         }
@@ -636,21 +628,20 @@ Version: Diff
         }
         assert_eq!(stored(&app), "for practice");
         // Quitting saves the session before it closes the map.
-        app = open_test_app(&root, &osu, Arc::clone(&mock));
+        app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let slot = app.mixer_fx_snapshot().strips["song"][0].slot_id.clone();
         app.mixer_fx_open_editor("song", &slot).unwrap();
         turn("again");
         app.save_session().unwrap();
         app.close_document();
         assert_eq!(stored(&app), "again");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn mixer_fx_ab_bypass_wet_pin_undo_and_persistence_work() {
-        let (root, osu) = make_temp_mapset("workflow");
+        let (scratch, osu) = make_temp_mapset("workflow");
         let mock = Arc::new(Mutex::new(MockHostState::new(512)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
 
         let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
         let clap_strip = format!("lane:{}", lane_key(&clap));
@@ -713,7 +704,7 @@ Version: Diff
         app.close_document();
         assert_eq!(mock.lock().unwrap().plugins.len(), 0, "close must unload live FX sidecars");
 
-        let app2 = open_test_app(&root, &osu, Arc::clone(&mock));
+        let app2 = open_test_app(&scratch, &osu, Arc::clone(&mock));
         let restored = app2.mixer_fx_snapshot();
         assert_eq!(restored.strips[&clap_strip].len(), 1);
         assert!(restored.strips[&clap_strip][0].bypassed);
@@ -722,15 +713,13 @@ Version: Diff
         assert_eq!(restored.strips["master"][0].slot_id, id3);
         assert!(restored.strips["master"][1].pinned);
         assert_eq!(restored.total_pdc_samples, 1536);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn mixer_fx_param_edits_avoid_respawn_and_remove_undo_unload_stale_slots() {
-        let (root, osu) = make_temp_mapset("lifecycle");
+        let (scratch, osu) = make_temp_mapset("lifecycle");
         let mock = Arc::new(Mutex::new(MockHostState::new(256)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
 
         let s1 = app.mixer_fx_add_insert("master", "C:/Plugins/Eq.vst3".into(), None, Some("EQ".into())).unwrap();
         let id1 = s1.strips["master"][0].slot_id.clone();
@@ -760,15 +749,13 @@ Version: Diff
         app.mixer_fx_redo().unwrap();
         assert_eq!(count_events("unload:"), 2);
         assert_eq!(mock.lock().unwrap().plugins.len(), 1);
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_plug_in_that_gets_a_long_delay_while_it_runs_stays_in_time_with_the_hits() {
-        let (root, osu) = make_temp_mapset("long-delay");
+        let (scratch, osu) = make_temp_mapset("long-delay");
         let mock = Arc::new(Mutex::new(MockHostState::new(0)));
-        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let mut app = open_test_app(&scratch, &osu, Arc::clone(&mock));
         app.mixer_fx_add_insert("song", "C:/Plugins/Linear.vst3".into(), None, None).unwrap();
         let rate = app.live_sample_rate();
         let mut mixer = Mixer::new(rate);
@@ -795,6 +782,5 @@ Version: Diff
         let mut out = vec![0.0_f32; 13_000 * 2];
         mixer.render(&mut out, 2);
         assert_eq!(out.iter().step_by(2).position(|sample| *sample > 0.1), Some(12_288));
-        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for lane selection on the headers (P2-04 S1, seam 3):
 //! Click / Ctrl-click / Shift-click pick lanes, and a header drag still reorders lanes.
 
-use super::{CTRL, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+use super::{CTRL, build_harness_with_size, click_at, copy_synthetic_multi_diff, drag_via, open_copied_map};
 use crate::Native;
 use dawsu_foundation::SampleIdentity;
 use dawsu_test_support::Scratch;
@@ -97,7 +97,7 @@ fn design_c_compact_buttons_never_start_a_reorder() {
     assert_eq!(rect.width(), 140.);
     let row = &h.state().lanes.rows[idx];
     let slots = crate::timeline::header_layout::header_slots(rect.left(), rect.right(), row);
-    let reorder = |x| crate::timeline_dnd::in_lane_reorder_zone(&h.state().view.drop_geom, row, x);
+    let reorder = |x| crate::timeline_dnd::in_lane_reorder_zone_with_merge(&h.state().view.drop_geom, row, x, None);
     assert!(reorder(rect.left() + 18.) && reorder(slots.name_left + 2.));
     for x in [slots.mute, slots.solo] {
         assert!(!reorder(x) && !reorder(x + 9.) && !reorder(x + 17.));
@@ -131,17 +131,7 @@ fn drag_selected_header(h: &mut H) {
     click_header(h, same[1].0, CTRL);
 
     let (src, dst) = (same[0].0, same[2].0);
-    let start = egui::pos2(src.left() + 18.0, src.center().y);
-    let end = egui::pos2(src.left() + 18.0, dst.bottom() - 2.0);
-    h.input_mut().events.push(Event::PointerMoved(start));
-    h.input_mut().events.push(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.step();
-    h.input_mut().events.push(Event::PointerMoved(egui::pos2(start.x, src.bottom() + 4.0)));
-    h.step();
-    h.input_mut().events.push(Event::PointerMoved(end));
-    h.step();
-    h.input_mut().events.push(Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(3);
+    vertical_drag(h, src.left() + 18.0, src.center().y, dst.bottom() - 2.0);
 
     // Reorder changes the shown header order (the layout), not the composer's lane list.
     let s = h.state();
@@ -151,15 +141,6 @@ fn drag_selected_header(h: &mut H) {
     assert!(pos(&same[1].1) < pos(&same[0].1), "the dragged lane moved below its neighbour");
 }
 
-/// A plain click at `at`.
-fn click_at(h: &mut H, at: egui::Pos2) {
-    h.input_mut().events.push(Event::PointerMoved(at));
-    for pressed in [true, false] {
-        h.input_mut().events.push(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-    }
-    h.run_steps(2);
-}
-
 #[test]
 fn m_on_a_selected_header_mutes_all_selected_lanes() {
     let (_s, mut h) = setup("kittest-lane-bulk-mute");
@@ -167,7 +148,7 @@ fn m_on_a_selected_header_mutes_all_selected_lanes() {
     click_header(&mut h, rows[0].0, Modifiers::NONE);
     click_header(&mut h, rows[1].0, CTRL);
     // The M button sits 62 px into the header (24 px square).
-    click_at(&mut h, egui::pos2(rows[1].0.left() + 74.0, rows[1].0.center().y));
+    click_at(&mut h, egui::pos2(rows[1].0.left() + 74.0, rows[1].0.center().y), 1);
     let app = &h.state().app;
     assert!(app.is_muted(&rows[0].1) && app.is_muted(&rows[1].1), "both selected lanes mute");
     assert!(!app.is_muted(&rows[2].1), "an unselected lane stays audible");
@@ -181,7 +162,7 @@ fn removing_selected_lanes_asks_then_undoes_in_one_step() {
     click_header(&mut h, rows[0].0, Modifiers::NONE);
     click_header(&mut h, rows[1].0, CTRL);
     // The − button is 19 px in from the header's right edge.
-    click_at(&mut h, egui::pos2(rows[1].0.right() - 19.0, rows[1].0.center().y));
+    click_at(&mut h, egui::pos2(rows[1].0.right() - 19.0, rows[1].0.center().y), 1);
     assert!(h.state().bulk_delete.is_some(), "a confirm opens first");
     let hidden = |h: &H, lane: &SampleIdentity| h.state().app.document().unwrap().composer.hitsounds().is_lane_hidden(lane);
     assert!(!hidden(&h, &rows[0].1), "nothing goes before the confirm");
@@ -231,16 +212,7 @@ fn folder_headers(h: &H) -> Vec<(String, f32)> {
 }
 
 fn vertical_drag(h: &mut H, x: f32, from_y: f32, to_y: f32) {
-    let start = egui::pos2(x, from_y);
-    h.input_mut().events.push(Event::PointerMoved(start));
-    h.input_mut().events.push(Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.step();
-    for y in [from_y + (to_y - from_y) * 0.5, to_y] {
-        h.input_mut().events.push(Event::PointerMoved(egui::pos2(x, y)));
-        h.step();
-    }
-    h.input_mut().events.push(Event::PointerButton { pos: egui::pos2(x, to_y), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(3);
+    drag_via(h, egui::pos2(x, from_y), egui::pos2(x, from_y + (to_y - from_y) * 0.5), egui::pos2(x, to_y));
 }
 
 #[test]

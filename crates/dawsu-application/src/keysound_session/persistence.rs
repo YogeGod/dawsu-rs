@@ -412,7 +412,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
 mod tests {
     use super::*;
     use crate::keysound_session::handle;
-    use crate::keysound_session::tests::{poll_until_idle, setup_fixture};
+    use crate::keysound_session::tests::setup_fixture;
     use dawsu_test_support::Scratch;
     use serde_json::json;
 
@@ -445,7 +445,7 @@ mod tests {
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
-        poll_until_idle(&mut app);
+        crate::tests::wait(&mut app);
         assert_track_has(&app, &settings);
     }
 

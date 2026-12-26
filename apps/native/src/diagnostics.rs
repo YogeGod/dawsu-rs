@@ -25,13 +25,6 @@ pub fn row_rects(count: usize, total_height: f32) -> Vec<(f32, f32)> {
     (0..count).map(|index| (index as f32 * (height + gap), height)).collect()
 }
 
-/// `ribbonRowAtY`: the row under `y`, if any (a row's bottom edge counts). Tauri's ribbon does not
-/// use it either; it is kept with its recorded cases for when the rows are drawn as strips.
-#[cfg(test)]
-fn row_at(y: f32, count: usize, total_height: f32) -> Option<usize> {
-    row_rects(count, total_height).iter().position(|&(top, height)| y >= top && y <= top + height)
-}
-
 pub fn summary(row: &DiffRibbonRow) -> String {
     match &row.status {
         PreviewDiffStatus::UnsupportedMode { .. } => format!("{}: non-standard mode (preview unavailable)", row.version),
@@ -349,11 +342,6 @@ mod tests {
                 row_rects(x[0].as_u64().unwrap() as usize, x[1].as_f64().unwrap() as f32).iter().map(|&(y, h)| (f64::from(y), f64::from(h))).collect();
             let want: Vec<(f64, f64)> = x[2].as_array().unwrap().iter().map(|r| (r[1].as_f64().unwrap(), r[2].as_f64().unwrap())).collect();
             assert_eq!(got, want, "{x}");
-        }
-        for x in c["at"].as_array().unwrap() {
-            let got = row_at(x[2].as_f64().unwrap() as f32, x[0].as_u64().unwrap() as usize, x[1].as_f64().unwrap() as f32);
-            let want = x[3].as_i64().unwrap();
-            assert_eq!(got.map_or(-1, |i| i as i64), want, "{x}");
         }
         for x in c["summaries"].as_array().unwrap() {
             let status = match x[1].as_str().unwrap() {

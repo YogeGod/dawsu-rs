@@ -1,9 +1,8 @@
 //! Every mapset a search found, for a list that draws only the rows on screen. The rows share the
 //! index, so a search copies no mapset however many match, and no file is looked at: a difficulty
 //! osu!.db still lists may be gone from disk. Whoever reads the mapset's folder finds that out.
-//! `SongsIndex::search_on_disk` is the paged search that does check.
 
-use crate::songs_filter::{Card, Collection, CollectionSummary, GroupSummary, SongsFilterOptions, aggregate_max, native_stars, now_ms};
+use crate::songs_filter::{Card, Collection, CollectionSummary, GroupSummary, SongsFilterOptions, aggregate_max, native_stars};
 use crate::songs_index::{DiffStats, IndexedMapset, SongDiffEntry, SongMapsetEntry, SongsIndex};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,7 +31,6 @@ pub struct SongRow<'a> {
 /// One difficulty of a row.
 #[derive(Clone, Copy)]
 pub struct SongRowDiff<'a> {
-    /// Its `matched` flag says nothing here: see `shown`.
     pub entry: &'a SongDiffEntry,
     pub stats: &'a DiffStats,
     /// The difficulty's own-mode star rating (0 when osu! has not rated it).
@@ -42,8 +40,9 @@ pub struct SongRowDiff<'a> {
 }
 
 impl SongsList {
-    pub(crate) fn new(index: Arc<SongsIndex>, query: &str, filters: &SongsFilterOptions, collections: &[Collection]) -> Self {
-        let found = index.select(query, filters, collections, now_ms());
+    /// `now` (unix ms) is for `lastplayed` and the date groups.
+    pub(crate) fn new(index: Arc<SongsIndex>, query: &str, filters: &SongsFilterOptions, collections: &[Collection], now: i64) -> Self {
+        let found = index.select(query, filters, collections, now);
         Self {
             cards: found.cards,
             groups: found.groups,
@@ -113,91 +112,16 @@ impl<'a> SongRow<'a> {
 mod tests {
     use super::*;
     use crate::SongsIndexCache;
-    use crate::songs_filter::{GroupMode, SortMode};
-    use crate::songs_index::{TestSet, file_checks, test_index};
+    use crate::songs_filter::filter_tests::fixture;
     use dawsu_test_support::Scratch;
-
-    fn stats(mode: usize, stars: f64, bpm: f64, length_ms: f64) -> DiffStats {
-        let mut stats = DiffStats { bpm, length_ms, ..DiffStats::default() };
-        stats.stars[mode] = stars;
-        stats
-    }
-
-    fn index() -> SongsIndex {
-        test_index(
-            vec![
-                TestSet {
-                    folder: "1 Camellia - Ghost",
-                    artist: "Camellia",
-                    title: "Ghost",
-                    creator: "Monstrata",
-                    set_id: 1,
-                    diffs: vec![
-                        ("Expert", 0, stats(0, 6.8, 220.0, 200_000.0)),
-                        ("Oni", 1, stats(1, 4.5, 220.0, 201_000.0)),
-                        ("Easy", 0, stats(0, 2.1, 110.0, 190_000.0)),
-                    ],
-                    ..TestSet::default()
-                },
-                TestSet {
-                    folder: "2 xi - Freedom Dive",
-                    artist: "xi",
-                    title: "Freedom Dive",
-                    creator: "Nakagawa-Kanon",
-                    set_id: 2,
-                    diffs: vec![("Four Dimensions", 0, stats(0, 7.4, 222.22, 260_000.0))],
-                    ..TestSet::default()
-                },
-                TestSet {
-                    folder: "Yoge - Local",
-                    artist: "yoge",
-                    title: "Local",
-                    creator: "Yoge God",
-                    set_id: -1,
-                    diffs: vec![("Hitsounds", 0, DiffStats::default())],
-                    ..TestSet::default()
-                },
-            ],
-            "Yoge God",
-        )
-    }
-
-    /// `(folder, [(version, shown, stars)])` per row.
-    type Rows = Vec<(String, Vec<(String, bool, f64)>)>;
-
-    #[test]
-    fn finds_what_the_paged_search_finds_in_the_same_order() {
-        let index = Arc::new(index());
-        let sorts = [SortMode::Artist, SortMode::Title, SortMode::Bpm, SortMode::Length, SortMode::Difficulty];
-        let groups = [GroupMode::None, GroupMode::Artist, GroupMode::Difficulty, GroupMode::MyMaps];
-        for query in ["", "ghost", "stars>5", "nothing like this", "ranked>2020"] {
-            for (sort, group) in sorts.iter().flat_map(|s| groups.iter().map(move |g| (*s, *g))) {
-                for mode in [None, Some(0), Some(1)] {
-                    let opts = SongsFilterOptions { sort, group, mode, ..SongsFilterOptions::default() };
-                    let paged = index.filter(query, &opts, &[], usize::MAX);
-                    let list = SongsList::new(index.clone(), query, &opts, &[]);
-                    let expected: Rows =
-                        paged.matches.iter().map(|m| (m.folder.clone(), m.diffs.iter().map(|d| (d.version.clone(), d.matched, d.stars)).collect())).collect();
-                    let found: Rows = list
-                        .rows()
-                        .map(|r| (r.entry().folder.clone(), r.difficulties().map(|d| (d.entry.version.clone(), d.shown, d.stars)).collect()))
-                        .collect();
-                    assert_eq!(found, expected, "{query:?} {opts:?}");
-                    assert_eq!(
-                        (list.len(), &list.groups, &list.open_group, &list.skipped, list.needs_osu_db),
-                        (paged.matching, &paged.groups, &paged.open_group, &paged.skipped, paged.needs_osu_db)
-                    );
-                }
-            }
-        }
-    }
 
     #[test]
     fn a_row_has_length_and_bpm_from_osu_db_only() {
-        let list = SongsList::new(Arc::new(index()), "", &SongsFilterOptions::default(), &[]);
-        let ghost = list.row(0).unwrap();
-        assert_eq!((ghost.entry().title.as_str(), ghost.length_ms(), ghost.bpm()), ("Ghost", Some(201_000.0), Some(220.0)));
-        assert_eq!(ghost.folder_path(), PathBuf::from("Songs").join("1 Camellia - Ghost"));
+        let list = SongsList::new(fixture(), "", &SongsFilterOptions::default(), &[], 0);
+        // Its other difficulty is 120,000 ms long.
+        let dive = list.row(1).unwrap();
+        assert_eq!((dive.entry().title.as_str(), dive.length_ms(), dive.bpm()), ("Freedom Dive", Some(260_000.0), Some(222.22)));
+        assert_eq!(dive.folder_path(), PathBuf::from("Songs").join("42000 xi - Freedom Dive"));
         let local = list.rows().last().unwrap();
         assert_eq!((local.entry().title.as_str(), local.length_ms(), local.bpm()), ("Local", None, None));
         assert!(list.row(list.len()).is_none());
@@ -205,23 +129,18 @@ mod tests {
 
     #[test]
     fn twenty_thousand_mapsets_are_found_without_copying_one_or_looking_at_a_file() {
-        let mut index = index();
+        let mut index = fixture();
         let set = index.mapsets[0].clone();
-        index.mapsets = (0..20_000)
+        Arc::make_mut(&mut index).mapsets = (0..20_000)
             .map(|i| {
                 let mut set = set.clone();
                 set.entry.folder = format!("{i} Camellia - Ghost");
                 set
             })
             .collect();
-        let index = Arc::new(index);
-        file_checks::COUNT.set(0);
-        let list = SongsList::new(index.clone(), "ghost", &SongsFilterOptions::default(), &[]);
-        assert_eq!((list.len(), file_checks::COUNT.get()), (20_000, 0), "none of these files exists");
+        let list = SongsList::new(index.clone(), "ghost", &SongsFilterOptions::default(), &[], 0);
+        assert_eq!(list.len(), 20_000, "none of these files exists");
         assert!(list.rows().zip(&index.mapsets).all(|(row, set)| std::ptr::eq(row.entry(), &set.entry)));
-        // Today's paged search looks at every difficulty of its page.
-        index.search_on_disk("ghost", &SongsFilterOptions::default(), &[], 50);
-        assert_eq!(file_checks::COUNT.get(), 150);
     }
 
     #[test]

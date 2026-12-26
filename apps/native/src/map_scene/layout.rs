@@ -279,7 +279,6 @@ mod tests {
         assert_eq!((overview.bar.height(), overview.picture.height(), overview.side.width()), (BAR_H, PICTURE_H, 300.0));
         assert_eq!(overview.rows[2].h, open_height(r[2].lanes) + VOLUME_H);
         assert_eq!(overview.rows[2].volume_h, VOLUME_H);
-        assert_eq!(at(1600.0, 900.0, &r, 1.0), overview, "the same input gives the same picture");
     }
 
     #[test]

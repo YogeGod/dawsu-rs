@@ -21,27 +21,18 @@ fn set_mode(harness: &mut egui_kittest::Harness<'_, crate::Native>, mode: SnapMo
     harness.run_steps(3);
 }
 
-/// The lane grid marks over the first 4 seconds at 0.25 px/ms, and the ruler's.
-fn marks(harness: &egui_kittest::Harness<'_, crate::Native>) -> (usize, usize) {
-    let spec = crate::grid::Spec::of(harness.state().app.document().expect("a difficulty is open"));
-    (crate::grid::lane_marks(&spec, 0.0, 4000.0, 0.25).len(), crate::grid::marks(&spec, 0.0, 4000.0, 0.25, true).len())
+/// Turns the wheel once with the mouse over the lanes.
+fn wheel(harness: &mut egui_kittest::Harness<'_, crate::Native>, dy: f32, modifiers: egui::Modifiers) {
+    let geom = harness.state().view.drop_geom;
+    let t = geom.timeline;
+    let pt = egui::pos2((geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6);
+    super::wheel(harness, pt, egui::MouseWheelUnit::Line, egui::vec2(0.0, dy), modifiers);
 }
 
 /// The vertical lines painted in `colour` down the lanes (below the ruler).
 fn lane_lines(harness: &egui_kittest::Harness<'_, crate::Native>, colour: egui::Color32) -> usize {
-    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
-        match shape {
-            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
-            other => out.push(other.clone()),
-        }
-    }
-    let mut shapes = Vec::new();
-    for clipped in &harness.output().shapes {
-        flatten(&clipped.shape, &mut shapes);
-    }
     let lanes = harness.state().view.drop_geom.outer;
-    shapes
-        .iter()
+    super::color_schemes::shapes(harness)
         .filter(|s| match s {
             egui::Shape::LineSegment { points, stroke } => {
                 stroke.color == colour
@@ -66,27 +57,12 @@ fn objects_mode_paints_only_object_lines_in_the_lanes() {
     set_mode(&mut harness, SnapMode::Objects);
     assert_eq!(grid(&harness), 0, "Objects mode: no beat or divisor lines are painted in the lanes");
     assert!(lane_lines(&harness, object) > 0, "Objects mode: lines are painted at the hit objects");
+    let spec = crate::grid::Spec::of(harness.state().app.document().expect("a difficulty is open"));
+    assert!(!crate::grid::marks(&spec, 0.0, 4000.0, 0.25, true).is_empty(), "Objects mode: the ruler keeps its bars and numbers");
 
     set_mode(&mut harness, SnapMode::Grid);
     assert!(grid(&harness) > 0, "Grid mode: the beat and divisor lines are painted again");
     assert_eq!(lane_lines(&harness, object), 0, "Grid mode with View > Object lines off: no object lines");
-}
-
-#[test]
-fn objects_mode_shows_lines_only_at_objects_and_grid_mode_brings_the_grid_back() {
-    let (_scratch, mut harness) = opened("kittest-snap-objects-lines");
-    // View > Object lines off: Objects mode still shows the object lines, as they are the only lines.
-    harness.state_mut().app.update_preferences(|p| p.object_lines = false);
-    set_mode(&mut harness, SnapMode::Objects);
-    let (lanes, ruler) = marks(&harness);
-    assert_eq!(lanes, 0, "Objects mode: no beat or divisor lines in the lanes");
-    assert!(ruler > 0, "Objects mode: the ruler keeps its bars and numbers");
-    assert!(crate::grid::object_lines_on(&harness.state().app), "Objects mode: lines at the objects, even with View > Object lines off");
-
-    set_mode(&mut harness, SnapMode::Grid);
-    let (lanes, _) = marks(&harness);
-    assert!(lanes > 0, "Grid mode: the beat and divisor lines come back");
-    assert!(!crate::grid::object_lines_on(&harness.state().app), "Grid mode: object lines follow View > Object lines (off)");
     harness.state_mut().app.update_preferences(|p| p.object_lines = true);
     assert!(crate::grid::object_lines_on(&harness.state().app), "Grid mode: object lines follow View > Object lines (on)");
 }
@@ -115,15 +91,7 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     let (_scratch, mut harness) = opened("kittest-snap-objects-controls");
     set_mode(&mut harness, SnapMode::Objects);
     assert!(disabled(&harness, "Snap divisor"), "Objects mode: the snap divisor slider is grayed out");
-    // Grid options (a painted chevron named "Grid options"), right of the snap divisor slider.
-    let slider = harness.get_by_label("Snap divisor").rect();
-    let grid_options = harness
-        .query_all_by_label("Grid options")
-        .filter(|n| n.rect().left() > slider.right() && (n.rect().center().y - slider.center().y).abs() < 20.0)
-        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
-        .expect("Grid options button beside the snap");
-    grid_options.click();
-    harness.run_steps(3);
+    open_grid_options(&mut harness);
     for label in ["Beat", "Divisor", "Triplets"] {
         assert!(disabled(&harness, label), "Objects mode: {label} is shown but grayed out");
     }
@@ -182,26 +150,15 @@ fn objects_mode_shows_object_lines_switches_on_and_grayed_out() {
 #[test]
 fn objects_mode_keeps_the_divisor_on_the_snap_wheel_and_grays_out_its_readout() {
     let (_scratch, mut harness) = opened("kittest-snap-objects-wheel");
-    let wheel = |harness: &mut egui_kittest::Harness<'_, crate::Native>| {
-        let t = harness.state().view.drop_geom.timeline;
-        let pt = egui::pos2((harness.state().view.drop_geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6);
+    let wheel_divisor = |harness: &mut egui_kittest::Harness<'_, crate::Native>| {
         // The DAW preset steps the snap divisor with Alt+wheel (osu! preset: Ctrl+wheel).
-        harness.input_mut().events.push(egui::Event::PointerMoved(pt));
-        harness.step();
-        harness.input_mut().events.push(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: egui::vec2(0.0, 1.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::ALT,
-        });
-        harness.run_steps(2);
+        wheel(harness, 1.0, egui::Modifiers::ALT);
         harness.state().app.document().expect("a difficulty is open").composer.spacing.divisions()
     };
     set_mode(&mut harness, SnapMode::Grid);
-    assert_ne!(wheel(&mut harness), 4, "Grid mode: the snap wheel steps the divisor");
+    assert_ne!(wheel_divisor(&mut harness), 4, "Grid mode: the snap wheel steps the divisor");
     set_mode(&mut harness, SnapMode::Objects);
-    assert_eq!(wheel(&mut harness), 4, "Objects mode: the snap wheel keeps the divisor");
+    assert_eq!(wheel_divisor(&mut harness), 4, "Objects mode: the snap wheel keeps the divisor");
     assert!(disabled(&harness, "Snap 1/4"), "Objects mode: the divisor readout is grayed out");
     set_mode(&mut harness, SnapMode::Grid);
     assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
@@ -220,18 +177,7 @@ fn objects_mode_playhead_wheel_scroll_snaps_between_objects() {
     harness.run_steps(2);
 
     let scroll = |harness: &mut egui_kittest::Harness<'_, crate::Native>, dy: f32| {
-        let t = harness.state().view.drop_geom.timeline;
-        let pt = egui::pos2((harness.state().view.drop_geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6);
-        harness.input_mut().events.push(egui::Event::PointerMoved(pt));
-        harness.step();
-        harness.input_mut().events.push(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: egui::vec2(0.0, dy),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.run_steps(2);
+        wheel(harness, dy, egui::Modifiers::NONE);
         harness.state().app.position_ms()
     };
 

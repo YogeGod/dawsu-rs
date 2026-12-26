@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Clicks the last node with `label` (a confirm button repeats the label of the button that asked).
-fn click_last(harness: &mut Harness<'_, Native>, label: &str) {
+pub(crate) fn click_last(harness: &mut Harness<'_, Native>, label: &str) {
     let node = harness.query_all_by_label(label).last().unwrap_or_else(|| panic!("missing {label:?}"));
     node.click();
     harness.run_steps(3);
@@ -25,27 +25,10 @@ fn has(harness: &Harness<'_, Native>, label: &str) -> bool {
 /// A short 16-bit mono PCM `.wav`, enough for a skin sample a sound set can copy.
 fn wav() -> Vec<u8> {
     let samples: Vec<i16> = (0..64).map(|i| ((i % 16) * 1000) as i16).collect();
-    let data_len = (samples.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + data_len as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&44_100u32.to_le_bytes());
-    out.extend_from_slice(&88_200u32.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for s in samples {
-        out.extend_from_slice(&s.to_le_bytes());
-    }
-    out
+    dawsu_test_support::wav16(44_100, 1, &samples)
 }
 
-fn write_skin(dir: &Path) {
+pub(crate) fn write_skin(dir: &Path) {
     fs::create_dir_all(dir).expect("create skin dir");
     for bank in ["normal", "soft", "drum"] {
         for sound in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"] {
@@ -134,7 +117,7 @@ fn shared_base_window_captures_applies_edits_rules_and_volume_and_clears() {
 }
 
 /// One circle with whistle and clap: Ctrl+A selects sounds at one time, as a sound set needs.
-const ONE_MOMENT: &str = "\
+pub(crate) const ONE_MOMENT: &str = "\
 osu file format v14
 
 [General]
@@ -160,7 +143,7 @@ SliderTickRate:1
 ";
 
 #[test]
-fn sound_set_windows_save_place_and_edit_a_placement() {
+fn sound_set_windows_save_place_and_unlink() {
     let scratch = Scratch::new("kittest-sound-sets");
     let mapset = scratch.path("mapset");
     fs::create_dir_all(&mapset).expect("create mapset");
@@ -237,7 +220,7 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     click_last(&mut harness, "Place");
     step_until(&mut harness, Duration::from_secs(5), |n| !n.app.is_busy() && !n.sound_sets.modal());
 
-    // The placement window: volume, Reset, Unlink.
+    // The placement window: Unlink.
     step_until(&mut harness, Duration::from_secs(5), |n| n.scene.as_ref().is_some_and(|s| s.placement.is_some()));
     {
         let native = harness.state_mut();
@@ -246,7 +229,6 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     harness.run_steps(3);
     assert!(harness.state().sound_sets.modal(), "a selected placement opens its window");
     assert!(has(&harness, "Saved hit placement"));
-    click_last(&mut harness, "Reset");
     click_last(&mut harness, "Unlink");
     assert!(!harness.state().sound_sets.modal(), "Unlink closes the window");
 }

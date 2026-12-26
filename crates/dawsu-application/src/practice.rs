@@ -309,6 +309,7 @@ pub fn materialize_practice_mapset(active_folder: Option<&Path>) -> Result<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::until;
     use crate::{Application, sample_checks};
     use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
     use dawsu_hitsounding::MomentId;
@@ -330,15 +331,6 @@ mod tests {
                     let _ = fs::remove_dir_all(backups);
                 }
             }
-        }
-    }
-
-    fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.is_busy() {
-            app.poll();
-            assert!(Instant::now() < deadline, "application stayed busy");
-            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -435,7 +427,7 @@ mod tests {
         let mut app = Application::headless_with_projects(data_root.clone());
 
         app.request_open_practice_mapset();
-        wait_idle(&mut app);
+        until(&mut app, "the job", |app| !app.is_busy());
         assert!(app.error().is_none(), "{:?}", app.error());
 
         let loaded_path = app.document().expect("practice doc open").path.clone();
@@ -473,12 +465,12 @@ mod tests {
 
         // Save, switch to [Normal].osu, and close: data_root stays free of practice artifacts.
         app.save();
-        wait_idle(&mut app);
+        until(&mut app, "the job", |app| !app.is_busy());
         assert!(app.error().is_none(), "{:?}", app.error());
 
         let normal_path = loaded_path.parent().unwrap().join(NORMAL_FILENAME);
         app.request_open(normal_path);
-        wait_idle(&mut app);
+        until(&mut app, "the job", |app| !app.is_busy());
         assert!(app.error().is_none(), "{:?}", app.error());
         assert!(app.preferences().recent.is_empty());
 

@@ -778,11 +778,7 @@ pub(crate) fn legacy_sample(identity: &SampleIdentity) -> LegacySample {
 #[cfg(test)]
 mod cow_tests {
     use super::*;
-    use dawsu_foundation::CustomIndex;
-
-    fn lane(sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
-    }
+    use crate::test_hits::skin_normal as lane;
 
     fn make_dense_hitsounds(count: usize) -> Hitsounds {
         let normal = lane(Hitsound::Normal);

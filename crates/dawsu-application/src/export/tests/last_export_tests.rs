@@ -6,7 +6,8 @@ use super::*;
 use crate::export::last_export;
 use crate::output::HitCounts;
 use dawsu_foundation::safe_write::write_new;
-use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
+use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+use std::time::{Duration, Instant};
 
 const PLAIN: [&str; 3] = ["100,100,1000,1,0,0:0:0:0:", "100,100,2000,1,0,0:0:0:0:", "100,100,3000,1,0,0:0:0:0:"];
 const CLAPS: [&str; 3] = ["256,192,1000,1,8,0:0:0:0:", "256,192,2000,1,8,0:0:0:0:", "256,192,3000,1,8,0:0:0:0:"];
@@ -233,19 +234,17 @@ fn a_changed_volume_goes_with_sounds_of_different_numbers() {
     let mut fields: Vec<&str> = written.split(':').collect();
     fields[3] = "35";
     set.edit(&written, &fields.join(":"));
-    for sound in ["8", "8"] {
-        set.export();
-        let text = set.text(0);
-        let hit = line(&text, "100,100,2000,");
-        assert_eq!((hit.split(',').nth(4), volume(hit).as_str()), (Some(sound), "35"), "{hit}");
-    }
+    let export_twice = |set: &mut Set, sound: &str| {
+        for _ in 0..2 {
+            set.export();
+            let text = set.text(0);
+            let hit = line(&text, "100,100,2000,");
+            assert_eq!((hit.split(',').nth(4), volume(hit).as_str()), (Some(sound), "35"), "{hit}");
+        }
+    };
+    export_twice(&mut set, "8");
     draw(&mut set, lane(Hitsound::Whistle, 5));
-    for _ in 0..2 {
-        set.export();
-        let text = set.text(0);
-        let hit = line(&text, "100,100,2000,");
-        assert_eq!((hit.split(',').nth(4), volume(hit).as_str()), (Some("2"), "35"), "{hit}");
-    }
+    export_twice(&mut set, "2");
 }
 
 /// The quieter clap is quieter inside its file. One volume for both would make it louder.

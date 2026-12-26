@@ -166,8 +166,6 @@ pub enum SaveOutcome {
     ChangedOnDisk,
     /// The file has no edits; nothing was written and no backup kept.
     NothingToSave,
-    /// `save_new` found a file already at the target; nothing was written.
-    AlreadyExists,
 }
 
 /// What a write would change (Responsibility 6).
@@ -188,12 +186,6 @@ pub struct ChangeSummary {
 impl ChangeSummary {
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
-    }
-
-    /// A write changes more than hitsounds when it adds or removes objects, touches a red line
-    /// or changes any line outside timing lines and hit objects.
-    pub fn touches_more_than_hitsounds(&self) -> bool {
-        self.hit_objects_added > 0 || self.hit_objects_removed > 0 || self.red_lines_changed > 0 || self.other_lines_changed > 0
     }
 }
 
@@ -371,10 +363,6 @@ impl OsuFile {
     pub fn line_text(&self, id: LineId) -> Option<String> {
         let i = self.index_of(id)?;
         String::from_utf8(self.lines[i].content.clone()).ok()
-    }
-
-    pub fn line_ending(&self, id: LineId) -> Option<LineEnding> {
-        self.index_of(id).map(|i| self.lines[i].ending)
     }
 
     /// `osu file format vN` from the first line, if there is one.
@@ -856,28 +844,6 @@ impl OsuFile {
         }
     }
 
-    /// Writes the `[Editor]` bookmarks line, adding the line or the section when missing.
-    pub fn set_bookmarks(&mut self, times: &[i64]) {
-        self.hit_objects.clear();
-        let text = format!("Bookmarks: {}", times.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
-        let header = self.ensure_section("Editor");
-        let sections = self.sections();
-        let existing = (header + 1..self.lines.len()).find(|&i| {
-            sections[i].as_deref() == Some("Editor")
-                && logical_text(&self.lines[i].content, Some("Editor")).is_some_and(|t| t.split_once(':').is_some_and(|(k, _)| k.trim() == "Bookmarks"))
-        });
-        match existing {
-            Some(i) => {
-                let line = &mut self.lines[i];
-                line.content = text.into_bytes();
-                line.edited = line.content != line.original || line.origin == Origin::Inserted;
-            }
-            None => {
-                self.insert_after(Some(header), &text);
-            }
-        }
-    }
-
     /// Adds a storyboard sample line at the end of `[Events]`.
     pub fn insert_storyboard_sample(&mut self, text: &str) -> LineId {
         self.hit_objects.clear();
@@ -928,19 +894,8 @@ impl OsuFile {
         s
     }
 
-    /// Writes this difficulty over the file it was read from, in one step (ADR 0038).
-    pub fn save_over(&self, target: &Path, backups: &BackupPolicy) -> Result<SaveOutcome, Error> {
-        let bytes = self.to_bytes();
-        if bytes == self.original {
-            return Ok(SaveOutcome::NothingToSave);
-        }
-        match safe_write::replace(target, &self.original, &bytes, backups).map_err(Error::Write)? {
-            WriteOutcome::Saved { warnings } => Ok(SaveOutcome::Saved { warnings }),
-            WriteOutcome::ChangedOnDisk => Ok(SaveOutcome::ChangedOnDisk),
-        }
-    }
-
-    /// Writes a compiled document against the most recent successfully read/written disk version.
+    /// Writes a compiled document against the most recent successfully read/written disk version, in
+    /// one step (ADR 0038).
     /// An editor can keep its original compile baseline for undo without treating an earlier save
     /// as an external edit. `expected` must be the caller's last observed bytes, never a fresh read
     /// taken merely to make a changed-on-disk check pass.
@@ -955,44 +910,4 @@ impl OsuFile {
             WriteOutcome::ChangedOnDisk => Ok(SaveOutcome::ChangedOnDisk),
         }
     }
-
-    /// Writes this difficulty as a new file; a file already at the target is left alone.
-    pub fn save_new(&self, target: &Path) -> Result<SaveOutcome, Error> {
-        match safe_write::create(target, &self.to_bytes()) {
-            Ok(()) => Ok(SaveOutcome::Saved { warnings: vec![] }),
-            Err(dawsu_foundation::Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists => Ok(SaveOutcome::AlreadyExists),
-            Err(e) => Err(Error::Write(e)),
-        }
-    }
-}
-
-/// The round-trip check of Responsibility 7.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoundTripReport {
-    /// Reading and writing with no edits gives the same bytes.
-    pub same_bytes: bool,
-    /// Every timing line and hit object parses.
-    pub all_fields_parse: bool,
-    /// Setting every field of every timing line and hit object to its own value changes nothing.
-    pub same_value_write_changes_nothing: bool,
-}
-
-pub fn round_trip_check(bytes: &[u8]) -> RoundTripReport {
-    let read = OsuFile::read(bytes.to_vec());
-    let same_bytes = read.file.to_bytes() == bytes;
-    let all_fields_parse = read.warnings.is_empty();
-    let mut file = read.file;
-    let ids: Vec<(LineId, String)> = file
-        .records_in("TimingPoints")
-        .into_iter()
-        .chain(file.records_in("HitObjects"))
-        .filter_map(|(i, id, _)| String::from_utf8(file.lines[i].content.clone()).ok().map(|t| (id, t)))
-        .collect();
-    for (id, text) in ids {
-        for (n, value) in text.split(',').enumerate() {
-            let _ = file.set_field(id, n, value);
-        }
-    }
-    let same_value_write_changes_nothing = file.to_bytes() == bytes && file.change_summary().is_empty();
-    RoundTripReport { same_bytes, all_fields_parse, same_value_write_changes_nothing }
 }

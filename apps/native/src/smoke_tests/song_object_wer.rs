@@ -11,13 +11,21 @@ use eframe::egui::{self, Event, Modifiers, PointerButton};
 use std::collections::BTreeSet;
 use std::fs;
 
-fn has_addition(app: &dawsu_application::Application, time_ms: f64, addition: Hitsound) -> bool {
+pub(super) fn has_addition(app: &dawsu_application::Application, time_ms: f64, addition: Hitsound) -> bool {
     let hits = app.document().unwrap().composer.hitsounds();
     let target = Sound::Hit(addition);
     hits.moments()
         .iter()
         .filter(|m| (m.time().ms() - time_ms).abs() < 1.0)
         .any(|m| m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound, .. } if *sound == target)))
+}
+
+/// Clicks the Song row `dx` pixels beside the time `ms`.
+fn click_song(h: &mut egui_kittest::Harness<'_, crate::Native>, ms: f64, dx: f32) {
+    let view = &h.state().view;
+    let song_top = view.drop_geom.timeline.top() + crate::timeline::RULER_H;
+    let pos = egui::pos2(view.drop_geom.time_left + view.x_of(ms) + dx, song_top + view.song_height * 0.5);
+    super::click_now(h, pos, Modifiers::NONE);
 }
 
 #[test]
@@ -78,16 +86,7 @@ fn song_object_click_arrow_step_and_wer_toggle_end_to_end() {
 
     // Click slightly off centre. The slider head and tail share one object but have different times.
     for (ms, object) in [(2037.0, 2), (2537.0, 2), (1000.0, 0)] {
-        let s = h.state();
-        let timeline = s.view.drop_geom.timeline;
-        let time_left = s.view.drop_geom.time_left;
-        let song_top = timeline.top() + crate::timeline::RULER_H;
-        let pos = egui::pos2(time_left + s.view.x_of(ms) + 2.0, song_top + s.view.song_height * 0.5);
-        h.input_mut().events.push(Event::PointerMoved(pos));
-        for pressed in [true, false] {
-            h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        }
-        h.run_steps(2);
+        click_song(&mut h, ms, 2.0);
         assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([object]));
         assert_eq!(h.state().app.position_ms(), ms);
         assert!(!h.state().view.ruler_scrubbing);
@@ -139,21 +138,6 @@ fn clicking_slider_head_or_tail_highlights_only_that_circle_in_yellow() {
     h.state_mut().app.reset_fresh_open_for_tests();
     h.run_steps(2);
 
-    let click_song_ms = |h: &mut egui_kittest::Harness<'static, crate::Native>, ms: f64| {
-        let pos = {
-            let s = h.state();
-            let timeline = s.view.drop_geom.timeline;
-            let time_left = s.view.drop_geom.time_left;
-            let song_top = timeline.top() + crate::timeline::RULER_H;
-            egui::pos2(time_left + s.view.x_of(ms), song_top + s.view.song_height * 0.5)
-        };
-        h.input_mut().events.push(Event::PointerMoved(pos));
-        for pressed in [true, false] {
-            h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        }
-        h.run_steps(2);
-    };
-
     let yellow_shapes = |h: &egui_kittest::Harness<'static, crate::Native>| -> (Vec<f32>, usize) {
         let sel = crate::song_objects_ui::SELECTED_OUTLINE;
         let s = h.state();
@@ -179,7 +163,7 @@ fn clicking_slider_head_or_tail_highlights_only_that_circle_in_yellow() {
     };
 
     // 1. Click slider head -> seeks to 2037, only head circle has yellow outline, no stadium outline.
-    click_song_ms(&mut h, 2037.0);
+    click_song(&mut h, 2037.0, 0.0);
     assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
     assert_eq!(h.state().app.position_ms(), 2037.0);
     assert_eq!(h.state().view.selected_song_points, BTreeSet::from([(1, 2037)]));
@@ -189,7 +173,7 @@ fn clicking_slider_head_or_tail_highlights_only_that_circle_in_yellow() {
     assert!(xs.iter().all(|&x| (x - tail_x).abs() > 10.0), "tail circle must not be yellow");
 
     // 2. Click slider tail -> seeks to 2537, only tail circle has yellow outline, no stadium outline.
-    click_song_ms(&mut h, 2537.0);
+    click_song(&mut h, 2537.0, 0.0);
     assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
     assert_eq!(h.state().app.position_ms(), 2537.0);
     assert_eq!(h.state().view.selected_song_points, BTreeSet::from([(1, 2537)]));
@@ -199,7 +183,7 @@ fn clicking_slider_head_or_tail_highlights_only_that_circle_in_yellow() {
     assert!(xs.iter().all(|&x| (x - head_x).abs() > 10.0), "head circle must not be yellow");
 
     // 3. Click slider body midpoint -> seeks to head (2037), clears point selection, draws yellow stadium outline.
-    click_song_ms(&mut h, 2287.0);
+    click_song(&mut h, 2287.0, 0.0);
     assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
     assert_eq!(h.state().app.position_ms(), 2037.0);
     assert!(h.state().view.selected_song_points.is_empty());

@@ -151,22 +151,19 @@ impl fmt::Display for KeyCombination {
     }
 }
 
-/// A key press as the UI passes it in: the key the layout produced, the key at that physical
-/// position on a US layout, and the modifiers (ADR 0012: the live-input mode plays by position).
+/// A key press as the UI passes it in: the key the layout produced and the modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyChord {
     pub key: Key,
-    pub physical: Key,
     pub mods: Mods,
 }
 
 impl KeyChord {
-    /// A press where the key and its physical position agree (a US layout).
     pub const fn new(key: Key, mods: Mods) -> KeyChord {
-        KeyChord { key, physical: key, mods }
+        KeyChord { key, mods }
     }
 
-    /// What commands are matched by: the key and modifiers, not the physical position.
+    /// What commands are matched by.
     pub const fn combination(self) -> KeyCombination {
         KeyCombination { key: self.key, mods: self.mods }
     }

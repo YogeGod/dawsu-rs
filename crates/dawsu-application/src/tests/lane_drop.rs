@@ -63,16 +63,10 @@ fn flac_and_mp3_from_outside_the_map_become_wav_lanes() {
     let (scratch, mut app, map) = fixture("drop-convert");
     // A WAV body under other extensions decodes the same; only the staged name matters here.
     let (flac, mp3) = (scratch.path("crash.flac"), scratch.path("ride.mp3"));
-    std::fs::copy(include_path_wav(&scratch), &flac).unwrap();
-    std::fs::copy(include_path_wav(&scratch), &mp3).unwrap();
+    std::fs::write(&flac, WAV).unwrap();
+    std::fs::write(&mp3, WAV).unwrap();
     let _ = app.drop_samples(&map, None, &[flac, mp3]);
     let lanes = file_lanes(&app);
     assert_eq!(lanes.len(), 2, "both files became lanes: {lanes:?} ({})", app.status());
     assert!(lanes.iter().all(|name| name.ends_with(".wav")), "both staged as WAV: {lanes:?}");
-}
-
-fn include_path_wav(scratch: &Scratch) -> PathBuf {
-    let path = scratch.path("source.wav");
-    std::fs::write(&path, WAV).unwrap();
-    path
 }

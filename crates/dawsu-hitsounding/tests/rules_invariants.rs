@@ -106,7 +106,7 @@ fn invariant_9b_an_out_of_range_sample_set_gives_lazer_s_answer() {
     let file = map("0,500,4,7,0,100,1,0", "256,192,100,1,0,0:0:0:0:");
     let s = &objects(&file, &[])[0].samples[0];
     assert_eq!(s.lazer.bank, "7");
-    assert_eq!(s.lookup_names.first().map(String::as_str), Some("Gameplay/7-hitnormal"));
+    assert_eq!(s.lazer.lookup_names().first().map(String::as_str), Some("Gameplay/7-hitnormal"));
 }
 
 #[test]

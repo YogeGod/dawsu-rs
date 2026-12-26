@@ -2,42 +2,23 @@
 //! Responsibilities 7-12, invariants 3, 5 and 6). Old test names, where a test follows one, are
 //! from the old app's `HitsoundCopierTests.cs` and `SimultaneousCopyTests.cs` at c81774e.
 
+mod common;
+
+use common::{dec, map, plan, plan_hits, read};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, SliderEndMuteOptions, TargetOutcome, TargetPlan, copy_hitsounds};
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, TargetOutcome, copy_hitsounds};
 use dawsu_hitsounding::rules::{Answer, answer};
-use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, decompile};
+use dawsu_hitsounding::{Hitsounds, MomentId, ProblemKind};
 use dawsu_osu_format::OsuFile;
-use dawsu_test_support::{save_pack_bytes, save_pack_files};
-
-fn read(bytes: &[u8]) -> OsuFile {
-    OsuFile::read(bytes.to_vec()).file
-}
-
-fn map(objects: &str) -> OsuFile {
-    map_with("osu file format v14", "0,500,4,2,1,60,1,0", objects)
-}
+use dawsu_test_support::{corpus_files, save_pack_bytes, save_pack_files};
 
 fn map_with(header: &str, timing: &str, objects: &str) -> OsuFile {
-    read(format!("{header}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n{objects}\r\n").as_bytes())
-}
-
-fn dec(file: &OsuFile) -> Hitsounds {
-    match decompile(file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
+    common::map_with(header, "Normal", timing, objects)
 }
 
 fn run(source: &OsuFile, targets: &[OsuFile], options: &CopyOptions) -> Vec<TargetOutcome> {
     match copy_hitsounds(&dec(source), source, targets, &[], options, &|| false, &mut |_, _| {}) {
         CopyOutcome::Targets(t) => t,
-        other => panic!("{other:?}"),
-    }
-}
-
-fn plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan {
-    match run(source, std::slice::from_ref(target), options).remove(0) {
-        TargetOutcome::Planned(p) => *p,
         other => panic!("{other:?}"),
     }
 }
@@ -77,36 +58,15 @@ fn with_clap(file: &OsuFile, at: usize) -> Hitsounds {
     h
 }
 
-const ONLY_DEFINED: CopyOptions = CopyOptions {
-    start_index: 100,
-    never_silent_hitnormals: false,
-    mode: CopyMode::OverwriteOnlyDefined,
-    leniency: 5.0,
-    collision_policy: CopyCollisionPolicy::Merge,
-    copy_hitsounds: true,
-    copy_body_hitsounds: true,
-    copy_to_slider_ticks: false,
-    copy_to_slider_slides: false,
-    copy_sample_sets: true,
-    copy_volumes: true,
-    always_preserve_5_volume: true,
-    copy_storyboarded_samples: false,
-    ignore_hitsound_satisfied_samples: true,
-    ignore_whenever_hitsound: false,
-    mute_slider_ends: false,
-    beat_divisors: Vec::new(),
-    muted_divisors: Vec::new(),
-    min_length: 0.5,
-    muted_index: None,
-    muted_sample_set: None,
-    slider_end_mute: SliderEndMuteOptions { enabled: false, min_beats: 0.5, mute_spinner_ends: false, only_unhit: true, divisors: Vec::new() },
-    fallback_sound: None,
-    addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
-    silent_normal_index: None,
-    keep_volumes: Vec::new(),
-    own_changes: Vec::new(),
-    leave_out: false,
-};
+fn only_defined() -> CopyOptions {
+    CopyOptions {
+        mode: CopyMode::OverwriteOnlyDefined,
+        beat_divisors: Vec::new(),
+        muted_divisors: Vec::new(),
+        addition_only_normal: dawsu_hitsounding::index_packing::AdditionOnlyNormal::Difficulty,
+        ..CopyOptions::default()
+    }
+}
 
 // ---------------------------------------------------------------- the identity and the invariants
 
@@ -117,7 +77,7 @@ fn copying_a_difficulty_onto_itself_changes_no_byte() {
         if !matches!(answer(&file, &[]), Answer::Objects(_)) {
             continue;
         }
-        for options in [CopyOptions::default(), ONLY_DEFINED] {
+        for options in [CopyOptions::default(), only_defined()] {
             let p = plan(&file, &file, &options);
             assert_eq!(p.file.to_bytes(), file.original_bytes(), "{name} ({:?})", options.mode);
             assert!(p.problems.is_empty() && p.dropped.is_empty() && p.changed == 0, "{name}: {:?}", p.problems);
@@ -130,13 +90,7 @@ fn a_copied_clap_reads_back_and_only_its_line_changes() {
     let source_file = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let target = map("100,100,1002,1,0,0:0:0:0:\r\n100,100,2000,1,0,0:0:0:0:");
     let source = with_clap(&source_file, 0);
-    let p = match copy_hitsounds(&source, &source_file, std::slice::from_ref(&target), &[], &ONLY_DEFINED, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut t) => match t.remove(0) {
-            TargetOutcome::Planned(p) => *p,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
+    let p = plan_hits(&source, &source_file, &target, &[], &only_defined());
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     let summary = p.file.change_summary();
     assert_eq!(summary.lines.len(), 1, "{summary:?}");
@@ -176,7 +130,7 @@ fn overwrite_everything_clears_unmatched_moments_and_only_defined_keeps_them() {
     let target = map("100,100,1000,1,0,0:0:0:0:\r\n100,100,3000,1,8,0:0:0:0:");
     let cleared = moments(&plan(&source, &target, &CopyOptions::default()).file);
     assert_eq!(cleared[1].1, vec![std(SampleSet::Soft, Hitsound::Normal, 1)], "a hitnormal in the source's state there");
-    let kept = moments(&plan(&source, &target, &ONLY_DEFINED).file);
+    let kept = moments(&plan(&source, &target, &only_defined()).file);
     assert!(kept[1].1.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)), "the target's clap stays");
 }
 
@@ -197,7 +151,7 @@ fn an_unmatched_moment_just_before_a_green_line_takes_the_state_osu_reads_there(
 fn without_copying_sample_sets_the_target_s_set_and_index_are_kept() {
     let source = map_with("osu file format v14", "0,500,4,3,2,60,1,0", "256,192,1000,1,8,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:");
-    let options = CopyOptions { copy_sample_sets: false, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_sample_sets: false, ..only_defined() };
     let got = moments(&plan(&source, &target, &options).file);
     assert_eq!(
         got[0].1,
@@ -211,10 +165,10 @@ fn a_five_percent_target_volume_stays_only_when_asked() {
     // A_five_percent_target_volume_stays_only_when_asked (old test).
     let source = map("256,192,1000,1,0,0:0:0:80:");
     let target = map("100,100,1000,1,0,0:0:0:5:");
-    assert_eq!(moments(&plan(&source, &target, &ONLY_DEFINED).file)[0].2, 5);
-    let options = CopyOptions { always_preserve_5_volume: false, ..ONLY_DEFINED };
+    assert_eq!(moments(&plan(&source, &target, &only_defined()).file)[0].2, 5);
+    let options = CopyOptions { always_preserve_5_volume: false, ..only_defined() };
     assert_eq!(moments(&plan(&source, &target, &options).file)[0].2, 80);
-    let options = CopyOptions { copy_volumes: false, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_volumes: false, ..only_defined() };
     assert_eq!(moments(&plan(&source, &target, &options).file)[0].2, 5, "volumes not copied: the target's");
 }
 
@@ -222,7 +176,7 @@ fn a_five_percent_target_volume_stays_only_when_asked() {
 fn a_source_moment_with_no_target_within_the_leniency_is_dropped_and_listed() {
     let source = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,5000,1,8,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:");
-    let p = plan(&source, &target, &ONLY_DEFINED);
+    let p = plan(&source, &target, &only_defined());
     assert_eq!(p.dropped.iter().map(|t| t.ms()).collect::<Vec<_>>(), vec![5000.0]);
     assert_eq!(p.matched, 1);
 }
@@ -236,13 +190,7 @@ fn simultaneous_source_moments_at_one_volume_are_written_together_and_at_two_nee
     let loose = source.add_moment(source.moments()[0].time(), 60);
     source.add_hit(loose, std(SampleSet::Soft, Hitsound::Clap, 1));
     let target = map("100,100,1000,1,0,0:0:0:0:");
-    let p = match copy_hitsounds(&source, &source_file, std::slice::from_ref(&target), &[], &ONLY_DEFINED, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut t) => match t.remove(0) {
-            TargetOutcome::Planned(p) => *p,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
+    let p = plan_hits(&source, &source_file, &target, &[], &only_defined());
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     let hits = &moments(&p.file)[0].1;
     assert!(hits.contains(&std(SampleSet::Soft, Hitsound::Whistle, 1)) && hits.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)), "{hits:?}");
@@ -250,14 +198,14 @@ fn simultaneous_source_moments_at_one_volume_are_written_together_and_at_two_nee
     // Two circles: each has a hitnormal, so the pile-up repeats a lane, and at 40 and 80 it has
     // two volumes: a mix either way.
     let source = map("256,192,1000,1,2,0:0:0:40:\r\n300,192,1000,1,8,0:0:0:80:");
-    let p = plan(&source, &target, &ONLY_DEFINED);
+    let p = plan(&source, &target, &only_defined());
     let ProblemKind::NeedsSampleMix(layers) = &p.problems[0].kind else { panic!("{:?}", p.problems) };
     let volumes: Vec<i32> = layers.iter().map(|l| l.1).collect();
     assert!(volumes.contains(&40) && volumes.contains(&80), "each layer keeps its own volume: {layers:?}");
     assert_eq!(p.file.to_bytes(), target.original_bytes(), "the moment keeps its sound");
 
     // Keeping_target_indexes_reports... (old test): without copying sample sets the target is refused.
-    let options = CopyOptions { copy_sample_sets: false, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_sample_sets: false, ..only_defined() };
     assert!(matches!(run(&source, std::slice::from_ref(&target), &options)[0], TargetOutcome::Refused(_)));
 }
 
@@ -271,13 +219,7 @@ fn nearby_hits_in_leniency_window_merge_by_default_and_later_wins_is_optional() 
     let target = map("100,100,1000,1,0,0:0:0:0:");
 
     // Default Merge/Union keeps both 999 ms and 1001 ms sounds together with zero collisions.
-    let merged = match copy_hitsounds(&source, &source_file, std::slice::from_ref(&target), &[], &ONLY_DEFINED, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut t) => match t.remove(0) {
-            TargetOutcome::Planned(p) => *p,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
+    let merged = plan_hits(&source, &source_file, &target, &[], &only_defined());
     assert!(merged.problems.is_empty(), "{:?}", merged.problems);
     assert!(merged.collisions.is_empty(), "{:?}", merged.collisions);
     let hits = &moments(&merged.file)[0].1;
@@ -285,14 +227,8 @@ fn nearby_hits_in_leniency_window_merge_by_default_and_later_wins_is_optional() 
 
     // Optional LaterWins replaces 999 ms with 1001 ms and records the collision.
     source.add_hit(clap, std(SampleSet::Soft, Hitsound::Normal, 1));
-    let later_opts = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..ONLY_DEFINED };
-    let later = match copy_hitsounds(&source, &source_file, std::slice::from_ref(&target), &[], &later_opts, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut t) => match t.remove(0) {
-            TargetOutcome::Planned(p) => *p,
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    };
+    let later_opts = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..only_defined() };
+    let later = plan_hits(&source, &source_file, &target, &[], &later_opts);
     assert_eq!(later.collisions.len(), 1);
     assert_eq!(later.merged, 0);
     let later_hits = &moments(&later.file)[0].1;
@@ -309,7 +245,7 @@ fn nearby_ordinary_circles_merge_into_a_plain_union_even_without_copying_sample_
     let target = map("100,100,1000,1,0,0:0:0:0:");
 
     // Identical hitnormals collapse to one instead of forcing a doubled sample mix.
-    let merged = plan(&source, &target, &ONLY_DEFINED);
+    let merged = plan(&source, &target, &only_defined());
     assert!(merged.problems.is_empty(), "{:?}", merged.problems);
     assert!(merged.collisions.is_empty(), "{:?}", merged.collisions);
     assert_eq!(merged.merged, 1);
@@ -317,7 +253,7 @@ fn nearby_ordinary_circles_merge_into_a_plain_union_even_without_copying_sample_
     assert_eq!(hits, &vec![std(SampleSet::Soft, Hitsound::Normal, 1), std(SampleSet::Soft, Hitsound::Finish, 1), std(SampleSet::Soft, Hitsound::Clap, 1),],);
 
     // With copy_sample_sets off, the plain union retargets to the target's sample set instead of refusing the difficulty.
-    let no_sets = CopyOptions { copy_sample_sets: false, ..ONLY_DEFINED };
+    let no_sets = CopyOptions { copy_sample_sets: false, ..only_defined() };
     let retargeted = plan(&source, &target, &no_sets);
     assert!(retargeted.problems.is_empty(), "{:?}", retargeted.problems);
     assert_eq!(retargeted.merged, 1);
@@ -330,7 +266,7 @@ fn matched_slider_bodies_take_the_source_whistle_and_set_and_unmatched_ones_lose
     // A_matched_slider_takes_the_source_sliders_body_sounds (old test).
     let source = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,3:0:0:0:");
     let target = map("100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
-    let got = dec(&read(&plan(&source, &target, &ONLY_DEFINED).file.to_bytes()));
+    let got = dec(&read(&plan(&source, &target, &only_defined()).file.to_bytes()));
     assert!(got.bodies()[0].whistle());
     assert_eq!(got.bodies()[0].set(), Some(SampleSet::Drum));
     let nodes: Vec<Vec<SampleIdentity>> = got.moments().iter().map(|m| m.hits().cloned().collect()).collect();
@@ -372,7 +308,7 @@ fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target
     let got = plan(&source, &target, &options).file.storyboard_samples();
     assert_eq!(got.iter().map(|s| (s.time, s.path.as_str(), s.volume)).collect::<Vec<_>>(), vec![(3000.0, "whoosh.wav", 70.0)]);
 
-    let options = CopyOptions { copy_storyboarded_samples: true, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_storyboarded_samples: true, ..only_defined() };
     let got = plan(&source, &target, &options).file.storyboard_samples();
     assert_eq!(got.len(), 2, "the target's own stays");
     let twice = plan(&source, &read(&plan(&source, &target, &options).file.to_bytes()), &options).file.storyboard_samples();
@@ -385,7 +321,7 @@ fn file_times_match_across_format_versions() {
     // file times match.
     let source = map_with("osu file format v4", "0,500,4,2,1,60,1,0", "256,192,1000,1,8,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:");
-    let p = plan(&source, &target, &ONLY_DEFINED);
+    let p = plan(&source, &target, &only_defined());
     assert_eq!(p.matched, 1);
     assert!(moments(&p.file)[0].1.iter().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })));
 }
@@ -437,16 +373,10 @@ fn a_cancel_stops_the_whole_copy() {
 /// except the moments listed as problems.
 #[test]
 fn the_local_corpus_copies_onto_itself_and_onto_a_cleared_copy() {
-    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
-        eprintln!("skipped: DAWSU_CORPUS is not set");
-        return;
-    };
+    let Some(files) = corpus_files() else { return };
     let (mut maps, mut restored, mut problem_moments) = (0, 0usize, 0usize);
     let mut kinds: std::collections::BTreeMap<String, usize> = Default::default();
-    let mut paths: Vec<_> = std::fs::read_dir(&corpus).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "osu")).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    for (name, path) in files {
         let file = read(&std::fs::read(&path).unwrap());
         if !matches!(answer(&file, &[]), Answer::Objects(_)) {
             continue;
@@ -488,7 +418,7 @@ fn unmatched_sources_take_each_tick_once_then_use_slide_time_and_keep_native_byt
         concat!("256,192,1497,1,8,0:0:0:40:\r\n", "256,192,1503,1,0,0:0:0:55:\r\n", "256,192,1800,1,0,0:0:0:70:",),
     );
     let target = map(concat!("100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n", "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:",));
-    let options = CopyOptions { copy_to_slider_ticks: true, copy_to_slider_slides: true, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_to_slider_ticks: true, copy_to_slider_slides: true, ..only_defined() };
     let result = plan(&source, &target, &options);
     assert_eq!(result.file.to_bytes(), target.to_bytes());
     assert_eq!(result.dropped.iter().map(|time| time.ms()).collect::<Vec<_>>(), [1824.0]);
@@ -507,7 +437,7 @@ fn simultaneous_tick_layers_keep_individual_gains_and_the_existing_five_percent_
 
     let source = map("256,192,1500,1,0,0:0:0:30:\r\n256,192,1500,1,8,0:0:0:80:");
     let target = map_with("osu file format v14", "0,500,4,2,1,5,1,0", "100,100,1000,2,0,L|300:100,1,200");
-    let options = CopyOptions { copy_to_slider_ticks: true, ..ONLY_DEFINED };
+    let options = CopyOptions { copy_to_slider_ticks: true, ..only_defined() };
     let result = plan(&source, &target, &options);
     let [placement] = result.slider_placements.as_slice() else { panic!("expected one tick event") };
     assert_eq!((placement.role, placement.time.ms(), placement.volume), (SliderSound::Tick, 1500.0, 5));
@@ -527,31 +457,23 @@ fn copy_mixes_independent_gains_when_enabled_and_keeps_the_target_volume_policie
     edited.set_hit_volume(MomentId(0), &clap, 35);
     let target = map("256,192,1000,1,0,0:0:0:50:");
     let floor = map("256,192,1000,1,0,0:0:0:5:");
-    let make_plan =
-        |target: &OsuFile, options: &CopyOptions| match copy_hitsounds(&edited, &source, std::slice::from_ref(target), &[], options, &|| false, &mut |_, _| {})
-        {
-            CopyOutcome::Targets(mut targets) => match targets.remove(0) {
-                TargetOutcome::Planned(p) => p,
-                other => panic!("{other:?}"),
-            },
-            other => panic!("{other:?}"),
-        };
+    let make_plan = |target: &OsuFile, options: &CopyOptions| plan_hits(&edited, &source, target, &[], options);
 
-    let copied = make_plan(&target, &ONLY_DEFINED);
+    let copied = make_plan(&target, &only_defined());
     let [problem] = copied.problems.as_slice() else { panic!("expected one mix: {:?}", copied.problems) };
     let ProblemKind::NeedsSampleMix(layers) = &problem.kind else { panic!("{problem:?}") };
     assert!(layers.contains(&(clap, 35)));
     assert!(layers.contains(&(std(SampleSet::Soft, Hitsound::Normal, 1), 80)));
 
-    let unscaled = make_plan(&target, &CopyOptions { copy_volumes: false, ..ONLY_DEFINED });
+    let unscaled = make_plan(&target, &CopyOptions { copy_volumes: false, ..only_defined() });
     assert!(unscaled.problems.is_empty());
     assert_eq!(moments(&unscaled.file)[0].2, 50);
-    let preserved = make_plan(&floor, &ONLY_DEFINED);
+    let preserved = make_plan(&floor, &only_defined());
     assert!(preserved.problems.is_empty());
     assert_eq!(moments(&preserved.file)[0].2, 5);
 
     let slider = map("100,100,500,2,0,L|300:100,1,200");
-    let timed = make_plan(&slider, &CopyOptions { copy_to_slider_ticks: true, ..ONLY_DEFINED });
+    let timed = make_plan(&slider, &CopyOptions { copy_to_slider_ticks: true, ..only_defined() });
     let [tick] = timed.slider_placements.as_slice() else { panic!("expected one timed tick sample") };
     assert_eq!(tick.time.ms(), 1000.0);
     assert_eq!(tick.volume, 100);

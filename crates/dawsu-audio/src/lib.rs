@@ -37,7 +37,7 @@ pub use ring::{CachePadded, SpscConsumer, SpscProducer, spsc_ring};
 pub use stream_render::SpectrumTap;
 #[doc(hidden)]
 pub use stream_render::{PreparedLoad, RtBenchHarness};
-pub use stretcher::{SYNC_RATE_MAX, SYNC_RATE_MIN, clamp_sync_rate_ratio, pitch_time_stretch_clip, stretch};
+pub use stretcher::{SYNC_RATE_MAX, SYNC_RATE_MIN, clamp_sync_rate_ratio, pitch_time_stretch_clip};
 pub use telemetry::AudioTelemetryHandle;
 pub use true_peak::{bessel_i0, true_peak_4x_full, true_peak_4x_interleaved};
 pub use wav_title::{add_wav_title, read_wav_title};

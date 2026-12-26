@@ -27,13 +27,6 @@ fn green_lines(bytes: &[u8]) -> usize {
     file.timing_points().iter().filter(|tp| !tp.uninherited()).count()
 }
 
-/// `(x, y, time, type)` of every hit object, in file order.
-fn objects(bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
-    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(',').take(4).collect::<Vec<_>>().join(",")).collect()
-}
-
 /// `(time, played volume)` of every moment of a standard `.osu` file.
 fn moment_volumes(bytes: &[u8]) -> Vec<(i64, i32)> {
     let file = dawsu_osu_format::OsuFile::read(bytes.to_vec()).file;
@@ -49,33 +42,41 @@ fn circle_times(bytes: &[u8]) -> std::collections::BTreeSet<i64> {
     file.hit_objects().iter().filter(|o| matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle)).map(|o| o.time().round() as i64).collect()
 }
 
-/// The hitsound difficulty with the own volume (above 5 %) of every hit on a target circle raised
-/// by 10 (at most 100), so Copy writes the master's volumes into those circles (slider nodes would
-/// need green-line pairs the Impetus difficulty has no room for).
-fn louder(bytes: &[u8], circles: &std::collections::BTreeSet<i64>) -> Vec<u8> {
+/// The same `.osu` file with `edit` done to the sample fields (`normalSet:additionSet:index:volume:file`)
+/// of every hit object whose own fields `picked` accepts.
+fn with_samples(bytes: &[u8], picked: impl Fn(&[String]) -> bool, edit: impl Fn(&mut [String])) -> Vec<u8> {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let (head, objects) = text.split_once("[HitObjects]").unwrap();
     let objects: Vec<String> = objects
         .split('\n')
         .map(|line| {
             let mut fields: Vec<String> = line.split(',').map(str::to_string).collect();
-            let on_circle = fields.get(2).and_then(|t| t.parse::<f64>().ok()).is_some_and(|t| circles.contains(&(t.round() as i64)));
             if fields.len() >= 6
-                && on_circle
+                && picked(&fields)
                 && let Some(last) = fields.last_mut()
             {
                 let mut sample: Vec<String> = last.split(':').map(str::to_string).collect();
-                if let Some(v) = sample.get_mut(3).and_then(|v| v.parse::<i32>().ok().map(|n| (v, n)))
-                    && v.1 > 5
-                {
-                    *v.0 = (v.1 + 10).min(100).to_string();
-                }
+                edit(&mut sample);
                 *last = sample.join(":");
             }
             fields.join(",")
         })
         .collect();
     format!("{head}[HitObjects]{}", objects.join("\n")).into_bytes()
+}
+
+/// The hitsound difficulty with the own volume (above 5 %) of every hit on a target circle raised
+/// by 10 (at most 100), so Copy writes the master's volumes into those circles (slider nodes would
+/// need green-line pairs the Impetus difficulty has no room for).
+fn louder(bytes: &[u8], circles: &std::collections::BTreeSet<i64>) -> Vec<u8> {
+    let on_circle = |fields: &[String]| fields[2].parse::<f64>().is_ok_and(|t| circles.contains(&(t.round() as i64)));
+    with_samples(bytes, on_circle, |sample| {
+        if let Some(v) = sample.get_mut(3).and_then(|v| v.parse::<i32>().ok().map(|n| (v, n)))
+            && v.1 > 5
+        {
+            *v.0 = (v.1 + 10).min(100).to_string();
+        }
+    })
 }
 
 fn level(points: &[(i64, u32)]) -> VolumeEnvelope {
@@ -194,12 +195,7 @@ impl Rig {
         let (id, details) = self.preview(options).unwrap();
         let backups = self.scratch.path("backups");
         self.app.run_export_in(id, backups).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while self.app.jobs.busy {
-            self.app.poll();
-            assert!(Instant::now() < deadline, "export did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(&mut self.app);
         assert!(self.app.shell.error.is_none(), "{:?}", self.app.shell.error);
         assert_eq!(self.app.export_status().write_error, None);
         details
@@ -253,21 +249,27 @@ fn impetus_curve() -> VolumeEnvelope {
     level(&[(10_000, 40), (60_000, 90), (120_000, 30), (180_000, 70)])
 }
 
+/// The first target after each of three Exports with its Level curve. `before`: that target before them.
+fn export_three_times(rig: &mut Rig, options: &crate::ExportOptions, name: &str, before: &[u8]) -> Vec<Vec<u8>> {
+    let mut runs = Vec::new();
+    for run in 1..=3 {
+        let details = rig.export(options);
+        assert!(says(&details, "Level curve written"), "{details:?}");
+        let bytes = rig.bytes().remove(0);
+        eprintln!("{name} run {run}: digest {} green lines {}", digest(&bytes), green_lines(&bytes));
+        runs.push(bytes);
+    }
+    eprintln!("{name} before: digest {} green lines {}", digest(before), green_lines(before));
+    runs
+}
+
 #[test]
 fn export_twice_with_level_curve_is_byte_identical_on_save_pack_sliders() {
     let mut rig = Rig::new("volume-export-three", &["Target"]);
     rig.curves(&[(0, impetus_curve())]);
     let before = rig.bytes().remove(0);
     let options = rig.options(true);
-    let mut runs = Vec::new();
-    for run in 1..=3 {
-        let details = rig.export(&options);
-        assert!(says(&details, "Level curve written"), "{details:?}");
-        let bytes = rig.bytes().remove(0);
-        eprintln!("run {run}: digest {} green lines {}", digest(&bytes), green_lines(&bytes));
-        runs.push(bytes);
-    }
-    eprintln!("before: digest {} green lines {}", digest(&before), green_lines(&before));
+    let runs = export_three_times(&mut rig, &options, "volume-export-three", &before);
     assert_ne!(digest(&runs[0]), BEFORE_PLAIN, "the curve reached the target");
     assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
 }
@@ -433,25 +435,15 @@ fn object_sets(bytes: &[u8]) -> Vec<String> {
 /// The same `.osu` file with every hit object's `normalSet:additionSet:index` set to `0:0:0`
 /// (volume and file name kept), so sample-set Copy has to write every hit's sets back.
 fn without_sets(bytes: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8(bytes.to_vec()).unwrap();
-    let (head, objects) = text.split_once("[HitObjects]").unwrap();
-    let objects: Vec<String> = objects
-        .split('\n')
-        .map(|line| {
-            let mut fields: Vec<String> = line.split(',').map(str::to_string).collect();
-            if fields.len() >= 6
-                && let Some(last) = fields.last_mut()
-            {
-                let mut sample: Vec<String> = last.split(':').map(str::to_string).collect();
-                for field in sample.iter_mut().take(3) {
-                    "0".clone_into(field);
-                }
-                *last = sample.join(":");
+    with_samples(
+        bytes,
+        |_| true,
+        |sample| {
+            for field in sample.iter_mut().take(3) {
+                "0".clone_into(field);
             }
-            fields.join(",")
-        })
-        .collect();
-    format!("{head}[HitObjects]{}", objects.join("\n")).into_bytes()
+        },
+    )
 }
 
 /// Three Exports with the default Copy options (sample sets copied too) from `master` (volumes
@@ -473,15 +465,7 @@ fn three_default_exports(name: &str, master_fixture: &str, curve: VolumeEnvelope
         ..crate::ExportOptions::default()
     };
     assert!(options.copy.copy_sample_sets && options.copy.copy_volumes, "the default Copy copies sets and volumes");
-    let mut runs = Vec::new();
-    for run in 1..=3 {
-        let details = rig.export(&options);
-        assert!(says(&details, "Level curve written"), "{details:?}");
-        let bytes = rig.bytes().remove(0);
-        eprintln!("{name} run {run}: digest {} green lines {}", digest(&bytes), green_lines(&bytes));
-        runs.push(bytes);
-    }
-    eprintln!("{name} before: digest {} green lines {}", digest(&before), green_lines(&before));
+    let runs = export_three_times(&mut rig, &options, name, &before);
     assert_ne!(runs[0], before, "the curve reached the target");
     assert_ne!(object_sets(&runs[0]), object_sets(&before), "sample-set Copy wrote the master's sets");
 

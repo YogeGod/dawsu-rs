@@ -844,26 +844,9 @@ mod tests {
 
     #[test]
     fn timeline_playback_compensates_plugin_latency_samples_via_midi_lookahead() {
-        struct LatentProcessor {
-            latency: u32,
-            events: Arc<Mutex<Vec<Vec<ShmEvent>>>>,
-        }
-        impl DrumBlockProcessor for LatentProcessor {
-            fn process_block(&mut self, _sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-                self.events.lock().unwrap().push(events.to_vec());
-                left.fill(0.0);
-                right.fill(0.0);
-                true
-            }
-            fn latency_samples(&self) -> u32 {
-                self.latency
-            }
-        }
         let events = Arc::new(Mutex::new(Vec::new()));
-        let proc = LatentProcessor {
-            latency: 480, // 10.0 ms at 48 kHz
-            events: events.clone(),
-        };
+        // 480 samples are 10.0 ms at 48 kHz.
+        let proc = LatentRecorder { latency: 480, calls: events.clone() };
         let (handle, mut source) = DrumVstLiveHandle::new("vst3-pdc".into(), "Latent Kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
         handle.set_schedule(vec![DrumMidiCue { at_ms: 100.0, note: 24, velocity: 110 }]);
         let mut l = [0.0f32; 480];

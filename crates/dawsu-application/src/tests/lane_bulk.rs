@@ -118,8 +118,7 @@ fn remove_selected_lanes_is_one_undo_step() {
     let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
     select(&mut fx, &[clap.clone(), empty.clone()]);
     let rev = revision(&fx);
-    let path = fx.path.clone();
-    fx.app.delete_lanes(&path, &[clap.clone(), empty.clone()], rev).unwrap();
+    fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev).unwrap();
     assert!(hidden(&fx, &clap) && hidden(&fx, &empty));
     fx.app.command("undo");
     assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty), "one undo brings both back");
@@ -132,8 +131,7 @@ fn bulk_remove_skips_protected_lanes_and_undo_still_works() {
     let (clap, normal) = (fx.clap.clone(), fx.normal.clone());
     fx.app.set_normal_protection(true);
     let rev = revision(&fx);
-    let path = fx.path.clone();
-    fx.app.delete_lanes(&path, &[normal.clone(), clap.clone()], rev).unwrap();
+    fx.app.delete_lanes(&fx.path, &[normal.clone(), clap.clone()], rev).unwrap();
     assert!(hidden(&fx, &clap), "the clap lane goes");
     assert!(!hidden(&fx, &normal), "the protected hitnormal lane is skipped");
     assert!(fx.app.shell.status.contains("Skipped"), "the status names the skip: {}", fx.app.shell.status);
@@ -142,7 +140,7 @@ fn bulk_remove_skips_protected_lanes_and_undo_still_works() {
     assert!(!hidden(&fx, &clap));
     // A later edit is its own undo step again.
     let rev = revision(&fx);
-    fx.app.delete_lanes(&path, std::slice::from_ref(&clap), rev).unwrap();
+    fx.app.delete_lanes(&fx.path, std::slice::from_ref(&clap), rev).unwrap();
     fx.app.command("undo");
     assert!(!hidden(&fx, &clap));
 }
@@ -152,8 +150,7 @@ fn bulk_remove_with_a_stale_revision_changes_nothing() {
     let mut fx = fixture("bulk-remove-stale");
     let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
     let rev = revision(&fx);
-    let path = fx.path.clone();
-    assert!(fx.app.delete_lanes(&path, &[clap.clone(), empty.clone()], rev + 1).is_err());
+    assert!(fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev + 1).is_err());
     assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty));
     assert!(!fx.app.is_dirty());
     let _ = &fx.scratch;

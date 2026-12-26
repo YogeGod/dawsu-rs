@@ -2,7 +2,7 @@
 #![cfg(windows)]
 
 use super::*;
-use crate::bounce_plan::vst3_pack::{PackExportSettings, PackRequest, PackRow, plan_pack};
+use crate::bounce_plan::vst3_pack::{PackExportSettings, PackRequest, PackReview, PackRow, plan_pack};
 use crate::drum_vst::DrumVstLiveHandle;
 use crate::vst3::{Vst3Manager, Vst3PluginInfo, Vst3ScanReport};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
@@ -10,7 +10,6 @@ use dawsu_keysounding::KeysoundProject;
 use dawsu_keysounding::generate::SampleManifestEntry;
 use dawsu_test_support::Scratch;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
 
 const ID: &str = "00112233445566778899AABBCCDDEEFF";
 /// The sound of the file, and the one that a plug-in starts with (`REVG`).
@@ -120,12 +119,7 @@ impl Desk {
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while !done(&self.app) {
-            self.app.poll();
-            assert!(Instant::now() < deadline, "{what}: {} {:?}", self.app.status(), self.app.error());
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::until(&mut self.app, what, |app| done(app));
     }
 
     /// The plug-in of the first track, in dawsu!'s list of those that run.
@@ -201,10 +195,9 @@ fn a_file_that_is_no_plug_in_never_reaches_the_host() {
         duration_ms: 100.0,
         usage_count: 1,
     };
-    let manifest = [entry];
-    let job = prepare_keysound_render_job(app, &manifest).unwrap();
+    let job = prepare_keysound_render_job(app, &[entry]).unwrap();
     assert!(matches!(job.track_targets[&1].1, render::PreparedKeysoundTrack::Synth), "a bounce plays the built-in synth");
-    let clips = render_manifest_clips(app, &manifest, &Default::default()).unwrap();
+    let (clips, _) = render_manifest_clips_standalone(&job, &Default::default()).unwrap();
     assert!(!clips[0].is_empty());
     assert_eq!(desk.started(), 0);
 }
@@ -446,7 +439,7 @@ fn a_pack_is_not_made_when_the_instrument_keeps_its_settings_back() {
     desk.go();
     let path = desk.plug_in();
     let vst3 = &mut desk.app.plugins.vst3;
-    let id = vst3.load_instrument(path.clone(), Some(ID.into())).unwrap().id;
+    let id = vst3.load_instrument_at_rate(path.clone(), Some(ID.into()), 44_100).unwrap().id;
     let sound = vst3.take_shm(&id).unwrap().unwrap();
     let (kit, _source) = DrumVstLiveHandle::new(id, "Vital".into(), path.to_string_lossy().into_owned(), Some(ID.into()), false, Box::new(sound));
     desk.app.plugins.drum_vst = Some(kit);
@@ -457,7 +450,8 @@ fn a_pack_is_not_made_when_the_instrument_keeps_its_settings_back() {
     std::fs::create_dir_all(&folder).unwrap();
     let files = plan_pack(&[kick]);
     let request = PackRequest { preset_name: "My Kit".into(), folder: folder.clone(), files, replace: false, export_settings: PackExportSettings::default() };
-    assert_eq!(desk.app.start_vst3_pack(request), Err("Could not read the drum instrument settings.".to_string()));
+    let review = PackReview::check(request, desk.app.document().map(|d| d.path.as_path())).unwrap();
+    assert_eq!(desk.app.start_reviewed_vst3_pack(review), Err("Could not read the drum instrument settings.".to_string()));
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "no file is written");
 }
 

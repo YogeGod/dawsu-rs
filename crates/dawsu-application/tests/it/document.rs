@@ -1,18 +1,23 @@
 use dawsu_application::{Document, STANDARD_SILENT_WAV, save_document};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, file_names, wav16};
 
 const MAP: &[u8] = b"osu file format v14\r\n// untouched comment\r\n[General]\r\nMode:0\r\n[Metadata]\r\nTitle:Test\r\nVersion:Hard\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 fn clap() -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
-#[test]
-fn copied_map_edit_save_reopen_keeps_untouched_bytes_and_history() {
-    let scratch = Scratch::new("application-save");
+/// [`MAP`] in a folder of its own, read, with an unsaved clap on its circle.
+fn map_with_a_new_clap(name: &str) -> (Scratch, std::path::PathBuf, Document) {
+    let scratch = Scratch::new(name);
     let path = scratch.path("test.osu");
     std::fs::write(&path, MAP).unwrap();
     let mut d = Document::read(&path).unwrap();
     d.composer.add(1000.0, clap(), 80, 5.0);
+    (scratch, path, d)
+}
+#[test]
+fn copied_map_edit_save_reopen_keeps_untouched_bytes_and_history() {
+    let (scratch, path, d) = map_with_a_new_clap("application-save");
     let result = save_document(&d, scratch.path("backups")).unwrap();
     assert!(result.problems.is_empty());
     let bytes = std::fs::read(&path).unwrap();
@@ -23,11 +28,7 @@ fn copied_map_edit_save_reopen_keeps_untouched_bytes_and_history() {
 }
 #[test]
 fn external_edit_is_preserved_and_not_reported_as_a_successful_save() {
-    let scratch = Scratch::new("application-conflict");
-    let path = scratch.path("test.osu");
-    std::fs::write(&path, MAP).unwrap();
-    let mut d = Document::read(&path).unwrap();
-    d.composer.add(1000.0, clap(), 80, 5.0);
+    let (scratch, path, d) = map_with_a_new_clap("application-conflict");
     std::fs::write(&path, b"external editor wrote this").unwrap();
     assert!(save_document(&d, scratch.path("backups")).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"external editor wrote this");
@@ -35,11 +36,7 @@ fn external_edit_is_preserved_and_not_reported_as_a_successful_save() {
 }
 #[test]
 fn undo_after_save_can_be_saved_again_without_losing_the_undo() {
-    let scratch = Scratch::new("application-save-undo-save");
-    let path = scratch.path("test.osu");
-    std::fs::write(&path, MAP).unwrap();
-    let mut d = Document::read(&path).unwrap();
-    d.composer.add(1000.0, clap(), 80, 5.0);
+    let (scratch, path, mut d) = map_with_a_new_clap("application-save-undo-save");
     let first = save_document(&d, scratch.path("backups")).unwrap();
     d.file = first.file;
     d.composer.mark_saved();
@@ -51,13 +48,7 @@ fn undo_after_save_can_be_saved_again_without_losing_the_undo() {
 }
 
 fn sample(path: &std::path::Path, data: &[i16]) {
-    let size = (data.len() * 2) as u32;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + size).to_le_bytes());
-    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-    wav.extend(size.to_le_bytes());
-    wav.extend(data.iter().flat_map(|value| value.to_le_bytes()));
-    std::fs::write(path, wav).unwrap();
+    std::fs::write(path, wav16(48_000, 1, data)).unwrap();
 }
 
 #[test]
@@ -189,12 +180,6 @@ fn std_lane(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
 }
 
-fn file_names(root: &std::path::Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(root).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    names.sort();
-    names
-}
-
 fn assert_frames(path: &std::path::Path, expected: &[f32]) {
     let clip = dawsu_audio::decode(path).unwrap();
     let actual: Vec<f32> = clip.samples.chunks_exact(clip.channels).map(|frame| frame[0]).collect();
@@ -228,6 +213,12 @@ fn set_hits(d: &mut Document, time: f64, volume: i32, hits: Vec<(SampleIdentity,
     d.composer.apply("Set hits", |h| h.set_moment_state(id, volume, hits));
 }
 
+/// The skin's normal-hitnormal and these additions of the skin, all at 80%.
+fn set_skin_hits(d: &mut Document, time: f64, additions: &[(SampleSet, Hitsound)]) {
+    let sounds = std::iter::once(&(SampleSet::Normal, Hitsound::Normal)).chain(additions);
+    set_hits(d, time, 80, sounds.map(|&(set, sound)| (std_lane(set, sound, 0), 80)).collect());
+}
+
 fn sorted_hits(d: &Document, time: f64) -> Vec<SampleIdentity> {
     let mut hits: Vec<_> = d.composer.hitsounds().moment(moment_at(d, time)).hits().cloned().collect();
     hits.sort();
@@ -252,16 +243,11 @@ fn save_keeps_the_hitnormal_and_merges_the_finishes_into_one_file() {
     );
     let before = file_names(&root);
     let mut d = Document::read(&path).unwrap();
-    set_hits(
-        &mut d,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
-        ],
-    );
+    let draw = |d: &mut Document| {
+        let hits = [(SampleSet::Normal, Hitsound::Normal, 2), (SampleSet::Drum, Hitsound::Finish, 3), (SampleSet::Soft, Hitsound::Finish, 4)];
+        set_hits(d, 1000.0, 80, hits.map(|(set, sound, index)| (std_lane(set, sound, index), 80)).to_vec());
+    };
+    draw(&mut d);
     let saved = save_document(&d, scratch.path("backups")).unwrap();
     assert!(saved.problems.is_empty());
     let after = file_names(&root);
@@ -281,16 +267,7 @@ fn save_keeps_the_hitnormal_and_merges_the_finishes_into_one_file() {
     // Drawing the same sounds again and saving reuses index 5: same line, no new files.
     let bytes = std::fs::read(&path).unwrap();
     let mut again = Document::read(&path).unwrap();
-    set_hits(
-        &mut again,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
-        ],
-    );
+    draw(&mut again);
     save_document(&again, scratch.path("backups")).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(file_names(&root), after);
@@ -438,18 +415,12 @@ fn a_clap_only_merge_writes_a_blank_hitnormal_and_avoids_an_index_with_real_ones
     blank("normal-hitnormal5.wav");
 }
 
-fn sample_at(path: &std::path::Path, rate: u32, data: &[i16]) -> Vec<u8> {
-    let size = (data.len() * 2) as u32;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + size).to_le_bytes());
-    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    wav.extend(rate.to_le_bytes());
-    wav.extend((rate * 2).to_le_bytes());
-    wav.extend(b"\x02\0\x10\0data");
-    wav.extend(size.to_le_bytes());
-    wav.extend(data.iter().flat_map(|value| value.to_le_bytes()));
-    std::fs::write(path, &wav).unwrap();
-    wav
+/// Draws a hitnormal and two claps, each of another index, at this volume on the circle and saves.
+fn save_two_claps(scratch: &Scratch, path: &std::path::Path, volume: i32) {
+    let mut d = Document::read(path).unwrap();
+    let hits = [(SampleSet::Normal, Hitsound::Normal, 2), (SampleSet::Soft, Hitsound::Clap, 3), (SampleSet::Drum, Hitsound::Clap, 4)];
+    set_hits(&mut d, 1000.0, volume, hits.map(|(set, sound, index)| (std_lane(set, sound, index), volume)).to_vec());
+    save_document(&d, scratch.path("backups")).unwrap();
 }
 
 #[test]
@@ -461,19 +432,8 @@ fn a_merged_file_that_would_clip_raises_the_object_volume_instead() {
         "0,500,4,1,0,100,1,0",
         &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
     );
-    let mut d = Document::read(&path).unwrap();
     // Two claps at 0.75 and 50% each: 0.75 in the editor, 1.5 in one file at 50%.
-    set_hits(
-        &mut d,
-        1000.0,
-        50,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 50),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 50),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 50),
-        ],
-    );
-    save_document(&d, scratch.path("backups")).unwrap();
+    save_two_claps(&scratch, &path, 50);
     let text = std::fs::read_to_string(&path).unwrap();
     // Owner Q3 (2026-12-10): both files are turned down by s = 0.96605 / 1.5 so the clap file
     // stays under -0.3 dBTP, and the volume rises to round(50 / s) = 78.
@@ -492,18 +452,7 @@ fn a_merge_that_would_clip_even_at_full_volume_is_turned_down_in_its_file() {
         "0,500,4,1,0,100,1,0",
         &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
     );
-    let mut d = Document::read(&path).unwrap();
-    set_hits(
-        &mut d,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
-        ],
-    );
-    save_document(&d, scratch.path("backups")).unwrap();
+    save_two_claps(&scratch, &path, 80);
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,1:2:5:100:\r\n"), "{text}");
     // 1.2 would be needed at 100%, which clips: the file is turned down under -0.3 dBTP instead,
@@ -518,19 +467,9 @@ fn a_role_file_with_one_sound_at_full_gain_is_its_source_unchanged() {
     let scratch = Scratch::new("application-save-role-copy");
     let (root, path) =
         mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[("soft-hitclap3.wav", &[4096]), ("drum-hitclap4.wav", &[4096])]);
-    let source = sample_at(&root.join("normal-hitnormal2.wav"), 44_100, &[8192, -8192, 4096]);
-    let mut d = Document::read(&path).unwrap();
-    set_hits(
-        &mut d,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
-        ],
-    );
-    save_document(&d, scratch.path("backups")).unwrap();
+    let source = wav16(44_100, 1, &[8192, -8192, 4096]);
+    std::fs::write(root.join("normal-hitnormal2.wav"), &source).unwrap();
+    save_two_claps(&scratch, &path, 80);
     assert_eq!(std::fs::read(root.join("normal-hitnormal5.wav")).unwrap(), source);
     assert_eq!(dawsu_audio::decode(&root.join("soft-hitclap5.wav")).unwrap().sample_rate, 48000);
 }
@@ -640,16 +579,7 @@ fn save_never_writes_unmodified_default_sound_copies_on_role_mix() {
         mapset(&scratch, "256,192,1000,1,0,1:0:3:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n", "0,500,4,1,0,80,1,0", &[("normal-hitnormal3.wav", &[8192])]);
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Normal, Hitsound::Normal, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80)]);
-    set_hits(
-        &mut d,
-        2000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 2000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Whistle)]);
     let report = save_document(&d, scratch.path("backups")).unwrap();
     assert!(report.problems.is_empty(), "{:?}", report.problems);
     let after = file_names(&root);
@@ -719,88 +649,22 @@ fn restore_project_hits_preserves_inherit_moment_volume_so_default_hits_save_zer
 #[test]
 fn issue_262_six_circle_cross_set_save_skips_same_slot_skin_and_packs_into_two_indexes() {
     let scratch = Scratch::new("application-save-issue-262-six-circles");
-    let objects = [
-        "256,192,1000,1,0,1:0:0:80:",
-        "256,192,2000,1,0,1:0:0:80:",
-        "256,192,3000,1,0,1:0:0:80:",
-        "256,192,4000,1,0,1:0:0:80:",
-        "256,192,5000,1,0,1:0:0:80:",
-        "256,192,6000,1,0,1:0:0:80:",
-    ]
-    .join("\r\n")
-        + "\r\n";
+    let objects: String = (1..=6).map(|second| format!("256,192,{second}000,1,0,1:0:0:80:\r\n")).collect();
     let (root, path) = mapset(&scratch, &objects, "0,500,4,1,0,80,1,0", &[]);
     let mut d = Document::read(&path).unwrap();
     // 6 circles using only default skin sounds from mixed sample sets at uniform 80% volume.
     // Circle 1: normal-hitnormal + soft-hitclap + drum-hitwhistle -> slot soft: writes soft-hitwhistle2.wav (drum-whistle)
-    set_hits(
-        &mut d,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 1000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Whistle)]);
     // Circle 2: normal-hitnormal + soft-hitfinish + drum-hitclap -> slot soft: needs soft-hitfinish skin; writes soft-hitclap -> conflicts with C1's skin soft-hitclap, so packs onto index 3 (soft-hitclap3.wav)
-    set_hits(
-        &mut d,
-        2000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 2000.0, &[(SampleSet::Soft, Hitsound::Finish), (SampleSet::Drum, Hitsound::Clap)]);
     // Circle 3: normal-hitnormal + soft-hitclap + drum-hitfinish -> slot soft: shares index 2! writes soft-hitfinish2.wav
-    set_hits(
-        &mut d,
-        3000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 3000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Finish)]);
     // Circle 4: normal-hitnormal + drum-hitclap + drum-hitfinish + soft-hitwhistle -> slot drum: shares index 2! writes drum-hitwhistle2.wav
-    set_hits(
-        &mut d,
-        4000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 4000.0, &[(SampleSet::Drum, Hitsound::Clap), (SampleSet::Drum, Hitsound::Finish), (SampleSet::Soft, Hitsound::Whistle)]);
     // Circle 5: normal-hitnormal + drum-hitwhistle + drum-hitclap + soft-hitfinish -> slot drum: shares index 3! (conflicts with C4's skin drum-hitfinish on index 2) writes drum-hitfinish3.wav
-    set_hits(
-        &mut d,
-        5000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 5000.0, &[(SampleSet::Drum, Hitsound::Whistle), (SampleSet::Drum, Hitsound::Clap), (SampleSet::Soft, Hitsound::Finish)]);
     // Circle 6: normal-hitnormal + normal-hitwhistle + normal-hitfinish + soft-hitclap -> slot normal: shares index 2! writes normal-hitclap2.wav
-    set_hits(
-        &mut d,
-        6000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Normal, Hitsound::Whistle, 0), 80),
-            (std_lane(SampleSet::Normal, Hitsound::Finish, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 6000.0, &[(SampleSet::Normal, Hitsound::Whistle), (SampleSet::Normal, Hitsound::Finish), (SampleSet::Soft, Hitsound::Clap)]);
 
     let report = save_document(&d, scratch.path("backups")).unwrap();
     assert!(report.problems.is_empty(), "{:?}", report.problems);
@@ -839,38 +703,11 @@ fn save_packing_respects_three_moment_skin_slot_sequence() {
     let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,80,1,0", &[]);
     let mut d = Document::read(&path).unwrap();
     // M1: normal-hitnormal + soft-hitclap (skin) + drum-hitwhistle (written as soft-hitwhistle2.wav)
-    set_hits(
-        &mut d,
-        1000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 1000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Whistle)]);
     // M2: normal-hitnormal + soft-hitclap (skin) + drum-hitfinish (written as soft-hitfinish2.wav on index 2)
-    set_hits(
-        &mut d,
-        2000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 2000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Finish)]);
     // M3: normal-hitnormal + soft-hitfinish (skin!) + drum-hitwhistle -> must NOT share index 2 -> index 3
-    set_hits(
-        &mut d,
-        3000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 3000.0, &[(SampleSet::Soft, Hitsound::Finish), (SampleSet::Drum, Hitsound::Whistle)]);
     let report = save_document(&d, scratch.path("backups")).unwrap();
     assert!(report.problems.is_empty(), "{:?}", report.problems);
     assert_eq!(file_names(&root), ["soft-hitfinish2.wav", "soft-hitwhistle2.wav", "soft-hitwhistle3.wav", "test.osu"]);
@@ -895,16 +732,7 @@ fn save_packing_keeps_fresh_custom_hitnormal_separate_from_skin_hitnormal() {
         ],
     );
     // M2 needs skin normal-hitnormal + skin soft-hitclap + drum-hitwhistle -> cannot share index 2 -> index 3.
-    set_hits(
-        &mut d,
-        2000.0,
-        80,
-        vec![
-            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
-            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
-            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
-        ],
-    );
+    set_skin_hits(&mut d, 2000.0, &[(SampleSet::Soft, Hitsound::Clap), (SampleSet::Drum, Hitsound::Whistle)]);
     let report = save_document(&d, scratch.path("backups")).unwrap();
     assert!(report.problems.is_empty(), "{:?}", report.problems);
     assert_eq!(file_names(&root), ["kick.wav", "normal-hitnormal2.wav", "soft-hitwhistle3.wav", "test.osu"]);

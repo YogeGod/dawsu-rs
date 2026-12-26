@@ -27,22 +27,18 @@ use dawsu_hitsounding::{
 };
 pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
 pub use rebuild_sources::instrument_groups;
-use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuiltKitSummary {
-    pub source: &'static str,
     pub kit_name: String,
     pub row_count: usize,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone)]
 pub enum DrumMapAction {
     LoadBuiltin {
         name: String,

@@ -11,13 +11,6 @@ fn normal_target(app: &Application) -> PathBuf {
     targets.iter().find(|path| path.to_string_lossy().ends_with(crate::practice::NORMAL_FILENAME)).cloned().unwrap_or_else(|| panic!("{targets:?}"))
 }
 
-/// `[Normal]` and the `[Easy]` copy of it a test adds to the practice mapset.
-fn normal_and_easy_targets(app: &Application) -> Vec<PathBuf> {
-    let targets = app.export_targets();
-    assert_eq!(targets.len(), 2, "{targets:?}");
-    targets
-}
-
 /// A fresh practice mapset in its own scratch folder, opened on `[Hard]`, with a drum clap added
 /// to the first circle (1000 ms) and not saved.
 fn edited(name: &str) -> (Scratch, Application, PathBuf) {
@@ -98,12 +91,7 @@ fn review_into(app: &mut Application, targets: Vec<PathBuf>, write_copies: bool)
 /// Writes the review `id` with backups in the scratch folder and waits for the write.
 fn write_review(scratch: &Scratch, app: &mut Application, id: u64) {
     app.run_export_in(id, scratch.path("export-backups")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline, "export did not finish");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(app);
 }
 
 /// `export_into_normal`, with every default copy the review lists written when `write_copies`.
@@ -269,7 +257,8 @@ fn a_repeat_export_into_two_targets_writes_the_copy_once() {
     std::fs::write(&easy, std::fs::read_to_string(&normal).unwrap().replace("Version: Normal", "Version: Easy")).unwrap();
     app.doc_session.document.as_mut().unwrap().add_difficulty(easy);
     let before = folder_samples(&root);
-    let targets = normal_and_easy_targets(&app);
+    let targets = app.export_targets();
+    assert_eq!(targets.len(), 2, "{targets:?}");
     let (id, _) = review_into(&mut app, targets, true);
     write_review(&scratch, &mut app, id);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);

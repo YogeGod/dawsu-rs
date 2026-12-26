@@ -93,50 +93,7 @@ pub trait ToolTarget {
     fn snap(&self, time: SongTime) -> SongTime;
     /// Every snapped time between `from` and `to` (inclusive of `snap(to)`), in drag order,
     /// so fast Draw drags never skip intermediate grid lines.
-    fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime> {
-        const DEDUP_MS: f64 = 1.0;
-        const MAX_STEPS: usize = 256;
-        let start = self.snap(from);
-        let end = self.snap(to);
-        if (end.ms() - start.ms()).abs() < DEDUP_MS {
-            return vec![end];
-        }
-        // If a tiny offset away from `start` isn't pulled back by `snap`, snapping is off.
-        let probe = SongTime::from_ms(start.ms() + 0.123);
-        if (self.snap(probe).ms() - probe.ms()).abs() < 1e-6 {
-            return vec![end];
-        }
-        let forward = end.ms() > start.ms();
-        let (lo, hi) = if forward { (start.ms(), end.ms()) } else { (end.ms(), start.ms()) };
-        let mut found = Vec::new();
-        let mut stack = vec![(lo, hi)];
-        while let Some((a, b)) = stack.pop() {
-            if found.len() >= MAX_STEPS || b - a < DEDUP_MS {
-                continue;
-            }
-            let mid = 0.5 * (a + b);
-            let s = self.snap(SongTime::from_ms(mid)).ms();
-            if s > a + DEDUP_MS && s < b - DEDUP_MS {
-                found.push(s);
-                stack.push((s, b));
-                stack.push((a, s));
-            }
-        }
-        found.sort_by(f64::total_cmp);
-        let mut steps: Vec<SongTime> = Vec::with_capacity(found.len() + 1);
-        for ms in found {
-            if steps.last().is_none_or(|prev| (ms - prev.ms()).abs() >= DEDUP_MS) {
-                steps.push(SongTime::from_ms(ms));
-            }
-        }
-        if !forward {
-            steps.reverse();
-        }
-        if steps.last().is_none_or(|prev| (end.ms() - prev.ms()).abs() >= DEDUP_MS) {
-            steps.push(end);
-        }
-        steps
-    }
+    fn snap_steps(&self, from: SongTime, to: SongTime) -> Vec<SongTime>;
     /// The snapped offset for dragging an item at `from` by `raw_ms`.
     fn snap_offset(&self, from: SongTime, raw_ms: f64) -> f64;
     /// Like [`Self::snap_offset`], flipping between `Grid` and `GridRelative`.

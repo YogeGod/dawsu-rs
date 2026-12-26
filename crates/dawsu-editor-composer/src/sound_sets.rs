@@ -140,17 +140,6 @@ impl Composer {
         kept
     }
 
-    /// Sets a placement's volume as one undo step: `hits` are its set's members at `gain`.
-    /// Members edited by hand keep their hits.
-    pub fn set_placement_gain(&mut self, id: u64, set_digest: &str, gain: i32, hits: &[SoundSetHit]) {
-        if self.hitsounds().placements().iter().any(|p| p.id == id) {
-            self.apply("Set saved hit volume", |h| {
-                h.update_placement(id, set_digest, gain, hits);
-            });
-            self.add_rows(hits.iter().map(|(_, lane, _)| lane));
-        }
-    }
-
     /// Puts a placement's edited members back as one undo step. With `current` (the set's
     /// digest and its hits at the placement's gain), members then follow the set's values.
     pub fn reset_placement(&mut self, id: u64, current: Option<(&str, &[SoundSetHit])>) {

@@ -174,14 +174,14 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
             let mut by_name = HashMap::new();
             for (i, s) in preset.samples.iter().enumerate() {
                 let wanted = s.file.clone().unwrap_or_else(|| format!("{}.wav", s.slot)).to_lowercase();
-                // The preset's file and the same stem as .wav/.ogg/.mp3 (as `find_files` does).
+                // The preset's file and the same stem as .wav/.ogg/.mp3.
                 by_name.insert(stem(&wanted).to_string(), i);
             }
             PresetMatch { preset, by_name }
         })
         .collect();
 
-    // Files per folder, counting one level of subfolders (as `find_files` looks).
+    // Files per folder, counting one level of subfolders.
     let mut folder_files: HashMap<&str, Vec<&str>> = HashMap::new();
     for e in entries {
         let dir = parent(&e.rel_path);

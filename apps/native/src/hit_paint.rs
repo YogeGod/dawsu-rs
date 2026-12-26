@@ -22,19 +22,6 @@ pub struct Mark {
 }
 
 /// The diamonds for hits `range` of a row: one per run of hits in the same pixel column.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn column_marks(
-    hits_ms: &[f64],
-    volumes: &[Option<i32>],
-    selected: &[bool],
-    rgb: &[Option<[u8; 3]>],
-    range: std::ops::Range<usize>,
-    ms_per_px: f64,
-    problem: impl Fn(f64) -> bool,
-) -> Vec<Mark> {
-    column_marks_with_merges(hits_ms, volumes, selected, rgb, range, ms_per_px, problem, |_| false, false)
-}
-
 #[expect(clippy::too_many_arguments, reason = "column aggregation inputs from timeline row slices")]
 pub fn column_marks_with_merges(
     hits_ms: &[f64],
@@ -198,7 +185,7 @@ pub fn paint_row_hits(
         let sound = row.piece.as_ref().and_then(|p| p.sound(mark.hit));
         let (radius, height) = sound.map_or((radius, height), |s| (radius * s.size, height * s.size));
         let lane_colour = sound.map_or(row.colour.as_deref(), |s| s.colour.as_deref());
-        let (base_colour, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, mark.volume, lane_colour, mark.rgb);
+        let base_colour = crate::event_color::resolve_hitsound_fill(mode, row.muted, mark.volume, lane_colour, mark.rgb);
         let base_colour = if pop_alpha < 1.0 { base_colour.gamma_multiply(pop_alpha) } else { base_colour };
         let light = if !row.muted && mark.volume.is_some() {
             hit_light_intensity(lighting.playhead_ms, mark.ms, lighting.playing, lighting.reduced_motion)
@@ -272,7 +259,7 @@ impl DragSource {
             let y = top + (self.rows[dest] as f32 + 0.5) * row_h;
             let vol = row.volumes.get(hit).copied().flatten();
             let rgb = row.hit_colors.get(hit).copied().flatten();
-            let (fill, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, row.colour.as_deref(), rgb);
+            let fill = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, row.colour.as_deref(), rgb);
             batch.push(x, y, radius, height, fill, stroke);
         }
     }
@@ -304,7 +291,7 @@ fn diamond_size(ms_per_px: f64, row_h: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mark, column_marks, diamond_size, mark_strokes};
+    use super::{Mark, column_marks_with_merges, diamond_size, mark_strokes};
 
     #[test]
     fn a_selected_problem_hit_shows_both_the_white_edge_and_the_red_ring() {
@@ -331,7 +318,7 @@ mod tests {
     use eframe::egui::{Color32, Pos2, Stroke};
 
     fn marks(hits: &[f64], vols: &[Option<i32>], sel: &[bool], ms_per_px: f64) -> Vec<Mark> {
-        column_marks(hits, vols, sel, &[], 0..hits.len(), ms_per_px, |_| false)
+        column_marks_with_merges(hits, vols, sel, &[], 0..hits.len(), ms_per_px, |_| false, |_| false, false)
     }
 
     #[test]
@@ -349,7 +336,7 @@ mod tests {
         let got = marks(&[0.0, 1.0, 2.0], &[None, Some(70), Some(70)], &[true, false, false], 10.0);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].ms, got[0].volume, got[0].selected), (2.0, Some(70), true));
-        let problems = column_marks(&[0.0, 1.0], &[Some(10), Some(5)], &[false, false], &[], 0..2, 10.0, |ms| ms == 1.0);
+        let problems = column_marks_with_merges(&[0.0, 1.0], &[Some(10), Some(5)], &[false; 2], &[], 0..2, 10.0, |ms| ms == 1.0, |_| false, false);
         assert!(problems[0].problem, "a problem on any member marks the column");
     }
 

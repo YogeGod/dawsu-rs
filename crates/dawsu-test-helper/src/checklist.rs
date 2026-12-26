@@ -280,14 +280,7 @@ pub struct BuildEntry {
     pub time_ms: u64,
 }
 
-impl BuildEntry {
-    /// The tick key of this build: the build id, plus the fingerprint for a dirty build.
-    pub fn key(&self) -> String {
-        build_key(&self.build, &self.fingerprint)
-    }
-}
-
-/// See [`BuildEntry::key`].
+/// The tick key of a build: the build id, plus the fingerprint for a dirty build.
 pub fn build_key(build: &str, fingerprint: &str) -> String {
     if fingerprint.is_empty() { build.to_owned() } else { format!("{build}-{}", &fingerprint[..fingerprint.len().min(8)]) }
 }

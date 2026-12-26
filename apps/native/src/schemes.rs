@@ -98,13 +98,6 @@ pub fn parse_css_color(value: &str) -> Option<Color32> {
     Some(Color32::from_rgba_unmultiplied(r, g, b, a))
 }
 
-/// Serializes a `Color32` back to `#rrggbb` (opaque) or `#rrggbbaa` (translucent) losslessly.
-#[cfg(test)]
-pub fn color_to_css(color: Color32) -> String {
-    let [r, g, b, a] = color.to_srgba_unmultiplied();
-    if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") }
-}
-
 /// `hexToRgb`: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb(...)`/`rgba(...)`; invalid is black.
 pub fn hex_to_rgb(hex: &str) -> (u8, u8, u8) {
     parse_css_rgba(hex).map_or((0, 0, 0), |(r, g, b, _)| (r, g, b))
@@ -957,13 +950,6 @@ mod tests {
         assert_eq!(parse_css_color("rgba(255,255,255,.26)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 66)));
         assert_eq!(parse_css_color("rgb(35, 40, 49)"), Some(Color32::from_rgb(35, 40, 49)));
         assert_eq!(parse_css_color("not-a-color"), None);
-        // Lossless round-trip for opaque & translucent colors.
-        for c in
-            [Color32::from_rgb(0x23, 0x28, 0x31), Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x40), Color32::from_rgba_unmultiplied(255, 255, 255, 66)]
-        {
-            let css = color_to_css(c);
-            assert_eq!(parse_css_color(&css), Some(c), "css={css}");
-        }
     }
 
     #[test]

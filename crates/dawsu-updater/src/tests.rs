@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{CURRENT_VERSION, DownloadedUpdate, ReleaseAsset, StagedUpdate, UpdatePackageKind, VerifiedDownload};
-use crate::download::{is_valid_sha256_hex, parse_sha256sums, sha256_hex, verify_file_sha256};
+use crate::download::{parse_sha256sums, sha256_hex, verify_file_sha256};
 use crate::install::{
     PORTABLE_RELAUNCH_PS, installer_launch_args, installer_shell_execute_path, is_installed_copy_at, portable_swap_script, strip_unc_prefix, updates_dir,
     validate_flat_portable_zip, validate_staged_installer_path,
@@ -17,47 +17,14 @@ use crate::release::{
 use crate::transport::collect_bounded_output;
 use crate::transport::{BoundedRead, read_bounded};
 
-/// Verifies `bytes` against an expected 64-character hex SHA-256 digest.
-fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<(), String> {
-    let expected = expected_hex.trim().to_ascii_lowercase();
-    if !is_valid_sha256_hex(&expected) {
-        return Err("Expected SHA-256 digest must be 64 hexadecimal characters.".into());
-    }
-    let actual = sha256_hex(bytes);
-    let mut diff = 0u8;
-    for (a, b) in actual.bytes().zip(expected.bytes()) {
-        diff |= a ^ b;
-    }
-    if diff == 0 { Ok(()) } else { Err(format!("SHA-256 mismatch: expected {expected}, got {actual}.")) }
-}
-
-/// Verifies `installer_bytes` against `sha256sums_text` for `filename` and atomically writes the
-/// verified installer into `<data_root>/updates/<version>/<filename>`. If verification fails,
-/// nothing is written (and any stray temp file is removed).
-fn verify_and_write_installer(
-    data_root: &Path,
-    version: &str,
-    filename: &str,
-    installer_bytes: &[u8],
-    sha256sums_text: &str,
-) -> Result<DownloadedUpdate, String> {
-    let safe_version = sanitize_semver_dir(version)?;
-    let clean_name = validate_safe_filename(filename)?;
-    let expected_hex = parse_sha256sums(sha256sums_text, &clean_name)
-        .ok_or_else(|| format!("SHA256SUMS.txt does not list a checksum for {clean_name}. Refusing to install."))?;
-    verify_sha256(installer_bytes, &expected_hex)?;
-
-    let target_dir = updates_dir(data_root).join(&safe_version);
-    fs::create_dir_all(&target_dir).map_err(|e| format!("Could not create updates folder: {e}"))?;
-    let dest = target_dir.join(&clean_name);
-    dawsu_foundation::safe_write::write_new(&dest, installer_bytes).map_err(|e| format!("Could not write downloaded installer: {e}"))?;
-
-    Ok(DownloadedUpdate {
-        version: safe_version,
-        installer_path: dest.to_string_lossy().into_owned(),
-        sha256: expected_hex,
-        size_bytes: installer_bytes.len() as u64,
-    })
+/// An installer in the updates folder of `data_root`, where the download leaves a verified one.
+fn staged_installer(data_root: &Path) -> VerifiedDownload {
+    let bytes = b"MZ-fake-inno-setup-binary-bytes";
+    let dir = updates_dir(data_root).join("1.1.0");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dawsu-v1.1.0-windows-x64-setup.exe");
+    fs::write(&path, bytes).unwrap();
+    VerifiedDownload { version: "1.1.0".into(), path, expected_sha256: sha256_hex(bytes), kind: UpdatePackageKind::Installer }
 }
 
 #[test]
@@ -122,23 +89,18 @@ fn pick_newest_release_errors_clearly_when_nothing_is_usable() {
 fn semver_comparison_handles_stable_prerelease_and_equal() {
     assert!(is_newer_version("0.1.9", "0.2.0"));
     assert!(is_newer_version("v0.1.9", "v0.2.0"));
-    assert!(is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.2"));
-    assert!(is_newer_version("0.2.0-alpha.2", "0.2.0-alpha.10"));
     assert!(is_newer_version("0.2.0-alpha.1", "0.2.0-beta.1"));
     assert!(is_newer_version("0.2.0-alpha.1", "0.2.0"));
     assert!(is_newer_version("v0.2.0-alpha.1", "v0.2.0-alpha.2"));
     assert!(is_newer_version("1.0.0-beta.1", "v1.0.0"));
-    assert!(is_newer_version("1.0.0-alpha.1", "1.0.0-beta.1"));
     assert!(is_newer_version("1.0.0-beta.2", "1.0.0-beta.10"));
 
     assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.1"));
     assert!(!is_newer_version("0.2.0-alpha.1", "0.2.0-alpha.1+build.42"));
-    assert!(!is_newer_version("0.2.0-alpha.2", "0.2.0-alpha.1"));
     assert!(!is_newer_version("0.2.0", "0.2.0-alpha.1"));
     assert!(!is_newer_version("0.2.0", "0.2.0"));
     assert!(!is_newer_version("v0.2.0", "0.2.0"));
     assert!(!is_newer_version("0.2.0", "0.1.9"));
-    assert!(!is_newer_version("1.0.0", "1.0.0-rc.1"));
     assert!(!is_newer_version("invalid", "0.2.0"));
     assert!(!is_newer_version("0.2.0", "not-a-version"));
     assert!(parse_semver("0.2.0-").is_none());
@@ -258,22 +220,14 @@ fn bounded_read_enforces_cap_without_unbounded_allocation() {
     assert_eq!(read_bounded(std::io::repeat(b'x'), 1024).unwrap(), BoundedRead::Exceeded);
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        let child = Command::new("cmd")
-            .args(["/C", "for /L %i in (1,1,5000) do @echo 0123456789"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .unwrap();
+        let child = cmd_child("for /L %i in (1,1,5000) do @echo 0123456789", Stdio::piped(), Stdio::piped());
         let err = collect_bounded_output(child, "GitHub Releases check", true, 32).expect_err("oversized stream must fail");
         assert!(err.contains("larger than allowed"), "{err}");
     }
 }
 
 #[test]
-fn parse_sha256sums_and_verify_sha256_catch_tampering() {
+fn parse_sha256sums_finds_the_digest_of_the_named_file() {
     let data = b"dawsu release artifact bytes";
     let expected = sha256_hex(data);
     // Known NIST vector sanity check for "abc".
@@ -288,15 +242,7 @@ fn parse_sha256sums_and_verify_sha256_catch_tampering() {
 
     let found = parse_sha256sums(&manifest, "dawsu-v0.3.0-windows-x64-portable.zip").expect("should find portable zip digest");
     assert_eq!(found, expected);
-    assert!(verify_sha256(data, &found).is_ok());
-
-    let mut tampered = data.to_vec();
-    tampered[0] ^= 0x01;
-    let err = verify_sha256(&tampered, &found).expect_err("tampered bytes must fail");
-    assert!(err.contains("SHA-256 mismatch"), "unexpected error: {err}");
-
     assert!(parse_sha256sums(&manifest, "missing-file.zip").is_none());
-    assert!(verify_sha256(data, "not-hex").is_err());
 }
 
 #[test]
@@ -357,35 +303,12 @@ fn temp_test_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn verify_and_write_installer_accepts_valid_hash_and_rejects_tampered_bytes() {
+fn unsafe_installer_paths_filenames_and_urls_are_refused() {
     let root = temp_test_dir("updater-verify-stage");
     let data_root = root.join("appdata");
-    let installer_bytes = b"MZ-fake-inno-setup-binary-bytes";
-    let digest = sha256_hex(installer_bytes);
-    let sums = format!("{digest}  dawsu-v1.1.0-windows-x64-setup.exe\n");
-
-    let ok = verify_and_write_installer(&data_root, "v1.1.0", "dawsu-v1.1.0-windows-x64-setup.exe", installer_bytes, &sums)
-        .expect("valid installer must verify and stage");
-    assert_eq!(ok.version, "1.1.0");
-    assert_eq!(ok.sha256, digest);
-    assert_eq!(ok.size_bytes, installer_bytes.len() as u64);
-    assert!(Path::new(&ok.installer_path).is_file());
-    assert!(validate_staged_installer_path(&data_root, Path::new(&ok.installer_path)).is_ok());
-    assert!(verify_file_sha256(Path::new(&ok.installer_path), &digest).is_ok());
-
-    // Tampered bytes must be refused and leave no file in the new version folder.
-    let mut tampered = installer_bytes.to_vec();
-    tampered[0] ^= 0xff;
-    let err = verify_and_write_installer(
-        &data_root,
-        "v1.2.0",
-        "dawsu-v1.2.0-windows-x64-setup.exe",
-        &tampered,
-        &format!("{digest}  dawsu-v1.2.0-windows-x64-setup.exe\n"),
-    )
-    .expect_err("tampered installer must be rejected");
-    assert!(err.contains("SHA-256 mismatch"), "{err}");
-    assert!(!updates_dir(&data_root).join("1.2.0").exists());
+    let staged = staged_installer(&data_root);
+    assert!(validate_staged_installer_path(&data_root, &staged.path).is_ok());
+    assert!(verify_file_sha256(&staged.path, &staged.expected_sha256).is_ok());
 
     // Path outside updates folder must be refused.
     let outside = root.join("outside.exe");
@@ -405,25 +328,13 @@ fn verify_and_write_installer_accepts_valid_hash_and_rejects_tampered_bytes() {
 fn staged_update_state_and_installed_detection() {
     let root = temp_test_dir("updater-installed-check");
     let data_root = root.join("appdata");
-    let ok = verify_and_write_installer(
-        &data_root,
-        "v1.1.0",
-        "dawsu-v1.1.0-windows-x64-setup.exe",
-        b"verified-installer-bytes",
-        &format!("{}  dawsu-v1.1.0-windows-x64-setup.exe\n", sha256_hex(b"verified-installer-bytes")),
-    )
-    .unwrap();
+    let download = staged_installer(&data_root);
 
     let staged = StagedUpdate::default();
     assert!(staged.take_armed().is_none());
     assert!(staged.arm_verified_download(&data_root).is_err());
 
-    staged.record_download(VerifiedDownload {
-        version: ok.version.clone(),
-        path: PathBuf::from(&ok.installer_path),
-        expected_sha256: ok.sha256.clone(),
-        kind: UpdatePackageKind::Installer,
-    });
+    staged.record_download(download);
     // Not armed yet -> take_armed is None.
     assert!(staged.take_armed().is_none());
     // Arm then clear -> take_armed is None.

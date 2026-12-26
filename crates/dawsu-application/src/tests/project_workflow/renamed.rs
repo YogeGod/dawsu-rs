@@ -2,6 +2,7 @@
 //! opens under the new one.
 
 use super::drum_round_trip::{fixture, voices};
+use super::keep_my_edits::mine as before_the_new_circle;
 use super::*;
 use crate::MovedAnswer;
 use std::fs;
@@ -11,12 +12,6 @@ const AWAY: &str = "300,50,9000,1,0,0:0:0:0:\n";
 /// Twelve layered hits: enough circles to tell the difficulty by.
 fn clicks() -> String {
     (0..12).map(|n| format!("{0},Snare,100\n{0},Ride Bow,{1}\n", 1000 + 500 * n, 30 + n)).collect()
-}
-
-fn cold(scratch: &Scratch, path: &Path) -> Application {
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    open(&mut app, path.to_path_buf());
-    app
 }
 
 fn close(mut app: Application) {
@@ -41,10 +36,6 @@ fn renamed(path: &Path, version: &str) -> PathBuf {
     fs::write(&new, text).unwrap();
     fs::remove_file(path).unwrap();
     new
-}
-
-fn before_the_new_circle(app: &Application) -> Vec<(i64, String, i32)> {
-    voices(app).into_iter().filter(|voice| voice.0 < 9000).collect()
 }
 
 fn session(scratch: &Scratch, path: &Path) -> PathBuf {

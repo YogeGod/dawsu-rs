@@ -3,7 +3,7 @@
 //! `NewDiffAndOszTests.cs` at c81774e.
 
 use dawsu_osu_format::{OszChanges, OszExport, OszImport, OszLimits, export_osz, export_osz_with, import_osz};
-use dawsu_test_support::{Scratch, save_pack_dir};
+use dawsu_test_support::{Scratch, file_names as songs_entries, save_pack_dir};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -50,12 +50,6 @@ fn files(dir: &Path) -> Vec<(String, Vec<u8>)> {
     walk(dir, "", &mut out);
     out.sort();
     out
-}
-
-fn songs_entries(songs: &Path) -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(songs).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
-    v.sort();
-    v
 }
 
 #[test]

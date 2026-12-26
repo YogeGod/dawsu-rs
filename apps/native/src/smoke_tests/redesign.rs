@@ -1,28 +1,13 @@
 //! App redesign (2026-12-12): the hit placement pop, resizable side panels and the shared
 //! dialog and popover frames, driven through real pointer input.
 
-use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, palette_lock, total_hits};
+use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, drag, open_copied_map, palette_lock, press, total_hits};
 use crate::panel_sizes::{INSPECTOR, PanelSizes, SIDE};
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-
-fn press(h: &mut Harness<'_, crate::Native>, pos: egui::Pos2, pressed: bool) {
-    h.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    h.step();
-}
-
-fn drag(h: &mut Harness<'_, crate::Native>, from: egui::Pos2, to: egui::Pos2) {
-    h.input_mut().events.push(egui::Event::PointerMoved(from));
-    h.step();
-    press(h, from, true);
-    h.input_mut().events.push(egui::Event::PointerMoved(to));
-    h.step();
-    press(h, to, false);
-    h.run_steps(2);
-}
 
 /// Opens the fixture map with the Draw tool and returns an empty painted lane point at 1000 ms.
 fn draw_ready(scratch: &Scratch, reduced: bool) -> (Harness<'static, crate::Native>, egui::Pos2) {
@@ -120,9 +105,9 @@ fn side_panel_widths_are_clamped_and_saved() {
     let right = h.state().zones.right_zone.expect("Side Panel shown");
     // Far past both limits: the Inspector stops at its maximum, the Side Panel at its minimum.
     let from = left.right_center() - egui::vec2(3.0, 0.0);
-    drag(&mut h, from, from + egui::vec2(600.0, 0.0));
+    drag(&mut h, egui::PointerButton::Primary, from, from + egui::vec2(600.0, 0.0));
     let from = right.left_center() + egui::vec2(3.0, 0.0);
-    drag(&mut h, from, from + egui::vec2(600.0, 0.0));
+    drag(&mut h, egui::PointerButton::Primary, from, from + egui::vec2(600.0, 0.0));
     h.run_steps(2);
     let n = h.state();
     assert!((n.zones.left_inspector.unwrap().width() - INSPECTOR.1).abs() < 2.0, "Inspector clamps to {} px", INSPECTOR.1);

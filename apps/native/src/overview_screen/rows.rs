@@ -304,24 +304,12 @@ pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::view::View;
+    use super::super::marks::tests::{INSIDE, hit, mapping};
     use super::*;
-    use dawsu_application::mapset_overview::{OverviewHit, RowSource};
+    use dawsu_application::mapset_overview::RowSource;
     use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
-    use eframe::egui::pos2;
 
-    const INSIDE: Rect = Rect { min: pos2(100.0, 50.0), max: pos2(1100.0, 90.0) };
     const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xf5, 0xf5, 0xf7, GUIDE_ALPHA);
-
-    fn mapping(zoom: f32, duration: f64) -> Mapping {
-        let mut view = View::default();
-        view.set_zoom(zoom);
-        view.mapping(INSIDE.left(), INSIDE.width(), duration)
-    }
-
-    fn hit(ms: f64, volume: u8, mask: u64) -> OverviewHit {
-        OverviewHit(ms, volume, mask)
-    }
 
     #[test]
     fn expert_plus_region_shows_on_the_canvas() {
@@ -354,7 +342,6 @@ mod tests {
                 TIERS.iter().map(|&t| (format!("{t:?}"), region_colors(t, &p).0)).chain([("Master".to_string(), master_region_colors(&p).0)]).collect();
             for (name, fill) in &fills {
                 let worst = mark_colors().iter().map(|&mark| contrast(mark, *fill)).fold(f64::INFINITY, f64::min);
-                println!("{id:>9} {name:>10} fill {fill:?} worst mark {worst:.2}:1");
                 assert!(worst >= MARK_CONTRAST, "{id} {name}: a volume mark reads at {worst:.2}:1 on the region fill");
             }
         }
@@ -412,7 +399,6 @@ mod tests {
             let (master, _) = master_region_colors(&p);
             let (hard, _) = region_colors(Tier::Hard, &p);
             let apart = delta_e(master, hard);
-            println!("{id:>9} Master {master:?} Hard {hard:?} dE {apart:.1} {:.2}:1", contrast(master, hard));
             if apart < 10.0 || luminance(master) >= luminance(hard) || contrast(master, hard) < 1.25 {
                 alike.push(format!("{id}: dE {apart:.1}, {:.2}:1", contrast(master, hard)));
             }
@@ -495,7 +481,6 @@ mod tests {
             .collect();
         let meshes = |state: &mut State| rows.iter().map(|row| state.mesh(row, None, INSIDE, &m, &look(1., GUIDE), None)).collect::<Vec<_>>();
         let first = meshes(&mut state);
-        let start = std::time::Instant::now();
         let mut rebuilt = 0;
         for _ in 0..60 {
             for ((mesh, drawn), (original, count)) in meshes(&mut state).iter().zip(&first) {
@@ -503,7 +488,6 @@ mod tests {
                 rebuilt += usize::from(!Arc::ptr_eq(mesh, original));
             }
         }
-        eprintln!("60 unchanged frames, 6 x 2000 hits: {rebuilt} row rebuilds in {:?}", start.elapsed());
         assert_eq!(rebuilt, 0);
     }
 

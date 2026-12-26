@@ -34,11 +34,6 @@ impl Clock {
         cubic_in_out(self.way(now) as f32)
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_inwards(&self) -> bool {
-        self.inwards
-    }
-
     /// Goes the other way from where it is now.
     pub(crate) fn turn(&mut self, inwards: bool, now: f64) {
         if self.inwards != inwards {
@@ -83,7 +78,7 @@ mod tests {
             assert!(clock.is_done(moment + OUT_S) && last == 0.0);
             // And back in again.
             clock.turn(true, moment + 0.1);
-            assert!(clock.is_inwards() && !clock.is_done(moment + 0.1) && clock.is_done(moment + 0.1 + IN_S));
+            assert!(clock.inwards && !clock.is_done(moment + 0.1) && clock.is_done(moment + 0.1 + IN_S));
         }
     }
 

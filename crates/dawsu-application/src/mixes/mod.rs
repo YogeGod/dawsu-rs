@@ -403,24 +403,8 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let ledger = Pending::for_mapset(&scratch.path("data"), &root).ledger().unwrap();
         let staged = [
-            StagedMix {
-                path: root.join("dawsu-mix-a-1.wav"),
-                wav: vec![1],
-                reuse: false,
-                overwrite_digest: None,
-                index: None,
-                notes: MixNotes::default(),
-                default_copy: None,
-            },
-            StagedMix {
-                path: root.join("dawsu-mix-b-1.wav"),
-                wav: vec![2],
-                reuse: false,
-                overwrite_digest: None,
-                index: None,
-                notes: MixNotes::default(),
-                default_copy: None,
-            },
+            StagedMix::pending_with_overwrite(&root, "dawsu-mix-a-1.wav", vec![1], false),
+            StagedMix::pending_with_overwrite(&root, "dawsu-mix-b-1.wav", vec![2], false),
         ];
         let publication = publish(&staged, Some(&ledger), &|| false).unwrap();
         // One file can't be removed: it stays, and so does its entry, so a cleanup can retry it.
@@ -460,26 +444,7 @@ mod tests {
         // The ledger already lists c.wav from an earlier write; this publish lists it again and
         // then fails on its second file.
         ledger.add(&[crate::pending::PendingSample { name: "c.wav".into(), sha256: sha256_hex(&[7]) }]).unwrap();
-        let staged = [
-            StagedMix {
-                path: root.join("c.wav"),
-                wav: vec![3],
-                reuse: false,
-                overwrite_digest: None,
-                index: None,
-                notes: MixNotes::default(),
-                default_copy: None,
-            },
-            StagedMix {
-                path: root.join("c.wav"),
-                wav: vec![3],
-                reuse: false,
-                overwrite_digest: None,
-                index: None,
-                notes: MixNotes::default(),
-                default_copy: None,
-            },
-        ];
+        let staged = [StagedMix::pending_with_overwrite(&root, "c.wav", vec![3], false), StagedMix::pending_with_overwrite(&root, "c.wav", vec![3], false)];
         assert!(publish(&staged, Some(&ledger), &|| false).is_err());
         let entries: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| (entry.name, entry.sha256)).collect();
         assert_eq!(entries, [("c.wav".to_string(), sha256_hex(&[7]))], "the earlier entry is back as it was");
@@ -542,23 +507,9 @@ mod tests {
             panic!("Generate planned nothing");
         };
         let settings = ExportSettings { pair_samples: true, ..ExportSettings::default() };
-        let (file, mixes) = stage_in_file(
-            hits,
-            file,
-            &problems,
-            map.parent().unwrap(),
-            Path::new(""),
-            &[],
-            Placement::OnObjects,
-            &[],
-            Some(&settings),
-            previous,
-            2,
-            MixFormat::Wav16,
-            &Pending::default(),
-            &|| false,
-        )
-        .unwrap();
+        let (file, mixes) =
+            stage_in_file(hits, file, &problems, map.parent().unwrap(), &[], Some(&settings), previous, 2, MixFormat::Wav16, &Pending::default(), &|| false)
+                .unwrap();
         (file, mixes.staged)
     }
 
@@ -621,9 +572,7 @@ mod tests {
     }
 
     fn tiny_wav(frame: i16) -> Vec<u8> {
-        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-        wav.extend(frame.to_le_bytes());
-        wav
+        dawsu_test_support::wav16(48_000, 1, &[frame])
     }
 
     fn clap(set: SampleSet, index: u32) -> SampleIdentity {

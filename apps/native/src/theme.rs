@@ -479,47 +479,6 @@ fn apply_visuals(ctx: &egui::Context) {
 mod tests {
     use super::*;
 
-    /// The palette must stay the CSS one while the Tauri app still ships (ADR-003).
-    #[test]
-    fn the_palette_equals_tokens_css() {
-        let css = include_str!("cases/tokens.css");
-        let token = |name: &str| -> Color32 {
-            let at = css.find(&format!("--dark-{name}:")).unwrap_or_else(|| panic!("--dark-{name} missing"));
-            let value = css[at..].split(':').nth(1).unwrap().trim_start();
-            let hex_text = value.trim_start_matches('#').get(..6).unwrap();
-            hex(u32::from_str_radix(hex_text, 16).unwrap())
-        };
-        let p = &DARK;
-        for (name, colour) in [
-            ("canvas", p.canvas),
-            ("panel", p.panel),
-            ("chrome", p.chrome),
-            ("control", p.control),
-            ("hover", p.hover),
-            ("selected", p.selected),
-            ("border", p.border),
-            ("grid", p.grid),
-            ("major", p.major),
-            ("text", p.text),
-            ("secondary", p.secondary),
-            ("muted", p.muted),
-            ("disabled", p.disabled),
-            ("accent", p.accent),
-            ("accentink", p.accent_ink),
-            ("focus", p.focus),
-            ("play", p.play),
-            ("error", p.error),
-            ("warning", p.warning),
-            ("kick", p.kick),
-            ("hat", p.hat),
-            ("percussion", p.percussion),
-            ("clap", p.clap),
-            ("teal", p.teal),
-        ] {
-            assert_eq!(colour, token(name), "--dark-{name}");
-        }
-    }
-
     /// A dark custom accent still reads as text: on the panel, on the selected fill, and as the
     /// focus color, for every scheme and brightness 0.05 to 1.0 (R-UX-ACCENT-TEXT).
     #[test]

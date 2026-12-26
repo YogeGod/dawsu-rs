@@ -4,12 +4,14 @@
 //! Ctrl+C / Ctrl+V as egui's `Copy` and `Paste` events (or `PasteImage` when the system clipboard
 //! holds only a picture), never as key presses, so the journeys send those too.
 
-use super::{CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, open_menu, replace_focused_text, selection_count, settle_jobs};
+use super::{
+    CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, press, queue_menu_item_click, replace_focused_text, selection_count, settle_jobs,
+};
 use crate::Native;
 use dawsu_editor::tools::ToolKind;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use std::sync::Arc;
 
 type H = Harness<'static, Native>;
@@ -56,7 +58,7 @@ fn selected(native: &Native) -> Vec<(i64, String)> {
 }
 
 /// The point over the lane grid at `ms` on display slot `slot` (0 = the top drum row).
-fn grid_point(h: &H, ms: f64, slot: f32) -> egui::Pos2 {
+pub(super) fn grid_point(h: &H, ms: f64, slot: f32) -> egui::Pos2 {
     let s = h.state();
     let g = s.view.drop_geom;
     egui::pos2(g.time_left + s.view.x_of(ms), g.rows_top + (slot + 0.5) * g.row_h)
@@ -69,11 +71,6 @@ fn clipboard(h: &mut H, event: egui::Event) {
     h.run_steps(2);
     h.input_mut().events.push(event);
     h.run_steps(2);
-}
-
-fn press(h: &mut H, pos: egui::Pos2, pressed: bool) {
-    h.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    h.run_steps(1);
 }
 
 fn drag(h: &mut H, from: egui::Pos2, to: egui::Pos2) {
@@ -321,24 +318,7 @@ fn step_collecting_copy_text(h: &mut H, count: usize) -> Vec<String> {
 
 /// Clicks `Edit › <item>` and collects any system clipboard text emitted on the click frames.
 fn menu_copy_text(h: &mut H, item: &str) -> Vec<String> {
-    let (menu_rect, folded) = open_menu(h, "Edit");
-    let target = h
-        .query_all_by_label_contains(item)
-        .filter(|n| {
-            n.accesskit_node().label().is_some_and(|lbl| {
-                lbl == item || lbl.strip_prefix(item).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t'))
-            })
-        })
-        .filter(|n| {
-            if folded {
-                (n.rect().left() - menu_rect.right()).abs() < 40.0
-            } else {
-                n.rect().top() >= menu_rect.bottom() - 2.0 && (n.rect().left() - menu_rect.left()).abs() < 120.0
-            }
-        })
-        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .unwrap_or_else(|| panic!("Edit › {item} not found in dropdown"));
-    target.click();
+    queue_menu_item_click(h, "Edit", item);
     step_collecting_copy_text(h, 3)
 }
 

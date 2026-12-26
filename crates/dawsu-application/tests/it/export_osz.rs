@@ -1,19 +1,10 @@
+use crate::poll_until_idle;
 use dawsu_application::Application;
 use dawsu_osu_format::{OszImport, OszLimits, import_osz};
 use dawsu_test_support::Scratch;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-fn poll_until_idle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.is_busy() {
-        assert!(Instant::now() < deadline, "timed out waiting for background job");
-        app.poll();
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-fn minimal_osu(artist: &str, title: &str) -> String {
+pub(super) fn minimal_osu(artist: &str, title: &str) -> String {
     format!(
         "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:{title}\nArtist:{artist}\nCreator:Tester\nVersion:Normal\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
     )
@@ -43,32 +34,22 @@ fn suggested_osz_filename_sanitizes_metadata_and_falls_back_to_folder_name() {
     let mut app = Application::headless();
     assert_eq!(app.suggested_osz_filename(), None, "no document open");
 
-    // 1. Artist + Title with forbidden Windows characters and trailing dots.
-    let dir1 = scratch.path("12345 Fallback Name");
-    std::fs::create_dir_all(&dir1).unwrap();
-    let map1 = dir1.join("Map.osu");
-    std::fs::write(&map1, minimal_osu("Camellia", "Exit: <Earth?> *A/B\\C|D\"E...")).unwrap();
-    app.request_open(map1);
-    poll_until_idle(&mut app);
-    assert_eq!(app.suggested_osz_filename().as_deref(), Some("Camellia - Exit Earth ABCDE.osz"));
-
-    // 2. Blank Artist & Title falls back to sanitized mapset folder name.
-    let dir2 = scratch.path("My Mapset Folder");
-    std::fs::create_dir_all(&dir2).unwrap();
-    let map2 = dir2.join("Blank.osu");
-    std::fs::write(&map2, minimal_osu("", "")).unwrap();
-    app.request_open(map2);
-    poll_until_idle(&mut app);
-    assert_eq!(app.suggested_osz_filename().as_deref(), Some("My Mapset Folder.osz"));
-
-    // 3. Reserved Windows device name (CON) falls back to folder name.
-    let dir3 = scratch.path("SafeFolder");
-    std::fs::create_dir_all(&dir3).unwrap();
-    let map3 = dir3.join("Reserved.osu");
-    std::fs::write(&map3, minimal_osu("CON", "")).unwrap();
-    app.request_open(map3);
-    poll_until_idle(&mut app);
-    assert_eq!(app.suggested_osz_filename().as_deref(), Some("SafeFolder.osz"));
+    for (folder, file, artist, title, expected) in [
+        // Artist + Title with forbidden Windows characters and trailing dots.
+        ("12345 Fallback Name", "Map.osu", "Camellia", "Exit: <Earth?> *A/B\\C|D\"E...", "Camellia - Exit Earth ABCDE.osz"),
+        // Blank Artist & Title falls back to sanitized mapset folder name.
+        ("My Mapset Folder", "Blank.osu", "", "", "My Mapset Folder.osz"),
+        // Reserved Windows device name (CON) falls back to folder name.
+        ("SafeFolder", "Reserved.osu", "CON", "", "SafeFolder.osz"),
+    ] {
+        let folder = scratch.path(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let map = folder.join(file);
+        std::fs::write(&map, minimal_osu(artist, title)).unwrap();
+        app.request_open(map);
+        poll_until_idle(&mut app);
+        assert_eq!(app.suggested_osz_filename().as_deref(), Some(expected), "{file}");
+    }
 }
 
 #[test]

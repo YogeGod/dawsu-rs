@@ -4,9 +4,9 @@
 //! `DAWSU_CORPUS="E:/path/to/corpus" DAWSU_CORPUS_COUNT=5 cargo test --release -p dawsu-native --bin dawsu-native smoke_tests::corpus_sweep -- --ignored --nocapture`
 //! Replay a specific seed with `DAWSU_SEED=<seed>`.
 
-use super::corpus_sampler::{StageOptions, corpus_index, replay_hint, resolve_corpus_count, resolve_seed, sample_paths, stage_mapset};
+use super::corpus_sampler::{corpus_index, replay_hint, resolve_corpus_count, resolve_seed, sample_paths, stage_mapset};
 use super::{
-    CRAMPED_SIZE, CTRL, Scratch, assert_label_in_viewport, assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item,
+    CRAMPED_SIZE, CTRL, Scratch, assert_label_in_viewport, assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item, press,
     replace_focused_text, step_until, total_hits,
 };
 use eframe::egui;
@@ -34,10 +34,9 @@ fn open_or_skip_non_standard(harness: &mut egui_kittest::Harness<'_, crate::Nati
 fn click_canvas(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2) {
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    press(harness, pos, true);
+    press(harness, pos, false);
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-    harness.run_steps(2);
 }
 
 /// Waits for Export preview to settle. Returns `Ok(true)` when a preview arrived,
@@ -90,10 +89,7 @@ fn find_empty_lane_click_point(harness: &egui_kittest::Harness<'_, crate::Native
 #[test]
 #[ignore = "requires DAWSU_CORPUS pointing to a read-only ranked beatmap corpus"]
 fn corpus_sweep_ui_journeys_on_ranked_maps() {
-    let Some(pool) = corpus_index() else {
-        eprintln!("[corpus_sweep] DAWSU_CORPUS is unset or not a directory; skipping.");
-        return;
-    };
+    let pool = corpus_index().expect("set DAWSU_CORPUS to a folder of copied maps");
     assert!(!pool.is_empty(), "DAWSU_CORPUS contained zero .osu files");
 
     let seed = resolve_seed();
@@ -112,7 +108,7 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
         let hint = replay_hint(seed, count, source);
         let map_start = Instant::now();
         let scratch = Scratch::new(&format!("kittest-corpus-{idx}"));
-        let staged = stage_mapset(&scratch, "mapset", source, StageOptions::default());
+        let staged = stage_mapset(&scratch, "mapset", source);
         let sibling_bytes_before: Vec<(PathBuf, Vec<u8>)> =
             staged.staged_siblings.iter().map(|p| (p.clone(), fs::read(p).expect("read staged sibling"))).collect();
 
@@ -281,10 +277,7 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
 #[test]
 #[ignore = "requires DAWSU_CORPUS pointing to a read-only ranked beatmap corpus"]
 fn corpus_sweep_export_write_on_ranked_multi_diff_maps() {
-    let Some(pool) = corpus_index() else {
-        eprintln!("[corpus_export_sweep] DAWSU_CORPUS is unset or not a directory; skipping.");
-        return;
-    };
+    let pool = corpus_index().expect("set DAWSU_CORPUS to a folder of copied maps");
     let seed = resolve_seed();
     let count = resolve_corpus_count();
     let sampled = sample_paths(pool, count, seed);
@@ -293,7 +286,7 @@ fn corpus_sweep_export_write_on_ranked_multi_diff_maps() {
     for (idx, source) in sampled.iter().enumerate() {
         let hint = replay_hint(seed, count, source);
         let scratch = Scratch::new(&format!("kittest-corpus-export-{idx}"));
-        let staged = stage_mapset(&scratch, "mapset", source, StageOptions::default());
+        let staged = stage_mapset(&scratch, "mapset", source);
         if staged.staged_siblings.is_empty() {
             continue;
         }
@@ -328,5 +321,6 @@ fn corpus_sweep_export_write_on_ranked_multi_diff_maps() {
             exported += 1;
         }
     }
+    assert!(exported > 0, "seed={seed}: no map was exported, all of these were skipped: {sampled:?}");
     eprintln!("[corpus_export_sweep] DONE exported={exported}/{} | seed={seed}", sampled.len());
 }

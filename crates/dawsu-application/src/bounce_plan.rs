@@ -12,8 +12,6 @@ pub const OSZ_RANKING_LIMIT_BYTES: u64 = 10 * 1024 * 1024;
 pub const PER_NOTE_RENDER_TIMEOUT: Duration = Duration::from_secs(15);
 /// Minimum peak below which a rendered clip is flagged as silent.
 pub const SILENT_PEAK_THRESHOLD: f32 = 1e-6;
-/// Anti-click fade-out length in milliseconds applied when a choke group cuts a sample early.
-pub const CHOKE_FADE_OUT_MS: f64 = 10.0;
 
 /// Output audio format for bounced drum/keysound samples.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,38 +85,6 @@ pub fn uniform_batch_normalize(clips: &mut [Vec<f32>], target_dbfs: f32) -> Batc
         target_dbfs,
         silent_clip_indices,
     }
-}
-
-/// Truncates an interleaved stereo clip to `choke_duration_ms` with a 10 ms anti-click fade-out.
-pub fn apply_choke_fade(interleaved_stereo: &mut Vec<f32>, sample_rate: u32, choke_duration_ms: u32) {
-    let channels = 2usize;
-    if !interleaved_stereo.len().is_multiple_of(channels) {
-        interleaved_stereo.pop();
-    }
-    let max_frames = ((f64::from(choke_duration_ms) / 1000.0) * f64::from(sample_rate.max(1))).round() as usize;
-    let current_frames = interleaved_stereo.len() / channels;
-    if max_frames == 0 || max_frames >= current_frames {
-        return;
-    }
-    interleaved_stereo.truncate(max_frames * channels);
-    let fade_frames = ((CHOKE_FADE_OUT_MS / 1000.0) * f64::from(sample_rate.max(1))).round().max(1.0) as usize;
-    let fade_len = fade_frames.min(max_frames);
-    let fade_start = max_frames - fade_len;
-    for f in 0..fade_len {
-        let gain = 1.0 - ((f + 1) as f32 / fade_len as f32);
-        let base = (fade_start + f) * channels;
-        interleaved_stereo[base] *= gain;
-        interleaved_stereo[base + 1] *= gain;
-    }
-}
-
-/// Quantizes an optional choke duration in milliseconds to 25 ms buckets for bounce deduplication,
-/// ensuring choked open hats get their own key and never truncate unchoked open hats.
-pub fn quantize_choke_ms(choke_duration_ms: Option<u32>) -> Option<u32> {
-    choke_duration_ms.map(|ms| {
-        let clamped = ms.clamp(25, 4000);
-        ((clamped + 12) / 25) * 25
-    })
 }
 
 /// Extracts `bars` normalized peak bars (`0.0..=1.0`) for SVG waveform audition cards.
@@ -234,7 +200,7 @@ pub(crate) fn plan_osu_named_drum_export(
             rest = next;
         }
     }
-    let mut plan = crate::vst3::Vst3DrumExportPlan { mode, jobs: Vec::new(), assignments: Vec::new(), saved_files_vs_exact: saved };
+    let mut plan = crate::vst3::Vst3DrumExportPlan { jobs: Vec::new(), assignments: Vec::new(), saved_files_vs_exact: saved };
     let mut names = Vec::new();
     for ((lane, strike), indices) in groups {
         let mut group_hits: Vec<_> = indices.iter().map(|&i| hits[i].clone()).collect();
@@ -256,7 +222,6 @@ pub(crate) fn plan_osu_named_drum_export(
                 let volume = hits[indices[assignment.hit_index]].volume;
                 assignment.midi_velocity = velocity;
                 assignment.original_volume = volume;
-                assignment.tier_volume = volume;
                 let job = &mut part.jobs[assignment.job_index];
                 job.min_volume = job.min_volume.min(volume);
                 job.max_volume = job.max_volume.max(volume);
@@ -359,6 +324,7 @@ pub use crate::async_jobs::DrumConversionReview;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::standard as osu_lane;
 
     #[test]
     fn uniform_batch_normalize_preserves_velocity_dynamics_and_flags_silence() {
@@ -377,16 +343,6 @@ mod tests {
     }
 
     #[test]
-    fn choke_fade_truncates_with_smooth_tail_and_quantizes_dedup_key() {
-        let mut samples = vec![0.8f32; 48_000 * 2]; // 1000 ms stereo
-        apply_choke_fade(&mut samples, 48_000, 100);
-        assert_eq!(samples.len(), 4_800 * 2);
-        assert!(samples[samples.len() - 1].abs() < 0.01);
-        assert_eq!(quantize_choke_ms(Some(118)), Some(125));
-        assert_eq!(quantize_choke_ms(None), None);
-    }
-
-    #[test]
     fn vorbis_ogg_encodes_valid_ogg_header_and_budget_thresholds() {
         let samples = vec![0.25f32; 4800 * 2];
         let ogg = encode_vorbis_ogg(&samples, 48_000).unwrap();
@@ -398,22 +354,14 @@ mod tests {
     }
 
     #[test]
-    fn guards_non_finite_samples_odd_buffers_and_empty_ogg() {
+    fn guards_non_finite_samples_and_empty_ogg() {
         let mut clips = vec![vec![f32::NAN, f32::INFINITY, 0.25, -0.25]];
         let report = uniform_batch_normalize(&mut clips, -1.0);
         assert!(report.applied_gain_linear.is_finite() && report.applied_gain_linear > 1.0);
         assert!(clips[0].iter().all(|s| s.is_finite()));
 
-        let mut odd = vec![0.5f32; 48_000 * 2 + 1];
-        apply_choke_fade(&mut odd, 48_000, 100);
-        assert_eq!(odd.len(), 4_800 * 2);
-
         assert!(encode_vorbis_ogg(&[], 48_000).is_err());
         assert!(encode_vorbis_ogg(&[0.1; 1000], 4_000).is_err());
-    }
-
-    fn osu_lane(set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32) -> dawsu_foundation::SampleIdentity {
-        dawsu_foundation::SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }
     }
 
     fn hit(pitch: u8, volume: u8, name: &str) -> crate::vst3::Vst3DrumHit {

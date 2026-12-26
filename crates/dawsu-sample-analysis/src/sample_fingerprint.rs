@@ -1,5 +1,5 @@
 //! Offline sample fingerprinting, persistent cache (`.dawsufp`), tag classification, and
-//! acoustic similarity ranking for the Sample Browser.
+//! acoustic similarity for the Sample Browser.
 use crate::drum_classify::{AcousticFeatures, extract_features, sample_tag};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -8,7 +8,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Decode at most 1.5 seconds (@ 48 kHz) per sample so multi-minute background songs never OOM.
 pub const MAX_FINGERPRINT_FRAMES: usize = 72_000;
-pub const MAX_QUERY_RESULTS: usize = 500;
 pub const FINGERPRINT_DIM: usize = 11;
 /// 4: the drum tags follow the new rules in `drum_classify`.
 const CACHE_VERSION: u32 = 4;
@@ -30,24 +29,6 @@ struct PersistedCache {
     entries: Vec<SampleFingerprint>,
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SampleQueryHit {
-    pub rel_path: String,
-    pub tag: String,
-    pub duration_ms: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub similarity: Option<f32>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SampleQueryResult {
-    pub total_indexed: usize,
-    pub tags: Vec<String>,
-    pub entries: Vec<SampleQueryHit>,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct SampleFingerprintIndex {
     entries: Vec<SampleFingerprint>,
@@ -55,14 +36,6 @@ pub struct SampleFingerprintIndex {
 }
 
 impl SampleFingerprintIndex {
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     pub fn entry(&self, rel_path: &str) -> Option<&SampleFingerprint> {
         self.by_path.get(rel_path).and_then(|&idx| self.entries.get(idx))
     }
@@ -169,51 +142,6 @@ impl SampleFingerprintIndex {
         }
         index
     }
-
-    pub fn query(&self, tag: Option<&str>, similar_to: Option<&str>, filter: Option<&str>, limit: usize) -> SampleQueryResult {
-        let cap = limit.clamp(1, MAX_QUERY_RESULTS);
-        let filter_lower = filter.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_lowercase);
-        let tag_filter = tag.map(str::trim).filter(|s| !s.is_empty());
-        let anchor = similar_to.map(str::trim).filter(|s| !s.is_empty()).and_then(|rel| self.entry(rel));
-
-        let mut tags_set = Vec::new();
-        for entry in &self.entries {
-            if !tags_set.contains(&entry.tag) {
-                tags_set.push(entry.tag.clone());
-            }
-        }
-        tags_set.sort();
-
-        let mut scored: Vec<(f32, &SampleFingerprint)> = self
-            .entries
-            .iter()
-            .filter(|entry| {
-                tag_filter.is_none_or(|wanted| entry.tag.eq_ignore_ascii_case(wanted))
-                    && filter_lower.as_deref().is_none_or(|needle| entry.rel_path.to_ascii_lowercase().contains(needle))
-            })
-            .map(|entry| {
-                let sim = anchor.map_or(1.0, |ref_fp| similarity_score(&ref_fp.vector, &entry.vector));
-                (sim, entry)
-            })
-            .collect();
-
-        if anchor.is_some() {
-            scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.rel_path.cmp(&b.1.rel_path)));
-        }
-        scored.truncate(cap);
-
-        let entries = scored
-            .into_iter()
-            .map(|(sim, entry)| SampleQueryHit {
-                rel_path: entry.rel_path.clone(),
-                tag: entry.tag.clone(),
-                duration_ms: entry.duration_ms,
-                similarity: anchor.map(|_| sim),
-            })
-            .collect();
-
-        SampleQueryResult { total_indexed: self.entries.len(), tags: tags_set, entries }
-    }
 }
 
 pub(crate) fn features_to_vector(f: Option<AcousticFeatures>) -> [f32; FINGERPRINT_DIM] {
@@ -273,32 +201,14 @@ fn system_time_to_ms(ts: SystemTime) -> i128 {
 mod tests {
     use super::*;
 
-    fn encode_test_wav(path: &Path, rate: u32, synth: impl FnMut(usize) -> f32, frames: usize) {
-        let samples: Vec<f32> = (0..frames).map(synth).collect();
-        std::fs::write(path, encode_mono_pcm16_wav(&samples, rate)).unwrap();
-    }
-
     /// Same bytes as `dawsu_application::sample_checks::encode_pcm16_wav` for one channel.
-    fn encode_mono_pcm16_wav(samples: &[f32], rate: u32) -> Vec<u8> {
-        let data_size = u32::try_from(samples.len() * 2).unwrap();
-        let mut wav = Vec::with_capacity(44 + data_size as usize);
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36 + data_size).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-        wav.extend_from_slice(&1u16.to_le_bytes());
-        wav.extend_from_slice(&rate.to_le_bytes());
-        wav.extend_from_slice(&(rate * 2).to_le_bytes());
-        wav.extend_from_slice(&2u16.to_le_bytes());
-        wav.extend_from_slice(&16u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_size.to_le_bytes());
-        for &value in samples {
+    fn encode_test_wav(path: &Path, rate: u32, synth: impl FnMut(usize) -> f32, frames: usize) {
+        let to_i16 = |value: f32| {
             let clamped = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
-            wav.extend_from_slice(&((clamped * 32768.0).round() as i16).to_le_bytes());
-        }
-        wav
+            (clamped * 32768.0).round() as i16
+        };
+        let samples: Vec<i16> = (0..frames).map(synth).map(to_i16).collect();
+        std::fs::write(path, dawsu_test_support::wav16(rate, 1, &samples)).unwrap();
     }
 
     #[test]
@@ -318,7 +228,7 @@ mod tests {
             4410,
         );
         let idx1 = SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200);
-        assert_eq!(idx1.len(), 1);
+        assert_eq!(idx1.entries.len(), 1);
         let fp1 = idx1.entry("punch.wav").unwrap().clone();
         assert_eq!(fp1.tag, "Kick");
 
@@ -345,47 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn similarity_search_ranks_kick_near_kick_and_filters_500_samples_under_50ms() {
-        let mut entries = Vec::with_capacity(500);
-        let kick_vec = [0.4, 0.75, 0.15, 0.05, 0.03, 0.02, 0.25, 0.20, 0.05, 0.04, 0.5];
-        let hat_vec = [0.25, 0.01, 0.02, 0.10, 0.35, 0.52, 0.95, 0.80, 0.65, 0.70, 0.7];
-        entries.push(SampleFingerprint {
-            rel_path: "kicks/anchor-kick.wav".into(),
-            size: 1000,
-            mtime_ms: 1,
-            tag: "Kick".into(),
-            duration_ms: 150.0,
-            vector: kick_vec,
-        });
-        entries.push(SampleFingerprint {
-            rel_path: "kicks/close-kick.wav".into(),
-            size: 1000,
-            mtime_ms: 1,
-            tag: "Kick".into(),
-            duration_ms: 150.0,
-            vector: [0.42, 0.72, 0.16, 0.06, 0.03, 0.03, 0.26, 0.21, 0.06, 0.04, 0.49],
-        });
-        for i in 2..500 {
-            entries.push(SampleFingerprint {
-                rel_path: format!("hats/hat-{i:03}.wav"),
-                size: 1000,
-                mtime_ms: 1,
-                tag: "Hat".into(),
-                duration_ms: 80.0,
-                vector: hat_vec,
-            });
-        }
-        let idx = SampleFingerprintIndex::from_entries(entries);
-        let t0 = std::time::Instant::now();
-        let res = idx.query(None, Some("kicks/anchor-kick.wav"), None, 500);
-        let elapsed = t0.elapsed();
-        assert_eq!(res.entries.len(), 500);
-        assert_eq!(res.entries[0].rel_path, "kicks/anchor-kick.wav");
-        assert_eq!(res.entries[1].rel_path, "kicks/close-kick.wav");
-        assert!(elapsed.as_millis() < 50, "500-item similarity query took {:?}", elapsed);
-    }
-
-    #[test]
     fn indexes_flac_files_and_supports_similarity_anchor_lookup() {
         let scratch = dawsu_test_support::Scratch::new("fp-flac");
         let lib = scratch.path("library");
@@ -396,8 +265,6 @@ mod tests {
         let idx = SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200);
         let entry = idx.entry("tight_snare.flac").expect("flac should be indexed");
         assert_eq!(entry.tag, "Snare");
-        let query = idx.query(Some("Snare"), Some("tight_snare.flac"), None, 50);
-        assert_eq!(query.entries.len(), 1);
-        assert_eq!(query.entries[0].rel_path, "tight_snare.flac");
+        assert_eq!(idx.similarity_between("tight_snare.flac", "tight_snare.flac"), Some(1.0));
     }
 }

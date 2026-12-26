@@ -40,19 +40,6 @@ mod tests {
     use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::path::Path;
-    use std::time::{Duration, Instant};
-
-    fn open_map(app: &mut Application, path: &Path) {
-        app.request_open(path.to_path_buf());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.is_busy() {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.error().is_none(), "{:?}", app.error());
-    }
 
     #[test]
     fn set_merges_detects_mixed_sets_and_invalidates_cache_on_edit() {
@@ -69,7 +56,9 @@ mod tests {
         assert!(app.set_merges().is_empty());
         assert!(!app.preferences().show_set_merges);
 
-        open_map(&mut app, &map);
+        app.request_open(map);
+        crate::tests::until(&mut app, "the map", |app| !app.is_busy());
+        assert!(app.error().is_none(), "{:?}", app.error());
         assert!(app.set_merges().is_empty(), "Normal hitnormal + Soft clap must not report a merge");
 
         // Add a Drum whistle at 1000 ms -> Soft clap + Drum whistle is an Additions merge.

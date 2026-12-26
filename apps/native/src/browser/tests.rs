@@ -1,24 +1,6 @@
 use super::*;
 use std::time::Duration;
 
-#[test]
-fn the_preview_helpers_equal_the_recorded_js() {
-    let c: serde_json::Value = serde_json::from_str(include_str!("../cases/browser.json")).unwrap();
-    for x in c["lengths"].as_array().unwrap() {
-        assert_eq!(preview_length(x[0].as_f64().unwrap()), x[1].as_str().unwrap(), "{x}");
-    }
-    for x in c["bars"].as_array().unwrap() {
-        let peaks: Vec<f64> = x[0].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-        let want: Vec<(f64, f64, f64, f64)> = x[1]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|b| (b["x"].as_f64().unwrap(), b["y"].as_f64().unwrap(), b["width"].as_f64().unwrap(), b["height"].as_f64().unwrap()))
-            .collect();
-        assert_eq!(outline_bars(&peaks), want, "{x}");
-    }
-}
-
 /// Tauri's browser test: a sample dropped on a lane row replaces that lane's sample.
 #[test]
 fn a_dropped_sample_replaces_the_lane_s_sample() {
@@ -66,30 +48,37 @@ fn entries_sort_as_the_js_does() {
     assert_eq!(got, want);
 }
 
-#[test]
-fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_change() {
-    let scratch = dawsu_test_support::Scratch::new("browser-query-cache");
+/// The sample browser on a library folder with these samples.
+fn browser_on_library(scratch_name: &str, samples: [&str; 3]) -> (dawsu_test_support::Scratch, Application, Browser) {
+    let scratch = dawsu_test_support::Scratch::new(scratch_name);
     let lib = scratch.path("library");
     std::fs::create_dir_all(&lib).unwrap();
     let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    for name in ["kick.wav", "snare_tight.wav", "clap.wav"] {
+    for name in samples {
         std::fs::write(lib.join(name), wav).unwrap();
     }
-
     let mut app = Application::with_data_root(scratch.path("data"));
-    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
-    let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    app.update_preferences(|p| p.hitsound_library = Some(lib));
+    (scratch, app, Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() })
+}
+
+/// One frame of the browser in a 400 x 500 window.
+fn draw(ctx: &egui::Context, app: &mut Application, browser: &mut Browser) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0));
+    let input = egui::RawInput { screen_rect: Some(window), ..Default::default() };
+    ctx.run_ui(input, |ui| show(ui, app, None, browser)).textures_delta.clear();
+}
+
+#[test]
+fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_change() {
+    let (_scratch, mut app, mut browser) = browser_on_library("browser-query-cache", ["kick.wav", "snare_tight.wav", "clap.wav"]);
     let ctx = egui::Context::default();
-    let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
+    let mut frame = |browser: &mut Browser| draw(&ctx, &mut app, browser);
 
     // Wait for initial background scan to land.
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
-        ctx.run_ui(input(), |ui| {
-            show(ui, &mut app, None, &mut browser);
-        })
-        .textures_delta
-        .clear();
+        frame(&mut browser);
         if browser.cached_row_count() == 3 {
             break;
         }
@@ -102,49 +91,25 @@ fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_chan
         assert!(std::time::Instant::now() < deadline, "tags store did not load");
         std::thread::sleep(Duration::from_millis(5));
     }
-    ctx.run_ui(input(), |ui| {
-        show(ui, &mut app, None, &mut browser);
-    })
-    .textures_delta
-    .clear();
-    let rebuilds_after_scan = browser.cache_rebuilds();
+    frame(&mut browser);
+    let rebuilds_after_scan = browser.cache_rebuilds;
     for _ in 0..5 {
-        ctx.run_ui(input(), |ui| {
-            show(ui, &mut app, None, &mut browser);
-        })
-        .textures_delta
-        .clear();
+        frame(&mut browser);
     }
-    assert_eq!(browser.cache_rebuilds(), rebuilds_after_scan, "repeated unchanged frames must reuse memoized MediaQueryResult without re-sorting");
+    assert_eq!(browser.cache_rebuilds, rebuilds_after_scan, "repeated unchanged frames must reuse memoized MediaQueryResult without re-sorting");
 
     browser.query.search = "*snare*".into();
-    ctx.run_ui(input(), |ui| {
-        show(ui, &mut app, None, &mut browser);
-    })
-    .textures_delta
-    .clear();
-    assert_eq!(browser.cache_rebuilds(), rebuilds_after_scan + 1);
+    frame(&mut browser);
+    assert_eq!(browser.cache_rebuilds, rebuilds_after_scan + 1);
     assert_eq!(browser.cached_row_count(), 1);
 }
 
 #[test]
 fn facets_and_query_run_on_workers_and_the_list_keeps_its_rows_meanwhile() {
-    let scratch = dawsu_test_support::Scratch::new("browser-query-workers");
-    let lib = scratch.path("library");
-    std::fs::create_dir_all(&lib).unwrap();
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    for name in ["kick.wav", "snare_tight.wav", "clap.wav"] {
-        std::fs::write(lib.join(name), wav).unwrap();
-    }
-    let mut app = Application::with_data_root(scratch.path("data"));
-    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
-    let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    let (_scratch, mut app, mut browser) = browser_on_library("browser-query-workers", ["kick.wav", "snare_tight.wav", "clap.wav"]);
     browser.jobs.no_wait = true;
     let ctx = egui::Context::default();
-    let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
-    let mut frame = |browser: &mut Browser| {
-        ctx.run_ui(input(), |ui| show(ui, &mut app, None, browser)).textures_delta.clear();
-    };
+    let mut frame = |browser: &mut Browser| draw(&ctx, &mut app, browser);
 
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while browser.cached_row_count() != 3 {
@@ -165,22 +130,12 @@ fn facets_and_query_run_on_workers_and_the_list_keeps_its_rows_meanwhile() {
 
 #[test]
 fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
-    let scratch = dawsu_test_support::Scratch::new("browser-smaller-rescan");
-    let lib = scratch.path("library");
-    std::fs::create_dir_all(&lib).unwrap();
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    for name in ["kick.wav", "snare_tight.wav", "zz_clap.wav"] {
-        std::fs::write(lib.join(name), wav).unwrap();
-    }
-    let mut app = Application::with_data_root(scratch.path("data"));
-    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
-    let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    let (scratch, mut app, mut browser) = browser_on_library("browser-smaller-rescan", ["kick.wav", "snare_tight.wav", "zz_clap.wav"]);
     browser.jobs.no_wait = true;
     let ctx = egui::Context::default();
-    let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
     // Every drawn frame: each shown row points at an entry of the shown source.
     let frame = |app: &mut Application, browser: &mut Browser| {
-        ctx.run_ui(input(), |ui| show(ui, app, None, browser)).textures_delta.clear();
+        draw(&ctx, app, browser);
         if let (Some(source), Some(cache)) = (browser.source.as_ref(), browser.query_cache.as_ref()) {
             let n = source.entries.as_slice().len();
             assert!(cache.result.rows.iter().all(|r| r.entry_index < n), "a row points past the {n} shown entries");
@@ -194,8 +149,8 @@ fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
         std::thread::sleep(Duration::from_millis(5));
     }
     // Sort so the last row is the last entry: the stale-row bug would point past the new end.
-    std::fs::remove_file(lib.join("snare_tight.wav")).unwrap();
-    std::fs::remove_file(lib.join("zz_clap.wav")).unwrap();
+    std::fs::remove_file(scratch.path("library/snare_tight.wav")).unwrap();
+    std::fs::remove_file(scratch.path("library/zz_clap.wav")).unwrap();
     let root = dawsu_application::media_pool::resolve_location_root(&app, &browser.location).unwrap();
     browser.services.pool.as_ref().unwrap().refresh(root);
     while browser.cached_row_count() != 1 {

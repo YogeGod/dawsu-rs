@@ -131,13 +131,7 @@ fn keysounds_track_alt_click_and_note_color_toolbar_roundtrip() {
     open_copied_map(&mut harness, map_path);
 
     // Enter Keysounds mode, add a track, and add a selected note.
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
-    {
-        let native = harness.state_mut();
-        native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
-    }
-    harness.run_steps(2);
+    super::keysounds_wave_c_export::keysounds_with_a_new_track(&mut harness);
     {
         let native = harness.state_mut();
         native.roll.run(&mut native.app, crate::roll::Ask::Add { start: 1000.0, length: 400.0, pitch: 60 });

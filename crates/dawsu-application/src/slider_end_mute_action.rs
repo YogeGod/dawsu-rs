@@ -62,7 +62,6 @@ impl Application {
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
     fn write_slider_map(scratch: &Scratch, name: &str) -> std::path::PathBuf {
         let text = concat!(
@@ -89,14 +88,8 @@ mod tests {
         let data = scratch.path("data");
         app.shell.data_root = data.clone();
         app.doc_session.project_root = Some(data.join("projects"));
-        app.request_open(path.to_path_buf());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy || app.doc_session.document.is_none() {
-            app.poll();
-            assert!(Instant::now() < deadline, "open did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, path);
+        assert!(app.document().is_some());
         app
     }
 

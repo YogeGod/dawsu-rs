@@ -90,6 +90,8 @@ impl Application {
                     if crate::original_snapshot::recovery_set::optional(&out_path)? != expected || !permitted() {
                         return Err("Cancelled or changed Keysounds destination.".into());
                     }
+                    // Each manifest sample is written before [Keysounds].osu, so no dangling sample
+                    // references are ever emitted.
                     let mut plan = plan;
                     let (written_names, guard) =
                         prepare_and_write_wavs(&folder, &backup_root, &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;

@@ -1,5 +1,6 @@
 //! Headless `egui_kittest` user-journey tests for Wave 4 (Cubase Media/Pool Search & Previewer).
 
+use super::sample_browser::show_library;
 use super::*;
 use crate::browser::{SampleDrag, SampleDrop, apply_drop, drop_action};
 use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
@@ -7,24 +8,7 @@ use dawsu_application::media_pool_query::{SortColumn, SortDirection};
 use std::path::Path;
 
 pub(super) fn write_wav(path: &Path, sample_rate: u32, channels: u16, bits: u16, frames: u32) {
-    let block_align = channels * (bits / 8);
-    let byte_rate = sample_rate * u32::from(block_align);
-    let data_size = frames * u32::from(block_align);
-    let riff_size = 36 + data_size;
-    let mut bytes = Vec::with_capacity(44 + data_size as usize);
-    bytes.extend_from_slice(b"RIFF");
-    bytes.extend_from_slice(&riff_size.to_le_bytes());
-    bytes.extend_from_slice(b"WAVE");
-    bytes.extend_from_slice(b"fmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&channels.to_le_bytes());
-    bytes.extend_from_slice(&sample_rate.to_le_bytes());
-    bytes.extend_from_slice(&byte_rate.to_le_bytes());
-    bytes.extend_from_slice(&block_align.to_le_bytes());
-    bytes.extend_from_slice(&bits.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&data_size.to_le_bytes());
+    let mut bytes = dawsu_test_support::wav_header(1, sample_rate, channels, bits, frames * u32::from(channels * (bits / 8)));
     // Fill with non-silent PCM so peak/outline & playback are non-zero.
     for i in 0..(frames as usize * usize::from(channels)) {
         let sample = ((i as f32 * 0.12).sin() * 14_000.0) as i16;
@@ -41,17 +25,7 @@ pub(super) fn write_wav(path: &Path, sample_rate: u32, channels: u16, bits: u16,
 }
 
 fn write_minimal_flac(path: &Path, sample_rate: u32, channels: u16, bps: u16, total_samples: u64) {
-    let mut flac = Vec::new();
-    flac.extend_from_slice(b"fLaC");
-    flac.push(0x80);
-    flac.extend_from_slice(&[0x00, 0x00, 34]);
-    flac.extend_from_slice(&4096u16.to_be_bytes());
-    flac.extend_from_slice(&4096u16.to_be_bytes());
-    flac.extend_from_slice(&[0; 6]);
-    let packed: u64 = (u64::from(sample_rate) << 44) | (u64::from(channels - 1) << 41) | (u64::from(bps - 1) << 36) | total_samples;
-    flac.extend_from_slice(&packed.to_be_bytes());
-    flac.extend_from_slice(&[0; 16]);
-    fs::write(path, flac).expect("write synthetic flac");
+    fs::write(path, dawsu_test_support::minimal_flac(sample_rate, channels, bps, total_samples)).expect("write synthetic flac");
 }
 
 #[test]
@@ -66,25 +40,13 @@ fn media_tab_wildcard_search_filters_sorting_and_cache_isolation() {
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-
-    // Wait for non-blocking background scan to populate rows.
-    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
-    harness.run_steps(3);
+    // It waits for the cache file inside scratch/data/media-pool (isolated from %LOCALAPPDATA%).
+    show_library(&mut harness, &scratch, &lib);
 
     // All 3 library entries should be visible in the sortable table.
     assert!(harness.query_by_label("snare_tight_04.wav").is_some());
     assert!(harness.query_by_label("kick_punch_01.wav").is_some());
     assert!(harness.query_by_label("snare_room.flac").is_some());
-
-    // Cache file landed inside scratch/data/media-pool (isolated from %LOCALAPPDATA%).
-    let cache_count = fs::read_dir(scratch.path("data/media-pool")).unwrap().count();
-    assert!(cache_count >= 1, "expected media pool cache under scratch/data");
 
     // Wildcard search `*snare*` filters out kick_punch_01.wav.
     harness.state_mut().browser.query.search = "*snare*".into();
@@ -172,16 +134,8 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     let initial_lanes = harness.state().scene.as_ref().unwrap().lanes.len();
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-        p.media_auto_play = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-
-    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
-    harness.run_steps(3);
+    harness.state_mut().app.update_preferences(|p| p.media_auto_play = true);
+    show_library(&mut harness, &scratch, &lib);
 
     // Click row with Auto-play ON -> background preview decodes and begins playing.
     harness.get_by_label("snare_tight_04.wav").click();
@@ -218,7 +172,7 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     harness.run_steps(3);
     harness.get_by_label("pad_loop.flac").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().browser.selected_key(), Some("pad_loop.flac"));
+    assert_eq!(harness.state().browser.selected_key.as_deref(), Some("pad_loop.flac"));
     assert!(harness.query_by_label("FLAC converts to WAV.").is_some());
     assert!(!harness.get_by_label("Add lane").accesskit_node().is_disabled(), "Add lane is enabled for FLAC now");
 }
@@ -252,9 +206,9 @@ fn media_tab_virtualized_keyboard_navigation_refresh_and_cramped_viewport() {
     for step in 0..22 {
         harness.key_press(egui::Key::ArrowDown);
         harness.run_steps(2);
-        assert!(harness.state().browser.row_focused, "lost keyboard focus at step {step}, selected={:?}", harness.state().browser.selected_key());
+        assert!(harness.state().browser.row_focused, "lost keyboard focus at step {step}, selected={:?}", harness.state().browser.selected_key.as_deref());
     }
-    assert_eq!(harness.state().browser.selected_key(), Some("sample_22.wav"));
+    assert_eq!(harness.state().browser.selected_key.as_deref(), Some("sample_22.wav"));
 
     // Modify sample_00.wav after >= 45 ms NTFS tick and click Refresh -> updated cache rescans.
     std::thread::sleep(Duration::from_millis(45));
@@ -300,15 +254,12 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     assert!(harness.state().browser.pending_imports.is_empty(), "the map's own file needs no staging");
 
     // Custom Folder sample assigns cleanly via SampleDrag -> apply_drop.
-    let updated_lane_key = {
-        harness.run_steps(2);
-        let scene = harness.state().scene.as_ref().unwrap();
-        scene.lanes[harness.state().app.active_lane()].source_key.clone()
-    };
     let active_sample_key = |harness: &egui_kittest::Harness<'_, crate::Native>| {
         let scene = harness.state().scene.as_ref().unwrap();
         scene.lanes[harness.state().app.active_lane()].source_key.clone()
     };
+    harness.run_steps(2);
+    let updated_lane_key = active_sample_key(&harness);
     let custom_drag = SampleDrag { path: "custom_hat.wav".into(), library: true, root: Some(custom.clone()) };
     let drop = drop_action(&custom_drag, Some((&updated_lane_key, true))).unwrap();
     let st = harness.state_mut();
@@ -322,24 +273,20 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     // WAV-bodied .flac files decode by content, so the import path runs end to end.
     write_wav(&custom.join("pad_convert.flac"), 44_100, 1, 16, 4_410);
     write_wav(&map_dir.join("mapset_pad.flac"), 44_100, 1, 16, 4_410);
-    let active_sample = |harness: &egui_kittest::Harness<'_, crate::Native>| {
-        let scene = harness.state().scene.as_ref().unwrap();
-        scene.lanes[harness.state().app.active_lane()].source_key.clone()
-    };
     for drag in [
         SampleDrag { path: "pad_convert.flac".into(), library: true, root: Some(custom.clone()) },
         SampleDrag { path: "mapset_pad.flac".into(), library: false, root: None },
     ] {
         harness.run_steps(2);
-        let lane_key = active_sample(&harness);
+        let lane_key = active_sample_key(&harness);
         let drop = drop_action(&drag, Some((&lane_key, true))).unwrap();
         let st = harness.state_mut();
         apply_drop(&mut st.app, &mut st.browser, &doc_path, drop).unwrap_or_else(|e| panic!("{} drop: {e}", drag.path));
         step_until(&mut harness, Duration::from_secs(5), |n| n.browser.pending_imports.is_empty());
         harness.run_steps(2);
-        assert_ne!(active_sample(&harness), lane_key, "{} is on the lane", drag.path);
+        assert_ne!(active_sample_key(&harness), lane_key, "{} is on the lane", drag.path);
         // The conversion itself is covered by the Application test flac_and_mp3_..._become_wav_lanes.
-        let after = active_sample(&harness);
+        let after = active_sample_key(&harness);
         assert!(!format!("{after:?}").contains(".flac"), "{} is no FLAC lane, got {after:?}", drag.path);
     }
 }
@@ -354,16 +301,8 @@ fn hiding_browser_cancels_preview_and_keysounds_space_yields_to_focused_row() {
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-        p.media_auto_play = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-
-    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
-    harness.run_steps(3);
+    harness.state_mut().app.update_preferences(|p| p.media_auto_play = true);
+    show_library(&mut harness, &scratch, &lib);
 
     // Enter Keysounds mode, click a Browser row to start preview, then press Space.
     harness.state_mut().keys_mode = true;
@@ -404,14 +343,7 @@ fn media_table_shows_and_sorts_by_pack() {
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     assert!(harness.query_by_label("Pack").is_some(), "Pack column header");
     assert!(harness.query_by_label("Rate").is_none(), "the Rate column is gone");

@@ -5,6 +5,8 @@ tests/fixtures/lazer-oracle/** -text
 tests/fixtures/oracle-cases/** -text whitespace=cr-at-eol
 tests/fixtures/lazer-oracle-audio/** -text
 tests/fixtures/audio-oracle/** -text
+# The Cradle kit script goes into tests as it is, LF line endings included.
+tests/fixtures/garstka-cradle.lua text eol=lf
 # The classic 3.1.4 batch fixture keeps its exact bytes.
 crates/dawsu-editor-composer/tests/fixtures/** -text
 # The Svelte bundle is built output: never merge it by hand, rebuild it (apps/tauri/ui).

@@ -58,13 +58,21 @@ fn quiet(h: &mut Harness<'static, Native>) {
 
 /// Clicks `label` and lets two frames pass. The pointer moves there one frame early: near the right
 /// edge the last button's tooltip is pushed left over its neighbour and would take the click.
-fn click(h: &mut Harness<'static, Native>, label: &str) {
+pub(super) fn click(h: &mut Harness<'static, Native>, label: &str) {
     // The form scrolls in a short window: bring the button into view first.
     h.get_by_label(label).scroll_to_me();
     h.run_steps(2);
     h.get_by_label(label).hover();
     h.run_steps(2);
     h.get_by_label(label).click();
+    h.run_steps(2);
+}
+
+/// Types `text` in the form's text box.
+pub(super) fn write(h: &mut Harness<'static, Native>, text: &str) {
+    h.get_by_label(TEXT_LABEL).click();
+    h.run_steps(2);
+    h.get_by_label(TEXT_LABEL).type_text(text);
     h.run_steps(2);
 }
 
@@ -86,10 +94,8 @@ fn saved_developer_preferences_cannot_enable_chat_or_sending() {
     drop(app);
     let (mut h, reports) = tester(&scratch, TESTER);
     assert!(h.state().app.preferences().helper.developer);
-    h.get_by_label(TEXT_LABEL).click();
-    h.run_steps(2);
-    h.get_by_label(TEXT_LABEL).type_text("Keep this local");
-    h.run_steps(5);
+    write(&mut h, "Keep this local");
+    h.run_steps(3);
     assert!(h.query_by_label("Sound").is_none());
     assert!(h.query_by_label("Message to Claude").is_none());
     assert!(!with_helper(&h, |p| p.panel.report.sender.any_route()));
@@ -137,10 +143,7 @@ fn save_report_writes_a_zip_with_the_picture_and_no_user_name() {
     let user = std::env::var("USERNAME").unwrap_or_default();
     let text = format!("Saving froze the app\nMy map is in C:\\Users\\{user}\\osu!\\Songs");
     assert!(h.get_by_label(REPORT_SAVE).accesskit_node().is_disabled(), "Save waits for some text");
-    h.get_by_label(TEXT_LABEL).click();
-    h.run_steps(2);
-    h.get_by_label(TEXT_LABEL).type_text(&text);
-    h.run_steps(2);
+    write(&mut h, &text);
     click(&mut h, REPORT_SAVE);
     step_until_helper(&mut h, Duration::from_secs(20), "the report saved", |p| p.panel.report.saved.is_some());
     let path = with_helper(&h, |p| p.panel.report.saved.clone()).unwrap();
@@ -167,10 +170,7 @@ fn save_report_writes_a_zip_with_the_picture_and_no_user_name() {
 fn an_unticked_item_stays_out_of_the_preview_and_the_zip() {
     let scratch = Scratch::new("helper-public-untick");
     let (mut h, _) = tester(&scratch, TESTER);
-    h.get_by_label(TEXT_LABEL).click();
-    h.run_steps(2);
-    h.get_by_label(TEXT_LABEL).type_text("Wish: a darker theme");
-    h.run_steps(2);
+    write(&mut h, "Wish: a darker theme");
     for label in [IDEA_LABEL, VERSION_LABEL, SHOT_LABEL, PREVIEW_LABEL] {
         click(&mut h, label);
     }
@@ -190,10 +190,7 @@ fn an_unticked_item_stays_out_of_the_preview_and_the_zip() {
 fn copy_report_copies_the_text_and_open_issue_saves_then_opens_github() {
     let scratch = Scratch::new("helper-public-issue");
     let (mut h, reports) = tester(&scratch, TESTER);
-    h.get_by_label(TEXT_LABEL).click();
-    h.run_steps(2);
-    h.get_by_label(TEXT_LABEL).type_text("The play button does nothing");
-    h.run_steps(2);
+    write(&mut h, "The play button does nothing");
     let expected = with_helper(&h, |p| p.panel.report.preview_text());
     h.get_by_label(COPY_LABEL).hover();
     h.run_steps(2);

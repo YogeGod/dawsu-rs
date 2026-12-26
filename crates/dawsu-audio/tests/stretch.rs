@@ -1,4 +1,4 @@
-use dawsu_audio::{AudioClip, stretch};
+use dawsu_audio::{AudioClip, pitch_time_stretch_clip};
 
 #[test]
 fn half_speed_doubles_duration_while_retaining_a_sine_tones_pitch() {
@@ -8,7 +8,7 @@ fn half_speed_doubles_duration_while_retaining_a_sine_tones_pitch() {
         channels: 1,
         sample_rate: rate,
     };
-    let output = stretch(&input, 0.5).unwrap();
+    let output = pitch_time_stretch_clip(&input, 0.0, 2.0, 60.0).unwrap();
     assert_eq!(output.samples.len(), input.samples.len() * 2);
     let section = &output.samples[rate as usize..rate as usize * 3];
     let crossings = section.windows(2).filter(|p| p[0] <= 0.0 && p[1] > 0.0).count();

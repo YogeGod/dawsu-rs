@@ -26,7 +26,7 @@ use dawsu_audio_instruments::SampleInstrument;
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome, replace};
 use dawsu_keysounding::chords::detect_chords;
-use dawsu_keysounding::generate::{GeneratePlan, plan_generate_keysounds, sync_flags};
+use dawsu_keysounding::generate::{GeneratePlan, sync_flags};
 use dawsu_keysounding::model::{ExportSettings, KeysoundDocument};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -37,12 +37,11 @@ pub(crate) use dispatch_export::{
     candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name, prepare_and_write_wavs, resolve_apply_batch_norm,
 };
 pub use history::KeysoundUndoHistory;
-use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
     DecodedSamples, audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map,
     save_dawsuks_copy, save_dawsuks_to, warn_about_missing_samples,
 };
-pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
+pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips_standalone, synth_note_clip};
 pub(crate) use replace::restore_unsaved_keysounds;
 pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
 
@@ -146,11 +145,6 @@ pub(crate) fn summary(app: &mut Application) -> Value {
 
 pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, String> {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("view");
-    match kind {
-        "preview_bounce" | "preview_singular_bounce" => app.check_keysound_bounce(true)?,
-        "generate_keysounds" | "export_keysounds_to_hitsounds" => app.check_keysound_bounce(false)?,
-        _ => {}
-    }
     let track_id = payload.get("trackId").and_then(|v| v.as_u64());
 
     let mutating = crate::keysound_edit::is_edit_action(kind)
@@ -166,7 +160,6 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 | "move_note"
                 | "move_notes"
                 | "resize_note"
-                | "delete_note"
                 | "delete_notes"
                 | "set_velocity"
                 | "set_velocities"
@@ -235,11 +228,6 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             crate::keysound_ops::on_document_changed(app, true);
             app.bump_view_revision();
         }
-        "preview_bounce" => return dispatch_export::preview_bounce(app, payload),
-        "generate_keysounds" => return staged::generate(app, payload),
-        "preview_singular_bounce" | "export_keysounds_to_hitsounds" => {
-            return crate::keysound_export::handle_export_action(app, kind, payload);
-        }
         other => {
             if let Some(sync_res) = dispatch_notes::handle_note_action(app, other, track_id, payload)? {
                 sync_result_json = sync_res;
@@ -259,7 +247,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         app.keysound.keysound_history.record(before);
         crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
         app.bump_view_revision();
-    } else if matches!(kind, "load_soundfont" | "set_soundfont_preset" | "clear_instrument" | "sync_to_objects" | "preview_bounce") {
+    } else if matches!(kind, "load_soundfont" | "set_soundfont_preset" | "clear_instrument" | "sync_to_objects") {
         app.bump_view_revision();
     }
 
@@ -273,16 +261,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{bounce_keysounds, keysounds_bounced, wait};
+    use dawsu_keysounding::generate::plan_generate_keysounds;
     use dawsu_osu_format::OsuFile;
     use dawsu_test_support::Scratch;
     use std::fs;
-
-    pub(super) fn poll_until_idle(app: &mut Application) {
-        while app.jobs.busy {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
 
     fn setup_mapset(name: &str, hit_objects: &str) -> (Scratch, PathBuf, Application) {
         setup_mapset_with_timing(name, "0,500,4,1,0,100,1,0", hit_objects)
@@ -305,8 +288,8 @@ mod tests {
         let mut app = create(scratch.path("data"));
         app.shell.error = None;
         app.request_open(map_path);
-        poll_until_idle(&mut app);
-        // Open launches a separate capture. Synchronous generation now refuses a contended lock.
+        wait(&mut app);
+        // Open launches a separate capture.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !app.has_original_snapshot() {
             assert!(std::time::Instant::now() < deadline, "opening snapshot did not finish");
@@ -332,16 +315,7 @@ mod tests {
         }
         assert_eq!(names(), before);
         drop(reservation);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        loop {
-            app.poll();
-            if let Some(result) = app.take_keysounds_bounce_result() {
-                assert!(result.is_err());
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        assert!(keysounds_bounced(&mut app).is_err());
         assert_eq!(names(), before);
         assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
     }
@@ -362,8 +336,8 @@ mod tests {
         assert_eq!(res["tracks"][0]["notes"][0]["pitch"], 62);
         assert_eq!(res["tracks"][0]["notes"][0]["startMs"], 1000.0);
 
-        let result = handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        let result = bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
         let out_path = PathBuf::from(result["generated"]["path"].as_str().unwrap());
         assert!(out_path.is_file());
         assert_eq!(result["generated"]["syncedCount"], 1);
@@ -386,8 +360,8 @@ mod tests {
         let preexisting_path = map_dir.join(&expected_first_name);
         fs::write(&preexisting_path, preexisting_bytes).unwrap();
 
-        let result = handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        let result = bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
 
         assert_eq!(fs::read(&preexisting_path).unwrap(), preexisting_bytes);
         let expected_fallback = numbered_sample_name(&expected_first_name, 2);
@@ -406,8 +380,8 @@ mod tests {
 
         // Regenerating with the same note reuses the identical fallback file without creating _3.wav.
         let fallback_bytes = fs::read(&fallback_path).unwrap();
-        handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
         assert_eq!(fs::read(&fallback_path).unwrap(), fallback_bytes);
         assert!(!map_dir.join(numbered_sample_name(&expected_first_name, 3)).exists());
     }
@@ -421,8 +395,8 @@ mod tests {
         handle(&mut app, &json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1150.0, "pitch": 60, "velocity": 100 })).unwrap();
         handle(&mut app, &json!({ "kind": "add_note", "trackId": tid, "startMs": 1500.0, "endMs": 1650.0, "pitch": 64, "velocity": 100 })).unwrap();
 
-        let first = handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        let first = bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
         assert_eq!(first["generated"]["manifestCount"], 2);
 
         let ledger = app.doc_session.document.as_ref().unwrap().pending.ledger().unwrap();
@@ -434,9 +408,9 @@ mod tests {
         assert!(map_dir.join(&dropped_entry.name).is_file());
 
         // Remove the second note (pitch 64) and regenerate with fewer notes.
-        handle(&mut app, &json!({ "kind": "delete_note", "trackId": tid, "noteIndex": 1 })).unwrap();
-        let second = handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        handle(&mut app, &json!({ "kind": "delete_notes", "trackId": tid, "noteIndices": [1] })).unwrap();
+        let second = bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
         assert_eq!(second["generated"]["manifestCount"], 1);
 
         assert!(map_dir.join(&kept_entry.name).is_file());
@@ -476,7 +450,7 @@ mod tests {
 
     #[test]
     fn switching_maps_resets_keysounds_and_auto_restores_bound_project() {
-        let (scratch, map_dir, mut app) = setup_mapset("keysound-map-switch", "256,192,1000,1,0,0:0:0:0:\r\n");
+        let (_scratch, map_dir, mut app) = setup_mapset("keysound-map-switch", "256,192,1000,1,0,0:0:0:0:\r\n");
         let map_a = app.doc_session.document.as_ref().unwrap().path.clone();
         let map_b = map_dir.join("Artist - Song (Mapper) [Normal].osu");
         fs::write(
@@ -489,23 +463,22 @@ mod tests {
         handle(&mut app, &json!({ "kind": "add_track", "name": "Map A Lead" })).unwrap();
         assert!(app.is_dirty());
         app.save();
-        poll_until_idle(&mut app);
+        wait(&mut app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert!(!app.is_dirty(), "app.save() should save dirty keysounds and clear dirty");
 
         // Switch to map B -> map A's tracks and project_path must NOT leak into map B!
         app.request_open(map_b.clone());
-        poll_until_idle(&mut app);
+        wait(&mut app);
         assert!(app.keysound.keysounds.document.tracks.is_empty());
         assert!(app.keysound.keysound_history.project_path.is_none());
 
         // Switch back to map A -> bound .dawsuks auto-restores cleanly!
         app.request_open(map_a);
-        poll_until_idle(&mut app);
+        wait(&mut app);
         assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
         assert_eq!(app.keysound.keysounds.document.tracks[0].name, "Map A Lead");
         assert!(!app.is_dirty());
-        let _ = scratch;
     }
 
     #[test]
@@ -516,14 +489,14 @@ mod tests {
         // 1200 ms sustained note (> old 500 ms cap!).
         handle(&mut app, &json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 2200.0, "pitch": 60, "velocity": 64 })).unwrap();
 
-        let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
+        let preview = bounce_keysounds(&mut app, json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         let preview_sample = &preview["bouncePreview"]["samples"][0];
         let preview_peak = preview_sample["peakDbfs"].as_f64().unwrap();
         let preview_dur = preview_sample["durationMs"].as_u64().unwrap();
         assert!(preview_dur >= 1000, "sustained note must not be capped at 500 ms, got {preview_dur} ms");
 
-        let generated = handle(&mut app, &json!({ "kind": "generate_keysounds", "format": "wav16" })).unwrap();
-        poll_until_idle(&mut app);
+        bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds", "format": "wav16" })).unwrap();
+        wait(&mut app);
         let filename = preview_sample["filename"].as_str().unwrap();
         let wav_path = map_dir.join(filename);
         let decoded = dawsu_audio::decode(&wav_path).unwrap();
@@ -533,7 +506,6 @@ mod tests {
             (actual_peak_dbfs - preview_peak).abs() < 0.2,
             "WAV preview ({preview_peak:.2} dBFS) and committed WAV ({actual_peak_dbfs:.2} dBFS) must match"
         );
-        let _ = generated;
     }
 
     // Keysounds › Import .mid… makes one track per MIDI track and channel (TDD Keysounding 7),
@@ -647,10 +619,10 @@ mod tests {
         // Preview works cleanly without a VST3 sidecar.
         handle(&mut app, &json!({ "kind": "preview_note", "trackId": tid, "pitch": 69, "velocity": 100 })).unwrap();
 
-        let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
+        let preview = bounce_keysounds(&mut app, json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         let filename = preview["bouncePreview"]["samples"][0]["filename"].as_str().unwrap().to_string();
-        handle(&mut app, &json!({ "kind": "generate_keysounds", "format": "wav16" })).unwrap();
-        poll_until_idle(&mut app);
+        bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds", "format": "wav16" })).unwrap();
+        wait(&mut app);
 
         let bounced = dawsu_audio::decode(&map_dir.join(&filename)).unwrap();
         let peak = bounced.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
@@ -792,7 +764,7 @@ mod tests {
         assert_eq!(muted["tracks"][0]["solo"], json!(false));
         assert!(!is_track_audible(&app.keysound.keysounds.document, t1));
         assert!(is_track_audible(&app.keysound.keysounds.document, t2));
-        let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
+        let preview = bounce_keysounds(&mut app, json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(1));
 
         // Undo unmutes track 1.
@@ -806,14 +778,14 @@ mod tests {
         assert_eq!(soloed["tracks"][1]["solo"], json!(false));
         assert!(is_track_audible(&app.keysound.keysounds.document, t1));
         assert!(!is_track_audible(&app.keysound.keysounds.document, t2));
-        let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
+        let preview = bounce_keysounds(&mut app, json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(1));
 
         // Muting the only soloed track silences everything (soloed && !muted).
         handle(&mut app, &json!({ "kind": "toggle_mute", "trackId": t1 })).unwrap();
         assert!(!is_track_audible(&app.keysound.keysounds.document, t1));
         assert!(!is_track_audible(&app.keysound.keysounds.document, t2));
-        let preview = handle(&mut app, &json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
+        let preview = bounce_keysounds(&mut app, json!({ "kind": "preview_bounce", "format": "wav16" })).unwrap();
         assert_eq!(preview["bouncePreview"]["sourceNotes"], json!(0));
 
         // Two undos restore both mute and solo.
@@ -986,8 +958,8 @@ mod tests {
         assert_eq!(res["tracks"][0]["notes"][1]["synced"], json!(false), "a note 500 ms from any object");
 
         // The flags are what Generate then does.
-        let result = handle(&mut app, &json!({ "kind": "generate_keysounds" })).unwrap();
-        poll_until_idle(&mut app);
+        let result = bounce_keysounds(&mut app, json!({ "kind": "generate_keysounds" })).unwrap();
+        wait(&mut app);
         assert_eq!(result["generated"]["syncedCount"], 1);
         assert_eq!(result["generated"]["unsyncedCount"], 1);
 
@@ -1017,12 +989,7 @@ mod tests {
 
     #[test]
     fn delete_notes_removes_several_in_one_undo_step() {
-        let (_scratch, _map_dir, mut app) = setup_mapset_with_timing(
-            "keysound-delete-notes",
-            "0,500,4,1,0,100,1,0",
-            "256,192,1000,1,0,0:0:0:0:
-",
-        );
+        let (_scratch, _map_dir, mut app) = setup_mapset("keysound-delete-notes", "256,192,1000,1,0,0:0:0:0:\n");
         let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
         let tid = res["tracks"][0]["id"].as_u64().unwrap();
         for start in [0.0, 250.0, 500.0, 750.0] {

@@ -48,11 +48,6 @@ impl Application {
             self.bump_view_revision();
         }
     }
-
-    /// Steps the vertical waveform zoom by `notches` (Ctrl+Alt+wheel, or the - and + buttons).
-    pub fn step_wave_gain(&mut self, notches: i32) {
-        self.set_wave_gain(stepped(self.editor_view.wave_gain, notches));
-    }
 }
 
 #[cfg(test)]

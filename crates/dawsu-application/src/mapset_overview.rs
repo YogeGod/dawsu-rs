@@ -754,8 +754,10 @@ mod tests {
 #[cfg(test)]
 mod job_tests {
     use super::*;
+    use crate::tests::poll_until;
     use crate::{OpenSource, Preferences};
     use dawsu_test_support::Scratch;
+    use dawsu_test_support::osu_db::{DbMap, osu_db};
     use std::sync::atomic::Ordering::SeqCst;
 
     fn map(version: &str, times: &[u32]) -> String {
@@ -769,17 +771,6 @@ mod job_tests {
         let path = folder.join(format!("Artist - Song (m) [{version}].osu"));
         std::fs::write(&path, map(version, times)).unwrap();
         path
-    }
-
-    fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-        for _ in 0..5000 {
-            app.poll();
-            if done(app) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!("timed out waiting for {what}");
     }
 
     /// Polls until no job runs and no refresh is pending.
@@ -852,15 +843,7 @@ mod job_tests {
     #[test]
     fn hits_carry_lane_slots_and_the_lane_count_matches_the_editor() {
         // Normal, whistle, finish, clap: four lanes, each first heard at its own time.
-        let objects: String = [(1000, 0), (1500, 2), (2000, 4), (2500, 8), (3000, 2)]
-            .iter()
-            .map(|(t, h)| {
-                format!(
-                    "256,192,{t},1,{h},0:0:0:0:
-"
-                )
-            })
-            .collect();
+        let objects: String = [(1000, 0), (1500, 2), (2000, 4), (2500, 8), (3000, 2)].iter().map(|(t, h)| format!("256,192,{t},1,{h},0:0:0:0:\n")).collect();
         let text = map("Hard", &[]) + &objects;
         let scratch = Scratch::new("overview-lanes");
         let folder = scratch.path("Songs/Set");
@@ -884,7 +867,7 @@ mod job_tests {
         assert_eq!(editor_rows.len(), 4, "the fixture has four lanes with hits");
         for version in ["Hard", "Easy"] {
             let row = row(&app, version);
-            assert_eq!(row.lane_count(), editor_rows.len(), "{version}: lane count");
+            assert_eq!(lane_count(&row.hits), editor_rows.len(), "{version}: lane count");
             let mut hits = row.hits.clone();
             hits.sort_by(|a, b| a.0.total_cmp(&b.0));
             let masks: Vec<u64> = hits.iter().map(|h| h.2).collect();
@@ -1142,63 +1125,12 @@ mod job_tests {
         assert!(s.app.mapset_overview().stars.is_empty());
     }
 
-    /// A minimal osu!.db (format 20211103, osu! mode stars only): one entry per
-    /// `(folder, .osu file name, stars)`. Layout as in dawsu-songs' synthetic osu!.db tests.
-    fn osu_db(maps: &[(&str, &str, f64)]) -> Vec<u8> {
-        fn string(out: &mut Vec<u8>, s: &str) {
-            out.push(0x0b);
-            out.push(u8::try_from(s.len()).expect("short test string"));
-            out.extend_from_slice(s.as_bytes());
-        }
-        let mut out = Vec::new();
-        out.extend_from_slice(&20211103i32.to_le_bytes());
-        out.extend_from_slice(&1i32.to_le_bytes()); // folder count
-        out.push(1); // account unlocked
-        out.extend_from_slice(&0i64.to_le_bytes()); // unlock date
-        string(&mut out, "player");
-        out.extend_from_slice(&i32::try_from(maps.len()).unwrap().to_le_bytes());
-        for (i, (folder, file, stars)) in maps.iter().enumerate() {
-            for s in ["Artist", "Artist", "Song", "Song", "m", "diff", "audio.mp3", "md5", file] {
-                string(&mut out, s);
-            }
-            out.push(0); // ranked status
-            out.extend_from_slice(&[0u8; 6]); // circle, slider, spinner counts
-            out.extend_from_slice(&0i64.to_le_bytes()); // last modified
-            out.extend_from_slice(&[0u8; 16]); // AR, CS, HP, OD (f32)
-            out.extend_from_slice(&1.4f64.to_le_bytes()); // slider velocity
-            out.extend_from_slice(&1i32.to_le_bytes()); // osu! mode: one (mods, stars) pair
-            out.push(0x08);
-            out.extend_from_slice(&0i32.to_le_bytes());
-            out.push(0x0d);
-            out.extend_from_slice(&stars.to_le_bytes());
-            out.extend_from_slice(&[0u8; 12]); // taiko, catch, mania: no stars
-            out.extend_from_slice(&[0u8; 12]); // drain, total, preview
-            out.extend_from_slice(&1i32.to_le_bytes()); // one timing point, zeroed
-            out.extend_from_slice(&[0u8; 17]);
-            out.extend_from_slice(&(100 + i32::try_from(i).unwrap()).to_le_bytes()); // beatmap id
-            out.extend_from_slice(&1i32.to_le_bytes()); // set id
-            out.extend_from_slice(&0i32.to_le_bytes()); // thread id
-            out.extend_from_slice(&[9u8; 4]); // grades
-            out.extend_from_slice(&[0u8; 6]); // local offset, stack leniency
-            out.push(0); // mode
-            string(&mut out, "source");
-            string(&mut out, "tags");
-            out.extend_from_slice(&0i16.to_le_bytes()); // online offset
-            out.push(0x00); // title font
-            out.push(1); // unplayed
-            out.extend_from_slice(&0i64.to_le_bytes()); // last played
-            out.push(0); // osz2
-            string(&mut out, folder);
-            out.extend_from_slice(&[0u8; 18]);
-        }
-        out
-    }
-
     #[test]
     fn stars_from_osu_db_arrive_and_only_unseen_paths_are_looked_up() {
         let mut s = set("overview-stars-db", &[("Hard", &[1000]), ("Easy", &[1000, 2000])]);
-        let files = ["Artist - Song (m) [Hard].osu", "Artist - Song (m) [Easy].osu"];
-        std::fs::write(s.scratch.path("osu!.db"), osu_db(&[("Set", files[0], 5.25), ("Set", files[1], 2.0)])).unwrap();
+        let maps = [("Artist - Song (m) [Hard].osu", 5.25), ("Artist - Song (m) [Easy].osu", 2.0)];
+        let maps = maps.map(|(file, stars)| DbMap { folder: "Set", file, stars, ..DbMap::default() });
+        std::fs::write(s.scratch.path("osu!.db"), osu_db(&maps)).unwrap();
         s.app.shell.preferences.songs_folder = s.scratch.path("Songs");
         let songs = SongsIndexCache::new(s.scratch.path("songs-cache"));
         s.app.request_mapset_overview(true, Some(songs.clone()));

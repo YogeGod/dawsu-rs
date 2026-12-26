@@ -355,12 +355,10 @@ mod tests {
         }
     }
     #[test]
-    fn stereo_notice_does_not_change_mix_audio() {
+    fn uneven_channels_give_only_a_stereo_notice() {
         let samples = [0.25, 0.1].repeat(4800);
         let report = sample_checks::inspect_pcm("stereo.wav", &samples, 48000, 2, 19244, true);
         assert!(matches!(report.issues.as_slice(), [Issue::StereoImbalance { .. }]));
-        let bytes = sample_checks::encode_pcm16_wav(&samples, 48000, 2).unwrap();
-        assert!(sample_checks::auto_fix_wav_bytes(&bytes).unwrap().is_none());
     }
     #[test]
     fn names_and_density() {

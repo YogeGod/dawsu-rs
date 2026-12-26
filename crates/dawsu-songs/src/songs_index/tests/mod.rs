@@ -5,6 +5,15 @@ use super::*;
 use dawsu_test_support::Scratch;
 use std::time::{Duration, UNIX_EPOCH};
 
+/// Builds the index and keeps its cache under `cache_root`, as the Songs list does.
+fn load_or_build_songs_index(songs_dir: &Path, cache_root: &Path, force_refresh: bool) -> SongsIndex {
+    let (index, needs_save) = build_songs_index_from_cache(songs_dir, cache_root, force_refresh);
+    if needs_save {
+        index.save_to_cache(cache_root).unwrap();
+    }
+    index
+}
+
 fn write_osu_string(out: &mut Vec<u8>, s: &str) {
     if s.is_empty() {
         out.push(0x00);
@@ -58,42 +67,13 @@ impl Default for Synth {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn push_synthetic_beatmap(
-    out: &mut Vec<u8>,
-    version: i32,
-    artist: &str,
-    artist_unicode: &str,
-    title: &str,
-    title_unicode: &str,
-    creator: &str,
-    diff: &str,
-    osu_file: &str,
-    set_id: i32,
-    mode: u8,
-    tags: &str,
-    folder: &str,
-    use_f32_stars: bool,
-    ranked_status: u8,
-) {
-    push_synth(
-        out,
-        version,
-        artist,
-        artist_unicode,
-        title,
-        title_unicode,
-        creator,
-        diff,
-        osu_file,
-        set_id,
-        mode,
-        tags,
-        folder,
-        use_f32_stars,
-        ranked_status,
-        &Synth::default(),
-    );
+fn db_header(out: &mut Vec<u8>, version: i32, folders: i32, beatmaps: i32, player: &str) {
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&folders.to_le_bytes());
+    out.push(1); // account_unlocked
+    out.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
+    write_osu_string(out, player);
+    out.extend_from_slice(&beatmaps.to_le_bytes());
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -194,102 +174,37 @@ fn push_synth(
 
 fn build_synthetic_db(version: i32, use_f32_stars: bool) -> Vec<u8> {
     let mut out = Vec::new();
-    out.extend_from_slice(&version.to_le_bytes());
-    out.extend_from_slice(&2i32.to_le_bytes()); // folder_count
-    out.push(1); // account_unlocked
-    out.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
-    write_osu_string(&mut out, "Yoge");
-    out.extend_from_slice(&5i32.to_le_bytes()); // beatmap_count
-
-    push_synthetic_beatmap(
-        &mut out,
-        version,
-        "Camellia",
-        "かめりあ",
-        "Ghost",
-        "ゴースト",
-        "Monstrata",
-        "Expert",
-        "Camellia - Ghost (Monstrata) [Expert].osu",
-        123456,
-        0,
-        "edm bass tech",
-        "123456 Camellia - Ghost",
-        use_f32_stars,
-        0,
-    );
-    // Duplicate filename in same folder should be deduped.
-    push_synthetic_beatmap(
-        &mut out,
-        version,
-        "Camellia",
-        "かめりあ",
-        "Ghost",
-        "ゴースト",
-        "Monstrata",
-        "Expert",
-        "Camellia - Ghost (Monstrata) [Expert].osu",
-        123456,
-        0,
-        "edm bass tech",
-        "123456 Camellia - Ghost",
-        use_f32_stars,
-        0,
-    );
-    push_synthetic_beatmap(
-        &mut out,
-        version,
-        "Camellia",
-        "かめりあ",
-        "Ghost",
-        "ゴースト",
-        "Monstrata",
-        "Hard",
-        "Camellia - Ghost (Monstrata) [Hard].osu",
-        123456,
-        0,
-        "edm bass tech",
-        "123456 Camellia - Ghost",
-        use_f32_stars,
-        0,
-    );
-    // Path traversal filename must be rejected cleanly.
-    push_synthetic_beatmap(
-        &mut out,
-        version,
-        "Camellia",
-        "",
-        "Ghost",
-        "",
-        "Monstrata",
-        "Evil",
-        "../evil.osu",
-        123456,
-        0,
-        "",
-        "123456 Camellia - Ghost",
-        use_f32_stars,
-        0,
-    );
-    // Entry whose folder does not exist on disk should be skipped cleanly.
-    push_synthetic_beatmap(
-        &mut out,
-        version,
-        "Missing",
-        "",
-        "Deleted Map",
-        "",
-        "Nobody",
-        "Normal",
-        "missing.osu",
-        999999,
-        1,
-        "gone",
-        "999999 Missing - Deleted Map",
-        use_f32_stars,
-        0,
-    );
+    db_header(&mut out, version, 2, 5, "Yoge");
+    let ghost = "123456 Camellia - Ghost";
+    let expert = "Camellia - Ghost (Monstrata) [Expert].osu";
+    let hard = "Camellia - Ghost (Monstrata) [Hard].osu";
+    for (artist, artist_u, title, title_u, creator, diff, file, set_id, mode, tags, folder) in [
+        ("Camellia", "かめりあ", "Ghost", "ゴースト", "Monstrata", "Expert", expert, 123456, 0, "edm bass tech", ghost),
+        // Duplicate filename in same folder should be deduped.
+        ("Camellia", "かめりあ", "Ghost", "ゴースト", "Monstrata", "Expert", expert, 123456, 0, "edm bass tech", ghost),
+        ("Camellia", "かめりあ", "Ghost", "ゴースト", "Monstrata", "Hard", hard, 123456, 0, "edm bass tech", ghost),
+        // Path traversal filename must be rejected cleanly.
+        ("Camellia", "", "Ghost", "", "Monstrata", "Evil", "../evil.osu", 123456, 0, "", ghost),
+        // Entry whose folder does not exist on disk should be skipped cleanly.
+        ("Missing", "", "Deleted Map", "", "Nobody", "Normal", "missing.osu", 999999, 1, "gone", "999999 Missing - Deleted Map"),
+    ] {
+        let x = Synth::default();
+        push_synth(&mut out, version, artist, artist_u, title, title_u, creator, diff, file, set_id, mode, tags, folder, use_f32_stars, 0, &x);
+    }
     out
+}
+
+/// The folders a search finds, in list order.
+fn search<'a>(idx: &'a SongsIndex, query: &str, online_only: bool) -> Vec<&'a str> {
+    let opts = crate::songs_filter::SongsFilterOptions { online_only, ..Default::default() };
+    idx.select(query, &opts, &[], 0).cards.iter().map(|card| idx.mapsets[card.set].entry.folder.as_str()).collect()
+}
+
+/// The index of osu!.db's bytes alone, for the folders in `songs_dir`.
+fn index_of_db(db: &[u8], songs_dir: &Path) -> SongsIndex {
+    let (player, records) = parse_osu_db_records(db, &list_subfolders(songs_dir)).expect("parse synthetic osu!.db");
+    let fp = SongsFingerprint { songs_dir: songs_dir.to_path_buf(), songs_dir_mtime: (0, 0), osu_db: None };
+    finalize_songs_index(songs_dir, "osu!.db", SOURCE_OSU_DB, fp, None, records.into_values().collect(), player)
 }
 
 #[test]
@@ -301,9 +216,9 @@ fn parses_synthetic_osu_db_v2021_and_v2025_dedups_and_rejects_traversal() {
 
     for (version, f32_stars) in [(20211103, false), (20250107, true)] {
         let db_bytes = build_synthetic_db(version, f32_stars);
-        let parsed = parse_osu_db(&db_bytes, &songs_dir).expect("parse synthetic osu!.db");
-        assert_eq!(parsed.len(), 1);
-        let set = &parsed[0];
+        let parsed = index_of_db(&db_bytes, &songs_dir);
+        assert_eq!(parsed.mapsets.len(), 1);
+        let set = &parsed.mapsets[0].entry;
         assert_eq!(set.set_id, 123456);
         assert_eq!(set.artist, "Camellia");
         assert_eq!(set.title, "Ghost");
@@ -369,13 +284,21 @@ fn header_scanner_handles_section_order_and_non_utf8_legacy_bytes() {
     osu_bytes.extend_from_slice(b"[General]\nMode: 2\n[HitObjects]\nTitle:Wrong\n");
     fs::write(map_folder.join("xi - Freedom Dive [Four Dimensions].osu"), osu_bytes).unwrap();
 
-    let scanned = scan_songs_folder_fallback(&songs_dir);
-    assert_eq!(scanned.len(), 1);
-    assert_eq!(scanned[0].title, "Freedom Dive");
-    assert_eq!(scanned[0].artist, "xi");
-    assert_eq!(scanned[0].set_id, 42000);
-    assert_eq!(scanned[0].diffs.len(), 1);
-    assert_eq!(scanned[0].diffs[0].mode, 2);
+    // A broken osu!.db next to Songs: the folders are scanned instead.
+    fs::write(scratch.path("osu!.db"), b"not a valid osu db").unwrap();
+
+    // This saves no `.sidx`, so each call scans every folder.
+    let scan = || build_songs_index_from_cache(&songs_dir, &scratch.path("data"), false).0;
+    let scanned = scan();
+    assert_eq!(scanned.source, "folder-scan");
+    assert_eq!(scanned.mapsets.len(), 1);
+    let set = &scanned.mapsets[0].entry;
+    assert_eq!(set.title, "Freedom Dive");
+    assert_eq!(set.artist, "xi");
+    assert_eq!(set.creator, "Nakagawa-Kanon");
+    assert_eq!(set.set_id, 42000);
+    assert_eq!(set.diffs.len(), 1);
+    assert_eq!(set.diffs[0].mode, 2);
 
     // Also test parallel path (> PARALLEL_THRESHOLD folders).
     for i in 0..20 {
@@ -383,68 +306,7 @@ fn header_scanner_handles_section_order_and_non_utf8_legacy_bytes() {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("p.osu"), format!("[General]\nMode: 0\n[Metadata]\nTitle:Map {i}\nArtist:Parallel\nVersion:Normal\nBeatmapSetID:{i}\n")).unwrap();
     }
-    let parallel = scan_songs_folder_fallback(&songs_dir);
-    assert_eq!(parallel.len(), 21);
-}
-
-#[test]
-fn fallback_scan_reads_headers_only_and_handles_missing_or_corrupt_db() {
-    let scratch = Scratch::new("songs-index-fallback");
-    let songs_dir = scratch.path("Songs");
-    let map_folder = songs_dir.join("42000 xi - Freedom Dive");
-    fs::create_dir_all(&map_folder).unwrap();
-
-    let osu_a = "\
-osu file format v14
-
-[General]
-AudioFilename: audio.mp3
-Mode: 0
-
-[Metadata]
-Title:Freedom Dive
-Artist:xi
-Creator:Nakagawa-Kanon
-Version:Four Dimensions
-Tags:bms stream classic
-BeatmapSetID:42000
-
-[HitObjects]
-this should never be parsed as metadata:
-Title:WrongTitle
-";
-    let osu_b = "\
-osu file format v14
-
-[General]
-Mode: 1
-
-[Metadata]
-Title:Freedom Dive
-Artist:xi
-Creator:Nakagawa-Kanon
-Version:Another
-Tags:bms stream classic
-BeatmapSetID:42000
-";
-    fs::write(map_folder.join("xi - Freedom Dive [Four Dimensions].osu"), osu_a).unwrap();
-    fs::write(map_folder.join("xi - Freedom Dive [Another].osu"), osu_b).unwrap();
-
-    // Write a corrupt osu!.db next to Songs to verify graceful fallback.
-    fs::write(scratch.path("osu!.db"), b"not a valid osu db").unwrap();
-
-    let (index, source) = build_songs_index_with_source(&songs_dir);
-    assert_eq!(source, "folder-scan");
-    assert_eq!(index.len(), 1);
-    assert_eq!(index[0].title, "Freedom Dive");
-    assert_eq!(index[0].artist, "xi");
-    assert_eq!(index[0].creator, "Nakagawa-Kanon");
-    assert_eq!(index[0].set_id, 42000);
-    assert_eq!(index[0].diffs.len(), 2);
-    assert_eq!(index[0].diffs[0].version, "Another");
-    assert_eq!(index[0].diffs[0].mode, 1);
-    assert_eq!(index[0].diffs[1].version, "Four Dimensions");
-    assert_eq!(index[0].diffs[1].mode, 0);
+    assert_eq!(scan().mapsets.len(), 21);
 }
 
 #[test]
@@ -469,8 +331,8 @@ fn sidx_cache_persists_nested_tracks_empty_folders_recovers_corrupt_and_supports
     assert_eq!(first.mapsets.len(), 1);
     assert!(first.empty_folders.contains_key("failed"));
     assert!(cache_file_path(&nested_cache, &songs_dir).is_file());
-    // Unicode CJK query matches in `SongsIndex::search`.
-    assert_eq!(first.search("かめりあ ゴースト", 10, false).len(), 1);
+    // A Unicode CJK query matches.
+    assert_eq!(search(&first, "かめりあ ゴースト", false).len(), 1);
 
     // 2. Warm load uses `.sidx`, detects added & deleted folders without re-reading unchanged ones.
     let added = songs_dir.join("777 New - Song");
@@ -556,24 +418,19 @@ fn parse_db_preserves_locally_patched_hs_diff_after_osu_db_rewrite() {
     fs::write(scratch.path("osu!.db"), build_synthetic_db(20250107, true)).unwrap();
 
     let cache_root = scratch.path("data");
-    let mut idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
+    let idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
     assert_eq!(idx.source, "osu!.db");
     assert_eq!(idx.mapsets[0].entry.diffs.len(), 2);
 
-    // User creates a [Hitsounds] diff inside `dawsu!` and patches `.sidx` (`from_osu_db = false`).
+    // User creates a [Hitsounds] diff inside `dawsu!`; the next load puts it in `.sidx` (`from_osu_db = false`).
+    std::thread::sleep(Duration::from_millis(30));
     fs::write(
         map_dir.join("Camellia - Ghost (Monstrata) [Hitsounds].osu"),
         "[Metadata]\nArtist:Camellia\nTitle:Ghost\nCreator:Monstrata\nVersion:Hitsounds\nBeatmapSetID:123456\n",
     )
     .unwrap();
-    assert!(idx.patch_folder(&map_dir));
+    let idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
     assert_eq!(idx.mapsets[0].entry.diffs.len(), 3);
-    idx.save_to_cache(&cache_root).unwrap();
-
-    // Out-of-Songs patch must be rejected cleanly.
-    let outside = scratch.path("OutsideFolder");
-    fs::create_dir_all(&outside).unwrap();
-    assert!(!idx.patch_folder(&outside));
 
     // Simulate osu!stable rewriting `osu!.db` slightly later (newer mtime) without scanning `[Hitsounds]`.
     std::thread::sleep(Duration::from_millis(25));
@@ -604,19 +461,14 @@ fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
         ("5 Offline - Set", -1, &[("Hard", 0)]),
     ];
     let mut db = Vec::new();
-    db.extend_from_slice(&20250107i32.to_le_bytes());
-    db.extend_from_slice(&5i32.to_le_bytes()); // folder_count
-    db.push(1); // account_unlocked
-    db.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
-    write_osu_string(&mut db, "Yoge");
-    db.extend_from_slice(&6i32.to_le_bytes()); // beatmap_count
+    db_header(&mut db, 20250107, 5, 6, "Yoge");
     for (folder, set_id, diffs) in sets {
         let dir = songs_dir.join(folder);
         fs::create_dir_all(&dir).unwrap();
         for (diff, status) in diffs {
             let file = format!("{diff}.osu");
             fs::write(dir.join(&file), osu(diff)).unwrap();
-            push_synthetic_beatmap(&mut db, 20250107, folder, "", "T", "", "M", diff, &file, set_id, 0, "", folder, true, *status);
+            push_synth(&mut db, 20250107, folder, "", "T", "", "M", diff, &file, set_id, 0, "", folder, true, *status, &Synth::default());
         }
     }
     // A folder osu! has no record of and whose .osu names no set id: offline, so it is hidden.
@@ -627,23 +479,21 @@ fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
 
     let ranked_sets = ["1 Ranked - Set", "2 Approved - Set"];
     let online_sets = ["1 Ranked - Set", "2 Approved - Set", "3 Loved - Set", "4 Edited - Ranked"];
-    let parsed = parse_osu_db(&db, &songs_dir).unwrap();
-    let parsed_ranked: Vec<&str> = parsed.iter().filter(|e| e.ranked).map(|e| e.folder.as_str()).collect();
+    let parsed = index_of_db(&db, &songs_dir);
+    let parsed_ranked: Vec<&str> = parsed.mapsets.iter().filter(|m| m.entry.ranked).map(|m| m.entry.folder.as_str()).collect();
     assert_eq!(parsed_ranked, ranked_sets);
 
-    let folders = |sets: Vec<SongMapsetEntry>| -> Vec<String> {
-        let mut names: Vec<String> = sets.into_iter().map(|s| s.folder).collect();
-        names.sort_unstable();
-        names
-    };
+    fn sorted(mut folders: Vec<&str>) -> Vec<&str> {
+        folders.sort_unstable();
+        folders
+    }
     let cache_root = scratch.path("data");
-    let mut idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
+    let idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
     assert_eq!(idx.source, "osu!.db");
-    assert_eq!(idx.search("", 50, false).len(), 6);
-    assert_eq!(folders(idx.search("", 50, true)), online_sets);
-    assert_eq!(folders(idx.search("set", 50, true)), ["1 Ranked - Set", "2 Approved - Set", "3 Loved - Set"]);
-    // The filter runs before the limit, so the first page is never empty.
-    assert_eq!(folders(idx.search("", 1, true)), ["1 Ranked - Set"]);
+    assert_eq!(search(&idx, "", false).len(), 6);
+    assert_eq!(sorted(search(&idx, "", true)), online_sets);
+    assert_eq!(sorted(search(&idx, "set", true)), ["1 Ranked - Set", "2 Approved - Set", "3 Loved - Set"]);
+    assert_eq!(search(&idx, "", true)[0], "1 Ranked - Set");
 
     // `.sidx` round-trip keeps the flag; a version 1 cache (no flag) is rejected and rebuilt.
     let bytes = encode_cache_bytes(&idx);
@@ -655,19 +505,12 @@ fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
     old[8..12].copy_from_slice(&1u32.to_le_bytes());
     assert!(decode_cache_bytes(&old, &songs_dir).is_none());
 
-    // Folder rescans keep the status: patch_folder after adding a Hitsounds diff...
-    let ranked_dir = songs_dir.join("1 Ranked - Set");
-    fs::write(ranked_dir.join("HS.osu"), osu("Hitsounds")).unwrap();
-    assert!(idx.patch_folder(&ranked_dir));
-    assert_eq!(folders(idx.search("", 50, true)), online_sets);
-    idx.save_to_cache(&cache_root).unwrap();
-
-    // ...a warm `.sidx` load that rescans a changed folder...
+    // Folder rescans keep the status: a warm `.sidx` load that rescans a changed folder...
     std::thread::sleep(Duration::from_millis(30));
     fs::write(songs_dir.join("2 Approved - Set").join("HS.osu"), osu("Hitsounds")).unwrap();
     let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
     assert_eq!(warm.source, "osu!.db");
-    assert_eq!(folders(warm.search("", 50, true)), online_sets);
+    assert_eq!(sorted(search(&warm, "", true)), online_sets);
 
     // ...and osu!stable rewriting `osu!.db` afterwards.
     std::thread::sleep(Duration::from_millis(30));
@@ -675,47 +518,12 @@ fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
     let reparsed = load_or_build_songs_index(&songs_dir, &cache_root, false);
     assert_eq!(reparsed.source, "osu!.db");
     assert_eq!(reparsed.mapsets.len(), 6);
-    assert_eq!(folders(reparsed.search("", 50, true)), online_sets);
+    assert_eq!(sorted(search(&reparsed, "", true)), online_sets);
 
-    // Refresh re-parses osu!.db and rescans the locally patched folders.
+    // Refresh re-parses osu!.db and rescans the locally changed folder.
     let refreshed = load_or_build_songs_index(&songs_dir, &cache_root, true);
     assert_eq!(refreshed.source, "osu!.db");
-    assert_eq!(folders(refreshed.search("", 50, true)), online_sets);
-}
-
-#[test]
-fn search_leaves_out_a_difficulty_osu_db_lists_whose_file_is_gone() {
-    // osu!stable keeps a deleted difficulty in memory and writes it back into osu!.db, so the
-    // database can name an .osu file that is no longer in the folder.
-    let scratch = Scratch::new("songs-index-ghost-diff");
-    let songs_dir = scratch.path("Songs");
-    let folder = "1 A - T";
-    let dir = songs_dir.join(folder);
-    fs::create_dir_all(&dir).unwrap();
-    let mut db = Vec::new();
-    db.extend_from_slice(&20250107i32.to_le_bytes());
-    db.extend_from_slice(&1i32.to_le_bytes()); // folder_count
-    db.push(1); // account_unlocked
-    db.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
-    write_osu_string(&mut db, "Yoge");
-    db.extend_from_slice(&2i32.to_le_bytes()); // beatmap_count
-    for diff in ["Hard", "Hitsounds"] {
-        let file = format!("{diff}.osu");
-        fs::write(dir.join(&file), format!("[Metadata]\nArtist:A\nTitle:T\nVersion:{diff}\n")).unwrap();
-        push_synthetic_beatmap(&mut db, 20250107, folder, "", "T", "", "M", diff, &file, 1, 0, "", folder, true, 4);
-    }
-    fs::remove_file(dir.join("Hitsounds.osu")).unwrap();
-    // The database is written after the delete, so the folder looks unchanged since.
-    std::thread::sleep(Duration::from_millis(30));
-    fs::write(scratch.path("osu!.db"), &db).unwrap();
-    let idx = load_or_build_songs_index(&songs_dir, &scratch.path("data"), false);
-    let opts = crate::songs_filter::SongsFilterOptions::default();
-    let found = idx.search_on_disk("", &opts, &[], 50).matches;
-    let versions: Vec<&str> = found[0].diffs.iter().map(|d| d.version.as_str()).collect();
-    assert_eq!(versions, ["Hard"]);
-    // A set whose every difficulty is gone is not offered at all.
-    fs::remove_file(dir.join("Hard.osu")).unwrap();
-    assert!(idx.search_on_disk("", &opts, &[], 50).matches.is_empty());
+    assert_eq!(sorted(search(&refreshed, "", true)), online_sets);
 }
 
 #[test]

@@ -8,8 +8,8 @@ pub use crate::drums_cradle::{
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
 pub use crate::drums_kind::{DrumKind, carry_row_colors, instrument_key};
 pub use crate::drums_kits::{
-    DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_drum_name, general_midi_kit, ggd_invasion,
-    ggd_kit, ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
+    DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, drum_family, general_midi_drum_name, general_midi_kit, ggd_invasion, ggd_kit,
+    ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
 };
 pub use crate::drums_piece::{PieceError, clean_piece_name, same_piece};
 pub use crate::drums_render::{RenderHit, drum_render_plan, render_keys};
@@ -76,16 +76,6 @@ pub struct DrumAudio {
     pub bytes: Vec<u8>,
 }
 
-/// A mapset's drum maps, shared by its difficulties.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DrumMaps {
-    pub maps: Vec<DrumMap>,
-    /// The id of the map in use.
-    pub active: Option<String>,
-    /// Whether the drum-map view is on.
-    pub enabled: bool,
-}
-
 /// Why a drum file or drum map was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DrumFileRefusal {
@@ -119,8 +109,6 @@ pub const MAX_AUDIO_BYTES: usize = 32 * 1024 * 1024;
 /// Largest total of all samples a `.dawsudrum` file may carry.
 pub const MAX_AUDIO_TOTAL: usize = 64 * 1024 * 1024;
 const MAX_KEY_UTF16: usize = 1100;
-const MAX_MAPS: usize = 64;
-const MAX_MAPSET_ROWS: usize = 16384;
 /// A portable `.dawsudrum` file's limit (old `DrumMapStore.Export`/`Import`).
 pub const MAX_DAWSUDRUM_BYTES: usize = 96 * 1024 * 1024;
 /// Default bundled osu! kit preset name used by Path 2 (`default_12`).
@@ -131,11 +119,6 @@ macro_rules! define_builtin_drum_maps {
         /// The 11 built-in drum map presets bundled into every release (`(display_name, json)`).
         pub const BUILTIN_DRUM_MAPS: &[(&str, &str)] = &[
             $(($name, include_str!(concat!("../drum-map-presets/", $name, ".dawsudrum"))),)*
-        ];
-
-        /// The same 11 built-in drum maps as `(filename, json)` pairs (`drum-map-presets/README.md`).
-        pub const BUILT_IN_DRUM_MAPS: &[(&str, &str)] = &[
-            $((concat!($name, ".dawsudrum"), include_str!(concat!("../drum-map-presets/", $name, ".dawsudrum"))),)*
         ];
     };
 }
@@ -213,24 +196,6 @@ impl DrumMap {
             return Err(invalid("a drum map holds at most 64 MB of audio"));
         }
         Ok(())
-    }
-}
-
-impl DrumMaps {
-    /// The old app's `DrumMapCollection.Validate`: at most 64 maps and 16,384 rows in all, unique
-    /// map ids, the active id naming a map, and every map valid.
-    pub fn validate(&self) -> Result<(), DrumFileRefusal> {
-        if self.maps.len() > MAX_MAPS || self.maps.iter().map(|m| m.rows.len()).sum::<usize>() > MAX_MAPSET_ROWS {
-            return Err(invalid("a mapset holds at most 64 drum maps and 16,384 rows"));
-        }
-        let mut ids = HashSet::new();
-        if !self.maps.iter().all(|m| ids.insert(&m.id)) {
-            return Err(invalid("a drum map id is used twice"));
-        }
-        if self.active.as_ref().is_some_and(|a| !ids.contains(a)) {
-            return Err(invalid("the active drum map is not in the mapset"));
-        }
-        self.maps.iter().try_for_each(DrumMap::validate)
     }
 }
 
@@ -383,89 +348,6 @@ pub fn default_note(name: &str) -> Option<u8> {
     })
 }
 
-/// The old app's two starter kits, every lane unassigned; the first is active and the view is off.
-pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
-    const EXPANDED: [&str; 25] = [
-        "Kick",
-        "Snare",
-        "Ghost Notes",
-        "T1",
-        "T2",
-        "T3",
-        "T4",
-        "Tight Tip",
-        "Tight Edge",
-        "Closed Tip",
-        "Closed Edge",
-        "Hi-Hat Open 1",
-        "Hi-Hat Open 2",
-        "Hi-Hat Open 3",
-        "Ride Bell",
-        "Bow Ride (Low)",
-        "Bow Ride (High)",
-        "Right Crash",
-        "Left Crash",
-        "Ride Crash",
-        "China",
-        "Stack",
-        "Mini Stack Left",
-        "Mini Stack Right",
-        "Splash",
-    ];
-    const SIMPLE: [&str; 18] = [
-        "Kick",
-        "Snare",
-        "T1",
-        "T2",
-        "T3",
-        "T4",
-        "Tight Tip",
-        "Tight Edge",
-        "Closed Tip",
-        "Closed Edge",
-        "Hi-Hat Open 1",
-        "Hi-Hat Open 2",
-        "Hi-Hat Open 3",
-        "Ride Bell",
-        "Right Crash",
-        "Left Crash",
-        "Ride Crash",
-        "China",
-    ];
-    let mut make = |name: &str, names: &[&str]| DrumMap {
-        id: new_id(),
-        name: name.into(),
-        rows: names
-            .iter()
-            .map(|n| DrumRow {
-                id: new_id(),
-                name: (*n).into(),
-                lane: None,
-                slot: None,
-                midi_note: default_note(n),
-                choke_group: None,
-                input_note: None,
-                midi_channel: None,
-                strength: None,
-                input_velocity: None,
-                snap_divisor: None,
-                muted: false,
-                piece: None,
-                kind: DrumKind::from_name(n),
-                color: None,
-            })
-            .collect(),
-        audio: Vec::new(),
-    };
-    let maps = vec![make("Yoge Expanded Kit", &EXPANDED), make("Yoge Simple Kit", &SIMPLE)];
-    DrumMaps { active: Some(maps[0].id.clone()), maps, enabled: false }
-}
-
-/// The built-in drum maps ([`BUILT_IN_DRUM_MAPS`]), read, in that order.
-pub fn built_in_drum_maps() -> Vec<DrumMap> {
-    BUILT_IN_DRUM_MAPS.iter().map(|(file, text)| read_dawsudrum(text).unwrap_or_else(|e| panic!("the built-in drum map {file}: {e}"))).collect()
-}
-
 /// One articulation as a drum instrument lists it: its group ("SNARE"), its item ("Flam",
 /// "Rack Tom 1: Hit") and its note, `None` when the instrument leaves it unmapped.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -475,12 +357,11 @@ pub struct Articulation {
     pub note: Option<u8>,
 }
 
-/// An instrument row made from a kit: the row's name, its note and the osu! hitsound it goes to.
+/// An instrument row made from a kit: the row's name and its note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KitRow {
     pub name: String,
     pub note: u8,
-    pub sound: Hitsound,
 }
 
 /// Articulations from the names an instrument reports for its notes, in note order; notes
@@ -515,23 +396,6 @@ pub fn label(a: &Articulation) -> String {
     item.to_string()
 }
 
-/// The hitsound an instrument goes to, as hitsounders usually map a kit: kick and toms on
-/// hitnormal, the snare and its articulations on hitclap, hats and ride on hitwhistle, crashes,
-/// splashes, china and stack on hitfinish.
-pub fn kit_sound(a: &Articulation) -> Hitsound {
-    let text = format!("{} {}", a.group, a.item).to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    if has(&["crash", "splash", "china", "stack", "cymbal"]) {
-        Hitsound::Finish
-    } else if has(&["hat", "ride", "bell", "tip", "edge", "open", "pedal", "cc"]) {
-        Hitsound::Whistle
-    } else if has(&["snare", "flam", "ruff", "rim", "sidestick", "side stick", "wires", "stick", "clap", "aux"]) {
-        Hitsound::Clap
-    } else {
-        Hitsound::Normal
-    }
-}
-
 /// The rows to make, in the kit's order: mapped notes only, chokes only when asked for, one row
 /// per name (a repeated name gets its group in front, or is left out).
 pub fn kit_rows(kit: &[Articulation], include_chokes: bool) -> Vec<KitRow> {
@@ -555,53 +419,9 @@ pub fn kit_rows(kit: &[Articulation], include_chokes: bool) -> Vec<KitRow> {
                 continue;
             }
         }
-        rows.push(KitRow { name, note, sound: kit_sound(a) });
+        rows.push(KitRow { name, note });
     }
     rows
-}
-
-/// The kit row an existing drum-map row stands for: the same name; else the starter names' usual
-/// kit names (T1, Right Crash, Ghost Notes...); else the same words in any order, ignoring
-/// "hi-hat" (Tight Tip and Tip Tight, Hi-Hat Open 1 and Open 1). `None` when the kit has nothing.
-pub fn match_row<'a>(row_name: &str, kit: &'a [KitRow]) -> Option<&'a KitRow> {
-    let named = |name: &str| kit.iter().find(|k| k.name.to_lowercase() == name.to_lowercase());
-    let row = row_name.trim();
-    if let Some(k) = named(row) {
-        return Some(k);
-    }
-    let aliases: &[&str] = match row.to_lowercase().as_str() {
-        "kick" => &["Kick", "Kick R", "Bass Drum"],
-        "ghost notes" => &["Snare"],
-        "t1" => &["Rack Tom 1", "Tom 1", "High Tom"],
-        "t2" => &["Rack Tom 2", "Tom 2", "Mid Tom"],
-        "t3" => &["Floor Tom 1", "Tom 3", "Low Tom"],
-        "t4" => &["Floor Tom 2", "Tom 4", "Floor Tom"],
-        "ride bell" => &["Bell", "Ride Bell"],
-        "bow ride (low)" | "bow ride (high)" => &["Ride", "Ride Bow"],
-        "right crash" => &["Main Crash R", "Crash R", "Crash 2"],
-        "left crash" => &["Main Crash L", "Crash L", "Crash 1"],
-        "splash" => &["Splash L", "Splash C", "Splash"],
-        "mini stack left" | "mini stack right" => &["Stack"],
-        _ => &[],
-    };
-    if let Some(k) = aliases.iter().find_map(|a| named(a)) {
-        return Some(k);
-    }
-    let words = words(row_name);
-    if words.is_empty() {
-        return None;
-    }
-    kit.iter().find(|k| self::words(&k.name) == words)
-}
-
-fn words(name: &str) -> HashSet<String> {
-    name.to_lowercase()
-        .replace("hi-hat", " ")
-        .replace("hihat", " ")
-        .split([' ', '-', '(', ')'])
-        .filter(|w| !w.is_empty() && *w != "hat" && *w != "hats")
-        .map(String::from)
-        .collect()
 }
 
 fn title(group: &str) -> String {

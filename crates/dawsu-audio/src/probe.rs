@@ -278,42 +278,19 @@ fn sanitize_duration_ms(ms: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn scratch_file(name: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("dawsu_probe_{nanos}_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join(name)
-    }
+    use dawsu_test_support::{Scratch, minimal_flac, wav_header};
 
     fn write_wav(path: &Path, sample_rate: u32, channels: u16, bits: u16, audio_format: u16, frames: u32) {
-        let block_align = channels * (bits / 8);
-        let byte_rate = sample_rate * u32::from(block_align);
-        let data_size = frames * u32::from(block_align);
-        let riff_size = 36 + data_size;
-        let mut bytes = Vec::with_capacity(44 + data_size as usize);
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&riff_size.to_le_bytes());
-        bytes.extend_from_slice(b"WAVE");
-        bytes.extend_from_slice(b"fmt ");
-        bytes.extend_from_slice(&16u32.to_le_bytes());
-        bytes.extend_from_slice(&audio_format.to_le_bytes());
-        bytes.extend_from_slice(&channels.to_le_bytes());
-        bytes.extend_from_slice(&sample_rate.to_le_bytes());
-        bytes.extend_from_slice(&byte_rate.to_le_bytes());
-        bytes.extend_from_slice(&block_align.to_le_bytes());
-        bytes.extend_from_slice(&bits.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data_size.to_le_bytes());
+        let data_size = frames * u32::from(channels * (bits / 8));
+        let mut bytes = wav_header(audio_format, sample_rate, channels, bits, data_size);
         bytes.resize(44 + data_size as usize, 0);
         std::fs::write(path, bytes).unwrap();
     }
 
     #[test]
     fn probes_pcm16_pcm24_float32_and_44_byte_silent_wav_headers() {
-        let p16 = scratch_file("kick_16.wav");
+        let scratch = Scratch::new("probe-wav");
+        let p16 = scratch.path("kick_16.wav");
         write_wav(&p16, 44_100, 1, 16, 1, 4_410);
         let m16 = probe_metadata(&p16).unwrap();
         assert_eq!(m16.sample_rate, 44_100);
@@ -322,7 +299,7 @@ mod tests {
         assert_eq!(m16.codec, AudioCodec::Wav);
         assert!((m16.duration_ms - 100.0).abs() < 0.01);
 
-        let p24 = scratch_file("snare_24.wav");
+        let p24 = scratch.path("snare_24.wav");
         write_wav(&p24, 48_000, 2, 24, 1, 24_000);
         let m24 = probe_metadata(&p24).unwrap();
         assert_eq!(m24.sample_rate, 48_000);
@@ -330,51 +307,28 @@ mod tests {
         assert_eq!(m24.bit_depth, Some(24));
         assert!((m24.duration_ms - 500.0).abs() < 0.01);
 
-        let p32 = scratch_file("float_32.wav");
+        let p32 = scratch.path("float_32.wav");
         write_wav(&p32, 96_000, 2, 32, 3, 9_600);
         let m32 = probe_metadata(&p32).unwrap();
         assert_eq!(m32.sample_rate, 96_000);
         assert_eq!(m32.bit_depth, Some(32));
         assert!((m32.duration_ms - 100.0).abs() < 0.01);
 
-        let silent = scratch_file("silent_44.wav");
+        let silent = scratch.path("silent_44.wav");
         write_wav(&silent, 44_100, 1, 16, 1, 0);
         assert_eq!(std::fs::metadata(&silent).unwrap().len(), 44);
         let ms = probe_metadata(&silent).unwrap();
         assert_eq!(ms.duration_ms, 0.0);
         assert_eq!(ms.sample_rate, 44_100);
         assert_eq!(ms.bit_depth, Some(16));
-
-        for p in [&p16, &p24, &p32, &silent] {
-            let _ = std::fs::remove_dir_all(p.parent().unwrap());
-        }
     }
 
     #[test]
     fn probes_minimal_flac_and_rejects_unsupported_extension() {
-        // Minimal valid 48 kHz stereo 24-bit FLAC stream with STREAMINFO (total_samples = 48_000 = 1.0 s).
-        let mut flac = Vec::new();
-        flac.extend_from_slice(b"fLaC");
-        // Last metadata block (0x80) | STREAMINFO (0x00), length = 34 bytes
-        flac.push(0x80);
-        flac.extend_from_slice(&[0x00, 0x00, 34]);
-        // min_block_size = 4096, max_block_size = 4096
-        flac.extend_from_slice(&4096u16.to_be_bytes());
-        flac.extend_from_slice(&4096u16.to_be_bytes());
-        // min_frame_size = 0 (3B), max_frame_size = 0 (3B)
-        flac.extend_from_slice(&[0; 6]);
-        // Packed 64 bits: sample_rate (20 bits) | (channels-1) (3 bits) | (bps-1) (5 bits) | total_samples (36 bits)
-        let sr: u64 = 48_000;
-        let ch: u64 = 2 - 1;
-        let bps: u64 = 24 - 1;
-        let total: u64 = 48_000;
-        let packed: u64 = (sr << 44) | (ch << 41) | (bps << 36) | total;
-        flac.extend_from_slice(&packed.to_be_bytes());
-        // MD5 signature (16 zero bytes)
-        flac.extend_from_slice(&[0; 16]);
-
-        let flac_path = scratch_file("clap_24.flac");
-        std::fs::write(&flac_path, flac).unwrap();
+        let scratch = Scratch::new("probe-flac");
+        let flac_path = scratch.path("clap_24.flac");
+        // 48 kHz, stereo, 24-bit, 1.0 s.
+        std::fs::write(&flac_path, minimal_flac(48_000, 2, 24, 48_000)).unwrap();
         let meta = probe_metadata(&flac_path).unwrap();
         assert_eq!(meta.codec, AudioCodec::Flac);
         assert_eq!(meta.sample_rate, 48_000);
@@ -382,11 +336,9 @@ mod tests {
         assert_eq!(meta.bit_depth, Some(24));
         assert!((meta.duration_ms - 1000.0).abs() < 0.01);
 
-        let txt = flac_path.parent().unwrap().join("notes.txt");
+        let txt = scratch.path("notes.txt");
         std::fs::write(&txt, b"hello").unwrap();
         assert!(probe_metadata(&txt).is_err());
-
-        let _ = std::fs::remove_dir_all(flac_path.parent().unwrap());
     }
 
     #[test]
@@ -403,7 +355,8 @@ mod tests {
         for _ in 0..10 {
             mp3.extend_from_slice(&frame);
         }
-        let mp3_path = scratch_file("snare.mp3");
+        let scratch = Scratch::new("probe-mp3");
+        let mp3_path = scratch.path("snare.mp3");
         std::fs::write(&mp3_path, &mp3).unwrap();
         let meta = probe_metadata(&mp3_path).unwrap();
         assert_eq!(meta.codec, AudioCodec::Mp3);
@@ -412,7 +365,5 @@ mod tests {
         assert_eq!(meta.bit_depth, None);
         // 10 frames * 1152 / 44100 * 1000 ~= 261.22 ms
         assert!((meta.duration_ms - 261.22).abs() < 5.0, "got {}", meta.duration_ms);
-
-        let _ = std::fs::remove_dir_all(mp3_path.parent().unwrap());
     }
 }

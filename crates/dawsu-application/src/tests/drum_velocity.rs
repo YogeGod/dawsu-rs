@@ -1,6 +1,7 @@
 //! Rebuild from Instrument: velocities split into sounds, and the sounds of a kit piece in one lane.
 
-use super::drum_rebuild::{SilentProcessor, open_vst_diff, separate_lanes};
+use super::SilentProcessor;
+use super::drum_rebuild::{open_vst_diff, separate_lanes};
 use crate::Application;
 use crate::drum_view::{DrumMapAction, DrumView, RebuildKitItem, RebuildKitPreview, RebuildMode, piece_fold_key};
 use crate::drum_vst::DrumVstLiveHandle;
@@ -260,12 +261,7 @@ fn a_part_named_ghost_note_is_still_a_snare() {
 #[test]
 fn a_remembered_kit_brings_its_parts_and_lanes_back() {
     let scratch = Scratch::new("velocity-remembered");
-    let mut kit = instrument(&scratch, "GGD Matt Garstka");
-    kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
-    let mut preview = kit.preview();
-    split_snare(&mut preview);
-    kit.rebuild(&preview);
-    kit.drums.remember_instrument_mapping(&kit.app).unwrap();
+    let mut kit = remembered_split(&scratch);
     let split = snares(&kit);
     let mut preview = kit.preview();
     let snare = preview.groups.iter().find(|g| g.name == "Snare").unwrap();

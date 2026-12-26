@@ -22,6 +22,7 @@ fn composer_for(osu: &str) -> Composer {
     composer
 }
 
+/// Two circles at 1000 and 1500 ms; the timing point's volume is 45.
 const TWO_CIRCLES: &str = "osu file format v14\n[General]\nSampleSet:Soft\nMode:0\n[Metadata]\nVersion:Test\n[TimingPoints]\n0,500,4,2,0,45,1,0\n[HitObjects]\n100,100,1000,1,0,0:0:0:0:\n100,100,1500,1,0,0:0:0:0:\n";
 
 fn composer() -> Composer {
@@ -180,24 +181,12 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
             theirs.sort();
             assert_eq!(ours, theirs, "{label} hits");
             if step["apply"].as_bool().unwrap() {
-                let steps = undo_steps(&mut c);
-                c.add_batch("Batch hits", &hits, &options).unwrap();
-                assert_eq!(undo_steps(&mut c) - steps, step["undo_steps_added"].as_u64().unwrap() as usize, "{label} undo");
+                let steps = c.history.position();
+                c.add_batch_with_volumes("Batch hits", &hits, &options, &[]).unwrap();
+                assert_eq!(c.history.position() - steps, step["undo_steps_added"].as_u64().unwrap() as usize, "{label} undo");
             }
         }
     }
-}
-
-/// Counts undo steps without changing the document.
-fn undo_steps(c: &mut Composer) -> usize {
-    let mut n = 0;
-    while c.history.undo() {
-        n += 1;
-    }
-    for _ in 0..n {
-        c.history.redo();
-    }
-    n
 }
 
 // ---- Yoge's default: object, else grid line, else flagged ----
@@ -206,12 +195,13 @@ fn undo_steps(c: &mut Composer) -> usize {
 fn applying_is_one_undo_step_and_selects_the_added_hits() {
     let mut c = composer();
     let before = c.hitsounds().clone();
-    let report = c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8), hit("kick", 1260.0, 0.7)], &BatchOptions::default()).unwrap();
+    let hits = [hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8), hit("kick", 1260.0, 0.7)];
+    let report = c.add_batch_with_volumes("Batch hits", &hits, &BatchOptions::default(), &[]).unwrap();
     assert_eq!((report.counts.added, report.counts.on_objects, report.counts.loose), (3, 2, 1));
     assert_eq!(hits_on(&c, "kick"), vec![(1000.0, true), (1250.0, false)]);
     assert_eq!(hits_on(&c, "snare"), vec![(1500.0, true)]);
     assert_eq!(c.selected.items().len(), 3);
-    assert_eq!(undo_steps(&mut c), 1);
+    assert_eq!(c.history.position(), 1);
     c.undo();
     assert_eq!(c.hitsounds(), &before);
 }
@@ -219,15 +209,15 @@ fn applying_is_one_undo_step_and_selects_the_added_hits() {
 #[test]
 fn a_batch_that_adds_nothing_adds_no_undo_step() {
     let mut c = composer();
-    let report = c.add_batch("Batch hits", &[], &BatchOptions::default()).unwrap();
+    let report = c.add_batch_with_volumes("Batch hits", &[], &BatchOptions::default(), &[]).unwrap();
     assert_eq!(report.counts.added, 0);
     assert!(!c.history.can_undo());
-    c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
     let version = c.history.version();
-    let again = c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    let again = c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
     assert_eq!((again.counts.added, again.counts.duplicates), (0, 1));
     assert_eq!(c.history.version(), version);
-    assert_eq!(undo_steps(&mut c), 1);
+    assert_eq!(c.history.position(), 1);
 }
 
 #[test]
@@ -235,7 +225,7 @@ fn refused_while_an_undo_step_is_open() {
     let mut c = composer();
     c.history.begin("Drag");
     let version = c.history.version();
-    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).err(), Some(BatchRefusal::StepOpen));
+    assert_eq!(c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).err(), Some(BatchRefusal::StepOpen));
     assert_eq!(c.history.version(), version);
     assert!(hits_on(&c, "kick").is_empty());
 }
@@ -245,7 +235,7 @@ fn refused_when_a_target_lane_no_longer_exists() {
     let mut c = composer();
     let gone = BatchHit { lane: SampleIdentity::File("gone.wav".into()), ..hit("kick", 1000.0, 1.0) };
     assert_eq!(
-        c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default()).err(),
+        c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default(), &[]).err(),
         Some(BatchRefusal::MissingLane(gone.lane.clone()))
     );
     assert!(c.hitsounds().lane(&gone.lane).is_none());
@@ -257,7 +247,7 @@ fn refused_when_a_target_lane_no_longer_exists() {
 fn hits_attach_only_to_object_moments() {
     let mut c = composer();
     // A tom hit with no object at 1200 makes a no-object moment there.
-    c.add_batch("Batch hits", &[hit("tom", 1250.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("tom", 1250.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
     // A kick 10 ms from that moment is within the object distance but must not attach to it as an object.
     let plan = c.plan_batch(&[hit("kick", 1240.0, 1.0)], &BatchOptions::default());
     assert!(matches!(plan.rows[0].lands, Lands::Loose));
@@ -267,13 +257,13 @@ fn hits_attach_only_to_object_moments() {
 #[test]
 fn loose_hits_share_no_object_moments() {
     let mut c = composer();
-    c.add_batch("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default(), &[]).unwrap();
     let loose: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).collect();
     assert_eq!(loose.len(), 1);
     assert_eq!(loose[0].time().ms(), 1250.0);
     assert_eq!(loose[0].volume(), c.insert_volume);
     // A later batch reuses the moment made earlier.
-    c.add_batch("Batch hits", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
     assert_eq!(c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).count(), 1);
 }
 
@@ -348,7 +338,7 @@ fn the_range_includes_its_start_and_excludes_its_end() {
     assert!(matches!(plan.rows[3].lands, Lands::Flagged));
     assert_eq!(plan.rows[3].time, 1010.0);
     let before = c.hitsounds().moments().len();
-    c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.5), hit("snare", 1260.0, 1.0)], &options).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1010.0, 0.5), hit("snare", 1260.0, 1.0)], &options, &[]).unwrap();
     let added: Vec<f64> = c.hitsounds().moments()[before..].iter().map(|m| m.time().ms()).collect();
     assert_eq!(added, vec![1250.0]);
     assert!(
@@ -360,7 +350,7 @@ fn the_range_includes_its_start_and_excludes_its_end() {
 fn a_loose_hit_reuses_the_nearest_no_object_moment() {
     let mut c = composer();
     let at = |time: f64, line: f64| BatchHit { grid: Some(line), ..hit("tom", time, 1.0) };
-    c.add_batch("Batch hits", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default(), &[]).unwrap();
     let plan = c.plan_batch(&[BatchHit { grid: Some(1250.5), ..hit("kick", 1250.5, 1.0) }], &BatchOptions::default());
     assert!(matches!(plan.rows[0].lands, Lands::Loose));
     assert_eq!(plan.rows[0].time, 1251.1);
@@ -375,6 +365,55 @@ fn applying_shows_a_hidden_target_lane() {
             Ok::<_, ()>(())
         })
         .unwrap();
-    c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
+    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
     assert!(!c.hitsounds().is_lane_hidden(&lane("kick")));
+}
+
+// ---- volumes ----
+
+/// A hit that is on its grid line already.
+fn hit_on_its_line(name: &str, time: f64) -> BatchHit {
+    BatchHit { time, lane: lane(name), strength: 1.0, grid: Some(time) }
+}
+
+/// The volume of `name`'s hit at `time`, if there is one.
+fn volume_at(c: &Composer, name: &str, time: f64) -> Option<i32> {
+    let lane = lane(name);
+    c.hitsounds().moments().iter().find(|m| m.time().ms() == time && m.has_hit(&lane)).map(|m| m.hit_volume(&lane))
+}
+
+#[test]
+fn velocity_maps_to_volume_in_percent() {
+    assert_eq!(Composer::velocity_volume(64), 50);
+    assert_eq!(Composer::velocity_volume(127), 100);
+    assert_eq!(Composer::velocity_volume(0), 0);
+    assert_eq!(Composer::velocity_volume(255), 100);
+}
+
+/// R-MIDI-VELOCITY: each hit gets its own volume, on an object and on a new moment, in one undo
+/// step; `None` keeps the default; undo takes it all back.
+#[test]
+fn batch_volumes_set_each_hit_and_undo_restores() {
+    let mut c = composer();
+    let hits = [hit_on_its_line("kick", 1000.0), hit_on_its_line("snare", 2000.0), hit_on_its_line("tom", 1500.0), hit_on_its_line("kick", 2500.0)];
+    let volumes = [Some(Composer::velocity_volume(64)), Some(Composer::velocity_volume(127)), None, Some(1)];
+    let report = c.add_batch_with_volumes("Import MIDI", &hits, &BatchOptions::default(), &volumes).unwrap();
+    assert_eq!(report.counts.added, 4);
+    assert_eq!(volume_at(&c, "kick", 1000.0), Some(50), "velocity 64 on an object");
+    assert_eq!(volume_at(&c, "snare", 2000.0), Some(100), "velocity 127 on a new moment");
+    assert_eq!(volume_at(&c, "tom", 1500.0), Some(45), "no volume: the object's own");
+    assert_eq!(volume_at(&c, "kick", 2500.0), Some(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR), "kept at the saved floor");
+    c.undo();
+    assert_eq!((volume_at(&c, "kick", 1000.0), volume_at(&c, "snare", 2000.0), volume_at(&c, "tom", 1500.0)), (None, None, None));
+    assert!(c.hitsounds().moments().iter().all(|m| m.time().ms() < 1600.0), "the new moments are gone");
+}
+
+/// The plain batch (switch off) keeps today's volumes: new moments at the insert volume.
+#[test]
+fn no_volumes_keep_the_default() {
+    let mut c = composer();
+    let hits = [hit_on_its_line("kick", 1000.0), hit_on_its_line("snare", 2000.0)];
+    c.add_batch_with_volumes("Import MIDI", &hits, &BatchOptions::default(), &[]).unwrap();
+    assert_eq!(volume_at(&c, "kick", 1000.0), Some(45));
+    assert_eq!(volume_at(&c, "snare", 2000.0), Some(c.insert_volume));
 }

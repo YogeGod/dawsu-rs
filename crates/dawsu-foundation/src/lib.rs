@@ -1,5 +1,5 @@
-//! Small domain-free building blocks: safe file writes, the time-ordered list,
-//! time types, the shared sample vocabulary, the cue and the FFT.
+//! Small domain-free building blocks: safe file writes, time types, the shared
+//! sample vocabulary, the cue and the FFT.
 //!
 //! This crate uses the Rust standard library only and references no other dawsu crate
 //! (foundation invariants 1 and 2).
@@ -14,7 +14,6 @@ pub mod path;
 pub mod safe_write;
 pub mod samples;
 pub mod time;
-pub mod time_list;
 
 pub use cue::Cue;
 pub use error::Error;
@@ -25,7 +24,6 @@ pub use midi::{
 pub use path::display_path;
 pub use samples::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 pub use time::{NoteTicks, SongTime};
-pub use time_list::{TimeOrderedList, Timed};
 
 /// Case-insensitive natural string comparison (`"Map 2"` < `"Map 10"`).
 pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {

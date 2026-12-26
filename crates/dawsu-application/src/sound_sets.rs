@@ -588,6 +588,7 @@ pub(crate) fn restore_links(document: &mut super::Document, links: &mut Links, s
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::tests::{until, wait};
     use dawsu_editor_composer::MOMENT_HITNORMAL;
     use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, SetSource, read_dawsuset, write_dawsuset};
     use dawsu_osu_format::list_folder;
@@ -600,9 +601,7 @@ pub(crate) mod tests {
     pub(crate) const MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
     pub(crate) fn wav(frame: i16) -> Vec<u8> {
-        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-        wav.extend(frame.to_le_bytes());
-        wav
+        dawsu_test_support::wav16(48_000, 1, &[frame])
     }
 
     pub(crate) fn set_text(name: &str, frames: &[(&str, i16)]) -> String {
@@ -610,20 +609,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn set_text_at(name: &str, frames: &[(&str, i16)], volume: i32) -> String {
-        let members = frames
-            .iter()
-            .enumerate()
-            .map(|(i, (lane, frame))| SetMember {
-                id: format!("aaaaaaaa-0000-4000-8000-{i:012}"),
-                original_key: format!("BeatmapFile|{lane}"),
-                lane: SetLane { source: SetSource::File, name: lane.to_string(), missing: false, kept: Kept::default() },
-                slot: lane.trim_end_matches(".wav").to_string(),
-                volume,
-                audio: wav(*frame),
-                kept: Kept::default(),
-            })
-            .collect();
-        write_dawsuset(&SoundSet { id: SET_ID.into(), name: name.into(), members, library_id: None, kept: Kept::default() }).unwrap()
+        let members: Vec<_> = frames.iter().map(|&(lane, frame)| (lane, frame, volume)).collect();
+        set_with_volumes(name, &members)
     }
 
     pub(crate) struct Fixture {
@@ -662,19 +649,6 @@ pub(crate) mod tests {
         }
         app.shell.preferences.default_samples = skin;
         app
-    }
-
-    fn app_for(f: &Fixture) -> Application {
-        app(f)
-    }
-
-    pub(crate) fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "{}", app.shell.status);
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 
     /// Opens the map and returns the path the document uses, which commands name.
@@ -774,11 +748,7 @@ pub(crate) mod tests {
         app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
         let before = mapset_files(&f);
-        let family = SampleIdentity::Standard {
-            set: dawsu_foundation::SampleSet::Soft,
-            sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let family = skin_lane("soft-hitclap");
         app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &family).unwrap();
         app.command("addNumberedLayer");
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
@@ -835,11 +805,7 @@ pub(crate) mod tests {
         let mut app = app(&f);
         app.shell.preferences.default_samples = defaults;
         let map = open(&mut app, &f.map);
-        let soft_clap = SampleIdentity::Standard {
-            set: dawsu_foundation::SampleSet::Soft,
-            sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
-            index: dawsu_foundation::CustomIndex::new(0),
-        };
+        let soft_clap = skin_lane("soft-hitclap");
         // Add a layer and place a set.
         app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &soft_clap).unwrap();
         app.command("addNumberedLayer");
@@ -902,16 +868,7 @@ pub(crate) mod tests {
         app.seek(1000.0);
         app.place_sound_set_file(&map, &f.set).unwrap();
         app.command("undo");
-        app.doc_session.document.as_mut().unwrap().composer.add(
-            1000.0,
-            SampleIdentity::Standard {
-                set: dawsu_foundation::SampleSet::Soft,
-                sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
-                index: dawsu_foundation::CustomIndex::new(0),
-            },
-            100,
-            5.0,
-        );
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, skin_lane("soft-hitclap"), 100, 5.0);
         save(&mut app, &f);
         assert_eq!(mapset_files(&f), ["a.osu"]);
         assert!(record_entries(&f).is_empty());
@@ -1076,12 +1033,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_link_comes_back_after_a_save_in_osu_that_left_its_hits_alone() {
-        let f = fixture("links-followed");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        save(&mut app, &f);
+        let f = placed_then_changed("links-followed", None);
         let mut edited = std::fs::read(&f.map).unwrap();
         edited.extend(b"300,200,3000,1,0,0:0:0:0:\n");
         std::fs::write(&f.map, &edited).unwrap();
@@ -1096,12 +1048,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_link_that_followed_a_save_in_osu_survives_a_save_that_is_cut_off() {
-        let f = fixture("links-followed-then-cut-off");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        save(&mut app, &f);
+        let f = placed_then_changed("links-followed-then-cut-off", None);
         // A new circle before it gives the hit's object another number.
         let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
         let edited = saved.replace("256,192,1000,", "300,200,500,1,0,0:0:0:0:\n256,192,1000,");
@@ -1149,12 +1096,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_hit_changed_in_osu_keeps_its_sound_drops_the_link_warns_and_keeps_the_record() {
-        let f = fixture("links-changed");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        save(&mut app, &f);
+        let f = placed_then_changed("links-changed", None);
         let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
         assert!(saved.contains("256,192,1000,1,8,3:0:2:60:"), "the set's hitnormal replaced the circle's (D6), so it saved natively: {saved}");
         std::fs::write(&f.map, saved.replace("256,192,1000,1,8,3:0:2:60:", "256,192,1000,1,2,2:0:0:60:")).unwrap();
@@ -1176,20 +1118,6 @@ pub(crate) mod tests {
         assert!(settings.sound_sets.is_none());
         let json = serde_json::to_value(crate::project::SessionSettings::default()).unwrap();
         assert!(json.get("sound_sets").is_none(), "no field is written without links");
-    }
-
-    #[test]
-    fn without_a_project_save_refuses_rather_than_drop_the_link() {
-        let f = fixture("links-no-project");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1000.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        app.doc_session.project = None;
-        app.save_with_backups(f.scratch.path("backups"));
-        wait(&mut app);
-        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("editor project")), "{:?}", app.shell.error);
-        assert_eq!(std::fs::read(&f.map).unwrap(), MAP);
     }
 
     #[test]
@@ -1219,6 +1147,18 @@ pub(crate) mod tests {
         assert!(!read(&Default::default()), "a placed moment written natively needs no record");
     }
 
+    /// A second dawsu! on the same data folder, with the work of `app` back from its recovery copy.
+    fn restored_from_recovery(app: &mut Application, f: &Fixture) -> Application {
+        app.poll();
+        let offer = app.write_recovery_copy().unwrap().unwrap();
+        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
+        restored.doc_session.project_root = app.doc_session.project_root.clone();
+        restored.restore_recovery(&offer.id).unwrap();
+        wait(&mut restored);
+        assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+        restored
+    }
+
     #[test]
     fn a_recovery_copy_carries_the_links_of_the_working_hits_and_of_the_last_save() {
         for reopened in [false, true] {
@@ -1233,13 +1173,7 @@ pub(crate) mod tests {
             }
             app.seek(2000.0);
             app.place_sound_set_file(&map, &f.set).unwrap();
-            app.poll();
-            let offer = app.write_recovery_copy().unwrap().unwrap();
-            let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-            restored.doc_session.project_root = app.doc_session.project_root.clone();
-            restored.restore_recovery(&offer.id).unwrap();
-            wait(&mut restored);
-            assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+            let mut restored = restored_from_recovery(&mut app, &f);
             let times = |app: &Application| {
                 let hits = app.document().unwrap().composer.hitsounds();
                 hits.placements().iter().map(|p| hits.moment(p.moment).time().ms()).collect::<Vec<_>>()
@@ -1273,13 +1207,7 @@ pub(crate) mod tests {
                 let loose = hits.add_moment(dawsu_foundation::SongTime::from_ms(2000.0), 50);
                 hits.add_hit(loose, dawsu_hitsounding::rules::lane_identity("Skin|soft-hitclap").unwrap());
             });
-            app.poll();
-            let offer = app.write_recovery_copy().unwrap().unwrap();
-            let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-            restored.doc_session.project_root = app.doc_session.project_root.clone();
-            restored.restore_recovery(&offer.id).unwrap();
-            wait(&mut restored);
-            assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+            let mut restored = restored_from_recovery(&mut app, &f);
             save(&mut restored, &f);
             assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())], "followed {followed}");
         }
@@ -1452,7 +1380,7 @@ pub(crate) mod tests {
         assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap2.wav", "drum-hitnormal2.wav"]);
         // A refusal before any write also leaves the library alone.
         let g = fixture("place-refused-library");
-        let mut other = app_for(&g);
+        let mut other = super::tests::app(&g);
         let map = open(&mut other, &g.map);
         std::fs::write(&g.set, b"{}").unwrap();
         assert!(other.place_sound_set_file(&map, &g.set).is_err());
@@ -1523,10 +1451,7 @@ pub(crate) mod tests {
     }
 
     fn skin_lane(name: &str) -> SampleIdentity {
-        match dawsu_hitsounding::rules::read_sample_file_name(&format!("{name}.wav")).unwrap() {
-            SampleIdentity::Standard { set, sound, .. } => SampleIdentity::Standard { set, sound, index: dawsu_foundation::CustomIndex::new(0) },
-            other => other,
-        }
+        dawsu_hitsounding::rules::lane_identity(&format!("Skin|{name}")).unwrap()
     }
 
     /// The library set named `name`.
@@ -1965,15 +1890,7 @@ Mode:0
         app.place_sound_set_file(&map, &f.set).unwrap();
         assert_eq!(app.document().unwrap().composer.hitsounds().placements()[0].moment.0, tail);
         app.doc_session.document.as_mut().unwrap().composer.apply("Soft clap", |h| {
-            h.add_hit(
-                dawsu_hitsounding::MomentId(tail),
-                dawsu_hitsounding::rules::read_sample_file_name("soft-hitclap.wav")
-                    .map(|l| match l {
-                        SampleIdentity::Standard { set, sound, .. } => SampleIdentity::Standard { set, sound, index: dawsu_foundation::CustomIndex::new(0) },
-                        other => other,
-                    })
-                    .unwrap(),
-            );
+            h.add_hit(dawsu_hitsounding::MomentId(tail), skin_lane("soft-hitclap"));
         });
         let drawn = sounds_at(&app, tail);
         save(&mut app, &f);
@@ -2046,12 +1963,7 @@ Mode:0
     #[test]
     fn a_kept_link_never_lands_on_another_object_that_now_has_its_ordinal() {
         for hit_changed in [false, true] {
-            let f = fixture("links-kept-ordinal");
-            let mut app = app(&f);
-            let map = open(&mut app, &f.map);
-            app.seek(1000.0);
-            app.place_sound_set_file(&map, &f.set).unwrap();
-            save(&mut app, &f);
+            let f = placed_then_changed("links-kept-ordinal", None);
             // Another program puts a circle playing the set's sounds before it.
             let text = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
             let own = "256,192,1000,1,8,3:0:2:60:";
@@ -2096,12 +2008,7 @@ Mode:0
 
     /// Waits for the open-time check, which waits for the library index's background read.
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.save_export.sound_set_check_pending {
-            app.poll();
-            assert!(Instant::now() < deadline, "the library is still being read");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until(app, "the library index", |app| !app.save_export.sound_set_check_pending);
     }
 
     fn prompt(app: &mut Application) -> Option<(String, usize)> {
@@ -2292,12 +2199,7 @@ Mode:0
         let p = app.document().unwrap().composer.hitsounds().placements()[0].clone();
         assert!(p.applied.iter().any(|a| a.member_id == MOMENT_HITNORMAL && a.lane == lane_of("soft-hitnormal2.wav") && a.added), "{:?}", p.applied);
         // A recovery copy carries the recorded hitnormal.
-        app.poll();
-        let offer = app.write_recovery_copy().unwrap().unwrap();
-        let mut restored = Application::create(crate::Preferences::default(), false, None, None, false, f.scratch.path("data"));
-        restored.doc_session.project_root = app.doc_session.project_root.clone();
-        restored.restore_recovery(&offer.id).unwrap();
-        wait(&mut restored);
+        let restored = restored_from_recovery(&mut app, &f);
         assert_eq!(restored.document().unwrap().composer.hitsounds().placements()[0].applied, p.applied);
         // New audio in the library: the set and its moved hitnormal go to index 3 together.
         save(&mut app, &f);

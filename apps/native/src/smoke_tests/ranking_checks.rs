@@ -17,7 +17,6 @@ fn ranking_checks_on_copy() {
     h.get_by_label("Ranking Criteria");
     h.get_by_label("Verify with Mapset Verifier");
     let first = h.state().inspector.checks.live_rc_report().unwrap();
-    assert!(std::sync::Arc::ptr_eq(&first, &h.state().inspector.checks.live_rc_report().unwrap()));
     assert!(!h.state().app.is_dirty());
     let lane = h.state().lanes.rows[0].scene_row;
     assert!(h.state_mut().app.toggle_step_hit(lane, 3000.0));

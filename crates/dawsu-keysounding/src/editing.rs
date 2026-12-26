@@ -7,72 +7,6 @@ use crate::model::KeysoundNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Musical scales supported for Piano Roll scale highlighting and fold-to-scale.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScaleKind {
-    #[default]
-    Chromatic,
-    Major,
-    NaturalMinor,
-    HarmonicMinor,
-    MelodicMinor,
-    Dorian,
-    Mixolydian,
-    PentatonicMajor,
-    PentatonicMinor,
-    Blues,
-}
-
-impl ScaleKind {
-    /// Parses a UI/JSON scale identifier into a [`ScaleKind`].
-    pub fn from_id(id: &str) -> Self {
-        match id.trim().to_ascii_lowercase().as_str() {
-            "major" => Self::Major,
-            "natural_minor" | "minor" => Self::NaturalMinor,
-            "harmonic_minor" => Self::HarmonicMinor,
-            "melodic_minor" => Self::MelodicMinor,
-            "dorian" => Self::Dorian,
-            "mixolydian" => Self::Mixolydian,
-            "pentatonic_major" => Self::PentatonicMajor,
-            "pentatonic_minor" => Self::PentatonicMinor,
-            "blues" => Self::Blues,
-            _ => Self::Chromatic,
-        }
-    }
-
-    const fn intervals(self) -> &'static [u8] {
-        match self {
-            Self::Chromatic => &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-            Self::Major => &[0, 2, 4, 5, 7, 9, 11],
-            Self::NaturalMinor => &[0, 2, 3, 5, 7, 8, 10],
-            Self::HarmonicMinor => &[0, 2, 3, 5, 7, 8, 11],
-            Self::MelodicMinor => &[0, 2, 3, 5, 7, 9, 11],
-            Self::Dorian => &[0, 2, 3, 5, 7, 9, 10],
-            Self::Mixolydian => &[0, 2, 4, 5, 7, 9, 10],
-            Self::PentatonicMajor => &[0, 2, 4, 7, 9],
-            Self::PentatonicMinor => &[0, 3, 5, 7, 10],
-            Self::Blues => &[0, 3, 5, 6, 7, 10],
-        }
-    }
-}
-
-/// Returns a 12-bit pitch-class mask (`bit pc` set iff `(root + interval) % 12 == pc`).
-pub fn scale_pitch_mask(root: u8, scale: ScaleKind) -> u16 {
-    let root_pc = root % 12;
-    let mut mask = 0u16;
-    for &interval in scale.intervals() {
-        mask |= 1u16 << ((root_pc + interval) % 12);
-    }
-    mask
-}
-
-/// Returns `true` when MIDI `pitch` belongs to `scale` rooted at `root`.
-pub fn is_pitch_in_scale(pitch: u8, root: u8, scale: ScaleKind) -> bool {
-    let pc = pitch % 12;
-    (scale_pitch_mask(root, scale) & (1u16 << pc)) != 0
-}
-
 /// Direction to spread simultaneous chord notes when strumming.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,84 +26,6 @@ impl StrumDirection {
             _ => Self::Up,
         }
     }
-}
-
-/// Splits the note at `index` at `split_ms` into two contiguous notes sharing a `split_group`.
-///
-/// If `index` is out of bounds or `split_ms` is not strictly inside `(note.start_ms, note.end_ms)`,
-/// returns a clone of `notes` unchanged.
-pub fn split_note_at(notes: &[KeysoundNote], index: usize, split_ms: f64, next_split_group: u64) -> Vec<KeysoundNote> {
-    let Some(target) = notes.get(index) else {
-        return notes.to_vec();
-    };
-    if !(split_ms > target.start_ms && split_ms < target.end_ms) {
-        return notes.to_vec();
-    }
-
-    let group = target.split_group.unwrap_or(next_split_group);
-    let mut left = target.clone();
-    left.end_ms = split_ms;
-    left.split_group = Some(group);
-
-    let mut right = target.clone();
-    right.start_ms = split_ms;
-    right.split_group = Some(group);
-
-    let mut out = Vec::with_capacity(notes.len() + 1);
-    out.extend_from_slice(&notes[..index]);
-    out.push(left);
-    out.push(right);
-    out.extend_from_slice(&notes[index + 1..]);
-    out
-}
-
-/// Glues selected notes of the same pitch into a single spanning note per pitch.
-///
-/// For each pitch with at least two selected notes, the merged note spans from the earliest
-/// `start_ms` to the latest `end_ms`, inheriting `velocity` and `muted` from the earliest note
-/// and clearing `split_group`. Unselected notes and single-note selections remain unchanged.
-pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote> {
-    let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
-    if selected.len() < 2 {
-        return notes.to_vec();
-    }
-
-    let mut by_pitch: BTreeMap<u8, Vec<usize>> = BTreeMap::new();
-    for &idx in &selected {
-        by_pitch.entry(notes[idx].pitch).or_default().push(idx);
-    }
-
-    let mut consumed: BTreeSet<usize> = BTreeSet::new();
-    let mut merged: Vec<KeysoundNote> = Vec::new();
-
-    for (_pitch, mut group) in by_pitch {
-        if group.len() < 2 {
-            continue;
-        }
-        group.sort_by(|&a, &b| notes[a].start_ms.total_cmp(&notes[b].start_ms).then_with(|| notes[a].end_ms.total_cmp(&notes[b].end_ms)));
-        let first = &notes[group[0]];
-        let start_ms = first.start_ms;
-        let end_ms = group.iter().map(|&i| notes[i].end_ms).fold(start_ms, f64::max);
-        merged.push(KeysoundNote {
-            start_ms,
-            end_ms,
-            pitch: first.pitch,
-            velocity: first.velocity,
-            muted: first.muted,
-            split_group: None,
-            color: first.color.clone(),
-        });
-        consumed.extend(group);
-    }
-
-    if consumed.is_empty() {
-        return notes.to_vec();
-    }
-
-    let mut out: Vec<KeysoundNote> = notes.iter().enumerate().filter(|(i, _)| !consumed.contains(i)).map(|(_, n)| n.clone()).collect();
-    out.extend(merged);
-    sort_notes(&mut out);
-    out
 }
 
 /// Quantizes the start time of selected notes (or all notes when `indices` is `None`) toward the
@@ -199,8 +55,7 @@ pub fn transpose_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, semito
 /// Trims overlapping notes of the same pitch so an earlier note ends no later than the start
 /// of the next later note on the same pitch.
 ///
-/// Notes starting at the exact same `start_ms` are left untouched (use [`deduplicate_notes`]
-/// for simultaneous duplicates).
+/// Notes starting at the exact same `start_ms` are left untouched.
 pub fn trim_overlaps(notes: &[KeysoundNote]) -> Vec<KeysoundNote> {
     let mut out = notes.to_vec();
     sort_notes(&mut out);
@@ -241,34 +96,6 @@ pub fn set_velocities(notes: &[KeysoundNote], updates: &[(usize, u8)]) -> Vec<Ke
         }
     }
     out
-}
-
-/// Removes duplicate notes on the same pitch whose `start_ms` are within `tolerance_ms`.
-///
-/// When two notes collide within `tolerance_ms`, keeps the louder note (or longer note on tie).
-pub fn deduplicate_notes(notes: &[KeysoundNote], tolerance_ms: f64) -> Vec<KeysoundNote> {
-    let tol = tolerance_ms.max(0.0);
-    let mut sorted = notes.to_vec();
-    sort_notes(&mut sorted);
-
-    let mut kept: Vec<KeysoundNote> = Vec::with_capacity(sorted.len());
-    for candidate in sorted {
-        let duplicate_idx = kept.iter().rposition(|existing| existing.pitch == candidate.pitch && (candidate.start_ms - existing.start_ms).abs() <= tol);
-        match duplicate_idx {
-            Some(idx) => {
-                let existing = &kept[idx];
-                let candidate_better =
-                    candidate.velocity > existing.velocity || (candidate.velocity == existing.velocity && candidate.duration_ms() > existing.duration_ms());
-                if candidate_better {
-                    kept[idx] = candidate;
-                }
-            }
-            None => kept.push(candidate),
-        }
-    }
-
-    sort_notes(&mut kept);
-    kept
 }
 
 /// Strums simultaneous chord notes in `notes` (or only `indices` when `Some`), offsetting each
@@ -547,36 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn split_note_at_creates_two_grouped_notes_and_ignores_out_of_range() {
-        let notes = vec![note(100.0, 500.0, 60, 100)];
-        let split = split_note_at(&notes, 0, 250.0, 42);
-        assert_eq!(split.len(), 2);
-        assert_eq!(split[0].start_ms, 100.0);
-        assert_eq!(split[0].end_ms, 250.0);
-        assert_eq!(split[0].split_group, Some(42));
-        assert_eq!(split[1].start_ms, 250.0);
-        assert_eq!(split[1].end_ms, 500.0);
-        assert_eq!(split[1].split_group, Some(42));
-
-        // Splitting at boundary leaves input unchanged.
-        assert_eq!(split_note_at(&notes, 0, 100.0, 42), notes);
-        assert_eq!(split_note_at(&notes, 0, 500.0, 42), notes);
-        assert_eq!(split_note_at(&notes, 9, 250.0, 42), notes);
-    }
-
-    #[test]
-    fn glue_notes_merges_same_pitch_and_leaves_other_pitches() {
-        let notes = vec![note(0.0, 200.0, 60, 90), note(250.0, 500.0, 60, 70), note(100.0, 300.0, 64, 80)];
-        let glued = glue_notes(&notes, &[0, 1, 2]);
-        assert_eq!(glued.len(), 2);
-        assert_eq!(glued[0].pitch, 60);
-        assert_eq!(glued[0].start_ms, 0.0);
-        assert_eq!(glued[0].end_ms, 500.0);
-        assert_eq!(glued[0].velocity, 90);
-        assert_eq!(glued[1].pitch, 64);
-    }
-
-    #[test]
     fn quantize_notes_snaps_start_and_preserves_duration() {
         let notes = vec![note(112.0, 312.0, 60, 100), note(240.0, 340.0, 62, 100)];
         let full = quantize_notes(&notes, None, 125.0, 0.0, 1.0);
@@ -624,31 +421,6 @@ mod tests {
         let all_max = set_velocity(&notes, None, 200);
         assert_eq!(all_max[0].velocity, 127);
         assert_eq!(all_max[1].velocity, 127);
-    }
-
-    #[test]
-    fn deduplicate_notes_keeps_louder_within_tolerance() {
-        let notes = vec![note(100.0, 300.0, 60, 70), note(103.0, 250.0, 60, 110), note(103.0, 250.0, 64, 90), note(500.0, 700.0, 60, 80)];
-        let deduped = deduplicate_notes(&notes, 5.0);
-        assert_eq!(deduped.len(), 3);
-        assert_eq!(deduped[0].pitch, 60);
-        assert_eq!(deduped[0].velocity, 110);
-        assert_eq!(deduped[1].pitch, 64);
-        assert_eq!(deduped[2].start_ms, 500.0);
-    }
-
-    #[test]
-    fn scale_pitch_mask_identifies_diatonic_and_pentatonic_pitches() {
-        let c_major = scale_pitch_mask(0, ScaleKind::Major);
-        // C major: 7 pitch classes
-        assert_eq!(c_major.count_ones(), 7);
-        assert!(is_pitch_in_scale(60, 0, ScaleKind::Major)); // C4
-        assert!(!is_pitch_in_scale(61, 0, ScaleKind::Major)); // C#4
-        assert!(is_pitch_in_scale(64, 0, ScaleKind::Major)); // E4
-        // D minor pentatonic: D(2), F(5), G(7), A(9), C(0)
-        assert!(is_pitch_in_scale(62, 2, ScaleKind::PentatonicMinor));
-        assert!(is_pitch_in_scale(60, 2, ScaleKind::PentatonicMinor));
-        assert!(!is_pitch_in_scale(64, 2, ScaleKind::PentatonicMinor));
     }
 
     #[test]
@@ -724,22 +496,6 @@ mod tests {
 
         let clamped_low = set_velocities(&notes, &[(1, 0)]);
         assert_eq!(clamped_low[1].velocity, 1, "clamped to MIDI min 1");
-    }
-
-    #[test]
-    fn split_and_glue_preserve_note_color() {
-        let mut colored = note(100.0, 500.0, 60, 100);
-        colored.color = Some("#f59e0b".into());
-        let split = split_note_at(&[colored], 0, 250.0, 7);
-        assert_eq!(split.len(), 2);
-        assert_eq!(split[0].color.as_deref(), Some("#f59e0b"));
-        assert_eq!(split[1].color.as_deref(), Some("#f59e0b"));
-
-        let mut second = note(600.0, 800.0, 60, 80);
-        second.color = Some("#06b6d4".into());
-        let glued = glue_notes(&[split[0].clone(), second], &[0, 1]);
-        assert_eq!(glued.len(), 1);
-        assert_eq!(glued[0].color.as_deref(), Some("#f59e0b"));
     }
 
     #[test]

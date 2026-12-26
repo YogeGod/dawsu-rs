@@ -1,4 +1,5 @@
-use dawsu_application::{Application, PointerPhase};
+use crate::{poll_until_idle, until};
+use dawsu_application::{Application, PointerPhase, RecoveryOffer};
 use dawsu_editor::tools::{PointerInput, ToolKind};
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
 use dawsu_hitsounding::{LaneSource, Place};
@@ -34,18 +35,9 @@ impl TestMap {
     }
 }
 
-fn finish_job(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.is_busy() {
-        assert!(Instant::now() < deadline, "Job did not finish: {}", app.status());
-        app.poll();
-        thread::sleep(Duration::from_millis(2));
-    }
-}
-
 fn open(app: &mut Application, path: &Path) {
     app.request_open(path.to_owned());
-    finish_job(app);
+    poll_until_idle(app);
     assert!(app.document().is_some(), "{:?}", app.error());
 }
 
@@ -64,7 +56,7 @@ fn volume(app: &Application) -> i32 {
 
 fn restore(app: &mut Application, id: &str) {
     app.restore_recovery(id).unwrap();
-    finish_job(app);
+    poll_until_idle(app);
 }
 
 #[test]
@@ -107,7 +99,7 @@ fn recovery_restores_a_complete_unplaced_hit_and_leaves_an_open_stroke_out() {
     assert_eq!(sha256_hex(&fs::read(&map.path).unwrap()), sha256_hex(FIXTURE));
     // Save keeps an unplaced hit in the editor project, so the difficulty bytes stay the same.
     restarted.save();
-    finish_job(&mut restarted);
+    poll_until_idle(&mut restarted);
     assert_eq!(restarted.error(), None);
     assert_eq!(restarted.status(), "Saved with backup");
     assert!(!restarted.is_dirty());
@@ -134,7 +126,7 @@ fn recovery_keeps_the_saved_baseline_and_can_save_a_recovered_undo() {
     open(&mut editor, &map.path);
     change_volume(&mut editor, 63);
     editor.save();
-    finish_job(&mut editor);
+    poll_until_idle(&mut editor);
     assert!(!editor.is_dirty(), "{:?}", editor.error());
     let saved = fs::read(&map.path).unwrap();
     assert_ne!(saved, FIXTURE);
@@ -159,7 +151,7 @@ fn recovery_keeps_the_saved_baseline_and_can_save_a_recovered_undo() {
     assert_eq!(volume(&restarted), 100);
     assert!(restarted.is_dirty());
     restarted.save();
-    finish_job(&mut restarted);
+    poll_until_idle(&mut restarted);
     assert_eq!(restarted.error(), None);
     assert!(!restarted.is_dirty());
     assert_eq!(fs::read(&map.path).unwrap(), FIXTURE);
@@ -167,16 +159,21 @@ fn recovery_keeps_the_saved_baseline_and_can_save_a_recovered_undo() {
     assert!(map.data.join("recovery/archive").join(copy.id).is_file());
 }
 
-#[test]
-fn changed_or_missing_source_keeps_the_offer_available_for_retry() {
+/// A map whose volume went to 63 without a Save, the recovery copy of that, and dawsu! started again.
+fn restarted_after_a_crash() -> (TestMap, RecoveryOffer, Application) {
     let map = TestMap::new();
     let mut editor = map.app();
     open(&mut editor, &map.path);
     change_volume(&mut editor, 63);
     let copy = editor.write_recovery_copy().unwrap().unwrap();
     drop(editor);
+    let restarted = map.app();
+    (map, copy, restarted)
+}
 
-    let mut restarted = map.app();
+#[test]
+fn changed_or_missing_source_keeps_the_offer_available_for_retry() {
+    let (map, copy, mut restarted) = restarted_after_a_crash();
     assert!(restarted.restore_recovery("../copy.json").is_err());
     let mut changed = FIXTURE.to_vec();
     changed.extend_from_slice(b"\n// external edit\n");
@@ -206,19 +203,12 @@ fn changed_or_missing_source_keeps_the_offer_available_for_retry() {
 
 #[test]
 fn archive_failure_keeps_the_copy_and_reports_the_successful_save_separately() {
-    let map = TestMap::new();
-    let mut editor = map.app();
-    open(&mut editor, &map.path);
-    change_volume(&mut editor, 63);
-    let copy = editor.write_recovery_copy().unwrap().unwrap();
-    drop(editor);
-
-    let mut restarted = map.app();
+    let (map, copy, mut restarted) = restarted_after_a_crash();
     restore(&mut restarted, &copy.id);
     let archive = map.data.join("recovery/archive");
     fs::write(&archive, b"blocking the archive directory").unwrap();
     restarted.save();
-    finish_job(&mut restarted);
+    poll_until_idle(&mut restarted);
     assert!(!restarted.is_dirty(), "{:?}", restarted.error());
     assert!(restarted.status().contains("Difficulty saved"));
     assert!(restarted.take_error().unwrap().contains("archive"));
@@ -227,7 +217,7 @@ fn archive_failure_keeps_the_copy_and_reports_the_successful_save_separately() {
 
     fs::remove_file(&archive).unwrap();
     restarted.save();
-    finish_job(&mut restarted);
+    poll_until_idle(&mut restarted);
     assert_eq!(restarted.error(), None);
     assert!(restarted.recovery_offers().unwrap().is_empty());
     assert!(archive.join(copy.id).is_file());
@@ -248,15 +238,8 @@ fn pending_files(map: &TestMap) -> Vec<String> {
 /// Polls as the editor's idle loop does until the timed recovery copy is on disk and its
 /// writer has finished.
 fn poll_until_autosaved(app: &mut Application, map: &TestMap, count: usize) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        app.poll();
-        if pending_files(map).len() == count && !app.has_active_background_jobs() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "no autosave: {:?}", pending_files(map));
-        thread::sleep(Duration::from_millis(2));
-    }
+    app.poll();
+    until(app, "the timed copy", |app| pending_files(map).len() == count && !app.has_active_background_jobs());
 }
 
 fn poll_a_while(app: &mut Application) {
@@ -317,7 +300,7 @@ fn autosave_copy_is_removed_by_save_discard_close_switching_and_undo_to_clean() 
 
     let mut editor = autosaved_edit(&map);
     editor.save();
-    finish_job(&mut editor);
+    poll_until_idle(&mut editor);
     assert!(!editor.is_dirty(), "{:?}", editor.error());
     assert_eq!(pending_files(&map), Vec::<String>::new(), "after Save");
     poll_a_while(&mut editor);
@@ -342,7 +325,7 @@ fn autosave_copy_is_removed_by_save_discard_close_switching_and_undo_to_clean() 
     let mut editor = autosaved_edit(&map);
     editor.request_open(other.clone());
     editor.discard_and_open();
-    finish_job(&mut editor);
+    poll_until_idle(&mut editor);
     assert!(editor.document().unwrap().path.ends_with("other.osu"));
     assert_eq!(pending_files(&map), Vec::<String>::new(), "after switching difficulty");
     drop(editor);

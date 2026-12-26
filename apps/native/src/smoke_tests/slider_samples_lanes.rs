@@ -6,10 +6,11 @@
 //! - Click a `slidertick` dot to open the tick editor, change native set / custom index / reset,
 //!   and browse-import a custom audio file without overwriting existing samples.
 
-use super::{DEFAULT_WITH_OVERVIEW, build_harness_with_size, open_copied_map};
+use super::color_schemes::shapes;
+use super::{DEFAULT_WITH_OVERVIEW, build_harness_with_size, click_at, click_now, open_copied_map};
 use dawsu_editor::tools::ToolKind;
 use dawsu_foundation::SampleSet;
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, wav16};
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::kittest::Queryable;
 use std::fs;
@@ -41,56 +42,25 @@ fn expand_drawer(h: &mut egui_kittest::Harness<'_, crate::Native>) {
         let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
         egui::pos2(tl.left() + 40.0, song_bottom + crate::slider_lanes::HEADER_H * 0.5)
     };
-    assert!(
-        header_pos.y > h.state().view.drop_geom.timeline.top() + crate::timeline::RULER_H + h.state().view.song_height,
-        "Slider sounds header must sit below the Song objects row"
-    );
-    h.input_mut().events.push(Event::PointerMoved(header_pos));
-    h.input_mut().events.push(Event::PointerButton { pos: header_pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.input_mut().events.push(Event::PointerButton { pos: header_pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
+    click_now(h, header_pos, Modifiers::NONE);
     assert!(h.state().app.preferences().slider_samples_drawer_open, "clicking header must expand Slider sounds drawer");
 }
 
-fn flatten_shapes(h: &egui_kittest::Harness<'_, crate::Native>) -> Vec<egui::Shape> {
-    fn visit(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
-        match shape {
-            egui::Shape::Vec(list) => list.iter().for_each(|s| visit(s, out)),
-            other => out.push(other.clone()),
-        }
-    }
-    let mut out = Vec::new();
-    for clipped in &h.output().shapes {
-        visit(&clipped.shape, &mut out);
-    }
-    out
+/// The middle of drawer row `lane` (0 slide, 1 whistle, 2 ticks) at the time `ms`.
+fn lane_pos(h: &egui_kittest::Harness<'_, crate::Native>, ms: f64, lane: usize) -> egui::Pos2 {
+    let s = h.state();
+    let rows_top = s.view.drop_geom.timeline.top() + crate::timeline::RULER_H + s.view.song_height + crate::slider_lanes::HEADER_H;
+    egui::pos2(s.view.drop_geom.time_left + s.view.x_of(ms), rows_top + crate::slider_lanes::lane_h(&s.app) * (lane as f32 + 0.5))
 }
 
-fn minimal_pcm_wav(sample_value: i16) -> Vec<u8> {
-    let samples = 64u32;
-    let data_bytes = samples * 2;
-    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&44_100u32.to_le_bytes());
-    wav.extend_from_slice(&(44_100u32 * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for i in 0..samples {
-        let v = if i % 2 == 0 { sample_value } else { -sample_value };
-        wav.extend_from_slice(&v.to_le_bytes());
-    }
-    wav
+/// The time halfway through slider `body`.
+fn body_middle_ms(h: &egui_kittest::Harness<'_, crate::Native>, body: usize) -> f64 {
+    let info = h.state().app.slider_body_info(body).unwrap();
+    (info.start_ms + info.end_ms) * 0.5
 }
 
 #[test]
-fn slider_samples_drawer_alt_click_draw_double_click_select_and_tick_override() {
+fn slider_samples_drawer_alt_click_draw_and_double_click_select() {
     let scratch = Scratch::new("kittest-slider-samples-lanes");
     let mut h = open_slider_map(&scratch);
 
@@ -100,44 +70,17 @@ fn slider_samples_drawer_alt_click_draw_double_click_select_and_tick_override() 
     // 1. Draw tool + Alt + Left-click on `sliderwhistle` lane enables whistle bar.
     h.state_mut().app.set_tool(ToolKind::Draw);
     h.run_steps(1);
-    let whistle_pos = {
-        let s = h.state();
-        let tl = s.view.drop_geom.timeline;
-        let time_left = s.view.drop_geom.time_left;
-        let info = s.app.slider_body_info(0).unwrap();
-        let mid_ms = (info.start_ms + info.end_ms) * 0.5;
-        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
-        let y = song_bottom + crate::slider_lanes::HEADER_H + crate::slider_lanes::lane_h(&s.app) * 1.5;
-        egui::pos2(time_left + s.view.x_of(mid_ms), y)
-    };
+    let whistle_pos = lane_pos(&h, body_middle_ms(&h, 0), 1);
     assert!(!h.state().app.slider_body_info(0).unwrap().whistle);
-    h.input_mut().events.push(Event::PointerMoved(whistle_pos));
-    h.input_mut().events.push(Event::PointerButton { pos: whistle_pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::ALT });
-    h.input_mut().events.push(Event::PointerButton { pos: whistle_pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::ALT });
-    h.run_steps(2);
+    click_now(&mut h, whistle_pos, Modifiers::ALT);
     assert!(h.state().app.slider_body_info(0).unwrap().whistle, "Draw + Alt+Left-click must place sliderwhistle bar");
 
     // 2. Select tool + Double Left-click on `sliderwhistle` lane toggles it back off.
     h.state_mut().app.set_tool(ToolKind::Select);
     // Advance past egui's double-click window so the prior Alt+Click doesn't merge into a triple-click.
     h.input_mut().time = Some(h.ctx.input(|i| i.time) + 1.0);
-    h.input_mut().events.push(Event::PointerMoved(whistle_pos));
-    h.step();
-    for _ in 0..2 {
-        h.input_mut().events.push(Event::PointerButton { pos: whistle_pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-        h.input_mut().events.push(Event::PointerButton { pos: whistle_pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-        h.step();
-    }
-    h.run_steps(2);
+    click_at(&mut h, whistle_pos, 2);
     assert!(!h.state().app.slider_body_info(0).unwrap().whistle, "Select + Double Left-click must toggle sliderwhistle bar off");
-
-    // 3. Custom +5 ms slider tick override round-trip on the tick timestamp.
-    let tick_ms = h.state().app.slider_body_info(0).unwrap().tick_times_ms[0];
-    assert_eq!(h.state().app.slider_tick_override_at(tick_ms), None);
-    h.state_mut().app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
-    assert_eq!(h.state().app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)));
-    h.state_mut().app.set_slider_tick_override(0, tick_ms, None).unwrap();
-    assert_eq!(h.state().app.slider_tick_override_at(tick_ms), None);
 }
 
 #[test]
@@ -165,9 +108,7 @@ fn slider_samples_drawer_paints_aligned_timeline_grid_lines() {
     };
     assert!(!expected_xs.is_empty(), "fixture must have visible beat/bar grid marks");
 
-    let shapes = flatten_shapes(&h);
-    let drawer_grid_xs: Vec<f32> = shapes
-        .iter()
+    let drawer_grid_xs: Vec<f32> = shapes(&h)
         .filter_map(|shape| match shape {
             egui::Shape::LineSegment { points, stroke }
                 if grid_colors.contains(&stroke.color)
@@ -216,7 +157,7 @@ fn slider_samples_bars_are_osu_stadium_shapes() {
         )
     };
     let expected_track_fill = crate::wave::track_shade(p.accent);
-    let shapes = flatten_shapes(&h);
+    let shapes: Vec<_> = shapes(&h).collect();
 
     let has_stadium_in = |row: egui::Rect| {
         shapes.iter().any(|s| match s {
@@ -249,21 +190,11 @@ fn clicking_slider_tick_dot_opens_popover_and_changes_tick_sample() {
     let mut h = open_slider_map(&scratch);
     expand_drawer(&mut h);
 
-    let (tick_ms, tick_pos) = {
-        let s = h.state();
-        let tl = s.view.drop_geom.timeline;
-        let time_left = s.view.drop_geom.time_left;
-        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
-        let y = song_bottom + crate::slider_lanes::HEADER_H + crate::slider_lanes::lane_h(&s.app) * 2.5;
-        let tick_ms = s.app.slider_body_info(0).unwrap().tick_times_ms[0];
-        (tick_ms, egui::pos2(time_left + s.view.x_of(tick_ms), y))
-    };
+    let tick_ms = h.state().app.slider_body_info(0).unwrap().tick_times_ms[0];
+    let tick_pos = lane_pos(&h, tick_ms, 2);
 
     assert!(h.state().view.slider_lanes.tick_popover.is_none(), "tick popover starts closed");
-    h.input_mut().events.push(Event::PointerMoved(tick_pos));
-    h.input_mut().events.push(Event::PointerButton { pos: tick_pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.input_mut().events.push(Event::PointerButton { pos: tick_pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
+    click_now(&mut h, tick_pos, Modifiers::NONE);
     assert!(h.state().view.slider_lanes.tick_popover.is_some(), "clicking a slider tick dot must open the tick sample popover");
 
     // 1. Change native set to Drum via popover button.
@@ -283,8 +214,8 @@ fn clicking_slider_tick_dot_opens_popover_and_changes_tick_sample() {
     assert_eq!(h.state().app.slider_tick_override_at(tick_ms), None);
 
     // 4. Browse audio file imports as drum-slidertick2.wav and never overwrites existing files.
-    let wav_a_bytes = minimal_pcm_wav(8_000);
-    let wav_b_bytes = minimal_pcm_wav(16_000);
+    let wav_a_bytes = wav16(44_100, 1, &[8_000, -8_000].repeat(32));
+    let wav_b_bytes = wav16(44_100, 1, &[16_000, -16_000].repeat(32));
     let src_a = ext_scratch.path("custom_tick_a.wav");
     let src_b = ext_scratch.path("custom_tick_b.wav");
     fs::write(&src_a, &wav_a_bytes).unwrap();
@@ -343,31 +274,15 @@ fn slider_samples_multi_select_group_edit_inspector_and_cycle_tint() {
     h.run_steps(2);
     expand_drawer(&mut h);
 
-    let bar_center = |h: &egui_kittest::Harness<'_, crate::Native>, body_idx: usize| {
-        let s = h.state();
-        let tl = s.view.drop_geom.timeline;
-        let time_left = s.view.drop_geom.time_left;
-        let info = s.app.slider_body_info(body_idx).unwrap();
-        let mid_ms = (info.start_ms + info.end_ms) * 0.5;
-        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
-        let y = song_bottom + crate::slider_lanes::HEADER_H + crate::slider_lanes::lane_h(&s.app) * 0.5;
-        egui::pos2(time_left + s.view.x_of(mid_ms), y)
-    };
-
     // 1. Click slider 0, then Ctrl+Click slider 1 to multi-select both.
-    let p0 = bar_center(&h, 0);
-    h.input_mut().events.push(Event::PointerMoved(p0));
-    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
+    let p0 = lane_pos(&h, body_middle_ms(&h, 0), 0);
+    click_now(&mut h, p0, Modifiers::NONE);
     assert_eq!(h.state().view.slider_lanes.selected_bodies_vec(&h.state().app), vec![0]);
 
-    let p1 = bar_center(&h, 1);
+    let p1 = lane_pos(&h, body_middle_ms(&h, 1), 0);
     h.input_mut().time = Some(h.ctx.input(|i| i.time) + 1.0);
-    h.input_mut().events.push(Event::PointerMoved(p1));
-    h.input_mut().events.push(Event::PointerButton { pos: p1, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::CTRL });
-    h.input_mut().events.push(Event::PointerButton { pos: p1, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::CTRL });
-    h.run_steps(3);
+    click_now(&mut h, p1, Modifiers::CTRL);
+    h.step();
     assert_eq!(h.state().view.slider_lanes.selected_bodies_vec(&h.state().app), vec![0, 1]);
 
     // 2. Left Inspector shows multi-slider controls and edits slide set to Normal in ONE Undo step.
@@ -436,7 +351,7 @@ fn slider_samples_multi_select_group_edit_inspector_and_cycle_tint() {
         let y0 = tl.top() + crate::timeline::RULER_H + s.view.song_height + crate::slider_lanes::HEADER_H;
         egui::Rect::from_min_max(egui::pos2(time_left, y0), egui::pos2(tl.right(), y0 + 3.0 * crate::slider_lanes::lane_h(&s.app)))
     };
-    let has_cycle_tint = flatten_shapes(&h).iter().any(|shape| match shape {
+    let has_cycle_tint = shapes(&h).any(|shape| match shape {
         egui::Shape::Rect(r) => {
             r.fill == p.cycle_tint && (r.rect.top() - drawer_grid.top()).abs() < 1.0 && (r.rect.bottom() - drawer_grid.bottom()).abs() < 1.0
         }
@@ -450,11 +365,8 @@ fn slider_samples_multi_select_group_edit_inspector_and_cycle_tint() {
     h.run_steps(2);
     assert!(h.state().view.slider_lanes.selected_bodies.is_empty());
     // Click slider 0 to focus Slider sounds editing, then press Ctrl+A.
-    let p0 = bar_center(&h, 0);
-    h.input_mut().events.push(Event::PointerMoved(p0));
-    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
+    let p0 = lane_pos(&h, body_middle_ms(&h, 0), 0);
+    click_now(&mut h, p0, Modifiers::NONE);
     h.input_mut().events.push(Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND });
     h.input_mut().events.push(Event::Key { key: egui::Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
     h.run_steps(2);

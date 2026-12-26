@@ -49,14 +49,10 @@ mod tests {
     const RATE: u32 = 48_000;
     const MPF: f64 = 1000.0 / RATE as f64;
 
-    fn frames(ms: f64) -> usize {
-        (ms / MPF).ceil() as usize
-    }
-
     #[test]
     fn loop_wraps_at_right_and_splits_block() {
-        // Before R: no jump, the boundary is R.
-        assert_eq!(cycle_step(400.0, Some((100.0, 500.0)), MPF), (None, Some(frames(100.0))));
+        // Before R: no jump, the boundary is R, 100 ms away.
+        assert_eq!(cycle_step(400.0, Some((100.0, 500.0)), MPF), (None, Some(4800)));
         // At R: jump to L.
         assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF).0, Some(100.0));
         // Past R: jump to L.
@@ -65,14 +61,14 @@ mod tests {
 
     #[test]
     fn loop_boundary_measured_from_left_after_wrap() {
-        assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF), (Some(100.0), Some(frames(400.0))));
+        assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF), (Some(100.0), Some(19_200)));
     }
 
     #[test]
     fn skip_jumps_from_right_to_left_once() {
         // R = 100 before L = 500: playback skips 100..500.
         let skip = Some((500.0, 100.0));
-        assert_eq!(cycle_step(50.0, skip, MPF), (None, Some(frames(50.0))));
+        assert_eq!(cycle_step(50.0, skip, MPF), (None, Some(2400)));
         assert_eq!(cycle_step(100.0, skip, MPF), (Some(500.0), None));
         // After the jump the position is L, where nothing more happens.
         assert_eq!(cycle_step(500.0, skip, MPF), (None, None));

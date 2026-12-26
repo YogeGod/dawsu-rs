@@ -86,12 +86,7 @@ fn save_only(app: &mut Application) {
 }
 
 fn settle(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.is_busy() || app.exports_after_save() {
-        app.poll();
-        assert!(Instant::now() < deadline, "the export after the Save never ended: {}", app.status());
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    until(app, "the export after the Save", |app| !app.is_busy() && !app.exports_after_save());
 }
 
 /// Until the check has its answer, without a poll that takes it.

@@ -1,22 +1,15 @@
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::{OsuFile, check_map_path, path_on_disk};
-use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
-/// Summary of the files in an isolated Hitsound-only export, including reused files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// The folder and the difficulties of an isolated Hitsound-only export, including reused files.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HitsoundOnlyExportResult {
     pub output_dir: PathBuf,
     pub osu_files: Vec<String>,
-    /// The samples dawsu! made, then those of the mapset.
-    pub sample_files: Vec<String>,
-    /// The storyboards (`.osb`) of the mapset.
-    pub storyboard_files: Vec<String>,
-    pub copied_song: Option<String>,
 }
 
 enum Contents<'a> {
@@ -77,14 +70,12 @@ pub fn write_hitsound_only_directory(
         from_mapset.insert(relative.as_os_str().to_ascii_lowercase());
         files.push(copy_of(&mapset, relative)?.ok_or_else(|| format!("{name} is not in the mapset folder any more."))?);
     }
-    let mut copied_song = None;
     for (_, bytes) in osu_files {
         let Some(filename) = OsuFile::read(bytes.clone()).file.general("AudioFilename") else { continue };
         let name = filename.trim().trim_matches('"');
         let Some(relative) = normalized_relative(name) else { continue };
         let key = relative.as_os_str().to_ascii_lowercase();
         let Some(song) = copy_of(&mapset, relative)? else { continue };
-        copied_song.get_or_insert_with(|| name.to_owned());
         // Most difficulties have the same song.
         if from_mapset.insert(key) {
             files.push(song);
@@ -131,14 +122,7 @@ pub fn write_hitsound_only_directory(
         }
     }
 
-    let (storyboards, kept): (Vec<_>, Vec<_>) = kept.iter().cloned().partition(|name| name.to_ascii_lowercase().ends_with(".osb"));
-    Ok(HitsoundOnlyExportResult {
-        output_dir: output_dir.to_path_buf(),
-        osu_files: osu_files.iter().map(|(name, _)| name.clone()).collect(),
-        sample_files: samples.iter().map(|(name, _)| name.clone()).chain(kept).collect(),
-        storyboard_files: storyboards,
-        copied_song,
-    })
+    Ok(HitsoundOnlyExportResult { output_dir: output_dir.to_path_buf(), osu_files: osu_files.iter().map(|(name, _)| name.clone()).collect() })
 }
 
 /// The file `relative` of the mapset, or `None` when it is not there.

@@ -8,29 +8,19 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
     const DIFFS_PER_SET: usize = 5;
 
     let mut db = Vec::with_capacity(4 * 1024 * 1024);
-    db.extend_from_slice(&20250107i32.to_le_bytes());
-    db.extend_from_slice(&(MAPSETS as i32).to_le_bytes());
-    db.push(1);
-    db.extend_from_slice(&0i64.to_le_bytes());
-    write_osu_string(&mut db, "BenchUser");
-    db.extend_from_slice(&((MAPSETS * DIFFS_PER_SET) as i32).to_le_bytes());
+    db_header(&mut db, 20250107, MAPSETS as i32, (MAPSETS * DIFFS_PER_SET) as i32, "BenchUser");
 
-    let mut folders = Vec::with_capacity(MAPSETS);
+    let songs_dir = PathBuf::from("BenchSongs");
+    let mut folders = HashMap::with_capacity(MAPSETS);
     for m in 0..MAPSETS {
         let folder = format!("{m} Artist{m} - SongTitle{m}");
         let artist = format!("Artist{m}");
         let title = format!("SongTitle{m}");
         let creator = format!("Mapper{}", m % 200);
         for d in 0..DIFFS_PER_SET {
-            let diff = match d {
-                0 => "Easy",
-                1 => "Normal",
-                2 => "Hard",
-                3 => "Insane",
-                _ => "Expert",
-            };
+            let diff = ["Easy", "Normal", "Hard", "Insane", "Expert"][d];
             let file = format!("Artist{m} - SongTitle{m} [{diff}].osu");
-            push_synthetic_beatmap(
+            push_synth(
                 &mut db,
                 20250107,
                 &artist,
@@ -46,52 +36,19 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
                 &folder,
                 true,
                 0,
+                &Synth::default(),
             );
         }
-        folders.push((folder, (1_700_000_000i64, m as u32)));
+        folders.insert(folder.to_lowercase(), SubfolderInfo { path: songs_dir.join(&folder), name: folder, mtime: (1_700_000_000, m as u32) });
     }
 
-    let songs_dir = PathBuf::from("BenchSongs");
+    let fp = SongsFingerprint { songs_dir: songs_dir.clone(), songs_dir_mtime: (1_700_000_000, 0), osu_db: None };
     let start_parse = Instant::now();
-    let entries = parse_osu_db_with_folders(&db, &songs_dir, &folders).unwrap();
+    let (player, records) = parse_osu_db_records(&db, &folders).unwrap();
+    let idx = finalize_songs_index(&songs_dir, "osu!.db", SOURCE_OSU_DB, fp, None, records.into_values().collect(), player);
     let parse_ms = start_parse.elapsed();
-    assert_eq!(entries.len(), MAPSETS);
+    assert_eq!(idx.mapsets.len(), MAPSETS);
 
-    let records: Vec<FolderRecord> = entries
-        .into_iter()
-        .map(|e| FolderRecord {
-            folder: e.folder,
-            folder_mtime: (1_700_000_000, 0),
-            from_osu_db: true,
-            ranked: e.ranked,
-            set_id: e.set_id,
-            artist: e.artist,
-            title: e.title,
-            creator: e.creator,
-            tags: e.tags,
-            diffs: e
-                .diffs
-                .into_iter()
-                .map(|d| CachedDiff {
-                    filename: Path::new(&d.path).file_name().unwrap().to_string_lossy().into_owned(),
-                    version: d.version,
-                    mode: d.mode,
-                    stats: DiffStats::default(),
-                })
-                .collect(),
-            ..FolderRecord::default()
-        })
-        .collect();
-
-    let idx = finalize_songs_index(
-        &songs_dir,
-        "osu!.db",
-        SOURCE_OSU_DB,
-        SongsFingerprint { songs_dir: songs_dir.clone(), songs_dir_mtime: (1_700_000_000, 0), osu_db: None },
-        None,
-        records,
-        String::new(),
-    );
     let encoded = encode_cache_bytes(&idx);
     let start_decode = Instant::now();
     let decoded = decode_cache_bytes(&encoded, &songs_dir).unwrap();
@@ -99,7 +56,7 @@ fn fast_5000_mapset_in_memory_db_parse_sidx_and_search_under_one_second() {
     assert_eq!(decoded.records.len(), MAPSETS);
 
     let start_search = Instant::now();
-    let found = idx.search("Artist4321 Expert", 50, false);
+    let found = search(&idx, "Artist4321 Expert", false);
     let search_ms = start_search.elapsed();
     assert_eq!(found.len(), 1);
 
@@ -120,12 +77,7 @@ fn songs_index_bench_5000() {
     fs::create_dir_all(&songs_dir).unwrap();
 
     let mut db = Vec::with_capacity(4 * 1024 * 1024);
-    db.extend_from_slice(&20250107i32.to_le_bytes());
-    db.extend_from_slice(&(MAPSETS as i32).to_le_bytes());
-    db.push(1);
-    db.extend_from_slice(&0i64.to_le_bytes());
-    write_osu_string(&mut db, "BenchUser");
-    db.extend_from_slice(&((MAPSETS * DIFFS_PER_SET) as i32).to_le_bytes());
+    db_header(&mut db, 20250107, MAPSETS as i32, (MAPSETS * DIFFS_PER_SET) as i32, "BenchUser");
 
     for m in 0..MAPSETS {
         let folder = format!("{m} Artist{m} - SongTitle{m}");
@@ -133,7 +85,7 @@ fn songs_index_bench_5000() {
         for d in 0..DIFFS_PER_SET {
             let diff = ["Easy", "Normal", "Hard", "Insane", "Expert"][d];
             let file = format!("Artist{m} - SongTitle{m} [{diff}].osu");
-            push_synthetic_beatmap(
+            push_synth(
                 &mut db,
                 20250107,
                 &format!("Artist{m}"),
@@ -149,6 +101,7 @@ fn songs_index_bench_5000() {
                 &folder,
                 true,
                 0,
+                &Synth::default(),
             );
         }
     }
@@ -198,26 +151,16 @@ fn multi_word_search_matches_artist_title_mapper_diff_tags_and_set_id() {
         String::new(),
     );
 
-    assert_eq!(idx.search("", 10, false).len(), 2);
-    assert_eq!(idx.search("camellia expert", 10, false).len(), 1);
-    assert_eq!(idx.search("monstrata tech", 10, false).len(), 1);
-    assert_eq!(idx.search("xi kanon bms", 10, false).len(), 1);
-    assert_eq!(idx.search("camellia freedom", 10, false).len(), 0);
-    assert_eq!(idx.search("", 1, false).len(), 1);
+    assert_eq!(search(&idx, "", false).len(), 2);
+    assert_eq!(search(&idx, "camellia expert", false).len(), 1);
+    assert_eq!(search(&idx, "monstrata tech", false).len(), 1);
+    assert_eq!(search(&idx, "xi kanon bms", false).len(), 1);
+    assert_eq!(search(&idx, "camellia freedom", false).len(), 0);
     // A set ID still finds its set: osu! folder names start with it. A lone number also
     // matches the set ID exactly (lazer); with other words it is plain text.
-    assert_eq!(idx.search("42000 dimensions", 10, false).len(), 1);
-    assert_eq!(idx.search("123456", 10, false).len(), 1);
-    assert_eq!(idx.search("2345", 10, false).len(), 1, "partial ID matches through the folder name");
-}
-
-fn db_header(out: &mut Vec<u8>, version: i32, count: i32, player: &str) {
-    out.extend_from_slice(&version.to_le_bytes());
-    out.extend_from_slice(&1i32.to_le_bytes()); // folder_count
-    out.push(1); // account_unlocked
-    out.extend_from_slice(&0i64.to_le_bytes()); // unlock_date
-    write_osu_string(out, player);
-    out.extend_from_slice(&count.to_le_bytes());
+    assert_eq!(search(&idx, "42000 dimensions", false).len(), 1);
+    assert_eq!(search(&idx, "123456", false).len(), 1);
+    assert_eq!(search(&idx, "2345", false).len(), 1, "partial ID matches through the folder name");
 }
 
 fn unix_ms_to_ticks(ms: i64) -> i64 {
@@ -250,7 +193,7 @@ fn records_from(db: &[u8], folders: &[&str]) -> (String, HashMap<String, FolderR
 fn osu_db_per_difficulty_stats_parse_for_f64_f32_and_byte_versions() {
     for (version, f32_stars) in [(20211103, false), (20250107, true), (20140608, false)] {
         let mut db = Vec::new();
-        db_header(&mut db, version, 1, "Yoge God");
+        db_header(&mut db, version, 1, 1, "Yoge God");
         push_synth(&mut db, version, "A", "", "T", "", "M", "Hard", "Hard.osu", 9, 0, "", "9 A - T", f32_stars, 7, &rich_synth());
         let (player, recs) = records_from(&db, &["9 A - T"]);
         assert_eq!(player, "Yoge God");
@@ -315,7 +258,6 @@ fn sidx_v3_round_trip_keeps_stats_on_the_right_diff_after_the_version_sort() {
     assert_eq!(idx.mapsets[0].entry.diffs[0].version, "Alpha");
     assert_eq!(idx.mapsets[0].diff_stats[0].stars[0], 2.0);
     let decoded = decode_cache_bytes(&encode_cache_bytes(&idx), Path::new("Songs")).unwrap();
-    assert_eq!(decoded.version, CACHE_VERSION);
     assert_eq!(decoded.player_name, "Yoge");
     let again = finalize_songs_index(Path::new("Songs"), "cache", SOURCE_OSU_DB, fp, None, decoded.records, decoded.player_name);
     let m = &again.mapsets[0];
@@ -325,49 +267,9 @@ fn sidx_v3_round_trip_keeps_stats_on_the_right_diff_after_the_version_sort() {
     assert_eq!(m.diff_stats, idx.mapsets[0].diff_stats);
 }
 
-/// A v2 `.sidx` (before osu!.db stats), as the previous build wrote it.
-/// (folder, folder mtime, from osu!.db, [(version, file)])
-type V2Record<'a> = (&'a str, (i64, u32), bool, &'a [(&'a str, &'a str)]);
-
-fn v2_cache(songs_dir: &Path, db_fp: Option<&OsuDbFingerprint>, recs: &[V2Record]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(CACHE_MAGIC);
-    out.extend_from_slice(&2u32.to_le_bytes());
-    write_cache_string(&mut out, &clean_path_for_compare(songs_dir));
-    out.push(if db_fp.is_some() { SOURCE_OSU_DB } else { SOURCE_FOLDER_SCAN });
-    out.push(u8::from(db_fp.is_some()));
-    if let Some(db_fp) = db_fp {
-        write_cache_string(&mut out, &db_fp.path.to_string_lossy());
-        out.extend_from_slice(&db_fp.stamp.len.to_le_bytes());
-        out.extend_from_slice(&db_fp.stamp.mtime_secs.to_le_bytes());
-        out.extend_from_slice(&db_fp.stamp.mtime_nanos.to_le_bytes());
-    }
-    out.extend_from_slice(&0i64.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&(recs.len() as u32).to_le_bytes());
-    for (folder, mtime, from_db, diffs) in recs {
-        write_cache_string(&mut out, folder);
-        out.extend_from_slice(&mtime.0.to_le_bytes());
-        out.extend_from_slice(&mtime.1.to_le_bytes());
-        out.push(u8::from(*from_db));
-        out.push(0); // ranked
-        out.extend_from_slice(&1i32.to_le_bytes());
-        for s in ["A", "T", "M", "", ""] {
-            write_cache_string(&mut out, s);
-        }
-        out.extend_from_slice(&(diffs.len() as u32).to_le_bytes());
-        for (version, file) in *diffs {
-            write_cache_string(&mut out, version);
-            write_cache_string(&mut out, file);
-            out.push(0);
-        }
-    }
-    out
-}
-
 #[test]
-fn upgrading_from_a_v2_sidx_keeps_local_diffs_and_fills_osu_db_stats() {
-    let scratch = Scratch::new("songs-index-v2-upgrade");
+fn a_cached_local_diff_stays_and_fresh_osu_db_stats_win() {
+    let scratch = Scratch::new("songs-index-local-diff");
     let songs_dir = scratch.path("Songs");
     let folder = "1 A - T";
     let dir = songs_dir.join(folder);
@@ -375,33 +277,19 @@ fn upgrading_from_a_v2_sidx_keeps_local_diffs_and_fills_osu_db_stats() {
     for v in ["Hard", "Hitsounds"] {
         fs::write(dir.join(format!("{v}.osu")), format!("[Metadata]\nArtist:A\nArtistUnicode:かめりあ\nTitle:T\nVersion:{v}\n")).unwrap();
     }
-    // A folder osu!.db does not list, header-scanned by the previous build.
-    let unlisted = songs_dir.join("2 B - U");
-    fs::create_dir_all(&unlisted).unwrap();
-    fs::write(unlisted.join("Easy.osu"), "[Metadata]\nArtist:B\nTitle:U\nTitleUnicode:ゴースト\nVersion:Easy\n").unwrap();
+    // Without an osu!.db, the folder scan puts both diffs in the cache.
+    let cache_root = scratch.path("data");
+    assert_eq!(load_or_build_songs_index(&songs_dir, &cache_root, false).source, "folder-scan");
     // osu!.db is written after the [Hitsounds] diff but never scanned it.
     let write_db = |stars: f64| {
         let mut db = Vec::new();
-        db_header(&mut db, 20250107, 1, "Yoge");
+        db_header(&mut db, 20250107, 1, 1, "Yoge");
         let synth = Synth { stars: [stars, 0.0, 0.0, 0.0], ..rich_synth() };
         push_synth(&mut db, 20250107, "A", "", "T", "", "M", "Hard", "Hard.osu", 1, 0, "", folder, true, 4, &synth);
         fs::write(scratch.path("osu!.db"), &db).unwrap();
     };
     std::thread::sleep(Duration::from_millis(30));
     write_db(5.5);
-    let db_fp = stat_osu_db(&scratch.path("osu!.db")).unwrap();
-    let cache_root = scratch.path("data");
-    let cache = cache_file_path(&cache_root, &songs_dir);
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    let v2 = v2_cache(
-        &songs_dir,
-        Some(&db_fp),
-        &[
-            (folder, folder_mtime(&dir), false, &[("Hard", "Hard.osu"), ("Hitsounds", "Hitsounds.osu")]),
-            ("2 B - U", folder_mtime(&unlisted), false, &[("Easy", "Easy.osu")]),
-        ],
-    );
-    fs::write(&cache, v2).unwrap();
 
     let stars_of = |idx: &SongsIndex| -> Vec<(String, f64)> {
         let m = &idx.mapsets[0];
@@ -411,9 +299,8 @@ fn upgrading_from_a_v2_sidx_keeps_local_diffs_and_fills_osu_db_stats() {
     assert_eq!(idx.source, "osu!.db");
     assert_eq!(stars_of(&idx), [("Hard".to_string(), 5.5), ("Hitsounds".to_string(), 0.0)]);
     assert!(idx.mapsets[0].entry.ranked);
-    // A v2 record has no separate Unicode artist/title: it is read again, not reused.
-    assert_eq!(idx.search("かめりあ", 10, false).len(), 1);
-    assert_eq!(idx.search("ゴースト", 10, false).len(), 1);
+    // The cached record keeps the Unicode artist, which this osu!.db does not have.
+    assert_eq!(search(&idx, "かめりあ", false).len(), 1);
 
     // osu!stable rewrites osu!.db with a new rating: the fresh stats win, the local diff stays.
     std::thread::sleep(Duration::from_millis(30));
@@ -422,44 +309,12 @@ fn upgrading_from_a_v2_sidx_keeps_local_diffs_and_fills_osu_db_stats() {
     assert_eq!(stars_of(&idx), [("Hard".to_string(), 6.25), ("Hitsounds".to_string(), 0.0)]);
 
     // A rescan after another local diff keeps the stats osu!.db gave.
-    let mut idx = idx;
-    fs::write(dir.join("Extra.osu"), "[Metadata]\nVersion:Extra\n").unwrap();
-    assert!(idx.patch_folder(&dir));
-    assert!(stars_of(&idx).contains(&("Hard".to_string(), 6.25)));
-    idx.save_to_cache(&cache_root).unwrap();
     std::thread::sleep(Duration::from_millis(30));
-    fs::write(dir.join("Extra2.osu"), "[Metadata]\nVersion:Extra2\n").unwrap();
+    fs::write(dir.join("Extra.osu"), "[Metadata]\nVersion:Extra\n").unwrap();
     let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
+    assert!(stars_of(&warm).iter().any(|(version, _)| version == "Extra"), "the folder was scanned again");
     assert!(stars_of(&warm).contains(&("Hard".to_string(), 6.25)), "{:?}", stars_of(&warm));
     assert_eq!(warm.mapsets[0].diff_stats.iter().find(|s| s.stars[0] == 6.25).unwrap().last_played_ms, Some(1_735_689_600_000));
-}
-
-#[test]
-fn a_v2_folder_scan_sidx_is_rescanned_so_unicode_search_survives_the_upgrade() {
-    let scratch = Scratch::new("songs-index-v2-folder-scan");
-    let songs_dir = scratch.path("Songs");
-    let dir = songs_dir.join("1 A - T");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("Hard.osu"), "[Metadata]\nArtist:A\nArtistUnicode:かめりあ\nTitle:T\nVersion:Hard\n").unwrap();
-    let cache_root = scratch.path("data");
-    let cache = cache_file_path(&cache_root, &songs_dir);
-    fs::create_dir_all(cache.parent().unwrap()).unwrap();
-    fs::write(&cache, v2_cache(&songs_dir, None, &[("1 A - T", folder_mtime(&dir), false, &[("Hard", "Hard.osu")])])).unwrap();
-
-    let idx = load_or_build_songs_index(&songs_dir, &cache_root, false);
-    assert_eq!(idx.search("かめりあ", 10, false).len(), 1);
-    // The rebuilt cache is v3 and warm-loads with the Unicode fields.
-    let warm = load_or_build_songs_index(&songs_dir, &cache_root, false);
-    assert_eq!(warm.source, "cache");
-    assert_eq!(warm.search("かめりあ", 10, false).len(), 1);
-
-    // An unreadable osu!.db does not rescue from a v2 cache either: the folders are scanned.
-    fs::write(scratch.path("osu!.db"), b"not a valid osu db").unwrap();
-    let db_fp = stat_osu_db(&scratch.path("osu!.db")).unwrap();
-    fs::write(&cache, v2_cache(&songs_dir, Some(&db_fp), &[("1 A - T", folder_mtime(&dir), true, &[("Hard", "Hard.osu")])])).unwrap();
-    let rescued = load_or_build_songs_index(&songs_dir, &cache_root, false);
-    assert_eq!(rescued.source, "folder-scan");
-    assert_eq!(rescued.search("かめりあ", 10, false).len(), 1);
 }
 
 /// Read-only check against a real osu!stable install. Never writes the file.
@@ -467,9 +322,7 @@ fn a_v2_folder_scan_sidx_is_rescanned_so_unicode_search_survives_the_upgrade() {
 #[test]
 #[ignore]
 fn real_osu_db_stats_look_sane() {
-    let Some(path) = std::env::var_os("DAWSU_OSU_DB").map(PathBuf::from) else {
-        return;
-    };
+    let path = PathBuf::from(std::env::var_os("DAWSU_OSU_DB").expect("set DAWSU_OSU_DB"));
     let bytes = fs::read(&path).unwrap();
     let songs = path.with_file_name("Songs");
     let t = Instant::now();
@@ -515,8 +368,8 @@ fn real_osu_db_stats_look_sane() {
     ] {
         let opts = SongsFilterOptions { sort, group, ..SongsFilterOptions::default() };
         let t = Instant::now();
-        let out = idx.filter(q, &opts, &[], 50);
-        println!("filter {q:?} {sort:?}/{group:?}: {} cards, {} groups, {:?}", out.matching, out.groups.len(), t.elapsed());
+        let out = idx.select(q, &opts, &[], crate::songs_filter::now_ms());
+        println!("filter {q:?} {sort:?}/{group:?}: {} cards, {} groups, {:?}", out.cards.len(), out.groups.len(), t.elapsed());
     }
     if let Ok(bytes) = fs::read(path.with_file_name("collection.db")) {
         let cols = parse_collection_db(&bytes).unwrap();

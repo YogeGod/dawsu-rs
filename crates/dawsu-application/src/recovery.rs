@@ -893,17 +893,22 @@ mod tests {
         serde_json::to_vec(&eager).unwrap()
     }
 
-    #[test]
-    fn lazy_checkpoint_write_is_byte_identical_to_eager_checkpoint_data() {
-        let scratch = Scratch::new("lazy-recovery-json");
+    /// A map in a scratch mapset, read with its pending files under the data folder that comes with it.
+    fn read_map(name: &str) -> (Scratch, PathBuf, Document) {
+        let scratch = Scratch::new(name);
         let mapset = scratch.path("mapset");
         let data_root = scratch.path("data");
         fs::create_dir_all(&mapset).unwrap();
         let osu_path = mapset.join("map.osu");
         fs::write(&osu_path, TEST_OSU).unwrap();
-
         let mut document = Document::read(&osu_path).unwrap();
         document.pending = Pending::for_mapset(&data_root, &mapset);
+        (scratch, data_root, document)
+    }
+
+    #[test]
+    fn lazy_checkpoint_write_is_byte_identical_to_eager_checkpoint_data() {
+        let (_scratch, data_root, mut document) = read_map("lazy-recovery-json");
         let mut checkpoint = Checkpoint::new(&document);
 
         let offer = checkpoint.write(&data_root).unwrap();
@@ -990,14 +995,7 @@ mod tests {
 
     #[test]
     fn autosave_key_changes_with_edits_pending_files_and_hs_mode_only() {
-        let scratch = Scratch::new("autosave-key");
-        let mapset = scratch.path("mapset");
-        let data_root = scratch.path("data");
-        fs::create_dir_all(&mapset).unwrap();
-        let osu_path = mapset.join("map.osu");
-        fs::write(&osu_path, TEST_OSU).unwrap();
-        let mut document = Document::read(&osu_path).unwrap();
-        document.pending = Pending::for_mapset(&data_root, &mapset);
+        let (_scratch, _, mut document) = read_map("autosave-key");
         let mut checkpoint = Checkpoint::new(&document);
         let key = checkpoint.autosave_key();
         checkpoint.refresh(&document);
@@ -1031,15 +1029,7 @@ mod tests {
 
     #[test]
     fn refresh_skips_open_transactions_and_tracks_pending_revision() {
-        let scratch = Scratch::new("lazy-recovery-refresh");
-        let mapset = scratch.path("mapset");
-        let data_root = scratch.path("data");
-        fs::create_dir_all(&mapset).unwrap();
-        let osu_path = mapset.join("map.osu");
-        fs::write(&osu_path, TEST_OSU).unwrap();
-
-        let mut document = Document::read(&osu_path).unwrap();
-        document.pending = Pending::for_mapset(&data_root, &mapset);
+        let (_scratch, _, mut document) = read_map("lazy-recovery-refresh");
         let mut checkpoint = Checkpoint::new(&document);
         let initial_rev = checkpoint.revision;
         let initial_pending_rev = checkpoint.pending_revision;

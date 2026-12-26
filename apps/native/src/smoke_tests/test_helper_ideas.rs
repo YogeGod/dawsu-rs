@@ -5,33 +5,26 @@
 //! at 24 textures, a thumbnail click shows the picture bigger, and the panel keeps one height
 //! on every tab.
 
-use super::test_helper::{build_helper_harness, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
-use super::{CTRL, DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
+use super::test_helper::{
+    build_helper_harness, click_at, open_panel, open_tab, outbox_files, panel_rect, step_until_helper, type_text, wait_for_files, wait_for_hello, with_helper,
+};
+use super::{CTRL, DEFAULT_SIZE, mouse_button, press, selection_count, total_hits};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BoxShot, BoxTool, CHAT_TAB, FakeFrames, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MESSAGE_LABEL, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL,
-    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, ZOOM_CLOSE_LABEL, ZOOM_PREFIX, panel_area_id, zoom_area_id,
+    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, ZOOM_CLOSE_LABEL, ZOOM_PREFIX, zoom_area_id,
 };
 use dawsu_test_helper::ideas::store::{self, Event, NewIdea, Stage, load_status};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
 use dawsu_test_support::Scratch;
-use eframe::egui::{self, Event as InputEvent, Modifiers, MouseWheelUnit};
+use eframe::egui::{self, Event as InputEvent, Modifiers, MouseWheelUnit, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(60);
-
-fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
-    h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")
-}
-
-fn open_tab(h: &mut Harness<'_, Native>, label: &str) {
-    h.get_by_label(label).click();
-    h.run_steps(2);
-}
 
 /// Clicks `label`, then lets the tab scroll what it opened into view (one pass to draw it, one
 /// to scroll, one to draw it there).
@@ -45,19 +38,6 @@ fn settle(h: &mut Harness<'_, Native>) {
     for _ in 0..20 {
         h.step();
         std::thread::sleep(Duration::from_millis(25));
-    }
-}
-
-fn wait_for_files(h: &mut Harness<'_, Native>, root: &Path, kind: &str, n: usize) -> Vec<PathBuf> {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let files = outbox_files(root, kind);
-        if files.len() >= n {
-            return files;
-        }
-        assert!(Instant::now() < deadline, "no {kind} within {WAIT:?}");
-        h.step();
-        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -262,12 +242,11 @@ fn helper_drag_a_box_saves_its_picture_and_never_shoots_the_panel() {
     let (from, to) = (egui::pos2(60.0, 120.0), egui::pos2(260.0, 220.0));
     h.input_mut().events.push(InputEvent::PointerMoved(from));
     press(&mut h, from, true);
-    h.run_steps(1);
     for t in [0.25, 0.5, 1.0] {
         h.input_mut().events.push(InputEvent::PointerMoved(from.lerp(to, t)));
         h.run_steps(1);
     }
-    press(&mut h, to, false);
+    mouse_button(&mut h, to, PointerButton::Primary, false, Modifiers::NONE);
     // Step by step: the picture is asked for in a pass that drew no part of the helper.
     for _ in 0..20 {
         let before = h.ctx.cumulative_pass_nr();
@@ -358,12 +337,7 @@ fn helper_a_click_outside_the_bigger_picture_closes_it_and_never_reaches_the_tim
     // A small picture (drawn at most 2x, so 320x180 points), so the timeline has room around it.
     let png = dawsu_test_helper::recording::encode_png(&[120u8; 160 * 90 * 4], 160, 90).unwrap();
     idea_on_disk(&root, 1_796_965_020_000, "Wider meter", Some(png));
-    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
-    let (mut h, _) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    open_copied_map(&mut h, map);
-    h.state_mut().app.reset_fresh_open_for_tests();
-    h.run_steps(2);
+    let (mut h, _) = super::test_helper_pick::editor_with_map(&scratch);
     let timeline = h.state().view.drop_geom.timeline;
     // Select before the panel opens: the open chat box takes the keyboard.
     h.key_press_modifiers(CTRL, egui::Key::A);

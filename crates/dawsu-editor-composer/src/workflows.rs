@@ -53,10 +53,6 @@ impl Composer {
         keys
     }
 
-    pub fn quantize(&mut self) {
-        self.quantize_with_strength(100.0);
-    }
-
     pub fn quantize_with_strength(&mut self, strength: f64) -> bool {
         if !strength.is_finite() {
             return false;
@@ -584,15 +580,9 @@ impl Ord for EditTime {
 mod tests {
     use super::*;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
-    use dawsu_hitsounding::{Decompiled, decompile};
-    use dawsu_osu_format::OsuFile;
 
     fn multi_moment_composer() -> (Composer, SampleIdentity, SampleIdentity) {
-        let f = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n".to_vec()).file;
-        let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else {
-            panic!("empty fixture");
-        };
-        let mut composer = Composer::new(h);
+        let mut composer = crate::tests::empty_composer();
         let normal = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
         let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
         // Moment 0 at 1000 ms: normal=80, clap=80.

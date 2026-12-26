@@ -59,6 +59,13 @@ impl Set {
         self.folder.join(format!("{SONG} [{version}].osu"))
     }
 
+    /// As if the difficulty was never opened.
+    fn forget_session(&self, version: &str) {
+        for file in Project::files(&self.here.projects, &self.map(version)) {
+            let _ = fs::remove_file(file);
+        }
+    }
+
     fn work(&self, version: &str, offset: f64) {
         self.here.save_session(&self.map(version), |settings| settings.song_offset = offset);
     }
@@ -334,9 +341,7 @@ fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
     let (hard, normal) = (map_text("Hard", 0, hard()), map_text("Normal", 0, normal()));
     for opened in ["Insane", "Hard"] {
         let set = Set::new("moved-chain-unopened", &[("Hard", hard.clone(), -77.), ("Normal", normal.clone(), -5.)]);
-        for file in Project::files(&set.here.projects, &set.map("Normal")) {
-            let _ = fs::remove_file(file);
-        }
+        set.forget_session("Normal");
         set.rename("Hard", "Insane", &hard);
         set.rename("Normal", "Hard", &normal);
         set.opens(opened);
@@ -344,9 +349,7 @@ fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
     }
     // A difficulty that was only deleted changes nothing for the others.
     let set = Set::new("moved-only-deleted", &[("Hard", hard, -77.), ("Normal", normal, -5.)]);
-    for file in Project::files(&set.here.projects, &set.map("Normal")) {
-        let _ = fs::remove_file(file);
-    }
+    set.forget_session("Normal");
     fs::remove_file(set.map("Normal")).unwrap();
     assert!(set.opens("Hard").maps.is_empty());
     assert_eq!(set.offset("Hard"), Some(-77.));
@@ -358,9 +361,7 @@ fn a_difficulty_that_was_mapped_anew_keeps_its_work_beside_a_copy_of_the_old_one
     for normal_had_work in [false, true] {
         let set = Set::new("moved-mapped-anew", &[("Hard", text.clone(), -77.), ("Normal", map_text("Normal", 0, normal()), -5.)]);
         if !normal_had_work {
-            for file in Project::files(&set.here.projects, &set.map("Normal")) {
-                let _ = fs::remove_file(file);
-            }
+            set.forget_session("Normal");
         }
         fs::remove_file(set.map("Normal")).unwrap();
         fs::write(set.map("Hard old"), text.replace("Version:Hard", "Version:Hard old")).unwrap();
@@ -769,9 +770,7 @@ fn two_opens_at_once_end_with_one_whole_session() {
 
 /// Export wrote [`text`] into a difficulty that was never opened in dawsu!.
 fn only_exported(set: &Set, version: &str, text: &str) {
-    for file in Project::files(&set.here.projects, &set.map(version)) {
-        let _ = fs::remove_file(file);
-    }
+    set.forget_session(version);
     let record = crate::export::last_export::encode(text.as_bytes(), &OwnChanges::default()).unwrap();
     stores::create(&stores::last_export_path(&set.here.roots(), &set.map(version)).unwrap(), &record).unwrap();
 }
@@ -821,9 +820,7 @@ fn a_twin_that_was_there_from_the_start_gets_no_work_without_the_question() {
     let text = map_text("Hitsounds", 0, hard());
     let new = |name: &str| {
         let set = Set::new(name, &[("Hitsounds", text.clone(), -77.), ("Insane", text.replace("Version:Hitsounds", "Version:Insane"), -5.)]);
-        for file in Project::files(&set.here.projects, &set.map("Insane")) {
-            let _ = fs::remove_file(file);
-        }
+        set.forget_session("Insane");
         fs::remove_file(set.map("Hitsounds")).unwrap();
         set
     };

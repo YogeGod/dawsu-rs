@@ -1,49 +1,7 @@
-//! Locators, the cycle switch and bookmarks as plain times, with no playback (Responsibility 5).
-//! Starting, stopping and seeking audio belong to `dawsu-application`.
+//! Bookmarks as plain times and how the view follows the playhead, with no playback
+//! (Responsibility 5). Starting, stopping and seeking audio belong to `dawsu-application`.
 
 use dawsu_foundation::SongTime;
-
-/// The left and right locators and the cycle switch.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Locators {
-    pub left: Option<SongTime>,
-    pub right: Option<SongTime>,
-    pub cycle_on: bool,
-}
-
-impl Locators {
-    pub fn set_left(&mut self, at: SongTime) {
-        self.left = Some(at);
-    }
-
-    pub fn set_right(&mut self, at: SongTime) {
-        self.right = Some(at);
-    }
-
-    pub fn toggle_cycle(&mut self) {
-        self.cycle_on = !self.cycle_on;
-    }
-
-    /// Locators to a range (the selected hits, or the Range tool's range): left at its start, right at its end.
-    pub fn to_range(&mut self, from: SongTime, to: SongTime) {
-        let (a, b) = if to.ms() < from.ms() { (to, from) } else { (from, to) };
-        self.left = Some(a);
-        self.right = Some(b);
-    }
-
-    /// "Play locator range": locators to the range and cycle on. Returns where playback starts (L).
-    pub fn loop_range(&mut self, from: SongTime, to: SongTime) -> SongTime {
-        self.to_range(from, to);
-        self.cycle_on = true;
-        self.left.expect("just set")
-    }
-
-    /// True when the right locator lies before the left one; the old arrange view draws this as a
-    /// different band. What playback does then is decided by `dawsu-application`, not here.
-    pub fn is_reversed(&self) -> bool {
-        matches!((self.left, self.right), (Some(l), Some(r)) if r.ms() < l.ms())
-    }
-}
 
 /// One bookmark: a time and an optional label.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,40 +1,18 @@
-//! Keysound bounce preview, export payload parsing, WAV/OGG encoding, and collision-safe writing.
+//! Export payload parsing, WAV/OGG encoding, and collision-safe writing.
 
-use super::render::render_manifest_clips;
+use super::KEYSOUND_RENDER_RATE;
 use super::staged::CreatedKeysoundsGuard;
-use super::{KEYSOUND_RENDER_RATE, summary};
-use crate::Application;
 use crate::bounce_plan::{BounceAudioFormat, encode_vorbis_ogg, uniform_batch_normalize};
 use crate::pending::{Ledger, PendingSample};
 use dawsu_audio::AudioClip;
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, replace};
-use dawsu_keysounding::generate::{GeneratePlan, plan_generate_keysounds};
+use dawsu_keysounding::generate::GeneratePlan;
 use dawsu_keysounding::model::ExportSettings;
 use dawsu_osu_format::{check_map_path, find_case_insensitive, list_folder};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-pub(super) fn preview_bounce(app: &mut Application, payload: &Value) -> Result<Value, String> {
-    app.keysound.bounce_cancel.reset();
-    let cancel = app.keysound.bounce_cancel.clone();
-    let (plan, base_bytes, is_ogg) = {
-        let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-        let settings = export_settings_from_payload(payload);
-        let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
-        let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &document.file, file_name, &settings);
-        let base_bytes = document.path.parent().map(crate::osz_budget::mapset_osz_uncompressed_bytes).unwrap_or(0);
-        let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
-        (plan, base_bytes, is_ogg)
-    };
-    let apply_batch_norm = resolve_apply_batch_norm(payload);
-    let raw_clips = render_manifest_clips(app, &plan.manifest, &cancel)?;
-    let preview = crate::keysound_export::build_keysounds_preview_value(&plan, raw_clips, base_bytes, apply_batch_norm, is_ogg, &cancel)?;
-    let mut out = summary(app);
-    out["bouncePreview"] = preview;
-    Ok(out)
-}
 
 pub(crate) fn resolve_apply_batch_norm(payload: &Value) -> bool {
     payload.get("normalize").and_then(|v| v.as_bool()).unwrap_or(true)

@@ -185,27 +185,7 @@ impl Vst3Manager {
 mod tests {
     use super::*;
     use dawsu_audio_instruments::scanner::Vst3Blacklist;
-    use dawsu_test_support::Scratch;
-    use std::fs;
-
-    fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
-        let bundle = root.join(format!("{name}.vst3"));
-        fs::create_dir_all(bundle.join("Contents").join("Resources")).unwrap();
-        #[cfg(target_os = "windows")]
-        let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
-        #[cfg(target_os = "macos")]
-        let inner = bundle.join("Contents").join("MacOS").join(name);
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
-        fs::create_dir_all(inner.parent().unwrap()).unwrap();
-        fs::write(&inner, b"bin").unwrap();
-        let info = serde_json::json!({
-            "Factory Info": { "Vendor": "Test Audio" },
-            "Classes": [{ "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class", "Name": name, "Sub Categories": ["Instrument"] }]
-        });
-        fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
-        bundle
-    }
+    use dawsu_test_support::{Scratch, moduleinfo_bundle};
 
     #[test]
     fn a_full_scan_keeps_picked_plugins_outside_the_search_folders() {

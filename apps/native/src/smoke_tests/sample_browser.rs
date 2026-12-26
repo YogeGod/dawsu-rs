@@ -12,25 +12,10 @@ use std::path::Path;
 fn write_hit(path: &Path, rate: u32, lead: usize, frames: usize) {
     let mut pcm: Vec<i16> = vec![0; lead];
     pcm.extend((0..frames).map(|i| ((i as f32 * 0.35).sin() * 22_000.0 * (-(i as f32) / (frames as f32 / 4.0)).exp()) as i16));
-    let data = (pcm.len() * 2) as u32;
-    let mut b = Vec::with_capacity(44 + data as usize);
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&rate.to_le_bytes());
-    b.extend_from_slice(&(rate * 2).to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data.to_le_bytes());
-    pcm.iter().for_each(|s| b.extend_from_slice(&s.to_le_bytes()));
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
     }
-    fs::write(path, b).unwrap();
+    fs::write(path, dawsu_test_support::wav16(rate, 1, &pcm)).unwrap();
 }
 
 /// A library with one built-in pack (midorijeon's Anime kit, osu!-named files) and one unknown pack.
@@ -46,6 +31,18 @@ pub(crate) fn pack_library(scratch: &Scratch) -> PathBuf {
     write_hit(&lib.join("Lasse/snare_late.wav"), 44_100, 441, 9_000);
     write_hit(&lib.join("Lasse/hat_closed.wav"), 44_100, 0, 3_000);
     lib
+}
+
+/// Shows the library `lib` in the docked browser and waits until its files are read.
+pub(super) fn show_library(harness: &mut Harness<'_, Native>, scratch: &Scratch, lib: &Path) {
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.to_path_buf());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let cache = MediaPoolIndex::cache_file_path(lib, &scratch.path("data/media-pool"));
+    step_until(harness, Duration::from_secs(5), |_| cache.is_file());
+    harness.run_steps(3);
 }
 
 type WideState = (Application, Browser);
@@ -80,17 +77,23 @@ fn wide_until(harness: &mut Harness<'static, WideState>, what: &str, mut ready: 
     harness.run_steps(2);
 }
 
+/// The window on `pack_library`, with its 11 sounds read and listed.
+fn scanned_wide(name: &str) -> (Scratch, PathBuf, Harness<'static, WideState>) {
+    let scratch = Scratch::new(name);
+    let lib = pack_library(&scratch);
+    let mut h = wide_harness(&scratch, &lib);
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    (scratch, lib, h)
+}
+
 fn shown(h: &Harness<'static, WideState>) -> usize {
     h.state().1.query_cache.as_ref().map_or(0, |c| c.result.rows.len())
 }
 
 #[test]
 fn the_window_browses_a_folder_filters_by_pack_and_role_credits_the_pack_and_stars_with_f() {
-    let scratch = Scratch::new("smoke-sample-browser-wide");
-    let lib = pack_library(&scratch);
-    let mut h = wide_harness(&scratch, &lib);
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    let (scratch, lib, mut h) = scanned_wide("smoke-sample-browser-wide");
 
     // The tree starts at the place; a folder shows only its samples.
     h.get_by_label("Folder Lasse").click();
@@ -216,11 +219,7 @@ fn exported_pack_files_show_their_instrument_with_the_osu_sound_after_it() {
 
 #[test]
 fn a_right_click_adds_a_tag_the_tags_filter_finds_it_and_remove_takes_it_off() {
-    let scratch = Scratch::new("smoke-sample-browser-tags");
-    let lib = pack_library(&scratch);
-    let mut h = wide_harness(&scratch, &lib);
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    let (scratch, _lib, mut h) = scanned_wide("smoke-sample-browser-tags");
     wide_until(&mut h, "the tags file", |(_, b)| b.services.tags.as_ref().is_some_and(|t| t.state() == dawsu_application::sample_tags::TagsState::Ready));
 
     // Right-click a row, type a new tag, press Add.
@@ -261,15 +260,10 @@ fn a_right_click_adds_a_tag_the_tags_filter_finds_it_and_remove_takes_it_off() {
 
 #[test]
 fn a_late_sample_shows_its_delay_and_ctrl_f_focuses_the_search() {
-    let scratch = Scratch::new("smoke-sample-browser-late");
-    let lib = pack_library(&scratch);
-    let mut h = wide_harness(&scratch, &lib);
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    let (_scratch, root, mut h) = scanned_wide("smoke-sample-browser-late");
     h.get_by_label("Folder Lasse").click();
     h.run_steps(3);
     // Thumbnails are made in the background for the rows on show.
-    let root = lib.clone();
     wide_until(&mut h, "thumbnails", |(_, b)| {
         let (Some(thumbs), Some(source)) = (b.services.thumbs.as_ref(), b.source.as_ref()) else { return false };
         source.entries.as_slice().iter().filter(|e| e.rel_path.starts_with("Lasse/")).all(|e| thumbs.get(&root, e).is_some())
@@ -294,14 +288,7 @@ fn the_docked_tab_pops_out_keeps_the_docked_list_and_brings_it_back() {
     let lib = pack_library(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     // The docked tab has the same filters as equal tabs over grids of equal buttons.
     for tab in ["Role filter", "Slot filter", "Pack filter", "Tags filter"] {
@@ -328,7 +315,7 @@ fn the_docked_tab_pops_out_keeps_the_docked_list_and_brings_it_back() {
     harness.run_steps(2);
     harness.get_by_label("kick_punchy_02.wav").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().browser.selected_key(), Some("Lasse/kick_punchy_02.wav"));
+    assert_eq!(harness.state().browser.selected_key.as_deref(), Some("Lasse/kick_punchy_02.wav"));
 
     harness.get_by_label_contains(crate::browser::entry_ui::OPEN_LABEL).click();
     harness.run_steps(3);
@@ -356,14 +343,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     let lib = pack_library(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     assert!(harness.state().app.preferences().media_trim_to_attack, "on by default");
     let lanes_before = harness.state().scene.as_ref().map_or(0, |s| s.lanes.len());
@@ -396,14 +376,7 @@ fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
     let lib = pack_library(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     let lanes_before = harness.state().lanes.rows.len();
     let from = harness.get_by_label("snare_late.wav").rect().center();
@@ -533,14 +506,7 @@ fn the_sidebar_shows_the_way_into_the_browser_a_breadcrumb_a_one_time_hint_f3_an
     let lib = pack_library(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     // One clear button, with its shortcut.
     let open = crate::browser::entry_ui::OPEN_LABEL;
@@ -593,14 +559,7 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, &scratch, &lib);
 
     assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack must be off by default");
     assert!(harness.query_by_label("Add 3 lanes").is_none(), "pack import strip stays hidden before picking a pack");
@@ -682,7 +641,7 @@ fn delete_button_only_appears_in_mapset_and_archives_deleted_sample_before_refre
     harness.run_steps(3);
     harness.get_by_label("kick_punchy_02.wav").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().browser.selected_key(), Some("Lasse/kick_punchy_02.wav"));
+    assert_eq!(harness.state().browser.selected_key.as_deref(), Some("Lasse/kick_punchy_02.wav"));
     let right_zone = harness.state().zones.right_zone.expect("Right Zone visible");
     assert!(
         !harness.query_all_by_label("Delete").any(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && right_zone.contains(n.rect().center())),
@@ -695,7 +654,7 @@ fn delete_button_only_appears_in_mapset_and_archives_deleted_sample_before_refre
     harness.run_steps(3);
     harness.get_by_label("custom_snare.wav").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().browser.selected_key(), Some("custom_snare.wav"));
+    assert_eq!(harness.state().browser.selected_key.as_deref(), Some("custom_snare.wav"));
 
     harness.get_by_label("More…").click();
     harness.run_steps(3);
@@ -759,10 +718,10 @@ fn media_primary_follows_ctrl_deselect_and_filter_without_importing_hidden_picks
     h.get_by_label(second).click_modifiers(CTRL);
     h.run_steps(3);
     assert!(h.state().0.media_preview_snapshot().is_some_and(|s| s.key.ends_with(first)));
-    assert!(h.state().1.selected_key().unwrap().ends_with(first));
+    assert!(h.state().1.selected_key.as_deref().unwrap().ends_with(first));
     h.state_mut().1.query.search = "*kick*".into();
     wide_until(&mut h, "filter", |(_, b)| b.cached_row_count() == 1);
-    assert!(h.state().1.selected_key().is_none());
+    assert!(h.state().1.selected_key.is_none());
     // Cancelling leaves the last decoded clip cached. It must not be audible or actionable.
     assert!(h.state().0.media_preview_playback().is_none());
     assert!(h.get_by_label("Play preview").accesskit_node().is_disabled());

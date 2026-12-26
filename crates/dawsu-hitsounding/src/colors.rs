@@ -181,12 +181,9 @@ impl Hitsounds {
 mod tests {
     use super::*;
     use crate::model::Hitsounds;
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, SongTime, Sound};
+    use crate::test_hits::skin_normal as std_lane;
+    use dawsu_foundation::{Hitsound, SongTime};
     use std::collections::{BTreeMap, BTreeSet};
-
-    fn std_lane(sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
-    }
 
     fn empty_hs() -> Hitsounds {
         Hitsounds {

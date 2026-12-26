@@ -239,14 +239,3 @@ impl Default for ExportChoices {
 pub enum PreviewOrigin {
     Export,
 }
-
-/// Why a finished preview no longer matches the editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stale {
-    /// Another difficulty, an older edit, a reload or another hitsounding mode.
-    Map,
-    /// The merge settings the base difficulty was previewed with changed.
-    MergeSettings,
-    /// Silent hitnormals was switched on or off.
-    SilentHitnormals,
-}

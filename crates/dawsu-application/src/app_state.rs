@@ -199,9 +199,6 @@ pub(crate) struct PlaybackState {
     pub(crate) samples: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(crate) drum_sounds: crate::drum_classify::PreparedSounds,
     pub(crate) song: Option<Arc<AudioClip>>,
-    /// The sample file last auditioned or outlined from the Browser, kept while the file is unchanged
-    /// so a pick decodes it once for both.
-    pub(crate) sample_file: Option<(PathBuf, (u64, std::time::SystemTime), Arc<AudioClip>)>,
     pub(crate) playback_speed: f64,
     pub(crate) waveform: Vec<WaveBin>,
     /// The song's min/max/RMS columns per zoom level, built with `waveform` off the UI thread.

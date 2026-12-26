@@ -142,14 +142,6 @@ pub fn move_group_order(saved: &[String], old: &[String], moving: &[String], adj
     Some(keys)
 }
 
-/// Tauri `moveLane`: the saved lane order after `moving` goes just before (`dir < 0`) or after
-/// (`dir > 0`) `adjacent`. `saved` is every shown lane's colour key in the saved order (not only the
-/// filtered rows), and keys the old order named that are not shown now keep their place at the end.
-#[cfg(test)]
-pub fn move_order(saved: &[String], old: &[String], moving: &str, adjacent: &str, dir: i32) -> Option<Vec<String>> {
-    move_group_order(saved, old, &[moving.to_string()], adjacent, dir)
-}
-
 /// `LaneLayout::normalise`'s rules: trimmed, no control characters, at most 120 characters; `None`
 /// (back to the sample's own name) when blank or equal to `default_name`.
 pub fn lane_name(input: &str, default_name: &str) -> Option<String> {
@@ -482,9 +474,9 @@ mod tests {
     fn a_move_rewrites_the_whole_saved_order_and_keeps_hidden_keys() {
         let saved = ["a", "b", "c"].map(String::from);
         let old = ["x", "a", "b", "c"].map(String::from);
-        assert_eq!(move_order(&saved, &old, "a", "b", 1).unwrap(), ["b", "a", "c", "x"]);
-        assert_eq!(move_order(&saved, &old, "c", "b", -1).unwrap(), ["a", "c", "b", "x"]);
-        assert_eq!(move_order(&saved, &[], "a", "zz", 1), None);
+        assert_eq!(move_group_order(&saved, &old, &["a".into()], "b", 1).unwrap(), ["b", "a", "c", "x"]);
+        assert_eq!(move_group_order(&saved, &old, &["c".into()], "b", -1).unwrap(), ["a", "c", "b", "x"]);
+        assert_eq!(move_group_order(&saved, &[], &["a".into()], "zz", 1), None);
     }
 
     #[test]

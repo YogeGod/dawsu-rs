@@ -186,11 +186,8 @@ fn clamp_level(volume: f64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_hits::pt;
     use CurveKind::{Linear, Step};
-
-    fn pt(time_ms: i64, volume: u32, curve: CurveKind) -> VolumePoint {
-        VolumePoint { time_ms, volume, curve }
-    }
 
     fn env(points: &[(i64, u32)]) -> VolumeEnvelope {
         VolumeEnvelope::new(points.iter().map(|&(t, v)| pt(t, v, Linear)).collect())

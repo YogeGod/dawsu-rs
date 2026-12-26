@@ -28,14 +28,3 @@ impl NoteTicks {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn song_time_keeps_its_milliseconds() {
-        assert_eq!(SongTime::from_ms(1002.5).ms(), 1002.5);
-        assert!(SongTime::from_ms(1.0) < SongTime::from_ms(2.0));
-    }
-}

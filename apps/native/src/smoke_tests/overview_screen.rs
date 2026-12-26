@@ -2,10 +2,10 @@
 //! Also the P3-02 S2 rows (moved from `smoke_tests/mapset_overview.rs`, P3-02b SCR-1a2): one
 //! row per difficulty (the Song row went in R-OVX-REGIONS), live lane marks, star order.
 
-use super::osu_db::{DbMap, osu_db};
 use super::*;
 use crate::overview_screen::Screen;
 use dawsu_application::mapset_overview::integrity::RowIntegrity;
+use dawsu_test_support::osu_db::{DbMap, osu_db};
 use std::collections::HashMap;
 
 fn screen(harness: &Harness<'_, Native>) -> Screen {
@@ -22,7 +22,7 @@ fn open_overview(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
 }
 
 /// The path as the open document holds it (canonical, with the `\\?\` prefix on Windows).
-fn canonical(path: &std::path::Path) -> PathBuf {
+pub(super) fn canonical(path: &std::path::Path) -> PathBuf {
     fs::canonicalize(path).expect("canonical path")
 }
 
@@ -56,23 +56,6 @@ pub(super) fn names_w(harness: &Harness<'_, Native>) -> f32 {
 
 pub(super) fn row_rect(harness: &Harness<'_, Native>, version: &str) -> egui::Rect {
     harness.get_by_label(&format!("Overview: {version}")).rect()
-}
-
-pub(super) fn click_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, clicks: usize) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.step();
-    for _ in 0..clicks {
-        for pressed in [true, false] {
-            harness.input_mut().events.push(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-        }
-        harness.step();
-    }
-    harness.run_steps(2);
 }
 
 /// A point in a row's lane at `fraction` of the song.
@@ -183,12 +166,6 @@ fn pref_off_opens_in_editor() {
     open_copied_map_to_overview(&mut harness, hard);
     assert_eq!(screen(&harness), Screen::Editor);
     assert!(harness.query_by_label("Overview: Hitsounds").is_none());
-}
-
-#[test]
-fn old_prefs_without_field_loads_as_on() {
-    let old: dawsu_application::Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-    assert!(old.open_mapset_in_overview);
 }
 
 #[test]
@@ -465,18 +442,6 @@ fn second_open_of_the_same_row_keeps_the_first() {
     assert_eq!(screen(&harness), Screen::Editor);
 }
 
-#[derive(Debug)]
-struct DropFile(PathBuf);
-
-impl egui::DroppedFile for DropFile {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        fs::read(&self.0).map_err(|e| e.to_string())
-    }
-}
-
 #[test]
 fn overview_audio_drop_is_ignored() {
     let scratch = Scratch::new("ovs-drop");
@@ -486,7 +451,7 @@ fn overview_audio_drop_is_ignored() {
     let version = history_version(&harness);
     let at = lane_point(&harness, "Hard", 0.5);
     harness.input_mut().events.push(egui::Event::PointerMoved(at));
-    harness.input_mut().dropped_files.push(Arc::new(DropFile(wav)));
+    harness.input_mut().dropped_files.push(Arc::new(ux_wave1::TestDroppedFile(wav)));
     harness.run_steps(3);
     assert_eq!(history_version(&harness), version);
     assert_eq!(screen(&harness), Screen::Overview);
@@ -536,14 +501,6 @@ pub(super) fn settle_overview(harness: &mut Harness<'_, Native>) {
     harness.run_steps(3);
 }
 
-fn open_four_diffs(scratch: &Scratch) -> Harness<'static, Native> {
-    let (_, hard) = four_diff_mapset(scratch);
-    let mut harness = build_harness(scratch);
-    open_copied_map_to_overview(&mut harness, hard);
-    settle_overview(&mut harness);
-    harness
-}
-
 /// The rows whose marks were built, in that order.
 fn built(harness: &Harness<'_, Native>) -> Vec<PathBuf> {
     crate::overview_screen::rows::state(&harness.ctx).lock().unwrap().built.clone()
@@ -572,17 +529,6 @@ pub(super) fn set_stars(harness: &mut Harness<'_, Native>, stars: &[(&str, f64)]
     harness.run_steps(2);
 }
 
-/// Steps through the application's 300 ms open-row debounce until `done`.
-fn wait_debounce(harness: &mut Harness<'_, Native>, mut done: impl FnMut(&Native) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done(harness.state()) {
-        assert!(Instant::now() < deadline, "the open row never rebuilt");
-        std::thread::sleep(Duration::from_millis(20));
-        harness.step();
-    }
-    harness.run_steps(3);
-}
-
 fn open_row_revision(native: &Native) -> u64 {
     let open = native.app.document().map(|d| d.path.clone());
     native.app.mapset_overview().rows.iter().find(|r| Some(&r.path) == open.as_ref()).map_or(0, |r| r.revision)
@@ -597,7 +543,7 @@ fn add_hit_at(harness: &mut Harness<'_, Native>, ms: f64) {
 #[test]
 fn lists_every_diff_in_order() {
     let scratch = Scratch::new("overview-order");
-    let mut harness = open_four_diffs(&scratch);
+    let (mut harness, _) = open_overview(&scratch);
     // Unrated: [Hitsounds] pinned first, then by hit count.
     assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"]);
     set_stars(&mut harness, &[("Easy", 4.8), ("Normal", 2.3), ("Hard", 3.4)]);
@@ -611,7 +557,7 @@ fn lists_every_diff_in_order() {
 #[test]
 fn row_marks_rebuild_only_when_the_row_changes() {
     let scratch = Scratch::new("overview-uploads");
-    let mut harness = open_four_diffs(&scratch);
+    let (mut harness, _) = open_overview(&scratch);
     // A row is built when it is read, and once more when its comparison with the main one is in.
     let settled = |n: &Native| {
         let ov = n.app.mapset_overview();
@@ -635,7 +581,7 @@ fn row_marks_rebuild_only_when_the_row_changes() {
     // Unsaved work is not compared, so the row loses its comparison at once.
     let inside = built(&harness);
     assert!(inside.len() <= at_open.len() + 1 && inside[at_open.len()..].iter().all(|path| *path == open), "nothing else inside the debounce");
-    wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
+    step_until(&mut harness, Duration::from_secs(60), |n| open_row_revision(n) != revision);
     step_until(&mut harness, Duration::from_secs(20), settled);
     harness.run_steps(3);
     let after_edit = built(&harness);
@@ -648,7 +594,7 @@ fn row_marks_rebuild_only_when_the_row_changes() {
     let revision = open_row_revision(harness.state());
     add_hit_at(&mut harness, duration + 1000.0);
     assert!(harness.state().app.duration_ms() > duration);
-    wait_debounce(&mut harness, |n| open_row_revision(n) != revision);
+    step_until(&mut harness, Duration::from_secs(60), |n| open_row_revision(n) != revision);
     step_until(&mut harness, Duration::from_secs(20), settled);
     harness.run_steps(3);
     let after_longer = built(&harness);
@@ -662,7 +608,7 @@ fn row_marks_rebuild_only_when_the_row_changes() {
 #[test]
 fn draw_is_one_mesh_per_row() {
     let scratch = Scratch::new("overview-quads");
-    let mut harness = open_four_diffs(&scratch);
+    let (mut harness, _) = open_overview(&scratch);
     harness.run_steps(1);
     for version in ["Hitsounds", "Hard", "Normal", "Easy"] {
         let row = row_rect(&harness, version);
@@ -686,7 +632,7 @@ fn draw_is_one_mesh_per_row() {
 #[test]
 fn is_shown_by_default_and_the_view_menu_returns_to_it() {
     let scratch = Scratch::new("overview-view-menu");
-    let mut harness = open_four_diffs(&scratch);
+    let (mut harness, _) = open_overview(&scratch);
     assert!(harness.query_by_label("Overview: Hitsounds").is_some(), "shown by default");
     harness.key_press(crate::overview_screen::SHORTCUT);
     harness.run_steps(2);

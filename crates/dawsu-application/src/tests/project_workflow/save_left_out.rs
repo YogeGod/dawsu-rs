@@ -7,12 +7,8 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
     let map =
         b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,70,1,0\n[HitObjects]\n256,192,1000,1,8,1:1:1:70:\n128,192,1000,1,0,1:1:1:70:\n";
     std::fs::write(&path, map).unwrap();
-    let wav_head = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-    for (name, sample) in [("normal-hitnormal.wav", 8192_i16), ("normal-hitclap.wav", 16384)] {
-        let mut wav = wav_head.to_vec();
-        wav.extend(sample.to_le_bytes());
-        std::fs::write(fixture.path(name), wav).unwrap();
-    }
+    wav(&fixture.path("normal-hitnormal.wav"), 8192);
+    wav(&fixture.path("normal-hitclap.wav"), 16384);
     let mut app = Application::headless();
     app.doc_session.project_root = Some(fixture.path("sessions"));
     open(&mut app, path.clone());
@@ -20,7 +16,7 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
     let normal = lanes.iter().find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap().clone();
     let clap = lanes.iter().find(|lane| *lane != &normal).unwrap().clone();
     app.select_hit(HitKey { moment: 0, lane: clap.clone() }, false);
-    app.set_selection_lane_scope(Some(BTreeSet::from([normal.clone()]))).unwrap();
+    app.set_selection_volume_scope(SelectionVolumeScope::SelectedLanes(BTreeSet::from([normal.clone()]))).unwrap();
     app.selection_volume(30, false);
     app.command("volumeUp");
     let gains = |app: &Application| {
@@ -46,12 +42,7 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
     app.command("redo");
     let save = |app: &mut Application| {
         app.save_with_backups(fixture.path("backups"));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     save(&mut app);
@@ -80,17 +71,12 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
 
     // A pending recovery record must stay inactive if the map write fails.
     reopened.select_hit(HitKey { moment: 0, lane: clap.clone() }, false);
-    reopened.set_selection_lane_scope(Some(BTreeSet::from([normal.clone()]))).unwrap();
+    reopened.set_selection_volume_scope(SelectionVolumeScope::SelectedLanes(BTreeSet::from([normal.clone()]))).unwrap();
     reopened.selection_volume(55, false);
     let blocked_backup = fixture.path("blocked");
     std::fs::write(&blocked_backup, b"not a backup directory").unwrap();
     reopened.save_with_backups(blocked_backup);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while reopened.jobs.busy {
-        reopened.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut reopened);
     assert!(reopened.shell.error.is_some());
     assert!(reopened.is_dirty());
     assert_eq!(std::fs::read(&path).unwrap(), written);
@@ -117,7 +103,7 @@ fn save_renders_the_mixes_it_can_and_lists_only_the_parts_it_leaves_out() {
     let scratch = Scratch::new("mix-beside-left-out");
     let (document, hits, project) = mix_and_unwritable(&scratch, "b.wav");
     let mut diagnostics = Vec::new();
-    let plan = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).unwrap();
+    let plan = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).unwrap();
     assert_eq!(diagnostics.iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0], "the rendered mix is not a problem");
     assert_eq!(plan.left_out.len(), 1);
     assert_eq!(plan.mix_files.staged.len(), 1, "the circle's mix is rendered");
@@ -154,7 +140,7 @@ fn hs_save_merges_per_role_on_a_circle_and_on_a_slider_head_through_a_green_line
     );
     let project = project::Project::load(&scratch.path("projects"), None, &document.path).unwrap();
     let mut diagnostics = Vec::new();
-    let plan = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).unwrap();
+    let plan = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).unwrap();
     let names: Vec<_> = plan.mix_files.staged.iter().map(|mix| mix.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
     assert_eq!(names, ["normal-hitnormal2.wav", "drum-hitfinish2.wav", "drum-hitfinish5.wav"]);
     assert!((plan.mix_files.staged[0].clip().samples[0] - 0.25).abs() < 0.0001);
@@ -187,7 +173,7 @@ fn a_slider_sound_on_a_hit_is_left_out_and_save_writes_the_rest() {
     hits.add_hit(tail, skin(SampleSet::Normal, Hitsound::Whistle));
     let project = project::Project::load(&scratch.path("projects"), None, &document.path).unwrap();
     let mut diagnostics = Vec::new();
-    let plan = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).unwrap();
+    let plan = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).unwrap();
     // The tail's whistle is written; the circle keeps its old line and is listed.
     let text = String::from_utf8(plan.out.to_bytes()).unwrap();
     assert!(text.contains("256,192,1000,1,0,0:0:0:0:\r\n"), "{text}");
@@ -210,7 +196,7 @@ fn a_failed_mix_render_stops_the_whole_save() {
     let scratch = Scratch::new("mix-render-fails");
     let (document, hits, project) = mix_and_unwritable(&scratch, "broken.wav");
     let mut diagnostics = Vec::new();
-    let error = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).err().unwrap();
+    let error = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).err().unwrap();
     assert!(error.contains("Could not mix"), "{error}");
     // Every moment the Save would mix is named with the error, the tail's mix too.
     assert_eq!(diagnostics.iter().map(|p| p.time).collect::<Vec<_>>(), [1000.0, 2500.0]);
@@ -560,13 +546,7 @@ fn saving_twice_with_a_left_out_moment_changes_neither_file() {
 #[test]
 fn a_body_volume_left_out_in_hs_mode_comes_back_with_its_head() {
     let scratch = Scratch::new("record-body");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, LEFT_OUT_HEAD_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, LEFT_OUT_HEAD_MAP, true);
     app.set_hs_mode(true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Body volume", |hits| hits.set_body_volume(0, 40));
     save_through_summary(&mut app, scratch.path("backups"));
@@ -598,13 +578,7 @@ fn a_body_volume_left_out_in_hs_mode_comes_back_with_its_head() {
 #[test]
 fn per_hit_volumes_of_a_left_out_node_survive_reopen_and_the_next_save() {
     let scratch = Scratch::new("record-gains");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, LEFT_OUT_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, LEFT_OUT_MAP, true);
     app.set_hs_mode(true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Two volumes", |hits| {
         let tail = tail_id(hits);

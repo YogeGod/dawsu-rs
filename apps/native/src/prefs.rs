@@ -269,12 +269,7 @@ fn load_audio(app: &Application, state: &mut Prefs, backend: Option<OutputBacken
 }
 
 pub(crate) fn open_folder(app: &mut Application, folder: Folder) {
-    let resolved = folder.resolve(
-        app.document().map(|d| d.path.as_path()),
-        app.preferences().hitsound_library.as_deref(),
-        &dawsu_application::data_folder(),
-        app.last_hitsound_only_export(),
-    );
+    let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder());
     #[cfg(test)]
     if let Err(error) = resolved {
         app.set_error(Some(error));

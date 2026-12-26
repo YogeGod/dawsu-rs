@@ -1,3 +1,4 @@
+use super::drum_round_trip::voices;
 use super::*;
 use crate::drum_view::{DrumMapAction, DrumView};
 
@@ -16,17 +17,6 @@ fn mapped_rows(app: &Application, drums: &DrumView) -> Vec<MappedRow> {
 fn visible(app: &Application) -> Vec<String> {
     let scene = crate::view::snapshot_scene(app, true).unwrap();
     scene.lane_order.iter().map(|&i| scene.lanes[i].colour_key.clone()).collect()
-}
-
-fn voices(app: &Application) -> Vec<(i64, String, i32)> {
-    let mut out = Vec::new();
-    for m in app.document().unwrap().composer.hitsounds().moments() {
-        for lane in m.hits() {
-            out.push((m.time().ms() as i64, project::lane_key(lane), m.hit_volume(lane)));
-        }
-    }
-    out.sort();
-    out
 }
 
 #[test]

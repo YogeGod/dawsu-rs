@@ -3,20 +3,24 @@
 //! open, must not keep an idle app awake, and its worker must end with the harness.
 
 #[cfg(feature = "test-helper")]
-use super::{CTRL, DEFAULT_SIZE, DEFAULT_WITH_OVERVIEW, build_harness_with_size, copy_fixture_map, open_copied_map, selection_count, step_until, total_hits};
+use super::song_object_wer::has_addition;
+#[cfg(feature = "test-helper")]
+use super::{
+    CTRL, DEFAULT_SIZE, DEFAULT_WITH_OVERVIEW, build_harness_with_size, copy_fixture_map, open_copied_map, press, selection_count, step_until, total_hits,
+};
 use crate::debug_drawer::test_helper::{self as helper, Helper, HelperPlugin, MASCOT_LABEL};
 #[cfg(feature = "test-helper")]
 use crate::debug_drawer::test_helper::{Author, CLEAR_LABEL, MESSAGE_LABEL, MORE_LABEL, more_area_id, panel_area_id};
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
 #[cfg(feature = "test-helper")]
-use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
+use dawsu_foundation::Hitsound;
 #[cfg(feature = "test-helper")]
 use dawsu_test_helper::{AppLock, Envelope, HelperDirs, LockOutcome, Message, Sender};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 #[cfg(feature = "test-helper")]
-use eframe::egui::{Event, Modifiers, PointerButton};
+use eframe::egui::{Event, Modifiers};
 use egui_kittest::Harness;
 #[cfg(feature = "test-helper")]
 use egui_kittest::kittest::NodeT;
@@ -75,7 +79,7 @@ pub(crate) fn build_helper_harness_with(
 }
 
 /// Runs `f` on the helper's state between passes (never during one).
-pub(super) fn with_helper<S, R>(h: &Harness<'_, S>, f: impl FnOnce(&mut Helper) -> R) -> R {
+pub(crate) fn with_helper<S, R>(h: &Harness<'_, S>, f: impl FnOnce(&mut Helper) -> R) -> R {
     let plugin = h.ctx.plugin::<HelperPlugin>();
     let plugin = plugin.lock();
     f(&mut plugin.helper())
@@ -119,22 +123,35 @@ pub(super) fn open_panel<S>(h: &mut Harness<'_, S>) {
     assert!(with_helper(h, |p| p.panel.open), "a click on the mascot opens the panel");
 }
 
+/// Steps until the outbox holds `n` files of this `kind`, and returns them.
 #[cfg(feature = "test-helper")]
-fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
+pub(super) fn wait_for_files<S>(h: &mut Harness<'_, S>, root: &Path, kind: &str, n: usize) -> Vec<PathBuf> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let files = outbox_files(root, kind);
+        if files.len() >= n {
+            return files;
+        }
+        assert!(Instant::now() < deadline, "no {kind} within a minute");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(feature = "test-helper")]
+pub(super) fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
     h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")
 }
 
 #[cfg(feature = "test-helper")]
-pub(super) fn press<S>(h: &mut Harness<'_, S>, pos: egui::Pos2, pressed: bool) {
-    h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+pub(super) fn open_tab(h: &mut Harness<'_, Native>, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(2);
 }
 
 #[cfg(feature = "test-helper")]
 pub(super) fn click_at<S>(h: &mut Harness<'_, S>, pos: egui::Pos2) {
-    h.input_mut().events.push(Event::PointerMoved(pos));
-    press(h, pos, true);
-    press(h, pos, false);
-    h.run_steps(2);
+    super::click_now(h, pos, Modifiers::NONE);
 }
 
 #[cfg(feature = "test-helper")]
@@ -324,19 +341,6 @@ fn wer_map(scratch: &Scratch) -> PathBuf {
 }
 
 #[cfg(feature = "test-helper")]
-fn has_addition(app: &Application, time_ms: f64, addition: Hitsound) -> bool {
-    let target = Sound::Hit(addition);
-    app.document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .filter(|m| (m.time().ms() - time_ms).abs() < 1.0)
-        .any(|m| m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound, .. } if *sound == target)))
-}
-
-#[cfg(feature = "test-helper")]
 fn additions(app: &Application) -> [bool; 3] {
     [Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap].map(|a| has_addition(app, 1000.0, a))
 }
@@ -398,12 +402,7 @@ fn helper_chat_typing_never_reaches_the_editor_keys() {
 #[cfg(feature = "test-helper")]
 fn helper_panel_clicks_over_the_timeline_never_reach_it() {
     let scratch = Scratch::new("helper-clicks");
-    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
-    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    open_copied_map(&mut h, map);
-    h.state_mut().app.reset_fresh_open_for_tests();
-    h.run_steps(2);
+    let (mut h, _root) = super::test_helper_pick::editor_with_map(&scratch);
     let timeline = h.state().view.drop_geom.timeline;
     // Put the mascot low in the middle of the timeline; the panel opens above it.
     with_helper(&h, |p| p.panel.mascot_at = Some(egui::pos2(timeline.center().x, timeline.bottom() - 60.0)));
@@ -421,13 +420,12 @@ fn helper_panel_clicks_over_the_timeline_never_reach_it() {
     // A press-drag across the panel, as a box select or a hit drag would start.
     h.input_mut().events.push(Event::PointerMoved(spot));
     press(&mut h, spot, true);
-    h.run_steps(1);
     for dx in [10.0, 40.0, 80.0] {
         h.input_mut().events.push(Event::PointerMoved(spot + egui::vec2(dx, 6.0)));
         h.run_steps(1);
     }
     press(&mut h, spot + egui::vec2(80.0, 6.0), false);
-    h.run_steps(2);
+    h.step();
     assert_eq!(total_hits(h.state()), hits, "no hit added under the panel");
     assert_eq!(selection_count(h.state()), selected, "selection unchanged under the panel");
 
@@ -458,13 +456,12 @@ fn helper_mascot_drag_over_the_editor_stays_where_dropped() {
     let to = h.state().view.drop_geom.timeline.center();
     h.input_mut().events.push(Event::PointerMoved(start.center()));
     press(&mut h, start.center(), true);
-    h.run_steps(1);
     for t in [0.05, 0.3, 0.7, 1.0] {
         h.input_mut().events.push(Event::PointerMoved(start.center() + (to - start.center()) * t));
         h.run_steps(1);
     }
     press(&mut h, to, false);
-    h.run_steps(10);
+    h.run_steps(9);
     let dropped = with_helper(&h, |p| p.panel.mascot_rect(screen));
     assert!((dropped.center() - to).length() < 12.0, "the mascot stays where it was dropped: {dropped:?}, dropped at {to:?}");
     assert!(!with_helper(&h, |p| p.panel.open), "a drag is not a click");

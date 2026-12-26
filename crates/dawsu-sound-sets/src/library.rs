@@ -527,7 +527,7 @@ pub fn compute_update_prompts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, SetSource, write_dawsuset};
     use dawsu_test_support::Scratch;
@@ -535,9 +535,7 @@ mod tests {
     pub(crate) const SET_ID: &str = "9e7b1d18-3186-4778-9a6a-b6baef95cbe7";
 
     pub(crate) fn wav(frame: i16) -> Vec<u8> {
-        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-        wav.extend(frame.to_le_bytes());
-        wav
+        dawsu_test_support::wav16(48_000, 1, &[frame])
     }
 
     pub(crate) fn set_text(name: &str, frames: &[(&str, i16)]) -> String {

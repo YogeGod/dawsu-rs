@@ -1,10 +1,13 @@
 //! Your changes stay (owner, 2026-12-23): Export keeps what the mapper changed in another difficulty
 //! since the last Export, over any number of Exports, and copies everything else.
 
+mod common;
+
+use common::dec as hits;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
 use dawsu_hitsounding::copy::{CopyMode, CopyOptions, CopyOutcome, FallbackSound, SliderEndMuteOptions, TargetOutcome, TargetPlan, copy_hitsounds};
-use dawsu_hitsounding::{Decompiled, Hitsounds, Place, decompile, verify_compiled_osu};
+use dawsu_hitsounding::{Place, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
 use std::collections::BTreeSet;
 
@@ -15,13 +18,6 @@ const CLAPS: [&str; 3] = ["256,192,1000,1,8,0:0:0:0:", "256,192,2000,1,8,0:0:0:0
 fn map(timing: &str, objects: &[&str]) -> OsuFile {
     let objects = objects.join("\r\n");
     OsuFile::read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n{objects}\r\n").into_bytes()).file
-}
-
-fn hits(file: &OsuFile) -> Hitsounds {
-    match decompile(file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(hits) => hits,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn changes(last: &OsuFile, carried: &OwnChanges, now: &OsuFile) -> OwnChanges {
@@ -609,15 +605,17 @@ const SLIDER: &str = "100,100,1000,2,0,L|300:100,1,140,0|0,0:0|0:0,0:0:0:0:";
 #[test]
 fn slider_ends_and_the_slide_keep_their_own_changes() {
     let source = map(SKIN, &["256,192,1000,2,0,L|300:100,1,140,8|8,0:0|0:0,0:0:0:0:"]);
-    let mut easy = Easy::new(&[SLIDER]);
-    easy.export(&source);
-    assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Clap 70"]);
-    // The end loses its clap and the slide gets a whistle.
-    easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
-    for _ in 0..3 {
-        assert_eq!(kept(&easy.export(&source)), [1000.0, 1500.0]);
-        assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal 70"]);
-        assert!(hits(&easy.file).bodies()[0].whistle());
+    for mut easy in [Easy::new(&[SLIDER]), Easy::defined(&[SLIDER])] {
+        let mode = easy.options.mode;
+        easy.export(&source);
+        assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal + Soft Clap 70"], "{mode:?}");
+        // The end loses its clap and the slide gets a whistle.
+        easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
+        for _ in 0..3 {
+            assert_eq!(kept(&easy.export(&source)), [1000.0, 1500.0], "{mode:?}");
+            assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal 70"], "{mode:?}");
+            assert!(hits(&easy.file).bodies()[0].whistle(), "{mode:?}");
+        }
     }
 }
 
@@ -646,23 +644,10 @@ fn a_changed_object_where_no_hit_lands_stays_whole() {
         let plan = easy.export(&source);
         assert_eq!(kept(&plan), [0.0; 0], "the open difficulty asks for nothing there");
         assert_eq!(easy.file.to_bytes(), before);
-        assert_eq!(plan.own_changes.len(), 1, "it is still known to be the mapper's");
+        assert_eq!(plan.own_changes.entries().count(), 1, "it is still known to be the mapper's");
     }
     assert_eq!(kept(&easy.export(&map(SKIN, &CLAPS))), [2000.0]);
     assert_eq!(easy.at(2000.0), "Soft Normal + Soft Finish + Soft Clap 35");
-}
-
-#[test]
-fn a_slider_keeps_its_changes_when_other_objects_are_left_alone() {
-    let source = map(SKIN, &["256,192,1000,2,0,L|300:100,1,140,8|8,0:0|0:0,0:0:0:0:"]);
-    let mut easy = Easy::defined(&[SLIDER]);
-    easy.export(&source);
-    easy.edit(&easy.line("100,100,1000,"), "100,100,1000,2,2,L|300:100,1,140,8|0,0:0|0:0,0:0:0:0:");
-    for _ in 0..3 {
-        assert_eq!(kept(&easy.export(&source)), [1000.0, 1500.0]);
-        assert_eq!([easy.at(1000.0), easy.at(1500.0)], ["Soft Normal + Soft Clap 70", "Soft Normal 70"]);
-        assert!(hits(&easy.file).bodies()[0].whistle());
-    }
 }
 
 /// A slider's start and its slide share a green line.

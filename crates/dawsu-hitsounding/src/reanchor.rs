@@ -2,7 +2,7 @@
 //!
 //! When an external editor saves a `.osu` file, hit objects may be inserted, deleted, or
 //! reordered, shifting every [`LineId`](dawsu_osu_format::LineId) and therefore every [`ObjectId`].
-//! [`Hitsounds::reanchor_to_disk`] remaps existing moments and slider bodies onto the new
+//! [`Reanchor`] remaps existing moments and slider bodies onto the new
 //! on-disk object identities and baselines while preserving unsaved local hits and keeping all
 //! [`MomentId`] indices (referenced by sound-set placements) valid.
 
@@ -110,7 +110,7 @@ pub fn match_moments_except(source: &[Moment], target: &[Moment], except: &BTree
     match_indexed(source, &index_moments(target), taken, |_| None)
 }
 
-/// Summary returned by [`Hitsounds::reanchor_to_disk`].
+/// Summary returned by [`Reanchor::apply`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReanchorReport {
     pub remapped_moments: usize,
@@ -149,8 +149,7 @@ struct Drops {
     staying: HashSet<Place>,
 }
 
-/// Moves any number of states of one map onto a newly read version of it
-/// ([`Hitsounds::reanchor_to_disk`]).
+/// Moves any number of states of one map onto a newly read version of it ([`Self::apply`]).
 pub struct Reanchor<'a> {
     incoming: &'a Hitsounds,
     index: HashMap<PlaceKind, TimeIndex>,
@@ -290,7 +289,17 @@ impl<'a> Reanchor<'a> {
             .collect()
     }
 
-    /// Moves `hits`.
+    /// Moves the moments, baselines, lanes and slider bodies of `hits` onto `incoming`.
+    ///
+    /// - Existing object-backed moments are matched 1-to-1 (in order) to `incoming` by
+    ///   `(PlaceKind, time_ms)` within `±1.0 ms`, remapping their [`ObjectId`] and updating their
+    ///   baseline to `incoming` while preserving unsaved local hits.
+    /// - Object-backed moments whose object no longer exists in `incoming` become
+    ///   [`Place::NoObject`] with `baseline = None`, preserving any unsaved hits as orphaned hits.
+    /// - New object-backed moments in `incoming` are appended at the end so all existing
+    ///   [`MomentId`] indices (including sound-set placements) stay valid.
+    /// - Slider bodies adopt `incoming`'s [`ObjectId`], geometry, ticks, and decompiled baseline
+    ///   while preserving any local unsaved slider-body edits.
     pub fn apply(&mut self, hits: &mut Hitsounds) -> ReanchorReport {
         let mut report = ReanchorReport::default();
         let incoming = self.incoming;
@@ -471,24 +480,6 @@ fn body_lanes(body: &SliderBody) -> impl Iterator<Item = SampleIdentity> + '_ {
 }
 
 impl Hitsounds {
-    /// Reanchors `self`'s moments, baselines, lanes, and slider bodies to `incoming` (a freshly
-    /// decompiled on-disk `.osu`).
-    ///
-    /// - Existing object-backed moments are matched 1-to-1 (in order) to `incoming` by
-    ///   `(PlaceKind, time_ms)` within `±1.0 ms`, remapping their [`ObjectId`] and updating their
-    ///   baseline to `incoming` while preserving unsaved local hits.
-    /// - Object-backed moments whose object no longer exists in `incoming` become
-    ///   [`Place::NoObject`] with `baseline = None`, preserving any unsaved hits as orphaned hits.
-    /// - New object-backed moments in `incoming` are appended at the end so all existing
-    ///   [`MomentId`] indices (including sound-set placements) stay valid.
-    /// - Slider bodies adopt `incoming`'s [`ObjectId`], geometry, ticks, and decompiled baseline
-    ///   while preserving any local unsaved slider-body edits.
-    ///
-    /// For many states of one map, use one [`Reanchor`].
-    pub fn reanchor_to_disk(&mut self, incoming: &Hitsounds) -> ReanchorReport {
-        Reanchor::new(incoming).apply(self)
-    }
-
     /// Adopts external hits and volumes on `id` and refreshes its decoded baseline (for
     /// object-backed moments) so the moment reflects the on-disk state without appearing dirty.
     pub fn apply_external_moment_hits(&mut self, id: MomentId, default_volume: i32, hits: impl IntoIterator<Item = (SampleIdentity, i32)>) {
@@ -530,8 +521,9 @@ impl Hitsounds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Decompiled, Placement, compile, decompile};
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use crate::test_hits::{dec, skin as hit};
+    use crate::{Placement, compile};
+    use dawsu_foundation::{Hitsound, SampleSet};
     use dawsu_osu_format::OsuFile;
 
     fn make_file(objects: &str) -> OsuFile {
@@ -539,17 +531,6 @@ mod tests {
             "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n{objects}"
         );
         OsuFile::read(raw.into_bytes()).file
-    }
-
-    fn dec(file: &OsuFile) -> Hitsounds {
-        match decompile(file, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(h) => h,
-            other => panic!("unexpected decompile outcome: {other:?}"),
-        }
-    }
-
-    fn hit(set: SampleSet, sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
     }
 
     fn old_match(source: &[Moment], target: &[Moment]) -> Vec<Option<usize>> {
@@ -642,7 +623,7 @@ mod tests {
         let mut together = Reanchor::new(&incoming);
         for state in &states {
             let (mut one, mut alone) = (state.clone(), state.clone());
-            assert_eq!(together.apply(&mut one), alone.reanchor_to_disk(&incoming));
+            assert_eq!(together.apply(&mut one), Reanchor::new(&incoming).apply(&mut alone));
             assert_eq!(one, alone);
             assert_eq!(one.moments().len(), state.moments().len() + 2, "500 and 3500 are new");
         }
@@ -732,7 +713,7 @@ mod tests {
         };
         assert_ne!(old_id_2000, expected_id_2000, "inserted line must shift ObjectId");
 
-        let report = local.reanchor_to_disk(&incoming);
+        let report = Reanchor::new(&incoming).apply(&mut local);
         assert_eq!(report.remapped_moments, 2);
         assert_eq!(report.added_moments, 1);
         assert_eq!(report.orphaned_moments, 0);
@@ -763,7 +744,7 @@ mod tests {
         };
         let expected = [(1000.0, [1.0, 0.6]), (2000.0, [0.6, 1.0]), (3000.0, [1.0, 1.0])];
         assert_eq!(sides(&local), expected);
-        local.reanchor_to_disk(&dec(&make_file(&format!("256,192,500,1,0,0:0:0:0:\r\n{objects}"))));
+        Reanchor::new(&dec(&make_file(&format!("256,192,500,1,0,0:0:0:0:\r\n{objects}")))).apply(&mut local);
         assert_eq!(sides(&local)[1..], expected);
     }
 
@@ -782,7 +763,7 @@ mod tests {
         let incoming_file = make_file("256,192,1000,1,0,0:0:0:0:\r\n");
         let incoming = dec(&incoming_file);
 
-        let report = local.reanchor_to_disk(&incoming);
+        let report = Reanchor::new(&incoming).apply(&mut local);
         assert_eq!(report.remapped_moments, 1);
         assert_eq!(report.orphaned_moments, 1);
         assert_eq!(local.moment(MomentId(1)).place(), Place::NoObject);
@@ -807,7 +788,7 @@ mod tests {
         let new_slider_obj = incoming.bodies()[0].object();
         assert_ne!(local.bodies()[0].object(), new_slider_obj);
 
-        let report = local.reanchor_to_disk(&incoming);
+        let report = Reanchor::new(&incoming).apply(&mut local);
         assert_eq!(report.remapped_bodies, 1);
         assert_eq!(local.bodies().len(), 1);
         assert_eq!(local.bodies()[0].object(), new_slider_obj);

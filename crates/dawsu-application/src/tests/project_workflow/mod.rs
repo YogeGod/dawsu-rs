@@ -49,6 +49,7 @@ fn prepare(
     scratch: &Scratch,
     document: &Document,
     hits: &Hitsounds,
+    hs: bool,
     project: Option<&project::Project>,
     diagnostics: &mut Vec<OutputProblem>,
 ) -> Result<PreparedSave, String> {
@@ -60,7 +61,7 @@ fn prepare(
             expected: document.file.original_bytes().to_vec(),
             path: &document.path,
             backups: scratch.path("backups"),
-            hs: true,
+            hs,
             owned: &BTreeSet::new(),
             defaults: Path::new(""),
             pending: &document.pending,
@@ -106,14 +107,26 @@ fn restore_after_partial_save(scratch: &Scratch, reopened: bool) -> (Application
         app.shell.data_root = scratch.path("data");
     }
     app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
+    (restored_copy(&mut app), drawn)
+}
+
+/// Writes a recovery copy of the open map and restores it in a second app with the same folders.
+fn restored_copy(app: &mut Application) -> Application {
     app.poll();
     let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    let mut restored = Application::create(Preferences::default(), false, None, None, false, app.shell.data_root.clone());
     restored.doc_session.project_root = app.doc_session.project_root.clone();
     restored.restore_recovery(&offer.id).unwrap();
     wait(&mut restored);
     assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
-    (restored, drawn)
+    restored
+}
+
+/// The map as a new app opens it, with the projects of an earlier one.
+fn cold(scratch: &Scratch, path: &Path) -> Application {
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path.to_path_buf());
+    app
 }
 
 const TONE: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
@@ -135,12 +148,7 @@ fn two_layers_in(scratch: &Scratch, project: bool, data_root: Option<PathBuf>) -
         std::fs::create_dir_all(directory).unwrap();
     }
     let map = folder.join("test.osu");
-    let text = include_str!("../../../tests/project-fixture.osu").replace(
-        "Title:",
-        "Artist:Artist
-Creator:Mapper
-Title:",
-    );
+    let text = include_str!("../../../tests/project-fixture.osu").replace("Title:", "Artist:Artist\nCreator:Mapper\nTitle:");
     std::fs::write(&map, text).unwrap();
     for name in ["normal-hitnormal.wav", "normal-hitclap.wav"] {
         std::fs::write(defaults.join(name), TONE).unwrap();
@@ -221,10 +229,5 @@ fn unused_file(app: &Application, folder: &Path) -> (Vec<u8>, String) {
 
 /// Polls until the cleanup job is done.
 fn finish_sweep(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.sweep.is_some() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(app, "the cleanup", |app| app.jobs.sweep.is_none());
 }

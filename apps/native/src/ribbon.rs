@@ -649,20 +649,7 @@ mod tests {
     }
 
     fn open_test_app(name: &str) -> (Scratch, Application) {
-        let scratch = Scratch::new(name);
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        (scratch, app)
+        timeline::tests::opened(name, "256,192,1000,1,0,0:0:0:0:\n")
     }
 
     fn collect_button_rects(out: &egui::FullOutput) -> Vec<(String, Rect)> {

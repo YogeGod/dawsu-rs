@@ -21,10 +21,6 @@ pub use exported::Exported;
 pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
 pub(crate) use plan::difficulty_label;
-#[cfg(test)]
-pub(crate) use plan::generate_report;
-#[cfg(test)]
-pub(crate) use plan::generate_report_with_options;
 pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options_and_format};
 pub use plan::{generate, new_diff};
 
