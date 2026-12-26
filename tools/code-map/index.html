@@ -473,6 +473,12 @@ list.onpointerleave = () => { rowPath = null; wake(); };
 list.addEventListener("focusout", list.onpointerleave);
 
 // ---- Live connection ----
+let mainTime;
+function sayMain() {
+  if (mainTime === undefined) return;
+  const days = daysAgo(mainTime), day = days < 7 ? dayName(days).toLowerCase() : new Date(mainTime).toLocaleDateString("en-GB");
+  $("#main").textContent = `Last change on main: ${day}, ${clock(mainTime)}`;
+}
 function connect() {
   const events = new EventSource("events"), status = $("#status");
   const say = (text, className) => { status.textContent = text; status.className = className; };
@@ -487,7 +493,7 @@ function connect() {
     build(data); hasAudit = !!data.audit;
     for (const change of latest.values()) light(change);
     view = groups.get(viewId) ?? root;
-    $("#main").textContent = `Last change on main: ${daysAgo(data.main) < 7 ? dayName(daysAgo(data.main)).toLowerCase() : new Date(data.main).toLocaleDateString("en-GB")}, ${clock(data.main)}`;
+    mainTime = data.main; sayMain();
     relayout(); describe(); markNew();
   });
   events.addEventListener("changes", e => {
@@ -509,7 +515,7 @@ function connect() {
 connect();
 // The page stays open for days: at midnight "today" becomes "yesterday".
 let today = midnight(Date.now());
-setInterval(() => { if (midnight(Date.now()) !== today) { today = midnight(Date.now()); legend(); wake(); } }, 60e3);
+setInterval(() => { if (midnight(Date.now()) !== today) { today = midnight(Date.now()); sayMain(); legend(); wake(); } }, 60e3);
 </script>
 </body>
 </html>

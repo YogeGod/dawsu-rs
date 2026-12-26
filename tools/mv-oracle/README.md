@@ -16,7 +16,7 @@ This tool checks that dawsu! output never adds a [Mapset Verifier](https://githu
 3. Check the cases (about 30 s):
    `node tools/mv-oracle/run.mjs`
 
-Exit codes: `0` means every case passed. `1` means at least one case failed. `2` means the run was skipped, because there is no MV build or there are no cases. Add `--allow-skip` to make a skip exit `0`.
+Exit codes: `0` means every case passed. `1` means at least one case failed. `2` means that something was skipped: there is no MV build, there are no cases, or MV could not read a case. Add `--allow-skip` to make a skip exit `0`.
 
 The run prints one line per case and ends with `mv oracle: N of M cases passed`. The full report goes to `target/mv-oracle/report.json`, with the issues that made each case fail and the checks that ran.
 

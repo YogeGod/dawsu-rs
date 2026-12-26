@@ -6,7 +6,7 @@ mod rust_source;
 
 use std::{fs, io, path::Path};
 
-const BASELINE: usize = 49_939;
+const BASELINE: usize = 78_924; // 26 December 2026
 
 fn main() -> io::Result<()> {
     let source = Path::new("crates/dawsu-application/src");

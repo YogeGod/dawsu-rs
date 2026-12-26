@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs Mapset Verifier on every <cases>/<name>/{before,after} pair and fails on new issues.
 // Usage: node tools/mv-oracle/run.mjs [--cases DIR] [--allow-skip] [--timeout-ms N] [--report FILE]
-// Exit: 0 all PASS, 1 any FAIL, 2 SKIP (no MV build or no cases) unless --allow-skip.
+// Exit: 0 all PASS, 1 any FAIL, 2 SKIP (no MV build, no cases, or a case that MV could not read) unless --allow-skip.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
