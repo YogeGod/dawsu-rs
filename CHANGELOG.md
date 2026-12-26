@@ -10,6 +10,7 @@ Nothing yet.
 
 - **The start screen shows your newest songs first.** The list is sorted by **Date added** instead of by artist. **Sort by** still has the other orders.
 - **The Master fader in the Mixer goes down to silence.** Before, it stopped at −13.98 dB. A new install still starts there.
+- **Less work for your PC:** dragging the Song, Hitsounds or Master fader no longer redraws the whole timeline at every step, dawsu! reads each sample of an SFZ instrument from disk only once, and the samples of SF2 and SFZ files leave the memory when you open another map.
 - **Drum Map Setup understands names like `Kick2`, `SD1` and `Tom3`.** A drum without a note of its own shows the note that fits its name. Before, a number right behind the name gave every such drum the same note.
 - **Auto-detect in Drums gets more drums right.** It looks at the name dawsu! saved inside a sound first, then at the file name, and listens to the sound only when neither says which drum it is. China, Splash, Pedal Hat and Side Stick get their own row when your map has one. A drum map you already have stays as it is: click **Auto-detect now** in **Drum Map Setup** to build a new one.
 - **Media sorts `hitclap` files by their sound.** A kick saved as `soft-hitclap.wav` stands under Kick, not under Clap.
