@@ -4,6 +4,9 @@
 //! off-thread slot retirement, and `MidiStateTracker` channel flushes on mute/pause/seek/cycle)
 //! while supporting arbitrary polyphonic chords and per-track MIDI channels/durations.
 
+// The audio thread takes and hands back slots in their boxes. Unboxing one there would free memory.
+#![allow(clippy::vec_box)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};

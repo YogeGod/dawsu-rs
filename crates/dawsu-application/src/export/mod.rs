@@ -1896,7 +1896,6 @@ mod tests {
         send.send(export_manifest::StaleCleanupReport {
             moved_to_removed: vec!["dawsu-mix-old.wav".into()],
             error: Some(export_manifest::MAP_CHANGED.into()),
-            ..Default::default()
         })
         .unwrap();
         app.poll_export();

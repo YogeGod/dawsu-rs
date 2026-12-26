@@ -972,7 +972,7 @@ fn moved_set(scratch: &dawsu_test_support::Scratch) -> (crate::Application, Path
         fs::write(old.join(format!("Map [{version}].osu")), sample_osu(version, &circles.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
     }
     for version in ["Hard", "Normal"] {
-        open_map(&mut app, &old.join(format!("Map [{version}].osu")));
+        open_map(&mut app, old.join(format!("Map [{version}].osu")));
         app.set_song_offset(-77.0);
         app.save_session().unwrap();
         app.keysounds_add_track("Lead", None);
@@ -989,7 +989,7 @@ fn locate_brings_back_everything() {
     app.relink_moved_mapset(&old.join("Map [Hard].osu"), &moved).unwrap();
     let mut got = Vec::new();
     for version in ["Hard", "Normal"] {
-        open_map(&mut app, &moved.join(format!("Map [{version}].osu")));
+        open_map(&mut app, moved.join(format!("Map [{version}].osu")));
         got.push((version, app.song_offset(), app.keysound.keysounds.document.tracks.len()));
     }
     assert_eq!(got, [("Hard", -77.0, 1), ("Normal", -77.0, 1)]);
