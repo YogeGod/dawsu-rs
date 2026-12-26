@@ -375,17 +375,85 @@ impl Default for Preferences {
     }
 }
 
-pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) {
-    let (mut preferences, first_launch) = match std::fs::read(native) {
-        Ok(bytes) => (serde_json::from_slice(without_bom(&bytes)).unwrap_or_default(), false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => legacy
-            .and_then(|path| std::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice::<LegacyPreferences>(without_bom(&bytes)).ok())
-            .map_or_else(|| (Preferences::default(), true), LegacyPreferences::convert),
-        Err(_) => (Preferences::default(), false),
+/// Why the settings file could not be used.
+enum FileProblem {
+    Damaged,
+    Unreadable(String),
+}
+
+fn read(native: &Path, legacy: Option<&Path>) -> (Preferences, bool, Option<FileProblem>) {
+    let (mut preferences, first_launch, problem) = match std::fs::read(native) {
+        Ok(bytes) => match parse(without_bom(&bytes)) {
+            Some(preferences) => (preferences, false, None),
+            None => (Preferences::default(), false, Some(FileProblem::Damaged)),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let (preferences, first_launch) = legacy
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice::<LegacyPreferences>(without_bom(&bytes)).ok())
+                .map_or_else(|| (Preferences::default(), true), LegacyPreferences::convert);
+            (preferences, first_launch, None)
+        }
+        Err(error) => (Preferences::default(), false, Some(FileProblem::Unreadable(error.to_string()))),
     };
     preferences.normalize();
+    (preferences, first_launch, problem)
+}
+
+/// A value that does not fit falls back to its default alone. `None` when the file is no JSON object.
+fn parse(bytes: &[u8]) -> Option<Preferences> {
+    if let Ok(preferences) = serde_json::from_slice(bytes) {
+        return Some(preferences);
+    }
+    let mut entries: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    entries.retain(|name, value| serde_json::from_value::<Preferences>(serde_json::json!({ (name.as_str()): value })).is_ok());
+    serde_json::from_value(entries.into()).ok()
+}
+
+/// Reads the settings and leaves the file as it is.
+#[cfg(test)]
+pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) {
+    let (preferences, first_launch, _) = read(native, legacy);
     (preferences, first_launch)
+}
+
+/// The settings a start of dawsu! begins with.
+pub(super) struct Startup {
+    pub(super) preferences: Preferences,
+    pub(super) first_launch: bool,
+    /// What the mapper has to know about the settings file.
+    problem: Option<String>,
+    /// The file holds settings that could not be read: nothing may be written over it.
+    keep_file: bool,
+}
+
+impl Startup {
+    /// Reads the settings and sets a damaged file aside.
+    pub(super) fn load(native: &Path, legacy: Option<&Path>) -> Self {
+        let (preferences, first_launch, problem) = read(native, legacy);
+        let unreadable = |error: &str| {
+            let text = format!("Your settings could not be read: {error}. dawsu! shows the default settings and saves no settings until you start it again.");
+            (Some(text), true)
+        };
+        let (problem, keep_file) = match problem {
+            None => (None, false),
+            Some(FileProblem::Damaged) => match crate::mapset_overview::volume_curves::keep_aside(native) {
+                Some(name) => {
+                    (Some(format!("Your settings file was damaged. dawsu! starts with the default settings and keeps the old file as {name}.")), false)
+                }
+                None => unreadable("the file is damaged and could not be renamed"),
+            },
+            Some(FileProblem::Unreadable(error)) => unreadable(&error),
+        };
+        Self { preferences, first_launch, problem, keep_file }
+    }
+
+    /// The application with these settings. A problem with the settings is shown before one of the audio device.
+    pub(super) fn into_app(self, audio: Option<dawsu_audio::AudioEngine>, audio_error: Option<String>, data_root: PathBuf) -> crate::Application {
+        let mut app = crate::Application::create(self.preferences, self.first_launch, audio, self.problem.or(audio_error), true, data_root);
+        app.shell.keep_settings_file = self.keep_file;
+        app
+    }
 }
 
 pub(super) fn without_bom(bytes: &[u8]) -> &[u8] {
@@ -401,17 +469,15 @@ impl crate::Application {
     /// Headless application with isolated on-disk `preferences.json` persistence (no audio device,
     /// no `%LOCALAPPDATA%` reads) for UI persistence tests.
     pub fn headless_persistent(data_root: PathBuf) -> Self {
-        let (preferences, _) = load(&data_root.join("preferences.json"), None);
-        let mut app = Self::create(preferences, false, None, None, true, data_root.clone());
-        app.doc_session.project_root = Some(data_root.join("projects"));
+        let mut app = Self::headless_first_launch(data_root);
+        app.shell.first_launch = false;
         app
     }
 
     /// Headless persistent application that preserves `first_launch` when `preferences.json` does
     /// not yet exist in `data_root` (no audio device, no `%LOCALAPPDATA%` reads).
     pub fn headless_first_launch(data_root: PathBuf) -> Self {
-        let (preferences, first_launch) = load(&data_root.join("preferences.json"), None);
-        let mut app = Self::create(preferences, first_launch, None, None, true, data_root.clone());
+        let mut app = Startup::load(&data_root.join("preferences.json"), None).into_app(None, None, data_root.clone());
         app.doc_session.project_root = Some(data_root.join("projects"));
         app
     }
@@ -1007,5 +1073,57 @@ mod tests {
         let reloaded2 = crate::Application::headless_persistent(root);
         assert_eq!(reloaded2.preferences().key_preset, "osu!");
         assert_eq!(reloaded2.preferences().workspace_preset, WorkspacePreset::Focus);
+    }
+
+    #[test]
+    fn a_value_this_build_does_not_know_costs_only_that_setting() {
+        let fixture = Scratch::new("prefs_odd_value");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        std::fs::write(&file, r#"{"workspace_preset":"cinema","ui_scale_pct":-5,"songs_folder":"E:/osu!/Songs","key_overrides":{"DAW":{"undo":["None+F6"]}}}"#)
+            .unwrap();
+        let mut app = crate::Application::headless_persistent(root);
+        app.save_preferences();
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(saved["songs_folder"], "E:/osu!/Songs", "the Songs folder stays");
+        assert_eq!(saved["key_overrides"]["DAW"]["undo"][0], "None+F6", "the changed shortcut stays");
+        assert_eq!((app.preferences().workspace_preset, app.preferences().ui_scale_pct), (WorkspacePreset::Studio, 100), "the odd values are the defaults");
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_aside_and_named() {
+        let fixture = Scratch::new("prefs_damaged");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("preferences.json"), b"{ not json").unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        let error = app.error().map(str::to_owned);
+        app.save_preferences();
+        let kept = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_file() && std::fs::read(p).unwrap() == b"{ not json");
+        let name = kept.expect("the old file is still in the folder").file_name().unwrap().to_string_lossy().into_owned();
+        let want = format!("Your settings file was damaged. dawsu! starts with the default settings and keeps the old file as {name}.");
+        assert_eq!(error, Some(want));
+        assert!(serde_json::from_slice::<Preferences>(&std::fs::read(root.join("preferences.json")).unwrap()).is_ok(), "the new settings are saved");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_not_written_over() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let fixture = Scratch::new("prefs_held");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        let old = br#"{"songs_folder":"E:/osu!/Songs"}"#;
+        std::fs::write(&file, old).unwrap();
+        let holder = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        let mut app = crate::Application::headless_persistent(root);
+        drop(holder);
+        let error = app.error().unwrap_or_default().to_owned();
+        app.save_preferences();
+        assert_eq!(std::fs::read(&file).unwrap(), old, "the file stays byte for byte");
+        assert!(error.starts_with("Your settings could not be read: "), "{error}");
+        assert!(error.ends_with(" dawsu! shows the default settings and saves no settings until you start it again."), "{error}");
     }
 }

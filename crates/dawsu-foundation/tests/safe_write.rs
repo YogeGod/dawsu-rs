@@ -401,6 +401,25 @@ fn a_publish_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version
     assert_eq!(kept, [b"v1", b"v2", b"v3", b"v4", b"v5"].map(|v| v.to_vec()));
 }
 
+#[cfg(windows)]
+#[test]
+fn a_replace_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version() {
+    let s = Scratch::new("replace-fails-once");
+    let target = s.path("map.osu");
+    fs::write(&target, b"v0").unwrap();
+    let policy = BackupPolicy::new(s.path("backups"), 3);
+    for i in 0..3 {
+        safe_write::replace(&target, format!("v{i}").as_bytes(), format!("v{}", i + 1).as_bytes(), &policy).unwrap();
+    }
+    let handle = hold_without_delete_sharing(&target);
+    assert!(safe_write::replace(&target, b"v3", b"v4", &policy).is_err());
+    drop(handle);
+    safe_write::replace(&target, b"v3", b"v4", &policy).unwrap();
+    let mut kept: Vec<Vec<u8>> = all_backups(&s.path("backups")).iter().map(|p| fs::read(p).unwrap()).collect();
+    kept.sort();
+    assert_eq!(kept, [b"v1", b"v2", b"v3"].map(|v| v.to_vec()));
+}
+
 #[test]
 fn publish_refuses_a_target_that_is_no_longer_the_opened_one() {
     let s = Scratch::new("publish-changed");

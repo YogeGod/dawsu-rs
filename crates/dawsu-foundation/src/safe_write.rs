@@ -159,10 +159,16 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
     // 2. Keep the backup, never over an existing one. If this fails, nothing is written.
     let backup_dir = backup_folder_for(target, backups.folder());
     let name = file_name(target);
-    keep_backup(&backup_dir, &name, read_bytes)?;
+    let kept = keep_backup(&backup_dir, &name, read_bytes)?;
+    // After a failed write the target still has its old bytes, so the copy would only push an older version out.
+    let forget_backup = || {
+        if matches!(unchanged(target, read_bytes), Ok(true)) {
+            let _ = fs::remove_file(&kept);
+        }
+    };
 
     // 3. Write the new file next to the target.
-    let temp = write_temporary(target, new_bytes)?;
+    let temp = write_temporary(target, new_bytes).inspect_err(|_| forget_backup())?;
 
     let mut waits = REPLACE_WAITS.iter();
     loop {
@@ -186,6 +192,7 @@ pub fn replace(target: &Path, read_bytes: &[u8], new_bytes: &[u8], backups: &Bac
             Err(e) if wait_if_held(&e, &mut waits) => continue,
             Err(e) => {
                 let _ = fs::remove_file(&temp);
+                forget_backup();
                 return Err(Error::io("replacing the target", target, e));
             }
         }
@@ -361,8 +368,8 @@ fn existing_backups(dir: &Path, name: &str) -> Vec<(u64, PathBuf)> {
     found
 }
 
-fn keep_backup(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
-    keep_backup_with(dir, name, |file| file.write_all(bytes)).map(|_| ())
+fn keep_backup(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
+    keep_backup_with(dir, name, |file| file.write_all(bytes))
 }
 
 /// Keeps a new backup and returns where it is.

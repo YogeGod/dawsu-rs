@@ -204,7 +204,16 @@ pub struct Ticks {
 impl Ticks {
     /// Reads `ticks.json`; a missing or broken file is no ticks.
     pub fn load(path: &Path) -> Ticks {
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        Ticks::read(path).unwrap_or_default()
+    }
+
+    /// Reads `ticks.json`. A missing file is no ticks; one that cannot be read is an error, so nobody writes over it.
+    pub fn read(path: &Path) -> Result<Ticks, String> {
+        match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{} is broken: {e}", dawsu_foundation::display_path(path))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ticks::default()),
+            Err(e) => Err(format!("{} could not be read: {e}", dawsu_foundation::display_path(path))),
+        }
     }
 
     /// The tick of `item`, whatever list it was set in.

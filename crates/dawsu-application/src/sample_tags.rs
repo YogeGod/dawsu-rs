@@ -44,6 +44,8 @@ struct Inner {
     revision: u64,
     pending: Option<Vec<u8>>,
     writing: bool,
+    /// Why the last write failed; `None` after one that worked.
+    save_problem: Option<String>,
 }
 
 /// The store. Clones share it.
@@ -53,11 +55,21 @@ pub struct SampleTagStore {
     inner: Arc<Mutex<Inner>>,
 }
 
+/// Only for a writer that panics. One that ends normally clears `writing` itself, and a new one may run by now.
 struct WriterGuard(Arc<Mutex<Inner>>);
 impl Drop for WriterGuard {
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).writing = false;
+        if std::thread::panicking() {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).writing = false;
+        }
     }
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    dawsu_foundation::safe_write::write_new(path, bytes).map_err(|e| e.to_string())
 }
 
 fn key(root_key: &str, rel_path: &str) -> String {
@@ -114,6 +126,11 @@ impl SampleTagStore {
 
     pub fn state(&self) -> TagsState {
         self.lock().state.clone().unwrap_or(TagsState::NotLoaded)
+    }
+
+    /// Why the last star or tag is not in the file yet. The next one tries again.
+    pub fn save_problem(&self) -> Option<String> {
+        self.lock().save_problem.clone()
     }
 
     /// Changes whenever the tags change (load included): part of the browser's cache key.
@@ -183,17 +200,20 @@ impl SampleTagStore {
             let (path, shared) = (self.path.clone(), Arc::clone(&self.inner));
             let spawned = std::thread::Builder::new().name("dawsu-tags-save".into()).spawn(move || {
                 let _guard = WriterGuard(Arc::clone(&shared));
-                loop {
-                    // The newest snapshot wins; older ones waiting are dropped.
-                    let Some(bytes) = shared.lock().unwrap_or_else(|e| e.into_inner()).pending.take() else { return };
-                    if let Some(parent) = path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let _ = dawsu_foundation::safe_write::write_new(&path, &bytes);
+                let mut inner = shared.lock().unwrap_or_else(|e| e.into_inner());
+                // The newest snapshot wins; older ones waiting are dropped.
+                while let Some(bytes) = inner.pending.take() {
+                    drop(inner);
+                    let problem = write(&path, &bytes).err();
+                    inner = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.save_problem = problem;
                 }
-            });
-            if spawned.is_err() {
+                // Under the lock that saw nothing waiting: the next edit starts a new writer.
                 inner.writing = false;
+            });
+            if let Err(error) = spawned {
+                inner.writing = false;
+                inner.save_problem = Some(error.to_string());
             }
         }
         true
@@ -281,5 +301,79 @@ mod tests {
             store.wait_idle();
             assert_eq!(std::fs::read(data.join(SAMPLE_TAGS_FILE)).unwrap(), bytes, "the file stays byte for byte");
         }
+    }
+
+    #[test]
+    fn stars_that_cannot_be_saved_say_so_until_a_save_works() {
+        let scratch = Scratch::new("tags-save-fails");
+        let data = scratch.path("data");
+        let store = SampleTagStore::new(&data);
+        store.ensure_loaded();
+        store.wait_idle();
+        // A file sits where the data folder should be.
+        std::fs::write(&data, b"in the way").unwrap();
+        assert!(store.toggle_favorite("e:/lib", &rels(&["a.wav"])));
+        store.wait_idle();
+        assert!(store.save_problem().is_some_and(|problem| !problem.is_empty()), "the mapper is told");
+
+        std::fs::remove_file(&data).unwrap();
+        assert!(store.toggle_favorite("e:/lib", &rels(&["b.wav"])));
+        store.wait_idle();
+        assert_eq!(store.save_problem(), None);
+        let again = SampleTagStore::new(&data);
+        again.ensure_loaded();
+        again.wait_idle();
+        let lib = again.files_for_root("e:/lib");
+        assert!(lib.len() == 2 && lib["a.wav"].favorite && lib["b.wav"].favorite, "both stars are in the file: {lib:?}");
+    }
+
+    #[test]
+    fn a_star_set_while_the_writer_ends_is_written_too() {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+        use std::time::{Duration, Instant};
+        let scratch = Scratch::new("tags-writer-ends");
+        let store = SampleTagStore::new(&scratch.path("data"));
+        store.ensure_loaded();
+        store.wait_idle();
+        let stop = AtomicBool::new(false);
+        let mut forgotten = false;
+        std::thread::scope(|scope| {
+            // Readers fight for the lock, so the writer takes longer to end.
+            for _ in 0..3 {
+                scope.spawn(|| {
+                    while !stop.load(Relaxed) {
+                        std::hint::black_box(store.files_for_root("e:/lib"));
+                    }
+                });
+            }
+            let started = Instant::now();
+            for round in 0u64.. {
+                if forgotten || started.elapsed() > Duration::from_secs(1) {
+                    break;
+                }
+                store.toggle_favorite("e:/lib", &rels(&["a.wav"]));
+                // Until the writer has taken the edit. An edit that waits while nobody writes stays forgotten.
+                let taken = loop {
+                    let inner = store.lock();
+                    forgotten = inner.pending.is_some() && !inner.writing;
+                    if forgotten || inner.pending.is_none() {
+                        break inner;
+                    }
+                    drop(inner);
+                    std::thread::yield_now();
+                };
+                // The file is written meanwhile, and the writer waits for the lock to look for more edits.
+                std::thread::sleep(Duration::from_millis(3));
+                drop(taken);
+                // The next edit comes 0 to 0.1 ms later, so some meet the writer as it ends.
+                let next = Instant::now() + Duration::from_micros(round % 100);
+                while Instant::now() < next {
+                    std::hint::spin_loop();
+                }
+            }
+            stop.store(true, Relaxed);
+        });
+        assert!(!forgotten, "a star waits to be saved and nobody writes it");
+        store.wait_idle();
     }
 }

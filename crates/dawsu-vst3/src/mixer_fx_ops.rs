@@ -18,6 +18,13 @@ fn find_slot_mut<'a>(session: &'a mut MixerFxSession, strip_key: &str, slot_id: 
         .ok_or_else(|| format!("FX slot {slot_id} not found on strip {strip_key}"))
 }
 
+fn bank_state(slot: &mut FxSlotConfig, bank: AbBank) -> &mut Option<String> {
+    match bank {
+        AbBank::A => &mut slot.state_a_b64,
+        AbBank::B => &mut slot.state_b_b64,
+    }
+}
+
 fn default_plugin_name(plugin_path: &str, explicit_name: Option<String>) -> String {
     if let Some(name) = explicit_name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         return name;
@@ -98,10 +105,8 @@ impl MixerFxManager {
         }
         let mut copies = Vec::with_capacity(slot_ids.len());
         for slot_id in slot_ids {
+            self.keep_settings(vst3, &from, slot_id);
             let source = find_slot_mut(&mut self.session, &from, slot_id)?.clone();
-            let source = self.with_current_settings(vst3, source);
-            // Also in the session: Undo sets every plug-in to what is in there.
-            find_slot_mut(&mut self.session, &from, slot_id)?.clone_from(&source);
             copies.push(FxSlotConfig { slot_id: self.next_slot_id(), pinned: false, ..source });
         }
         let before = self.session.clone();
@@ -128,12 +133,27 @@ impl MixerFxManager {
     fn keep_window_settings(&mut self, vst3: &mut Vst3Manager, strip_key: &str, slot_id: &str) {
         let Ok(slot) = find_slot_mut(&mut self.session, strip_key, slot_id) else { return };
         let slot = slot.clone();
-        if !self.slot_view(vst3, &slot).editor_open {
+        if self.slot_view(vst3, &slot).editor_open {
+            self.keep_settings(vst3, strip_key, slot_id);
+        }
+    }
+
+    /// Stores what the plug-in is set to right now in the session. The undo and redo steps with the
+    /// same old settings get it too: turning a knob is no step of its own, so no step may turn it back.
+    fn keep_settings(&mut self, vst3: &mut Vst3Manager, strip_key: &str, slot_id: &str) {
+        let Ok(slot) = find_slot_mut(&mut self.session, strip_key, slot_id) else { return };
+        let bank = slot.active_bank;
+        let old = bank_state(slot, bank).clone();
+        let new = self.capture_live_state(slot_id, vst3);
+        if new.is_none() || new == old {
             return;
         }
-        let current = self.with_current_settings(vst3, slot);
-        if let Ok(slot) = find_slot_mut(&mut self.session, strip_key, slot_id) {
-            *slot = current;
+        let sessions = std::iter::once(&mut self.session).chain(&mut self.undo_stack).chain(&mut self.redo_stack);
+        for slot in sessions.flat_map(|session| session.strips.values_mut()).flatten().filter(|slot| slot.slot_id == slot_id) {
+            let state = bank_state(slot, bank);
+            if *state == old {
+                state.clone_from(&new);
+            }
         }
     }
 
@@ -359,24 +379,18 @@ impl MixerFxManager {
 
     pub fn switch_ab(&mut self, vst3: &mut Vst3Manager, strip: &str, slot_id: &str) -> Result<MixerFxMutation, String> {
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
+        self.keep_settings(vst3, &strip_key, slot_id);
         let before = self.session.clone();
-        let live_state = self.capture_live_state(slot_id, vst3);
         let updated = {
             let slot = find_slot_mut(&mut self.session, &strip_key, slot_id)?;
             match slot.active_bank {
                 AbBank::A => {
-                    if let Some(state) = live_state {
-                        slot.state_a_b64 = Some(state);
-                    }
                     if slot.state_b_b64.is_none() {
                         slot.state_b_b64 = slot.state_a_b64.clone();
                     }
                     slot.active_bank = AbBank::B;
                 }
                 AbBank::B => {
-                    if let Some(state) = live_state {
-                        slot.state_b_b64 = Some(state);
-                    }
                     if slot.state_a_b64.is_none() {
                         slot.state_a_b64 = slot.state_b_b64.clone();
                     }
@@ -393,22 +407,12 @@ impl MixerFxManager {
 
     pub fn copy_ab(&mut self, vst3: &mut Vst3Manager, strip: &str, slot_id: &str) -> Result<MixerFxMutation, String> {
         let strip_key = normalize_strip_key(strip).ok_or_else(|| format!("Unknown mixer strip '{strip}'."))?;
+        self.keep_settings(vst3, &strip_key, slot_id);
         let before = self.session.clone();
-        let live_state = self.capture_live_state(slot_id, vst3);
         let slot = find_slot_mut(&mut self.session, &strip_key, slot_id)?;
         match slot.active_bank {
-            AbBank::A => {
-                if let Some(state) = live_state {
-                    slot.state_a_b64 = Some(state);
-                }
-                slot.state_b_b64 = slot.state_a_b64.clone();
-            }
-            AbBank::B => {
-                if let Some(state) = live_state {
-                    slot.state_b_b64 = Some(state);
-                }
-                slot.state_a_b64 = slot.state_b_b64.clone();
-            }
+            AbBank::A => slot.state_b_b64 = slot.state_a_b64.clone(),
+            AbBank::B => slot.state_a_b64 = slot.state_b_b64.clone(),
         }
         self.push_undo(before);
         self.revision = self.revision.wrapping_add(1);
@@ -462,6 +466,7 @@ impl MixerFxManager {
     }
 
     pub fn undo(&mut self, vst3: &mut Vst3Manager, sample_rate_hz: u32) -> MixerFxMutation {
+        self.keep_open_window_settings(vst3);
         let Some(prev) = self.undo_stack.pop_back() else {
             return MixerFxMutation::default();
         };
@@ -473,6 +478,7 @@ impl MixerFxManager {
     }
 
     pub fn redo(&mut self, vst3: &mut Vst3Manager, sample_rate_hz: u32) -> MixerFxMutation {
+        self.keep_open_window_settings(vst3);
         let Some(next) = self.redo_stack.pop() else {
             return MixerFxMutation::default();
         };

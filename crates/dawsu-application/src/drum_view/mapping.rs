@@ -379,9 +379,6 @@ impl DrumView {
         outcome?;
         self.carry_colors(app, expected_map, before.as_ref());
         if is_row_edit {
-            if let Some(kit) = self.per_diff.get_mut(expected_map) {
-                kit.auto_detected = false;
-            }
             self.persist_edit(app, expected_map);
         } else {
             self.persist_per_diff(app);

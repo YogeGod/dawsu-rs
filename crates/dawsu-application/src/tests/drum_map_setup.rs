@@ -742,3 +742,32 @@ fn auto_detect_uses_prepared_sounds_and_reads_replacements_immediately() {
     let replaced = drums.active_map(&app).unwrap().clone();
     assert!(replaced.rows.iter().any(|r| r.name == "Splash" && r.lane.as_deref() == Some("BeatmapFile|kick.wav")));
 }
+
+#[test]
+fn a_detected_kit_with_a_choke_group_and_a_strength_stays_when_auto_detect_goes_off() {
+    let (_scratch, map, mut app) = open_drum_fixture("drum-detected-edits");
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.set_auto_detect(&mut app, &map, true).unwrap();
+    let detected = drums.active_map(&app).unwrap().clone();
+    drums.set_auto_detect(&mut app, &map, false).unwrap();
+    assert_ne!(drums.active_map(&app).unwrap(), &detected, "a kit nobody touched is replaced by the built-in one");
+
+    type Edit = fn(&mut DrumView, &mut Application, &std::path::Path);
+    let edits: [(&str, Edit); 2] = [
+        ("choke group", |drums, app, map| drums.set_row_choke_group_and_sync(app, map, 0, Some(4)).unwrap()),
+        ("strength", |drums, app, map| drums.set_row_dynamics(app, map, 1, Some(91), Some([50, 80])).unwrap()),
+    ];
+    let mut lost = Vec::new();
+    for (name, edit) in edits {
+        drums.set_auto_detect(&mut app, &map, true).unwrap();
+        edit(&mut drums, &mut app, &map);
+        let edited = drums.active_map(&app).unwrap().clone();
+        assert_ne!(edited, detected, "{name}: the edit is in the kit");
+        drums.set_auto_detect(&mut app, &map, false).unwrap();
+        if drums.active_map(&app).unwrap() != &edited {
+            lost.push(name);
+        }
+    }
+    assert_eq!(lost, [""; 0], "the kit with these edits was replaced");
+}

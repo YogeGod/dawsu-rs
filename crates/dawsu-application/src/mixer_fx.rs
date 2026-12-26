@@ -202,6 +202,7 @@ impl Application {
 
     pub fn mixer_fx_remove_insert(&mut self, strip: &str, slot_id: &str) -> Result<MixerFxSnapshot, String> {
         self.ensure_fx_doc_ready()?;
+        self.plugins.mixer_fx.keep_open_window_settings(&mut self.plugins.vst3);
         let mutation = self.plugins.mixer_fx.remove_insert(strip, slot_id)?;
         Ok(self.apply_mixer_fx_mutation(mutation))
     }
@@ -509,6 +510,82 @@ Version: Diff
         assert_eq!(swapped.strips["song"].iter().map(|slot| slot.editor_open).collect::<Vec<_>>(), [false, true]);
         let on = app.plugins.mixer_fx.effects_that_are_on(&mut app.plugins.vst3, "song");
         assert_eq!(on[0].state_a_b64.as_deref(), Some("turned"), "a render has the settings the user hears");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn undo_and_redo_leave_the_knobs_of_a_plug_in_alone() {
+        type Steps = fn(&mut Application, &str, &dyn Fn());
+        // What the effect is after the steps: on or off, and its bank.
+        let cases: [(&str, bool, AbBank, Steps); 5] = [
+            ("bypass, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("bypass, Undo, Redo", false, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_undo().unwrap();
+                app.mixer_fx_redo().unwrap();
+            }),
+            ("remove, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_remove_insert("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("bypass before the knobs, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_set_bypass("song", id, true).unwrap();
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_close_editor("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+            ("switch to B, Undo", true, AbBank::A, |app, id, turn| {
+                app.mixer_fx_open_editor("song", id).unwrap();
+                turn();
+                app.mixer_fx_switch_ab("song", id).unwrap();
+                app.mixer_fx_undo().unwrap();
+            }),
+        ];
+        let (mut seen, mut expected) = (Vec::new(), Vec::new());
+        for (name, on, bank, steps) in cases {
+            let (root, osu) = make_temp_mapset("undo-knobs");
+            let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+            let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+            let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
+            let turn = || mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = "turned".into());
+            steps(&mut app, &added.strips["song"][0].slot_id, &turn);
+            let slot = app.mixer_fx_snapshot().strips["song"][0].clone();
+            let knobs: Vec<String> = mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.clone()).collect();
+            seen.push((name, !slot.bypassed, slot.active_bank, knobs));
+            expected.push((name, on, bank, vec!["turned".to_owned()]));
+            let _ = std::fs::remove_dir_all(root);
+        }
+        assert_eq!(seen, expected);
+    }
+
+    /// Some plug-ins write the same settings in other bytes each time. The steps still know each other.
+    #[test]
+    fn undo_leaves_the_knobs_alone_when_a_plug_in_writes_its_settings_anew_each_time() {
+        let (root, osu) = make_temp_mapset("undo-new-bytes");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        let added = app.mixer_fx_add_insert("song", "C:/Plugins/Eq.vst3".into(), None, None).unwrap();
+        let id = added.strips["song"][0].slot_id.clone();
+        let write = |state: &str| mock.lock().unwrap().plugins.values_mut().for_each(|plugin| plugin.state = state.into());
+        app.mixer_fx_set_bypass("song", &id, true).unwrap();
+        write("the first settings in other bytes");
+        app.mixer_fx_copy_ab("song", &id).unwrap();
+        app.mixer_fx_open_editor("song", &id).unwrap();
+        write("turned");
+        app.mixer_fx_undo().unwrap();
+        app.mixer_fx_undo().unwrap();
+        assert!(!app.mixer_fx_snapshot().strips["song"][0].bypassed, "both steps are undone");
+        assert_eq!(mock.lock().unwrap().plugins.values().map(|plugin| plugin.state.as_str()).collect::<Vec<_>>(), ["turned"]);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -247,13 +247,18 @@ impl Worker {
         self.check_listener(&mut listener);
         let mut next_poll = Instant::now();
         let mut clip: Option<Clip> = None;
-        while !self.stopped() {
+        // Until `Stop`, which comes behind everything the panel sent: what waits in the queue is still done.
+        loop {
             // While a recording runs, pictures are taken every few ms (one full picture at a time).
             let wake = match clip.as_ref() {
                 Some(c) if c.running() => next_poll.min(Instant::now() + clip::PUMP_EVERY),
                 _ => next_poll,
             };
-            let received = self.rx.recv_timeout(wake.saturating_duration_since(Instant::now()));
+            let received = if self.stopped() {
+                self.rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            } else {
+                self.rx.recv_timeout(wake.saturating_duration_since(Instant::now()))
+            };
             if let Some(c) = clip.as_mut()
                 && let Some((frames, reason)) = c.pump()
             {
@@ -296,13 +301,23 @@ impl Worker {
                     continue;
                 }
                 Ok(ToWorker::Tick(c)) => {
-                    if ticks.set_mark(&c.item, c.mark, &c.note, &c.now)
-                        && let Err(e) = ticks.save(&dirs.ticks())
-                    {
+                    if ticks.is_err() {
+                        ticks = Ticks::read(&dirs.ticks());
+                    }
+                    let saved = match &mut ticks {
+                        Ok(ticks) => {
+                            let changed = ticks.set_mark(&c.item, c.mark, &c.note, &c.now);
+                            if changed { ticks.save(&dirs.ticks()).map_err(|e| e.to_string()) } else { Ok(()) }
+                        }
+                        Err(e) => Err(e.clone()),
+                    };
+                    if let Err(e) = saved {
                         self.notice(&mut notice, format!("The tick could not be saved: {e}"));
                     }
                     continue;
                 }
+                // Nobody looks at these pictures any more.
+                Ok(ToWorker::Idea(IdeaCmd::Thumb { .. } | IdeaCmd::Picture { .. })) if self.stopped() => continue,
                 Ok(ToWorker::Idea(cmd)) => {
                     self.idea(cmd, &outbox, &session, &mut notice);
                     continue;
@@ -321,7 +336,8 @@ impl Worker {
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if self.stopped() {
-                break;
+                // `Stop` is on its way; the inbox waits for the next start.
+                continue;
             }
             if Instant::now() < next_poll {
                 // Woken early to take pictures; the inbox waits for its tick.
@@ -335,11 +351,6 @@ impl Worker {
                 self.check_listener(&mut listener);
             }
         }
-        // The loop checks the stop flag before it reads the queue, so a save still queued when the
-        // app closes (a drop just before exit) is not read there: the last one is written here.
-        if let Some(last) = self.rx.try_iter().filter_map(|m| if let ToWorker::SaveLayout(l) = m { Some(l) } else { None }).last() {
-            let _ = layout::save(&self.root, &last);
-        }
     }
 
     /// Reads `listener.json` and tells the panel when "Claude: listening" changed (also by the
@@ -350,10 +361,10 @@ impl Worker {
         }
     }
 
-    /// Reads `checklist.json` and `ticks.json` and hands both to the panel; returns the ticks.
-    fn load_checklist(&self, dirs: &HelperDirs) -> Ticks {
-        let ticks = Ticks::load(&dirs.ticks());
-        self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone() });
+    /// Reads `checklist.json` and `ticks.json` and hands both to the panel; returns the ticks, or why they could not be read.
+    fn load_checklist(&self, dirs: &HelperDirs) -> Result<Ticks, String> {
+        let ticks = Ticks::read(&dirs.ticks());
+        self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone().unwrap_or_default() });
         ticks
     }
 
@@ -534,6 +545,7 @@ pub(crate) fn saved_history(root: &std::path::Path) -> Vec<ChatLine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_test_helper::checklist::{Item, Mark};
     use dawsu_test_support::Scratch;
 
     fn line(author: Author, text: &str) -> ChatLine {
@@ -559,6 +571,46 @@ mod tests {
         assert_eq!(saved_history(&root).len(), HISTORY_KEEP);
         history.clear();
         assert!(saved_history(&root).is_empty());
+    }
+
+    /// Runs a worker to its end on this thread, with `queue` and then `Stop` waiting for it.
+    /// `stopping`: the stop flag is set before it starts. Returns what it told the panel.
+    fn run_worker(root: PathBuf, stopping: bool, queue: Vec<ToWorker>) -> Vec<FromWorker> {
+        let (to_worker, rx) = mpsc::channel();
+        let (tx, news) = mpsc::channel();
+        for message in queue.into_iter().chain([ToWorker::Stop]) {
+            to_worker.send(message).unwrap();
+        }
+        Worker { root, ctx: egui::Context::default(), rx, tx, stop: Arc::new(AtomicBool::new(stopping)) }.run();
+        news.try_iter().collect()
+    }
+
+    fn passed(item: &Item) -> ToWorker {
+        ToWorker::Tick(Change { item: item.clone(), mark: Some(Mark::Passed), note: String::new(), now: "b1".into(), new_mark: true })
+    }
+
+    #[test]
+    fn a_tick_and_the_layout_set_just_before_closing_are_saved() {
+        let scratch = Scratch::new("helper-last-tick");
+        let root = scratch.path("test-helper");
+        let step = Item::step("Editor", "Play the map", "b1");
+        let place = Layout { mascot: Some([120.0, 40.0]), open: true };
+        run_worker(root.clone(), true, vec![passed(&step), ToWorker::SaveLayout(place)]);
+        assert_eq!(layout::load(&root), Some(place));
+        assert_eq!(Ticks::load(&HelperDirs::new(&root).ticks()).mark(&step, "b1"), Some(Mark::Passed), "the tick is saved too");
+    }
+
+    #[test]
+    fn ticks_that_cannot_be_read_are_not_overwritten_by_the_next_tick() {
+        let scratch = Scratch::new("helper-broken-ticks");
+        let root = scratch.path("test-helper");
+        let dirs = HelperDirs::new(&root);
+        dirs.ensure().unwrap();
+        let typo = r#"{"v":1,"ticks":[{"build":"b1","hash":"0123456789abcdef","state":"pased"}]}"#;
+        std::fs::write(dirs.ticks(), typo).unwrap();
+        let news = run_worker(root, false, vec![passed(&Item::step("Editor", "Play the map", "b1"))]);
+        assert_eq!(std::fs::read_to_string(dirs.ticks()).unwrap(), typo, "the file stays as it was");
+        assert!(news.iter().any(|n| matches!(n, FromWorker::Notice(text) if text.starts_with("The tick could not be saved: "))), "{news:?}");
     }
 
     #[test]

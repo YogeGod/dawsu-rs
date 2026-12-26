@@ -599,6 +599,10 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     if let Some(TagsState::Refused(reason)) = state.services.tags.as_ref().map(|t| t.state()) {
         notes.push((reason, p.warning));
     }
+    if let Some(tags) = &state.services.tags {
+        static FAILING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        crate::prefs::save_result(&FAILING, "Stars and tags", tags.save_problem().map_or(Ok(()), Err));
+    }
     let footer = PreviewFooterState {
         auto_play: app.preferences().media_auto_play,
         similar_active: state.query.similar_to.is_some(),

@@ -126,6 +126,36 @@ pub fn set_default_volumes(hits: &mut Hitsounds, id: MomentId, edits: &[(SampleI
     crate::collapse_uniform_moment_volume(hits, id);
 }
 
+/// A hit with its color and its strike.
+type SkinHit = (SampleIdentity, Option<String>, Option<dawsu_hitsounding::model::DrumStrike>);
+
+/// The default skin hits of moment `id`.
+fn skin_hits(hits: &Hitsounds, id: MomentId) -> Vec<SkinHit> {
+    let m = hits.moment(id);
+    m.hits().filter(|h| is_default_skin_lane(hits, h)).map(|h| (h.clone(), m.hit_color(h).map(str::to_owned), m.strike(h).cloned())).collect()
+}
+
+/// Puts `lane` on moment `id` with the color and strike the hit of its role had in `before`: the
+/// hit of the same bank counts, otherwise the first one with a color or a strike.
+fn put_back_skin_hit(hits: &mut Hitsounds, id: MomentId, lane: SampleIdentity, volume: i32, before: &[SkinHit]) {
+    let SampleIdentity::Standard { set, sound, .. } = lane else { return };
+    let from = |bank: Option<SampleSet>| {
+        before.iter().find(|(old, color, strike)| match *old {
+            SampleIdentity::Standard { set: s, sound: r, .. } if r == sound => bank.map_or(color.is_some() || strike.is_some(), |bank| s == bank),
+            _ => false,
+        })
+    };
+    hits.add_hit_with_volume(id, lane.clone(), volume);
+    if let Some((_, color, strike)) = from(Some(set)).or_else(|| from(None)) {
+        if let Some(color) = color {
+            hits.set_hit_color(id, &lane, Some(color));
+        }
+        if let Some(strike) = strike {
+            hits.set_strike(id, &lane, strike.clone());
+        }
+    }
+}
+
 /// Inserts `lane` on moment `id` under osu!stable Default Hitsounding smart-swap rules.
 /// Returns the canonical `SampleIdentity` placed, or `None` if `lane` is not a default skin hit.
 pub fn apply_default_insert(
@@ -149,6 +179,8 @@ pub fn apply_default_insert(
     // 2026-12-11): the swaps below touch skin hits only.
     let skin = |hits: &Hitsounds, h: &SampleIdentity| is_default_skin_lane(hits, h);
 
+    let before = skin_hits(hits, id);
+
     // Canonicalize any existing index-1 skin hits on this moment to index 0.
     let idx1_skin: Vec<(SampleIdentity, SampleIdentity)> = hits
         .moment(id)
@@ -162,7 +194,7 @@ pub fn apply_default_insert(
         .collect();
     for (old, canon) in idx1_skin {
         hits.remove_hit(id, &old);
-        hits.add_hit_with_volume(id, canon, vol);
+        put_back_skin_hit(hits, id, canon, vol, &before);
     }
 
     match role {
@@ -195,7 +227,10 @@ pub fn apply_default_insert(
                 .collect();
             for (old, r) in other_additions {
                 hits.remove_hit(id, &old);
-                hits.add_hit_with_volume(id, canonical_default_lane(set, r), vol);
+                // The hit you insert replaces the one of its own role, and takes nothing from it.
+                if r != role {
+                    put_back_skin_hit(hits, id, canonical_default_lane(set, r), vol, &before);
+                }
             }
             hits.add_hit_with_volume(id, canonical.clone(), vol);
 
@@ -287,7 +322,7 @@ pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addi
     let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
     let vol = target_volume.clamp(floor, 100);
     // Only the skin hits are rebuilt; hits on other lanes stay as they are.
-    let existing: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| is_default_skin_lane(hits, h)).cloned().collect();
+    let existing = skin_hits(hits, id);
     if existing.is_empty() {
         return;
     }
@@ -296,7 +331,7 @@ pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addi
     let mut chosen_add_set: Option<SampleSet> = preferred_addition_set;
     let mut add_roles: Vec<Hitsound> = Vec::new();
 
-    for lane in &existing {
+    for (lane, ..) in &existing {
         if !is_default_skin_lane(hits, lane) {
             continue;
         }
@@ -315,19 +350,19 @@ pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addi
         }
     }
 
-    for lane in existing {
-        hits.remove_hit(id, &lane);
+    for (lane, ..) in &existing {
+        hits.remove_hit(id, lane);
     }
 
     if chosen_normal.is_none() && !add_roles.is_empty() {
         chosen_normal = chosen_add_set;
     }
     if let Some(nset) = chosen_normal {
-        hits.add_hit_with_volume(id, canonical_default_lane(nset, Hitsound::Normal), vol);
+        put_back_skin_hit(hits, id, canonical_default_lane(nset, Hitsound::Normal), vol, &existing);
     }
     if let Some(aset) = chosen_add_set {
         for role in add_roles {
-            hits.add_hit_with_volume(id, canonical_default_lane(aset, role), vol);
+            put_back_skin_hit(hits, id, canonical_default_lane(aset, role), vol, &existing);
         }
     }
     let kept = other_lane_volumes(hits, id);
@@ -342,6 +377,7 @@ mod tests {
     use dawsu_foundation::SongTime;
     use dawsu_hitsounding::compile::mix_reason;
     use dawsu_hitsounding::decompile::{Decompiled, decompile};
+    use dawsu_hitsounding::model::DrumStrike;
     use dawsu_osu_format::OsuFile;
 
     fn test_composer() -> Composer {
@@ -493,6 +529,62 @@ mod tests {
         assert!(!c.toggle_step_hit(custom_row, 4250.0));
         assert_eq!(c.hitsounds().moments().len(), moments_before);
         assert_eq!(c.history.position(), pos_before);
+    }
+
+    /// Draws a default hit on the 1000 ms moment and gives it a color and a strike.
+    fn draw_colored(c: &mut Composer, set: SampleSet, sound: Hitsound) {
+        let lane = canonical_default_lane(set, sound);
+        let row = row_of(c, set, sound);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), row as i32).expect("placed");
+        c.commit();
+        c.apply("fixture", |h| {
+            assert!(h.set_hit_color(MomentId(0), &lane, Some("#123456")));
+            assert!(h.set_strike(MomentId(0), &lane, DrumStrike { velocity: 40, row_id: None }));
+        });
+    }
+
+    /// The color and the velocity of the default hit on the 1000 ms moment, when it is there.
+    fn look_of(c: &Composer, set: SampleSet, sound: Hitsound) -> Option<(Option<&str>, Option<u8>)> {
+        let lane = canonical_default_lane(set, sound);
+        let m = &c.hitsounds().moments()[0];
+        m.has_hit(&lane).then(|| (m.hit_color(&lane), m.strike(&lane).map(|strike| strike.velocity)))
+    }
+
+    #[test]
+    fn default_mode_changing_the_hitnormal_keeps_the_color_and_strike_of_the_clap() {
+        let mut c = test_composer();
+        draw_colored(&mut c, SampleSet::Soft, Hitsound::Clap);
+        c.selected.replace([crate::HitKey { moment: 0, lane: canonical_default_lane(SampleSet::Normal, Hitsound::Normal) }]);
+        assert!(c.set_selection_sample_set(SampleSet::Drum));
+        assert_eq!(look_of(&c, SampleSet::Drum, Hitsound::Normal), Some((None, None)), "the hitnormal is a Drum one");
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Clap), Some((Some("#123456"), Some(40))));
+    }
+
+    #[test]
+    fn default_mode_a_whistle_that_changes_its_bank_keeps_its_color_and_strike() {
+        let mut c = test_composer();
+        draw_colored(&mut c, SampleSet::Drum, Hitsound::Whistle);
+        let clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), clap as i32).expect("placed");
+        c.commit();
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Clap), Some((None, None)), "the drawn clap has no color of its own");
+        assert_eq!(look_of(&c, SampleSet::Soft, Hitsound::Whistle), Some((Some("#123456"), Some(40))));
+    }
+
+    #[test]
+    fn a_selected_hit_that_changes_its_bank_keeps_its_color_and_strike() {
+        let kept = [false, true].map(|default_mode| {
+            let mut c = test_composer();
+            c.default_hitsound_mode = default_mode;
+            draw_colored(&mut c, SampleSet::Soft, Hitsound::Clap);
+            c.selected.replace([crate::HitKey { moment: 0, lane: canonical_default_lane(SampleSet::Soft, Hitsound::Clap) }]);
+            assert!(c.set_selection_sample_set(SampleSet::Drum));
+            let look = look_of(&c, SampleSet::Drum, Hitsound::Clap).expect("the clap is a Drum one");
+            (default_mode, look.0.map(str::to_owned), look.1)
+        });
+        assert_eq!(kept, [false, true].map(|default_mode| (default_mode, Some("#123456".to_owned()), Some(40))));
     }
 
     fn normal_index(index: u32) -> SampleIdentity {

@@ -16,6 +16,14 @@
 - **A second Export with "Also use slider ticks" keeps your own green lines.** Before, one right after a slider tick could go missing, or dawsu! refused the export.
 - **A volume step in a curve sounds right after a green line of your own.** Before, the part after the step could stay too quiet.
 - **Remove unused sounds** and deleting in Media take exactly the file you picked, also when its name starts with a space.
+- **One wrong value no longer resets all your settings.** Only that value goes back to its default, for example when an older dawsu! does not know it. When dawsu! cannot read the settings file at all, it says so and keeps the file.
+- **Undo FX and Redo FX leave the knobs of a plug-in alone.** Before, they went back to the start when you turned them, switched the effect off and clicked **Undo FX**.
+- **A drum kit you changed stays when you switch Auto-detect on open off**, also when you changed only a choke group or a velocity.
+- **In Default hitsounding, hits keep their color and their recorded strength** when another sound at the same time gets a new sample set.
+- **Back to my colors** brings your own colors back, also after you loaded several themes.
+- **Closing dawsu! saves your last change to a volume curve first.** When that fails, dawsu! says why and asks before it closes.
+- **Media tells you when a star or tag could not be saved.** Before, it was gone at the next start.
+- A Save that fails no longer pushes out an older backup. When something deleted the file with your lane names and faders, the next Save makes it again, also when you changed nothing.
 
 ## 2.5.0-beta.2 (2026-12-24)
 

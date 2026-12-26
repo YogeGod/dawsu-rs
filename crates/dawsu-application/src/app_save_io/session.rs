@@ -427,7 +427,7 @@ impl Application {
 
     pub fn save_preferences(&mut self) {
         self.bump_view_revision();
-        if !self.shell.persist_preferences {
+        if !self.shell.persist_preferences || self.shell.keep_settings_file {
             return;
         }
         let root = &self.shell.data_root;

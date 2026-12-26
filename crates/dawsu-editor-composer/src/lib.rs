@@ -539,10 +539,9 @@ impl Composer {
                 && set != target_set
             {
                 let next_lane = SampleIdentity::Standard { set: target_set, sound, index };
-                let existing_target = moment.has_hit(&next_lane);
                 let vol = moment.hit_volume(&key.lane);
                 let color = moment.hit_color(&key.lane).map(str::to_owned);
-                moves.push((key.moment, key.lane.clone(), next_lane, vol, color, existing_target));
+                moves.push((key.moment, key.lane.clone(), next_lane, vol, color, moment.strike(&key.lane).cloned()));
             }
         }
         if moves.is_empty() {
@@ -552,11 +551,14 @@ impl Composer {
         let mut next_selected: Vec<HitKey> = self.selected.items().iter().cloned().collect();
         self.apply("Change sample set", |hits| {
             let mut touched: std::collections::BTreeMap<usize, (bool, i32)> = std::collections::BTreeMap::new();
-            for (moment_idx, old_lane, new_lane, vol, color, existing_target) in &moves {
+            for (moment_idx, old_lane, new_lane, vol, color, strike) in &moves {
                 let id = MomentId(*moment_idx);
                 hits.remove_hit(id, old_lane);
-                if !existing_target {
+                if !hits.moment(id).has_hit(new_lane) {
                     hits.add_hit_with_volume_and_color(id, new_lane.clone(), *vol, color.as_deref());
+                    if let Some(strike) = strike {
+                        hits.set_strike(id, new_lane, strike.clone());
+                    }
                 }
                 let is_addition = matches!(new_lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. });
                 let entry = touched.entry(id.0).or_insert((false, *vol));
