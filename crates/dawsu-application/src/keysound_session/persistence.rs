@@ -14,7 +14,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const MAX_DAWSUKS_BYTES: u64 = 16 * 1024 * 1024;
+/// For a file the mapper picks: as much as a session or a `.dawsuhs` project may hold.
+const MAX_DAWSUKS_BYTES: u64 = 192 * 1024 * 1024;
 
 /// Another window saved the keysounds of this difficulty since they were read here.
 const CHANGED: &str = "These keysounds changed on disk since you opened them. Use Save keysounds as… to keep yours, then open the difficulty again.";
@@ -163,9 +164,8 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);
+        // Save writes any size, so any size is read again.
         if bound.is_file()
-            && let Ok(meta) = std::fs::metadata(&bound)
-            && meta.len() <= MAX_DAWSUKS_BYTES
             && let Ok(raw_bytes) = std::fs::read(&bound)
             && let Ok(text) = std::str::from_utf8(&raw_bytes)
             && let Ok(loaded) = KeysoundProject::from_json(text)

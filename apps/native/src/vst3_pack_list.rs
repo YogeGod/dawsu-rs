@@ -452,6 +452,7 @@ impl PackDialog {
             self.selected.remove(&row);
             if self.selected_row == Some(row) {
                 self.selected_row = Some(i);
+                self.play_when_ready = false;
             }
         }
         if self.selected.is_empty() || self.selected_row == Some(i) {
@@ -550,6 +551,7 @@ impl PackDialog {
         }
         if let Some(&first) = added.first() {
             self.selected_row = Some(first);
+            self.play_when_ready = false;
             self.scroll_to = Some(first);
             self.selected = added.into_iter().collect();
         }

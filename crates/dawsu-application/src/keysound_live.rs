@@ -376,6 +376,8 @@ pub(crate) struct KeysoundLiveHandle {
     loading_sfz_clips: Mutex<HashSet<PathBuf>>,
     asset_tx: Option<mpsc::Sender<LoadedLiveAsset>>,
     asset_rx: Option<mpsc::Receiver<LoadedLiveAsset>>,
+    /// The track each held key of a MIDI keyboard started on.
+    key_tracks: HashMap<u8, u64>,
     #[cfg(test)]
     headless_source: Option<Mutex<SamplerSynthLiveSource>>,
 }
@@ -636,10 +638,16 @@ impl Application {
     /// SoundFont/SFZ assets warm in a background worker while falling back to the built-in synth.
     pub(crate) fn live_keysound_note_on(&mut self, track_id: Option<u64>, pitch: u8, velocity: u8) {
         let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
+        let pitch = pitch.min(127);
+        if track_id.is_none()
+            && let Some(old) = self.keysound.keysound_live.key_tracks.insert(pitch, tid)
+            && old != tid
+        {
+            self.live_keysound_note_off(Some(old), pitch);
+        }
         if !crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, tid) {
             return;
         }
-        let pitch = pitch.min(127);
         let velocity = velocity.clamp(1, 127);
         self.ensure_keysounds_live_source_attached();
 
@@ -729,13 +737,15 @@ impl Application {
     }
 
     pub(crate) fn live_keysound_note_off(&mut self, track_id: Option<u64>, pitch: u8) {
-        let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
         let pitch = pitch.min(127);
+        let started_on = if track_id.is_none() { self.keysound.keysound_live.key_tracks.remove(&pitch) } else { None };
+        let Some(tid) = track_id.or(started_on).or(self.keysound.keysound_history.active_track_id) else { return };
         self.live_keysound_vst_note_off(tid, pitch);
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::NoteOff { track_id: tid, pitch });
     }
 
     pub(crate) fn live_keysound_all_notes_off(&mut self) {
+        self.keysound.keysound_live.key_tracks.clear();
         self.live_keysound_vst_all_notes_off();
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::AllNotesOff);
     }
@@ -886,5 +896,22 @@ mod tests {
         assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
         app.set_keysounds_playback(false);
         assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "no note sounds on in the Hitsounds tab");
+    }
+
+    #[test]
+    fn after_all_notes_off_a_late_key_up_goes_to_the_active_track() {
+        let scratch = Scratch::new("keysound-live-key-forgotten");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.live_keysound_note_on(None, 60, 100);
+        app.live_keysound_all_notes_off();
+
+        let second = app.keysounds_action(&json!({ "kind": "add_track", "name": "Second" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.live_keysound_note_on(Some(first), 60, 100);
+        app.live_keysound_note_on(Some(second), 60, 100);
+        app.live_keysound_note_off(None, 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.live_keysound_note_off(Some(first), 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the late key up ended the note on the active track");
     }
 }

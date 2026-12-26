@@ -169,7 +169,7 @@ fn preview_note(app: &mut Application, track_id: Option<u64>, payload: &Value) -
         let state_b64 = live_id.as_deref().and_then(|id| app.plugins.vst3.get_plugin_state(id).ok()).or_else(|| track_meta.as_ref().and_then(|m| m.3.clone()));
         let shm_name = app.plugins.vst3.next_shm_name();
         let warnings = app.plugins.vst3.warnings().clone();
-        let tmp_dir = app.shell.data_root.join("renders").join("preview-note");
+        let tmp_dir = std::env::temp_dir().join(format!("dawsu-ks-vst3-{}-{}", std::process::id(), shm_name));
         let fallback_synth = live_id.is_none();
         let (tx, rx) = std::sync::mpsc::channel();
         app.jobs.async_jobs.keysounds_preview_rx = Some(rx);

@@ -26,16 +26,21 @@ fn emit_highlight_audition(notes: &[Note], indices: &[usize], asks: &mut Vec<Ask
     }
 }
 
-fn shifted_pitch(pitch: u8, row_delta: i32, pitches: &[u8]) -> u8 {
-    if pitches.is_empty() {
-        return (i32::from(pitch) - row_delta).clamp(i32::from(ks::ROLL_LOW), i32::from(ks::ROLL_HIGH)) as u8;
+/// `pitch` after a drag of `anchor` by `rows` rows; `None` past the ends. A pitch without a row moves
+/// by as many semitones as the anchor.
+fn shifted_pitch(pitch: u8, anchor: u8, rows: i32, pitches: &[u8]) -> Option<u8> {
+    let on_rows = |from: u8| {
+        let row = pitches.iter().position(|&p| p == from)?;
+        Some(usize::try_from(row as i32 + rows).ok().and_then(|to| pitches.get(to).copied()))
+    };
+    if let Some(target) = on_rows(pitch) {
+        return target;
     }
-    let current = pitches
-        .iter()
-        .position(|&p| p == pitch)
-        .unwrap_or_else(|| (0..pitches.len()).min_by_key(|&i| (i32::from(pitches[i]) - i32::from(pitch)).abs()).unwrap_or(0));
-    let target = (current as i32 + row_delta).clamp(0, pitches.len().saturating_sub(1) as i32) as usize;
-    pitches[target]
+    let semitones = match on_rows(anchor) {
+        Some(target) => i32::from(target?) - i32::from(anchor),
+        None => -rows,
+    };
+    u8::try_from(i32::from(pitch) + semitones).ok().filter(|&p| p <= 127)
 }
 
 #[expect(clippy::too_many_arguments, reason = "batch note drag projection helper")]
@@ -53,21 +58,23 @@ fn compute_multi_moves(
     let Some(anchor_note) = notes.iter().find(|n| n.index == anchor) else {
         return Vec::new();
     };
-    let anchor_new_start = snap.nearest(anchor_note.start_ms + dx / view.zoom).max(0.0);
-    let delta_ms = anchor_new_start - anchor_note.start_ms;
-    let row_delta = js_round(dy / axis.row_height) as i32;
+    let group: Vec<&Note> = indices.iter().filter_map(|&idx| notes.iter().find(|n| n.index == idx)).collect();
+    // The group stops as a whole where its first note reaches the start of the song or the end of the rows.
+    let earliest = group.iter().map(|n| n.start_ms).fold(f64::INFINITY, f64::min);
+    let delta_ms = (snap.nearest(anchor_note.start_ms + dx / view.zoom) - anchor_note.start_ms).max(-earliest);
+    let wanted = js_round(dy / axis.row_height) as i32;
+    let fits = |rows: &i32| group.iter().all(|n| shifted_pitch(n.pitch, anchor_note.pitch, *rows, pitches).is_some());
+    let row_delta = (1..=wanted.abs()).rev().map(|rows| rows * wanted.signum()).find(fits).unwrap_or(0);
     if delta_ms.abs() < 1e-6 && row_delta == 0 {
         return Vec::new();
     }
-    let mut out = Vec::with_capacity(indices.len());
-    for &idx in indices {
-        if let Some(n) = notes.iter().find(|n| n.index == idx) {
-            let start_ms = (n.start_ms + delta_ms).round().max(0.0);
-            let pitch = shifted_pitch(n.pitch, row_delta, pitches);
-            out.push((idx, start_ms, pitch));
-        }
-    }
-    out
+    group
+        .into_iter()
+        .map(|n| {
+            let pitch = shifted_pitch(n.pitch, anchor_note.pitch, row_delta, pitches).unwrap_or(n.pitch);
+            (n.index, (n.start_ms + delta_ms).round().max(0.0), pitch)
+        })
+        .collect()
 }
 
 #[expect(clippy::too_many_arguments, reason = "focused pointer/wheel handler taking frame and resolved layout")]
@@ -289,7 +296,7 @@ pub(super) fn handle_input(
             Some(Drag::Velocity { y0, delta, .. }) => {
                 *delta = f64::from(*y0 - q.y).div_euclid(1.5).round() as i32;
             }
-            Some(Drag::Note { anchor, indices, resize, copy, x0, y0, moves, resize_payload, last_preview_pitch, .. }) => {
+            Some(Drag::Note { anchor, indices, resize, copy, x0, y0, moves, resize_payload, last_preview_pitch, collapse_on_click, .. }) => {
                 let (dx, dy) = (q.x - *x0, q.y - *y0);
                 if dx.abs() < 2.0 && dy.abs() < 2.0 {
                     moves.clear();
@@ -300,6 +307,8 @@ pub(super) fn handle_input(
                         ks::note_drag_payload(track_id, n, true, f64::from(dx), f64::from(dy), Some(pitches), view.zoom, axis.row_height, Some(frame.snap))
                     });
                 } else {
+                    // A drag that stops at the edge is no click: the notes stay selected.
+                    *collapse_on_click = false;
                     *resize_payload = None;
                     *moves = compute_multi_moves(*anchor, indices, notes, f64::from(dx), f64::from(dy), pitches, view, axis, frame.snap);
                     if !*copy

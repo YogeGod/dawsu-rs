@@ -197,6 +197,8 @@ impl PackDialog {
         self.commit();
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(state) = from.pop() else { return };
+        let shown = self.selected_row.and_then(|i| self.rows.get(i)).cloned();
+        let count_before = self.rows.len();
         to.push(std::mem::replace(&mut self.last, state));
         self.rows = self.last.rows.clone();
         self.edits = self.last.edits.clone();
@@ -204,6 +206,10 @@ impl PackDialog {
         self.selected.retain(|&i| i < count);
         self.selected_row = self.selected_row.filter(|&i| i < count).or(self.selected.first().copied()).or((count > 0).then_some(0));
         self.selected.extend(self.selected_row);
+        // A lane that came or went can put another sound in the editor.
+        if count != count_before && self.selected_row.and_then(|i| self.rows.get(i)) != shown.as_ref() {
+            self.play_when_ready = false;
+        }
         self.show_lanes(self.selected.clone());
     }
 

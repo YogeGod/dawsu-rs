@@ -101,9 +101,10 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                 && let Ok(host_exe) = app.plugins.vst3.host_executable()
             {
                 let channel = track_meta.as_ref().map_or(0, |m| m.0);
+                let warnings = app.plugins.vst3.warnings().clone();
                 let live_state = live_id
                     .as_deref()
-                    .and_then(|id| app.plugins.vst3.get_plugin_state(id).ok())
+                    .and_then(|id| warnings.state_or_warn(app.plugins.vst3.get_plugin_state(id), &plugin_path))
                     .filter(|s| !s.is_empty())
                     .or_else(|| track_meta.as_ref().and_then(|m| m.3.as_deref()).filter(|s| !s.is_empty()).map(str::to_owned));
                 PreparedKeysoundTrack::Vst3 {
@@ -113,7 +114,7 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                     plugin_uid,
                     saved_state: live_state,
                     channel,
-                    warnings: app.plugins.vst3.warnings().clone(),
+                    warnings,
                 }
             } else {
                 PreparedKeysoundTrack::Synth

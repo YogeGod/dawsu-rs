@@ -352,7 +352,16 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
         .iter()
         .map(|p| BatchHit { time: p.time_ms.round().max(0.0), lane: SampleIdentity::File(p.filename.clone()), strength: f64::from(p.velocity), grid: None })
         .collect();
-    let volumes: Vec<Option<i32>> = plan.placements.iter().map(|p| Some(((f64::from(p.velocity) / 127.0) * 100.0).round() as i32)).collect();
+    // The file already sounds as loud as the velocity it was rendered at. The hit only makes up the difference.
+    let rendered_at: BTreeMap<&str, u8> = plan.manifest.iter().map(|entry| (entry.filename.as_str(), entry.velocity)).collect();
+    let volumes: Vec<Option<i32>> = plan
+        .placements
+        .iter()
+        .map(|p| {
+            let rendered = rendered_at.get(p.filename.as_str()).copied().unwrap_or(127).max(1);
+            Some((f64::from(p.velocity) / f64::from(rendered) * 100.0).round().clamp(1.0, 100.0) as i32)
+        })
+        .collect();
     let target_lanes: BTreeSet<SampleIdentity> = batch_hits.iter().map(|h| h.lane.clone()).collect();
 
     let added_hits = {

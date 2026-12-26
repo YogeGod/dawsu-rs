@@ -269,8 +269,11 @@ impl MidiRecorder {
     }
 
     /// The notes recorded so far, with the rows they are pinned to. Recording goes on. When they are
-    /// for the keysound track, the ones that wait for a lane stay.
+    /// for the keysound track, the ones that wait for a lane stay. A held note ends here.
     pub(crate) fn take_so_far(&mut self, for_track: bool) -> (Vec<RecordedMidiNote>, Vec<Option<SampleIdentity>>) {
+        if let Some((polled_at, position_ms, true, speed)) = self.last_clock {
+            self.close_held_notes(position_ms + polled_at.elapsed().as_secs_f64() * 1000.0 * speed);
+        }
         self.for_lanes = if for_track { self.for_lanes.min(self.recorded.len()) } else { 0 };
         let lanes = self.lanes.split_off(self.for_lanes.min(self.lanes.len()));
         (self.recorded.split_off(self.for_lanes), lanes)
@@ -326,6 +329,9 @@ impl MidiRecorder {
     /// Disarms MIDI recording using an optional audio-callback DLL [`ClockSnapshot`].
     pub fn disarm_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
         let _ = self.poll_with_snapshot(snapshot, position_ms, playing, speed, Instant::now());
+        if playing {
+            self.close_held_notes(position_ms);
+        }
         self.armed = false;
         self.last_clock = None;
         std::mem::take(&mut self.recorded)
@@ -347,6 +353,12 @@ impl MidiRecorder {
         let eff_speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
         let prev_clock = self.last_clock;
         self.last_clock = Some((now, position_ms.max(0.0), playing, eff_speed));
+        // Playback stopped or jumped back. A Stop can also jump to the start.
+        if let Some((_, prev_pos, true, _)) = prev_clock
+            && (!playing || position_ms < prev_pos)
+        {
+            self.close_held_notes(prev_pos.max(position_ms));
+        }
 
         let stamped_events = self.listener.drain();
         self.port_index = self.listener.port_index;
@@ -389,6 +401,13 @@ impl MidiRecorder {
             }
         }
         events
+    }
+
+    /// Ends every note whose key is still down, also those kept for Capture.
+    fn close_held_notes(&mut self, end_ms: f64) {
+        for note in self.recorded.iter_mut().chain(&mut self.retrospective.midi).filter(|n| n.duration_ms.is_none()) {
+            note.duration_ms = Some((end_ms - note.time_ms).max(1.0));
+        }
     }
 
     fn close_open_note(notes: &mut [RecordedMidiNote], channel: u8, pitch: u8, end_ms: f64) {
@@ -982,5 +1001,36 @@ mod tests {
     fn a_note_held_while_the_recording_ends_lasts_until_then() {
         let (mut rec, _tx, _) = held_key();
         assert_eq!(in_track(&rec.disarm_with_clock(2500.0, true, 1.0)), [(1000.0, 2500.0)]);
+    }
+
+    #[test]
+    fn a_held_note_lasts_until_the_loop_jumps_back() {
+        use std::time::Duration;
+
+        let (mut rec, tx, pressed) = held_key();
+        rec.poll_with_clock(2990.0, true, 1.0, pressed + Duration::from_millis(1990));
+        rec.poll_with_clock(1010.0, true, 1.0, pressed + Duration::from_millis(2010));
+        let released = pressed + Duration::from_millis(2200);
+        tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
+        rec.poll_with_clock(1200.0, true, 1.0, released);
+        assert_eq!(in_track(&rec.disarm_with_clock(1300.0, true, 1.0)), [(1000.0, 2990.0)]);
+        assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2990.0)]);
+    }
+
+    #[test]
+    fn a_held_note_lasts_until_the_view_changes() {
+        use std::time::Duration;
+
+        let (mut rec, tx, pressed) = held_key();
+        // Polled ahead of the real time, so that no time passes until the view changes.
+        let changed = pressed + Duration::from_secs(60);
+        rec.poll_with_clock(2500.0, true, 1.0, changed);
+        assert_eq!(in_track(&rec.take_so_far(true).0), [(1000.0, 2500.0)]);
+
+        let released = changed + Duration::from_millis(200);
+        tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
+        rec.poll_with_clock(2700.0, true, 1.0, released);
+        assert!(rec.disarm_with_clock(2800.0, true, 1.0).is_empty(), "the release changes nothing");
+        assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2500.0)]);
     }
 }

@@ -371,6 +371,7 @@ impl Application {
             self.clear_overview_solo(None); // m11: Keysounds mode ends an overview solo
         } else {
             self.jobs.async_jobs.keysounds_preview_rx = None;
+            self.live_keysound_all_notes_off();
             if let Some(audio) = self.playback.audio.as_ref() {
                 audio.stop_auditions();
             }
