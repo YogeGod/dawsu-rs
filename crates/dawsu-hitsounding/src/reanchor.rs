@@ -504,13 +504,11 @@ impl Hitsounds {
         self.moments[id.0].baseline = saved.baseline.clone();
     }
 
-    /// Clears all hits, per-hit volumes/colors, and baseline on `id` (used when an unmodified
+    /// Clears all hits, per-hit volumes/colors/strikes, and baseline on `id` (used when an unmodified
     /// object was deleted externally, keeping its [`MomentId`] slot inert and clean).
     pub fn clear_moment_hits(&mut self, id: MomentId) {
         let moment = &mut self.moments[id.0];
-        moment.hits.clear();
-        moment.hit_volumes.clear();
-        moment.hit_colors.clear();
+        clear(moment);
         moment.baseline = None;
     }
 

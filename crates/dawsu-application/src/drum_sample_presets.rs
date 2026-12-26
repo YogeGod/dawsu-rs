@@ -155,18 +155,18 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
     // Keep existing audio-only identities when possible. An older preset
     // missing the requested routing must not silently win a new export.
     let mut id = guid_from_hex(&hash);
-    if preset_rows.iter().any(|r| r.midi_note.is_some() || r.input_note.is_some())
-        && let Ok(previous) = read_preset(data_root, &id)
-    {
+    if preset_rows.iter().any(|r| r.midi_note.is_some() || r.input_note.is_some()) {
         let routes = |rows: &[DrumRow]| {
             let mut keys: Vec<_> = rows.iter().map(|r| (r.slot.clone(), r.midi_note, r.input_note, r.midi_channel, r.choke_group)).collect();
             keys.sort();
             keys
         };
         let wanted = routes(&preset_rows);
-        if routes(&previous.rows) != wanted {
-            let key = serde_json::to_vec(&(&hash, wanted)).map_err(|e| e.to_string())?;
-            id = guid_from_hex(&sha256_hex(&key));
+        let key = serde_json::to_vec(&(&hash, &wanted)).map_err(|e| e.to_string())?;
+        let routed = guid_from_hex(&sha256_hex(&key));
+        // The preset that `id` stood for may be deleted while the one with these notes is still there.
+        if read_preset(data_root, &routed).is_ok() || read_preset(data_root, &id).is_ok_and(|previous| routes(&previous.rows) != wanted) {
+            id = routed;
         }
     }
     let path = preset_file(data_root, &id)?;

@@ -14,8 +14,10 @@ impl Application {
             |b| b.set().is_some_and(|s| s != set),
             |hits, i, _| {
                 if hits.bodies()[i].set().is_some_and(|s| s != set) {
+                    // Afterwards an automatic whistle looks like one with a set of its own.
+                    let automatic = hits.bodies()[i].whistle_set().is_none();
                     hits.set_body_set(i, set);
-                    if hits.bodies()[i].whistle_set().is_none() {
+                    if automatic {
                         hits.set_body_whistle_set(i, None);
                     }
                 }
