@@ -88,10 +88,6 @@ impl Vst3Blacklist {
         self.entries.retain(|entry| entry.binary_path != binary_path);
         self.entries.push(BlacklistEntry { plugin_path: plugin_path.to_path_buf(), binary_path, binary_size, modified_nanos, reason });
     }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
 }
 
 /// One plug-in file's scan answer, keyed like [`BlacklistEntry`] on its inner binary.

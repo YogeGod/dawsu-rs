@@ -268,4 +268,11 @@ mod tests {
         checks.poll(&app);
         assert!(previous.upgrade().is_none());
     }
+
+    #[test]
+    fn report_reads_only_clone_the_cached_arc() {
+        let report = Arc::new(Report::default());
+        let state = Checks { report: Some(report.clone()), ..Checks::default() };
+        assert!(Arc::ptr_eq(&report, &state.live_rc_report().unwrap()));
+    }
 }

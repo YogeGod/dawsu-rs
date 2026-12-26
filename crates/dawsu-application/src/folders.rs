@@ -138,6 +138,15 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_map_or_library_folder_is_an_error_and_is_never_created() {
+        let gone = std::env::temp_dir().join(format!("dawsu-folders-gone-{}", std::process::id()));
+        for folder in [Folder::Map, Folder::Library] {
+            assert!(folder.open(&gone).is_err());
+            assert!(!gone.exists(), "a moved or deleted folder is not made again");
+        }
+    }
+
+    #[test]
     fn help_links_are_allowlisted_and_non_https_urls_are_rejected() {
         for link in [HelpLink::Wiki, HelpLink::Faq, HelpLink::BugReport] {
             assert!(validate_external_url(link.url()).is_ok());
