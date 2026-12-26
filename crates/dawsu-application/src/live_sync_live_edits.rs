@@ -456,7 +456,7 @@ impl Application {
             if edit.is_empty() {
                 if doc.delivery.protected_bodies.contains(&i) {
                     doc.delivery.observed_bodies.insert(i, body.state());
-                    doc.delivery.settle_body(i, body.state());
+                    doc.delivery.body_report(i, body.state(), &body.state());
                     observed = true;
                 }
                 return false;
@@ -466,7 +466,7 @@ impl Application {
             }
             let shadow = alternative.get_or_insert_with(|| hits.clone());
             edit.apply(shadow);
-            doc.delivery.body_conflicts.insert(i, shadow.bodies()[i].state());
+            doc.delivery.body_report(i, shadow.bodies()[i].state(), &body.state());
             false
         });
         moment_edits.retain(|edit| {
@@ -548,8 +548,8 @@ impl Application {
             }
             for edit in &body_edits {
                 let now = doc.composer.hitsounds().bodies()[edit.body_idx].state();
-                doc.delivery.observed_bodies.insert(edit.body_idx, now.clone());
-                doc.delivery.settle_body(edit.body_idx, now);
+                doc.delivery.body_report(edit.body_idx, now.clone(), &now);
+                doc.delivery.observed_bodies.insert(edit.body_idx, now);
             }
             for edit in &moment_edits {
                 let snapshot = dawsu_live_sync::MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
@@ -796,6 +796,25 @@ SliderTickRate: 1
         assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
         app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
         assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
+    }
+
+    #[test]
+    fn what_osu_does_not_report_of_a_slider_stays_in_the_question() {
+        let scratch = Scratch::new("file-only-volume");
+        let mut app = with_a_saved_drum_body(&scratch);
+        let ours = app.document().unwrap().composer.hitsounds().bodies()[0].state();
+        let SampleIdentity::Standard { set, sound, index } = ours.whistle_lane.clone() else { panic!("{ours:?}") };
+        assert!(ours.volume != 35 && index.get() != 3);
+        let whistle_lane = SampleIdentity::Standard { set, sound, index: CustomIndex::new(3) };
+        // The file of osu! had another volume and another sample number.
+        let in_file = dawsu_hitsounding::BodyState { volume: 35, whistle_lane, ..ours.clone() };
+        app.doc_session.document.as_mut().unwrap().delivery.body_conflicts.insert(0, in_file.clone());
+        let asked = |app: &Application| app.document().unwrap().delivery.body_conflicts.get(&0).cloned();
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        let theirs = asked(&app).unwrap();
+        assert_eq!((theirs.set, theirs.volume), (Some(SampleSet::Normal), 35), "osu! reports the set only");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(asked(&app), Some(in_file), "the set is the same now, the volume and the number are not");
     }
 
     #[test]

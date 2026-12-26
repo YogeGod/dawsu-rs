@@ -563,6 +563,9 @@ impl Composer {
                         hits.set_strike(id, new_lane, strike.clone());
                     }
                 }
+                if !default_mode::is_default_skin_lane(hits, new_lane) {
+                    continue; // The skin hits there stay as they are.
+                }
                 let is_addition = matches!(new_lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. });
                 let entry = touched.entry(id.0).or_insert((false, *vol));
                 entry.0 |= is_addition;

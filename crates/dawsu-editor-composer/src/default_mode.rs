@@ -1047,4 +1047,39 @@ mod tests {
         assert_eq!(report, crate::PasteReport { added: 0, skipped: 1 });
         assert_eq!(hit_at(&c, 1500.0, &normal1), Some(before), "the index-1 hit keeps its volume and color");
     }
+
+    #[test]
+    fn a_copied_hit_leaves_the_volume_of_the_skin_hits_alone() {
+        let mut c = test_composer();
+        let custom = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
+        c.apply("fixture", |hits| {
+            hits.add_hit_with_volume(MomentId(0), custom.clone(), 90);
+        });
+        c.add_edit_lanes(vec![custom.clone()]);
+        // Copies what `lane` has at 1000 ms to 1500 ms.
+        let copy = |c: &mut Composer, lane: &SampleIdentity| {
+            c.set_range(Some(dawsu_editor::tools::TimeRange { from: SongTime::from_ms(900.0), to: SongTime::from_ms(1100.0), from_row: 0, to_row: 0 }));
+            c.range_lanes = [lane.clone()].into();
+            assert!(c.edit_marked_range(crate::RangeOperation::Copy, 500.0));
+        };
+        let at_1500 = |c: &Composer| {
+            let m = &c.hitsounds().moments()[1];
+            let mut hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
+            hits.sort_by_key(|(_, volume)| *volume);
+            hits
+        };
+        let normal = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let there = [(normal.clone(), 60), (custom.clone(), 90)];
+        copy(&mut c, &custom);
+        assert_eq!(at_1500(&c), there);
+        copy(&mut c, &custom);
+        assert_eq!(at_1500(&c), there, "the second copy finds the hit there already");
+        c.apply("fixture", |hits| hits.set_hit_volume(MomentId(0), &normal, 95));
+        copy(&mut c, &normal);
+        assert_eq!(at_1500(&c), there, "a hit that is there already keeps its volume");
+
+        c.selected.replace([crate::HitKey { moment: 1, lane: custom }]);
+        assert!(c.set_selection_sample_set(SampleSet::Drum));
+        assert_eq!(at_1500(&c).iter().map(|(_, volume)| *volume).collect::<Vec<_>>(), [60, 90], "another set for the custom hit only");
+    }
 }

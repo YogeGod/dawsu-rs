@@ -48,7 +48,9 @@ impl Application {
             self.bump_view_revision();
         }
         self.plugins.vst3.spawn_pick(picked, for_)?;
-        self.plugins.drum_pick_generation = self.plugins.drum_vst_generation;
+        if for_ == Vst3PickFor::DrumKit {
+            self.plugins.drum_pick_generation = self.plugins.drum_vst_generation;
+        }
         self.bump_view_revision();
         Ok(())
     }
@@ -186,6 +188,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(app.plugins.vst3.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Late Kit"]);
+    }
+
+    #[test]
+    fn a_late_plugin_for_the_drums_does_not_come_back_with_the_next_pick() {
+        for next in [Vst3PickFor::KeysoundTrack(1), Vst3PickFor::DrumKit] {
+            let scratch = Scratch::new("vst3-late-pick-next");
+            let late = moduleinfo_bundle(&scratch.path("a"), "Late Kit");
+            let chosen = moduleinfo_bundle(&scratch.path("b"), "Next");
+            let mut app = Application::headless_with_projects(scratch.path("data"));
+            app.plugins.vst3 = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-host.exe"));
+            let finished = |app: &mut Application, for_| {
+                for _ in 0..500 {
+                    app.plugins.vst3.drain_pick();
+                    if app.vst3_pick_running(for_).is_none() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("the pick did not finish");
+            };
+            // It is read while no window takes it, and then another map or instrument comes.
+            app.spawn_vst3_pick(&late, Vst3PickFor::DrumKit).unwrap();
+            finished(&mut app, Vst3PickFor::DrumKit);
+            app.plugins.drum_vst_generation += 1;
+            app.spawn_vst3_pick(&chosen, next).unwrap();
+            assert_eq!(app.poll_vst3_pick(Vst3PickFor::DrumKit).filter(|done| done.path == late), None, "{next:?}");
+            finished(&mut app, next);
+            assert_eq!(app.poll_vst3_pick(next).map(|done| done.path), Some(chosen), "{next:?}");
+        }
     }
 
     #[test]

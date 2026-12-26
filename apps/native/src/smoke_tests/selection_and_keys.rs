@@ -95,6 +95,97 @@ fn press_on_pad(h: &mut Harness<'_, Native>, code: i32, key: Key) {
     crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
 }
 
+/// Many lanes, the first two hidden, so a row on the screen has another number than its lane.
+fn open_with_two_lanes_hidden(scratch: &Scratch) -> Harness<'static, Native> {
+    let (source, _) = copy_synthetic_multi_diff(scratch);
+    let mut h = build_harness_with_size(scratch, DEFAULT_WITH_OVERVIEW);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+    let shown = h.state().lanes.rows.iter().skip(2).flat_map(|row| row.keys.clone()).collect();
+    h.state_mut().lane_options.used = Some(shown);
+    (h.state_mut().view.start_ms, h.state_mut().view.ms_per_px) = (2500.0, 2.0);
+    h.run_steps(2);
+    h
+}
+
+/// Where the lane or folder in `slot` crosses `ms`; below the last slot on the screen comes the volume lane.
+fn place(h: &Harness<'_, Native>, slot: usize, ms: f64) -> eframe::egui::Pos2 {
+    let geom = h.state().view.drop_geom;
+    let y = if slot > geom.last_slot { geom.outer.bottom() + 40.0 } else { geom.rows_top + (slot as f32 + 0.5) * geom.row_h };
+    pos2(geom.time_left + h.state().view.x_of(ms), y)
+}
+
+#[test]
+fn a_hit_dragged_into_the_volume_lane_lands_in_the_last_lane_on_the_screen() {
+    let scratch = Scratch::new("kittest-hit-into-volume");
+    let mut h = open_with_two_lanes_hidden(&scratch);
+    let last = h.state().view.drop_geom.last_slot;
+    let lane = |h: &Harness<'_, Native>, slot: usize| match h.state().lanes.header[slot] {
+        crate::lanes::HeaderRow::Lane(i) => h.state().lanes.rows[i].scene_row,
+        ref other => panic!("no lane: {other:?}"),
+    };
+    let (from, to) = (lane(&h, last - 1), lane(&h, last));
+    assert_eq!(h.state_mut().app.paint_hits_on_lane(from, 3000.0, 3000.0), 1);
+    h.state_mut().app.set_tool(ToolKind::Select);
+    h.run_steps(2);
+    let (start, end) = (place(&h, last - 1, 3000.0), place(&h, last + 1, 3500.0));
+    super::drag(&mut h, eframe::egui::PointerButton::Primary, start, end);
+    let composer = &h.state().app.document().unwrap().composer;
+    let moved = composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3500.0).abs() < 1.0).expect("the hit moved in time");
+    assert_eq!([from, to].map(|row| moved.has_hit(&composer.lanes[row])), [false, true]);
+}
+
+#[test]
+fn a_box_takes_the_lanes_it_covers_and_no_others() {
+    use crate::lanes::HeaderRow;
+    let scratch = Scratch::new("kittest-box-lanes");
+    let mut h = open_with_two_lanes_hidden(&scratch);
+    for row in h.state().lanes.shown() {
+        assert_eq!(h.state_mut().app.paint_hits_on_lane(row, 3000.0, 3000.0), 1);
+    }
+    h.run_steps(2);
+
+    let folders: Vec<usize> = (0..h.state().lanes.header.len()).filter(|&slot| matches!(h.state().lanes.header[slot], HeaderRow::Folder { .. })).collect();
+    // The last lane on the screen.
+    let (folder, last) = (folders[1], h.state().view.drop_geom.last_slot);
+    assert!(folder > 2 && last > folder + 2, "{:?}", h.state().lanes.header);
+    let lane = |h: &Harness<'_, Native>, slot: usize| match h.state().lanes.header[slot] {
+        HeaderRow::Lane(i) => h.state().app.document().unwrap().composer.lanes[h.state().lanes.rows[i].scene_row].clone(),
+        ref other => panic!("no lane: {other:?}"),
+    };
+    // From the folder down and up, down and back up over it, and from the last lane but one into the volume lane.
+    let boxes: [(&[usize], &[usize]); 4] = [
+        (&[folder, folder + 2], &[folder + 1, folder + 2]),
+        (&[folder, folder - 2], &[folder - 2, folder - 1]),
+        (&[folder, folder + 1, folder - 1], &[folder - 1]),
+        (&[last - 1, last + 1], &[last - 1, last]),
+    ];
+    for tool in [ToolKind::Select, ToolKind::Range] {
+        h.state_mut().app.set_tool(tool);
+        h.run_steps(2);
+        for (way, covered) in boxes {
+            let mut at = place(&h, way[0], 2800.0);
+            h.input_mut().events.push(Event::PointerMoved(at));
+            press(&mut h, at, true);
+            for &slot in &way[1..] {
+                at = place(&h, slot, 3200.0);
+                h.input_mut().events.push(Event::PointerMoved(at));
+                h.step();
+            }
+            press(&mut h, at, false);
+            h.run_steps(2);
+            let composer = &h.state().app.document().unwrap().composer;
+            let taken: BTreeSet<_> = match tool {
+                ToolKind::Range => composer.range_lanes.iter().cloned().collect(),
+                _ => composer.selected.items().iter().map(|hit| hit.lane.clone()).collect(),
+            };
+            let expected: BTreeSet<_> = covered.iter().map(|&slot| lane(&h, slot)).collect();
+            assert_eq!(taken, expected, "{tool:?} over the rows {way:?}");
+        }
+    }
+}
+
 #[test]
 fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
     let scratch = Scratch::new("kittest-number-pad");

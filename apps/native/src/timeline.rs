@@ -31,6 +31,8 @@ pub struct View {
     pub press_at: Option<(f64, f32)>,
     /// The last lane the held press passed over (the row the editor's tools get on a folder row).
     pub last_row: Option<i32>,
+    /// The slot of the folder that the held press started on.
+    pub press_folder: Option<usize>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
     pub mixer_expanded: bool,
@@ -119,6 +121,7 @@ impl Default for View {
             last_pointer: None,
             press_at: None,
             last_row: None,
+            press_folder: None,
             mixer: false,
             mixer_expanded: false,
             mixer_rect: None,
@@ -1249,7 +1252,17 @@ pub fn show(
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
-        let visible_rows = lanes_data.shown();
+        // The rows for the editor's tools. A box that starts on a folder counts them from there, the
+        // nearest first, so it takes only the lanes between the folder and `y`.
+        let rows_to = |folder: Option<usize>, y: f32| -> Vec<usize> {
+            let Some(folder) = folder else { return lanes_data.shown() };
+            let lane = |row: &HeaderRow| match row {
+                HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row),
+                _ => None,
+            };
+            let (above, below) = lanes_data.header.split_at(folder);
+            if y < rows_top + folder as f32 * ROW_H { above.iter().rev().filter_map(lane).collect() } else { below.iter().filter_map(lane).collect() }
+        };
         // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
         // when it leaves the lanes; a folder row has no lane.
         let lane_at = |y: f32, clamp: bool| -> Option<i32> {
@@ -1289,6 +1302,7 @@ pub fn show(
             let in_vol = view.volume_stroke;
             let row = if in_vol { -1 } else { view.last_row.unwrap_or(-1) };
             let right = view.press_right;
+            let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp;
             view.pressing = false;
             view.volume_stroke = false;
             view.press_right = false;
@@ -1301,8 +1315,8 @@ pub fn show(
                 y: f64::from(fallback.y - rows_top),
                 right,
                 clicks: 1,
-                visible_rows: visible_rows.clone(),
-                value: (in_vol || volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
+                visible_rows: rows_to(view.press_folder, fallback.y),
+                value: (in_vol || ramp && volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
                 volume_lanes: volume_scope.clone(),
             });
         }
@@ -1311,6 +1325,7 @@ pub fn show(
             // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
             if !view.pressing && (pressed_left || pressed_right) {
                 view.last_row = None;
+                view.press_folder = None;
                 view.press_right = pressed_right;
             }
             if let Some(row) = lane_at(pos.y, true) {
@@ -1327,6 +1342,9 @@ pub fn show(
             // Alt draws (Tauri: `event.altKey ? "Draw"`).
             let tool = crate::timeline_ux::effective_tool(app.tool(), ui.input(|i| i.modifiers.alt));
             let (ms_per_px, at, in_vol_stroke) = (view.ms_per_px, ms, view.volume_stroke);
+            let visible_rows = rows_to(view.press_folder, pos.y);
+            // Over the volume lane, a stroke from the lanes stays on them. Only a ramp takes the value there.
+            let takes_value = in_vol_stroke || tool == dawsu_editor::tools::ToolKind::Ramp && volume_lane.contains(pos);
             let pointer = |phase, clicks, right| Action::Pointer {
                 phase,
                 ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right) },
@@ -1336,7 +1354,7 @@ pub fn show(
                 right,
                 clicks,
                 visible_rows: visible_rows.clone(),
-                value: (in_vol_stroke || volume_lane.contains(pos)).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
+                value: takes_value.then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
@@ -1416,6 +1434,7 @@ pub fn show(
                 };
                 view.pressing = true;
                 view.press_at = Some((ms, pos.y));
+                view.press_folder = view.last_row.is_none().then(|| (((pos.y - rows_top) / ROW_H).max(0.0) as usize).min(lanes_data.header.len()));
                 actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
                 // A click whose press and release land in one frame (a quick tap) still ends its stroke;
                 // otherwise the editor waits for an Up that never comes and ignores the next press.

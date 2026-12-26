@@ -88,8 +88,9 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (key, moved) in &mut values {
                 if let Some((time, volume, color)) = moved {
-                    key.moment = destinations.place(hits, *time, key.lane.clone(), *volume, color, 0.0).0;
-                    touched.insert((key.moment, *volume));
+                    let (moment, skin) = destinations.place(hits, *time, key.lane.clone(), *volume, color, 0.0);
+                    key.moment = moment.0;
+                    touched.extend(skin.then_some((key.moment, *volume)));
                 }
             }
             if default_mode {
@@ -153,8 +154,8 @@ impl Composer {
             let mut destinations = Destinations::new(hits);
             let mut touched = BTreeSet::new();
             for (_, volume, color, key) in &originals {
-                let moment = destinations.place(hits, target, key.lane.clone(), *volume, color, 5.0).0;
-                touched.insert((moment, *volume));
+                let (MomentId(moment), skin) = destinations.place(hits, target, key.lane.clone(), *volume, color, 5.0);
+                touched.extend(skin.then_some((moment, *volume)));
                 selected.push(HitKey { moment, lane: key.lane.clone() });
             }
             if default_mode {
@@ -326,8 +327,8 @@ impl Composer {
             for shift in shifts {
                 for (key, time, volume, color) in &originals {
                     let lane = key.lane.clone();
-                    let moment = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color, 5.0).0;
-                    touched.insert((moment, *volume));
+                    let (MomentId(moment), skin) = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color, 5.0);
+                    touched.extend(skin.then_some((moment, *volume)));
                     selected.push(HitKey { moment, lane });
                 }
             }
@@ -513,6 +514,8 @@ impl Destinations {
         Self { exact, objects }
     }
 
+    /// Returns the moment, and whether it has a new hit with a sound of the skin: Default mode puts
+    /// only then the skin hits there in order.
     fn place(
         &mut self,
         hits: &mut Hitsounds,
@@ -521,7 +524,7 @@ impl Destinations {
         volume: i32,
         style: &(Option<String>, Option<dawsu_hitsounding::model::DrumStrike>),
         tolerance: f64,
-    ) -> MomentId {
+    ) -> (MomentId, bool) {
         let key = EditTime(time);
         let id = self
             .exact
@@ -538,13 +541,14 @@ impl Destinations {
                 self.exact.insert(key, id);
                 id
             });
-        if !hits.moment(id).has_hit(&lane) {
+        let new = !hits.moment(id).has_hit(&lane);
+        if new {
             hits.add_hit_with_volume_and_color(id, lane.clone(), volume, style.0.as_deref());
             if let Some(strike) = &style.1 {
                 hits.set_strike(id, &lane, strike.clone());
             }
         }
-        id
+        (id, new && crate::default_mode::is_default_skin_lane(hits, &lane))
     }
 }
 

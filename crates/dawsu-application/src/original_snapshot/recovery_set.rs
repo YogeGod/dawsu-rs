@@ -340,12 +340,10 @@ impl Restore<'_> {
             }
             changes.extend(last_exports.into_iter().map(|(path, (old, new))| (path, old, new)));
             let count = plan.len();
-            // A first snapshot that cannot be read must not stop Undo.
-            let first = fs::read(snapshot_dir(data, folder).join(META_FILE)).ok();
-            let first: Option<SnapshotMeta> = first.and_then(|b| serde_json::from_slice(&b).ok());
+            let first = snapshot_dir(data, folder);
             for (name, mut b, old) in plan {
                 if let Some(current) = &old {
-                    let ids = first.as_ref().and_then(|meta| find_entry(&meta.files, &name)).cloned().unwrap_or_default();
+                    let ids = fs::read(child(&first, &name)?).map(|b| read_beatmap_ids(&b)).unwrap_or_default();
                     b = with_uploaded_ids(b, current, &ids)?;
                 }
                 state.maps.insert(name.clone(), Some(sha256_hex(&b)));

@@ -1,6 +1,7 @@
 use crate::Application;
+use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::reanchor::match_moments;
-use dawsu_hitsounding::{Hitsounds, MomentId};
+use dawsu_hitsounding::{BodyState, Hitsounds, MomentId};
 use dawsu_live_sync::{MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult};
 use std::collections::{HashMap, HashSet};
 
@@ -53,13 +54,18 @@ impl Delivery {
         }
     }
 
-    /// osu! has this slider as it is here now, but for its volume, which osu! does not report. Only
-    /// that can be left to ask about.
-    pub(crate) fn settle_body(&mut self, body: usize, now: dawsu_hitsounding::BodyState) {
-        if let Some(theirs) = self.body_conflicts.remove(&body)
-            && theirs.volume != now.volume
-        {
-            self.body_conflicts.insert(body, dawsu_hitsounding::BodyState { volume: theirs.volume, ..now });
+    /// osu! reports this slider as `theirs`, and here it is `now`. It reports neither the volume nor the
+    /// number of the whistle's sample, so an open question keeps those of the file. The question ends
+    /// when nothing differs.
+    pub(crate) fn body_report(&mut self, body: usize, mut theirs: BodyState, now: &BodyState) {
+        if let Some(asked) = self.body_conflicts.remove(&body) {
+            theirs.volume = asked.volume;
+            if let (SampleIdentity::Standard { index, .. }, SampleIdentity::Standard { index: in_file, .. }) = (&mut theirs.whistle_lane, asked.whistle_lane) {
+                *index = in_file;
+            }
+        }
+        if theirs != *now {
+            self.body_conflicts.insert(body, theirs);
         }
     }
 

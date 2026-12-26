@@ -258,7 +258,12 @@ impl Application {
                             }
                             let label = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
                             match resolve_osz(p) {
-                                Ok(resolved) => ok_paths.push(std::fs::canonicalize(&resolved).unwrap_or(resolved)),
+                                Ok(resolved) => {
+                                    let resolved = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+                                    if !ok_paths.contains(&resolved) {
+                                        ok_paths.push(resolved);
+                                    }
+                                }
                                 Err(err) => {
                                     if first_err.is_none() {
                                         first_err = Some(err.clone());
