@@ -259,6 +259,25 @@ mod tests {
     }
 
     #[test]
+    fn the_unfolded_song_shows_the_first_mapper_there_is() {
+        let broken = DiffSummary { creator: String::new(), ..row("Broken", RowStatus::Unreadable { msg: "bad".into() }, 0) };
+        let (facts, peek) = (facts(vec![]), peek(vec![broken, row("Hard", RowStatus::Ready, 3)]));
+        let picture = Default::default();
+        let song = crate::start::open_song::Open {
+            facts: &facts,
+            peek: Some(&peek),
+            picture: &picture,
+            sound: Default::default(),
+            wave: None,
+            recovery: &[],
+            to_open: None,
+            busy: false,
+            names_w: 0.0,
+        };
+        assert_eq!(crate::start::open_song::title(&song).creator, "Kettlefish");
+    }
+
+    #[test]
     fn a_song_outside_the_library_is_named_by_its_file() {
         let facts = Facts::from_path(Path::new("D:/Maps/Set/Mizuiro - Paper Lanterns (Kettlefish) [Hard].osu"));
         assert_eq!((facts.artist.as_str(), facts.title.as_str()), ("Mizuiro", "Paper Lanterns"));

@@ -725,6 +725,28 @@ mod tests {
     }
 
     #[test]
+    fn a_map_uploaded_after_the_snapshot_can_be_reverted_and_keeps_its_ids() {
+        let scratch = Scratch::new("orig-snap-uploaded");
+        let data = scratch.path("data");
+        let mapset = scratch.path("mapset");
+        std::fs::create_dir_all(&mapset).unwrap();
+        let osu = mapset.join("DiffA.osu");
+        let text = |id: &str, set_id: &str, hit: &str| {
+            format!("osu file format v14\r\n\r\n[Metadata]\r\nTitle:Song\r\nBeatmapID:{id}\r\nBeatmapSetID:{set_id}\r\n\r\n[HitObjects]\r\n{hit}\r\n")
+        };
+        let (old_hit, new_hit) = ("100,100,1000,1,0,0:0:0:0:", "100,100,1000,1,8,0:0:0:0:");
+        std::fs::write(&osu, text("0", "-1", old_hit)).unwrap();
+        assert!(capture_once(&data, &mapset).unwrap());
+        let edited = text("1001", "4200", new_hit);
+        std::fs::write(&osu, &edited).unwrap();
+
+        assert_eq!(restore(&data, &mapset), Ok(1));
+        assert_eq!(std::fs::read_to_string(&osu).unwrap(), text("1001", "4200", old_hit), "the old hits with the ids of the upload");
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+        assert_eq!(std::fs::read_to_string(&osu).unwrap(), edited);
+    }
+
+    #[test]
     fn undo_revert_restores_from_newest_pre_revert_backup() {
         let scratch = Scratch::new("orig-snap-undo-revert");
         let data_root = scratch.path("data");

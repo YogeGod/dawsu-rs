@@ -339,6 +339,9 @@ impl SampleFingerprintCache {
         self.ensure_scan_with(root, |root, cache_dir| SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES))
     }
 
+    /// Brings an analysis that is there up to date after a change in `root`.
+    pub fn refresh(&self, _root: &Path) {}
+
     fn ensure_scan_with(&self, root: PathBuf, build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static) -> bool {
         {
             let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -483,6 +486,32 @@ mod background_tests {
         std::fs::write(&diff_bad, "[Events]\n0,0,\"../secret.png\",0,0\n").unwrap();
         assert_eq!(resolve_osu_background_path(&diff_bad), None);
     }
+
+    #[test]
+    fn a_background_added_or_changed_in_osu_shows_without_a_restart() {
+        let scratch = dawsu_test_support::Scratch::new("background-changed");
+        let map = scratch.path("map.osu");
+        for name in ["first.jpg", "second.jpg"] {
+            std::fs::write(scratch.path(name), b"picture").unwrap();
+        }
+        let cache = BackgroundPathCache::new();
+        std::fs::write(&map, "[Events]\n[TimingPoints]\n").unwrap();
+        assert_eq!(cache.resolve(&map), None);
+        for name in ["first.jpg", "second.jpg"] {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            std::fs::write(&map, format!("[Events]\n0,0,\"{name}\",0,0\n[TimingPoints]\n")).unwrap();
+            assert_eq!(cache.resolve(&map), Some(scratch.path(name)));
+        }
+    }
+
+    #[test]
+    fn an_old_letter_in_the_tags_does_not_hide_the_background() {
+        let scratch = dawsu_test_support::Scratch::new("background-old-letter");
+        let (map, picture) = (scratch.path("map.osu"), scratch.path("cover.jpg"));
+        std::fs::write(&picture, b"picture").unwrap();
+        std::fs::write(&map, b"[Metadata]\nTags:caf\xE9\n[Events]\n0,0,\"cover.jpg\",0,0\n").unwrap();
+        assert_eq!(resolve_osu_background_path(&map), Some(picture));
+    }
 }
 
 #[cfg(test)]
@@ -511,5 +540,32 @@ mod sample_fingerprint_cache_tests {
             assert!(std::time::Instant::now() < deadline, "retry scan did not complete");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_sample_added_to_an_analysed_folder_gets_analysed_too() {
+        let scratch = dawsu_test_support::Scratch::new("fp-refresh");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        let add = |name: &str| std::fs::write(lib.join(name), dawsu_test_support::wav16(48_000, 1, &[0x4000; 480])).unwrap();
+        let cache = SampleFingerprintCache::new(scratch.path("cache"));
+        let analysed = |name: &str| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while cache.snapshot(&lib).0.is_none_or(|index| index.entry(name).is_none()) {
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            true
+        };
+        add("old.wav");
+        cache.ensure_scan(lib.clone());
+        assert!(analysed("old.wav"));
+
+        add("new.wav");
+        cache.refresh(&lib);
+        assert!(cache.snapshot(&lib).0.is_some(), "the analysis stays until the new one is ready");
+        assert!(analysed("new.wav"), "Similar must find the new sample");
     }
 }

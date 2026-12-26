@@ -473,6 +473,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_status_after_an_ogg_commit_says_ogg() {
+        let scratch = Scratch::new("drum-vst-ogg-status");
+        let (mut app, _) = open_map(&scratch);
+        let kick = SampleIdentity::File("vst-drum-036-kick.wav".into());
+        hits_on(&mut app, &kick);
+        attach_mock(&mut app, HashMap::from([(kick, 36)]), &[(36, "Kick")]);
+        app.render_drum_vst_to_wavs_formatted(VelocityExportMode::default(), bounce_plan::BounceAudioFormat::OggVorbis, true, |_, _, plan, dir| {
+            fake_render(plan, dir)
+        })
+        .unwrap();
+        assert!(app.shell.status.starts_with("Staged 1 VST3 drum OGG file and switched 2 mapped hits"), "{}", app.shell.status);
+    }
+
+    #[test]
     fn processing_rendered_outputs_handles_errors_cancel_and_preview_json() {
         let scratch = Scratch::new("drum-vst-process");
         let mut plan = plan_vst3_drum_export(&[], VelocityExportMode::default());

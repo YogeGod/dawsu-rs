@@ -628,4 +628,31 @@ mod tests {
         assert_eq!(resolved, wav.canonicalize().unwrap());
         assert!(resolve_media_path(&root, "   ").is_err(), "whitespace-only path must still be rejected");
     }
+
+    #[test]
+    fn a_sample_copied_in_during_a_scan_is_in_the_list_in_the_end() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-refresh-during-scan");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        write_wav(&lib.join("old.wav"), 48_000, 1, 480);
+        let cache = MediaPoolCache::new(scratch.path("cache"));
+        let (listed, wait_listed) = std::sync::mpsc::channel();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        assert!(cache.ensure_scan_with(lib.clone(), false, move |root, cdir, p| {
+            let found = MediaPoolIndex::scan_with_cache(root, cdir, 100, Some(p));
+            listed.send(()).unwrap();
+            held.recv().unwrap();
+            found
+        }));
+        wait_listed.recv().unwrap();
+        write_wav(&lib.join("new.wav"), 48_000, 1, 480);
+        cache.refresh(lib.clone());
+        let_go.send(()).unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while cache.snapshot(&lib).index.is_none_or(|index| index.entry("new.wav").is_none()) {
+            assert!(std::time::Instant::now() < deadline, "the new sample never appears in the list");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }

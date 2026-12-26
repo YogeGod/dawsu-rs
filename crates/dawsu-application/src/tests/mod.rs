@@ -40,6 +40,7 @@ mod samples_and_stems;
 mod scene_snapshot_perf;
 mod tick_sound_saves;
 mod track_event_colors;
+mod undo_and_notes;
 mod volume_curves;
 mod volume_export;
 mod volume_write;

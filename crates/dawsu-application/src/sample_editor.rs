@@ -887,6 +887,20 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_drag_that_changes_nothing_keeps_redo() {
+        let (_scratch, mut app, osu) = open_test_map("se-empty-drag");
+        app.open_sample_editor_for_file(&osu.with_file_name("normal-hitclap.wav")).unwrap();
+        app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 4.0, ..Default::default() }, true);
+        app.sample_editor_undo();
+        let unchanged = app.sample_editor_snapshot().unwrap().recipe;
+        assert_eq!(unchanged.gain_db, 0.0);
+        app.sample_editor_push_undo_checkpoint(unchanged);
+        assert!(!app.sample_editor_snapshot().unwrap().can_undo, "there is nothing to undo");
+        app.sample_editor_redo();
+        assert_eq!(app.sample_editor_snapshot().unwrap().recipe.gain_db, 4.0, "Redo brings the edit back");
+    }
+
+    #[test]
     fn uses_clip_for_lane_even_when_skin_only_enabled_and_refuses_slider_body_replace() {
         let (_scratch, mut app, _osu) = open_test_map("se-skin-slider");
         app.set_skin_sounds_only(true);

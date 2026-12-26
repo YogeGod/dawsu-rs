@@ -231,4 +231,36 @@ mod tests {
         assert_eq!(report.blocked.len(), 1);
         assert_eq!(manager.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Slow Sampler"]);
     }
+
+    #[test]
+    fn an_uninstalled_plugin_stays_away_after_a_restart() {
+        let scratch = Scratch::new("vst3-uninstalled");
+        let library = scratch.path("library");
+        moduleinfo_bundle(&library, "Stays");
+        let gone = moduleinfo_bundle(&library, "Gone");
+        let start = || {
+            Vst3Manager::with_search_dirs(vec![library.clone()])
+                .with_host_executable(scratch.path("missing-host.exe"))
+                .with_blacklist_path(scratch.path("data").join("vst3-blacklist.json"))
+        };
+        // The scan writes its file on a thread.
+        let listed_after_restart = |wanted: &[&str]| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let mut names: Vec<String> = start().scanned_plugins().iter().map(|p| p.name.clone()).collect();
+                names.sort_unstable();
+                if names == wanted || std::time::Instant::now() >= deadline {
+                    return names;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let mut manager = start();
+        manager.scan_plugins().unwrap();
+        assert_eq!(listed_after_restart(&["Gone", "Stays"]), ["Gone", "Stays"]);
+
+        std::fs::remove_dir_all(&gone).unwrap();
+        manager.scan_plugins().unwrap();
+        assert_eq!(listed_after_restart(&["Stays"]), ["Stays"]);
+    }
 }

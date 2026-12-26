@@ -60,9 +60,16 @@ impl ListenSlot {
     }
 }
 
-fn collect_retired(slots: &mut Vec<Retired>) -> bool {
+/// Frees what only this list still holds; true while the audio thread holds something of it.
+fn collect_retired<T>(slots: &mut Vec<Arc<T>>) -> bool {
     slots.retain(|slot| Arc::strong_count(slot) > 1);
     !slots.is_empty()
+}
+
+/// Keeps `clip` until the audio thread has let go of it.
+fn hold(held: &mut Vec<Arc<AudioClip>>, clip: &Arc<AudioClip>) {
+    collect_retired(held);
+    held.push(clip.clone());
 }
 
 pub struct AudioEngine {
@@ -347,9 +354,7 @@ impl AudioEngine {
         let mut slots = self.retirements.lock().unwrap_or_else(|e| e.into_inner());
         self.drain_retired_live_sources();
         let listening = self.listen.collect();
-        let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
-        auditions.retain(|clip| Arc::strong_count(clip) > 1);
-        let auditioning = !auditions.is_empty();
+        let auditioning = collect_retired(&mut self.auditions.lock().unwrap_or_else(|e| e.into_inner()));
         collect_retired(&mut slots) || listening || auditioning
     }
 
@@ -438,10 +443,7 @@ impl AudioEngine {
     }
 
     pub fn audition(&self, clip: Arc<AudioClip>, gain: f32) {
-        let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
-        auditions.retain(|held| Arc::strong_count(held) > 1);
-        auditions.push(clip.clone());
-        drop(auditions);
+        hold(&mut self.auditions.lock().unwrap_or_else(|e| e.into_inner()), &clip);
         self.send_command(Command::Audition(clip, gain), false);
     }
 
@@ -745,6 +747,23 @@ mod tests {
         assert!(!slot.is_listening());
         assert!(!slot.collect());
         assert!(slot.start(None).is_none() && !slot.is_listening());
+    }
+
+    #[test]
+    fn sounds_heard_more_than_once_are_let_go() {
+        let sound = clip(0.1, 1000);
+        let mut held = Vec::new();
+        hold(&mut held, &sound);
+        hold(&mut held, &sound);
+        drop(sound);
+
+        let slot = ListenSlot::default();
+        let (song, other) = (clip(0.2, 1000), clip(0.3, 1000));
+        for next in [&song, &other, &song, &song] {
+            slot.start(Some(next.clone()));
+        }
+        drop((song, other));
+        assert_eq!((collect_retired(&mut held), slot.collect()), (false, false), "still held: (Audition, Listen)");
     }
 
     /// Looks every `poll_ms` whether the worker of `output` has done what it was told.

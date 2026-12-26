@@ -372,6 +372,33 @@ mod tests {
         assert!(harness.get_by_label("Load your own stem file…").accesskit_node().is_disabled(), "no map: no song for the stem");
     }
 
+    #[cfg(feature = "stem-separation")]
+    #[test]
+    fn removing_the_model_says_so_after_an_earlier_error() {
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("native-stem-remove-model");
+        let model = scratch.path("data").join("models").join("htdemucs_fp16weights.onnx");
+        std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+        std::fs::write(&model, "pretend model").unwrap();
+        let app = Application::headless_with_projects(scratch.path("data"));
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .build_ui_state(|ui, (app, stems): &mut (Application, StemWindow)| window(ui.ctx(), app, stems), (app, StemWindow::default()));
+        let stems = &mut harness.state_mut().1;
+        stems.show();
+        stems.error = "Stem separation failed.".into();
+        stems.confirm_remove = true;
+        harness.run_steps(3);
+        assert!(harness.query_by_label("Stem separation failed.").is_some());
+        harness.get_by_label("Remove").click();
+        harness.run_steps(3);
+        assert!(!model.exists(), "the model is gone");
+        let said = harness.query_by_label("Removed the downloaded HT-Demucs model from this computer.").is_some();
+        assert!(said, "the old error hides that the model was removed");
+    }
+
     /// A recorded status: the case's fields over the default status (`null` is the default).
     fn status_of(case: &Value) -> Status {
         let mut base = serde_json::to_value(Status::default()).unwrap();

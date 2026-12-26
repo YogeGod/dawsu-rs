@@ -207,4 +207,15 @@ mod tests {
         assert_eq!(back, Some(sign_in));
         assert_eq!(store.load(), None, "Sign out removes it");
     }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_sign_in_is_kept_for_the_session() {
+        let store = CredentialStore::github();
+        let sign_in = SignIn { login: "tester".into(), token: "not-a-real-token".into() };
+        store.save(&sign_in).unwrap();
+        assert_eq!(store.load(), Some(sign_in));
+        store.clear();
+        assert_eq!(store.load(), None, "Sign out removes it");
+    }
 }

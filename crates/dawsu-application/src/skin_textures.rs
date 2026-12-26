@@ -613,4 +613,12 @@ mod tests {
         let loaded = load_skin_from_dir_raw(&skin_dir).expect("load nested skin");
         assert_eq!(loaded.digits[0].as_deref(), Some(b"NESTED_ZERO".as_slice()));
     }
+
+    #[test]
+    fn an_old_letter_in_skin_ini_keeps_the_other_lines() {
+        let scratch = Scratch::new("skin-old-letter");
+        std::fs::write(scratch.path("hitcircle.png"), b"CIRCLE_OK").expect("write hitcircle");
+        std::fs::write(scratch.path("skin.ini"), b"[General]\nAuthor: Ren\xE9\n[Colours]\nCombo1: 1,2,3\n").expect("write skin.ini");
+        assert_eq!(load_skin_from_dir_raw(scratch.dir()).expect("load skin").combo_colours, ["#010203"]);
+    }
 }

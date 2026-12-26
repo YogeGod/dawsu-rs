@@ -369,6 +369,30 @@ fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
     assert!(parsed_hard.timing_points().iter().any(|tp| tp.volume() == Some(60)), "expected Hard green/timing point volume scaled to 60%");
 }
 
+#[test]
+fn a_cleared_curve_of_one_difficulty_wins_over_the_curve_for_all() {
+    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+    let scratch = Scratch::new("shared-base-cleared-curve");
+    let (mut app, insane, hard) = insane_and_hard(&scratch);
+    let normal = hard.with_file_name("Map [Normal].osu");
+    fs::copy(&hard, &normal).unwrap();
+    let shared = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 40, curve: CurveKind::Step }]);
+    app.shared_base_set_volume_envelope(None, shared.clone()).unwrap();
+    app.shared_base_set_volume_envelope(Some("Map [Hard].osu"), VolumeEnvelope::default()).unwrap();
+    let curves = |app: &crate::Application| ["Map [Hard].osu", "Map [Normal].osu"].map(|file| app.shared_base_volume_envelope(Some(file)));
+    assert_eq!(curves(&app), [VolumeEnvelope::default(), shared.clone()]);
+
+    drop(app);
+    let mut app = app_with_temp_data(&scratch);
+    open_map(&mut app, &insane);
+    assert_eq!(curves(&app), [VolumeEnvelope::default(), shared], "the same after the file is read again");
+
+    let result = apply_to_all(&mut app);
+    assert!(result.failed_diffs.is_empty(), "{:?}", result.failed_diffs);
+    let first_volume = |path: &Path| dawsu_osu_format::OsuFile::read(fs::read(path).unwrap()).file.timing_points()[0].volume();
+    assert_eq!([first_volume(&hard), first_volume(&normal)], [Some(100), Some(40)], "the curve scales [Normal] only");
+}
+
 fn save_map(app: &mut crate::Application) {
     app.save();
     wait(app);

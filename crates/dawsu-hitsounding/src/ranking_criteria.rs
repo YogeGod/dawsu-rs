@@ -344,4 +344,18 @@ mod tests {
         assert_eq!(gap(36000., 9), Some(Warning));
         assert_eq!(gap(36001., 9), Some(Problem));
     }
+
+    #[test]
+    fn a_hit_added_last_counts_at_its_time() {
+        let circles = (1..15).map(|i| format!("100,100,{},1,0", i * 3000)).collect::<Vec<_>>().join("\n");
+        let objects = format!("100,100,0,1,2\n{circles}\n100,100,20000,1,8\n100,100,45000,1,2");
+        let file = OsuFile::read(format!("osu file format v14\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n{objects}\n").into_bytes()).file;
+        let crate::Decompiled::Done(mut h) = crate::decompile(&file, &[], &|| false, &mut |_, _| {}) else { panic!() };
+        h.moments.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
+        let in_order = format!("{:?}", check(&h, &file, false));
+        let clap = h.moments.iter().position(|m| m.time().ms() == 20000.).unwrap();
+        let clap = h.moments.remove(clap);
+        h.moments.push(clap);
+        assert_eq!(format!("{:?}", check(&h, &file, false)), in_order);
+    }
 }

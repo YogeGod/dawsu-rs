@@ -749,4 +749,68 @@ mod tests {
         let want = [("Kick", "open id-EQ".to_string()), ("Kick", "off id-Reverb".into()), ("Snare", "copy id-EQ".into())];
         assert_eq!(harness.state().as_slice(), want);
     }
+
+    use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+    use dawsu_test_support::Scratch;
+
+    /// A map that plays, at the moment of a hit on the active lane, with the Mixer on the screen.
+    fn playing_a_hit(scratch: &Scratch, size: egui::Vec2) -> egui_kittest::Harness<'static, crate::Native> {
+        let (source, _) = copy_synthetic_multi_diff(scratch);
+        let mut h = build_harness_with_size(scratch, size);
+        open_copied_map(&mut h, source);
+        h.state_mut().app.reset_fresh_open_for_tests();
+        h.state_mut().open_mixer();
+        h.run_steps(8);
+        let row = h.state().lanes.rows.iter().find(|r| r.hits_ms.contains(&1000.0)).expect("a lane with a hit at 1000 ms").scene_row;
+        let app = &mut h.state_mut().app;
+        app.set_active_lane(row);
+        app.seek(1000.0);
+        app.set_simulated_playing_for_tests(Some(true));
+        h.run_steps(3);
+        h
+    }
+
+    /// Whether a lane's meter shows a level. Without a sound device the other meters are always empty.
+    fn a_meter_moves(h: &egui_kittest::Harness<'_, crate::Native>) -> bool {
+        let mixer = h.state().mixer_rect.expect("the Mixer is on the screen");
+        h.output().shapes.iter().any(|clipped| match &clipped.shape {
+            egui::Shape::Rect(bar) => {
+                let fits = mixer.contains_rect(bar.rect) && (3.0..5.0).contains(&bar.rect.height());
+                fits && [METER_GREEN, METER_HOT, METER_CLIP].contains(&bar.fill)
+            }
+            egui::Shape::Mesh(mesh) => mesh.vertices.iter().any(|v| v.color == Color32::from_rgb(0x19, 0x97, 0x82)),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn lane_meters_are_empty_while_only_the_song_plays() {
+        let scratch = Scratch::new("mixer-meter-song-solo");
+        let mut h = playing_a_hit(&scratch, egui::vec2(1600.0, 900.0));
+        assert!(a_meter_moves(&h), "the hit shows on its lane");
+        h.state_mut().app.set_song_solo(true);
+        h.run_steps(3);
+        assert!(!a_meter_moves(&h), "the Song has solo, but a lane's meter still moves");
+    }
+
+    #[test]
+    fn the_small_mixer_shows_no_level_for_a_silent_lane() {
+        let scratch = Scratch::new("mixer-small-meter");
+        let mut h = playing_a_hit(&scratch, egui::vec2(617.0, 948.0));
+        assert!(h.state().mixer_rect.is_some_and(|r| r.height() < 90.0), "the small Mixer shows");
+        assert!(a_meter_moves(&h), "the hit shows on its lane");
+        let mute = |h: &mut egui_kittest::Harness<'_, crate::Native>, on: bool| {
+            h.state_mut().app.update_preferences(|p| p.hitsounds_muted = on);
+            h.state_mut().app.gains_changed();
+            h.run_steps(3);
+        };
+        mute(&mut h, true);
+        let while_muted = a_meter_moves(&h);
+        mute(&mut h, false);
+        let active = h.state().app.active_lane();
+        let other = h.state().lanes.rows.iter().find(|r| !r.members.contains(&active)).expect("a second lane").members.clone();
+        dawsu_application::presentation::mix_rows(&mut h.state_mut().app, &other, "solo");
+        h.run_steps(3);
+        assert_eq!((while_muted, a_meter_moves(&h)), (false, false), "(Hitsounds muted, another lane has solo): the lane's meter moves");
+    }
 }

@@ -268,6 +268,17 @@ fn discovers_osu_db_via_parent_and_beatmap_directory_cfg_and_ignores_unrelated()
     assert_eq!(discover_osu_db_with_candidates(&external_songs, &[real_root]), Some(parent_db));
 }
 
+#[cfg(windows)]
+#[test]
+fn songs_on_the_root_of_a_drive_keep_its_backslash() {
+    let scratch = Scratch::new("songs-index-drive-root");
+    for (written, folder) in [("E:\\", "E:\\"), ("E:\\Songs\\", "E:\\Songs")] {
+        fs::write(scratch.path("osu!.User.cfg"), format!("BeatmapDirectory = {written}\r\n")).unwrap();
+        let found = beatmap_directories_in_osu_folder(&scratch.path(""));
+        assert_eq!(found.iter().map(|dir| dir.to_str().unwrap()).collect::<Vec<_>>(), [folder]);
+    }
+}
+
 #[test]
 fn header_scanner_handles_section_order_and_non_utf8_legacy_bytes() {
     let scratch = Scratch::new("songs-index-headers");

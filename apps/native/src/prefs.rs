@@ -216,8 +216,7 @@ impl Prefs {
         self.update_check_rx = Some(rx);
         self.update_check_silent = silent;
         if !silent {
-            self.update_dl = None;
-            self.update_armed = false;
+            self.forget_update(update_state);
         }
         std::thread::spawn(move || {
             let out = crate::updater::check_latest_release_parsed().map(|(res, parsed)| {
@@ -226,6 +225,12 @@ impl Prefs {
             });
             let _ = tx.send(out);
         });
+    }
+
+    /// A check by hand starts over: the page shows no downloaded update.
+    fn forget_update(&mut self, _update_state: &crate::updater::StagedUpdate) {
+        self.update_dl = None;
+        self.update_armed = false;
     }
 
     pub(crate) fn poll_updates(&mut self, ctx: &egui::Context) {
@@ -1131,7 +1136,7 @@ mod tests {
 
     mod kittest {
         use crate::Native;
-        use crate::smoke_tests::{build_harness, palette_lock};
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map, palette_lock};
         use dawsu_test_support::Scratch;
         use eframe::egui;
         use egui_kittest::Harness;
@@ -1342,6 +1347,55 @@ mod tests {
             let ok = scratch.path("ok-scale.txt");
             super::super::write_scale_in(&ok, 1.25).unwrap();
             assert_eq!(std::fs::read_to_string(ok).unwrap(), "1.25");
+        }
+
+        #[test]
+        fn a_key_after_changing_to_this_map_is_no_shortcut() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-capture-this-map");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            harness.state_mut().prefs.show_tab("shortcuts");
+            harness.state_mut().prefs.query = "undo".into();
+            harness.run_steps(3);
+            harness.query_all_by_label("+ Add key").next().expect("a command").click();
+            harness.run_steps(3);
+            assert!(harness.state().prefs.capturing.is_some(), "it waits for a key");
+            click(&mut harness, "This map");
+            harness.key_press(egui::Key::F7);
+            harness.run_steps(3);
+            let with_f7: Vec<String> = keys(&harness).into_iter().filter(|(_, keys)| keys.iter().any(|key| key == "F7")).map(|(id, _)| id).collect();
+            assert!(with_f7.is_empty(), "F7 became a shortcut of {with_f7:?} behind the map's page");
+        }
+
+        #[test]
+        fn a_running_vst3_scan_is_still_there_after_reopening() {
+            let _palette = palette_lock();
+            let scratch = Scratch::new("prefs-scan-reopen");
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().prefs.scanning = true;
+            harness.state_mut().prefs.open = false;
+            harness.state_mut().prefs.show_tab("midi");
+            assert!(harness.state().prefs.scanning, "Preferences forgot the scan that still runs");
+            harness.run_steps(3);
+            assert!(!harness.state().prefs.scanning && harness.state().prefs.scan.is_some(), "the answer ends the scan and shows");
+        }
+
+        #[test]
+        fn checking_for_updates_by_hand_takes_back_install_when_closing() {
+            use crate::updater::{StagedUpdate, UpdatePackageKind, VerifiedDownload};
+            let scratch = Scratch::new("prefs-check-disarms");
+            std::fs::create_dir_all(scratch.path("updates")).unwrap();
+            let path = scratch.path("updates").join("dawsu-setup-test.exe");
+            std::fs::write(&path, b"test").unwrap();
+            let update = StagedUpdate::default();
+            update.record_download(VerifiedDownload { version: "9.9.9".into(), path, expected_sha256: String::new(), kind: UpdatePackageKind::Installer });
+            update.arm_verified_download(scratch.dir()).expect("the update waits for closing");
+            let mut prefs = crate::prefs::Prefs { update_armed: true, ..Default::default() };
+            prefs.forget_update(&update);
+            assert!(!prefs.update_armed, "the page shows no update");
+            assert!(update.take_armed().is_none(), "the page shows no update, but closing dawsu! still installs it");
         }
     }
 }

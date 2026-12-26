@@ -619,3 +619,39 @@ fn a_full_outbox_shows_claude_is_not_reading() {
     assert!(saved_history(&root).is_empty(), "a refused message is not saved as sent");
     ctx.on_exit();
 }
+
+#[test]
+fn a_saved_report_asks_for_the_mascots_voice_unless_sound_is_off() {
+    for sound in [true, false] {
+        let scratch = Scratch::new("helper-report-voice");
+        let mut h = helper_harness(scratch.path("test-helper"), egui::vec2(1280.0, 860.0));
+        with_harness_helper(&h, |p| {
+            p.panel.open = true;
+            p.panel.developer = false;
+            p.panel.report.data_root = Some(scratch.path("data"));
+            p.panel.report.keep_shot = false;
+            p.panel.report.text = "The play button does nothing".into();
+        });
+        h.run_steps(3);
+        if !sound {
+            h.get_by_label("Sound").click();
+            h.run_steps(2);
+        }
+        h.get_by_label(REPORT_SAVE).scroll_to_me();
+        h.run_steps(2);
+        h.get_by_label(REPORT_SAVE).click();
+        step_harness_until(&mut h, "the report saved", |h| with_harness_helper(h, |p| p.panel.report.saved.is_some()));
+        let voice = with_harness_helper(&h, |p| p.panel.voice_due.take());
+        assert_eq!(voice, sound.then_some(voice::Line::BugSaved), "sound: {sound}");
+    }
+}
+
+#[test]
+fn a_bug_names_the_color_scheme_in_use() {
+    let scratch = Scratch::new("helper-state-colors");
+    let app = dawsu_application::Application::headless_persistent(scratch.path("data"));
+    let slate = crate::schemes::ColorConfig { scheme: "slate".into(), ..Default::default() };
+    crate::schemes::write_in(app.data_root(), &slate).unwrap();
+    let native = crate::Native::new(app, Arc::new(crate::updater::StagedUpdate::default()), 1.0);
+    assert_eq!(state::app_state(&egui::Context::default(), &native, None).colour_scheme, "slate");
+}

@@ -2403,6 +2403,21 @@ Mode:0
     }
 
     #[test]
+    fn placing_a_saved_hit_twice_at_the_same_time_says_so() {
+        let f = fixture("place-twice");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        write_library_set(&f, "Kick and clap.dawsuset", SET_ID, "Kick and clap", 2);
+        listed(&app);
+        app.seek(1000.0);
+        let steps = |app: &Application| app.document().unwrap().composer.history.position();
+        let before = steps(&app);
+        app.place_library_sound_set(&map, SET_ID).unwrap();
+        assert_eq!(app.place_library_sound_set(&map, SET_ID), Err("\"Kick and clap\" is already placed here.".to_string()));
+        assert_eq!(steps(&app), before + 1, "one step to undo");
+    }
+
+    #[test]
     fn a_second_copy_still_being_read_keeps_the_set_unsure() {
         let f = placed_then_changed("duplicate-reading", None);
         let mut app = reopen(&f);

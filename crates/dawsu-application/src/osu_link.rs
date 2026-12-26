@@ -767,6 +767,13 @@ mod tests {
     }
 
     #[test]
+    fn osu_link_matches_a_difficulty_name_holding_brackets() {
+        let id = identity("Artist", "Song", "Insane [HS]");
+        assert!(window_title_matches_identity("osu!  - Artist - Song (Mapper) [Insane [HS]].osu", &id));
+        assert!(!window_title_matches_identity("osu!  - Artist - Song (Mapper) [Insane].osu", &id));
+    }
+
+    #[test]
     fn osu_link_matches_unicode_and_mixed_romanised_unicode_pairs() {
         let full = SavedMapIdentity { artist_unicode: "アーティスト".into(), title_unicode: "歌".into(), ..identity("Artist", "Song", "Insane") };
         assert!(window_title_matches_identity("osu!  - アーティスト - 歌 [Insane]", &full));

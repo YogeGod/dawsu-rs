@@ -1377,4 +1377,25 @@ mod tests {
         assert_eq!(paint::sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
         assert!(paint::sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
     }
+
+    #[test]
+    fn another_track_shows_its_own_sustain_pedal_setting() {
+        let scratch = dawsu_test_support::Scratch::new("roll-sustain-per-track");
+        let (source, _) = crate::smoke_tests::copy_synthetic_multi_diff(&scratch);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        crate::smoke_tests::open_without_window(&mut app, source);
+        let mut roll = Roll::default();
+        for name in ["Piano", "Bass"] {
+            assert!(roll.send(&mut app, json!({ "kind": "add_track", "name": name })));
+        }
+        let ids: Vec<u64> = roll.summary.as_ref().unwrap().tracks.iter().map(|t| t.id).collect();
+        app.set_keysound_sustain_pedal(ids[0], false).unwrap();
+        roll.run(&mut app, Ask::SelectTrack(ids[0]));
+        roll.refresh(&mut app);
+        assert!(roll.sustain_off, "the pedal is off on the first track");
+        // Nothing is drawn here, as with the Inspector hidden.
+        roll.run(&mut app, Ask::SelectTrack(ids[1]));
+        assert_eq!(roll.track_id(), Some(ids[1]));
+        assert!(!roll.sustain_off, "the second track uses its pedal, but its band shows as off");
+    }
 }

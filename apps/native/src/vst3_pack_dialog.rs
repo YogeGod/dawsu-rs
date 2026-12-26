@@ -744,6 +744,20 @@ mod tests {
     }
 
     #[test]
+    fn a_drum_with_49_sounds_keeps_all_its_renders() {
+        let snare = |n: u32| PackRow { piece: Some("Snare".into()), ..sample_row(&format!("Snare {n}"), 38, SampleSet::Drum, Hitsound::Clap, n) };
+        let mut rows: Vec<_> = (1..=49).map(snare).collect();
+        rows.insert(1, sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1));
+        let mut dialog = PackDialog::new("Large Kit", rows);
+        for file in dialog.live_plan() {
+            dialog.seed_preview_cache(&file.file_name, file.render_signature(), vec![vec![0.4; 200]]);
+        }
+        let plan = dialog.live_plan();
+        let missing: Vec<_> = plan.iter().filter(|f| dialog.preview_cache.fresh(f).is_none()).map(|f| f.names[0].as_str()).collect();
+        assert_eq!(missing, ["Kick"], "only the sound of the other drum makes room");
+    }
+
+    #[test]
     fn a_sound_waits_for_the_others_of_its_drum_and_is_as_loud_as_in_the_pack() {
         let mut dialog = kit();
         // The snare and the hat become two sounds of one drum; the hat is four times softer.
@@ -847,6 +861,29 @@ mod tests {
         assert_eq!(files(&dialog)[1], "soft-hitnormal2.wav");
         dialog.skip_selected();
         assert_eq!(dialog.live_plan().len(), 4);
+    }
+
+    #[test]
+    fn one_file_each_moves_the_upper_sound_away_from_an_unselected_one() {
+        let files = |d: &PackDialog| (d.file_of(0).unwrap(), d.file_of(2).unwrap());
+        let mut dialog = kit();
+        dialog.click(0, Modifiers::NONE);
+        dialog.separate_files();
+        assert_eq!(files(&dialog), ("drum-hitnormal2.wav".into(), "drum-hitnormal.wav".into()));
+
+        let mut dialog = kit();
+        dialog.selected = [0, 2].into();
+        dialog.separate_files();
+        assert_eq!(files(&dialog), ("drum-hitnormal.wav".into(), "drum-hitnormal2.wav".into()), "the first selected sound keeps the file");
+    }
+
+    #[test]
+    fn the_sound_picked_at_the_start_shows_in_the_list() {
+        let drum = PackRow { note: None, ..sample_row("Snare", 38, SampleSet::Drum, Hitsound::Clap, 1) };
+        let ghost = PackRow { extra: true, ..sample_row("Snare ghost", 38, SampleSet::Drum, Hitsound::Clap, 2) };
+        let h = harness(PackDialog::new("Test Kit", vec![drum, ghost]));
+        assert_eq!(names(&h.state().1), ["Snare ghost"]);
+        assert!(h.query_by_role_and_label(Role::Button, "Snare ghost").is_some(), "the list shows the selected sound");
     }
 
     #[test]

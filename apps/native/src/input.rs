@@ -115,6 +115,18 @@ pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord>
     key(pressed).map(|k| KeyChord::new(k, mods(modifiers)))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The virtual keys that count as down in a window test.
+    pub(crate) static KEYS_DOWN_FOR_TEST: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The chord of a key press, where `down` says whether the key with a Windows virtual key code is down.
+#[cfg(test)]
+fn number_pad_chord(pressed: egui::Key, modifiers: egui::Modifiers, _down: impl Fn(i32) -> bool) -> Option<KeyChord> {
+    chord(pressed, modifiers)
+}
+
 /// Converts egui's synthetic clipboard events (`Cut`, `Copy`, `Paste`) emitted by winit/eframe
 /// into their standard editor `KeyChord` equivalents. Ctrl+V with only a picture on the system
 /// clipboard (a screenshot) comes as `PasteImage`: the hits paste from dawsu!'s own clipboard all
@@ -250,6 +262,14 @@ mod tests {
         assert_eq!(chord(egui::Key::Delete, egui::Modifiers::SHIFT), Some(KeyChord::new(Key::Delete, Mods::SHIFT)));
         assert_eq!(mods(egui::Modifiers { alt: true, ctrl: true, ..Default::default() }), Mods::CTRL.union(Mods::ALT));
         assert_eq!(chord(egui::Key::Copy, egui::Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn a_digit_of_the_number_pad_is_a_key_of_its_own() {
+        let with_down = |down: &[i32]| number_pad_chord(egui::Key::Num1, egui::Modifiers::NONE, |code| down.contains(&code)).unwrap().key;
+        assert_eq!(with_down(&[0x61]), Key::NumPad1);
+        assert_eq!(with_down(&[0x31]), Key::D1);
+        assert_eq!(with_down(&[0x31, 0x61]), Key::D1, "both down");
     }
 
     #[test]

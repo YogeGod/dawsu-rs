@@ -267,4 +267,24 @@ mod tests {
         assert_eq!(entry.tag, "Snare");
         assert_eq!(idx.similarity_between("tight_snare.flac", "tight_snare.flac"), Some(1.0));
     }
+
+    #[test]
+    fn an_unplugged_library_keeps_its_saved_analysis() {
+        let scratch = dawsu_test_support::Scratch::new("fp-unplugged");
+        let (lib, away, cache_dir) = (scratch.path("library"), scratch.path("away"), scratch.path("cache"));
+        std::fs::create_dir_all(&lib).unwrap();
+        for name in ["kick.wav", "snare.wav"] {
+            encode_test_wav(&lib.join(name), 44_100, |i| if i % 2 == 0 { 0.5 } else { -0.5 }, 441);
+        }
+        let entries = || SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200).entries;
+        let saved = || std::fs::read(SampleFingerprintIndex::cache_file_path(&lib, &cache_dir)).unwrap();
+        let (analysed, file) = (entries(), saved());
+        assert_eq!(analysed.len(), 2);
+
+        std::fs::rename(&lib, &away).unwrap();
+        assert_eq!(entries(), analysed, "the saved analysis is still there without the drive");
+        assert_eq!(saved(), file, "nothing is written without the drive");
+        std::fs::rename(&away, &lib).unwrap();
+        assert_eq!(entries(), analysed);
+    }
 }

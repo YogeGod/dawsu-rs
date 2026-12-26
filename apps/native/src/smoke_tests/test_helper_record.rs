@@ -12,6 +12,7 @@ use crate::debug_drawer::test_helper::{
     self as helper, BoxTool, DISCARD_LABEL, EguiFrames, FakeFrames, FrameLog, MASCOT_LABEL, MESSAGE_LABEL, NOTE_LABEL, POINT_LABEL, RECORD_LABEL,
     RECORD_NOW_LABEL, RecAction, SAVE_LABEL, STOP_LABEL, Stage,
 };
+use dawsu_application::HelperPreferences;
 use dawsu_test_helper::bug::{AppState, BugMeta};
 use dawsu_test_helper::recording::{EndReason, TOO_LARGE};
 use dawsu_test_helper::{Envelope, Message};
@@ -350,5 +351,34 @@ fn render_helper_capture_fills_a_recording_through_the_real_callback() {
         let img = image::open(bug.join(&frame.file)).unwrap().to_rgba8();
         assert_eq!([img.width(), img.height()], [300, 160], "{}", frame.file);
         assert!(img.pixels().all(|p| p[3] == 255), "{} is opaque", frame.file);
+    }
+}
+
+#[test]
+fn turning_the_helper_off_and_on_puts_the_recording_under_review_away() {
+    let switches: [fn(&mut HelperPreferences, bool); 2] = [|p, on| p.enabled = on, |p, on| p.developer = on];
+    for switch in switches {
+        let scratch = Scratch::new("helper-record-turned-off");
+        let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+        wait_for_hello(&mut h, &root);
+        install_fake(&h, true);
+        begin(&mut h);
+        with_helper(&h, |p| {
+            p.tools.boxes = BoxTool::Done(egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(200.0, 100.0)));
+            p.act_for_test(&h.ctx, RecAction::Record);
+        });
+        h.run_steps(20);
+        with_helper(&h, |p| p.act_for_test(&h.ctx, RecAction::Stop));
+        step_until_helper(&mut h, WAIT, "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
+        for on in [false, true] {
+            h.state_mut().app.update_preferences(|p| switch(&mut p.helper, on));
+            h.run_steps(2);
+        }
+        assert_eq!(stage_name(&h), "off", "the pictures went with the helper thread");
+        if !with_helper(&h, |p| p.panel.open) {
+            open_panel(&mut h);
+        }
+        assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "the panel opens as usual");
+        assert!(h.query_by_label(SAVE_LABEL).is_none(), "nothing is left to save");
     }
 }

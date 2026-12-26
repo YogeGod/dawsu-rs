@@ -736,6 +736,49 @@ SliderTickRate: 1
         assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
     }
 
+    /// The slider of [`LIVE_EDIT_MAP`] as osu!'s editor reports it.
+    fn body_delta(sound_type: i32, sample_set: i32) -> LiveObjectHitsoundDelta {
+        LiveObjectHitsoundDelta { end_time_ms: 2357, kind: LiveObjectKind::Slider, ..circle_delta(2000, sound_type, sample_set) }
+    }
+
+    fn set_drum_body(app: &mut Application) {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Set Drum", |hits| hits.set_body_set(0, SampleSet::Drum));
+    }
+
+    #[test]
+    fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
+        let scratch = Scratch::new("confirmed-body");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.plugins.live_sync.set_test_synced(false);
+        set_drum_body(&mut app);
+        app.save();
+        crate::tests::wait(&mut app);
+        assert!(app.document().unwrap().delivery.protected_bodies.contains(&0), "{:?}", app.error());
+
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 3)]);
+        app.apply_live_osu_hitsound_deltas(&[body_delta(2, 3)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! had the saved slider before its change");
+        assert!(app.document().unwrap().composer.hitsounds().bodies()[0].whistle());
+    }
+
+    #[test]
+    fn keep_dawsu_adds_no_undo_step_and_leaves_redo() {
+        let scratch = Scratch::new("keep-dawsu-redo");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        set_drum_body(&mut app);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
+        app.command("undo");
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+
+        app.resolve_live_sync_conflicts(false);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+        assert_eq!((doc.composer.history.position(), doc.composer.history.can_redo()), (1, true));
+    }
+
     #[test]
     fn live_unsaved_circle_and_slider_edge_edits_apply_undoably_without_arming_auto_push() {
         let scratch = Scratch::new("live-sync-stage2b-edits");

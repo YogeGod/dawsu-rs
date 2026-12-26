@@ -1,5 +1,6 @@
 //! Path formatting helpers shared across crates.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// Formats a filesystem path for user-facing display by stripping Windows
@@ -28,9 +29,17 @@ pub fn plain_os_path(path: &Path) -> PathBuf {
     if unc || bytes.get(1) == Some(&b':') { PathBuf::from(display_path(path)) } else { path.to_path_buf() }
 }
 
+/// Where the difficulty's name is in a file name or window title: between the last `]` and the `[`
+/// that opens it.
+pub fn difficulty_range(name: &str) -> Option<Range<usize>> {
+    let close = name.rfind(']')?;
+    let open = name[..close].rfind('[')?;
+    Some(open + 1..close)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{display_path, plain_os_path};
+    use super::{difficulty_range, display_path, plain_os_path};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -47,6 +56,18 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(plain_os_path(Path::new(raw)), PathBuf::from(expected), "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_difficulty_name_keeps_its_own_brackets() {
+        for (name, difficulty) in [
+            ("Artist - Title (Mapper) [Hard].osu", Some("Hard")),
+            ("Artist - Title (Mapper) [[4K] Hard].osu", Some("[4K] Hard")),
+            ("Artist - Title (Mapper) [Hard [v2]].osu", Some("Hard [v2]")),
+            ("map.osu", None),
+        ] {
+            assert_eq!(difficulty_range(name).map(|range| &name[range]), difficulty, "{name}");
         }
     }
 

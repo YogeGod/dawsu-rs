@@ -1,0 +1,72 @@
+//! One notch of the wheel and one drag are one step in the Sample Editor.
+
+use super::sample_editor_d2_d3::wait_sample_editor_render;
+use super::*;
+use eframe::egui::accesskit::Role;
+
+/// The Sample Editor open on a short sound, in a window of this height.
+fn opened(scratch: &Scratch, height: f32) -> Harness<'static, Native> {
+    let (map, _) = copy_synthetic_multi_diff(scratch);
+    let wav = scratch.path("sound.wav");
+    fs::write(&wav, dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap()).unwrap();
+    let mut harness = build_harness_with_size(scratch, egui::vec2(1440.0, height));
+    open_copied_map(&mut harness, map);
+    harness.state_mut().app.open_sample_editor_for_file(&wav).unwrap();
+    wait_sample_editor_render(&mut harness, "the first render");
+    harness.run_steps(4);
+    harness
+}
+
+/// One notch over `pos`, and the frames over which egui spreads it.
+fn notch(harness: &mut Harness<'static, Native>, pos: egui::Pos2, lines: f32) {
+    wheel(harness, pos, egui::MouseWheelUnit::Line, egui::vec2(0.0, lines), egui::Modifiers::NONE);
+    harness.run_steps(10);
+}
+
+fn gain_knob(harness: &Harness<'static, Native>) -> egui::Rect {
+    harness.get_by_role_and_label(Role::Slider, "Gain").rect()
+}
+
+fn gain_db(harness: &Harness<'static, Native>) -> f32 {
+    harness.state().app.sample_editor_snapshot().unwrap().recipe.gain_db
+}
+
+#[test]
+fn one_notch_turns_a_knob_one_step_and_one_undo_takes_it_back() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-notch-knob");
+    let mut harness = opened(&scratch, 900.0);
+    let knob = gain_knob(&harness).center();
+    notch(&mut harness, knob, 1.0);
+    // 2 % of the way from -24 to +24 dB.
+    assert!((gain_db(&harness) - 0.96).abs() < 1e-3, "one notch is one step: {} dB", gain_db(&harness));
+    harness.state_mut().app.sample_editor_undo();
+    assert_eq!(gain_db(&harness), 0.0, "one Undo takes the notch back");
+}
+
+#[test]
+fn one_notch_zooms_the_waveform_one_step() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-notch-waveform");
+    let mut harness = opened(&scratch, 900.0);
+    // This low tab leaves the whole waveform in view, right below its header.
+    harness.state_mut().sample_editor_ui.tab = crate::sample_editor::SampleEditorTab::FadesTrim;
+    harness.run_steps(4);
+    let header = harness.get_by_label("Waveform").rect();
+    notch(&mut harness, header.left_bottom() + egui::vec2(200.0, 60.0), 1.0);
+    let snap = harness.state().app.sample_editor_snapshot().unwrap();
+    let span = snap.view_end_frac - snap.view_start_frac;
+    assert!((span - 0.8).abs() < 1e-3, "one notch shows 80 % of the sound: {span}");
+}
+
+#[test]
+fn the_wheel_over_a_knob_does_not_scroll_the_page() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-notch-page");
+    let mut harness = opened(&scratch, 560.0);
+    let before = gain_knob(&harness);
+    notch(&mut harness, before.center(), -1.0);
+    assert!(gain_db(&harness) < 0.0, "the wheel turned the knob");
+    let moved = gain_knob(&harness).top() - before.top();
+    assert!(moved.abs() < 1.0, "the knob keeps its place, it moved {moved} px");
+}

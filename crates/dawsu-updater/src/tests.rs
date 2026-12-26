@@ -131,6 +131,22 @@ fn semver_pe_script_orders_prereleases_monotonically() {
     assert_eq!(actual, "1.6.0.1,1.6.0.2,1.6.0.10,1.6.0.10001,1.6.0.10002,1.6.0.20001,1.6.0.30000");
 }
 
+/// Cargo refuses such a version, so the script has to say no before any file is changed.
+#[cfg(target_os = "windows")]
+#[test]
+fn semver_pe_script_refuses_numbers_that_start_with_a_zero() {
+    let script = include_str!("../../../tools/semver-pe.ps1");
+    let check = format!(
+        "{script}\n\
+         $said = foreach ($v in '2.5.0-beta.02', '2.05.0', '02.5.0-rc.1', '2.5.0-beta.0', '2.5.0-0a.1') {{\n\
+             try {{ ConvertTo-WindowsNumericVersion $v }} catch {{ 'no' }}\n\
+         }}\n\
+         $said -join ','"
+    );
+    let output = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &check]).output().expect("run powershell for semver-pe.ps1");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "no,no,no,2.5.0.10000,2.5.0.1");
+}
+
 #[test]
 fn parses_synthetic_github_release_and_matches_assets() {
     let payload = r#"{

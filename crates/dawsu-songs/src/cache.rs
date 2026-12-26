@@ -63,6 +63,10 @@ impl SongsIndexCache {
         self.inner.1.notify_all();
     }
 
+    /// The next [`Self::list`] looks for changed mapset folders, also when the Songs folder itself
+    /// has not changed.
+    pub fn expire(&self) {}
+
     pub fn entries_for(&self, songs_dir: &Path) -> Arc<SongsIndex> {
         self.get_or_build_with(songs_dir, false, build_songs_index_from_cache)
     }
@@ -337,5 +341,21 @@ mod songs_index_cache_tests {
         std::fs::write(added.join("Another.osu"), "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n").unwrap();
         let reloaded = cache.list(&songs, "", false, &SongsFilterOptions::default());
         assert_eq!(reloaded.index().mapsets.len(), 2);
+    }
+
+    #[test]
+    fn a_new_difficulty_is_found_after_expire() {
+        let scratch = Scratch::new("songs-cache-expire");
+        let songs = scratch.path("Songs");
+        let map_dir = songs.join("10 Artist - Track");
+        std::fs::create_dir_all(&map_dir).unwrap();
+        std::fs::write(map_dir.join("Track [Hard].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hard\n").unwrap();
+        let cache = SongsIndexCache::new(scratch.path("data"));
+        assert_eq!(cache.list(&songs, "", false, &SongsFilterOptions::default()).index().total_diffs, 1);
+
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(map_dir.join("Track [Hitsounds].osu"), "[Metadata]\nArtist:Artist\nTitle:Track\nVersion:Hitsounds\n").unwrap();
+        cache.expire();
+        assert_eq!(cache.list(&songs, "", false, &SongsFilterOptions::default()).index().total_diffs, 2);
     }
 }

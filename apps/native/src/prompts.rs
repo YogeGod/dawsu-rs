@@ -755,6 +755,13 @@ mod review_tests {
     }
 
     #[test]
+    fn a_warning_about_a_new_mix_shows_once() {
+        let warning = "hot-cymbal.wav reaches +0.5 dBTP";
+        let review = json!({ "details": ["Copy from Hard", warning], "sampleWarnings": [warning] });
+        assert_eq!(review_mix_sections(&review).2, ["Copy from Hard"], "the warning has its own line already");
+    }
+
+    #[test]
     fn generate_dialog_enter_is_consumed_and_does_not_auto_confirm_output_review() {
         let scratch = dawsu_test_support::Scratch::new("native-prompts-enter-consume");
         let map = scratch.path("Artist - Song (Me) [Hard].osu");

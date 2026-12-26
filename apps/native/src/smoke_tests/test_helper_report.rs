@@ -217,3 +217,21 @@ fn turn_off_in_the_panel_hides_the_helper() {
     assert!(!h.state().app.preferences().helper.enabled);
     assert!(h.query_by_label(MASCOT_LABEL).is_none());
 }
+
+#[test]
+fn the_text_stays_when_the_browser_does_not_open() {
+    let scratch = Scratch::new("helper-public-no-browser");
+    let (mut h, _) = tester(&scratch, TESTER);
+    with_helper(&h, |p| p.panel.report.open = |_| Err("no browser".into()));
+    write(&mut h, "The play button does nothing");
+    click(&mut h, ISSUE_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the issue's zip saved", |p| p.panel.report.saved.is_some());
+    quiet(&mut h);
+    let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
+    assert!(status.1 && status.0.contains("The browser did not open"), "{status:?}");
+    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "The play button does nothing");
+    with_helper(&h, |p| p.panel.report.open = fake_open);
+    click(&mut h, ISSUE_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the issue page opened", |_| OPENED.with(|o| !o.borrow().is_empty()));
+    assert!(OPENED.with(|o| o.borrow()[0].contains("The%20play%20button")), "the second click opens the same report");
+}

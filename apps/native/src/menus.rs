@@ -405,7 +405,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                 app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
             let has_map = app.document().is_some();
             let diff_label = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
-            let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
+            let hints = HintContext { has_map, diff_label: diff_label.as_deref(), project: app.project_file().is_some(), rules: &checks.rules };
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
             #[cfg(feature = "beta-helper")]
             if title == "Help" && crate::debug_drawer::test_helper::settings::help_menu(ui, app) {

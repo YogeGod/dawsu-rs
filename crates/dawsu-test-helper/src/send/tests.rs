@@ -276,3 +276,12 @@ fn waiting_for_the_code_ends_on_the_token_a_refusal_or_cancel() {
     assert_eq!(wait_for_token(&never, &cfg(), "dc", 5, 60, &stop), None, "Cancel ends it before any call");
     assert!(never.seen().is_empty());
 }
+
+#[test]
+fn the_relays_limit_of_the_day_says_try_again_tomorrow() {
+    let refused = |answer: &str| send_anonymous(&Fake::with(&[(429, answer)]), &cfg(), &report()).unwrap_err().plain();
+    let minute = refused(r#"{"error":"too many reports, wait a minute"}"#);
+    assert!(minute.contains("Wait a minute"), "{minute}");
+    let day = refused(r#"{"error":"the daily limit is reached, try tomorrow"}"#);
+    assert_eq!(day, "The dawsu! report relay has reached its limit for today. Try again tomorrow.");
+}

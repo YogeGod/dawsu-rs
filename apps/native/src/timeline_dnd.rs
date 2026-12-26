@@ -611,12 +611,17 @@ pub(crate) fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[
     for file in files {
         if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) {
             let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
-            if !failed_tail.is_empty() && failed_tail.contains(&format!("{name} (")) {
+            if was_not_added(failed_tail, &name) {
                 continue;
             }
             app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
         }
     }
+}
+
+/// Whether the list after "Not added:" names the file `name`.
+fn was_not_added(failed_tail: &str, name: &str) -> bool {
+    failed_tail.contains(&format!("{name} ("))
 }
 
 /// Appends a clear status notice and shows a toast when a sample was assigned/replaced while an
@@ -722,6 +727,14 @@ mod tests {
     use super::*;
     use crate::lanes::LaneIcon;
     use crate::timeline::Row;
+
+    #[test]
+    fn a_dropped_file_whose_name_ends_a_damaged_ones_name_was_added() {
+        let status = "Added 1 of 3 samples. Not added: soft-clap.mp3 (the file is damaged), kick.mp3 (the file is damaged).";
+        let (_, tail) = status.split_once("Not added:").unwrap();
+        let failed = ["clap.mp3", "soft-clap.mp3", "kick.mp3"].map(|name| was_not_added(tail, name));
+        assert_eq!(failed, [false, true, true], "clap.mp3, soft-clap.mp3, kick.mp3");
+    }
 
     fn sample_row(can_replace: bool) -> Row {
         Row {
