@@ -340,7 +340,13 @@ impl Restore<'_> {
             }
             changes.extend(last_exports.into_iter().map(|(path, (old, new))| (path, old, new)));
             let count = plan.len();
-            for (name, b, old) in plan {
+            let first = osu_entries(&snapshot_dir(data, folder)).unwrap_or_default();
+            for (name, mut b, old) in plan {
+                if let Some(current) = &old {
+                    let at_first = first.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).and_then(|(_, path)| fs::read(path).ok());
+                    let ids = at_first.map(|b| read_beatmap_ids(&b)).unwrap_or_default();
+                    b = with_uploaded_ids(b, current, &ids)?;
+                }
                 state.maps.insert(name.clone(), Some(sha256_hex(&b)));
                 changes.push((child(folder, &name)?, old, Some(b)));
             }

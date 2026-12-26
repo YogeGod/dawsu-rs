@@ -123,10 +123,11 @@ fn exported_osz(status: &str) -> bool {
     status.strip_prefix("Exported ").is_some_and(|rest| rest.to_ascii_lowercase().contains(".osz"))
 }
 
-pub(crate) fn poll(app: &mut Application, home: &mut bool, toasts: &mut crate::toasts::Stack) {
+pub(crate) fn poll(app: &mut Application, start: &mut crate::start::Start, toasts: &mut crate::toasts::Stack) {
     app.poll();
     if app.take_created_difficulty() {
-        *home = false;
+        start.home = false;
+        start.difficulty_created();
     }
     if app.take_audio_disconnect() {
         crate::toasts::show(crate::toasts::Input {

@@ -463,7 +463,7 @@ impl Native {
         let ctx = ui.ctx().clone();
         {
             perf_probe::probe!("app.poll");
-            announce::poll(&mut self.app, &mut self.start.home, &mut self.toasts);
+            announce::poll(&mut self.app, &mut self.start, &mut self.toasts);
         }
         perf_probe::probe!(other_jobs = "other_jobs");
         tour_targets::begin_frame(&ctx);
@@ -660,6 +660,9 @@ impl Native {
         }
         perf_probe::probe_end!(view_sync);
         perf_probe::probe!(shortcuts = "shortcuts");
+        if !other_modal && !self.palette.is_open() && !transport::typing(&self.transport) && !list_filter::is_active(&ctx) && !ctx.text_edit_focused() {
+            input::name_number_pad(&ctx, &self.app, self.keys_mode);
+        }
         let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
         let keys_open = self.app.document().is_some()
             && !widget_escape

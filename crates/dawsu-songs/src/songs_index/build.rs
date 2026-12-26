@@ -321,7 +321,9 @@ fn parse_beatmap_directory_from_cfg(text: &str, osu_root: &Path) -> Option<PathB
         if (val.starts_with('"') && val.ends_with('"') && val.len() >= 2) || (val.starts_with('\'') && val.ends_with('\'') && val.len() >= 2) {
             val = val[1..val.len() - 1].trim();
         }
-        val = val.trim_end_matches(['/', '\\']);
+        let trimmed = val.trim_end_matches(['/', '\\']);
+        // `E:` alone is the current folder of that drive.
+        val = if trimmed.ends_with(':') && trimmed.len() < val.len() { &val[..=trimmed.len()] } else { trimmed };
         if val.is_empty() {
             return None;
         }

@@ -22,6 +22,7 @@ HEARD = 0.004
 
 def read_sound(path):
     """The samples as (frames, channels) and the rate. Python's own reader knows no float files."""
+    whole, fraction = 1, 3
     with open(path, 'rb') as file:
         is_wav = file.read(4) == b'RIFF'
     data = Path(path).read_bytes() if is_wav else make_map.convert(b'', '-i', str(path), '-vn', '-map', '0:a:0', '-c:a', 'pcm_f32le', '-f', 'wav')
@@ -31,7 +32,8 @@ def read_sound(path):
         body = data[at + 8:at + 8 + size]
         if name == b'fmt ':
             channels, rate, bits = int.from_bytes(body[2:4], 'little'), int.from_bytes(body[4:8], 'little'), int.from_bytes(body[14:16], 'little')
-            kind = {16: ('<i2', 32768), 32: ('<f4', 1)}.get(bits)
+            tag = int.from_bytes(body[24:26] if body[:2] == b'\xfe\xff' else body[:2], 'little')
+            kind = {(whole, 16): ('<i2', 1 << 15), (whole, 32): ('<i4', 1 << 31), (fraction, 32): ('<f4', 1)}.get((tag, bits))
         if name == b'data' and kind:
             body = body[:len(body) // (channels * bits // 8) * (channels * bits // 8)]
             return np.frombuffer(body, kind[0]).reshape(-1, channels).astype(float) / kind[1], rate
@@ -140,6 +142,8 @@ def measure(sound, rate):
     for question, name in [('object volume', 'volume on the object'), ('line volume', 'volume on the line')]:
         for file, what in [(normal, 'hitnormal'), (own['clap'], 'clap')]:
             top = by[question][100][file].max()
+            if top < 1e-5:
+                sys.exit(f'The {what} of the map does not play at full volume. Record it again.')
             table[f'{name}, {what}: % set -> % heard'] = {volume: round(float(levels[file].max() / top * 100), 1) for volume, levels in by[question].items()}
     table['of 12 hits, these still ring'] = {
         'all as loud': [hit + 1 for hit in next(iter(by['ring'].values()))],

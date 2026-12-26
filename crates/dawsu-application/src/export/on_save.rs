@@ -81,7 +81,7 @@ impl Application {
         match (options.targets.is_empty() && !choices.base, alone) {
             // The curve scales the volumes on disk, so a second Export lowers them again. The new
             // hitsound difficulty is made anew each time.
-            (false, _) if !options.targets.is_empty() && self.export_envelopes(&options).scale() => {
+            (false, _) if self.export_envelopes(&options).scale(&options) => {
                 Err("The Shared Base volume curve would make hits quieter at every Save. Clear the curve in Shared Base first.")
             }
             (false, _) => Ok(options.targets),

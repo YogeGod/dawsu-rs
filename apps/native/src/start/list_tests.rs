@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::Native;
-use crate::smoke_tests::{build_harness_with_size, step_until};
+use crate::smoke_tests::{build_harness_with_size, drag, step_until};
 use dawsu_application::songs_filter::{GroupMode, SortMode};
 use dawsu_test_support::Scratch;
 use egui_kittest::Harness;
@@ -476,6 +476,27 @@ fn everything_of_the_old_start_screen_has_a_place() {
     harness.run_steps(3);
     click(&mut harness, "Folders…");
     assert!(harness.state().prefs.open && harness.state().prefs.tab == "folders");
+}
+
+#[test]
+fn from_stays_under_to_in_the_star_filter() {
+    let scratch = Scratch::new("list-stars");
+    let songs = three(&scratch);
+    let mut harness = list(&scratch, songs, vec![]);
+    click(&mut harness, "Any stars");
+    // From is over To; both are 220 wide.
+    let slider = |harness: &Harness<'_, Native>, at: usize| {
+        let mut sliders: Vec<Rect> = harness.query_all_by_role(egui::accesskit::Role::Slider).map(|n| n.rect()).collect();
+        sliders.retain(|rect| (rect.width() - 220.0).abs() < 1.0);
+        sliders.sort_by(|a, b| a.top().total_cmp(&b.top()));
+        sliders[at]
+    };
+    let to = slider(&harness, 1);
+    drag(&mut harness, egui::PointerButton::Primary, to.right_center() - vec2(8.0, 0.0), to.center());
+    let from = slider(&harness, 0);
+    drag(&mut harness, egui::PointerButton::Primary, from.left_center() + vec2(8.0, 0.0), from.right_center());
+    let (from, to) = harness.state().start.filters.stars;
+    assert!(to < 9.0 && (to - from - 0.1).abs() < 0.01, "From stops 0.1 under To: {from} to {to}");
 }
 
 #[test]

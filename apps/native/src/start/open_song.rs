@@ -167,7 +167,7 @@ pub(super) fn show(
 /// The title line of the open song.
 pub(super) fn title(song: &Open<'_>) -> Song {
     let facts = song.facts;
-    let read = || song.peek.and_then(|p| p.rows.first()).map(|row| row.creator.clone()).unwrap_or_default();
+    let read = || song.peek.and_then(|p| p.rows.iter().map(|row| row.creator.trim()).find(|c| !c.is_empty())).unwrap_or_default().to_owned();
     Song {
         title: facts.title.clone(),
         artist: facts.artist.clone(),

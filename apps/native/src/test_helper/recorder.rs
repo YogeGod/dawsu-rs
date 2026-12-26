@@ -284,6 +284,14 @@ impl Recorder {
         }
     }
 
+    /// The worker stopped, and the pictures with it: puts everything away, whatever the stage.
+    pub(crate) fn reset(&mut self, boxes: &mut BoxTool) {
+        self.saved();
+        self.message = None;
+        (self.enter, self.escape, self.wants_state) = (false, false, false);
+        *boxes = BoxTool::Off;
+    }
+
     /// Record: takes the dragged box (clamped to the window) and starts asking for pictures on
     /// the next pass. Returns what the worker needs.
     pub(crate) fn start(&mut self, screen: Rect, ppp: f32, boxes: &mut BoxTool) -> Result<Started, Refused> {

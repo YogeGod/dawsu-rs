@@ -229,6 +229,8 @@ struct RootScanState {
     error: Option<String>,
     generation: u64,
     in_flight_gen: Option<u64>,
+    /// The folder changed while its scan ran: one more scan follows.
+    again: bool,
     progress: Arc<AtomicUsize>,
 }
 
@@ -242,18 +244,26 @@ pub struct MediaPoolCache {
 }
 
 struct PoolScanGuard {
-    inner: Arc<Mutex<HashMap<String, RootScanState>>>,
+    cache: MediaPoolCache,
+    root: PathBuf,
     key: String,
     my_gen: u64,
 }
 
 impl Drop for PoolScanGuard {
     fn drop(&mut self) {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = map.get_mut(&self.key)
-            && entry.in_flight_gen == Some(self.my_gen)
-        {
-            entry.in_flight_gen = None;
+        let again = {
+            let mut map = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match map.get_mut(&self.key) {
+                Some(entry) if entry.in_flight_gen == Some(self.my_gen) => {
+                    entry.in_flight_gen = None;
+                    std::mem::take(&mut entry.again)
+                }
+                _ => false,
+            }
+        };
+        if again {
+            self.cache.refresh(self.root.clone());
         }
     }
 }
@@ -297,6 +307,7 @@ impl MediaPoolCache {
             entry.index = None;
             entry.error = None;
             entry.in_flight_gen = None;
+            entry.again = false;
             entry.progress.store(0, Ordering::Relaxed);
         }
     }
@@ -321,6 +332,7 @@ impl MediaPoolCache {
 
     /// Rescans `root` while keeping its current list on show until the new one is ready (the
     /// Media tab's folder watcher, P2-04 S6), unlike `invalidate`, which empties it first.
+    /// While a scan runs, one more follows it.
     pub fn refresh(&self, root: PathBuf) -> bool {
         self.ensure_scan_with(root, true, |root, cache_dir, progress| MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress)))
     }
@@ -336,6 +348,7 @@ impl MediaPoolCache {
             let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = map.entry(key.clone()).or_default();
             if entry.in_flight_gen.is_some() {
+                entry.again |= keep_shown;
                 return true;
             }
             if !keep_shown && (entry.index.is_some() || entry.error.is_some()) {
@@ -348,7 +361,7 @@ impl MediaPoolCache {
             (next_gen, Arc::clone(&entry.progress))
         };
 
-        let guard = PoolScanGuard { inner: Arc::clone(&self.inner), key: key.clone(), my_gen };
+        let guard = PoolScanGuard { cache: self.clone(), root: root.clone(), key: key.clone(), my_gen };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-media-scan".into())
@@ -627,5 +640,32 @@ mod tests {
         let resolved = resolve_media_path(&root, " Leading Pack/kick.wav").expect("leading-space folder must resolve");
         assert_eq!(resolved, wav.canonicalize().unwrap());
         assert!(resolve_media_path(&root, "   ").is_err(), "whitespace-only path must still be rejected");
+    }
+
+    #[test]
+    fn a_sample_copied_in_during_a_scan_is_in_the_list_in_the_end() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-refresh-during-scan");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        write_wav(&lib.join("old.wav"), 48_000, 1, 480);
+        let cache = MediaPoolCache::new(scratch.path("cache"));
+        let (listed, wait_listed) = std::sync::mpsc::channel();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        assert!(cache.ensure_scan_with(lib.clone(), false, move |root, cdir, p| {
+            let found = MediaPoolIndex::scan_with_cache(root, cdir, 100, Some(p));
+            listed.send(()).unwrap();
+            held.recv().unwrap();
+            found
+        }));
+        wait_listed.recv().unwrap();
+        write_wav(&lib.join("new.wav"), 48_000, 1, 480);
+        cache.refresh(lib.clone());
+        let_go.send(()).unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while cache.snapshot(&lib).index.is_none_or(|index| index.entry("new.wav").is_none()) {
+            assert!(std::time::Instant::now() < deadline, "the new sample never appears in the list");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }

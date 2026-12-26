@@ -3,6 +3,7 @@ use dawsu_editor::tools::{PointerInput, PointerSurface, ToolTarget};
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 pub(super) struct SamplesRowTarget<'a> {
     composer: &'a mut Composer,
@@ -25,6 +26,17 @@ impl<'a> SamplesRowTarget<'a> {
         }
         input
     }
+
+    /// The lanes that the rows show: a folded layer is on the row of its main lane.
+    fn lanes_on_rows(&self, rows: RangeInclusive<i32>) -> HashSet<SampleIdentity> {
+        let composer = &*self.composer;
+        let on = |lane: &&SampleIdentity| {
+            let shown_on = composer.folded.get(*lane).unwrap_or(lane);
+            let coord = composer.lanes.iter().position(|l| l == shown_on).and_then(|raw| self.row_to_coord.get(&raw));
+            coord.is_some_and(|&coord| rows.contains(&(coord as i32)))
+        };
+        composer.lanes.iter().filter(on).cloned().collect()
+    }
 }
 
 impl ToolTarget for SamplesRowTarget<'_> {
@@ -33,26 +45,27 @@ impl ToolTarget for SamplesRowTarget<'_> {
     fn hit_test(&self, at: &PointerInput) -> Option<HitKey> {
         let coord = usize::try_from(at.row).ok()?;
         let raw = *self.vis.get(coord)?;
-        let mut mapped = *at;
-        mapped.row = raw as i32;
-        ToolTarget::hit_test(self.composer, &mapped)
+        let composer = &*self.composer;
+        let main = composer.lanes.get(raw)?;
+        // The row also shows the hits of its folded layers. Of two that are equally near, the main lane's counts.
+        let layers = (0..composer.lanes.len()).filter(|&row| composer.folded.get(&composer.lanes[row]) == Some(main));
+        let hits = std::iter::once(raw).chain(layers).filter_map(|row| ToolTarget::hit_test(composer, &PointerInput { row: row as i32, ..*at }));
+        let distance = |hit: &HitKey| (composer.item_time(hit).ms() - at.time.ms()).abs();
+        hits.min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
     fn in_range(&self, from: SongTime, to: SongTime, first: i32, last: i32) -> Vec<HitKey> {
         let lo = from.ms().min(to.ms());
         let hi = from.ms().max(to.ms());
+        let all = first == i32::MIN && last == i32::MAX;
+        let lanes = self.lanes_on_rows(first..=last);
         let mut keys = Vec::new();
         for (i, m) in self.composer.hitsounds().moments().iter().enumerate() {
             if m.time().ms() < lo || m.time().ms() > hi {
                 continue;
             }
             for lane in m.hits() {
-                if first == i32::MIN && last == i32::MAX {
-                    keys.push(HitKey { moment: i, lane: lane.clone() });
-                } else if let Some(raw) = self.composer.lanes.iter().position(|l| l == lane)
-                    && let Some(&coord) = self.row_to_coord.get(&raw)
-                    && (first..=last).contains(&(coord as i32))
-                {
+                if all || lanes.contains(lane) {
                     keys.push(HitKey { moment: i, lane: lane.clone() });
                 }
             }

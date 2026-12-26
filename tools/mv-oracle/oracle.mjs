@@ -109,3 +109,7 @@ export async function evaluateCase({ name, beforeDir, afterDir, post, allow = []
     checksOnlyAfter: ranAfter.filter((c) => !ranBefore.includes(c)),
   };
 }
+
+/** What run.mjs exits with: 0 all PASS, 1 any FAIL, 2 any SKIP unless allowed. */
+export const exitCode = (results, allowSkip) =>
+  results.some((r) => r.result === "FAIL") ? 1 : !allowSkip && results.some((r) => r.result === "SKIP") ? 2 : 0;

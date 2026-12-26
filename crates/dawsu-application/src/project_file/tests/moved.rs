@@ -138,6 +138,12 @@ fn read(text: &str) -> OsuFile {
 }
 
 #[test]
+fn a_difficulty_name_keeps_its_own_brackets() {
+    let map = PathBuf::from(format!("{SONG} [Hard [v2]].osu"));
+    assert_eq!(crate::project_file::moved::difficulty_name(&map), "Hard [v2]");
+}
+
+#[test]
 fn a_renamed_difficulty_is_found_whatever_else_changed_in_it() {
     let text = map_text("Hard", 0, hard());
     let moved = map_text("Hard", 0, hard().map(|(time, x)| if time < 2000 { (time, 450) } else { (time, x) }));

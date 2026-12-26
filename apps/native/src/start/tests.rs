@@ -81,6 +81,12 @@ fn the_start_screen_helpers_equal_the_recorded_js() {
 }
 
 #[test]
+fn one_mapset_is_counted_in_the_singular() {
+    assert_eq!(songs_count_label(1, 1, false), "1 mapset");
+    assert_eq!(songs_count_label(1, 0, true), "0 online of 1 mapset");
+}
+
+#[test]
 fn the_songs_filter_helpers_equal_the_recorded_js() {
     let c: Value = serde_json::from_str(include_str!("../cases/start-filters.json")).unwrap();
     for x in c["filters"].as_array().unwrap() {

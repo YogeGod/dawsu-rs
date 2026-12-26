@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeMessage, flatten, diffIssues, evaluateCase, checksThatRan } from "./oracle.mjs";
+import { normalizeMessage, flatten, diffIssues, evaluateCase, checksThatRan, exitCode } from "./oracle.mjs";
 
 const response = (cats, timings = []) => ({
   checks: { 1: { name: "Low volume hit sounding." }, 2: { name: "Too short hit sounds." }, 3: { name: "Unused timing lines." } },
@@ -11,6 +11,14 @@ const response = (cats, timings = []) => ({
   checkTimings: { checks: timings.map((checkName) => ({ checkName })) },
 });
 const muted = (t) => ({ id: 1, level: "Warning", message: `${t} (1) - 10% volume circle, this may be hard to hear over the song.` });
+
+test("a skipped case is no success, unless --allow-skip", () => {
+  const cases = (...results) => results.map((result) => ({ result }));
+  assert.equal(exitCode(cases("PASS", "PASS"), false), 0);
+  assert.equal(exitCode(cases("PASS", "SKIP"), false), 2);
+  assert.equal(exitCode(cases("SKIP", "SKIP"), true), 0);
+  assert.equal(exitCode(cases("FAIL", "SKIP"), true), 1);
+});
 
 test("timestamps stay, other numbers become #", () => {
   assert.equal(normalizeMessage("00:01:500 (2,3) - 10% volume, 1.5x"), "00:01:500 (#,#) - #% volume, #x");

@@ -5,6 +5,27 @@ fn entry(rel: &str) -> MediaSampleEntry {
     crate::browser_query::tests::entry(rel, 100.0)
 }
 
+#[test]
+fn media_roles_and_tag_filters_use_whole_titles_then_file_names() {
+    use crate::media_pool_query::{MediaQuery, query_media_pool};
+
+    for (file, title, expected) in [
+        ("kick.wav", Some("14.5\" Snare"), Role::Snare),
+        ("kick.wav", Some("Hi-Hat 1/2 Open"), Role::Hat),
+        ("kick.wav", Some("Open 1"), Role::Hat),
+        ("kick.wav", Some("Take 1"), Role::Kick),
+        ("snare.wav", None, Role::Snare),
+    ] {
+        let mut sample = entry(file);
+        sample.title = title.map(str::to_owned);
+        let entries = [sample];
+        let role = build_facets(&entries, "Hitsounds").samples[0].role;
+        let query = MediaQuery { tag: Some(expected.label().into()), ..Default::default() };
+        let filtered = query_media_pool(&entries, &query, None, 0);
+        assert_eq!((role, filtered.total_matched), (expected, 1), "{file} with title {title:?}");
+    }
+}
+
 const ANIME: [&str; 8] = [
     "drum-hitnormal.ogg",
     "soft-hitclap.ogg",

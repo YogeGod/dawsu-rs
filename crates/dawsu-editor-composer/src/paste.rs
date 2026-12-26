@@ -5,7 +5,7 @@ use dawsu_hitsounding::{Hitsounds, MomentId};
 /// Whether moment `id` already has the hit a paste of `lane` would place. In default mode a skin
 /// lane is the canonical index-0 lane, and an index-1 skin hit of the same set and sound is the
 /// same default hit.
-fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mode: bool) -> bool {
+pub(crate) fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mode: bool) -> bool {
     let moment = h.moment(id);
     match *lane {
         SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, lane) => {
@@ -47,7 +47,10 @@ impl Composer {
         let clipboard = self.clipboard.paste_at(SongTime::from_ms(at));
         let mut added: Vec<HitKey> = Vec::new();
         let mut skipped = 0;
-        self.apply("Paste hits", |h| {
+        self.move_stroke = None;
+        // Without a new hit the edit is rolled back, so Redo stays. An open drag is not rolled back with it.
+        let joins = self.history.is_transaction_open();
+        let _ = self.history.apply("Paste hits", true, |h| {
             let mut items: Vec<(MomentId, SampleIdentity, i32, Option<String>)> = Vec::new();
             let mut strikes = Vec::new();
             for (time, (lane, v, color, strike)) in clipboard {
@@ -65,6 +68,7 @@ impl Composer {
             added = items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })).collect();
             // Count only hits that exist after the paste, so the report and the selection match.
             added.retain(|key| h.moment(MomentId(key.moment)).has_hit(&key.lane));
+            if added.is_empty() && !joins { Err(()) } else { Ok(()) }
         });
         self.add_edit_lanes(added.iter().map(|key| key.lane.clone()).collect());
         let report = PasteReport { added: added.len(), skipped };

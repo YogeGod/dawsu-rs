@@ -300,12 +300,12 @@ impl DrumMapLibrary {
         if !is_valid_guid(id) {
             return Err("Select a saved custom drum map to remove.".into());
         }
-        let before = self.maps.len();
-        self.maps.retain(|m| m.id != id);
         let path = library_file(data_root, id)?;
         if path.exists() {
             fs::remove_file(&path).map_err(|e| format!("Removing drum map: {e}"))?;
         }
+        let before = self.maps.len();
+        self.maps.retain(|m| m.id != id);
         Ok(self.maps.len() != before)
     }
 

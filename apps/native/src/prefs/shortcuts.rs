@@ -208,7 +208,7 @@ pub(super) fn capture(ctx: &egui::Context, app: &mut Application, state: &mut Pr
     if key == egui::Key::Escape && !modifiers.ctrl && !modifiers.shift && !modifiers.alt {
         return;
     }
-    let Some(key) = crate::input::chord(key, modifiers).map(|chord| chord.combination()) else {
+    let Some(key) = crate::input::pressed_chord(key, modifiers).map(|chord| chord.combination()) else {
         toast("error", "Shortcut", "This key is unavailable for shortcuts.".into());
         return;
     };

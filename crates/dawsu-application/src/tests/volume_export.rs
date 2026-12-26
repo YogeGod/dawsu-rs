@@ -244,6 +244,16 @@ fn export_without_level_curve_is_byte_identical_to_before() {
     assert!(!says(&details, "Level curve"), "{details:?}");
 }
 
+#[test]
+fn export_leaves_a_difficulty_with_a_cleared_scale_curve_alone() {
+    let mut rig = Rig::new("volume-export-cleared-scale", &["Target"]);
+    rig.app.shared_base_set_volume_envelope(None, level(&[(0, 50)])).unwrap();
+    rig.app.shared_base_set_volume_envelope(Some("target.osu"), VolumeEnvelope::default()).unwrap();
+    let options = rig.options(true);
+    rig.export(&options);
+    assert_eq!(digest(&rig.bytes()[0]), BEFORE_PLAIN, "the curve for all difficulties does not reach it");
+}
+
 /// A Level curve over most of the Impetus difficulty.
 fn impetus_curve() -> VolumeEnvelope {
     level(&[(10_000, 40), (60_000, 90), (120_000, 30), (180_000, 70)])

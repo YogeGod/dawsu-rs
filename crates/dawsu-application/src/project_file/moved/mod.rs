@@ -16,6 +16,7 @@ use crate::original_snapshot::snapshot_dir;
 use crate::preferences::recent_key as text;
 use crate::project::Project;
 use dawsu_foundation::display_path;
+use dawsu_foundation::path::difficulty_range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -84,6 +85,9 @@ pub(crate) struct Moved {
 /// The name of a difficulty as its file has it: the part in brackets.
 pub fn difficulty_name(map: &Path) -> String {
     let stem = map.file_stem().unwrap_or_default().to_string_lossy();
+    if let Some(name) = difficulty_range(&stem).filter(|name| name.end + 1 == stem.len() && stem[..name.start - 1].ends_with(' ')) {
+        return stem[name].to_owned();
+    }
     match stem.rsplit_once(" [") {
         Some((_, name)) => name.strip_suffix(']').unwrap_or(name).to_owned(),
         None => stem.into_owned(),

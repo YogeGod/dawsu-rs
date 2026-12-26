@@ -59,7 +59,7 @@ impl WriteWindow {
                 }
                 egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
                     for (i, sound) in sounds.iter().enumerate() {
-                        let name = lanes.rows.iter().find(|row| row.members.contains(&sound.row)).map_or(sound.label.as_str(), |row| row.name.as_str());
+                        let name = lanes.rows.iter().find(|row| row.names(sound.row)).map_or(sound.label.as_str(), |row| row.name.as_str());
                         let ready = matches!(sound.state, MixerWriteState::Ready { .. });
                         let mut on = !self.left_out.contains(&i);
                         ui.horizontal(|ui| {

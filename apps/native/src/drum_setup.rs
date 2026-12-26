@@ -192,6 +192,8 @@ pub fn show_setup_window(
 ) {
     drum_setup_presets::poll_import(app, drums);
     if !state.setup {
+        // A VST3 file can still be read after the window closed.
+        take_drum_pick(ctx, app, state);
         state.setup_ui.presets.reset();
         state.setup_ui.defaults.open = false;
         return;
@@ -358,10 +360,7 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                     let active_is_custom = view.maps.iter().any(|m| m.active && !m.builtin);
                     let rm = sidebar_btn(ui, "🗑", 32.0, active_is_custom, true);
                     rm.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, active_is_custom, "Remove drum map"));
-                    if rm
-                        .on_hover_text(if active_is_custom { "Remove selected custom drum map" } else { "Built-in and pack presets cannot be removed" })
-                        .clicked()
-                    {
+                    if rm.on_hover_text("Remove selected custom drum map").on_disabled_hover_text("Built-in and pack presets cannot be removed").clicked() {
                         // Removing deletes the map's file from disk: ask first (UX review H1).
                         let name = view.maps.iter().find(|m| m.active).map_or_else(|| view.name.clone(), |m| m.name.clone());
                         state.setup_ui.confirm_remove = Some((view.active_id.clone(), name));
@@ -432,7 +431,7 @@ pub(crate) fn vst3_display_name(path: &Path) -> String {
 
 /// Takes a finished "Load VST3 file…" pick: the list learns the plug-in, and its first
 /// instrument loads on the worker. The name of the plug-in still being read, if any.
-fn take_drum_pick(ui: &egui::Ui, app: &mut Application, state: &mut DrumUi) -> Option<String> {
+fn take_drum_pick(ctx: &egui::Context, app: &mut Application, state: &mut DrumUi) -> Option<String> {
     if let Some(done) = app.poll_vst3_pick(Vst3PickFor::DrumKit) {
         if !state.scanning {
             poll_scan(app, state);
@@ -443,13 +442,13 @@ fn take_drum_pick(ui: &egui::Ui, app: &mut Application, state: &mut DrumUi) -> O
         }
     }
     let reading = app.vst3_pick_running(Vst3PickFor::DrumKit).map(vst3_display_name)?;
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    ctx.request_repaint_after(std::time::Duration::from_millis(50));
     Some(reading)
 }
 
 fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi) {
     let p = crate::theme::palette();
-    let reading = take_drum_pick(ui, app, state);
+    let reading = take_drum_pick(ui.ctx(), app, state);
     let loading = app.is_drum_vst_loading();
     let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled()));
     let active_label = if let Some(name) = &reading {

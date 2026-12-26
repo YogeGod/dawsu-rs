@@ -298,7 +298,7 @@ pub fn mode_bar_compact(
     }
 
     let drums_on = enabled && !*keys;
-    let hint = match (compact, enabled) {
+    let hint = match (compact, drums_on) {
         (true, true) => "Drums: Drum Map Setup, which lane each drum plays",
         (true, false) => "Drums: show the lanes as drum rows",
         (false, true) => "Drum Map Setup: which lane each drum plays",

@@ -163,12 +163,7 @@ pub(super) fn build_status(document: &Document, layer: Option<&SharedBaseLayer>)
 
 fn fallback_version_label(diff_path: &Path, file_name: &str) -> String {
     let stem = diff_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    if let (Some(a), Some(b)) = (stem.rfind('['), stem.rfind(']'))
-        && b > a
-    {
-        return stem[a + 1..b].to_string();
-    }
-    file_name.to_string()
+    dawsu_foundation::path::difficulty_range(&stem).map_or(file_name, |version| &stem[version]).to_string()
 }
 
 pub(super) fn compute_diff_projections(

@@ -374,10 +374,5 @@ fn pill_appearance(view: &LiveSyncView, p: &crate::theme::Palette) -> (Color32, 
 }
 
 fn short_diff_label(display_name: &str) -> &str {
-    if let (Some(open), Some(close)) = (display_name.rfind('['), display_name.rfind(']'))
-        && close > open
-    {
-        return &display_name[open..=close];
-    }
-    display_name
+    dawsu_foundation::path::difficulty_range(display_name).map_or(display_name, |name| &display_name[name.start - 1..=name.end])
 }

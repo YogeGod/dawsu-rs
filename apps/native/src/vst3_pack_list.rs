@@ -414,12 +414,14 @@ impl PackDialog {
             .find(|candidate| !self.rows.iter().any(|row| row.target.as_ref() == Some(candidate)))
     }
 
-    /// Gives every selected sound that shares a file a file of its own; the first one keeps it.
+    /// Gives every selected sound that shares a file a file of its own. An unselected sound keeps the
+    /// file; without one, the first selected sound does.
     pub(super) fn separate_files(&mut self) {
         self.error = None;
         for i in self.selected.clone() {
             let Some(file) = self.file_of(i) else { continue };
-            if !(0..i).any(|r| self.file_of(r).as_deref() == Some(file.as_str())) {
+            let keeps_it = |r: usize| r != i && (r < i || !self.selected.contains(&r)) && self.file_of(r).as_deref() == Some(file.as_str());
+            if !(0..self.rows.len()).any(keeps_it) {
                 continue;
             }
             let Some(free) = self.rows[i].target.as_ref().and_then(|t| self.free_target(t, 2)) else {

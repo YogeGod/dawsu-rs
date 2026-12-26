@@ -29,6 +29,8 @@ pub(super) struct Library {
     pub(super) revision: u64,
     refresh: bool,
     refreshing: bool,
+    /// A mapset folder changed: the same question is asked again.
+    expired: bool,
 }
 
 impl Library {
@@ -51,6 +53,14 @@ impl Library {
         self.refresh = true;
     }
 
+    /// Reads the folders that changed, if there was a search before. The result stays on show.
+    pub(super) fn expire(&mut self) {
+        if let Some(cache) = &self.cache {
+            cache.expire();
+            self.expired = true;
+        }
+    }
+
     /// Takes a finished search, and starts the next one when the folder or a filter is another.
     pub(super) fn update(&mut self, ctx: &egui::Context, data_root: &Path, folder: &Path, filters: &Filters) {
         if let Some((rx, _)) = &self.pending {
@@ -70,13 +80,14 @@ impl Library {
         }
         let question = Question { folder: folder.to_path_buf(), filters: filters.clone() };
         let asked = self.pending.as_ref().map(|(_, asked)| asked).or(self.answered.as_ref());
-        if asked != Some(&question) || self.refresh {
+        if asked != Some(&question) || self.refresh || self.expired {
             // Another folder: its songs, or its error, are not the ones on show.
             if self.answered.as_ref().is_some_and(|a| a.folder != question.folder) {
                 (self.result, self.error, self.answered) = (None, None, None);
             }
             let refresh = std::mem::take(&mut self.refresh);
             self.refreshing = refresh;
+            self.expired = false;
             let cache = self.cache.get_or_insert_with(|| SongsIndexCache::new(data_root.to_path_buf())).clone();
             let (tx, rx) = mpsc::channel();
             let (asked, again) = (question.clone(), ctx.clone());

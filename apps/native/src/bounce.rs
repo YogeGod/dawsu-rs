@@ -715,6 +715,34 @@ mod tests {
         assert!(count(&limited) <= count(&all) && count(&limited) >= 1, "{all:?} became {limited:?}");
     }
 
+    #[test]
+    fn kittest_kit_render_preview_on_a_finished_preview_renders_again() {
+        let scratch = Scratch::new("bounce-kit-again");
+        let mut harness = crate::smoke_tests::harness_with_a_drum_vst_kit(&scratch, "dawsu! - Again (Tests) [Test].osu");
+        harness.state_mut().drum_ui.setup = false;
+        harness.state_mut().kit_bounce.show();
+        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(20), |n| n.kit_bounce.review.is_some());
+        // A finished preview has used up its file check.
+        let state = &mut harness.state_mut().kit_bounce;
+        state.review = None;
+        state.samples = two_samples();
+        state.previewed = Some(state.settings());
+        harness.run_steps(3);
+        harness.get_by_label("Render preview").click();
+        // The test instrument has no plug-in behind it, so the render that starts is refused with this message.
+        let refused = "Drum instrument is not loaded.";
+        assert!(harness.query_by_label_contains(refused).is_none());
+        for _ in 0..1000 {
+            harness.step();
+            assert!(harness.query_by_label_contains("Settings changed").is_none(), "no setting was changed");
+            if harness.query_by_label_contains(refused).is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("Render preview did not start a render");
+    }
+
     /// One click stops at the preview when there is something to hear first.
     #[test]
     fn one_click_render_stops_at_a_cut_sound_or_a_kit_that_is_too_big() {

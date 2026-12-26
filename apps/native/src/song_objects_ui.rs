@@ -94,7 +94,10 @@ pub fn hit_test_song_object_click(
                 view.selected_song_points.clear();
                 view.selected_song_points.insert(key);
             }
-            actions.push(Action::SelectSongObject { object, shift });
+            // The object stays selected as long as one of its other points is.
+            if !shift || !view.selected_song_points.iter().any(|point| point.0 == object && *point != key) {
+                actions.push(Action::SelectSongObject { object, shift });
+            }
             actions.push(Action::Seek(time));
             return true;
         }

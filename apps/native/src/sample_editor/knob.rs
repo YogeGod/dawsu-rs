@@ -110,6 +110,7 @@ impl<'a> RotaryKnob<'a> {
         let mut changed = false;
 
         if enabled {
+            let notches = if response.hovered() { super::wheel_notches(ui) } else { 0.0 };
             if response.double_clicked() {
                 let target = self.default_value.clamp(*self.range.start(), *self.range.end());
                 if (*self.value - target).abs() > 1e-5 {
@@ -128,17 +129,14 @@ impl<'a> RotaryKnob<'a> {
                         changed = true;
                     }
                 }
-            } else if response.hovered() {
-                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-                if scroll.abs() > 0.5 {
-                    let fine = ui.input(|i| i.modifiers.shift);
-                    let step = if fine { 0.004 } else { 0.02 } * scroll.signum();
-                    let next_norm = (self.value_to_norm(*self.value) + step).clamp(0.0, 1.0);
-                    let next_val = self.norm_to_value(next_norm);
-                    if (*self.value - next_val).abs() > 1e-5 {
-                        *self.value = next_val;
-                        changed = true;
-                    }
+            } else if notches != 0.0 {
+                let fine = ui.input(|i| i.modifiers.shift);
+                let step = if fine { 0.004 } else { 0.02 } * notches;
+                let next_norm = (self.value_to_norm(*self.value) + step).clamp(0.0, 1.0);
+                let next_val = self.norm_to_value(next_norm);
+                if (*self.value - next_val).abs() > 1e-5 {
+                    *self.value = next_val;
+                    changed = true;
                 }
             }
             if response.hovered() || response.dragged() {

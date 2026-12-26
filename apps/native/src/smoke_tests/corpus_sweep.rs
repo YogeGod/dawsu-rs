@@ -15,19 +15,24 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Opens a staged map, returning `Ok(true)` if loaded as osu!standard, `Ok(false)` if cleanly
-/// rejected as a non-osu!standard mode (taiko/catch/mania), and panicking on unexpected errors.
+/// How dawsu! refuses an osu!taiko or osu!mania difficulty.
+const OTHER_MODE: &str = "dawsu! edits osu!standard and osu!catch difficulties only.";
+
+/// Opens a staged map in the editor. `false` when dawsu! refuses its mode (taiko or mania); any
+/// other error fails the test.
 fn open_or_skip_non_standard(harness: &mut egui_kittest::Harness<'_, crate::Native>, path: PathBuf, hint: &str) -> bool {
     harness.state_mut().app.request_open(path);
     step_until(harness, Duration::from_secs(10), |n| !n.app.is_busy() && (n.scene.is_some() || n.app.error().is_some()));
     harness.run_steps(2);
     if let Some(err) = harness.state().app.error() {
-        if err.contains("osu!standard difficulties only") {
+        if err.contains(OTHER_MODE) {
             return false;
         }
         panic!("[{hint}] unexpected error on open: {err}");
     }
     assert!(harness.state().scene.is_some(), "[{hint}] open finished without scene or error");
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
+    harness.run_steps(2);
     true
 }
 
@@ -53,7 +58,7 @@ fn wait_export_preview(harness: &mut egui_kittest::Harness<'_, crate::Native>, c
         return true;
     }
     if let Some(err) = st.error
-        && err.contains("osu!standard difficulties only")
+        && err.contains(OTHER_MODE)
     {
         return false;
     }

@@ -284,6 +284,8 @@ macro_rules! pass_to_composer {
 
         fn set_range(&mut self, range: Option<dawsu_editor::tools::TimeRange>) {
             ToolTarget::set_range(self.composer, range);
+            // The rows are places on the screen, not the order of the lanes.
+            self.composer.range_lanes = range.map(|r| self.lanes_on_rows(r.from_row..=r.to_row)).unwrap_or_default();
         }
 
         fn open_tool_picker(&mut self, at: &PointerInput) {
@@ -296,6 +298,13 @@ macro_rules! pass_to_composer {
     };
 }
 pub(crate) use pass_to_composer;
+
+impl DrumRowTarget<'_> {
+    /// The lanes of the drums on the rows.
+    fn lanes_on_rows(&self, rows: std::ops::RangeInclusive<i32>) -> HashSet<SampleIdentity> {
+        self.ctx.coord_lanes.iter().zip(0..).filter(|(_, row)| rows.contains(row)).flat_map(|(lanes, _)| lanes.iter().cloned()).collect()
+    }
+}
 
 impl ToolTarget for DrumRowTarget<'_> {
     type Item = HitKey;

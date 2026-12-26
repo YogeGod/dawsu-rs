@@ -28,6 +28,11 @@ struct PlannedBodyEdit {
 }
 
 impl PlannedBodyEdit {
+    /// osu! has the same slider body as dawsu!.
+    fn is_empty(&self) -> bool {
+        self.set.is_none() && self.whistle.is_none() && self.whistle_set.is_none()
+    }
+
     fn apply(&self, hits: &mut Hitsounds) {
         if let Some(set) = self.set {
             hits.set_body_set(self.body_idx, set);
@@ -310,9 +315,7 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     } else {
                         None
                     };
-                    if set_change.is_some() || whistle_change.is_some() || whistle_set_change.is_some() {
-                        body_edits.push(PlannedBodyEdit { body_idx, set: set_change, whistle: whistle_change, whistle_set: whistle_set_change });
-                    }
+                    body_edits.push(PlannedBodyEdit { body_idx, set: set_change, whistle: whistle_change, whistle_set: whistle_set_change });
                 }
                 if !delta.edge_sounds.is_empty()
                     && let Some(object) = matched_body_idx.map(|i| hits.bodies()[i].object()).or_else(|| LiveEditIndex::nearest(&index.slider_heads, start_ms))
@@ -446,18 +449,26 @@ impl Application {
         // Materialize the alternative only for contested bodies. Use the same setters
         // as a real edit so inherited whistle samples are resolved identically.
         let mut alternative = None;
+        let mut observed = false;
         body_edits.retain(|edit| {
             let i = edit.body_idx;
             let body = &hits.bodies()[i];
+            if edit.is_empty() {
+                doc.delivery.body_report(i, body.state(), &body.state());
+                if doc.delivery.protected_bodies.contains(&i) {
+                    doc.delivery.observed_bodies.insert(i, body.state());
+                    observed = true;
+                }
+                return false;
+            }
             if doc.delivery.observed_bodies.get(&i) == Some(&body.state()) || (!doc.delivery.protected_bodies.contains(&i) && !body.is_changed()) {
                 return true;
             }
             let shadow = alternative.get_or_insert_with(|| hits.clone());
             edit.apply(shadow);
-            doc.delivery.body_conflicts.insert(i, shadow.bodies()[i].state());
+            doc.delivery.body_report(i, shadow.bodies()[i].state(), &body.state());
             false
         });
-        let mut observed = false;
         moment_edits.retain(|edit| {
             let id = edit.moment_id;
             let moment = hits.moment(id);
@@ -536,7 +547,9 @@ impl Application {
                 }
             }
             for edit in &body_edits {
-                doc.delivery.observed_bodies.insert(edit.body_idx, doc.composer.hitsounds().bodies()[edit.body_idx].state());
+                let now = doc.composer.hitsounds().bodies()[edit.body_idx].state();
+                doc.delivery.body_report(edit.body_idx, now.clone(), &now);
+                doc.delivery.observed_bodies.insert(edit.body_idx, now);
             }
             for edit in &moment_edits {
                 let snapshot = dawsu_live_sync::MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
@@ -734,6 +747,101 @@ SliderTickRate: 1
         assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Normal));
         app.command("undo");
         assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+    }
+
+    /// The slider of [`LIVE_EDIT_MAP`] as osu!'s editor reports it.
+    fn body_delta(sound_type: i32, sample_set: i32) -> LiveObjectHitsoundDelta {
+        LiveObjectHitsoundDelta { end_time_ms: 2357, kind: LiveObjectKind::Slider, ..circle_delta(2000, sound_type, sample_set) }
+    }
+
+    fn set_drum_body(app: &mut Application) {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Set Drum", |hits| hits.set_body_set(0, SampleSet::Drum));
+    }
+
+    /// The map of [`LIVE_EDIT_MAP`] with Live Sync on and its slider saved as Drum.
+    fn with_a_saved_drum_body(scratch: &Scratch) -> Application {
+        let (mut app, map) = open_map(scratch, "Slider.osu", LIVE_EDIT_MAP);
+        app.shell.preferences.live_sync_enabled = true;
+        app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.plugins.live_sync.set_test_synced(false);
+        set_drum_body(&mut app);
+        app.save();
+        crate::tests::wait(&mut app);
+        assert!(app.document().unwrap().delivery.protected_bodies.contains(&0), "{:?}", app.error());
+        // The slide is Drum now, a whistle would still be Soft.
+        assert!(std::fs::read_to_string(&map).unwrap().contains(",3:2:0:0:"));
+        app
+    }
+
+    /// The saved slider of [`with_a_saved_drum_body`] as osu! reads it from its line.
+    fn saved_body_delta(sound_type: i32) -> LiveObjectHitsoundDelta {
+        LiveObjectHitsoundDelta { addition_set: 2, ..body_delta(sound_type, 3) }
+    }
+
+    #[test]
+    fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
+        let scratch = Scratch::new("confirmed-body");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(2)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! had the saved slider before its change");
+        assert!(app.document().unwrap().composer.hitsounds().bodies()[0].whistle());
+    }
+
+    #[test]
+    fn a_slider_conflict_ends_when_osu_has_the_saved_slider() {
+        let scratch = Scratch::new("settled-body");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
+    }
+
+    #[test]
+    fn a_slider_conflict_ends_when_both_agree_before_a_save() {
+        let scratch = Scratch::new("agreed-body");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        set_drum_body(&mut app);
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1, "Drum here, Normal in osu!");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! has Drum too now");
+    }
+
+    #[test]
+    fn what_osu_does_not_report_of_a_slider_stays_in_the_question() {
+        let scratch = Scratch::new("file-only-volume");
+        let mut app = with_a_saved_drum_body(&scratch);
+        let ours = app.document().unwrap().composer.hitsounds().bodies()[0].state();
+        let SampleIdentity::Standard { set, sound, index } = ours.whistle_lane.clone() else { panic!("{ours:?}") };
+        assert!(ours.volume != 35 && index.get() != 3);
+        let whistle_lane = SampleIdentity::Standard { set, sound, index: CustomIndex::new(3) };
+        // The file of osu! had another volume and another sample number.
+        let in_file = dawsu_hitsounding::BodyState { volume: 35, whistle_lane, ..ours.clone() };
+        app.doc_session.document.as_mut().unwrap().delivery.body_conflicts.insert(0, in_file.clone());
+        let asked = |app: &Application| app.document().unwrap().delivery.body_conflicts.get(&0).cloned();
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        let theirs = asked(&app).unwrap();
+        assert_eq!((theirs.set, theirs.volume), (Some(SampleSet::Normal), 35), "osu! reports the set only");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(asked(&app), Some(in_file), "the set is the same now, the volume and the number are not");
+    }
+
+    #[test]
+    fn keep_dawsu_adds_no_undo_step_and_leaves_redo() {
+        let scratch = Scratch::new("keep-dawsu-redo");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        set_drum_body(&mut app);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
+        app.command("undo");
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+
+        app.resolve_live_sync_conflicts(false);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+        assert_eq!((doc.composer.history.position(), doc.composer.history.can_redo()), (1, true));
     }
 
     #[test]

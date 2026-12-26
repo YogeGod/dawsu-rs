@@ -1,7 +1,23 @@
 //! Turns egui key presses into the `KeyChord` and `Mods` the editor's keymap reads.
 
+use dawsu_application::Application;
 use dawsu_editor::keys::{Key, KeyChord, Mods};
 use eframe::egui;
+
+/// The digits as egui reports them, the key that stands for each one on the number pad, and its
+/// name in the keymap. egui has no keys for the number pad, and Windows has no F26 to F35.
+const NUMBER_PAD: [(egui::Key, egui::Key, Key); 10] = [
+    (egui::Key::Num0, egui::Key::F26, Key::NumPad0),
+    (egui::Key::Num1, egui::Key::F27, Key::NumPad1),
+    (egui::Key::Num2, egui::Key::F28, Key::NumPad2),
+    (egui::Key::Num3, egui::Key::F29, Key::NumPad3),
+    (egui::Key::Num4, egui::Key::F30, Key::NumPad4),
+    (egui::Key::Num5, egui::Key::F31, Key::NumPad5),
+    (egui::Key::Num6, egui::Key::F32, Key::NumPad6),
+    (egui::Key::Num7, egui::Key::F33, Key::NumPad7),
+    (egui::Key::Num8, egui::Key::F34, Key::NumPad8),
+    (egui::Key::Num9, egui::Key::F35, Key::NumPad9),
+];
 
 /// The editor's key for an egui key; `None` for keys the editor has no name for.
 pub fn key(key: egui::Key) -> Option<Key> {
@@ -81,6 +97,8 @@ pub fn key(key: egui::Key) -> Option<Key> {
         E::OpenBracket => Key::OpenBracket,
         E::CloseBracket => Key::CloseBracket,
         E::Backtick => Key::Grave,
+        // Only Windows has the stand-ins; elsewhere these are real keys.
+        other if cfg!(any(windows, test)) => NUMBER_PAD.iter().find(|(_, pad, _)| *pad == other)?.2,
         _ => return None,
     })
 }
@@ -95,8 +113,8 @@ pub fn mods(m: egui::Modifiers) -> Mods {
     mods
 }
 
-/// While `armed`, A to L and Semicolon tap lanes 1 to 10 (no modifiers). The Numpad cannot tap: egui
-/// reads Numpad 1 and the 1 above the letters as the same key, and 1 to 4 pick the tools.
+/// While `armed`, A to L and Semicolon tap lanes 1 to 10 (no modifiers). The Numpad cannot tap: its
+/// keys run their own commands, and one without a command counts as the digit, where 1 to 4 pick the tools.
 pub fn tap_slot(key: egui::Key, modifiers: egui::Modifiers, armed: bool) -> Option<usize> {
     use egui::Key as K;
     if !armed || modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command {
@@ -113,6 +131,74 @@ pub fn tap_slot_chord(chord: &KeyChord) -> bool {
 /// The chord an egui key press makes, for `Application::key`.
 pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord> {
     key(pressed).map(|k| KeyChord::new(k, mods(modifiers)))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The virtual keys that count as down in a window test.
+    pub(crate) static KEYS_DOWN_FOR_TEST: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether the key with this Windows virtual key code is down.
+#[cfg(test)]
+fn key_is_down(code: i32) -> bool {
+    KEYS_DOWN_FOR_TEST.with_borrow(|down| down.contains(&code))
+}
+
+#[cfg(all(windows, not(test)))]
+fn key_is_down(code: i32) -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetKeyState(vkey: i32) -> i16;
+    }
+    // SAFETY: GetKeyState takes any number, holds no pointer and only reads this thread's key state.
+    unsafe { GetKeyState(code) < 0 }
+}
+
+/// Only Windows is asked.
+#[cfg(all(not(windows), not(test)))]
+fn key_is_down(_code: i32) -> bool {
+    false
+}
+
+/// The number pad's stand-in for a pressed digit, when `down` says that its key there is down and
+/// the digit above the letters is not.
+fn number_pad_key(pressed: egui::Key, down: impl Fn(i32) -> bool) -> Option<egui::Key> {
+    let digit = NUMBER_PAD.iter().position(|(digit, ..)| *digit == pressed)?;
+    (down(0x60 + digit as i32) && !down(0x30 + digit as i32)).then_some(NUMBER_PAD[digit].1)
+}
+
+fn number_pad_chord(pressed: egui::Key, modifiers: egui::Modifiers, down: impl Fn(i32) -> bool) -> Option<KeyChord> {
+    chord(number_pad_key(pressed, down).unwrap_or(pressed), modifiers)
+}
+
+/// The chord of a key pressed right now. A digit of the number pad is a key of its own.
+pub fn pressed_chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord> {
+    number_pad_chord(pressed, modifiers, key_is_down)
+}
+
+/// Gives this frame's presses of number pad digits that have a command their own key, so nothing
+/// reads them as digits. Keysounds has only some of the commands. A key held down stops only once: a
+/// second Stop would go to the start.
+pub fn name_number_pad(ctx: &egui::Context, app: &Application, keysounds: bool) {
+    let command = |key, modifiers| {
+        if keysounds {
+            return crate::keysound_keys::shared_command(app, key, modifiers);
+        }
+        app.keymap().commands_for(chord(key, modifiers)?.combination()).next()
+    };
+    ctx.input_mut(|i| {
+        i.events.retain_mut(|event| {
+            if let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event
+                && let Some(pad) = number_pad_key(*key, key_is_down)
+                && let Some(id) = command(pad, *modifiers)
+            {
+                *key = pad;
+                return !(*repeat && id == "stop");
+            }
+            true
+        });
+    });
 }
 
 /// Converts egui's synthetic clipboard events (`Cut`, `Copy`, `Paste`) emitted by winit/eframe
@@ -250,6 +336,14 @@ mod tests {
         assert_eq!(chord(egui::Key::Delete, egui::Modifiers::SHIFT), Some(KeyChord::new(Key::Delete, Mods::SHIFT)));
         assert_eq!(mods(egui::Modifiers { alt: true, ctrl: true, ..Default::default() }), Mods::CTRL.union(Mods::ALT));
         assert_eq!(chord(egui::Key::Copy, egui::Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn a_digit_of_the_number_pad_is_a_key_of_its_own() {
+        let with_down = |down: &[i32]| number_pad_chord(egui::Key::Num1, egui::Modifiers::NONE, |code| down.contains(&code)).unwrap().key;
+        assert_eq!(with_down(&[0x61]), Key::NumPad1);
+        assert_eq!(with_down(&[0x31]), Key::D1);
+        assert_eq!(with_down(&[0x31, 0x61]), Key::D1, "both down");
     }
 
     #[test]

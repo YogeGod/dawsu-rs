@@ -27,10 +27,12 @@ pub struct View {
     /// Where the pointer was last frame while pressing: any change is a move, however slow (egui's
     /// velocity is zero for moves that come far apart).
     pub last_pointer: Option<Pos2>,
-    /// Where a press on the lanes started (its time and screen y), for the box-select rectangle.
+    /// Where a press on the lanes started (its time, and how far below the first row), for the box-select rectangle.
     pub press_at: Option<(f64, f32)>,
     /// The last lane the held press passed over (the row the editor's tools get on a folder row).
     pub last_row: Option<i32>,
+    /// The slot of the folder that the held press started on.
+    pub press_folder: Option<usize>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
     pub mixer_expanded: bool,
@@ -119,6 +121,7 @@ impl Default for View {
             last_pointer: None,
             press_at: None,
             last_row: None,
+            press_folder: None,
             mixer: false,
             mixer_expanded: false,
             mixer_rect: None,
@@ -193,7 +196,7 @@ pub struct Row {
     pub scene_row: usize,
     /// The scene's lane key, which mute and solo name the lane by.
     pub key: String,
-    /// The lanes the row shows (one, or a drum's merged lanes) as scene rows and lane keys.
+    /// The lanes the row shows (one, a drum's merged lanes, or a main lane and its folded layers) as scene rows and lane keys.
     pub members: Vec<usize>,
     pub keys: Vec<String>,
     /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
@@ -238,6 +241,14 @@ pub struct Row {
     pub hit_colors: Vec<Option<[u8; 3]>>,
     /// The sounds of a kit piece this row shows, and which of them each hit is.
     pub piece: Option<PieceHits>,
+}
+
+impl Row {
+    /// Whether the name of the row is that of the lane at scene row `lane`: its own, or that of the
+    /// drum it is a part of. The row of a folded family has the name of its main lane.
+    pub fn names(&self, lane: usize) -> bool {
+        self.scene_row == lane || self.members.contains(&lane) && (!self.family_head || self.piece.is_some())
+    }
 }
 
 /// The lanes that have hits and the header rows that lay them out in sample-set folders.
@@ -409,14 +420,15 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
         }
     }
     for &(layer, main) in &folded {
-        let from = &rows[layer];
-        let from_key = from.colour_key.clone();
+        let from = rows[layer].clone();
         let moved: Vec<_> = (0..from.hits_ms.len())
             .map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h], from.hit_colors.get(h).copied().flatten()))
             .collect();
         let head = &mut rows[main];
-        if !head.member_colour_keys.contains(&from_key) {
-            head.member_colour_keys.push(from_key);
+        head.members.extend(from.members);
+        head.keys.extend(from.keys);
+        if !head.member_colour_keys.contains(&from.colour_key) {
+            head.member_colour_keys.push(from.colour_key);
         }
         let mut all: Vec<_> = (0..head.hits_ms.len())
             .map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h], head.hit_colors.get(h).copied().flatten()))
@@ -431,11 +443,8 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
         head.hit_colors = all.iter().map(|h| h.5).collect();
     }
     let hidden: Vec<usize> = folded.iter().map(|f| f.0).collect();
-    let mut index = 0;
-    rows.retain(|_| {
-        index += 1;
-        !hidden.contains(&(index - 1))
-    });
+    let mut index = 0..;
+    rows.retain(|_| index.next().is_some_and(|i| !hidden.contains(&i)));
 }
 
 /// The lane header's VST tag (Tauri `vstRouted` / `vstBypassed`): lit, dim, or none.
@@ -1243,7 +1252,25 @@ pub fn show(
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
-        let visible_rows = lanes_data.shown();
+        // The rows for the editor's tools, and the row at `y`. A box that starts on a folder gets only the
+        // lanes between the two, the nearest first: row -1 is the folder, and the last one is at `y`.
+        let rows_at = |view: &View, y: f32| -> (Vec<usize>, i32) {
+            let Some(folder) = view.press_folder.filter(|_| view.pressing) else {
+                return (lanes_data.shown(), view.last_row.unwrap_or(-1));
+            };
+            let slot = (((y - rows_top) / ROW_H).max(0.0) as usize).clamp(first_slot, last_slot.max(first_slot));
+            let covered = slot.min(folder)..=slot.max(folder);
+            let lane = |(at, row): (usize, &HeaderRow)| match row {
+                HeaderRow::Lane(i) if covered.contains(&at) => Some(lanes_data.rows[*i].scene_row),
+                _ => None,
+            };
+            let mut rows: Vec<usize> = lanes_data.header.iter().enumerate().filter_map(lane).collect();
+            if slot < folder {
+                rows.reverse();
+            }
+            let row = rows.last().map_or(-1, |&row| row as i32);
+            (rows, row)
+        };
         // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
         // when it leaves the lanes; a folder row has no lane.
         let lane_at = |y: f32, clamp: bool| -> Option<i32> {
@@ -1281,7 +1308,8 @@ pub fn show(
             let fallback = prev_pointer.unwrap_or_else(|| lanes.center());
             let ms = view.ms_of(fallback.x - time_left).max(0.0);
             let in_vol = view.volume_stroke;
-            let row = if in_vol { -1 } else { view.last_row.unwrap_or(-1) };
+            let (visible_rows, row) = rows_at(view, fallback.y);
+            let row = if in_vol { -1 } else { row };
             let right = view.press_right;
             view.pressing = false;
             view.volume_stroke = false;
@@ -1295,8 +1323,8 @@ pub fn show(
                 y: f64::from(fallback.y - rows_top),
                 right,
                 clicks: 1,
-                visible_rows: visible_rows.clone(),
-                value: (in_vol || volume_lane.contains(fallback)).then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
+                visible_rows,
+                value: in_vol.then(|| f64::from(volume_at(fallback.y, volume_lane.top(), volume_lane.height()))),
                 volume_lanes: volume_scope.clone(),
             });
         }
@@ -1305,12 +1333,13 @@ pub fn show(
             // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
             if !view.pressing && (pressed_left || pressed_right) {
                 view.last_row = None;
+                view.press_folder = None;
                 view.press_right = pressed_right;
             }
             if let Some(row) = lane_at(pos.y, true) {
                 view.last_row = Some(row);
             }
-            let row = view.last_row.unwrap_or(-1);
+            let (visible_rows, row) = rows_at(view, pos.y);
             let right = view.press_right;
             let released = if right { released_right } else { released_left };
             // The lane right under the pointer (not clamped), and its rows: a drum row's lanes too.
@@ -1330,7 +1359,8 @@ pub fn show(
                 right,
                 clicks,
                 visible_rows: visible_rows.clone(),
-                value: (in_vol_stroke || volume_lane.contains(pos)).then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
+                // A stroke from the lanes stays on them, also over the volume lane.
+                value: in_vol_stroke.then(|| f64::from(volume_at(pos.y, volume_lane.top(), volume_lane.height()))),
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
@@ -1409,7 +1439,8 @@ pub fn show(
                     1
                 };
                 view.pressing = true;
-                view.press_at = Some((ms, pos.y));
+                view.press_at = Some((ms, pos.y - rows_top));
+                view.press_folder = view.last_row.is_none().then_some(((pos.y - rows_top) / ROW_H).max(0.0) as usize);
                 actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
                 // A click whose press and release land in one frame (a quick tap) still ends its stroke;
                 // otherwise the editor waits for an Up that never comes and ignores the next press.
@@ -1421,7 +1452,7 @@ pub fn show(
                 }
             } else if view.pressing && (released || !any_down) {
                 // A fast stroke can reach its final cell in the release frame.
-                if released && moved && !in_vol_stroke && lanes.contains(pos) && pos.x >= time_left {
+                if released && moved && !in_vol_stroke && (lanes.contains(pos) || volume_lane.contains(pos)) && pos.x >= time_left {
                     actions.push(pointer(dawsu_application::PointerPhase::Move, 1, right));
                 }
                 actions.push(pointer(dawsu_application::PointerPhase::Up, 1, right));
@@ -2139,7 +2170,7 @@ pub fn show(
             Some(dawsu_editor::tools::ToolPreview::Marquee { .. } | dawsu_editor::tools::ToolPreview::RangeBand { .. })
         );
     if let (true, Some((ms, y)), Some(to)) = (marquee && view.pressing, view.press_at, view.last_pointer) {
-        let from = Pos2::new(time_left + view.x_of(ms), y);
+        let from = Pos2::new(time_left + view.x_of(ms), rows_top + y);
         if from.distance(to) > 3.0 {
             let boxed = Rect::from_two_pos(from, to).intersect(lanes);
             painter.rect_filled(boxed, 0.0, p.accent.gamma_multiply(0.08));
@@ -2168,7 +2199,8 @@ pub fn show(
     }
 
     if wave_controls {
-        crate::timeline_paint::drum_guides::overlay(ui, app, view, &view.cache.wave_mipmap, song_row, lanes, song.duration_ms);
+        let audio_ms = app.active_wave_levels().map_or(song.duration_ms, |levels| levels.duration_ms);
+        crate::timeline_paint::drum_guides::overlay(ui, app, view, &view.cache.wave_mipmap, song_row, lanes, audio_ms);
         if crate::timeline_paint::drum_guides::Guides::read(ui.ctx()) != Default::default()
             || ui.input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p)))
         {

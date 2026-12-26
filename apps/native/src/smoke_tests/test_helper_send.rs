@@ -352,3 +352,40 @@ fn a_token_github_refuses_signs_the_tester_out_and_keeps_the_text() {
     let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
     assert!(status.1 && status.0.contains("Sign in again"), "{status:?}");
 }
+
+#[test]
+fn sending_shows_only_while_a_report_is_sent() {
+    let scratch = Scratch::new("helper-send-spinner");
+    let fake = Fake::answering(&[(200, r#"{"device_code":"dc","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","interval":30}"#)]);
+    let mut h = tester(&scratch, Sender::with(cfg(true, false), fake, Arc::new(MemoryStore::default()), false));
+    click(&mut h, SIGN_IN_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the code shows", |p| {
+        matches!(p.panel.report.sender.account, crate::debug_drawer::test_helper::Account::Code(_))
+    });
+    h.run_steps(2);
+    assert!(h.query_by_label("AAAA-BBBB").is_some(), "the code is on screen");
+    assert!(h.query_by_label("Sending…").is_none(), "nothing is sent during a sign-in");
+    with_helper(&h, |p| {
+        p.panel.report.sender.cancel_sign_in();
+        p.panel.report.sender.sending = true;
+    });
+    h.run_steps(2);
+    assert!(h.query_by_label("Sending…").is_some(), "a report is on its way");
+}
+
+#[test]
+fn a_sent_report_says_when_its_picture_did_not_go_up() {
+    let scratch = Scratch::new("helper-send-no-picture");
+    let fake = Fake::answering(&[
+        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/9","number":9,"upload_ticket":"t-9"}"#),
+        (429, r#"{"error":"the daily limit is reached, try tomorrow"}"#),
+    ]);
+    let mut h = tester(&scratch, Sender::with(cfg(false, true), fake.clone(), Arc::new(MemoryStore::default()), false));
+    write(&mut h, "The metronome clicks late");
+    click(&mut h, SHARE_SHOT_LABEL);
+    click(&mut h, NO_ACCOUNT_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the report sent", |p| p.panel.report.sender.sent.is_some());
+    assert_eq!(fake.seen().len(), 2, "the report, then its picture");
+    let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
+    assert_eq!(status, ("Sent! It is issue #9 on GitHub now. Thank you! The picture did not go up. It is in the zip file.".to_owned(), false));
+}

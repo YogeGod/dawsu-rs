@@ -10,16 +10,21 @@ pub struct HintContext<'a> {
     pub has_map: bool,
     /// Open difficulty filename or `[Version].osu` display label when a map is open.
     pub diff_label: Option<&'a str>,
+    /// A project is open: Save writes its file.
+    pub project: bool,
     pub rules: &'a Rules,
 }
 
 /// Plain-English consequence tooltip for an enabled control, when its label alone is not enough.
 pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
     if id == "save" {
-        return Some(match ctx.diff_label {
-            Some(diff) => format!("Writes your edits into {diff} only. Other difficulties stay unchanged."),
-            None => "Writes your edits into the open .osu file only. Other difficulties stay unchanged.".into(),
-        });
+        if ctx.project {
+            return Some("Saves everything in the project file. The map in osu! stays as it is.".into());
+        }
+        let diff = ctx.diff_label.unwrap_or("the open difficulty");
+        return Some(format!(
+            "Saves your hitsounds in {diff} and your keysounds in dawsu!'s own file. Other difficulties change only when \"Also export to my difficulties\" is on."
+        ));
     }
     static_hover(id).map(str::to_string)
 }
@@ -132,7 +137,7 @@ mod tests {
     use super::*;
 
     fn ctx<'a>(has_map: bool, diff_label: Option<&'a str>, rules: &'a Rules) -> HintContext<'a> {
-        HintContext { has_map, diff_label, rules }
+        HintContext { has_map, diff_label, project: false, rules }
     }
 
     #[test]
@@ -166,6 +171,17 @@ mod tests {
             assert!(has_enabled_hover(id), "{id}");
             assert!(enabled_hover(id, &c).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn the_tooltip_of_save_says_what_it_writes() {
+        let rules = Rules::default();
+        let map = ctx(true, Some("Song [Hard].osu"), &rules);
+        let others = "and your keysounds in dawsu!'s own file. Other difficulties change only when \"Also export to my difficulties\" is on.";
+        assert_eq!(enabled_hover("save", &map).unwrap(), format!("Saves your hitsounds in Song [Hard].osu {others}"));
+        assert_eq!(enabled_hover("save", &ctx(true, None, &rules)).unwrap(), format!("Saves your hitsounds in the open difficulty {others}"));
+        let project = HintContext { project: true, ..map };
+        assert_eq!(enabled_hover("save", &project).unwrap(), "Saves everything in the project file. The map in osu! stays as it is.");
     }
 
     #[test]

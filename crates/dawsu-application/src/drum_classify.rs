@@ -6,7 +6,9 @@ use dawsu_hitsounding::{
     Lane,
     drums::{DrumMap, DrumRow, lane_key},
 };
-pub(crate) use dawsu_sample_analysis::drum_classify::classify_sample_tag;
+#[cfg(test)]
+use dawsu_sample_analysis::drum_classify::classify_sample_tag;
+pub(crate) use dawsu_sample_analysis::drum_classify::sample_tag;
 use dawsu_sample_analysis::drum_classify::{
     AcousticFeatures, CORE_SLOTS, ClassifiedRole, DrumRole, classify_audio, extract_features, filename_hint, standard_fallback_role, title_hint,
 };

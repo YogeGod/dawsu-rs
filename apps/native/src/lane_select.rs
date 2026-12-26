@@ -80,7 +80,7 @@ fn header_names(app: &Application) -> Vec<(dawsu_foundation::SampleIdentity, Str
         .iter()
         .enumerate()
         .map(|(scene_row, lane)| {
-            let header = rows.iter().find(|r| r.members == [scene_row]).map(|r| r.name.clone());
+            let header = rows.iter().find(|r| r.scene_row == scene_row).map(|r| r.name.clone());
             let name =
                 header.or_else(|| scene.lanes.get(scene_row).map(|l| l.name.clone())).unwrap_or_else(|| dawsu_application::presentation::scene_lane_key(lane));
             (lane.clone(), name)

@@ -454,6 +454,19 @@ impl SharedBase {
                         }
                         Tab::Volume => {
                             let envelope = app.shared_base_volume_envelope(diff.as_deref());
+                            let whose = match diff.as_deref() {
+                                None if projections.len() > 1 => {
+                                    Some("This curve is for all difficulties. Click a difficulty above to give it its own.".to_owned())
+                                }
+                                Some(file) if !envelope.is_empty() && !app.shared_base_has_own_volume_envelope(file) => projections
+                                    .iter()
+                                    .find(|tab| tab.file == file)
+                                    .map(|tab| format!("This is the curve for all difficulties. A change here is only for [{}].", tab.version)),
+                                _ => None,
+                            };
+                            if let Some(whose) = whose {
+                                ui.label(RichText::new(whose).weak());
+                            }
                             let mut points = envelope.points.clone();
                             let mut changed = false;
                             // Visual volume curve canvas (0–100% over song duration; click to add a point).

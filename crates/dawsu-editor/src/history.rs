@@ -96,7 +96,7 @@ impl<D: Clone> EditHistory<D> {
         let Some(open) = &mut self.open else {
             return Err(EditError::NoOpenTransaction);
         };
-        open.edited = true;
+        let first = !std::mem::replace(&mut open.edited, true);
         open.affects_save |= affects_save;
         self.version += 1;
         match change(&mut self.doc) {
@@ -104,6 +104,10 @@ impl<D: Clone> EditHistory<D> {
             Err(e) => {
                 let open = self.open.take().expect("checked above");
                 self.doc = open.before;
+                if first {
+                    // The document never changed for anyone else.
+                    self.version -= 1;
+                }
                 Err(EditError::Failed(e))
             }
         }

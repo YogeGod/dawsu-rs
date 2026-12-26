@@ -95,14 +95,16 @@ impl Vst3Manager {
         self.scan_cache = ScanCacheStore { cache: Arc::new(Mutex::new(cache)), path: Some(path) };
     }
 
-    /// A full scan's list, plus picked plug-ins outside the search folders (the scan could not
-    /// reach them). The cache learns the scan's answers on a worker (it reads file times).
+    /// A full scan's list, plus the plug-ins it could not reach: outside the search folders, in one
+    /// that is not there (an unplugged drive), or in a folder that cannot be listed. The cache learns
+    /// the scan's answers on a worker (it reads file times) and forgets the plug-ins that are gone.
     pub(crate) fn merge_full_scan(&mut self, report: &Vst3ScanReport) {
-        let dirs = &self.search_dirs;
+        let there: Vec<PathBuf> = self.search_dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
+        let gone = move |path: &Path| there.iter().any(|dir| path.starts_with(dir)) && matches!(path.try_exists(), Ok(false));
         // A plug-in the scan skipped or blocked (a slow first scan past its 10 s, say) keeps
         // the classes a hand pick read for it.
         let not_read = |path: &PathBuf| report.skipped.iter().chain(&report.blocked).any(|s| &s.path == path);
-        let unreached = |path: &PathBuf| !report.discovered_paths.contains(path) && !dirs.iter().any(|d| path.starts_with(d));
+        let unreached = |path: &PathBuf| !report.discovered_paths.contains(path) && !gone(path);
         let mut list: Vec<Vst3PluginInfo> = self.scanned_plugins.iter().filter(|p| unreached(&p.path) || not_read(&p.path)).cloned().collect();
         merge_plugins(&mut list, report.plugins.clone());
         self.scanned_plugins = list;
@@ -112,12 +114,15 @@ impl Vst3Manager {
         for plugin in &report.plugins {
             by_path.entry(plugin.path.clone()).or_default().push(plugin.clone());
         }
-        if by_path.is_empty() {
-            return;
-        }
+        // Skipped and blocked plug-ins were found too, so they stay.
+        let found = report.discovered_paths.clone();
         let cache = Arc::clone(&self.scan_cache.cache);
         std::thread::spawn(move || {
             let mut cache = lock(&cache);
+            let removed = cache.retain(|path| found.iter().any(|f| f == path) || !gone(path));
+            if !removed && by_path.is_empty() {
+                return;
+            }
             for (plugin_path, plugins) in by_path {
                 cache.insert(&plugin_path, plugins);
             }
@@ -156,6 +161,8 @@ impl Vst3Manager {
         if self.pick.running.is_some() {
             return Err("Wait for the VST3 being read to finish.".into());
         }
+        // This picker asks for another one now.
+        self.pick.done.take_if(|done| done.for_ == for_);
         let path = normalize_picked_vst3(picked);
         let host = self.host_executable();
         let cache = Arc::clone(&self.scan_cache.cache);
@@ -230,5 +237,71 @@ mod tests {
         let report = manager.scan_plugins().unwrap();
         assert_eq!(report.blocked.len(), 1);
         assert_eq!(manager.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Slow Sampler"]);
+    }
+
+    #[test]
+    fn an_uninstalled_plugin_stays_away_after_a_restart() {
+        let scratch = Scratch::new("vst3-uninstalled");
+        let library = scratch.path("library");
+        let stays = moduleinfo_bundle(&library, "Stays");
+        let gone = moduleinfo_bundle(&library, "Gone");
+        let start = || {
+            Vst3Manager::with_search_dirs(vec![library.clone()])
+                .with_host_executable(scratch.path("missing-host.exe"))
+                .with_blacklist_path(scratch.path("data").join("vst3-blacklist.json"))
+        };
+        // The scan writes its file on a thread, which holds the cache until it is done.
+        let listed_after_restart = |manager: &Vst3Manager| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(3);
+            while Arc::strong_count(&manager.scan_cache.cache) > 1 {
+                assert!(std::time::Instant::now() < deadline, "the scan never finished its file");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let mut names: Vec<String> = start().scanned_plugins().iter().map(|p| p.name.clone()).collect();
+            names.sort_unstable();
+            names
+        };
+        let mut manager = start();
+        manager.scan_plugins().unwrap();
+        assert_eq!(listed_after_restart(&manager), ["Gone", "Stays"]);
+
+        std::fs::remove_dir_all(&gone).unwrap();
+        manager.scan_plugins().unwrap();
+        assert_eq!(listed_after_restart(&manager), ["Stays"]);
+
+        // A library on a drive that is not there loses nothing.
+        let away = scratch.path("away");
+        std::fs::rename(&library, &away).unwrap();
+        manager.scan_plugins().unwrap();
+        assert_eq!(manager.scanned_plugins().len(), 1);
+        std::fs::rename(&away, &library).unwrap();
+        assert_eq!(listed_after_restart(&manager), ["Stays"]);
+
+        // Nor do folders that are there but cannot be listed, the library itself or one in it.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            let vendor = library.join("Vendor");
+            let deep = moduleinfo_bundle(&vendor, "Deep");
+            manager.scan_plugins().unwrap();
+            for folder in [&library, &vendor] {
+                let held = std::fs::File::options().read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder).unwrap();
+                assert!(folder.is_dir() && std::fs::read_dir(folder).is_err());
+                manager.scan_plugins().unwrap();
+                assert_eq!(manager.scanned_plugins().len(), 2, "{folder:?}");
+                assert_eq!(listed_after_restart(&manager), ["Deep", "Stays"], "{folder:?}");
+                drop(held);
+            }
+            std::fs::remove_dir_all(&deep).unwrap();
+            manager.scan_plugins().unwrap();
+            assert_eq!(listed_after_restart(&manager), ["Stays"]);
+        }
+
+        // The last one goes too, although the scan finds nothing at all.
+        std::fs::remove_dir_all(&stays).unwrap();
+        manager.scan_plugins().unwrap();
+        assert!(manager.scanned_plugins().is_empty());
+        assert!(listed_after_restart(&manager).is_empty());
     }
 }

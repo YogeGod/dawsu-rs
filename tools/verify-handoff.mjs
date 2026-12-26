@@ -45,6 +45,11 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Embedded by a dawsu-test-helper test, although it sits outside every crate.
 const MOCKUP_TEMPLATE = ".agents/skills/test-helper/mockup-template.html";
 
+// The structure tests in dawsu-test-support scan the files that make a release.
+function isReleaseFile(path) {
+  return /^(?:tools\/package-[^/]+\.(?:ps1|sh)|installer\/.+|\.github\/workflows\/(?:release|checks)\.yml)$/.test(path);
+}
+
 export function isRustAffectingPath(filePath) {
   const normalized = String(filePath ?? "")
     .replaceAll("\\", "/")
@@ -58,7 +63,7 @@ export function isRustAffectingPath(filePath) {
     (/^(?:crates|apps|native)\//.test(normalized) && !normalized.endsWith(".md")) ||
     normalized === MOCKUP_TEMPLATE ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
-    normalized === "installer/dawsu.iss" ||
+    isReleaseFile(normalized) ||
     normalized === "tools/semver-pe.ps1"
   ) {
     return true;
@@ -150,6 +155,11 @@ export function affectedPackages(changedPaths, packages) {
     // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
     if (path === MOCKUP_TEMPLATE || path.startsWith("apps/native/assets/fonts/")) return null;
     const dir = path.match(/^(?:crates|apps)\/[^/]+(?=\/)/)?.[0];
+    // The updater's tests read dawsu.iss as well.
+    if (isReleaseFile(path) && path !== "installer/dawsu.iss") {
+      affected.add("dawsu-test-support");
+      continue;
+    }
     if (!dir) {
       if (path.endsWith(".md") || /^(?:docs|\.claude|\.agents|\.github)\//.test(path)) continue;
       return null; // Cargo.toml, Cargo.lock, tests/fixtures, assets, native, tools and the like

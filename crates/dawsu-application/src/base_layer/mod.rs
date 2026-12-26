@@ -137,7 +137,7 @@ pub struct SharedBaseLayer {
     #[serde(default)]
     pub volume_envelope: VolumeEnvelope,
     /// Optional per-difficulty green-line-only volume envelopes overriding `volume_envelope`.
-    #[serde(default)]
+    #[serde(default, with = "store::own_curves")]
     pub volume_envelopes_by_diff: BTreeMap<String, VolumeEnvelope>,
 }
 

@@ -722,15 +722,19 @@ impl Application {
                     doc.delivery.noted_bodies.remove(i);
                 }
             }
-            let _ = doc.composer.history.apply("Resolve osu! sync conflicts", take_osu, |h| {
-                if take_osu {
+            if take_osu {
+                let _ = doc.composer.history.apply("Resolve osu! sync conflicts", true, |h| {
                     for (i, state) in bodies {
                         h.set_body_state(i, state);
                     }
-                }
-                apply_conflict_resolution(h, &conflicts, take_osu);
-                Ok::<_, std::convert::Infallible>(())
-            });
+                    apply_conflict_resolution(h, &conflicts, true);
+                    Ok::<_, std::convert::Infallible>(())
+                });
+            } else {
+                // The conflict blocked the automatic save: the next poll starts it again.
+                self.plugins.live_sync.last_observed_edit_version = None;
+                self.plugins.live_sync.auto_push_last_failed_version = None;
+            }
         }
         let hits = if count == 1 { "1 hit".to_string() } else { format!("{count} hits") };
         if take_osu {

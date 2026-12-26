@@ -533,7 +533,7 @@ pub fn classify_sample_tag(filename: &str, features: Option<AcousticFeatures>) -
     sample_tag(None, filename, features)
 }
 
-pub(crate) fn sample_tag(title: Option<&str>, filename: &str, features: Option<AcousticFeatures>) -> &'static str {
+pub fn sample_tag(title: Option<&str>, filename: &str, features: Option<AcousticFeatures>) -> &'static str {
     let role = title.and_then(title_hint).or_else(|| hint_for_name(filename, features.is_some())).or_else(|| features.map(classify_audio));
     match role {
         Some(ClassifiedRole::Fixed(DrumRole::Kick)) => "Kick",

@@ -103,8 +103,7 @@ impl Application {
         let composer = &self.doc_session.document.as_ref().expect("open document").composer;
         let time = composer.snap(SongTime::from_ms(at)).ms();
         if composer.is_set_placed_at(time, &set.id, 5.0) {
-            self.shell.status = format!("\"{}\" is already placed here.", set.name);
-            return Ok(());
+            return Err(format!("\"{}\" is already placed here.", set.name));
         }
         // Written once, just before the first mapset write; taken back if that write fails.
         let mut library_copy = Some(library_target(&library, file, &bytes, &set)?);
@@ -1375,8 +1374,8 @@ pub(crate) mod tests {
         save(&mut app, &f);
         // A changed copy would make a new snapshot; placing on the same moment is refused first.
         std::fs::write(f.map.with_file_name("drum-hitnormal2.wav"), wav(1)).unwrap();
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        assert!(app.shell.status.contains("already placed"), "{}", app.shell.status);
+        let refused = app.place_sound_set_file(&map, &f.set).unwrap_err();
+        assert!(refused.contains("already placed"), "{refused}");
         assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap2.wav", "drum-hitnormal2.wav"]);
         // A refusal before any write also leaves the library alone.
         let g = fixture("place-refused-library");
@@ -2400,6 +2399,21 @@ Mode:0
         assert_eq!(app.place_library_sound_set(&map, SET_ID).unwrap_err(), "Still reading the saved hits. Try again.");
         listed(&app);
         app.place_library_sound_set(&map, SET_ID).unwrap();
+    }
+
+    #[test]
+    fn placing_a_saved_hit_twice_at_the_same_time_says_so() {
+        let f = fixture("place-twice");
+        let mut app = app(&f);
+        let map = open(&mut app, &f.map);
+        write_library_set(&f, "Kick and clap.dawsuset", SET_ID, "Kick and clap", 2);
+        listed(&app);
+        app.seek(1000.0);
+        let steps = |app: &Application| app.document().unwrap().composer.history.position();
+        let before = steps(&app);
+        app.place_library_sound_set(&map, SET_ID).unwrap();
+        assert_eq!(app.place_library_sound_set(&map, SET_ID), Err("\"Kick and clap\" is already placed here.".to_string()));
+        assert_eq!(steps(&app), before + 1, "one step to undo");
     }
 
     #[test]

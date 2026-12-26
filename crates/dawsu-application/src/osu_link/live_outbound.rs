@@ -4,6 +4,7 @@
 //! - Opt-in foreground-verified `Space` Play/Pause using `osu_link`'s [`OsuWindowSystem`] guards.
 
 use super::{OsuWindowSystem, normalize_title_part, strip_osu_window_prefix};
+use dawsu_foundation::path::difficulty_range;
 use std::path::Path;
 #[cfg(windows)]
 use std::sync::Mutex;
@@ -189,25 +190,25 @@ pub(super) fn window_title_matches_expected(window_title: &str, expected_map_tit
         return false;
     }
 
-    if let (Some(eo), Some(ec)) = (expected.rfind('['), expected.rfind(']'))
-        && ec > eo + 1
-        && expected[ec + 1..].trim().is_empty()
+    if let Some(exp) = difficulty_range(expected)
+        && !exp.is_empty()
+        && expected[exp.end + 1..].trim().is_empty()
     {
-        let exp_version = normalize_title_part(&expected[eo + 1..ec]);
-        let exp_song = normalize_title_part(&expected[..eo]);
+        let exp_song = normalize_title_part(&expected[..exp.start - 1]);
+        let exp_version = normalize_title_part(&expected[exp]);
         if exp_version.is_empty() {
             return false;
         }
-        let (Some(wo), Some(wc)) = (rest.rfind('['), rest.rfind(']')) else {
+        let Some(win) = difficulty_range(rest) else {
             return false;
         };
-        if wc <= wo + 1 || !rest[wc + 1..].trim().is_empty() {
+        if win.is_empty() || !rest[win.end + 1..].trim().is_empty() {
             return false;
         }
-        if normalize_title_part(&rest[wo + 1..wc]) != exp_version {
+        let win_song = normalize_title_part(&rest[..win.start - 1]);
+        if normalize_title_part(&rest[win]) != exp_version {
             return false;
         }
-        let win_song = normalize_title_part(&rest[..wo]);
         return exp_song.is_empty() || win_song.contains(&exp_song);
     }
 

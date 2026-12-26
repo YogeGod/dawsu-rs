@@ -84,12 +84,13 @@ impl Composer {
                     hits.remove_hit(MomentId(key.moment), &key.lane);
                 }
             }
-            let mut destinations = Destinations::new(hits);
+            let mut destinations = Destinations::new(hits, default_mode);
             let mut touched = BTreeSet::new();
             for (key, moved) in &mut values {
                 if let Some((time, volume, color)) = moved {
-                    key.moment = destinations.place(hits, *time, key.lane.clone(), *volume, color, 0.0).0;
-                    touched.insert((key.moment, *volume));
+                    let (moment, skin_volume) = destinations.place(hits, *time, key.lane.clone(), *volume, color, 0.0);
+                    key.moment = moment.0;
+                    touched.extend(skin_volume.map(|volume| (key.moment, volume)));
                 }
             }
             if default_mode {
@@ -150,11 +151,11 @@ impl Composer {
             for (.., key) in &originals {
                 hits.remove_hit(MomentId(key.moment), &key.lane);
             }
-            let mut destinations = Destinations::new(hits);
+            let mut destinations = Destinations::new(hits, default_mode);
             let mut touched = BTreeSet::new();
             for (_, volume, color, key) in &originals {
-                let moment = destinations.place(hits, target, key.lane.clone(), *volume, color, 5.0).0;
-                touched.insert((moment, *volume));
+                let (MomentId(moment), skin_volume) = destinations.place(hits, target, key.lane.clone(), *volume, color, 5.0);
+                touched.extend(skin_volume.map(|volume| (moment, volume)));
                 selected.push(HitKey { moment, lane: key.lane.clone() });
             }
             if default_mode {
@@ -272,20 +273,15 @@ impl Composer {
         self.offset_hits(&originals, &shifts, false, "Repeat hits")
     }
 
-    pub fn edit_marked_range(&mut self, operation: RangeOperation, offset: f64, rows: Option<&[usize]>) -> bool {
+    pub fn edit_marked_range(&mut self, operation: RangeOperation, offset: f64) -> bool {
         let Some(range) = self.range else {
             return false;
         };
         if !offset.is_finite() {
             return false;
         }
-        let originals = if let Some(rows) = rows {
-            let lanes: HashSet<_> = rows.iter().filter_map(|row| self.lanes.get(*row)).collect();
-            self.in_range(range.from, range.to, i32::MIN, i32::MAX).into_iter().filter(|key| lanes.contains(&key.lane)).collect()
-        } else {
-            self.in_range(range.from, range.to, range.from_row, range.to_row)
-        };
-        let originals: Vec<_> = originals.into_iter().filter(|key| self.hitsounds().moments()[key.moment].time().ms() < range.to.ms()).collect();
+        let marked = |key: &HitKey| self.range_lanes.contains(&key.lane) && self.hitsounds().moments()[key.moment].time().ms() < range.to.ms();
+        let originals: Vec<_> = self.in_range(range.from, range.to, i32::MIN, i32::MAX).into_iter().filter(marked).collect();
         match operation {
             RangeOperation::Copy => self.offset_hits(&originals, &[offset], false, "Copy range"),
             RangeOperation::Move => self.offset_hits(&originals, &[offset], true, "Move range"),
@@ -326,13 +322,13 @@ impl Composer {
                     hits.remove_hit(MomentId(key.moment), &key.lane);
                 }
             }
-            let mut destinations = Destinations::new(hits);
+            let mut destinations = Destinations::new(hits, default_mode);
             let mut touched = BTreeSet::new();
             for shift in shifts {
                 for (key, time, volume, color) in &originals {
                     let lane = key.lane.clone();
-                    let moment = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color, 5.0).0;
-                    touched.insert((moment, *volume));
+                    let (MomentId(moment), skin_volume) = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color, 5.0);
+                    touched.extend(skin_volume.map(|volume| (moment, volume)));
                     selected.push(HitKey { moment, lane });
                 }
             }
@@ -499,10 +495,11 @@ fn scaled_volume(volume: i32, percent: f64) -> i32 {
 struct Destinations {
     exact: BTreeMap<EditTime, MomentId>,
     objects: BTreeMap<EditTime, MomentId>,
+    default_mode: bool,
 }
 
 impl Destinations {
-    fn new(hits: &Hitsounds) -> Self {
+    fn new(hits: &Hitsounds, default_mode: bool) -> Self {
         let mut exact = BTreeMap::new();
         let mut objects = BTreeMap::new();
         for (index, moment) in hits.moments().iter().enumerate() {
@@ -515,9 +512,12 @@ impl Destinations {
                 exact.entry(key).or_insert(id);
             }
         }
-        Self { exact, objects }
+        Self { exact, objects, default_mode }
     }
 
+    /// In Default mode a hit with a sound of the skin takes over the volume of the skin hits that are
+    /// there, as with Paste. Returns the moment, and that volume when it got a new one of them: only
+    /// then the caller puts the skin hits there in order.
     fn place(
         &mut self,
         hits: &mut Hitsounds,
@@ -526,7 +526,7 @@ impl Destinations {
         volume: i32,
         style: &(Option<String>, Option<dawsu_hitsounding::model::DrumStrike>),
         tolerance: f64,
-    ) -> MomentId {
+    ) -> (MomentId, Option<i32>) {
         let key = EditTime(time);
         let id = self
             .exact
@@ -543,13 +543,18 @@ impl Destinations {
                 self.exact.insert(key, id);
                 id
             });
-        if !hits.moment(id).has_hit(&lane) {
+        let skin = |lane: &SampleIdentity| self.default_mode && crate::default_mode::is_default_skin_lane(hits, lane);
+        let moment = hits.moment(id);
+        let skin_volume = skin(&lane).then(|| moment.hits().find(|lane| skin(lane)).map_or(volume, |lane| moment.hit_volume(lane)));
+        let volume = skin_volume.unwrap_or(volume);
+        let new = !crate::paste::already_there(hits, id, &lane, self.default_mode);
+        if new {
             hits.add_hit_with_volume_and_color(id, lane.clone(), volume, style.0.as_deref());
             if let Some(strike) = &style.1 {
                 hits.set_strike(id, &lane, strike.clone());
             }
         }
-        id
+        (id, skin_volume.filter(|_| new))
     }
 }
 

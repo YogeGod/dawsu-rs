@@ -18,7 +18,7 @@ Press F2 anytime to see every difficulty of your mapset under the song. Diamonds
 
 ![Step 2: Safe Saving, Automatic Backups & Export](../tour-extended/step-02-ext-02-safe-save-export.png)
 
-Opening a map never modifies disk files. Save (Ctrl+S) writes only the active .osu file after backing up the previous version out of your Songs folder, and Export… shows how many hits every other difficulty gets before it writes anything.
+Opening a map never modifies disk files. Save (Ctrl+S) writes the open difficulty after backing up the previous version out of your Songs folder. The other difficulties change only when "Also export to my difficulties" is on beside Save. Export… shows how many hits every other difficulty gets before it writes anything.
 
 ## Chapter 2 · Top Bar & Transport
 
@@ -126,7 +126,7 @@ Review and edit everything about the active track or selected hits: sample set, 
 
 ![Step 19: Built-In Sample Editor & Map Preview](../tour-extended/step-19-ext-19-sample-editor-preview.png)
 
-Expand Sample & Routing to open the built-in Sample Editor (trim, fade, pitch/stretch, 3-band EQ, transient punch, compressor, and two-sample Layer B blending). Expand Map Preview to watch live gameplay with osu! default or custom skin playback.
+Expand Sample & Routing to open the built-in Sample Editor (trim, fade, pitch/stretch, 4-band EQ, transient punch, compressor, and two-sample Layer B blending). Expand Map Preview to watch live gameplay with osu! default or custom skin playback.
 
 ## Chapter 6 · Mix & Media
 

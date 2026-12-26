@@ -641,14 +641,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
 }
 
 /// `reviewMixSections`: the .wav files as sections (new and reused apart), each with its index
-/// among all mixes for audition; the volume lines, and the details without them (they show once,
-/// under Volumes).
+/// among all mixes for audition; the volume lines, and the details without them and without the
+/// sample warnings (both show on their own).
 #[expect(clippy::type_complexity, reason = "the three lists the Tauri helper returns")]
 pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Vec<(String, Option<usize>)>)>, Vec<String>, Vec<String>) {
     let strings = |key: &str| -> Vec<String> { review[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
     let mixes = strings("mixes");
     let volumes = strings("volumeSummary");
-    let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line)).collect();
+    let warnings = strings("sampleWarnings");
+    let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line) && !warnings.contains(line)).collect();
     let rows = |paths: Vec<String>| -> Vec<(String, Option<usize>)> {
         paths
             .into_iter()
@@ -752,6 +753,13 @@ mod review_tests {
         let warning = "hot-cymbal.wav reaches +0.5 dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.";
         assert_eq!(review_sample_warnings(&json!({ "sampleWarnings": [warning] })), vec![warning.to_string()]);
         assert!(review_sample_warnings(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_warning_about_a_new_mix_shows_once() {
+        let warning = "hot-cymbal.wav reaches +0.5 dBTP";
+        let review = json!({ "details": ["Copy from Hard", warning], "sampleWarnings": [warning] });
+        assert_eq!(review_mix_sections(&review).2, ["Copy from Hard"], "the warning has its own line already");
     }
 
     #[test]

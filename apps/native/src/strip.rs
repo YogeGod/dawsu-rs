@@ -200,10 +200,7 @@ pub enum Ask {
 /// A difficulty's tab label: the version in the file name's brackets (Tauri `diffLabel`).
 pub fn label(path: &std::path::Path) -> String {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    match (name.rfind('['), name.rfind(']')) {
-        (Some(a), Some(b)) if b > a => name[a + 1..b].to_string(),
-        _ => name,
-    }
+    dawsu_foundation::path::difficulty_range(&name).map(|version| name[version].to_string()).unwrap_or(name)
 }
 
 fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> bool {

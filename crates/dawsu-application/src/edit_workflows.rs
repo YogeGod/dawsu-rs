@@ -14,7 +14,6 @@ pub enum TimelineEdit {
     Range {
         operation: RangeOperation,
         offset: f64,
-        rows: Option<Vec<usize>>,
     },
     Scale {
         scope: VolumeScope,
@@ -69,7 +68,7 @@ impl Application {
                 false
             }),
             TimelineEdit::Repeat { copies, gap_steps } => composer.repeat_selected(copies, gap_steps),
-            TimelineEdit::Range { operation, offset, rows } => composer.edit_marked_range(operation, offset, rows.as_deref()),
+            TimelineEdit::Range { operation, offset } => composer.edit_marked_range(operation, offset),
             TimelineEdit::Scale { scope, low, high, percent } => composer.scale_by_volume(scope, low, high, percent),
         };
         if let Some(why) = refused {

@@ -48,6 +48,9 @@ impl Application {
             self.bump_view_revision();
         }
         self.plugins.vst3.spawn_pick(picked, for_)?;
+        if for_ == Vst3PickFor::DrumKit {
+            self.plugins.drum_pick_generation = self.plugins.drum_vst_generation;
+        }
         self.bump_view_revision();
         Ok(())
     }
@@ -57,12 +60,14 @@ impl Application {
         self.plugins.vst3.pick_running(for_)
     }
 
-    /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list.
+    /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list. One for the drums
+    /// does no more than that when another map or another instrument came since.
     pub fn poll_vst3_pick(&mut self, for_: Vst3PickFor) -> Option<Vst3PickDone> {
         if self.plugins.vst3.drain_pick() {
             self.bump_view_revision();
         }
-        self.plugins.vst3.poll_pick(for_)
+        let done = self.plugins.vst3.poll_pick(for_);
+        done.filter(|_| for_ != Vst3PickFor::DrumKit || self.plugins.drum_pick_generation == self.plugins.drum_vst_generation)
     }
 
     /// Shows every queued plug-in warning on the status line (main thread). Called on every
@@ -163,6 +168,55 @@ mod tests {
 
         let next = Vst3Manager::with_search_dirs(Vec::new()).with_blacklist_path(data.join("vst3-blacklist.json"));
         assert_eq!(next.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Pick Synth"]);
+    }
+
+    #[test]
+    fn a_plugin_picked_for_the_drums_of_another_map_only_joins_the_list() {
+        let scratch = Scratch::new("vst3-late-pick");
+        let bundle = moduleinfo_bundle(&scratch.path("elsewhere"), "Late Kit");
+        let map = scratch.path("next.osu");
+        std::fs::write(&map, crate::tests::sample_osu("Hard", &["256,192,1000,1,0,0:0:0:0:"])).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.plugins.vst3 = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-host.exe"));
+        app.spawn_vst3_pick(&bundle, Vst3PickFor::DrumKit).unwrap();
+        crate::tests::open(&mut app, map);
+        for _ in 0..500 {
+            assert!(app.poll_vst3_pick(Vst3PickFor::DrumKit).is_none(), "it would replace the instrument of the map that is open now");
+            if app.vst3_pick_running(Vst3PickFor::DrumKit).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.plugins.vst3.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Late Kit"]);
+    }
+
+    #[test]
+    fn a_late_plugin_for_the_drums_does_not_come_back_with_the_next_pick() {
+        for next in [Vst3PickFor::KeysoundTrack(1), Vst3PickFor::DrumKit] {
+            let scratch = Scratch::new("vst3-late-pick-next");
+            let late = moduleinfo_bundle(&scratch.path("a"), "Late Kit");
+            let chosen = moduleinfo_bundle(&scratch.path("b"), "Next");
+            let mut app = Application::headless_with_projects(scratch.path("data"));
+            app.plugins.vst3 = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-host.exe"));
+            let finished = |app: &mut Application, for_| {
+                for _ in 0..500 {
+                    app.plugins.vst3.drain_pick();
+                    if app.vst3_pick_running(for_).is_none() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("the pick did not finish");
+            };
+            // It is read while no window takes it, and then another map or instrument comes.
+            app.spawn_vst3_pick(&late, Vst3PickFor::DrumKit).unwrap();
+            finished(&mut app, Vst3PickFor::DrumKit);
+            app.plugins.drum_vst_generation += 1;
+            app.spawn_vst3_pick(&chosen, next).unwrap();
+            assert_eq!(app.poll_vst3_pick(Vst3PickFor::DrumKit).filter(|done| done.path == late), None, "{next:?}");
+            finished(&mut app, next);
+            assert_eq!(app.poll_vst3_pick(next).map(|done| done.path), Some(chosen), "{next:?}");
+        }
     }
 
     #[test]

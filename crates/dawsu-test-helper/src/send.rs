@@ -379,6 +379,11 @@ pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Repor
 /// where the relay adds it to that issue. A failed picture upload does not fail the report: the
 /// picture is still in the zip file.
 pub fn send_anonymous(t: &dyn Transport, cfg: &Config, report: &Report) -> Result<Sent, SendError> {
+    send_anonymous_with_picture(t, cfg, report).map(|(sent, _)| sent)
+}
+
+/// [`send_anonymous`], and whether a picture that belongs to the report did not go up.
+pub fn send_anonymous_with_picture(t: &dyn Transport, cfg: &Config, report: &Report) -> Result<(Sent, bool), SendError> {
     #[derive(Deserialize)]
     struct Answer {
         #[serde(flatten)]
@@ -394,10 +399,11 @@ pub fn send_anonymous(t: &dyn Transport, cfg: &Config, report: &Report) -> Resul
     });
     let res = relay(t, cfg, "report", json)?;
     let answer: Answer = serde_json::from_str(&res.body).map_err(|_| SendError::Other("The report was sent, but the relay did not say where it is.".into()))?;
-    if let (true, Some(ticket), Some(png)) = (upload, answer.upload_ticket, report.screenshot_png.as_deref()) {
-        let _ = relay(t, cfg, "media", serde_json::json!({ "ticket": ticket, "png": base64(png) }));
-    }
-    Ok(answer.sent)
+    let uploaded = match (upload, answer.upload_ticket, report.screenshot_png.as_deref()) {
+        (true, Some(ticket), Some(png)) => relay(t, cfg, "media", serde_json::json!({ "ticket": ticket, "png": base64(png) })).is_ok(),
+        _ => false,
+    };
+    Ok((answer.sent, upload && !uploaded))
 }
 
 fn relay(t: &dyn Transport, cfg: &Config, path: &str, json: serde_json::Value) -> Result<Response, SendError> {
@@ -406,10 +412,16 @@ fn relay(t: &dyn Transport, cfg: &Config, path: &str, json: serde_json::Value) -
         .map_err(SendError::Other)?;
     match res.status {
         200 | 201 => Ok(res),
+        429 if is_daily_limit(&res.body) => Err(SendError::Other("The dawsu! report relay has reached its limit for today. Try again tomorrow.".into())),
         429 => Err(SendError::TooMany),
         413 => Err(SendError::Other("The report is too big to send. Untick the crash log or the screenshot.".into())),
         s => Err(SendError::Other(format!("The report relay did not take it (error {s})."))),
     }
+}
+
+/// The relay answers 429 for its limit per minute and for the one of the day; its `error` says which.
+fn is_daily_limit(answer: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(answer).is_ok_and(|a| a["error"].as_str().is_some_and(|e| e.contains("daily")))
 }
 
 /// `application/x-www-form-urlencoded` value encoding.

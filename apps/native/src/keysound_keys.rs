@@ -515,7 +515,7 @@ const SHARED: [&str; 14] = [
 ];
 
 /// The [`SHARED`] command a key press runs, if any.
-fn shared_command(app: &Application, key: Key, modifiers: egui::Modifiers) -> Option<&'static str> {
+pub(crate) fn shared_command(app: &Application, key: Key, modifiers: egui::Modifiers) -> Option<&'static str> {
     let pressed = crate::input::chord(key, modifiers)?.combination();
     SHARED.into_iter().find(|id| app.keymap().keys_of(id).contains(&pressed))
 }

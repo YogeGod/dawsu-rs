@@ -5,6 +5,7 @@ use super::find::{Former, Now, Old, Plan, Same, Table, difficulties, has_work, s
 use super::{Answer, MovedQuestion, Search, Was, disk_is_there, text};
 use crate::osu_link::is_lazer_external_edit_path;
 use crate::project_file::{DataRoots, stores, working};
+use dawsu_foundation::path::difficulty_range;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -62,7 +63,8 @@ impl Candidate {
 /// "Artist - Title (Creator)" of a file that osu! named.
 fn song(map: &Path) -> Option<String> {
     let name = text(Path::new(map.file_name()?));
-    name.rsplit_once(" [").map(|(song, _)| song.to_owned()).filter(|song| !song.is_empty())
+    let song = difficulty_range(&name).and_then(|version| name[..version.start - 1].strip_suffix(' '));
+    song.or_else(|| name.rsplit_once(" [").map(|(song, _)| song)).filter(|song| !song.is_empty()).map(str::to_owned)
 }
 
 pub(super) fn folders(

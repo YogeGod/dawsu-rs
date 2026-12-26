@@ -377,3 +377,10 @@ fn generated_hitsound_diffs_set_stack_leniency_zero_and_prevent_diagonal_stackin
     let (added_section, _) = planned(hitsound_diff_circles(&no_general, "map.osu", HITSOUNDS_VERSION, &[]));
     assert_eq!(added_section.value("General", "StackLeniency").as_deref(), Some("0"));
 }
+
+#[test]
+fn a_map_without_an_artist_gets_the_new_name_in_brackets() {
+    let source = read(b"osu file format v14\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:\r\nVersion:Hard\r\n");
+    assert_eq!(file_name_for(&source, "map.osu", "Hitsounds 2"), "map [Hitsounds 2].osu");
+    assert_eq!(file_name_for(&source, "Song (Mapper) [[4K] Hard].osu", "Hitsounds"), "Song (Mapper) [Hitsounds].osu");
+}

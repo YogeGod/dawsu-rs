@@ -396,10 +396,11 @@ impl Application {
         self.schedule_sample_editor_render();
     }
 
-    /// Records a single undo checkpoint explicitly (e.g. when a slider drag starts).
+    /// Records one undo step for a drag that ended. A drag that changed nothing is no step and keeps Redo.
     pub fn sample_editor_push_undo_checkpoint(&mut self, previous: SampleEditRecipe) {
-        if self.editor_view.sample_editor.open {
-            self.editor_view.sample_editor.push_undo(previous.sanitized());
+        let previous = previous.sanitized();
+        if self.editor_view.sample_editor.open && previous != self.editor_view.sample_editor.recipe {
+            self.editor_view.sample_editor.push_undo(previous);
             self.editor_view.sample_editor.bump();
         }
     }
@@ -884,6 +885,20 @@ pub(crate) mod tests {
 
         app.undo_with_layout().unwrap();
         assert_eq!(app.clip_for_lane(&clap).unwrap().samples.len(), before_clip_len);
+    }
+
+    #[test]
+    fn a_drag_that_changes_nothing_keeps_redo() {
+        let (_scratch, mut app, osu) = open_test_map("se-empty-drag");
+        app.open_sample_editor_for_file(&osu.with_file_name("normal-hitclap.wav")).unwrap();
+        app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 4.0, ..Default::default() }, true);
+        app.sample_editor_undo();
+        let unchanged = app.sample_editor_snapshot().unwrap().recipe;
+        assert_eq!(unchanged.gain_db, 0.0);
+        app.sample_editor_push_undo_checkpoint(unchanged);
+        assert!(!app.sample_editor_snapshot().unwrap().can_undo, "there is nothing to undo");
+        app.sample_editor_redo();
+        assert_eq!(app.sample_editor_snapshot().unwrap().recipe.gain_db, 4.0, "Redo brings the edit back");
     }
 
     #[test]

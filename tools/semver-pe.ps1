@@ -2,7 +2,10 @@
 # Dot-sourced by tools/package-release.ps1 and tools/bump-version.ps1.
 function ConvertTo-WindowsNumericVersion {
     param([Parameter(Mandatory)][string]$SemVer)
-    if ($SemVer -notmatch '^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$') {
+    # As in SemVer, a number never starts with a zero.
+    $num = '0|[1-9]\d*'
+    $id = "(?:$num|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    if ($SemVer -notmatch "^($num)\.($num)\.($num)(?:-($id(?:\.$id)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$") {
         throw "Invalid SemVer string '$SemVer' for Windows numeric version conversion."
     }
     [long]$major = 0

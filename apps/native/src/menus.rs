@@ -405,7 +405,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                 app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
             let has_map = app.document().is_some();
             let diff_label = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
-            let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
+            let hints = HintContext { has_map, diff_label: diff_label.as_deref(), project: app.project_file().is_some(), rules: &checks.rules };
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
             #[cfg(feature = "beta-helper")]
             if title == "Help" && crate::debug_drawer::test_helper::settings::help_menu(ui, app) {
@@ -592,7 +592,7 @@ fn render_rows(
                         maps.sort();
                         for map in maps {
                             let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                            let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
+                            let version = dawsu_foundation::path::difficulty_range(&name).map_or(name.clone(), |at| name[at.start - 1..].to_string());
                             if crate::chrome::radio(ui, open.as_ref() == Some(&map), version).clicked() {
                                 app.request_open(map);
                                 ui.close();

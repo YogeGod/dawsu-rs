@@ -1,5 +1,6 @@
 //! Where the tester's GitHub sign-in is kept: the Windows Credential Manager (a generic
-//! credential, "dawsu-rs/github"), never a file in the data folder. Tests use [`MemoryStore`].
+//! credential, "dawsu-rs/github"), never a file in the data folder. On other systems it is kept in
+//! memory until dawsu! closes. Tests use [`MemoryStore`].
 
 use std::sync::Mutex;
 
@@ -53,14 +54,20 @@ impl TokenStore for MemoryStore {
     }
 }
 
-/// The Windows Credential Manager, under `target`.
+/// The Windows Credential Manager, under `target`; on other systems the memory of this session.
 pub struct CredentialStore {
     pub target: String,
+    #[cfg(not(windows))]
+    session: MemoryStore,
 }
 
 impl CredentialStore {
     pub fn github() -> CredentialStore {
-        CredentialStore { target: "dawsu-rs/github".into() }
+        CredentialStore {
+            target: "dawsu-rs/github".into(),
+            #[cfg(not(windows))]
+            session: MemoryStore::default(),
+        }
     }
 }
 
@@ -154,14 +161,16 @@ impl TokenStore for CredentialStore {
 #[cfg(not(windows))]
 impl TokenStore for CredentialStore {
     fn load(&self) -> Option<SignIn> {
-        None
+        self.session.load()
     }
 
-    fn save(&self, _: &SignIn) -> Result<(), String> {
-        Err("Keeping the GitHub sign-in works on Windows only.".into())
+    fn save(&self, sign_in: &SignIn) -> Result<(), String> {
+        self.session.save(sign_in)
     }
 
-    fn clear(&self) {}
+    fn clear(&self) {
+        self.session.clear();
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +214,17 @@ mod tests {
         let back = store.load();
         store.clear();
         assert_eq!(back, Some(sign_in));
+        assert_eq!(store.load(), None, "Sign out removes it");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_sign_in_is_kept_for_the_session() {
+        let store = CredentialStore::github();
+        let sign_in = SignIn { login: "tester".into(), token: "not-a-real-token".into() };
+        store.save(&sign_in).unwrap();
+        assert_eq!(store.load(), Some(sign_in));
+        store.clear();
         assert_eq!(store.load(), None, "Sign out removes it");
     }
 }

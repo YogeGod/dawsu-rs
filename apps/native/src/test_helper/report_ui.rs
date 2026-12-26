@@ -262,10 +262,7 @@ impl ReportView {
                 match then {
                     // The text stays, so "Open GitHub issue" and "Copy report" stay enabled with it.
                     Then::Nothing => {}
-                    Then::OpenIssue => {
-                        self.clear_sent_text();
-                        self.open_issue_after_save();
-                    }
+                    Then::OpenIssue => self.open_issue_after_save(),
                     // The text stays until GitHub has it: a failed send can be tried again.
                     Then::Send(route) => self.sender.send(route, report),
                 }
@@ -289,12 +286,13 @@ impl ReportView {
             }
             Happened::SignedIn(login) => (format!("Signed in as @{login}. Now click \"Send to GitHub\"."), false),
             Happened::SignInFailed(e) => (e, true),
-            Happened::Sent(sent) => {
+            Happened::Sent { sent, picture_missing } => {
                 self.clear_sent_text();
                 if sent.number == 0 {
                     ("Dry run done: nothing was sent.".into(), false)
                 } else {
-                    (format!("Sent! It is issue #{} on GitHub now. Thank you!", sent.number), false)
+                    let picture = if picture_missing { " The picture did not go up. It is in the zip file." } else { "" };
+                    (format!("Sent! It is issue #{} on GitHub now. Thank you!{picture}", sent.number), false)
                 }
             }
             Happened::SendFailed(e) => (format!("Not sent: {} The report is saved in the zip file.", e.plain()), true),
@@ -312,7 +310,10 @@ impl ReportView {
         // The link comes from the saved text, so the issue and the zip file say the same.
         let Some(url) = self.last_url.take() else { return };
         match (self.open)(Open::Url(&url)) {
-            Ok(()) => self.status = Some((ISSUE_NOTE.into(), false)),
+            Ok(()) => {
+                self.clear_sent_text();
+                self.status = Some((ISSUE_NOTE.into(), false));
+            }
             Err(e) => self.status = Some((format!("The browser did not open: {e}"), true)),
         }
         if let Some(dir) = self.saved.as_ref().and_then(|p| p.parent()) {

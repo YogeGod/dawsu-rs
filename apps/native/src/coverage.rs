@@ -141,8 +141,8 @@ pub fn moments(scene: &SceneSnapshot) -> Vec<(f64, bool, usize)> {
     scene.moments.times().zip(scene.moments.hits_by_time()).map(|((time, on_object), (_, _, hits))| (time, on_object, hits.count())).collect()
 }
 
-/// N or Shift+N: jumps the playhead to the next or previous issue in the filter. Tauri steps
-/// through every issue the moments give, the fallback's empty objects too.
+/// N or Shift+N: jumps the playhead to the next or previous issue in the filter,
+/// the same ones the list shows.
 pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnapshot, chosen: Filter, forward: bool) {
     let effective = if chosen == Filter::SetsMerged && !app.preferences().show_set_merges { Filter::All } else { chosen };
     if effective == Filter::SetsMerged {
@@ -152,7 +152,7 @@ pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnap
         }
         return;
     }
-    let issues = filter(&analyze(&moments(scene)).issues, effective);
+    let issues = filter(&normalize(&scene.coverage, &moments(scene)).issues, effective);
     if let Some(issue) = step(&issues, app.position_ms(), forward) {
         app.seek(issue.time);
     }
