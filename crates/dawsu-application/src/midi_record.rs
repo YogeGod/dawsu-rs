@@ -930,4 +930,57 @@ mod tests {
         assert_eq!(commit_retrospective_to_composer(&note, &tap, &mut composer, None, Some(4)).unwrap(), 2);
         assert_eq!(times(&composer), [1000.0, 1270.0], "a captured note and tap land on the closest object, no new moment");
     }
+
+    /// A recorder in a running recording with a key held since 1000 ms, and the moment it was pressed.
+    fn held_key() -> (MidiRecorder, mpsc::Sender<TimestampedMidiEvent>, Instant) {
+        let (tx, rx) = mpsc::channel();
+        let mut rec = MidiRecorder::new();
+        rec.armed = true;
+        rec.listener.attach_test_receiver(rx);
+        let pressed = Instant::now();
+        tx.send(TimestampedMidiEvent { received_at: pressed, event: MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 } }).unwrap();
+        rec.poll_with_clock(1000.0, true, 1.0, pressed);
+        (rec, tx, pressed)
+    }
+
+    type Spans = Vec<(f64, f64)>;
+
+    /// Start and end of the notes once they are in a track.
+    fn in_track(notes: &[RecordedMidiNote]) -> Spans {
+        let mut project = KeysoundProject::new("audio.mp3", "Keysounds");
+        let track = project.document.add_track("Lead", 0, false);
+        commit_to_keysounds(notes, &mut project, track, 200.0);
+        project.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.end_ms)).collect()
+    }
+
+    /// The key is held, playback stops and then stands at `stopped_at_ms`, the key comes up, the recording ends.
+    /// The recorded notes and the ones kept for Capture.
+    fn stop_before_the_key_comes_up(stopped_at_ms: f64) -> (Spans, Spans) {
+        use std::time::Duration;
+
+        let (mut rec, tx, pressed) = held_key();
+        rec.poll_with_clock(2990.0, true, 1.0, pressed + Duration::from_millis(1990));
+        rec.poll_with_clock(stopped_at_ms, false, 1.0, pressed + Duration::from_millis(2000));
+        let released = pressed + Duration::from_millis(2500);
+        tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
+        rec.poll_with_clock(stopped_at_ms, false, 1.0, released);
+        let recorded = rec.disarm_with_clock(stopped_at_ms, false, 1.0);
+        (in_track(&recorded), in_track(&rec.take_retrospective().0))
+    }
+
+    #[test]
+    fn a_held_note_lasts_until_playback_stops() {
+        assert_eq!(stop_before_the_key_comes_up(3000.0), (vec![(1000.0, 3000.0)], vec![(1000.0, 3000.0)]));
+    }
+
+    #[test]
+    fn a_held_note_lasts_until_a_stop_that_jumps_to_the_start() {
+        assert_eq!(stop_before_the_key_comes_up(0.0), (vec![(1000.0, 2990.0)], vec![(1000.0, 2990.0)]));
+    }
+
+    #[test]
+    fn a_note_held_while_the_recording_ends_lasts_until_then() {
+        let (mut rec, _tx, _) = held_key();
+        assert_eq!(in_track(&rec.disarm_with_clock(2500.0, true, 1.0)), [(1000.0, 2500.0)]);
+    }
 }

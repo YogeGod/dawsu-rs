@@ -836,4 +836,42 @@ mod tests {
         app.detach_keysound_vst_track(t1);
         assert!(!app.keysound.keysound_vst.has_live_track(t1));
     }
+
+    type BlockOffsets = Vec<(u64, i32)>;
+
+    /// The block and offset of each note-on and note-off when `cues` play from the start, 512 frames at 48 kHz per block.
+    fn played(cues: Vec<KeysoundMidiCue>, blocks: usize) -> (BlockOffsets, BlockOffsets) {
+        let events = RecordedEventBlocks::default();
+        let mut handle = KeysoundVstRackHandle::default();
+        let mut source = handle.build_rack_source(Vec::new());
+        handle.playback_active.store(true, Ordering::Relaxed);
+        handle.attach_track_processor(1, 0, true, Box::new(RecordingProcessor { events: events.clone(), ..Default::default() }));
+        *handle.tracks.get(&1).unwrap().schedule.write().unwrap() = cues;
+        for block in 0..blocks {
+            source.process_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, true, block as f64 * 512.0 / 48.0, 1.0);
+        }
+        let recorded = events.lock().unwrap();
+        let of = |status: u8| -> BlockOffsets {
+            recorded.iter().flat_map(|(block, evs)| evs.iter().filter(move |e| e.status == status).map(move |e| (*block, e.offset))).collect()
+        };
+        (of(0x90), of(0x80))
+    }
+
+    #[test]
+    fn a_plug_in_note_ends_after_its_own_length() {
+        let (ons, offs) = played(vec![KeysoundMidiCue { start_ms: 0.0, end_ms: 20.0, pitch: 60, velocity: 100 }], 4);
+        assert_eq!(ons, [(0, 0)]);
+        assert_eq!(offs, [(1, 448)], "20 ms are 960 frames");
+    }
+
+    #[test]
+    fn a_plug_in_note_ends_before_the_same_pitch_starts_again_in_the_block() {
+        let cues = vec![
+            KeysoundMidiCue { start_ms: 0.0, end_ms: 22.0, pitch: 60, velocity: 100 },
+            KeysoundMidiCue { start_ms: 28.0, end_ms: 60.0, pitch: 60, velocity: 100 },
+        ];
+        let (ons, offs) = played(cues, 3);
+        assert_eq!(ons, [(0, 0), (2, 320)]);
+        assert_eq!(offs, [(2, 32)], "22 ms are 1056 frames");
+    }
 }

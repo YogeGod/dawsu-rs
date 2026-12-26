@@ -844,6 +844,18 @@ mod tests {
     }
 
     #[test]
+    fn add_take_ends_a_play_that_waits_for_its_sound() {
+        let mut dialog = kit();
+        dialog.click(1, Modifiers::NONE);
+        dialog.edits.insert("drum-hitclap.wav".into(), SampleEditRecipe { reverse: true, ..Default::default() });
+        vst3_pack_editor::audition(&mut Application::headless(), &mut dialog);
+        assert!(dialog.play_when_ready, "Play waits for the edited snare");
+        dialog.add_take();
+        assert_eq!(dialog.selected_row, Some(2), "the copy is in the editor");
+        assert!(!dialog.play_when_ready, "nobody pressed Play for the copy");
+    }
+
+    #[test]
     fn each_sound_shows_its_pre_filled_file_and_the_file_can_be_changed() {
         let mut h = harness(PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]));
         let file = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::ComboBox && n.accesskit_node().value().as_deref() == Some("drum-hitnormal");

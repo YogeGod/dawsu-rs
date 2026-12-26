@@ -858,4 +858,33 @@ mod tests {
         assert!(app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().is_empty());
         assert!(app.keysound.keysound_live.sf2_clips_cache.lock().unwrap().is_empty());
     }
+
+    #[test]
+    fn a_held_midi_key_ends_on_its_own_track_after_a_click_on_another() {
+        let scratch = Scratch::new("keysound-live-key-other-track");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        let second = app.keysounds_action(&json!({ "kind": "add_track", "name": "Second" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.keysounds_action(&json!({ "kind": "select_track", "trackId": first })).unwrap();
+
+        // A MIDI keyboard names no track.
+        app.live_keysound_note_on(None, 60, 100);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.keysounds_action(&json!({ "kind": "select_track", "trackId": second })).unwrap();
+        app.live_keysound_note_off(None, 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note on the first track ends when the key comes up");
+    }
+
+    #[test]
+    fn a_held_midi_key_ends_when_the_hitsounds_tab_opens() {
+        let scratch = Scratch::new("keysound-live-key-other-tab");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.keysounds_action(&json!({ "kind": "add_track", "name": "Synth" })).unwrap();
+        app.set_keysounds_playback(true);
+
+        app.live_keysound_note_on(None, 60, 100);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.set_keysounds_playback(false);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "no note sounds on in the Hitsounds tab");
+    }
 }
