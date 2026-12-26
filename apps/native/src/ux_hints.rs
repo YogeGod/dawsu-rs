@@ -11,7 +11,6 @@ pub struct HintContext<'a> {
     /// Open difficulty filename or `[Version].osu` display label when a map is open.
     pub diff_label: Option<&'a str>,
     /// A project is open: Save writes its file.
-    #[allow(dead_code)]
     pub project: bool,
     pub rules: &'a Rules,
 }
@@ -19,10 +18,13 @@ pub struct HintContext<'a> {
 /// Plain-English consequence tooltip for an enabled control, when its label alone is not enough.
 pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
     if id == "save" {
-        return Some(match ctx.diff_label {
-            Some(diff) => format!("Writes your edits into {diff} only. Other difficulties stay unchanged."),
-            None => "Writes your edits into the open .osu file only. Other difficulties stay unchanged.".into(),
-        });
+        if ctx.project {
+            return Some("Saves everything in the project file. The map in osu! stays as it is.".into());
+        }
+        let diff = ctx.diff_label.unwrap_or("the open difficulty");
+        return Some(format!(
+            "Saves your hitsounds in {diff} and your keysounds in dawsu!'s own file. Other difficulties change only when \"Also export to my difficulties\" is on."
+        ));
     }
     static_hover(id).map(str::to_string)
 }

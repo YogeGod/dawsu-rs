@@ -410,7 +410,9 @@ impl Application {
         }
         let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, true, Vec::from(lanes))?;
         let total = summary.committed_hits.max(summary.committed_keysounds);
-        self.shell.status = if total > 0 {
+        self.shell.status = if summary.committed_hits == 0 && total > 0 {
+            format!("Captured {}. Press Ctrl+Z to undo.", recorded_count(total, true))
+        } else if total > 0 {
             format!("Captured {total} retrospective hit{}. Press Ctrl+Z to undo.", if total == 1 { "" } else { "s" })
         } else {
             "No matching lanes for buffered retrospective events.".into()

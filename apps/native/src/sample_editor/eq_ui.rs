@@ -144,10 +144,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         immediate_commit = true;
     }
     if let Some(idx) = hovered_band {
-        let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll_y.abs() > 0.5 {
-            let factor = if scroll_y > 0.0 { 1.12 } else { 1.0 / 1.12 };
-            recipe.eq_bands[idx].q = (recipe.eq_bands[idx].q * factor).clamp(0.1, 16.0);
+        let notches = super::wheel_notches(ui);
+        if notches != 0.0 {
+            recipe.eq_bands[idx].q = (recipe.eq_bands[idx].q * 1.12_f32.powf(notches)).clamp(0.1, 16.0);
             live_change = true;
         }
     }

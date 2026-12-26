@@ -402,8 +402,12 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
             asked.take().or(section(ui, app, scene, lanes, &mut state.selection, &state.selected_slider_bodies, drums, &path, which, Some(&mut state.dock)));
     }
     state.dock.follow(ui);
+    let dropped = state.dock.take_dropped();
     for (which, at) in state.dock.floating_left() {
-        egui::Window::new(which.title())
+        let window = egui::Window::new(which.title());
+        // egui remembers where the window was before, so a new drop has to move it.
+        let window = if dropped == Some(which) { window.current_pos(at) } else { window };
+        window
             .id(ui.scope_id().with(("floating-section", which.id())))
             .default_pos(at)
             .collapsible(false)

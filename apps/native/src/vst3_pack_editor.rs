@@ -26,7 +26,7 @@ impl RenderRequest {
     }
 }
 
-/// Enough for a large kit; the oldest render makes room.
+/// Enough for a large kit; the oldest render that the current drum does not need makes room.
 const MAX_CACHED_RAW_RENDERS: usize = 48;
 /// Sounds are rendered ahead up to this many samples (about three minutes of stereo).
 const MAX_AHEAD_SAMPLES: usize = 16 * 1024 * 1024;
@@ -44,11 +44,19 @@ pub struct PreviewCache {
 }
 
 impl PreviewCache {
+    /// Makes room for a render of `file_name` when the cache is full. When all renders are of files
+    /// `in_use`, the cache grows.
+    pub(super) fn make_room(&mut self, file_name: &str, in_use: &[PackFile]) {
+        if self.raw.len() >= MAX_CACHED_RAW_RENDERS
+            && !self.has_any(file_name)
+            && let Some(oldest) = self.raw.iter().position(|e| !in_use.iter().any(|f| f.file_name == e.file_name))
+        {
+            self.raw.remove(oldest);
+        }
+    }
+
     pub fn insert(&mut self, file_name: String, render_signature: Signature, raw_layers: Vec<Vec<f32>>) {
         self.raw.retain(|e| e.file_name != file_name);
-        if self.raw.len() >= MAX_CACHED_RAW_RENDERS {
-            self.raw.remove(0);
-        }
         self.raw.push(RawCacheEntry { file_name, render_signature, raw_layers });
     }
 

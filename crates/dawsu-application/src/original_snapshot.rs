@@ -135,6 +135,27 @@ fn read_beatmap_ids(bytes: &[u8]) -> BeatmapIds {
     BeatmapIds { beatmap_id: clean("BeatmapID"), beatmap_set_id: clean("BeatmapSetID") }
 }
 
+/// The id of an uploaded map. osu! writes 0 or -1 before the upload.
+fn real_id(id: &Option<String>) -> Option<&str> {
+    id.as_deref().filter(|id| !matches!(*id, "0" | "-1"))
+}
+
+/// `original`, with the ids of `current` where it has none of its own: osu! would take the map for a
+/// new one and upload it a second time.
+fn with_uploaded_ids(original: Vec<u8>, current: &[u8]) -> Result<Vec<u8>, String> {
+    let (old, now) = (read_beatmap_ids(&original), read_beatmap_ids(current));
+    let ids = [("BeatmapID", &old.beatmap_id, &now.beatmap_id), ("BeatmapSetID", &old.beatmap_set_id, &now.beatmap_set_id)];
+    let missing: Vec<_> = ids.into_iter().filter(|(_, old, _)| real_id(old).is_none()).filter_map(|(key, _, now)| Some((key, real_id(now)?))).collect();
+    if missing.is_empty() {
+        return Ok(original);
+    }
+    let mut file = OsuFile::read(original).file;
+    for (key, id) in missing {
+        file.set_value("Metadata", key, id).map_err(|e| format!("Keeping {key}: {e:?}"))?;
+    }
+    Ok(file.to_bytes())
+}
+
 fn osu_entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     recovery_set::directory(folder)?;
     let entries = std::fs::read_dir(folder).map_err(|e| format!("Reading {}: {e}", folder.display()))?;
@@ -204,13 +225,14 @@ fn verified_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<Snapshot
 fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>)]) -> Result<(), String> {
     let mismatch = || format!("This mapset looks like a different download than the one dawsu! saved on {}.", meta.snapshot_date);
     let snap_set_ids: BTreeSet<&str> = meta.files.values().filter_map(|ids| ids.beatmap_set_id.as_deref()).collect();
+    let was_uploaded = meta.files.values().any(|ids| real_id(&ids.beatmap_set_id).is_some());
     for (cur_name, cur_bytes) in current_files {
         let cur_ids = read_beatmap_ids(cur_bytes);
         let snap_entry = find_entry(&meta.files, cur_name);
         if let Some(cur_set_id) = cur_ids.beatmap_set_id.as_deref() {
             let matches = match snap_entry {
-                Some(snap) => snap.beatmap_set_id.as_deref() == Some(cur_set_id),
-                None => snap_set_ids.contains(cur_set_id),
+                Some(snap) => real_id(&snap.beatmap_set_id).is_none_or(|id| id == cur_set_id),
+                None => !was_uploaded || snap_set_ids.contains(cur_set_id),
             };
             if !matches {
                 return Err(mismatch());
@@ -218,7 +240,7 @@ fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>
         }
         if let Some(cur_id) = cur_ids.beatmap_id.as_deref()
             && let Some(snap) = snap_entry
-            && snap.beatmap_id.as_deref() != Some(cur_id)
+            && real_id(&snap.beatmap_id).is_some_and(|id| id != cur_id)
         {
             return Err(mismatch());
         }
@@ -437,7 +459,10 @@ fn restore_from_dir(
         } else {
             continue;
         };
-        let orig_bytes = std::fs::read(&src_path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
+        let mut orig_bytes = std::fs::read(&src_path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
+        if let Some(current) = &prev_bytes {
+            orig_bytes = with_uploaded_ids(orig_bytes, current)?;
+        }
         plan.push((target_name, orig_bytes, prev_bytes));
     }
 

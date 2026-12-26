@@ -47,7 +47,10 @@ impl Composer {
         let clipboard = self.clipboard.paste_at(SongTime::from_ms(at));
         let mut added: Vec<HitKey> = Vec::new();
         let mut skipped = 0;
-        self.apply("Paste hits", |h| {
+        self.move_stroke = None;
+        // Without a new hit the edit is rolled back, so Redo stays. An open drag is not rolled back with it.
+        let joins = self.history.is_transaction_open();
+        let _ = self.history.apply("Paste hits", true, |h| {
             let mut items: Vec<(MomentId, SampleIdentity, i32, Option<String>)> = Vec::new();
             let mut strikes = Vec::new();
             for (time, (lane, v, color, strike)) in clipboard {
@@ -65,6 +68,7 @@ impl Composer {
             added = items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })).collect();
             // Count only hits that exist after the paste, so the report and the selection match.
             added.retain(|key| h.moment(MomentId(key.moment)).has_hit(&key.lane));
+            if added.is_empty() && !joins { Err(()) } else { Ok(()) }
         });
         self.add_edit_lanes(added.iter().map(|key| key.lane.clone()).collect());
         let report = PasteReport { added: added.len(), skipped };

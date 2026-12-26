@@ -4,7 +4,8 @@ use dawsu_audio::{OutputBackend, OutputDevice};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 pub use dawsu_songs::SongsIndexCache;
 
@@ -98,17 +99,19 @@ pub fn resolve_osu_background_path(osu_path: &Path) -> Option<PathBuf> {
     let mut reader = BufReader::new(file);
     let mut section = String::new();
     let mut sprite_fallback: Option<PathBuf> = None;
-    let mut line = String::new();
+    let mut line = Vec::new();
 
-    while reader.read_line(&mut line).ok()? > 0 {
-        let trimmed = line.trim().trim_start_matches('\u{feff}');
+    while reader.read_until(b'\n', &mut line).ok()? > 0 {
+        // Old maps have tags and titles that are not UTF-8.
+        let text = String::from_utf8_lossy(&line).into_owned();
+        line.clear();
+        let trimmed = text.trim().trim_start_matches('\u{feff}');
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             section.clear();
             section.push_str(&trimmed[1..trimmed.len() - 1]);
             if section.eq_ignore_ascii_case("TimingPoints") || section.eq_ignore_ascii_case("HitObjects") {
                 break;
             }
-            line.clear();
             continue;
         }
         if section.eq_ignore_ascii_case("Events") && !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with(' ') && !trimmed.starts_with('_')
@@ -139,15 +142,21 @@ pub fn resolve_osu_background_path(osu_path: &Path) -> Option<PathBuf> {
                 sprite_fallback = Some(found);
             }
         }
-        line.clear();
     }
     sprite_fallback
 }
 
+/// The picture a `.osu` file names, and that file's date and size when it was read.
+struct NamedBackground {
+    stamp: (SystemTime, u64),
+    picture: PathBuf,
+}
+
 /// Instance-owned cache for resolving a mapset's background image path across sibling `.osu` files.
+/// Only a picture that the file itself names is remembered.
 #[derive(Default)]
 pub struct BackgroundPathCache {
-    folders: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
+    maps: Mutex<HashMap<PathBuf, NamedBackground>>,
 }
 
 impl BackgroundPathCache {
@@ -156,24 +165,34 @@ impl BackgroundPathCache {
     }
 
     pub fn clear(&self) {
-        if let Ok(mut guard) = self.folders.lock() {
+        if let Ok(mut guard) = self.maps.lock() {
             guard.clear();
         }
     }
 
     pub fn resolve(&self, osu_path: &Path) -> Option<PathBuf> {
-        let folder = osu_path.parent()?.to_path_buf();
-        if let Ok(guard) = self.folders.lock()
-            && let Some(cached) = guard.get(&folder)
-            && cached.as_ref().is_none_or(|p| p.is_file())
+        // Read before the file, so a save in between is noticed next time.
+        let stamp = std::fs::metadata(osu_path).ok().and_then(|meta| Some((meta.modified().ok()?, meta.len())));
+        if let Ok(guard) = self.maps.lock()
+            && let Some(cached) = guard.get(osu_path)
+            && Some(cached.stamp) == stamp
+            && cached.picture.is_file()
         {
-            return cached.clone();
+            return Some(cached.picture.clone());
         }
 
-        let mut resolved = resolve_osu_background_path(osu_path);
-        if resolved.is_none()
-            && let Ok(entries) = std::fs::read_dir(&folder)
-        {
+        if let Some(picture) = resolve_osu_background_path(osu_path) {
+            if let Some(stamp) = stamp
+                && let Ok(mut guard) = self.maps.lock()
+            {
+                if guard.len() >= 1024 {
+                    guard.clear();
+                }
+                guard.insert(osu_path.to_path_buf(), NamedBackground { stamp, picture: picture.clone() });
+            }
+            return Some(picture);
+        }
+        if let Ok(entries) = std::fs::read_dir(osu_path.parent()?) {
             let mut checked = 0usize;
             for entry in entries.flatten() {
                 if checked >= 8 {
@@ -183,20 +202,12 @@ impl BackgroundPathCache {
                 if sibling != osu_path && sibling.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
                     checked += 1;
                     if let Some(found) = resolve_osu_background_path(&sibling) {
-                        resolved = Some(found);
-                        break;
+                        return Some(found);
                     }
                 }
             }
         }
-
-        if let Ok(mut guard) = self.folders.lock() {
-            if guard.len() >= 1024 {
-                guard.clear();
-            }
-            guard.insert(folder, resolved.clone());
-        }
-        resolved
+        None
     }
 }
 
@@ -304,18 +315,30 @@ pub struct SampleFingerprintCache {
 struct FingerprintCacheState {
     indices: HashMap<PathBuf, Arc<SampleFingerprintIndex>>,
     scanning: HashSet<PathBuf>,
+    /// Folders that changed while their scan ran: one more scan follows.
+    again: HashSet<PathBuf>,
 }
 
 struct FingerprintScanGuard {
-    inner: Arc<Mutex<FingerprintCacheState>>,
+    cache: SampleFingerprintCache,
     root: PathBuf,
 }
 
 impl Drop for FingerprintScanGuard {
     fn drop(&mut self) {
-        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        state.scanning.remove(&self.root);
+        let again = {
+            let mut state = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+            state.scanning.remove(&self.root);
+            state.again.remove(&self.root)
+        };
+        if again {
+            self.cache.refresh(&self.root);
+        }
     }
+}
+
+fn update_analysis(root: &Path, cache_dir: &Path) -> SampleFingerprintIndex {
+    SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES)
 }
 
 impl SampleFingerprintCache {
@@ -336,24 +359,39 @@ impl SampleFingerprintCache {
     }
 
     pub fn ensure_scan(&self, root: PathBuf) -> bool {
-        self.ensure_scan_with(root, |root, cache_dir| SampleFingerprintIndex::load_or_update(root, cache_dir, MAX_INDEXED_SAMPLES))
+        self.ensure_scan_with(root, update_analysis)
     }
 
-    /// Brings an analysis that is there up to date after a change in `root`.
-    pub fn refresh(&self, _root: &Path) {}
+    /// Brings an analysis that is there up to date after a change in `root`; the old one stays until then.
+    pub fn refresh(&self, root: &Path) {
+        let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.scanning.contains(root) {
+            state.again.insert(root.to_path_buf());
+        } else if state.indices.contains_key(root) {
+            self.start_scan(state, root.to_path_buf(), update_analysis);
+        }
+    }
 
     fn ensure_scan_with(&self, root: PathBuf, build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static) -> bool {
-        {
-            let mut state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if state.scanning.contains(&root) {
-                return true;
-            }
-            if state.indices.contains_key(&root) {
-                return false;
-            }
-            state.scanning.insert(root.clone());
+        let state = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state.scanning.contains(&root) {
+            return true;
         }
-        let guard = FingerprintScanGuard { inner: Arc::clone(&self.inner), root: root.clone() };
+        if state.indices.contains_key(&root) {
+            return false;
+        }
+        self.start_scan(state, root, build)
+    }
+
+    fn start_scan(
+        &self,
+        mut state: MutexGuard<'_, FingerprintCacheState>,
+        root: PathBuf,
+        build: impl FnOnce(&Path, &Path) -> SampleFingerprintIndex + Send + 'static,
+    ) -> bool {
+        state.scanning.insert(root.clone());
+        drop(state);
+        let guard = FingerprintScanGuard { cache: self.clone(), root: root.clone() };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-fp-scan".into())
@@ -560,8 +598,19 @@ mod sample_fingerprint_cache_tests {
             true
         };
         add("old.wav");
-        cache.ensure_scan(lib.clone());
-        assert!(analysed("old.wav"));
+        let (read, wait_read) = std::sync::mpsc::channel();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        assert!(cache.ensure_scan_with(lib.clone(), move |root, cache_dir| {
+            let index = update_analysis(root, cache_dir);
+            read.send(()).unwrap();
+            held.recv().unwrap();
+            index
+        }));
+        wait_read.recv().unwrap();
+        add("during.wav");
+        cache.refresh(&lib);
+        let_go.send(()).unwrap();
+        assert!(analysed("during.wav"), "a change during an analysis leads to one more");
 
         add("new.wav");
         cache.refresh(&lib);

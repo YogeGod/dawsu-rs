@@ -517,8 +517,9 @@ impl Application {
         let reused = outputs.len() - added_names.len();
         self.shell.status = if reused == 0 {
             format!(
-                "Staged {} VST3 drum WAV {} and switched {} mapped {} onto lanes (written to mapset on Save).",
+                "Staged {} VST3 drum {} {} and switched {} mapped {} onto lanes (written to mapset on Save).",
                 outputs.len(),
+                if added_names.iter().any(|name| name.ends_with(".ogg")) { "OGG" } else { "WAV" },
                 if outputs.len() == 1 { "file" } else { "files" },
                 plan.assignments.len(),
                 if plan.assignments.len() == 1 { "hit" } else { "hits" },

@@ -33,9 +33,11 @@ impl ToolTarget for SamplesRowTarget<'_> {
     fn hit_test(&self, at: &PointerInput) -> Option<HitKey> {
         let coord = usize::try_from(at.row).ok()?;
         let raw = *self.vis.get(coord)?;
-        let mut mapped = *at;
-        mapped.row = raw as i32;
-        ToolTarget::hit_test(self.composer, &mapped)
+        let composer = &*self.composer;
+        let main = composer.lanes.get(raw)?;
+        // The row also shows the hits of its folded layers.
+        let layers = (0..composer.lanes.len()).filter(|&row| composer.folded.get(&composer.lanes[row]) == Some(main));
+        std::iter::once(raw).chain(layers).find_map(|row| ToolTarget::hit_test(composer, &PointerInput { row: row as i32, ..*at }))
     }
 
     fn in_range(&self, from: SongTime, to: SongTime, first: i32, last: i32) -> Vec<HitKey> {
@@ -47,9 +49,10 @@ impl ToolTarget for SamplesRowTarget<'_> {
                 continue;
             }
             for lane in m.hits() {
+                let shown_on = self.composer.folded.get(lane).unwrap_or(lane);
                 if first == i32::MIN && last == i32::MAX {
                     keys.push(HitKey { moment: i, lane: lane.clone() });
-                } else if let Some(raw) = self.composer.lanes.iter().position(|l| l == lane)
+                } else if let Some(raw) = self.composer.lanes.iter().position(|l| l == shown_on)
                     && let Some(&coord) = self.row_to_coord.get(&raw)
                     && (first..=last).contains(&(coord as i32))
                 {

@@ -115,15 +115,10 @@ pub fn difficulty_name(path: &Path) -> String {
     } else {
         name.as_str()
     };
-    if let Some(without_close) = stem.strip_suffix(']')
-        && let Some(open) = without_close.rfind('[')
-    {
-        let version = &without_close[open + 1..];
-        if !version.is_empty() && !version.contains(']') {
-            return version.to_string();
-        }
+    match dawsu_foundation::path::difficulty_range(stem) {
+        Some(version) if stem.ends_with(']') && !version.is_empty() => stem[version].to_string(),
+        _ => stem.to_string(),
     }
-    stem.to_string()
 }
 
 /// How the check of what the window shows stands.

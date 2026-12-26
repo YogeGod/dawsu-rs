@@ -296,13 +296,9 @@ fn match_window_title_in_songs(title: &str, candidates: &[PathBuf]) -> Option<Pa
             }
         }
     }
-    let bracket_start = rest.rfind('[')?;
-    let bracket_end = rest.rfind(']')?;
-    if bracket_end <= bracket_start + 1 {
-        return None;
-    }
-    let diff = rest[bracket_start + 1..bracket_end].trim().to_lowercase();
-    let song_part = rest[..bracket_start].trim().to_lowercase();
+    let version = dawsu_foundation::path::difficulty_range(rest).filter(|version| !version.is_empty())?;
+    let song_part = rest[..version.start - 1].trim().to_lowercase();
+    let diff = rest[version].trim().to_lowercase();
     let title_token = song_part.split(" - ").last().unwrap_or(&song_part).trim().to_string();
 
     for songs in candidates {
@@ -427,15 +423,12 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
         Some(cut) if rest.is_char_boundary(cut) && rest[cut..].eq_ignore_ascii_case(".osu") => &rest[..cut],
         _ => rest,
     };
-    let (Some(open), Some(close)) = (rest.rfind('['), rest.rfind(']')) else {
+    let Some(rest) = rest.trim_end().strip_suffix(']') else {
         return false;
     };
-    if close < open || !rest[close + 1..].trim().is_empty() {
+    let Some((open, _)) = rest.match_indices('[').find(|(open, _)| normalize_title_part(&rest[open + 1..]) == version) else {
         return false;
-    }
-    if normalize_title_part(&rest[open + 1..close]) != version {
-        return false;
-    }
+    };
     let song = normalize_title_part(&rest[..open]);
     // Each missing Unicode field falls back to its romanised one on its own.
     let or_romanised = |unicode: &str, romanised: &str| {

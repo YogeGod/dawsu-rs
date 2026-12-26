@@ -103,8 +103,7 @@ impl Application {
         let composer = &self.doc_session.document.as_ref().expect("open document").composer;
         let time = composer.snap(SongTime::from_ms(at)).ms();
         if composer.is_set_placed_at(time, &set.id, 5.0) {
-            self.shell.status = format!("\"{}\" is already placed here.", set.name);
-            return Ok(());
+            return Err(format!("\"{}\" is already placed here.", set.name));
         }
         // Written once, just before the first mapset write; taken back if that write fails.
         let mut library_copy = Some(library_target(&library, file, &bytes, &set)?);
@@ -1375,8 +1374,8 @@ pub(crate) mod tests {
         save(&mut app, &f);
         // A changed copy would make a new snapshot; placing on the same moment is refused first.
         std::fs::write(f.map.with_file_name("drum-hitnormal2.wav"), wav(1)).unwrap();
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        assert!(app.shell.status.contains("already placed"), "{}", app.shell.status);
+        let refused = app.place_sound_set_file(&map, &f.set).unwrap_err();
+        assert!(refused.contains("already placed"), "{refused}");
         assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap2.wav", "drum-hitnormal2.wav"]);
         // A refusal before any write also leaves the library alone.
         let g = fixture("place-refused-library");

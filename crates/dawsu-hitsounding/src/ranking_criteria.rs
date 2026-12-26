@@ -131,7 +131,10 @@ pub fn check(hits: &Hitsounds, file: &OsuFile, hs_mode: bool) -> Vec<Finding> {
         max: i32,
     }
     let mut run: Option<Run> = None;
-    for m in hits.moments() {
+    // Live Sync adds new hits at the end of the list.
+    let mut by_time: Vec<_> = hits.moments().iter().collect();
+    by_time.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
+    for m in by_time {
         let (kind, obj, node) = match m.place() {
             Place::Circle(id) => (Kind::Circle, id, 0),
             Place::SliderNode { object, node } => (
@@ -257,7 +260,7 @@ mod tests {
             OsuFile::read(b"osu file format v14\n[TimingPoints]\n0,500,4,1,1,10,1,0\n[HitObjects]\n100,100,1000,2,0,L|200:100,2,100,2|0|0\n".to_vec()).file;
         let crate::Decompiled::Done(mut h) = crate::decompile(&file, &[], &|| false, &mut |_, _| {}) else { panic!() };
         h.moments.reverse();
-        assert_eq!(check(&h, &file, true)[0].level, Level::Minor);
+        assert_eq!(check(&h, &file, true)[2].level, Level::Minor);
     }
 
     fn inspect(events: &str, objects: &str, volume: i32) -> Vec<Finding> {

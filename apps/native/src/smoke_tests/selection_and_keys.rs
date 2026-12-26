@@ -1,11 +1,15 @@
 //! Double-clicks, Shift-clicks and the number pad.
 
-use super::{DEFAULT_WITH_OVERVIEW, build_harness_with_size, click_now, open_copied_map, press};
+use super::color_schemes::shapes;
+use super::shared_base_sound_sets::click_last;
+use super::{DEFAULT_WITH_OVERVIEW, build_harness, build_harness_with_size, click_at, click_now, copy_synthetic_multi_diff, open_copied_map, press};
 use crate::Native;
+use crate::tools::KeysoundTool;
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
-use eframe::egui::{Event, Key, Modifiers, pos2};
+use eframe::egui::{Event, Key, Modifiers, Shape, pos2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use std::collections::BTreeSet;
 
 /// Three sliders of 500 ms, at 1000, 1800 and 2600 ms.
@@ -83,6 +87,14 @@ fn a_shift_click_on_the_tail_keeps_the_slider_selected() {
     assert!(h.state().app.selected_song_objects().is_empty(), "without a point the slider is out");
 }
 
+/// Presses a key of the number pad, which egui reports as the digit `key`.
+fn press_on_pad(h: &mut Harness<'_, Native>, code: i32, key: Key) {
+    crate::input::KEYS_DOWN_FOR_TEST.set(vec![code]);
+    h.key_press(key);
+    h.run_steps(2);
+    crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
+}
+
 #[test]
 fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
     let scratch = Scratch::new("kittest-number-pad");
@@ -93,15 +105,54 @@ fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
     app.set_locators(1000.0, 2600.0, false);
     app.seek(2000.0);
     h.step();
-    let press_on_pad = |h: &mut Harness<'_, Native>, code: i32, key: Key| {
-        crate::input::KEYS_DOWN_FOR_TEST.set(vec![code]);
-        h.key_press(key);
-        h.run_steps(2);
-        crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
-        (h.state().app.position_ms(), h.state().app.tool())
+    press_on_pad(&mut h, 0x61, Key::Num1);
+    let app = &h.state().app;
+    assert_eq!((app.position_ms(), app.tool()), (1000.0, ToolKind::Draw), "Numpad 1 jumps to the left locator");
+    press_on_pad(&mut h, 0x63, Key::Num3);
+    assert_eq!(h.state().app.tool(), ToolKind::Erase, "Numpad 3 has no command of its own");
+}
+
+#[test]
+fn in_keysounds_a_number_pad_key_runs_the_command_you_gave_it() {
+    use dawsu_editor::keys::{Key as EditorKey, KeyCombination};
+    let scratch = Scratch::new("kittest-number-pad-keysounds");
+    let mut h = open_three_sliders(&scratch);
+    let native = h.state_mut();
+    native.app.change_shortcut("addBookmark", Some(KeyCombination::plain(EditorKey::NumPad2))).unwrap();
+    native.keys_mode = true;
+    native.roll.tool = KeysoundTool::Select;
+    h.run_steps(2);
+    press_on_pad(&mut h, 0x62, Key::Num2);
+    let native = h.state();
+    assert_eq!((native.app.document().unwrap().bookmarks().len(), native.roll.tool), (1, KeysoundTool::Select), "Numpad 2 adds a bookmark");
+    press_on_pad(&mut h, 0x63, Key::Num3);
+    assert_eq!(h.state().roll.tool, KeysoundTool::Draw, "Numpad 3 has no command there");
+}
+
+#[test]
+fn the_volume_tab_says_whose_curve_it_shows() {
+    let scratch = Scratch::new("kittest-whose-curve");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().shared_base.show_window();
+    h.run_steps(3);
+    click_last(&mut h, "Volume");
+    click_last(&mut h, "Add point at the playhead");
+    let lines = |h: &Harness<'_, Native>| {
+        let all = h.query_by_label("This curve is for all difficulties. Click a difficulty above to give it its own.");
+        let shown = h.query_by_label("This is the curve for all difficulties. A change here is only for [Hard].");
+        (all.is_some(), shown.is_some())
     };
-    if cfg!(windows) {
-        assert_eq!(press_on_pad(&mut h, 0x61, Key::Num1), (1000.0, ToolKind::Draw), "Numpad 1 jumps to the left locator");
-    }
-    assert_eq!(press_on_pad(&mut h, 0x63, Key::Num3).1, ToolKind::Erase, "Numpad 3 has no command of its own");
+    assert_eq!(lines(&h), (true, false), "no difficulty was clicked");
+
+    let tab = shapes(&h).filter_map(|shape| match shape {
+        Shape::Text(text) if text.galley.text() == "Hard" => Some(text.visual_bounding_rect().center()),
+        _ => None,
+    });
+    let hard = tab.last().expect("the [Hard] tab of the window");
+    click_at(&mut h, hard, 1);
+    assert_eq!(lines(&h), (false, true), "[Hard] has no curve of its own");
+    click_last(&mut h, "Clear curve");
+    assert_eq!(lines(&h), (false, false), "now it has its own, an empty one");
 }

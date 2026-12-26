@@ -438,7 +438,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         }
                         let any_solo = lanes.rows.iter().any(|r| r.solo);
                         let playhead_ms = app.visual_position_ms();
-                        let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
+                        let bus_gain = f64::from(app.heard_hitsound_gain());
                         // One lane fits beside the two buses on the shallow shelf. Lead with the
                         // selected hits' lane while keeping the other lanes reachable by scrolling.
                         let rows = lanes

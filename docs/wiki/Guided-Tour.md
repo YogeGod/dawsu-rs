@@ -28,7 +28,7 @@ Click the time signature beside the tempo to change how the ruler groups beats i
 
 ![Step 4: Overview, Export & Save](../tour/step-04-overview-export-save.png)
 
-Press F2 or click Overview to inspect every difficulty in your mapset at once. Save (Ctrl+S) writes only the open difficulty with automatic backups; Export… copies your hitsounds cleanly across the rest of the spread.
+Press F2 or click Overview to inspect every difficulty in your mapset at once. Save (Ctrl+S) writes the open difficulty, with automatic backups. The other difficulties change only when "Also export to my difficulties" is on beside Save. Export… copies your hitsounds cleanly across the rest of the spread.
 
 ## 5. Hitsounds, Drums & Keysounds Modes
 

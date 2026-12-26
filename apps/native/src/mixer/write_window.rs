@@ -1,7 +1,7 @@
 //! The Mixer's "Write into sounds…" window: the sounds that the Mixer changes, each one before and
 //! after, and the button that puts the new versions in the map.
 
-use crate::timeline::Lanes;
+use crate::timeline::{Lanes, Row};
 use dawsu_application::Application;
 use dawsu_application::mixer_write::{MixerWriteSound, MixerWriteState};
 use eframe::egui::{self, RichText};
@@ -59,7 +59,9 @@ impl WriteWindow {
                 }
                 egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
                     for (i, sound) in sounds.iter().enumerate() {
-                        let name = lanes.rows.iter().find(|row| row.members.contains(&sound.row)).map_or(sound.label.as_str(), |row| row.name.as_str());
+                        // A folded layer keeps its own name; a merged drum gives its lanes one.
+                        let own = |row: &&Row| row.members.contains(&sound.row) && (row.scene_row == sound.row || !row.family_head || row.piece.is_some());
+                        let name = lanes.rows.iter().find(own).map_or(sound.label.as_str(), |row| row.name.as_str());
                         let ready = matches!(sound.state, MixerWriteState::Ready { .. });
                         let mut on = !self.left_out.contains(&i);
                         ui.horizontal(|ui| {

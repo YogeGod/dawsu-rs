@@ -188,6 +188,7 @@ impl Application {
             }
             if !self.has_dirty_beatmap() {
                 if self.doc_session.project_file.is_some() {
+                    self.shell.status = "Saved Keysound project.".into();
                     return true;
                 }
                 self.record_output_save("Saved Keysound project.".into());

@@ -621,7 +621,8 @@ pub(crate) fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[
 
 /// Whether the list after "Not added:" names the file `name`.
 fn was_not_added(failed_tail: &str, name: &str) -> bool {
-    failed_tail.contains(&format!("{name} ("))
+    let entry = format!("{name} (");
+    failed_tail.trim_start().starts_with(&entry) || failed_tail.contains(&format!(", {entry}"))
 }
 
 /// Appends a clear status notice and shows a toast when a sample was assigned/replaced while an

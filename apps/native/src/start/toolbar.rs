@@ -1,7 +1,7 @@
 //! The row over the song list: Resume editing, the search box, stars, the sort order, the other
 //! filters, and the folders.
 
-use super::filters::{Filters, GROUPS, MODES, SORTS, STARS_MAX, stars_range_label};
+use super::filters::{Filters, GROUPS, MODES, SORTS, STARS_MAX, star_value, stars_range_label};
 use crate::overview_screen::button::{self, Button, Style};
 use crate::theme::{self, Palette};
 use dawsu_application::songs_filter::{CollectionSummary, GroupMode};
@@ -137,6 +137,12 @@ fn star_menu(ui: &mut egui::Ui, filters: &mut Filters, held: &mut Option<(f64, f
     };
     let low = slider("From", &mut min, 10.0);
     let high = slider("To", &mut max, STARS_MAX);
+    // The one that moves stops before the other.
+    if low.changed() {
+        min = min.min(star_value(max - 0.1));
+    } else if high.changed() {
+        max = max.max(star_value(min + 0.1));
+    }
     ui.label(RichText::new(stars_range_label(min, max)).color(p.text));
     if low.changed() || high.changed() {
         *held = Some((min, max));

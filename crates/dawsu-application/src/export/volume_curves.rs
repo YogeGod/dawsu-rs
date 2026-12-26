@@ -14,7 +14,7 @@ use dawsu_hitsounding::copy::own_changes::OwnChanges;
 use dawsu_hitsounding::volume_envelope::{VolumeEnvelope, apply_envelope_to_osu};
 use dawsu_hitsounding::volume_raster::{RasterError, rasterize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Pre-write verification errors per planned file, as `WritePlan::verify_and_finalize` takes them.
 pub(super) type EnvelopeErrors = HashMap<PathBuf, (Option<f64>, String)>;
@@ -30,6 +30,7 @@ pub(crate) const NO_LEVEL_WRITTEN: &str = "No Level curve was written.";
 /// the Level curves (read on the Export worker by [`read_levels`]).
 pub(super) struct Envelopes {
     shared: VolumeEnvelope,
+    /// The curve of each target, by its lower-case file name. An empty one wins over `shared`.
     by_diff: BTreeMap<String, VolumeEnvelope>,
     /// `(projects root, mapset folder)` of the curves file; `None` with the checkbox off.
     levels_from: Option<(PathBuf, PathBuf)>,
@@ -52,7 +53,7 @@ impl Application {
                 .filter_map(|t| {
                     let name = t.file_name()?.to_string_lossy().to_ascii_lowercase();
                     let env = self.shared_base_volume_envelope(Some(&name));
-                    (!env.is_empty()).then_some((name, env))
+                    (!env.is_empty() || !shared_envelope.is_empty()).then_some((name, env))
                 })
                 .collect()
         } else {
@@ -97,14 +98,19 @@ pub(super) fn read_levels(mut envelopes: Envelopes, mut options: ExportOptions) 
 }
 
 impl Envelopes {
-    /// Whether a Shared Base curve scales the volumes of a difficulty.
+    /// The Shared Base curve for the difficulty at `path`.
+    fn scale_of(&self, path: &Path) -> &VolumeEnvelope {
+        path.file_name().and_then(|name| self.by_diff.get(&name.to_string_lossy().to_ascii_lowercase())).unwrap_or(&self.shared)
+    }
+
+    /// Whether a Shared Base curve scales the volumes of a target.
     pub(super) fn scale(&self) -> bool {
-        !self.shared.is_empty() || !self.by_diff.is_empty()
+        self.by_diff.values().any(|curve| !curve.is_empty())
     }
 
     /// `own` without the volumes of the targets whose volumes a curve sets.
     pub(super) fn leave_volumes(&self, options: &ExportOptions, own: Vec<OwnChanges>) -> Vec<OwnChanges> {
-        let scaled = |target: &PathBuf| !self.shared.is_empty() || curve_key(target).is_some_and(|key| self.by_diff.contains_key(&key));
+        let scaled = |target: &PathBuf| !self.scale_of(target).is_empty();
         let curve = |i: usize| options.copy.keep_volumes.contains(&i) || options.targets.get(i).is_some_and(scaled);
         own.into_iter().enumerate().map(|(i, own)| if curve(i) { own.without_volumes() } else { own }).collect()
     }
@@ -122,7 +128,6 @@ impl Envelopes {
 /// Applies the Level curves to their Copy targets and the Scale envelopes to every other planned
 /// file (Export worker).
 pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &ExportOptions, cancel: &dyn Fn() -> bool) -> Result<EnvelopeErrors, String> {
-    let (shared_envelope, diff_envelopes) = (&envelopes.shared, &envelopes.by_diff);
     let mut pre_envelope_errors: EnvelopeErrors = HashMap::new();
     if options.apply_volume_envelope {
         let mut total_env_changes = 0usize;
@@ -140,8 +145,7 @@ pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &Expor
                 plan.details.push(line);
                 continue;
             }
-            let key = planned_file.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-            let env = diff_envelopes.get(&key).filter(|e| !e.is_empty()).unwrap_or(shared_envelope);
+            let env = envelopes.scale_of(&planned_file.path);
             if !env.is_empty() {
                 let (patched, changed) = apply_envelope_to_osu(&planned_file.file, env);
                 if changed > 0 {

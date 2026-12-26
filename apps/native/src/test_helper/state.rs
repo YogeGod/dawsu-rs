@@ -51,7 +51,7 @@ pub(crate) fn app_state(ctx: &egui::Context, native: &crate::Native, last_pick: 
         playing: app.is_playing(),
         playhead_ms: app.position_ms(),
         selection_count: native.scene.as_ref().and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count),
-        colour_scheme: app.preferences().color_scheme.as_ref().and_then(|c| c.preset.clone()).unwrap_or_else(|| "default".into()),
+        colour_scheme: crate::schemes::read_in(app.data_root()).scheme,
         ..basic_state(ctx, last_pick)
     }
 }

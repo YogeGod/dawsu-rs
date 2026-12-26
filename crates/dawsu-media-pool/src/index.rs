@@ -229,6 +229,8 @@ struct RootScanState {
     error: Option<String>,
     generation: u64,
     in_flight_gen: Option<u64>,
+    /// The folder changed while its scan ran: one more scan follows.
+    again: bool,
     progress: Arc<AtomicUsize>,
 }
 
@@ -242,18 +244,26 @@ pub struct MediaPoolCache {
 }
 
 struct PoolScanGuard {
-    inner: Arc<Mutex<HashMap<String, RootScanState>>>,
+    cache: MediaPoolCache,
+    root: PathBuf,
     key: String,
     my_gen: u64,
 }
 
 impl Drop for PoolScanGuard {
     fn drop(&mut self) {
-        let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = map.get_mut(&self.key)
-            && entry.in_flight_gen == Some(self.my_gen)
-        {
-            entry.in_flight_gen = None;
+        let again = {
+            let mut map = self.cache.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match map.get_mut(&self.key) {
+                Some(entry) if entry.in_flight_gen == Some(self.my_gen) => {
+                    entry.in_flight_gen = None;
+                    std::mem::take(&mut entry.again)
+                }
+                _ => false,
+            }
+        };
+        if again {
+            self.cache.refresh(self.root.clone());
         }
     }
 }
@@ -297,6 +307,7 @@ impl MediaPoolCache {
             entry.index = None;
             entry.error = None;
             entry.in_flight_gen = None;
+            entry.again = false;
             entry.progress.store(0, Ordering::Relaxed);
         }
     }
@@ -321,6 +332,7 @@ impl MediaPoolCache {
 
     /// Rescans `root` while keeping its current list on show until the new one is ready (the
     /// Media tab's folder watcher, P2-04 S6), unlike `invalidate`, which empties it first.
+    /// While a scan runs, one more follows it.
     pub fn refresh(&self, root: PathBuf) -> bool {
         self.ensure_scan_with(root, true, |root, cache_dir, progress| MediaPoolIndex::scan_with_cache(root, cache_dir, MAX_MEDIA_POOL_FILES, Some(progress)))
     }
@@ -336,6 +348,7 @@ impl MediaPoolCache {
             let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = map.entry(key.clone()).or_default();
             if entry.in_flight_gen.is_some() {
+                entry.again |= keep_shown;
                 return true;
             }
             if !keep_shown && (entry.index.is_some() || entry.error.is_some()) {
@@ -348,7 +361,7 @@ impl MediaPoolCache {
             (next_gen, Arc::clone(&entry.progress))
         };
 
-        let guard = PoolScanGuard { inner: Arc::clone(&self.inner), key: key.clone(), my_gen };
+        let guard = PoolScanGuard { cache: self.clone(), root: root.clone(), key: key.clone(), my_gen };
         let cache = self.clone();
         std::thread::Builder::new()
             .name("dawsu-media-scan".into())

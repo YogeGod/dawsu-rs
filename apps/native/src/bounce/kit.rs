@@ -42,6 +42,8 @@ pub struct KitBounce {
     /// The settings `samples` were rendered with; Commit waits while they differ from the shown ones.
     pub(super) previewed: Option<KitSettings>,
     planned: Option<KitSettings>,
+    /// Render preview was pressed on a finished preview: check the files again, then render.
+    again: bool,
     checking: Option<std::sync::mpsc::Receiver<Result<DrumConversionReview, String>>>,
     pub(super) review: Option<DrumConversionReview>,
     /// Cancel was pressed on the running render.
@@ -64,6 +66,7 @@ impl Default for KitBounce {
             job: None,
             previewed: None,
             planned: None,
+            again: false,
             checking: None,
             review: None,
             cancelling: false,
@@ -79,6 +82,7 @@ impl KitBounce {
         self.then_commit = false;
         self.job = None;
         self.planned = None;
+        self.again = false;
         self.checking = None;
         self.review = None;
         self.samples.clear();
@@ -113,6 +117,22 @@ impl KitBounce {
         self.checking = None;
     }
 
+    /// Starts the render that Render preview asked for, once the files are checked.
+    fn render_again(&mut self) {
+        if !self.again || self.checking.is_some() {
+            return;
+        }
+        self.again = false;
+        let Some(review) = &self.review else { return };
+        if review.rows().is_empty() {
+            // The old preview has no hits any more, so the window says that instead.
+            self.samples.clear();
+            self.previewed = None;
+        } else {
+            self.job = Some((Job::Render, false));
+        }
+    }
+
     pub(super) fn settings(&self) -> KitSettings {
         (self.exact, self.format, self.auto_trim, self.normalize, self.files)
     }
@@ -142,8 +162,9 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     if !state.open {
         return;
     }
-    if state.job.is_none() && state.previewed != Some(state.settings()) {
+    if state.job.is_none() && (state.again || state.previewed != Some(state.settings())) {
         state.poll_plan(app, drums, ctx);
+        state.render_again();
     }
     match state.job {
         Some((job, false)) => {
@@ -313,11 +334,12 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             }
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit || can_render, None) {
                 Some(Ask::Render) if !can_render => {
-                    state.previewed = None;
+                    state.again = true;
                     state.planned = None;
                 }
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => {
+                    state.again = false;
                     state.then_commit = !can_commit;
                     state.job = Some((if can_commit { Job::Commit } else { Job::Render }, false));
                 }
@@ -331,6 +353,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     });
     if !open && !busy {
         state.open = false;
+        state.again = false;
     }
 }
 

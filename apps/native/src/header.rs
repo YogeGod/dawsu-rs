@@ -273,13 +273,13 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
                     return;
                 }
                 let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy());
-                let target = diff_name.as_deref().unwrap_or("the open .osu file");
+                let target = diff_name.as_deref().unwrap_or("the open difficulty");
                 let others = if app.export_on_save() && on_save_targets(ui.ctx(), app).is_ok() {
-                    " and exports to your other difficulties."
+                    " Then it exports to your other difficulties."
                 } else {
-                    " only. Other difficulties stay unchanged."
+                    " Other difficulties stay unchanged."
                 };
-                ui.label(format!("{prefix}writes into {target}{others}"));
+                ui.label(format!("{prefix}writes your hitsounds into {target} and your keysounds into dawsu!'s own file.{others}"));
             })
             .on_disabled_hover_text("Open a map difficulty first.");
         if save.clicked() {

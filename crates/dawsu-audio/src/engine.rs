@@ -36,10 +36,11 @@ impl ListenSlot {
     /// Makes `clip` the current one and returns the handle to send to the audio thread.
     fn start(&self, clip: Option<Arc<AudioClip>>) -> Option<Arc<AudioClip>> {
         let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        slot.1.retain(|old| Arc::strong_count(old) > 1);
         if let Some(old) = std::mem::replace(&mut slot.0, clip.clone()) {
             slot.1.push(old);
         }
+        // The current clip has its handle in `slot.0`; a second one here would keep both alive.
+        slot.1.retain(|old| Arc::strong_count(old) > 1 && clip.as_ref().is_none_or(|new| !Arc::ptr_eq(old, new)));
         clip
     }
 
@@ -66,10 +67,12 @@ fn collect_retired<T>(slots: &mut Vec<Arc<T>>) -> bool {
     !slots.is_empty()
 }
 
-/// Keeps `clip` until the audio thread has let go of it.
+/// Keeps `clip` until the audio thread has let go of it. One handle for each clip: two would count each other.
 fn hold(held: &mut Vec<Arc<AudioClip>>, clip: &Arc<AudioClip>) {
     collect_retired(held);
-    held.push(clip.clone());
+    if !held.iter().any(|old| Arc::ptr_eq(old, clip)) {
+        held.push(clip.clone());
+    }
 }
 
 pub struct AudioEngine {

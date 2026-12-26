@@ -74,7 +74,7 @@ pub(super) fn grouped_label(total: usize) -> String {
 }
 
 pub fn songs_count_label(total: usize, online: usize, hide_offline: bool) -> String {
-    let all = format!("{} mapsets", grouped(total));
+    let all = grouped_label(total);
     if hide_offline { format!("{} online of {all}", grouped(online)) } else { all }
 }
 

@@ -193,7 +193,7 @@ pub struct Row {
     pub scene_row: usize,
     /// The scene's lane key, which mute and solo name the lane by.
     pub key: String,
-    /// The lanes the row shows (one, or a drum's merged lanes) as scene rows and lane keys.
+    /// The lanes the row shows (one, a drum's merged lanes, or a main lane and its folded layers) as scene rows and lane keys.
     pub members: Vec<usize>,
     pub keys: Vec<String>,
     /// The lane layout's key for this lane's colour and name, and the colour the mapper picked.
@@ -409,14 +409,15 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
         }
     }
     for &(layer, main) in &folded {
-        let from = &rows[layer];
-        let from_key = from.colour_key.clone();
+        let from = rows[layer].clone();
         let moved: Vec<_> = (0..from.hits_ms.len())
             .map(|h| (from.hits_ms[h], from.volumes[h], from.selected[h], from.gains[h], from.on_object[h], from.hit_colors.get(h).copied().flatten()))
             .collect();
         let head = &mut rows[main];
-        if !head.member_colour_keys.contains(&from_key) {
-            head.member_colour_keys.push(from_key);
+        head.members.extend(from.members);
+        head.keys.extend(from.keys);
+        if !head.member_colour_keys.contains(&from.colour_key) {
+            head.member_colour_keys.push(from.colour_key);
         }
         let mut all: Vec<_> = (0..head.hits_ms.len())
             .map(|h| (head.hits_ms[h], head.volumes[h], head.selected[h], head.gains[h], head.on_object[h], head.hit_colors.get(h).copied().flatten()))
@@ -431,11 +432,8 @@ fn fold_families(scene: &SceneSnapshot, rows: &mut Vec<Row>) {
         head.hit_colors = all.iter().map(|h| h.5).collect();
     }
     let hidden: Vec<usize> = folded.iter().map(|f| f.0).collect();
-    let mut index = 0;
-    rows.retain(|_| {
-        index += 1;
-        !hidden.contains(&(index - 1))
-    });
+    let mut index = 0..;
+    rows.retain(|_| index.next().is_some_and(|i| !hidden.contains(&i)));
 }
 
 /// The lane header's VST tag (Tauri `vstRouted` / `vstBypassed`): lit, dim, or none.
@@ -2168,7 +2166,8 @@ pub fn show(
     }
 
     if wave_controls {
-        crate::timeline_paint::drum_guides::overlay(ui, app, view, &view.cache.wave_mipmap, song_row, lanes, song.duration_ms);
+        let audio_ms = app.active_wave_levels().map_or(song.duration_ms, |levels| levels.duration_ms);
+        crate::timeline_paint::drum_guides::overlay(ui, app, view, &view.cache.wave_mipmap, song_row, lanes, audio_ms);
         if crate::timeline_paint::drum_guides::Guides::read(ui.ctx()) != Default::default()
             || ui.input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p)))
         {

@@ -60,6 +60,28 @@ fn one_notch_zooms_the_waveform_one_step() {
 }
 
 #[test]
+fn one_notch_over_an_eq_handle_changes_its_width_one_step() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-notch-eq");
+    let mut harness = opened(&scratch, 900.0);
+    harness.state_mut().sample_editor_ui.tab = crate::sample_editor::SampleEditorTab::Equalizer;
+    harness.run_steps(4);
+    let band = |h: &Harness<'static, Native>| h.state().app.sample_editor_snapshot().unwrap().recipe.eq_bands[1];
+    let before = band(&harness);
+    // The curve is 160 px high and spans the five cards below it; a flat band sits on its middle line.
+    let card = |name: &str| harness.get_by_role_and_label(Role::CheckBox, name).rect();
+    let (first, second) = (card("Use 1 LO"), card("Use 2 LMF"));
+    let pitch = second.left() - first.left();
+    let left = first.left() - 6.0 - pitch + 28.0;
+    let width = 5.0 * pitch - 8.0 - 56.0;
+    let along = (before.freq_hz / 20.0).ln() / 1000.0_f32.ln();
+    notch(&mut harness, egui::pos2(left + along * width, first.center().y - 18.0 - 12.0 - 80.0), 1.0);
+    assert!((band(&harness).q / before.q - 1.12).abs() < 1e-3, "one notch is one step: {} became {}", before.q, band(&harness).q);
+    harness.state_mut().app.sample_editor_undo();
+    assert_eq!(band(&harness).q, before.q, "one Undo takes the notch back");
+}
+
+#[test]
 fn the_wheel_over_a_knob_does_not_scroll_the_page() {
     let _g = palette_lock();
     let scratch = Scratch::new("smoke-sample-editor-notch-page");

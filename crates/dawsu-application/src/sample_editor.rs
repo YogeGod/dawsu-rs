@@ -396,10 +396,11 @@ impl Application {
         self.schedule_sample_editor_render();
     }
 
-    /// Records a single undo checkpoint explicitly (e.g. when a slider drag starts).
+    /// Records one undo step for a drag that ended. A drag that changed nothing is no step and keeps Redo.
     pub fn sample_editor_push_undo_checkpoint(&mut self, previous: SampleEditRecipe) {
-        if self.editor_view.sample_editor.open {
-            self.editor_view.sample_editor.push_undo(previous.sanitized());
+        let previous = previous.sanitized();
+        if self.editor_view.sample_editor.open && previous != self.editor_view.sample_editor.recipe {
+            self.editor_view.sample_editor.push_undo(previous);
             self.editor_view.sample_editor.bump();
         }
     }

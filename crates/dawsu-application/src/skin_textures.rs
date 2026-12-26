@@ -146,8 +146,8 @@ pub fn load_skin_from_dir_raw(dir: &Path) -> Result<RawSkinTextures, String> {
     let mut slider_border: Option<String> = None;
     let mut slider_track: Option<String> = None;
 
-    if let Ok(ini) = std::fs::read_to_string(dir.join("skin.ini")) {
-        for raw_line in ini.lines() {
+    if let Ok(ini) = std::fs::read(dir.join("skin.ini")) {
+        for raw_line in String::from_utf8_lossy(&ini).lines() {
             let line = raw_line.split("//").next().unwrap_or("").trim();
             let Some((k, v)) = line.split_once(':') else {
                 continue;

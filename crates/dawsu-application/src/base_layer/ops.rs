@@ -172,8 +172,15 @@ impl Application {
         layer.volume_envelope.clone()
     }
 
+    /// Whether the difficulty has a volume curve of its own, also a cleared one.
+    pub fn shared_base_has_own_volume_envelope(&self, diff_file: &str) -> bool {
+        let layer = self.doc_session.base_layer.cache.cached_layer.as_ref();
+        layer.is_some_and(|layer| layer.volume_envelopes_by_diff.contains_key(&diff_file.to_ascii_lowercase()))
+    }
+
     /// Saves a green-line-only master volume envelope (shared when `diff_file` is `None`, or
-    /// per-difficulty when `diff_file` is `Some`).
+    /// per-difficulty when `diff_file` is `Some`). An empty one of a difficulty is kept while the
+    /// shared one has points, so that it wins over them.
     pub fn shared_base_set_volume_envelope(&mut self, diff_file: Option<&str>, envelope: VolumeEnvelope) -> Result<VolumeEnvelope, String> {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
@@ -184,13 +191,16 @@ impl Application {
         let normalized = VolumeEnvelope::new(envelope.points);
         if let Some(diff) = diff_file {
             let key = diff.to_ascii_lowercase();
-            if normalized.is_empty() {
+            if normalized.is_empty() && layer.volume_envelope.is_empty() {
                 layer.volume_envelopes_by_diff.remove(&key);
             } else {
                 layer.volume_envelopes_by_diff.insert(key, normalized.clone());
             }
         } else {
             layer.volume_envelope = normalized.clone();
+            if normalized.is_empty() {
+                layer.volume_envelopes_by_diff.retain(|_, own| !own.is_empty());
+            }
         }
         self.save_base_and_update_cache(mapset_root, path, layer)?;
         self.record_output_save(if normalized.is_empty() {

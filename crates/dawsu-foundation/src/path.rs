@@ -30,11 +30,19 @@ pub fn plain_os_path(path: &Path) -> PathBuf {
 }
 
 /// Where the difficulty's name is in a file name or window title: between the last `]` and the `[`
-/// that opens it.
+/// that opens it. Without such a `[`, the last one counts.
 pub fn difficulty_range(name: &str) -> Option<Range<usize>> {
     let close = name.rfind(']')?;
-    let open = name[..close].rfind('[')?;
-    Some(open + 1..close)
+    let mut depth = 0;
+    for (at, c) in name[..=close].char_indices().rev() {
+        match c {
+            ']' => depth += 1,
+            '[' if depth == 1 => return Some(at + 1..close),
+            '[' => depth -= 1,
+            _ => {}
+        }
+    }
+    name[..close].rfind('[').map(|open| open + 1..close)
 }
 
 #[cfg(test)]

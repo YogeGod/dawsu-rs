@@ -642,6 +642,7 @@ impl Roll {
             Ask::SelectTrack(id) => {
                 if self.send(app, json!({ "kind": "select_track", "trackId": id })) {
                     self.clear_selection();
+                    self.sustain_off = app.keysound_sustain_pedal(id) == Some(false);
                 }
             }
             Ask::AddTrack => {

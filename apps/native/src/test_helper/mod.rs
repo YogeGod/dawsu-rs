@@ -168,7 +168,6 @@ impl Helper {
             #[cfg(feature = "test-helper")]
             {
                 self.tools.pick_armed = false;
-                self.recorder.cancel(&mut self.tools.boxes);
             }
             self.panel.open = false;
             self.panel.hush();
@@ -191,6 +190,7 @@ impl Helper {
                 self.worker = Some(worker);
             }
         } else if let Some(mut worker) = self.worker.take() {
+            self.recorder.reset(&mut self.tools.boxes);
             // Joined off the egui thread: the worker may be inside a file write.
             std::thread::spawn(move || worker.stop());
         }
@@ -270,6 +270,8 @@ impl Helper {
             self.panel.show(ctx);
         }
         if self.panel.report.poll(ctx).is_some() {
+            #[cfg(feature = "test-helper")]
+            self.panel.speak(voice::Line::BugSaved);
             self.panel.react(mascot::Reaction::BugSaved);
             self.panel.say(if self.panel.report.kind == dawsu_test_helper::report::Kind::Bug { quips::Event::BugSaved } else { quips::Event::IdeaSaved });
         }

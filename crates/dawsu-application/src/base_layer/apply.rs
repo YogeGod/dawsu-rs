@@ -160,12 +160,8 @@ fn apply_siblings_batch(
             failed_diffs.push(format!("{diff_name}: verification failed ({mismatch})"));
             continue;
         }
-        let effective_env = layer
-            .volume_envelopes_by_diff
-            .get(&sibling_key)
-            .or_else(|| layer.volume_envelopes_by_diff.get(&diff_name))
-            .filter(|e| !e.is_empty())
-            .unwrap_or(&layer.volume_envelope);
+        let effective_env =
+            layer.volume_envelopes_by_diff.get(&sibling_key).or_else(|| layer.volume_envelopes_by_diff.get(&diff_name)).unwrap_or(&layer.volume_envelope);
         let (out_file, _) = apply_envelope_to_osu(&out_file, effective_env);
         let out_bytes = out_file.to_bytes();
         if dawsu_osu_format::OsuFile::read(out_bytes.clone()).file.format_version().is_none() {

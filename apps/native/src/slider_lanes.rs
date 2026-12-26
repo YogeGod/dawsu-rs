@@ -454,7 +454,11 @@ pub fn show(
             } else {
                 let prev: BTreeSet<usize> =
                     if state.selected_bodies.is_empty() { selected_indices.iter().copied().collect() } else { state.selected_bodies.clone() };
-                state.pre_click_selection = (prev.len() > 1 && prev.contains(&idx)).then_some((now_sec, prev));
+                // The second press of a double-click finds only its own bar selected: what the first one found counts.
+                let second = prev.iter().eq([&idx]) && state.pre_click_selection.as_ref().is_some_and(|(t, old)| now_sec - t < 0.65 && old.contains(&idx));
+                if !second {
+                    state.pre_click_selection = (prev.len() > 1 && prev.contains(&idx)).then_some((now_sec, prev));
+                }
                 state.selected_bodies = std::iter::once(idx).collect();
                 state.selection_anchor = Some(idx);
             }

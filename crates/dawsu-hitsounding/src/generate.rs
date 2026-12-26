@@ -348,16 +348,16 @@ fn rename(file: &mut OsuFile, version: &str) {
 }
 
 /// `Artist - Title (Creator) [Version].osu`, or, without an artist or title, the source's file
-/// name with its `[...]` part replaced (old app `HitsoundDiff.FileNameFor`).
+/// name with its `[...]` part replaced or added (old app `HitsoundDiff.FileNameFor`).
 pub fn file_name_for(source: &OsuFile, source_file_name: &str, version: &str) -> String {
     let meta = |key: &str| source.value("Metadata", key).unwrap_or_default();
     let (artist, title) = (meta("Artist"), meta("Title"));
     let name = if !artist.is_empty() && !title.is_empty() {
         format!("{artist} - {title} ({}) [{version}].osu", meta("Creator"))
     } else {
-        match (source_file_name.rfind('['), source_file_name.ends_with("].osu")) {
-            (Some(open), true) => format!("{}[{version}].osu", &source_file_name[..open]),
-            _ => source_file_name.to_string(),
+        match dawsu_foundation::path::difficulty_range(source_file_name) {
+            Some(old) if source_file_name.ends_with("].osu") => format!("{}[{version}].osu", &source_file_name[..old.start - 1]),
+            _ => format!("{} [{version}].osu", source_file_name.strip_suffix(".osu").unwrap_or(source_file_name)),
         }
     };
     // One fixed set on every system: the characters Windows does not allow in a file name, and

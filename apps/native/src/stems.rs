@@ -335,6 +335,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
             if yes {
                 match app.stem_separation_delete_cache() {
                     Ok(next) => {
+                        state.error.clear();
                         state.notice = "Removed the downloaded HT-Demucs model from this computer.".into();
                         state.status = Some(next);
                     }

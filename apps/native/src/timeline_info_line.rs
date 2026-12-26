@@ -61,7 +61,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     ui.data_mut(|d| d.remove::<i32>(draft_id));
                 }
                 if resp.drag_stopped() || resp.lost_focus() {
-                    if vol != current_vol {
+                    // The field shows one hit's volume; Enter gives it to every selected hit.
+                    let entered = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if entered || vol != current_vol {
                         app.selection_volume(vol, false);
                     }
                     ui.data_mut(|d| d.remove::<i32>(draft_id));

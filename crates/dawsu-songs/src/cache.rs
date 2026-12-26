@@ -65,7 +65,9 @@ impl SongsIndexCache {
 
     /// The next [`Self::list`] looks for changed mapset folders, also when the Songs folder itself
     /// has not changed.
-    pub fn expire(&self) {}
+    pub fn expire(&self) {
+        self.invalidate();
+    }
 
     pub fn entries_for(&self, songs_dir: &Path) -> Arc<SongsIndex> {
         self.get_or_build_with(songs_dir, false, build_songs_index_from_cache)

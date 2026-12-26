@@ -277,8 +277,10 @@ impl Restore<'_> {
                     if saved.maps.len() != plan.len() {
                         return Err("Incomplete map backup".into());
                     }
-                    for (name, b, _) in &plan {
-                        if find_entry(&saved.maps, name) != Some(&sha256_hex(b)) {
+                    // The files of the backup, not the plan: that one can have the ids of a later upload.
+                    for (name, hash) in &saved.maps {
+                        let intact = optional(&child(source, name)?)?.is_some_and(|b| sha256_hex(&b) == *hash);
+                        if !intact || !plan.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name)) {
                             return Err(format!("Damaged map backup: {name}"));
                         }
                     }

@@ -152,7 +152,8 @@ pub(super) fn normalize_layer_keys(layer: &mut SharedBaseLayer) {
 
     let mut normalized_envelopes: BTreeMap<String, VolumeEnvelope> = BTreeMap::new();
     for (k, env) in std::mem::take(&mut layer.volume_envelopes_by_diff) {
-        if env.is_empty() {
+        // An empty curve of one difficulty says something only against the curve for all.
+        if env.is_empty() && layer.volume_envelope.is_empty() {
             continue;
         }
         normalized_envelopes.entry(k.to_ascii_lowercase()).or_insert(env);

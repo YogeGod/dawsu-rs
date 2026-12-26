@@ -51,7 +51,8 @@ pub(crate) enum Account {
 enum Event {
     Code(Result<DeviceCode, String>),
     SignedIn(Result<SignIn, String>),
-    Sent(Result<Sent, SendError>),
+    /// The issue, and whether its picture did not go up.
+    Sent(Result<(Sent, bool), SendError>),
 }
 
 /// What the form reacts to.
@@ -63,7 +64,10 @@ pub(crate) enum Happened {
     },
     SignedIn(String),
     SignInFailed(String),
-    Sent(Sent),
+    Sent {
+        sent: Sent,
+        picture_missing: bool,
+    },
     SendFailed(SendError),
 }
 
@@ -171,8 +175,8 @@ impl Sender {
         std::thread::spawn(move || {
             let result = match token {
                 // The signed-in route never uploads the picture (it stays in the zip file).
-                Some(token) => send::create_issue(&*t, &cfg, &token, &report),
-                None => send::send_anonymous(&*t, &cfg, &report),
+                Some(token) => send::create_issue(&*t, &cfg, &token, &report).map(|sent| (sent, false)),
+                None => send::send_anonymous_with_picture(&*t, &cfg, &report),
             };
             let _ = tx.send(Event::Sent(result));
         });
@@ -219,9 +223,9 @@ impl Sender {
                 self.events = None;
                 self.sending = false;
                 match result {
-                    Ok(sent) => {
+                    Ok((sent, picture_missing)) => {
                         self.sent = Some(sent.clone());
-                        Happened::Sent(sent)
+                        Happened::Sent { sent, picture_missing }
                     }
                     Err(SendError::SignedOut) => {
                         self.sign_out();
@@ -295,7 +299,7 @@ pub(crate) fn show(
                         clicked = Some(Route::Account);
                     }
                     ui.label(muted(&format!("as @{login}")));
-                    if ui.small_button(SIGN_OUT_LABEL).on_hover_text("Forgets your GitHub sign-in on this PC.").clicked() {
+                    if ui.small_button(SIGN_OUT_LABEL).on_hover_text("Forgets your GitHub sign-in.").clicked() {
                         sender.sign_out();
                     }
                 });
@@ -321,9 +325,11 @@ pub(crate) fn show(
                 });
             }
             Account::SignedOut | Account::Unloaded => {
+                // Other systems keep the sign-in only while dawsu! runs.
+                let how_long = if cfg!(windows) { "Only once per PC." } else { "It lasts until you close dawsu!." };
                 let sign_in = ui
                     .add_enabled(!form_busy && !sender.busy(), egui::Button::new(SIGN_IN_LABEL))
-                    .on_hover_text("Shows a code, then opens GitHub in your browser. Type the code there and click Authorize. Only once per PC.")
+                    .on_hover_text(format!("Shows a code, then opens GitHub in your browser. Type the code there and click Authorize. {how_long}"))
                     .on_disabled_hover_text("Wait until the report is sent.");
                 if sign_in.clicked() {
                     sender.sign_in();
@@ -337,7 +343,7 @@ pub(crate) fn show(
             clicked = Some(Route::NoAccount);
         }
     }
-    if sender.busy() {
+    if sender.sending {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(muted("Sending…"));

@@ -592,7 +592,7 @@ fn render_rows(
                         maps.sort();
                         for map in maps {
                             let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                            let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
+                            let version = dawsu_foundation::path::difficulty_range(&name).map_or(name.clone(), |at| name[at.start - 1..].to_string());
                             if crate::chrome::radio(ui, open.as_ref() == Some(&map), version).clicked() {
                                 app.request_open(map);
                                 ui.close();

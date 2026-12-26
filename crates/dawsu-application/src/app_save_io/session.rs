@@ -431,9 +431,16 @@ impl Application {
             return;
         }
         let root = &self.shell.data_root;
+        let mut preferences = self.shell.preferences.clone();
+        // Default Hitsounding forces Line. The file keeps the mapper's own choice.
+        if preferences.default_hitsound_mode
+            && let Some(own) = self.editor_view.prev_volume_line_mode
+        {
+            preferences.volume_lane_line_mode = own;
+        }
         let result = std::fs::create_dir_all(root)
             .map_err(|e| e.to_string())
-            .and_then(|_| serde_json::to_vec_pretty(&self.shell.preferences).map_err(|e| e.to_string()))
+            .and_then(|_| serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string()))
             .and_then(|bytes| dawsu_foundation::safe_write::write_new(&root.join("preferences.json"), &bytes).map_err(|e| e.to_string()));
         if let Err(e) = result {
             self.shell.error = Some(e);

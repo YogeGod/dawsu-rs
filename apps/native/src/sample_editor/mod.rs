@@ -41,6 +41,22 @@ pub struct SampleEditorUiState {
     pub(crate) keysounds: bool,
 }
 
+/// The notches the wheel turned in this frame. Call it in every frame the pointer is over a control
+/// that uses the wheel: egui spreads one notch over several frames, and the page must get none of it.
+fn wheel_notches(ui: &egui::Ui) -> f32 {
+    ui.input_mut(|i| {
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+        i.events
+            .iter()
+            .map(|event| match event {
+                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 40.0,
+                egui::Event::MouseWheel { delta, .. } => delta.y,
+                _ => 0.0,
+            })
+            .sum()
+    })
+}
+
 /// The drum map's name for the lane the Sample Editor edits.
 pub fn drum_name(app: &Application, scene: Option<&dawsu_application::view::SceneSnapshot>) -> Option<String> {
     let target = app.sample_editor_target_lane()?;

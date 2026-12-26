@@ -150,6 +150,13 @@ impl Vst3ScanCache {
         true
     }
 
+    /// Keeps only the plug-ins whose path passes `keep`. Returns whether one was taken out.
+    pub fn retain(&mut self, keep: impl Fn(&Path) -> bool) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| keep(&e.plugin_path));
+        self.entries.len() != before
+    }
+
     /// Every cached class, without touching the disk (the list shown at start).
     pub fn plugins(&self) -> Vec<Vst3PluginInfo> {
         self.entries.iter().flat_map(|e| e.plugins.iter().cloned()).collect()

@@ -2,7 +2,7 @@
 //! has. Pure functions over the index's entries (no disk reads). A pack is the folder that matches
 //! a built-in hitsound pack preset (with its credits), else the sample's top folder.
 
-use crate::drum_classify::classify_sample_tag;
+use crate::drum_classify::sample_tag;
 use crate::media_pool::MediaSampleEntry;
 use dawsu_foundation::{SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::rules::{read_sample_file_name, sample_file_name};
@@ -332,7 +332,7 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
                 let slot = name_slot.or_else(|| read_sample_file_name(&format!("{}.wav", s.slot)).and_then(Slot::from_identity));
                 (Role::from_text(&s.role), if listen { RoleSource::PackListen } else { RoleSource::Pack }, slot)
             }
-            None => (Role::from_text(classify_sample_tag(e.title.as_deref().unwrap_or(&e.rel_path), None)), RoleSource::FileName, name_slot),
+            None => (Role::from_text(sample_tag(e.title.as_deref(), &e.rel_path, None)), RoleSource::FileName, name_slot),
         };
         samples.push(SampleFacets { pack, role, role_source, slot });
     }

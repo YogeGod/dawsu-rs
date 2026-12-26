@@ -66,7 +66,8 @@ impl SampleFingerprintIndex {
 
     /// Walks `root`, reuses cached fingerprints whose `(rel_path, size, mtime_ms)` match live
     /// `std::fs::metadata(&path)`, analyzes only new/changed files up to `MAX_FINGERPRINT_FRAMES`,
-    /// and persists updated cache under `cache_dir`.
+    /// and persists updated cache under `cache_dir`. A `root` that cannot be opened (an unplugged
+    /// drive) gives back the saved analysis.
     pub fn load_or_update(root: &Path, cache_dir: &Path, max_files: usize) -> Self {
         let mut existing: HashMap<String, SampleFingerprint> = HashMap::new();
         let cache_file = Self::cache_file_path(root, cache_dir);
@@ -77,6 +78,10 @@ impl SampleFingerprintIndex {
             for entry in parsed.entries {
                 existing.insert(entry.rel_path.clone(), entry);
             }
+        }
+
+        if std::fs::read_dir(root).is_err() {
+            return Self::from_entries(existing.into_values().collect());
         }
 
         let mut next_entries = Vec::new();

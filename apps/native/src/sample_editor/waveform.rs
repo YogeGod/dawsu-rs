@@ -177,10 +177,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
     // Scroll-wheel horizontal zoom around cursor.
     if resp.hovered() {
-        let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
-        if scroll_y.abs() > 1.0 {
-            let factor = if scroll_y > 0.0 { 0.8 } else { 1.25 };
-            let new_span = (view_span * factor).clamp(0.05, 1.0);
+        let notches = super::wheel_notches(ui);
+        if notches != 0.0 {
+            let new_span = (view_span * 0.8_f32.powf(notches)).clamp(0.05, 1.0);
             let anchor = ui.input(|i| i.pointer.hover_pos()).map_or(0.5, |pt| ((pt.x - inner.left()) / inner.width().max(1.0)).clamp(0.0, 1.0));
             let center = view_s + anchor * view_span;
             let new_s = (center - anchor * new_span).clamp(0.0, 1.0 - new_span);

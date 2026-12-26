@@ -394,7 +394,14 @@ impl Application {
                     } else if restored_id.is_some() {
                         "Recovery copy restored. Save the difficulty to clear the offer.".into()
                     } else if !loaded.extra_imported.is_empty() {
-                        format!("Imported {} maps (others added to Recent)", loaded.extra_imported.len() + 1)
+                        let recent: Vec<_> = self.shell.preferences.recent.iter().map(|path| crate::preferences::recent_key(path)).collect();
+                        let imported = loaded.extra_imported.len() + 1;
+                        let kept = 1 + loaded.extra_imported.iter().filter(|path| recent.contains(&crate::preferences::recent_key(path))).count();
+                        if kept < imported {
+                            format!("Imported {imported} maps. Recent keeps the last {kept} of them.")
+                        } else {
+                            format!("Imported {imported} maps (others added to Recent)")
+                        }
                     } else {
                         "Difficulty loaded".into()
                     };

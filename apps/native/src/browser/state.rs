@@ -238,6 +238,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             pool.ensure_scan(root.clone());
             if state.watch.poll(root, std::time::Instant::now()) {
                 pool.refresh(root.clone());
+                fingerprints.refresh(root);
             }
             ctx.request_repaint_after(Duration::from_secs(1));
             let snap = pool.snapshot(root);

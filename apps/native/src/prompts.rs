@@ -641,14 +641,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
 }
 
 /// `reviewMixSections`: the .wav files as sections (new and reused apart), each with its index
-/// among all mixes for audition; the volume lines, and the details without them (they show once,
-/// under Volumes).
+/// among all mixes for audition; the volume lines, and the details without them and without the
+/// sample warnings (both show on their own).
 #[expect(clippy::type_complexity, reason = "the three lists the Tauri helper returns")]
 pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Vec<(String, Option<usize>)>)>, Vec<String>, Vec<String>) {
     let strings = |key: &str| -> Vec<String> { review[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
     let mixes = strings("mixes");
     let volumes = strings("volumeSummary");
-    let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line)).collect();
+    let warnings = strings("sampleWarnings");
+    let details: Vec<String> = strings("details").into_iter().filter(|line| !volumes.contains(line) && !warnings.contains(line)).collect();
     let rows = |paths: Vec<String>| -> Vec<(String, Option<usize>)> {
         paths
             .into_iter()

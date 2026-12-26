@@ -130,6 +130,8 @@ struct Drag {
 pub struct Dock {
     order: Option<Vec<Section>>,
     floating: Vec<(Section, egui::Pos2)>,
+    /// The section dropped outside the Inspector in this frame.
+    dropped: Option<Section>,
     drag: Option<Drag>,
     /// The docked sections' tops and bottoms as last drawn.
     rects: Vec<(Section, f32, f32)>,
@@ -150,6 +152,11 @@ impl Dock {
     /// Floating sections that belong in the Left Inspector.
     pub fn floating_left(&self) -> Vec<(Section, egui::Pos2)> {
         self.floating.iter().copied().filter(|(s, _)| s.is_left_inspector()).collect()
+    }
+
+    /// The section that was just dropped, once: its window goes to the drop place.
+    pub fn take_dropped(&mut self) -> Option<Section> {
+        self.dropped.take()
     }
 
     pub fn begin_frame(&mut self) {
@@ -202,6 +209,7 @@ impl Dock {
                 (f64::from(screen.width()), f64::from(screen.height())),
             );
             self.floating.push((drag.section, egui::pos2(left as f32, top as f32)));
+            self.dropped = Some(drag.section);
             self.drag = None;
             return;
         }

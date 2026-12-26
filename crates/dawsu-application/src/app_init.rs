@@ -89,13 +89,15 @@ impl Application {
     }
 
     pub(crate) fn create(
-        preferences: Preferences,
+        mut preferences: Preferences,
         first_launch: bool,
         audio: Option<AudioEngine>,
         error: Option<String>,
         persist_preferences: bool,
         data_root: PathBuf,
     ) -> Self {
+        // Default Hitsounding forces Line. The mapper's own choice comes back when it is turned off.
+        let prev_volume_line_mode = preferences.default_hitsound_mode.then(|| std::mem::replace(&mut preferences.volume_lane_line_mode, true));
         let catalogue = Arc::new(commands::catalogue());
         let keymap = shortcuts::keymap(catalogue.definitions(), &preferences);
         let vst3_always_on_top = preferences.vst3_always_on_top;
@@ -194,7 +196,7 @@ impl Application {
                 quantize_strength: 100.0,
                 bookmark_step: None,
                 editor_volume_line: volume_line::EditorVolumeLineHistory::default(),
-                prev_volume_line_mode: None,
+                prev_volume_line_mode,
                 drum_inputs: None,
                 drum_parts: Default::default(),
                 drum_row_groups: None,

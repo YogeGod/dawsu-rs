@@ -182,6 +182,9 @@ impl Default for Prefs {
 
 impl Prefs {
     pub fn show(&mut self) {
+        // A scan goes on while Preferences is closed.
+        let scanning = self.scanning;
+        let scan = self.scan.take().filter(|_| scanning);
         let update_check_rx = self.update_check_rx.take();
         let update_check = self.update_check.take();
         let update_check_silent = self.update_check_silent;
@@ -191,6 +194,8 @@ impl Prefs {
         *self = Prefs {
             open: true,
             colours_loaded: false,
+            scanning,
+            scan,
             update_check_rx,
             update_check,
             update_check_silent,
@@ -227,8 +232,9 @@ impl Prefs {
         });
     }
 
-    /// A check by hand starts over: the page shows no downloaded update.
-    fn forget_update(&mut self, _update_state: &crate::updater::StagedUpdate) {
+    /// A check by hand starts over: the page shows no downloaded update, and none installs on closing.
+    fn forget_update(&mut self, update_state: &crate::updater::StagedUpdate) {
+        update_state.clear();
         self.update_dl = None;
         self.update_armed = false;
     }
@@ -347,6 +353,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
         return;
     }
     state.poll_updates(ctx);
+    let has_doc = app.document().is_some();
+    if state.map_scope && has_doc {
+        // The shortcuts are not on the map's page.
+        state.capturing = None;
+    }
     let was_capturing = state.capturing.is_some();
     if let Some(id) = state.capturing.clone() {
         capture(ctx, app, state, &id);
@@ -357,7 +368,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
         state.confirm_reset = None;
     }
     let mut open = true;
-    let has_doc = app.document().is_some();
     let mut spec = crate::chrome::ModalSpec::new("preferences", "Preferences", 880.0);
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::same(0);

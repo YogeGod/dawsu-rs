@@ -44,13 +44,10 @@ pub fn recent_map_name(path: &str) -> (String, String) {
     let base = path.rsplit(['\\', '/']).next().unwrap_or("");
     let lower = base.to_ascii_lowercase();
     let file = if lower.ends_with(".osu") || lower.ends_with(".osz") { &base[..base.len() - 4] } else { base };
-    // /^(.+?)\s*\([^()]*\)\s*(\[[^\]]*\])$/: the difficulty is the last [..] that has no ']' inside,
-    // after a (creator) with no parentheses inside.
-    if let Some(open) = file.rfind('[').filter(|_| file.ends_with(']'))
-        && !file[open + 1..file.len() - 1].contains(']')
-    {
-        let difficulty = &file[open..];
-        let before = file[..open].trim_end();
+    // The difficulty is the last [..], after a (creator) with no parentheses inside.
+    if let Some(name) = dawsu_foundation::path::difficulty_range(file).filter(|_| file.ends_with(']')) {
+        let (before, difficulty) = file.split_at(name.start - 1);
+        let before = before.trim_end();
         if before.ends_with(')')
             && let Some(paren) = before.rfind('(')
             && !before[paren + 1..before.len() - 1].contains(['(', ')'])
@@ -198,6 +195,11 @@ impl Start {
     pub(crate) fn is_settled(&self, app: &Application) -> bool {
         let read = !self.recent.songs.is_empty() && self.recent.songs.iter().all(|song| !song.checking) && self.list.open_folder().is_some();
         read && self.library.result.is_some() && !self.library.is_searching() && !app.mapset_peeks_in_flight() && !app.listed_song().loading
+    }
+
+    /// dawsu! made a new difficulty: the song list looks for it.
+    pub(crate) fn difficulty_created(&mut self) {
+        self.library.expire();
     }
 
     /// The Songs index cache the Songs list filled, or `None` when the Start screen never searched

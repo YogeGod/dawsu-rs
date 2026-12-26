@@ -28,6 +28,11 @@ struct PlannedBodyEdit {
 }
 
 impl PlannedBodyEdit {
+    /// osu! has the same slider body as dawsu!.
+    fn is_empty(&self) -> bool {
+        self.set.is_none() && self.whistle.is_none() && self.whistle_set.is_none()
+    }
+
     fn apply(&self, hits: &mut Hitsounds) {
         if let Some(set) = self.set {
             hits.set_body_set(self.body_idx, set);
@@ -310,9 +315,7 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     } else {
                         None
                     };
-                    if set_change.is_some() || whistle_change.is_some() || whistle_set_change.is_some() {
-                        body_edits.push(PlannedBodyEdit { body_idx, set: set_change, whistle: whistle_change, whistle_set: whistle_set_change });
-                    }
+                    body_edits.push(PlannedBodyEdit { body_idx, set: set_change, whistle: whistle_change, whistle_set: whistle_set_change });
                 }
                 if !delta.edge_sounds.is_empty()
                     && let Some(object) = matched_body_idx.map(|i| hits.bodies()[i].object()).or_else(|| LiveEditIndex::nearest(&index.slider_heads, start_ms))
@@ -446,9 +449,17 @@ impl Application {
         // Materialize the alternative only for contested bodies. Use the same setters
         // as a real edit so inherited whistle samples are resolved identically.
         let mut alternative = None;
+        let mut observed = false;
         body_edits.retain(|edit| {
             let i = edit.body_idx;
             let body = &hits.bodies()[i];
+            if edit.is_empty() {
+                if doc.delivery.protected_bodies.contains(&i) {
+                    doc.delivery.observed_bodies.insert(i, body.state());
+                    observed = true;
+                }
+                return false;
+            }
             if doc.delivery.observed_bodies.get(&i) == Some(&body.state()) || (!doc.delivery.protected_bodies.contains(&i) && !body.is_changed()) {
                 return true;
             }
@@ -457,7 +468,6 @@ impl Application {
             doc.delivery.body_conflicts.insert(i, shadow.bodies()[i].state());
             false
         });
-        let mut observed = false;
         moment_edits.retain(|edit| {
             let id = edit.moment_id;
             let moment = hits.moment(id);
@@ -748,7 +758,7 @@ SliderTickRate: 1
     #[test]
     fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
         let scratch = Scratch::new("confirmed-body");
-        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        let (mut app, map) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
         app.shell.preferences.live_sync_enabled = true;
         app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
         app.plugins.live_sync.set_test_synced(false);
@@ -757,8 +767,11 @@ SliderTickRate: 1
         crate::tests::wait(&mut app);
         assert!(app.document().unwrap().delivery.protected_bodies.contains(&0), "{:?}", app.error());
 
-        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 3)]);
-        app.apply_live_osu_hitsound_deltas(&[body_delta(2, 3)]);
+        // The slide is Drum now, a whistle would still be Soft: osu! reads both from the saved line.
+        assert!(std::fs::read_to_string(&map).unwrap().contains(",3:2:0:0:"));
+        let osu_has = |sound_type| LiveObjectHitsoundDelta { addition_set: 2, ..body_delta(sound_type, 3) };
+        app.apply_live_osu_hitsound_deltas(&[osu_has(0)]);
+        app.apply_live_osu_hitsound_deltas(&[osu_has(2)]);
         assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! had the saved slider before its change");
         assert!(app.document().unwrap().composer.hitsounds().bodies()[0].whistle());
     }

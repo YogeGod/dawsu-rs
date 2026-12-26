@@ -488,6 +488,11 @@ impl Application {
         if muted { 0.0 } else { self.shell.preferences.effective_hitsound_gain() }
     }
 
+    /// The gain the hits are heard with: 0 too while a solo on the Song or a keysound track leaves them out.
+    pub fn heard_hitsound_gain(&self) -> f32 {
+        if crate::keysound_ops::transport_cue_visibility(self).0 { self.playback_hitsound_gain() } else { 0.0 }
+    }
+
     /// Moves the Song, Hitsounds or Master fader. No lane or hit shows these gains, so the scene stays.
     pub fn set_bus_gain(&mut self, change: impl FnOnce(&mut Preferences)) {
         change(&mut self.shell.preferences);

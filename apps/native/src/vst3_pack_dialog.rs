@@ -67,7 +67,7 @@ impl PackDialog {
     /// The dialog for the active drum map `map_name`, its rows pre-filled.
     pub fn new(map_name: &str, rows: Vec<PackRow>) -> Self {
         let selected_row = rows.iter().position(|r| r.note.is_some() && r.target.is_some()).or_else(|| (!rows.is_empty()).then_some(0));
-        PackDialog {
+        let mut dialog = PackDialog {
             name: map_name.to_owned(),
             last: Edited { rows: rows.clone(), edits: BTreeMap::new() },
             rows,
@@ -91,7 +91,9 @@ impl PackDialog {
             redo: Vec::new(),
             review: None,
             error: None,
-        }
+        };
+        dialog.show_lanes(selected_row);
+        dialog
     }
 
     /// The dialog for the loaded Drum VST3; `None` without one.
@@ -118,6 +120,8 @@ impl PackDialog {
     /// Keeps a finished render; an earlier failure of that file no longer counts.
     fn rendered(&mut self, file_name: String, signature: Vec<(u8, u8, u8)>, raw_layers: Vec<Vec<f32>>) {
         self.failed.retain(|(failed, _)| failed.file_name != file_name);
+        let in_use = self.current_file().map(|file| vst3_pack_editor::with_siblings(self, &file)).unwrap_or_default();
+        self.preview_cache.make_room(&file_name, &in_use);
         self.preview_cache.insert(file_name, signature, raw_layers);
     }
 

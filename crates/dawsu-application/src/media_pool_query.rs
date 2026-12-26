@@ -1,6 +1,6 @@
 //! Adds Application-owned tags and acoustic similarity to Media Pool search results.
 
-use crate::drum_classify::classify_sample_tag;
+use crate::drum_classify::sample_tag;
 use crate::media_pool::MediaSampleEntry;
 use crate::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_media_pool::query::{compare_media_entries, compare_names, matching_media_entries};
@@ -33,7 +33,7 @@ pub fn query_media_pool(entries: &[MediaSampleEntry], query: &MediaQuery, finger
                 let resolved = fingerprints
                     .and_then(|fp| fp.entry(&entry.rel_path))
                     .map(|f| f.tag.clone())
-                    .unwrap_or_else(|| classify_sample_tag(&entry.rel_path, None).to_owned());
+                    .unwrap_or_else(|| sample_tag(entry.title.as_deref(), &entry.rel_path, None).to_owned());
                 if !resolved.eq_ignore_ascii_case(wanted) {
                     return None;
                 }
