@@ -688,8 +688,7 @@ impl Composer {
             .filter(|(_, m)| (m.time().ms() - time_ms).abs() <= 2.0 && is_fixable(m))
             .min_by(|(_, a), (_, b)| (a.time().ms() - time_ms).abs().total_cmp(&(b.time().ms() - time_ms).abs()))?;
         if moment.place() == Place::NoObject && moment.hits().next().is_some() {
-            let orphaned: Vec<(SampleIdentity, i32, Option<String>)> =
-                moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane), moment.hit_color(lane).map(str::to_owned))).collect();
+            let orphaned: Vec<SampleIdentity> = moment.hits().cloned().collect();
             let nearest_obj = hits
                 .moments()
                 .iter()
@@ -700,19 +699,24 @@ impl Composer {
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(i, _)| i);
             if let Some(dest_idx) = nearest_obj {
+                let (items, strikes): (Vec<_>, Vec<_>) = orphaned
+                    .iter()
+                    .map(|lane| {
+                        let color = moment.hit_color(lane).map(str::to_owned);
+                        ((MomentId(dest_idx), lane.clone(), moment.hit_volume(lane), color), moment.strike(lane).cloned())
+                    })
+                    .unzip();
                 self.apply("Snap orphaned hits to object", |h| {
-                    let src = MomentId(target_idx);
-                    let dst = MomentId(dest_idx);
-                    for (lane, vol, color) in &orphaned {
-                        h.remove_hit(src, lane);
-                        h.add_hit_with_volume_and_color(dst, lane.clone(), *vol, color.as_deref());
+                    for lane in &orphaned {
+                        h.remove_hit(MomentId(target_idx), lane);
                     }
+                    default_mode::put_back_recorded(h, &items, false, strikes);
                 });
                 return Some("Snapped orphaned hits to nearest object".into());
             }
             self.apply("Remove orphaned hits", |h| {
                 let src = MomentId(target_idx);
-                for (lane, _, _) in &orphaned {
+                for lane in &orphaned {
                     h.remove_hit(src, lane);
                 }
             });

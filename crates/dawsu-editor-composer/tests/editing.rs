@@ -860,6 +860,25 @@ fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
 }
 
 #[test]
+fn fix_moves_a_hit_to_its_object_with_the_recorded_strike() {
+    use dawsu_hitsounding::{MomentId, Place, model::DrumStrike};
+
+    let mut c = composer();
+    // 30 ms before the object at 1500 ms.
+    c.add(1470.0, clap(), 80, 0.0);
+    let loose = c.selected.primary().unwrap().moment;
+    assert_eq!(c.hitsounds().moments()[loose].place(), Place::NoObject);
+    let strike = DrumStrike { velocity: 68, row_id: Some("kick".into()) };
+    c.apply("Strike", |hits| assert!(hits.set_strike(MomentId(loose), &clap(), strike.clone())));
+
+    assert!(c.auto_fix_at(1470.0).is_some());
+
+    let moved: Vec<_> = c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&clap())).collect();
+    assert_eq!(moved.iter().map(|moment| moment.time().ms()).collect::<Vec<_>>(), [1500.0]);
+    assert_eq!(moved[0].strike(&clap()), Some(&strike));
+}
+
+#[test]
 fn two_copied_hits_that_land_on_one_moment_count_as_one() {
     use dawsu_editor_composer::PasteReport;
 
