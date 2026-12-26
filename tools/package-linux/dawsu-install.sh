@@ -26,18 +26,18 @@ create_desktop() {
         update-desktop-database "$desktop_dir"
     else
         echo "Copying desktop entry (desktop-file-utils is not installed)"
-        install -Dm644 "$dawsu_desktop_file" "${desktop_dir}/${dawsu_desktop_file}"
+        install -DTm644 "$dawsu_desktop_file" "${desktop_dir}/${dawsu_desktop_file}"
     fi
 
     echo "Created desktop entry successfully in ${desktop_dir}/${dawsu_desktop_file}"
 }
 
-# `install` makes the folders and replaces a link instead of the file behind it.
+# `install` makes the folders, and with -T it replaces a link instead of what is behind it.
 install_icon() {
     icon_dir=${share_dir}/icons
     icon_file=dawsu.png
 
-    install -Dm644 $icon_file "${icon_dir}/${icon_file}"
+    install -DTm644 $icon_file "${icon_dir}/${icon_file}"
 
     echo "Installed icon successfully in ${icon_dir}/${icon_file}"
 }
@@ -45,7 +45,7 @@ install_icon() {
 copy_binary() {
     dawsu_dir=${share_dir}/dawsu
 
-    install -Dm755 bin/dawsu.bin "${dawsu_dir}/dawsu.bin"
+    install -DTm755 bin/dawsu.bin "${dawsu_dir}/dawsu.bin"
 
     echo "Installed binary successfully in $dawsu_dir"
 }
@@ -54,7 +54,7 @@ install_dawsu() {
     binary_dir=${local_dir}/bin
     script_file=dawsu
 
-    install -Dm755 $script_file "${binary_dir}/${script_file}"
+    install -DTm755 $script_file "${binary_dir}/${script_file}"
 
     echo "Installed dawsu successfully in ${binary_dir}/${script_file}"
 }
