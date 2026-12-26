@@ -272,20 +272,15 @@ impl Composer {
         self.offset_hits(&originals, &shifts, false, "Repeat hits")
     }
 
-    pub fn edit_marked_range(&mut self, operation: RangeOperation, offset: f64, rows: Option<&[usize]>) -> bool {
+    pub fn edit_marked_range(&mut self, operation: RangeOperation, offset: f64) -> bool {
         let Some(range) = self.range else {
             return false;
         };
         if !offset.is_finite() {
             return false;
         }
-        let originals = if let Some(rows) = rows {
-            let lanes: HashSet<_> = rows.iter().filter_map(|row| self.lanes.get(*row)).collect();
-            self.in_range(range.from, range.to, i32::MIN, i32::MAX).into_iter().filter(|key| lanes.contains(&key.lane)).collect()
-        } else {
-            self.in_range(range.from, range.to, range.from_row, range.to_row)
-        };
-        let originals: Vec<_> = originals.into_iter().filter(|key| self.hitsounds().moments()[key.moment].time().ms() < range.to.ms()).collect();
+        let marked = |key: &HitKey| self.range_lanes.contains(&key.lane) && self.hitsounds().moments()[key.moment].time().ms() < range.to.ms();
+        let originals: Vec<_> = self.in_range(range.from, range.to, i32::MIN, i32::MAX).into_iter().filter(marked).collect();
         match operation {
             RangeOperation::Copy => self.offset_hits(&originals, &[offset], false, "Copy range"),
             RangeOperation::Move => self.offset_hits(&originals, &[offset], true, "Move range"),

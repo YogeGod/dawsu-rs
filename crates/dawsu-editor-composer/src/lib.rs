@@ -48,6 +48,8 @@ pub struct Composer {
     pub protect_normals: bool,
     pub default_hitsound_mode: bool,
     pub range: Option<TimeRange>,
+    /// The lanes that stood in the rows of `range` when it was marked.
+    pub range_lanes: HashSet<SampleIdentity>,
     pub view_start: f64,
     pub row_offset: f64,
     pub picker_requested: bool,
@@ -104,6 +106,7 @@ impl Composer {
             protect_normals: false,
             default_hitsound_mode: false,
             range: None,
+            range_lanes: HashSet::new(),
             view_start: 0.0,
             row_offset: 0.0,
             picker_requested: false,
@@ -970,6 +973,8 @@ impl ToolTarget for Composer {
         self.row_offset = (self.row_offset + rows).max(0.0);
     }
     fn set_range(&mut self, range: Option<TimeRange>) {
+        let rows = range.map_or(0..=-1, |r| r.from_row..=r.to_row);
+        self.range_lanes = self.lanes.iter().zip(0..).filter(|(_, row)| rows.contains(row)).map(|(lane, _)| lane.clone()).collect();
         self.range = range;
     }
     fn open_tool_picker(&mut self, _at: &PointerInput) {

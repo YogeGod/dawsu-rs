@@ -61,7 +61,7 @@ impl EditDialog {
                 if !offset.is_finite() {
                     return Err("Enter a time offset in milliseconds.");
                 }
-                TimelineEdit::Range { operation, offset, rows: None }
+                TimelineEdit::Range { operation, offset }
             }
             Some("scale") if self.low <= 100 && self.high <= 100 && self.percent.is_finite() && self.percent >= 0.0 => {
                 TimelineEdit::Scale { scope: SCOPES[self.scope].1, low: self.low as i32, high: self.high as i32, percent: self.percent }

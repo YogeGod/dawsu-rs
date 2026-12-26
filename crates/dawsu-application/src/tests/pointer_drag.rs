@@ -139,3 +139,40 @@ fn paused_edits_coalesce_until_play_and_live_edits_refresh() {
     app.poll();
     assert_eq!(app.playback.cached_version, live_edit);
 }
+
+#[test]
+fn edit_range_takes_the_lanes_as_they_stand_on_the_screen() {
+    use crate::{RangeOperation, TimelineEdit};
+    use dawsu_editor::tools::{PointerInput, ToolKind};
+    let scratch = Scratch::new("range-visual-lanes");
+    let map = scratch.path("map.osu");
+    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
+    let mut app = Application::headless();
+    open(&mut app, map);
+    app.set_tool(ToolKind::Range);
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    let lanes = composer.lanes[..4].to_vec();
+    for lane in &lanes {
+        composer.add(2000.0, lane.clone(), 80, 5.0);
+    }
+    // Marks the rows from lane `first` to lane `last`, deletes what is in them, and says which lanes still have their hit.
+    let delete = |app: &mut Application, shown: &[usize], first, last| {
+        for (phase, ms, row) in [(PointerPhase::Down, 1500.0, first), (PointerPhase::Move, 2500.0, last), (PointerPhase::Up, 2500.0, last)] {
+            app.pointer_in_view(phase, PointerInput::at(ms, row), None, Some(shown));
+        }
+        let path = app.document().unwrap().path.clone();
+        app.apply_timeline_edit(&path, TimelineEdit::Range { operation: RangeOperation::Delete, offset: 0.0 });
+        let moments = app.document().unwrap().composer.hitsounds().moments();
+        let hit = moments.iter().find(|m| m.time().ms() == 2000.0);
+        (0..4).filter(|&lane| hit.is_some_and(|m| m.has_hit(&lanes[lane]))).collect::<Vec<_>>()
+    };
+    assert_eq!(delete(&mut app, &[3, 1, 0, 2], 3, 1), [0, 2], "the two upper rows are lanes 3 and 1");
+
+    app.command("undo");
+    app.set_drum_row_groups(Some(crate::drum_view::DrumRowGroups {
+        groups: vec![vec![3], vec![1, 2], vec![0]],
+        group_of_lane: std::collections::HashMap::from([(3, 0), (1, 1), (2, 1), (0, 2)]),
+        ..Default::default()
+    }));
+    assert_eq!(delete(&mut app, &[3, 1, 0], 1, 1), [0, 3], "a drum row takes all its lanes");
+}
