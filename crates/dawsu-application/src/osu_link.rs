@@ -817,7 +817,6 @@ mod tests {
         drag_at_sleep_ms: Option<u64>,
         switching_input: bool,
         other_is_third_app: bool,
-        other_minimized: bool,
         keys: Vec<(u16, bool)>,
         elapsed: u64,
         times: Vec<u64>,
@@ -879,9 +878,6 @@ mod tests {
             if self.revert_dialog_after_l && vk == VK_L && up {
                 self.foreground = OSU_DIALOG;
             }
-        }
-        fn is_window_minimized(&mut self, hwnd: isize) -> bool {
-            self.other_minimized && hwnd == OTHER
         }
         fn is_own_window(&mut self, hwnd: isize) -> bool {
             !(self.other_is_third_app && hwnd == OTHER)

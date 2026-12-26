@@ -13,16 +13,6 @@ use std::path::{Path, PathBuf};
 /// Lower offline silence-detection floor (`-80 dBFS`) so quiet cymbals keep full decay before normalization.
 const OFFLINE_RENDER_FLOOR_MINUS_80_DBFS: f32 = 1e-4;
 
-/// Executes every bounce job in `plan` into `out_dir`, removing all `.f32.tmp` and WAV files
-/// created during this render if any job fails.
-#[cfg(any(test, feature = "mock-host"))]
-pub fn execute_vst3_drum_export_with<F>(plan: &Vst3DrumExportPlan, out_dir: &Path, sample_rate: u32, render_raw: F) -> Result<Vec<BounceOutput>, Vst3Error>
-where
-    F: FnMut(Vec<MidiEvent>, &Path, &BounceOptions) -> Result<bool, Vst3Error>,
-{
-    execute_vst3_drum_export_with_options(plan, out_dir, sample_rate, true, None, render_raw)
-}
-
 /// Executes every bounce job in `plan` into `out_dir` with explicit `-60 dBFS` `auto_trim`
 /// and cooperative cancellation, removing all temp/WAV files created if cancelled or failed.
 pub fn execute_vst3_drum_export_with_options<F>(
@@ -247,19 +237,13 @@ impl OfflineRenderer {
 mod tests {
     use super::*;
     use crate::types::{VelocityExportMode, Vst3DrumHit, plan_vst3_drum_export};
+    use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("dawsu-vst3-offline-{label}-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn forced_failure_on_second_job_cleans_up_tmp_and_partial_wavs() {
-        let root = make_temp_dir("drum-export-failure-cleanup");
+        let scratch = Scratch::new("vst3-offline-drum-export-failure-cleanup");
+        let root = scratch.dir();
         let unrelated = root.join("keep-me.wav");
         fs::write(&unrelated, b"unrelated").unwrap();
 
@@ -271,7 +255,7 @@ mod tests {
         assert_eq!(plan.jobs.len(), 2);
 
         let mut call_count = 0usize;
-        let err = execute_vst3_drum_export_with(&plan, &root, 44_100, |_events, raw_path, _opts| {
+        let err = execute_vst3_drum_export_with_options(&plan, root, 44_100, true, None, |_events, raw_path, _opts| {
             call_count += 1;
             if call_count == 1 {
                 let mut bytes = Vec::new();
@@ -288,15 +272,13 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("simulated second job failure"), "{err}");
-        let entries: Vec<String> = fs::read_dir(&root).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let entries: Vec<String> = fs::read_dir(root).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(entries, vec!["keep-me.wav".to_string()], "all .f32.tmp and partial WAV files from the failed render must be removed");
-
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn drum_export_auto_trim_and_cancel_work_as_configured() {
-        let root = make_temp_dir("autotrim-cancel");
+        let scratch = Scratch::new("vst3-offline-autotrim-cancel");
         let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 100, name: "Kick".into() }];
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
 
@@ -311,8 +293,8 @@ mod tests {
             Ok(false)
         };
 
-        let trimmed_dir = root.join("trimmed");
-        let untrimmed_dir = root.join("untrimmed");
+        let trimmed_dir = scratch.path("trimmed");
+        let untrimmed_dir = scratch.path("untrimmed");
         let cancel = BounceCancelToken::new();
         let trimmed = execute_vst3_drum_export_with_options(&plan, &trimmed_dir, 48_000, true, Some(&cancel), render_one).unwrap();
         let untrimmed = execute_vst3_drum_export_with_options(&plan, &untrimmed_dir, 48_000, false, Some(&cancel), render_one).unwrap();
@@ -327,9 +309,7 @@ mod tests {
         );
 
         cancel.cancel();
-        let cancelled = execute_vst3_drum_export_with_options(&plan, &root.join("cancelled"), 48_000, true, Some(&cancel), render_one);
+        let cancelled = execute_vst3_drum_export_with_options(&plan, &scratch.path("cancelled"), 48_000, true, Some(&cancel), render_one);
         assert!(cancelled.is_err(), "pre-cancelled bounce token must abort drum export");
-
-        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -3,13 +3,11 @@
 //! render + crop + save, opening the practice map and getting to the editor.
 
 use super::Overlay;
-use crate::smoke_tests::{settle_jobs, step_until};
-use crate::{Native, theme, updater};
-use dawsu_application::Application;
+use crate::Native;
+use crate::smoke_tests::{build_harness_with_overlay, settle_jobs, step_until};
 use eframe::egui;
 use egui_kittest::Harness;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 /// The kittest UI harness wraps the app in an 8 px outer margin; render 16 px larger and crop it.
@@ -56,25 +54,8 @@ impl Drop for DataRoot {
 /// The real `Native::draw_ui` at `size` (the PNG size; the margin is added here), with `overlay`
 /// drawn on top of it every frame.
 pub(crate) fn build(root: &DataRoot, size: egui::Vec2, overlay: Option<Overlay>) -> Harness<'static, Native> {
-    let app = Application::headless_with_projects(root.0.clone());
-    let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
-    Harness::builder()
-        .with_size(egui::vec2(size.x + 2.0 * MARGIN as f32, size.y + 2.0 * MARGIN as f32))
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
-            theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-        })
-        .build_ui_state(
-            move |ui, native: &mut Native| {
-                native.draw_ui(ui);
-                if let Some(overlay) = overlay {
-                    overlay(ui, native);
-                }
-            },
-            state,
-        )
+    let with_margin = egui::vec2(size.x + 2.0 * MARGIN as f32, size.y + 2.0 * MARGIN as f32);
+    build_harness_with_overlay(root.0.clone(), with_margin, overlay.unwrap_or(|_, _| {}))
 }
 
 /// Renders the harness with `wgpu`, crops the margin and saves the PNG to `path`.

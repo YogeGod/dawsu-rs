@@ -423,7 +423,7 @@ fn locate(app: &mut Application, map: &Path) -> Option<PathBuf> {
         return Some(file);
     }
     let folder = rfd::FileDialog::new().set_title("Find the moved mapset folder").pick_folder()?;
-    match app.relink_moved_mapset(map, Some(&folder)) {
+    match app.relink_moved_mapset(map, &folder) {
         Ok(relinked) => Some(PathBuf::from(relinked.new_path)),
         Err(error) => {
             app.set_error(Some(error));
@@ -486,10 +486,8 @@ fn known_mapset(app: &Application, folder: &Path) -> Option<SongMapsetEntry> {
 }
 
 fn mapset(folder: &Path, artist: String, title: String, creator: String, difficulties: Vec<(String, PathBuf, u8)>) -> SongMapsetEntry {
-    let diffs = difficulties
-        .into_iter()
-        .map(|(version, path, mode)| SongDiffEntry { version, path: path.to_string_lossy().into_owned(), mode, stars: 0.0, matched: true })
-        .collect();
+    let diffs =
+        difficulties.into_iter().map(|(version, path, mode)| SongDiffEntry { version, path: path.to_string_lossy().into_owned(), mode, stars: 0.0 }).collect();
     let folder = folder.to_string_lossy().into_owned();
     SongMapsetEntry { set_id: 0, artist, title, creator, tags: String::new(), folder, diffs, ranked: false }
 }

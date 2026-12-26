@@ -1,6 +1,6 @@
 use super::*;
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect { min: [x, y], max: [x + w, y + h] }
 }
 
@@ -144,7 +144,7 @@ fn the_64_mib_cap_ends_the_recording_and_keeps_the_frames_under_it() {
         rec.push(frame(&noise, 1024, 1024, 1.0), i * SHOT_EVERY_MS);
     }
     assert_eq!(rec.end(), Some(EndReason::SizeCap));
-    assert!(rec.bytes() <= FRAME_BYTES_CAP);
+    assert!(rec.bytes <= FRAME_BYTES_CAP);
     assert!(rec.frames().len() < MAX_FRAMES as usize && !rec.frames().is_empty(), "{} frames", rec.frames().len());
     assert_eq!(rec.tick(1_000), Some(EndReason::SizeCap));
 }

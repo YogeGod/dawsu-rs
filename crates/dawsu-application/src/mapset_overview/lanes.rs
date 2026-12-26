@@ -30,13 +30,6 @@ pub fn lane_count(hits: &[OverviewHit]) -> usize {
     MASK_LANES - all.leading_zeros() as usize
 }
 
-impl super::DiffSummary {
-    /// This difficulty's lane count (`lane_count` over its hits).
-    pub fn lane_count(&self) -> usize {
-        lane_count(&self.hits)
-    }
-}
-
 /// `(time ms, volume clamped to 0-100, lane slots)` per moment, in `moments()` order, and the
 /// lanes' sounds in slot order. Past `MASK_LANES` lanes the last slot names its first lane only.
 pub(crate) fn hits_and_lanes_of(h: &Hitsounds) -> (Vec<OverviewHit>, Vec<SampleIdentity>) {

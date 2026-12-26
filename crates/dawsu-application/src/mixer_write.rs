@@ -282,17 +282,17 @@ impl Application {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sample_editor_vst_chain::SampleFxProcessor;
+    use crate::tests::until;
     use dawsu_audio_instruments::host::ShmProcessContext;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
     /// An effect that changes the volume. Doubled, a loud sound no longer fits in a file.
-    struct Louder(f32);
+    pub(crate) struct Gain(pub(crate) f32);
 
-    impl SampleFxProcessor for Louder {
+    impl SampleFxProcessor for Gain {
         fn latency_samples(&self) -> u32 {
             0
         }
@@ -340,17 +340,8 @@ mod tests {
         .unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
-        wait(&mut app, |app| app.document().is_some() && !app.is_busy());
+        until(&mut app, "the map", |app| app.document().is_some() && !app.is_busy());
         (scratch, app)
-    }
-
-    fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
-        let start = Instant::now();
-        while !done(app) {
-            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", app.error());
-            app.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
     }
 
     fn rendered(app: &Application) -> bool {
@@ -376,7 +367,7 @@ mod tests {
         let kick = SampleIdentity::File("normal-hitnormal2.wav".into());
         app.set_lane_gain(kick, 0.5);
         app.start_mixer_write().unwrap();
-        wait(&mut app, rendered);
+        until(&mut app, "the new sounds", |app| rendered(app));
         let sounds = app.mixer_write().unwrap();
         assert_eq!(
             sounds.iter().map(|s| (s.volume, s.state.clone())).collect::<Vec<_>>(),
@@ -420,19 +411,19 @@ mod tests {
             let kick = hits.moments()[1].hits().next().unwrap().clone();
             app.set_lane_gain(app.lane_plays(&kick), 0.5);
             app.start_mixer_write().unwrap();
-            wait(&mut app, rendered);
+            until(&mut app, "the new sounds", |app| rendered(app));
             assert_eq!(app.write_mixer_sounds(&[0]), Ok(1));
             app.save();
-            wait(&mut app, |app| !app.is_busy());
+            until(&mut app, "the job", |app| !app.is_busy());
             if app.save_review_pending() {
                 app.answer_save_review(true);
-                wait(&mut app, |app| !app.is_busy());
+                until(&mut app, "the job", |app| !app.is_busy());
             }
             assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
             assert_eq!(shown(&app), before, "write {time}");
             assert!(app.doc_session.project.as_ref().unwrap().settings.lane_gains.is_empty(), "the new sound has a full fader, write {time}");
             app.request_open(map.clone());
-            wait(&mut app, |app| app.document().is_some() && !app.is_busy());
+            until(&mut app, "the map", |app| app.document().is_some() && !app.is_busy());
             assert_eq!(shown(&app), before, "reopened after write {time}");
         }
         assert!((heard(&app, "normal-hitnormal2") - 0.125).abs() < 0.001, "written twice at half volume");
@@ -452,13 +443,13 @@ mod tests {
         let off = app.mixer_fx_snapshot().strips[&strip][0].slot_id.clone();
         app.mixer_fx_set_bypass(&strip, &off, true).unwrap();
         app.start_mixer_write().unwrap();
-        wait(&mut app, rendered);
+        until(&mut app, "the new sounds", |app| rendered(app));
         assert_eq!(app.write_mixer_sounds(&[0]), Ok(1));
         assert!(app.is_dirty());
 
         app.save_session().unwrap();
         app.open_now(crate::OpenSource::Map(map));
-        wait(&mut app, |app| app.document().is_some() && !app.is_busy());
+        until(&mut app, "the map", |app| app.document().is_some() && !app.is_busy());
         assert_eq!(app.lane_gain(&kick), 0.5);
         let strips = app.mixer_fx_snapshot().strips;
         assert_eq!(strips.keys().collect::<Vec<_>>(), [&strip], "and nothing of the version that is gone");
@@ -477,7 +468,7 @@ mod tests {
         app.mixer_fx_add_insert("song", "Eq.vst3".into(), None, None).unwrap();
         app.set_lane_gain(SampleIdentity::File("normal-hitnormal2.wav".into()), 0.25);
         app.start_mixer_write().unwrap();
-        wait(&mut app, rendered);
+        until(&mut app, "the new sounds", |app| rendered(app));
         let kick = app.mixer_write().unwrap().iter().position(|sound| crate::lane_name(&sound.lane) == "normal-hitnormal2").unwrap();
         assert_eq!(app.write_mixer_sounds(&[kick]), Ok(1));
         assert!(app.document().unwrap().composer.hitsounds().lanes().iter().any(|lane| lane.plays_as() == gone), "the new version has the free name");
@@ -511,11 +502,11 @@ mod tests {
         app.mixer_fx_set_bypass(&strip, &off, true).unwrap();
         host.lock().unwrap().gone = Some("Off");
         app.open_sample_editor_for_lane(row).unwrap();
-        wait(&mut app, |app| !app.is_busy());
+        until(&mut app, "the job", |app| !app.is_busy());
 
         let sounds = app.sounds_the_mixer_changes().unwrap();
-        app.start_mixer_write_with(sounds, Box::new(|_, _| Ok((Box::new(Louder(1.0)) as Box<dyn SampleFxProcessor>, None)))).unwrap();
-        wait(&mut app, rendered);
+        app.start_mixer_write_with(sounds, Box::new(|_, _| Ok((Box::new(Gain(1.0)) as Box<dyn SampleFxProcessor>, None)))).unwrap();
+        until(&mut app, "the new sounds", |app| rendered(app));
         // As when the plug-in changes nothing at all: the bytes of the old file.
         let bytes = std::fs::read(app.document().unwrap().path.with_file_name("normal-hitnormal2.wav")).unwrap();
         let sound = &mut app.plugins.mixer_write.as_mut().unwrap().sounds[0];
@@ -543,7 +534,7 @@ mod tests {
     fn effects_go_into_a_sound_that_is_lowered_to_fit_and_a_missing_one_is_named() {
         let clip = AudioClip { samples: vec![0.8; 2000], channels: 1, sample_rate: 44_100 };
         let cancel = AtomicBool::new(false);
-        let mut copies = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Louder(2.0)) as Box<dyn SampleFxProcessor>, None))));
+        let mut copies = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Gain(2.0)) as Box<dyn SampleFxProcessor>, None))));
         let loud = render(&clip, 1.0, &[effect()], &mut copies, &cancel).unwrap();
         let peak = loud.sample.clip.samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         assert!(peak <= 1.0 && peak > 0.99, "{peak}");
@@ -564,11 +555,11 @@ mod tests {
         for wet_dry in [1.0, 0.5] {
             let effects = [FxSlotConfig { wet_dry, ..effect() }];
             let mut volumes = [0.0, 1.0].into_iter();
-            let mut wrong_once = EffectCopies::new(Box::new(move |_, _| Ok((Box::new(Louder(volumes.next().unwrap())) as Box<dyn SampleFxProcessor>, None))));
+            let mut wrong_once = EffectCopies::new(Box::new(move |_, _| Ok((Box::new(Gain(volumes.next().unwrap())) as Box<dyn SampleFxProcessor>, None))));
             let written = render(&clip, 1.0, &effects, &mut wrong_once, &cancel).unwrap();
             assert!(written.sample.clip.samples == [0.5; 4000], "at a mix of {wet_dry}");
 
-            let mut silent = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Louder(0.0)) as Box<dyn SampleFxProcessor>, None))));
+            let mut silent = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Gain(0.0)) as Box<dyn SampleFxProcessor>, None))));
             assert_eq!(render(&clip, 1.0, &effects, &mut silent, &cancel).err().unwrap(), "Double makes this sound silent.");
             assert_eq!(render(&clip, 0.0, &effects, &mut silent, &cancel).unwrap().sample.bytes.len(), 44, "a closed fader still gives silence");
         }

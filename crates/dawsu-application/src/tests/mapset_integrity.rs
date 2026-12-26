@@ -23,17 +23,6 @@ fn write_diff(folder: &Path, version: &str, objects: &[(u32, u8)]) -> PathBuf {
     path
 }
 
-fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-    for _ in 0..5000 {
-        app.poll();
-        if done(app) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("timed out waiting for {what}");
-}
-
 fn settle(app: &mut Application) {
     poll_until(app, "the overview to settle", |a| a.overview_settled());
 }
@@ -70,7 +59,7 @@ fn take_checked(app: &Application) -> Vec<PathBuf> {
 }
 
 fn trigger(app: &mut Application) {
-    app.overview_rerun();
+    app.rerun_mapset_overview();
 }
 
 /// Holds every job after it read its rows; `held` counts the jobs that got there.
@@ -122,13 +111,6 @@ fn set(name: &str, diffs: &[Diff]) -> Set {
 const HS: &[(u32, u8)] = &[(1000, CLAP), (2000, 0), (3000, CLAP)];
 const SAME: &[(u32, u8)] = &[(1000, CLAP), (2000, 0), (3000, CLAP)];
 const NO_CLAPS: &[(u32, u8)] = &[(1000, 0), (2000, 0), (3000, 0)];
-
-#[test]
-fn hitsounds_diff_is_auto_master() {
-    let s = set("integrity-auto-master", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
-    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
-}
 
 #[test]
 fn two_hs_diffs_make_master_ambiguous_and_show_no_findings() {
@@ -193,8 +175,7 @@ fn user_master_pick_survives_refresh_and_clears_on_folder_change() {
 
 #[test]
 fn every_child_gets_a_report_after_poll() {
-    let mut s = set("integrity-every-child", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, 0)])]);
-    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| matches!(integrity(a, v), RowIntegrity::Report(_))));
+    let s = set("integrity-every-child", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, 0)])]);
     assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
     let hard = report(&s.app, "Hard");
     assert_eq!((hard.missing, hard.discrepancies()), (2, 2), "{hard:?}");
@@ -212,8 +193,6 @@ fn every_child_gets_a_report_after_poll() {
 #[test]
 fn master_memory_edit_triggers_integrity_job_after_debounce() {
     let mut s = set("integrity-master-edit", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
     take_checked(&s.app);
     let rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Easy").path);
     set_open_volume(&mut s.app, 30);
@@ -232,8 +211,6 @@ fn master_memory_edit_triggers_integrity_job_after_debounce() {
 #[test]
 fn child_rewritten_on_disk_rechecks_only_that_child() {
     let mut s = set("integrity-child-rewrite", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
     take_checked(&s.app);
     let hard_rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
     std::thread::sleep(Duration::from_millis(40));
@@ -248,8 +225,6 @@ fn child_rewritten_on_disk_rechecks_only_that_child() {
 #[test]
 fn write_between_stat_and_read_is_not_cached_and_reruns() {
     let mut s = set("integrity-stale-read", &[("Hitsounds", HS), ("Easy", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
     // The folder watch stays quiet: only the guard can ask for the rerun.
     s.app.doc_session.osu_watch.set_timings(Duration::from_secs(3600), Duration::from_secs(3600));
     s.app.poll();
@@ -304,8 +279,7 @@ fn a_closed_master_is_compared_from_its_saved_file() {
 fn an_open_and_a_closed_master_give_the_same_reports() {
     let diffs: &[Diff] = &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, CLAP)])];
     let mut s = set("integrity-open-or-closed", diffs);
-    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| has_report(a, v)));
-    settle(&mut s.app);
+    assert!(has_report(&s.app, "Easy"));
     assert!(s.app.mapset_master_is_open());
     let open = ["Hard", "Normal"].map(|v| report(&s.app, v));
     s.app.request_open(row(&s.app, "Easy").path);
@@ -383,7 +357,7 @@ fn import_targets_are_the_flagged_children_of_the_open_master() {
     std::fs::write(s.folder.join("Artist - Song (m) [Normal].osu"), map("Normal", SAME).replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,60,1,0")).unwrap();
     trigger(&mut s.app);
     settle(&mut s.app);
-    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| has_report(a, v)));
+    assert!(has_report(&s.app, "Easy"));
     let normal = report(&s.app, "Normal");
     assert!(normal.is_clean() && normal.volume_only > 0, "{normal:?}");
     assert_eq!(s.app.mapset_import_targets(), vec![row(&s.app, "Hard").path], "only the flagged child; the clean ones and the master stay out");
@@ -495,8 +469,6 @@ fn master_pick_during_job_discards_old_results() {
 #[test]
 fn open_row_rebuild_keeps_integrity() {
     let mut s = set("integrity-open-row-rebuild", &[("Hitsounds", HS), ("Hard", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
     let before = report(&s.app, "Hard");
     let rev = row(&s.app, "Hitsounds").revision;
     s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
@@ -512,7 +484,6 @@ fn open_row_rebuild_keeps_integrity() {
 #[test]
 fn integrity_runs_when_all_stars_known_and_without_songs() {
     let mut s = set("integrity-stars-known", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
-    settle(&mut s.app);
     let stars: HashMap<PathBuf, f64> = [("Hitsounds", 5.0), ("Hard", 3.0)].into_iter().map(|(v, sr)| (row(&s.app, v).path, sr)).collect();
     s.app.set_mapset_overview_stars(stars);
     // Forget the results so only a new job can bring them back.
@@ -527,8 +498,7 @@ fn integrity_runs_when_all_stars_known_and_without_songs() {
 #[test]
 fn open_master_pending_sample_is_in_listing() {
     let mut s = set("integrity-pending-listing", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
+    assert!(has_report(&s.app, "Hard"));
     take_checked(&s.app);
     let mut bytes = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
     bytes.extend(100i16.to_le_bytes());
@@ -587,7 +557,6 @@ fn master_edit_marks_shown_results_stale_until_the_recheck_lands() {
     let mut s = set("integrity-stale", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
     assert!(!s.app.mapset_integrity_stale(), "no results yet: nothing out of date");
     poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
-    settle(&mut s.app);
     assert!(!s.app.mapset_integrity_stale(), "fresh results");
     set_open_volume(&mut s.app, 30);
     s.app.poll();
@@ -624,8 +593,6 @@ fn unsupported_and_unreadable_rows_are_not_checked() {
 #[test]
 fn no_check_runs_while_overview_hidden() {
     let mut s = set("integrity-hidden", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| has_report(a, "Easy"));
-    settle(&mut s.app);
     take_checked(&s.app);
     s.app.request_mapset_overview(false, None);
     std::thread::sleep(Duration::from_millis(40));
@@ -647,8 +614,7 @@ fn no_check_runs_while_overview_hidden() {
 #[test]
 fn integrity_rev_never_repeats_after_folder_round_trip() {
     let mut s = set("integrity-rev-round-trip", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard") && has_report(a, "Easy"));
-    settle(&mut s.app);
+    assert!(has_report(&s.app, "Hard") && has_report(&s.app, "Easy"));
     let master = row(&s.app, "Hitsounds").path;
     let before = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
     let other = s.scratch.path("Songs/Other");

@@ -744,28 +744,6 @@ mod tests {
         assert_eq!(clip.samples.len(), 4);
     }
 
-    fn tiny_wav(sample: i16) -> Vec<u8> {
-        let samples = [sample, sample, sample, sample];
-        let data_bytes = (samples.len() * 2) as u32;
-        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-        wav.extend_from_slice(b"RIFF");
-        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        wav.extend_from_slice(&1u16.to_le_bytes());
-        wav.extend_from_slice(&2u16.to_le_bytes());
-        wav.extend_from_slice(&48_000u32.to_le_bytes());
-        wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
-        wav.extend_from_slice(&4u16.to_le_bytes());
-        wav.extend_from_slice(&16u16.to_le_bytes());
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data_bytes.to_le_bytes());
-        for s in samples {
-            wav.extend_from_slice(&s.to_le_bytes());
-        }
-        wav
-    }
-
     fn empty_hitsounds() -> Hitsounds {
         let file = dawsu_osu_format::OsuFile::read(Vec::new()).file;
         match dawsu_hitsounding::decompile(&file, &[], &|| false, &mut |_, _| {}) {
@@ -793,8 +771,7 @@ mod tests {
         let target = empty_hitsounds();
 
         let wav_path = scratch.path("sample.wav");
-        let wav_bytes = tiny_wav(4096);
-        fs::write(&wav_path, &wav_bytes).unwrap();
+        fs::write(&wav_path, encode_wav16(&[0.125; 4]).unwrap()).unwrap();
         let resolve = |_: &Lane| Ok(wav_path.clone());
         let empty_folder = FolderIndex::new(&[]);
         let mut clips = HashMap::new();

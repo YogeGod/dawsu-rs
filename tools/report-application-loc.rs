@@ -11,7 +11,7 @@ const BASELINE: usize = 49_939;
 fn main() -> io::Result<()> {
     let source = Path::new("crates/dawsu-application/src");
     let mut total = 0;
-    for file in rust_source::collect_production_rs_files(source) {
+    for file in rust_source::production_files(source) {
         let text = fs::read_to_string(file)?;
         total += rust_source::non_test_loc(&text);
     }

@@ -1,18 +1,23 @@
-//! The second M2 slice (roadmap, Yoge 2026-11-15): the crate's error type, changing a slider
-//! body's sample set and volume, and compiling hold notes and zero-length sliders.
+//! The second M2 slice (roadmap, Yoge 2026-11-15): changing a slider body's sample set and
+//! volume, and compiling hold notes and zero-length sliders.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_hitsounding::rules::{Answer, answer};
-use dawsu_hitsounding::{Compiled, Decompiled, Error, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
+use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
 use dawsu_osu_format::OsuFile;
-use dawsu_test_support::save_pack_files;
+use dawsu_test_support::{corpus_files, save_pack_files};
 
 fn read(bytes: &[u8]) -> OsuFile {
     OsuFile::read(bytes.to_vec()).file
 }
 
 fn map(objects: &str) -> OsuFile {
-    read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n").as_bytes())
+    timed("0,500,4,2,1,60,1,0", objects)
+}
+
+/// As [`map`], with these timing lines.
+fn timed(timing: &str, objects: &str) -> OsuFile {
+    read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n{objects}\r\n").as_bytes())
 }
 
 fn dec(file: &OsuFile) -> Hitsounds {
@@ -46,18 +51,6 @@ fn hits(h: &Hitsounds) -> Vec<Vec<SampleIdentity>> {
 
 fn std(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-}
-
-// ---------------------------------------------------------------- the error type
-
-#[test]
-fn the_crate_error_holds_the_format_crate_s_error_unchanged() {
-    let format =
-        dawsu_osu_format::Error::Io { step: "reading the map", path: "map.osu".into(), source: std::io::Error::new(std::io::ErrorKind::NotFound, "gone") };
-    let e: Error = format.into();
-    assert!(matches!(&e, Error::Format(dawsu_osu_format::Error::Io { step: "reading the map", .. })));
-    assert_eq!(e.to_string(), "reading the map failed for map.osu: gone");
-    assert!(std::error::Error::source(&e).is_some());
 }
 
 // ---------------------------------------------------------------- slider bodies
@@ -177,18 +170,13 @@ fn slider_body_sets_read_back_over_the_save_pack() {
 }
 
 /// The local corpus (not committed): set `DAWSU_CORPUS` to its folder.
+fn corpus_maps() -> Option<Vec<(String, OsuFile)>> {
+    Some(corpus_files()?.into_iter().map(|(name, path)| (name, read(&std::fs::read(path).unwrap()))).collect())
+}
+
 #[test]
 fn slider_body_sets_read_back_over_the_local_corpus() {
-    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
-        eprintln!("skipped: DAWSU_CORPUS is not set");
-        return;
-    };
-    let maps: Vec<(String, OsuFile)> = std::fs::read_dir(&corpus)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "osu"))
-        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), read(&std::fs::read(&p).unwrap())))
-        .collect();
+    let Some(maps) = corpus_maps() else { return };
     let edited = body_set_round_trip(&maps);
     eprintln!("corpus: {edited} slider bodies changed set and read back");
 }
@@ -202,16 +190,7 @@ fn slider_body_volumes_read_back_over_the_save_pack() {
 
 #[test]
 fn slider_body_volumes_read_back_over_the_local_corpus() {
-    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
-        eprintln!("skipped: DAWSU_CORPUS is not set");
-        return;
-    };
-    let maps: Vec<(String, OsuFile)> = std::fs::read_dir(&corpus)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "osu"))
-        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), read(&std::fs::read(&p).unwrap())))
-        .collect();
+    let Some(maps) = corpus_maps() else { return };
     let (edited, refused) = body_volume_round_trip(&maps);
     eprintln!("corpus: {edited} slider body volumes read back with their heads, {refused} refused");
 }
@@ -526,20 +505,7 @@ fn a_merged_moment_compiles_on_a_circle_with_one_index_and_reads_back() {
 
 #[test]
 fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_lookup_window_taken() {
-    let source = read(
-        concat!(
-            "osu file format v14\r\n\r\n",
-            "[General]\r\nSampleSet: Normal\r\n\r\n",
-            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n",
-            "0,500,4,2,1,60,1,0\r\n",
-            "36001,-100,4,2,1,60,0,0\r\n\r\n",
-            "[HitObjects]\r\n",
-            "100,100,29582,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-            "256,192,36000,1,0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
-    );
+    let source = timed("0,500,4,2,1,60,1,0\r\n36001,-100,4,2,1,60,0,0", "100,100,29582,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,36000,1,0,0:0:0:0:");
     let find_node =
         |h: &Hitsounds, node: usize| MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: n, .. } if n == node)).unwrap());
     let find_circle = |h: &Hitsounds| MomentId(h.moments().iter().position(|m| (m.time().ms() - 36000.0).abs() < 1.0).unwrap());
@@ -699,14 +665,9 @@ fn a_refused_slider_edit_keeps_the_earlier_object_s_forwarded_restore_line() {
     // Slider A's tail gets 80 %, so its restoring line lands on slider B's start (3000 ms). B's
     // head + body volume change is refused (a mapper line sits at 3005.5 ms, inside B's window),
     // and the refused edit must put A's restoring line back: B's head still plays 60 %.
-    let file = read(
-        concat!(
-            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3005.5,-100,4,2,1,60,0,0\r\n\r\n[HitObjects]\r\n",
-            "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
+    let file = timed(
+        "0,500,4,2,1,60,1,0\r\n3005.5,-100,4,2,1,60,0,0",
+        "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:",
     );
     let mut h = dec(&file);
     let node = |h: &Hitsounds, start: f64, node: usize| {
@@ -741,14 +702,7 @@ fn a_mapper_sv_and_kiai_line_on_a_slider_start_survives_the_same_ms_dedup() {
     // The mapper's own green line at the slider start holds 2x SV and kiai. A head volume change
     // edits that line in place (owner decision 2026-12-10): no second line at the same millisecond,
     // nothing for the Save dedup to drop, and the SV, kiai and bank stay as the mapper wrote them.
-    let file = read(
-        concat!(
-            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
-            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
-    );
+    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,60,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let mut h = dec(&file);
     let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
     h.set_volume(head, 80);
@@ -777,14 +731,7 @@ fn save_edits_the_mappers_green_lines_at_the_head_and_body_in_place_and_keeps_th
     // The mapper wrote green lines at the slider start and at its body lookup (start + 6 ms), with
     // their own spelling of the SV. A head and body volume change edits only the volume field of
     // each (owner decision 2026-12-10): no line is added, every other byte stays.
-    let file = read(
-        concat!(
-            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3006,-50.00,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
-            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
-    );
+    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3006,-50.00,4,3,1,60,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let mut h = dec(&file);
     let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
     h.set_volume(head, 80);
@@ -815,14 +762,7 @@ fn a_refused_tail_keeps_the_head_edit_on_the_mappers_line_and_adds_no_line_at_it
     // The head's volume edits the mapper's line at 3000 in place; the tail's green line cannot go
     // in (the mapper's line at 3362 fills its lookup window), so only the tail is refused. The
     // mapper's lines stay the only lines at 3000 and 3362, each with its own bytes.
-    let file = read(
-        concat!(
-            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3362,-50,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
-            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
-    );
+    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3362,-50,4,3,1,60,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let mut h = dec(&file);
     let node = |h: &Hitsounds, n: usize| MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node, .. } if node == n)).unwrap());
     let (head, tail) = (node(&h, 0), node(&h, 1));
@@ -842,14 +782,7 @@ fn a_refused_tail_keeps_the_head_edit_on_the_mappers_line_and_adds_no_line_at_it
 fn an_in_place_index_edit_keeps_a_volume_written_above_100() {
     // The mapper's line writes volume 120, which lazer plays as 100. A head index change edits only
     // the index field; the volume bytes stay "120".
-    let file = read(
-        concat!(
-            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,120,0,1\r\n\r\n[HitObjects]\r\n",
-            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
-        )
-        .as_bytes(),
-    );
+    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,120,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let mut h = dec(&file);
     let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
     assert_eq!(h.moments()[head.0].volume(), 100);

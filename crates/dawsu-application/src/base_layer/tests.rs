@@ -3,25 +3,17 @@ use super::rules::{
 };
 use super::store::{load_base, save_base};
 use super::*;
+use crate::tests::{open as open_map, sample_osu, until, wait};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_hitsounding::MomentId;
 use dawsu_test_support::Scratch;
 use std::fs;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 #[cfg(windows)]
 mod held;
-
-fn sample_osu(version: &str, objects: &[&str]) -> String {
-    let mut out = format!(
-        "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: Artist\nCreator: Mapper\nVersion: {version}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n"
-    );
-    for obj in objects {
-        out.push_str(obj);
-        out.push('\n');
-    }
-    out
-}
 
 fn folder_entries(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
@@ -29,7 +21,7 @@ fn folder_entries(dir: &Path) -> Vec<String> {
     names
 }
 
-fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
+pub(super) fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
     let mut app = crate::Application::headless();
     let data_root = scratch.path("appdata");
     app.doc_session.project_root = Some(data_root.join("projects"));
@@ -37,15 +29,30 @@ fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
     app
 }
 
-fn open_map(app: &mut crate::Application, path: &Path) {
-    app.request_open(path.to_path_buf());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+/// [Insane] is open and its clap and finish are the Shared Base. [Hard] has plain circles there.
+pub(super) fn insane_and_hard(scratch: &Scratch) -> (crate::Application, PathBuf, PathBuf) {
+    let mapset = scratch.path("mapset");
+    fs::create_dir_all(&mapset).unwrap();
+    let insane = mapset.join("Map [Insane].osu");
+    let hard = mapset.join("Map [Hard].osu");
+    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
+    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
+
+    let mut app = app_with_temp_data(scratch);
+    open_map(&mut app, &insane);
+    app.shared_base_capture_current().unwrap();
+    (app, insane, hard)
+}
+
+fn wait_for_scan(app: &mut crate::Application) {
+    until(app, "the scan of the mapset", |app| !app.jobs.async_jobs.shared_base_scan.is_active());
+}
+
+/// Apply to all difficulties, as the window does it, with the usual 5 ms. Changes by hand stay.
+fn apply_to_all(app: &mut crate::Application) -> SharedBaseApplyAllResult {
+    app.spawn_shared_base_apply_all(5.0, false).unwrap();
+    until(app, "Apply to all", |app| !app.is_shared_base_applying_all());
+    app.take_shared_base_apply_all_result().unwrap().unwrap()
 }
 
 #[test]
@@ -148,7 +155,6 @@ fn overrides_are_preserved_unless_overwrite_is_true_and_clear_removes_file() {
 
     let status = app.shared_base_status();
     assert_eq!(status.current_diff_overrides, 1);
-    assert_eq!(status.current_diff_inherited, 1);
 
     // Apply with overwrite_overrides = false skips 1000ms and applies 2000ms.
     let res_keep = app.shared_base_apply_to_current(5.0, false).unwrap();
@@ -200,7 +206,7 @@ fn apply_base_to_all_diffs_updates_siblings_safely_and_keeps_overrides() {
     layer.overrides_by_diff.entry("map - test (author) [hard].osu".into()).or_default().insert(1000);
     save_base(&base_path, &layer).unwrap();
 
-    let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let res = apply_to_all(&mut app);
     assert!(res.failed_diffs.is_empty(), "unexpected failures: {:?}", res.failed_diffs);
     assert_eq!(res.updated_diffs, 3);
     assert_eq!(res.total_skipped_overrides, 1);
@@ -295,12 +301,7 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     app.shell.preferences.songs_folder = songs.clone();
     open_map(&mut app, &hard);
     app.shared_base_capture_current().unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.async_jobs.shared_base_scan.is_active() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_scan(&mut app);
     let tabs = app.shared_base_diff_projections(5.0);
     assert_eq!(tabs.len(), 2);
     let normal_tab = tabs.iter().find(|t| t.version == "Normal").unwrap();
@@ -321,14 +322,12 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     assert_eq!(saved_env.points.len(), 2);
     assert_eq!(app.shared_base_volume_envelope(None).points.len(), 2);
 
-    // Simulate moving the mapset folder on disk and relinking automatically via Songs folder.
+    // Simulate moving the mapset folder on disk and relinking to the folder the mapper picks.
     fs::rename(&old_dir, &moved_dir).unwrap();
-    let relinked = app.relink_moved_mapset(&hard, None).unwrap();
+    let relinked = app.relink_moved_mapset(&hard, &moved_dir).unwrap();
     assert!(relinked.new_path.contains("Moved"));
-    assert!(relinked.migrated_base);
 
-    // Verify candidate scoring (folder+file = 5, file = 3, folder = 2, none = None)
-    // and `relink_moved_mapset_to_osu_path` choosing exact diff on folder-only match.
+    // A folder with another name and one more difficulty: the difficulty with the old file name is it.
     let renamed_dir = songs.join("99999 Renamed - Set");
     fs::create_dir_all(&renamed_dir).unwrap();
     let renamed_diff_a = renamed_dir.join("Alpha [Easy].osu");
@@ -336,47 +335,8 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     fs::write(&renamed_diff_a, sample_osu("Easy", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
     fs::write(&renamed_diff_b, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
 
-    let entries = vec![
-        crate::songs_index::SongMapsetEntry {
-            set_id: 1,
-            artist: "A".into(),
-            title: "T".into(),
-            creator: "C".into(),
-            tags: String::new(),
-            folder: "12345 Artist - Title (Moved)".into(),
-            diffs: vec![crate::songs_index::SongDiffEntry {
-                version: "Normal".into(),
-                path: moved_dir.join("Map [Normal].osu").to_string_lossy().into_owned(),
-                mode: 0,
-                stars: 0.0,
-                matched: true,
-            }],
-            ranked: false,
-        },
-        crate::songs_index::SongMapsetEntry {
-            set_id: 2,
-            artist: "A".into(),
-            title: "T".into(),
-            creator: "C".into(),
-            tags: String::new(),
-            folder: "99999 Renamed - Set".into(),
-            diffs: vec![crate::songs_index::SongDiffEntry {
-                version: "Hard".into(),
-                path: renamed_diff_b.to_string_lossy().into_owned(),
-                mode: 0,
-                stars: 0.0,
-                matched: true,
-            }],
-            ranked: false,
-        },
-    ];
-    assert_eq!(crate::songs_index::find_relink_candidate(&entries, &hard), Some(renamed_diff_b.clone()));
-    let missing_same_folder_other_diff = moved_dir.join("DifferentName [Insane].osu");
-    let folder_only = crate::songs_index::find_relink_candidate(&entries[..1], &missing_same_folder_other_diff);
-    assert_eq!(folder_only, Some(moved_dir.join("Map [Normal].osu")));
-    let exact = app.relink_moved_mapset_to_osu_path(&missing_same_folder_other_diff, &renamed_diff_b).unwrap();
+    let exact = app.relink_moved_mapset(&hard, &renamed_dir).unwrap();
     assert_eq!(exact.new_path, renamed_diff_b.to_string_lossy());
-    assert!(crate::songs_index::find_relink_candidate(&[], &hard).is_none());
 }
 
 #[test]
@@ -403,7 +363,7 @@ fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
     )
     .unwrap();
 
-    let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let res = apply_to_all(&mut app);
     assert!(res.failed_diffs.is_empty(), "volume envelope must verify pre-envelope hits and succeed: {:?}", res.failed_diffs);
     let parsed_hard = dawsu_osu_format::OsuFile::read(fs::read(&hard).unwrap()).file;
     assert!(parsed_hard.timing_points().iter().any(|tp| tp.volume() == Some(60)), "expected Hard green/timing point volume scaled to 60%");
@@ -411,13 +371,18 @@ fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
 
 fn save_map(app: &mut crate::Application) {
     app.save();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(app);
     assert!(!app.save_review_pending(), "unexpected save review during test");
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+}
+
+/// Opens the map without saving the one that is open.
+fn discard_and_open_map(app: &mut crate::Application, path: &Path) {
+    app.request_open(path.to_path_buf());
+    if app.has_pending_open() {
+        app.discard_and_open();
+    }
+    wait(app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
@@ -460,7 +425,7 @@ fn apply_base_to_all_keeps_overrides_recorded_by_editing_mixed_case_diff() {
     save_base(&base_path, &seeded).unwrap();
 
     open_map(&mut app, &insane);
-    let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let res = apply_to_all(&mut app);
     assert!(res.failed_diffs.is_empty(), "failures: {:?}", res.failed_diffs);
     assert_eq!(res.total_skipped_overrides, 2);
 
@@ -581,8 +546,6 @@ fn add_rule_refuses_a_rule_the_window_would_refuse() {
 
 #[test]
 fn object_time_index_matches_legacy_linear_search_on_ties_duplicates_and_boundaries() {
-    let scratch = Scratch::new("object-time-index-parity");
-    let diff = scratch.path("Map [Hard].osu");
     let osu = sample_osu(
         "Hard",
         &[
@@ -593,8 +556,7 @@ fn object_time_index_matches_legacy_linear_search_on_ties_duplicates_and_boundar
             "256,192,2050,1,0,0:0:0:100:",
         ],
     );
-    fs::write(&diff, osu).unwrap();
-    let parsed = dawsu_osu_format::OsuFile::read(fs::read(&diff).unwrap()).file;
+    let parsed = dawsu_osu_format::OsuFile::read(osu.into_bytes()).file;
     let mut hits = match dawsu_hitsounding::decompile(&parsed, &[], &|| false, &mut |_, _| {}) {
         dawsu_hitsounding::Decompiled::Done(h) => h,
         _ => panic!("decompile failed"),
@@ -728,19 +690,9 @@ fn slider_body_rule_applies_without_moments_clears_whistle_set_and_registers_lan
     assert!(!undone_body.whistle());
 
     // Now test Apply All updating sibling Hard when Insane is open.
-    app.request_open(insane.clone());
-    if app.has_pending_open() {
-        app.discard_and_open();
-    }
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    discard_and_open_map(&mut app, &insane);
     app.shared_base_add_rule(Some("map [hard].osu"), BaseRule::SliderBody { slider_time_ms: 1000, sample_set: "soft".into(), whistle: true }).unwrap();
-    let all_res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let all_res = apply_to_all(&mut app);
     assert!(all_res.failed_diffs.is_empty(), "failures: {:?}", all_res.failed_diffs);
     assert_eq!(all_res.updated_diffs, 2);
     let parsed_hard = dawsu_osu_format::OsuFile::read(fs::read(&hard).unwrap()).file;
@@ -787,26 +739,11 @@ fn c1_rule_emptied_gameplay_moment_preserves_hitnormal_and_no_object_clears_clea
     assert!(apply_base_rules(&base_moments, &rules).is_empty());
     assert_eq!(apply_base_rules_for_apply(&base_moments, &rules).len(), 1);
 
-    let all_res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let all_res = apply_to_all(&mut app);
     assert!(all_res.failed_diffs.is_empty(), "compile & verify must pass on rule-emptied gameplay moments: {:?}", all_res.failed_diffs);
 
-    // Discard pending dirty state on Insane so open_map switches directly to Hard and Normal.
-    let switch_to = |app: &mut crate::Application, path: &Path| {
-        app.request_open(path.to_path_buf());
-        if app.has_pending_open() {
-            app.discard_and_open();
-        }
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    };
-
     // Hard kept its normal-hitnormal and stripped normal-hitclap.
-    switch_to(&mut app, &hard);
+    discard_and_open_map(&mut app, &hard);
     let hard_m1000 = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1000).unwrap();
     let normal_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
     let clap_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
@@ -814,7 +751,7 @@ fn c1_rule_emptied_gameplay_moment_preserves_hitnormal_and_no_object_clears_clea
     assert!(!hard_m1000.has_hit(&clap_lane), "addition must be stripped");
 
     // Normal had custom.wav and no standard hitnormal -> stripped custom.wav and inserted baseline normal-hitnormal.
-    switch_to(&mut app, &normal);
+    discard_and_open_map(&mut app, &normal);
     let norm_m1000 = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1000).unwrap();
     assert!(norm_m1000.has_hit(&normal_lane), "baseline hitnormal must be inserted when missing");
     assert!(!norm_m1000.has_hit(&SampleIdentity::File("custom.wav".into())), "custom file must be stripped");
@@ -847,16 +784,7 @@ fn c1_rule_emptied_gameplay_moment_preserves_hitnormal_and_no_object_clears_clea
 #[test]
 fn c2_spawn_shared_base_apply_all_blocks_concurrent_ops_and_merges_overrides_on_poll() {
     let scratch = Scratch::new("c2-async-apply-all");
-    let mapset = scratch.path("mapset");
-    fs::create_dir_all(&mapset).unwrap();
-    let insane = mapset.join("Map [Insane].osu");
-    let hard = mapset.join("Map [Hard].osu");
-    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
-    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &insane);
-    app.shared_base_capture_current().unwrap();
+    let (mut app, insane, hard) = insane_and_hard(&scratch);
 
     let base_path = storage_path(&scratch.path("appdata").join("projects"), &insane).unwrap();
     let mut layer = load_base(&base_path).unwrap().unwrap();
@@ -875,12 +803,7 @@ fn c2_spawn_shared_base_apply_all_blocks_concurrent_ops_and_merges_overrides_on_
     app.request_open(hard.clone());
     assert!(!app.has_pending_open(), "request_open must ignore while is_busy()");
 
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.is_shared_base_applying_all() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    until(&mut app, "Apply to all", |app| !app.is_shared_base_applying_all());
     assert!(!app.is_busy());
     let res = app.take_shared_base_apply_all_result().expect("apply-all result").unwrap();
     assert_eq!(res.updated_diffs, 2);
@@ -905,24 +828,14 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
     // Wait for initial async scan to complete.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.async_jobs.shared_base_scan.is_active() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_scan(&mut app);
 
     // Loading flag starts true when sibling cache is cleared, and clears after scan completes.
     app.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(std::slice::from_ref(&hard));
     let loading_tabs = app.shared_base_diff_projections(5.0);
     assert!(loading_tabs.iter().find(|t| t.file == "Map [Hard].osu").unwrap().loading);
     app.request_shared_base_scan(5.0);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.async_jobs.shared_base_scan.is_active() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_scan(&mut app);
     let settled_tabs = app.shared_base_diff_projections(5.0);
     assert!(!settled_tabs.iter().find(|t| t.file == "Map [Hard].osu").unwrap().loading);
 
@@ -946,12 +859,7 @@ fn c3_m2_sibling_scan_loading_flag_guide_objects_and_osu_watch_cursors() {
     assert!(app.doc_session.osu_watch.siblings_revision() > rev_before);
     assert!(app.take_siblings_changed());
     app.poll();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.async_jobs.shared_base_scan.is_active() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_scan(&mut app);
     let updated_entry = app.jobs.async_jobs.shared_base_scan.sibling_cache.get(&hard).unwrap();
     assert_eq!(updated_entry.index.len(), 2);
 }
@@ -1035,12 +943,7 @@ fn oversized_sibling_osu_is_skipped_cleanly_without_panic_or_stuck_loading() {
 
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.async_jobs.shared_base_scan.is_active() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    wait_for_scan(&mut app);
 
     let tabs = app.shared_base_diff_projections(5.0);
     let huge_tab = tabs.iter().find(|t| t.file == "Map [Huge].osu").expect("oversized sibling tab present");
@@ -1048,7 +951,7 @@ fn oversized_sibling_osu_is_skipped_cleanly_without_panic_or_stuck_loading() {
     assert_eq!((huge_tab.matched, huge_tab.empty, huge_tab.orphaned), (0, 0, 0));
 
     app.shared_base_capture_current().unwrap();
-    let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
+    let res = apply_to_all(&mut app);
     assert!(
         res.failed_diffs.iter().any(|msg| msg.contains("Map [Huge].osu") && msg.contains("32 MiB")),
         "expected 32 MiB skip message, got: {:?}",
@@ -1069,7 +972,7 @@ fn moved_set(scratch: &dawsu_test_support::Scratch) -> (crate::Application, Path
         fs::write(old.join(format!("Map [{version}].osu")), sample_osu(version, &circles.iter().map(String::as_str).collect::<Vec<_>>())).unwrap();
     }
     for version in ["Hard", "Normal"] {
-        open_map(&mut app, &old.join(format!("Map [{version}].osu")));
+        open_map(&mut app, old.join(format!("Map [{version}].osu")));
         app.set_song_offset(-77.0);
         app.save_session().unwrap();
         app.keysounds_add_track("Lead", None);
@@ -1083,11 +986,10 @@ fn locate_brings_back_everything() {
     let scratch = dawsu_test_support::Scratch::new("locate-everything");
     let (mut app, old, moved) = moved_set(&scratch);
     fs::rename(&old, &moved).unwrap();
-    let relinked = app.relink_moved_mapset(&old.join("Map [Hard].osu"), Some(&moved)).unwrap();
-    assert!(relinked.migrated_project);
+    app.relink_moved_mapset(&old.join("Map [Hard].osu"), &moved).unwrap();
     let mut got = Vec::new();
     for version in ["Hard", "Normal"] {
-        open_map(&mut app, &moved.join(format!("Map [{version}].osu")));
+        open_map(&mut app, moved.join(format!("Map [{version}].osu")));
         got.push((version, app.song_offset(), app.keysound.keysounds.document.tracks.len()));
     }
     assert_eq!(got, [("Hard", -77.0, 1), ("Normal", -77.0, 1)]);
@@ -1103,7 +1005,7 @@ fn locate_never_takes_another_difficulty() {
     let easy = moved.join("Map [Easy].osu");
     fs::rename(old.join("Map [Easy].osu"), &easy).unwrap();
     fs::remove_dir_all(&old).unwrap();
-    let error = app.relink_moved_mapset(&old.join("Map [Hard].osu"), Some(&moved)).unwrap_err();
+    let error = app.relink_moved_mapset(&old.join("Map [Hard].osu"), &moved).unwrap_err();
     assert_eq!(error, "[Hard] is not in that folder under its old name. Open the difficulty you want from the song list.");
     open_map(&mut app, &easy);
     assert!(app.document().is_some() && app.song_offset() != -77.0 && app.keysound.keysounds.document.tracks.is_empty());
@@ -1123,12 +1025,7 @@ fn the_upload_limit_counts_to_the_last_object_of_every_difficulty() {
     open_map(&mut app, &easy);
     let settle = |app: &mut crate::Application| {
         app.request_shared_base_scan(5.0);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.async_jobs.shared_base_scan.is_active() {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        wait_for_scan(app);
     };
     settle(&mut app);
     assert_eq!(app.last_object_end_ms().round(), 31_000.0);

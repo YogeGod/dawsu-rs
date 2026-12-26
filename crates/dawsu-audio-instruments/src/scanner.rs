@@ -88,10 +88,6 @@ impl Vst3Blacklist {
         self.entries.retain(|entry| entry.binary_path != binary_path);
         self.entries.push(BlacklistEntry { plugin_path: plugin_path.to_path_buf(), binary_path, binary_size, modified_nanos, reason });
     }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
 }
 
 /// One plug-in file's scan answer, keyed like [`BlacklistEntry`] on its inner binary.
@@ -227,19 +223,14 @@ fn hex_to_16_bytes(hex: &str) -> Option<[u8; 16]> {
 }
 
 /// Converts a legacy Windows COM-formatted `VST3::UID::toString(true)` hex string into
-/// canonical raw-byte `VST3::UID::toString(false)` hex by byte-swapping the LE `GUID` header
-/// fields (`Data1`, `Data2`, `Data3`).
-pub fn com_guid_hex_to_canonical_hex(hex: &str) -> Option<String> {
+/// canonical raw-byte `VST3::UID::toString(false)` hex, or back, by byte-swapping the LE `GUID`
+/// header fields (`Data1`, `Data2`, `Data3`).
+pub fn swap_guid_byte_order(hex: &str) -> Option<String> {
     let mut bytes = hex_to_16_bytes(hex)?;
     bytes[0..4].reverse();
     bytes[4..6].reverse();
     bytes[6..8].reverse();
     Some(tuid_bytes_to_canonical_hex(&bytes))
-}
-
-/// Converts canonical cross-OS TUID hex to Windows COM `GUID` hex representation.
-pub fn canonical_hex_to_com_guid_hex(hex: &str) -> Option<String> {
-    com_guid_hex_to_canonical_hex(hex)
 }
 
 /// Compares two VST3 UIDs across canonical raw-byte and legacy Windows COM GUID orderings.
@@ -250,7 +241,7 @@ pub fn uids_equivalent(a: &str, b: &str) -> bool {
     let Some(cb) = canonicalize_vst3_uid(b) else {
         return false;
     };
-    ca == cb || com_guid_hex_to_canonical_hex(&ca).as_deref() == Some(cb.as_str())
+    ca == cb || swap_guid_byte_order(&ca).as_deref() == Some(cb.as_str())
 }
 
 /// Failure while scanning a VST3 plug-in or parsing `--scan` output.
@@ -814,10 +805,9 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         assert!(plugins[2].is_instrument);
         assert!(plugins[2].is_effect);
 
-        // Verify JSON serialization round-trip
-        let json = serde_json::to_string(&plugins).unwrap();
-        let decoded: Vec<Vst3PluginInfo> = serde_json::from_str(&json).unwrap();
-        assert_eq!(decoded, plugins);
+        // The scan cache keeps every field.
+        let cached = serde_json::to_string(&plugins).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Vst3PluginInfo>>(&cached).unwrap(), plugins);
     }
 
     #[test]
@@ -892,15 +882,7 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         assert!(try_scan_moduleinfo(&bundle).is_none());
 
         // Create matching inner binary for the active OS/architecture.
-        #[cfg(target_os = "windows")]
-        let inner = bundle.join("Contents").join("x86_64-win").join("Vital.vst3");
-        #[cfg(target_os = "macos")]
-        let inner = bundle.join("Contents").join("MacOS").join("Vital");
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle.join("Contents").join("x86_64-linux").join("Vital.so");
-
-        fs::create_dir_all(inner.parent().unwrap()).unwrap();
-        fs::write(&inner, b"pe-binary").unwrap();
+        bare_bundle(&root, "Vital", b"pe-binary");
 
         let parsed = try_scan_moduleinfo(&bundle).unwrap();
         let _ = fs::remove_dir_all(&root);
@@ -918,15 +900,7 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
     #[test]
     fn blacklist_keys_on_inner_binary_and_invalidates_on_update() {
         let root = make_temp_dir("blacklist");
-        let bundle = root.join("CrashingSynth.vst3");
-        #[cfg(target_os = "windows")]
-        let inner = bundle.join("Contents").join("x86_64-win").join("CrashingSynth.vst3");
-        #[cfg(target_os = "macos")]
-        let inner = bundle.join("Contents").join("MacOS").join("CrashingSynth");
-        #[cfg(all(unix, not(target_os = "macos")))]
-        let inner = bundle.join("Contents").join("x86_64-linux").join("CrashingSynth.so");
-        fs::create_dir_all(inner.parent().unwrap()).unwrap();
-        fs::write(&inner, b"v1-binary").unwrap();
+        let (bundle, inner) = bare_bundle(&root, "CrashingSynth", b"v1-binary");
 
         let blacklist_path = root.join("state").join("vst3-blacklist.json");
         let mut bl = Vst3Blacklist::default();
@@ -950,9 +924,9 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         let raw = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF, 0x00];
         let canonical = tuid_bytes_to_canonical_hex(&raw);
         assert_eq!(canonical, "112233445566778899AABBCCDDEEFF00");
-        let com_hex = canonical_hex_to_com_guid_hex(&canonical).unwrap();
+        let com_hex = swap_guid_byte_order(&canonical).unwrap();
         assert_eq!(com_hex, "443322116655887799AABBCCDDEEFF00");
-        assert_eq!(com_guid_hex_to_canonical_hex(&com_hex).unwrap(), canonical);
+        assert_eq!(swap_guid_byte_order(&com_hex).unwrap(), canonical);
         assert!(uids_equivalent(&canonical, &com_hex));
         assert!(uids_equivalent("{44332211-6655-8877-99AA-BBCCDDEEFF00}", &canonical));
     }
@@ -995,7 +969,8 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         }
     }
 
-    /// A `.vst3` bundle without `moduleinfo.json`, so only the sidecar can name its classes.
+    /// A `.vst3` bundle with only the binary of this system. It writes no `moduleinfo.json`, without which only the
+    /// sidecar can name its classes.
     fn bare_bundle(root: &Path, name: &str, bytes: &[u8]) -> (PathBuf, PathBuf) {
         let bundle = root.join(format!("{name}.vst3"));
         #[cfg(target_os = "windows")]

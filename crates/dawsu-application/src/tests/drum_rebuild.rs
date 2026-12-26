@@ -1,117 +1,19 @@
 //! Tests for live 3-tier Rebuild from instrument, exclusion filtering, Hats Choke Group 1,
 //! and DrumMapLibrary upsert-by-name / skip-save behavior.
 
-use crate::drum_view::{DrumView, RebuildKitSource};
-use crate::drum_vst::{DrumBlockProcessor, DrumVstLiveHandle};
+use super::SilentProcessor;
+use crate::drum_view::{DrumMapAction, DrumView, RebuildKitSource};
+use crate::drum_vst::{DrumBlockProcessor, DrumVstLiveHandle, DrumVstLiveSource, NOTE_OFF_CH10, NOTE_ON_CH10, ShmEvent};
 use crate::{Application, HsStarterMode};
 use dawsu_hitsounding::drums::base64_encode;
 use dawsu_test_support::Scratch;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
-
-pub(super) struct SilentProcessor;
-impl DrumBlockProcessor for SilentProcessor {
-    fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-        left.fill(0.0);
-        right.fill(0.0);
-        true
-    }
-}
 
 const TEST_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle: Song\r\nArtist: Artist\r\nVersion: Insane\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 
-const GARSTKA_LUA: &str = r#"--** Cradle snapshot 0.10.2 **--
---** Metadata: **--
-{}
-,--** Project info: **--
-{
-    bundleIdentifier = "co.ggd.MattGarstkaSignatureDrums",
-    companyName = "GGD",
-    name = "Matt Garstka Signature Drums",
-    version = "1.1.5.0"
-}
-,--** Script state: **--
-{
-    audio = {
-        samplers = {
-            sampler = {
-                { articulationGains = { ["Kick - Hit - Right"] = 0 }, samplerName = "Kick R" },
-                { articulationGains = { ["Kick - Hit - Left"] = 0 }, samplerName = "Kick L" },
-                { articulationGains = { ["Snare - Cross Stick"] = 0, ["Snare - Flex 2"] = 0, ["Snare - Hit - Centre"] = 0 }, samplerName = "Snare" },
-                { articulationGains = { ["Tom 1 - Hit"] = 0 }, samplerName = "Rack Tom 1" },
-                { articulationGains = { ["Tom 2 - Hit"] = 0 }, samplerName = "Rack Tom 2" },
-                { articulationGains = { ["Tom 4 - Hit"] = 0 }, samplerName = "Floor Tom 1" },
-                { articulationGains = { ["Tom 5 - Hit"] = 0 }, samplerName = "Floor Tom 2" },
-                {
-                    articulationGains = {
-                        ["Hats - Closed Edge"] = 0, ["Hats - Closed Tip"] = 0, ["Hats - Flex 1"] = 0,
-                        ["Hats - Open 1"] = 0, ["Hats - Open 2"] = 0, ["Hats - Open 3"] = 0,
-                        ["Hats - Pedal Chick"] = 0, ["Hats - Pedal Ching"] = 0,
-                        ["Hats - Tight Edge"] = 0, ["Hats - Tight Tip"] = 0
-                    },
-                    samplerName = "Hats"
-                },
-                {
-                    articulationGains = {
-                        ["Ride - Bell"] = 0, ["Ride - Bow"] = 0, ["Ride - Choke"] = 0,
-                        ["Ride - Crash"] = 0, ["Ride - Flex 1"] = 0
-                    },
-                    samplerName = "Ride"
-                },
-                { articulationGains = { ["Crash 2 (Left) - Choke"] = 0, ["Crash 2 (Left) - Crash"] = 0 }, samplerName = "Crash Left" },
-                { articulationGains = { ["Crash 3 (Centre) - Choke"] = 0, ["Crash 3 (Centre) - Crash"] = 0 }, samplerName = "Crash Center" },
-                { articulationGains = { ["Crash 4 (Right) - Choke"] = 0, ["Crash 4 (Right) - Crash"] = 0 }, samplerName = "Crash Right" },
-                { articulationGains = { ["China 2 (Right) - Choke"] = 0, ["China 2 (Right) - Crash"] = 0 }, samplerName = "China" },
-                { articulationGains = { ["Splash 1 (Left) - Choke"] = 0, ["Splash 1 (Left) - Crash"] = 0 }, samplerName = "Splash" },
-                { articulationGains = { ["Stack - Crash Tight"] = 0 }, samplerName = "Stack" },
-                { articulationGains = { ["FX 1 - Hit 2 (Short)"] = 0 }, samplerName = "Mini FX Left" },
-                { articulationGains = { ["FX 2 - Hit 2 (Short)"] = 0 }, samplerName = "Mini FX Right" },
-                { articulationGains = { ["Aux - Stick Click"] = 0 }, samplerName = "Stick Click" }
-            }
-        }
-    },
-    midiMapping = {
-        ["Aux - Stick Click"] = { 33, -1 },
-        ["China 2 (Right) - Choke"] = { 75, -1 },
-        ["China 2 (Right) - Crash"] = { 74, -1 },
-        ["Crash 2 (Left) - Choke"] = { 61, -1 },
-        ["Crash 2 (Left) - Crash"] = { 60, -1 },
-        ["Crash 3 (Centre) - Choke"] = { 63, -1 },
-        ["Crash 3 (Centre) - Crash"] = { 62, -1 },
-        ["Crash 4 (Right) - Choke"] = { 65, -1 },
-        ["Crash 4 (Right) - Crash"] = { 64, -1 },
-        ["FX 1 - Hit 2 (Short)"] = { 85, -1 },
-        ["FX 2 - Hit 2 (Short)"] = { 87, -1 },
-        ["Hats - Closed Edge"] = { 52, -1 },
-        ["Hats - Closed Tip"] = { 51, 114 },
-        ["Hats - Flex 1"] = { 113, -1 },
-        ["Hats - Open 1"] = { 53, -1 },
-        ["Hats - Open 2"] = { 54, -1 },
-        ["Hats - Open 3"] = { 55, -1 },
-        ["Hats - Pedal Chick"] = { 56, -1 },
-        ["Hats - Pedal Ching"] = { 57, -1 },
-        ["Hats - Tight Edge"] = { 50, -1 },
-        ["Hats - Tight Tip"] = { 49, 112 },
-        ["Kick - Hit - Left"] = { 35, -1 },
-        ["Kick - Hit - Right"] = { 36, -1 },
-        ["Ride - Bell"] = { 69, -1 },
-        ["Ride - Bow"] = { 68, -1 },
-        ["Ride - Choke"] = { 71, -1 },
-        ["Ride - Crash"] = { 70, -1 },
-        ["Ride - Flex 1"] = { 121, -1 },
-        ["Snare - Cross Stick"] = { 37, -1 },
-        ["Snare - Flex 2"] = { 41, -1 },
-        ["Snare - Hit - Centre"] = { 38, -1 },
-        ["Splash 1 (Left) - Choke"] = { 77, -1 },
-        ["Splash 1 (Left) - Crash"] = { 76, -1 },
-        ["Stack - Crash Tight"] = { 83, -1 },
-        ["Tom 1 - Hit"] = { 42, -1 },
-        ["Tom 2 - Hit"] = { 43, 44 },
-        ["Tom 4 - Hit"] = { 45, 46 },
-        ["Tom 5 - Hit"] = { 47, 48 }
-    }
-}
-"#;
+const GARSTKA_LUA: &str = include_str!("../../../../tests/fixtures/garstka-cradle.lua");
 
 fn wrapped_b64(lua: &str) -> String {
     let mut raw = vec![0x01, 0x6B, 0x3E, 0x01, 0x00, 0x5E, 0x40];
@@ -126,7 +28,7 @@ pub(super) fn open_vst_diff(scratch: &Scratch) -> (Application, DrumView, PathBu
     let insane = folder.join("Song [Insane].osu");
     std::fs::write(&insane, TEST_MAP).unwrap();
     let mut app = Application::headless_with_projects(scratch.path("data"));
-    let hs = app.create_hitsound_diff(&insane, false, Some(HsStarterMode::Vst3Kit)).unwrap();
+    let hs = app.create_hitsound_diff(&insane, Some(HsStarterMode::Vst3Kit)).unwrap();
     app.request_open(hs.clone());
     let deadline = Instant::now() + Duration::from_secs(60);
     while app.jobs.busy {
@@ -223,8 +125,8 @@ fn build_from_instrument_auto_maps_all_28_garstka_hits_preserving_names_and_hiha
     app.install_drum_vst_for_test(handle);
     app.set_drum_vst_state_b64_for_test(Some(wrapped_b64(GARSTKA_LUA)));
 
+    assert_eq!(drums.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap().source, RebuildKitSource::CradleState);
     let summary = drums.build_from_instrument(&mut app, &hs, None, false, Some(true), false).unwrap();
-    assert_eq!(summary.source, "cradle_state");
     assert_eq!(summary.row_count, 28);
 
     let active = drums.active_map(&app).expect("active drum map");
@@ -270,7 +172,6 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
     let s1 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "My Garstka Kit", true, Some(true)).unwrap();
     assert_eq!(s1.row_count, 28);
     let first_id = drums.active_map(&app).unwrap().id.clone();
-    use crate::drum_view::DrumMapAction;
     drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::RenameRow { row_index: 0, name: "My right kick".into() }).unwrap();
     drums.set_row_choke_group_and_sync(&mut app, &hs, 0, Some(4)).unwrap();
     drums.move_row(&app, &hs, 0, 1).unwrap();
@@ -332,28 +233,48 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
     assert_eq!(drums.existing_custom_preset_name(&app, "Unsaved Scratch Kit"), None);
 }
 
-#[test]
-fn midi_monitor_plays_the_mapped_drum_at_original_velocity_on_the_next_block() {
-    use crate::drum_view::DrumMapAction;
-    use dawsu_audio::LiveAudioSource;
-    use dawsu_audio_instruments::{MidiInputEvent, ShmEvent, midi_in::TimestampedMidiEvent};
-    struct Probe(std::sync::mpsc::Sender<ShmEvent>);
-    impl DrumBlockProcessor for Probe {
-        fn process_block(&mut self, _: f64, events: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
-            for event in events.iter().filter(|e| e.status == crate::drum_vst::NOTE_ON_CH10) {
-                self.0.send(*event).unwrap();
-            }
-            true
+/// Passes on the MIDI events the plug-in gets, those with one of these statuses.
+struct Probe {
+    statuses: &'static [u8],
+    sent: Sender<ShmEvent>,
+}
+impl DrumBlockProcessor for Probe {
+    fn process_block(&mut self, _: f64, events: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
+        for event in events.iter().filter(|e| self.statuses.contains(&e.status)) {
+            self.sent.send(*event).unwrap();
         }
+        true
     }
-    let scratch = Scratch::new("monitor-route");
-    let (mut app, mut drums, hs) = open_vst_diff(&scratch);
-    let (tx, notes) = std::sync::mpsc::channel();
-    let (handle, mut source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(Probe(tx)));
+}
+
+struct P5 {
+    app: Application,
+    drums: DrumView,
+    hs: PathBuf,
+    /// The row of the kick on note 36.
+    kick: usize,
+    source: DrumVstLiveSource,
+    notes: Receiver<ShmEvent>,
+}
+
+/// The GGD P5 kit, its kick played by input note 118. `notes` gets what the plug-in gets.
+fn open_p5_with_kick_on_118(scratch: &Scratch, statuses: &'static [u8]) -> P5 {
+    let (mut app, mut drums, hs) = open_vst_diff(scratch);
+    let (sent, notes) = channel();
+    let (handle, source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(Probe { statuses, sent }));
     app.install_drum_vst_for_test(handle);
     drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
     let kick = drums.active_map(&app).unwrap().rows.iter().position(|r| r.midi_note == Some(36)).unwrap();
     drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SetInputNote { row_index: kick, note: Some(118) }).unwrap();
+    P5 { app, drums, hs, kick, source, notes }
+}
+
+#[test]
+fn midi_monitor_plays_the_mapped_drum_at_original_velocity_on_the_next_block() {
+    use dawsu_audio::LiveAudioSource;
+    use dawsu_audio_instruments::{MidiInputEvent, midi_in::TimestampedMidiEvent};
+    let scratch = Scratch::new("monitor-route");
+    let P5 { mut app, mut drums, hs, kick, mut source, notes } = open_p5_with_kick_on_118(&scratch, &[NOTE_ON_CH10]);
     drums.set_row_dynamics(&mut app, &hs, kick, Some(91), Some([50, 80])).unwrap();
     drums.audition_row(&app, kick);
     source.process_timeline_block(&mut [0.; 512], &mut [0.; 512], 44100, false, 0., 1.);
@@ -437,7 +358,7 @@ fn named_starter_refuses_missing_kit_and_a_conflicting_project() {
 
 #[test]
 fn drum_rows_use_their_own_grid() {
-    use crate::{PointerPhase, drum_view::DrumMapAction};
+    use crate::PointerPhase;
     use dawsu_editor::tools::{PointerInput, ToolKind};
     let scratch = Scratch::new("local-drum-grid");
     let (mut app, mut drums, hs) = open_vst_diff(&scratch);
@@ -483,31 +404,12 @@ fn drum_rows_use_their_own_grid() {
 
 #[test]
 fn same_drum_output_for_draw_typing_and_midi_preserves_strength_and_release() {
-    use crate::{
-        PointerPhase,
-        drum_view::DrumMapAction,
-        drum_vst::{NOTE_OFF_CH10, NOTE_ON_CH10},
-    };
+    use crate::PointerPhase;
     use dawsu_audio::LiveAudioSource;
-    use dawsu_audio_instruments::{MidiInputEvent, ShmEvent, midi_in::TimestampedMidiEvent};
+    use dawsu_audio_instruments::{MidiInputEvent, midi_in::TimestampedMidiEvent};
     use dawsu_editor::tools::{PointerInput, ToolKind};
-    struct Probe(std::sync::mpsc::Sender<ShmEvent>);
-    impl DrumBlockProcessor for Probe {
-        fn process_block(&mut self, _: f64, events: &[ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
-            for event in events.iter().filter(|e| matches!(e.status, NOTE_ON_CH10 | NOTE_OFF_CH10)) {
-                self.0.send(*event).unwrap();
-            }
-            true
-        }
-    }
     let scratch = Scratch::new("compare-drum-inputs");
-    let (mut app, mut drums, hs) = open_vst_diff(&scratch);
-    let (tx, notes) = std::sync::mpsc::channel();
-    let (handle, mut source) = DrumVstLiveHandle::new("test".into(), "GGD P5".into(), "test.vst3".into(), None, true, Box::new(Probe(tx)));
-    app.install_drum_vst_for_test(handle);
-    drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
-    let kick = drums.active_map(&app).unwrap().rows.iter().position(|r| r.midi_note == Some(36)).unwrap();
-    drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SetInputNote { row_index: kick, note: Some(118) }).unwrap();
+    let P5 { mut app, mut drums, hs, kick, mut source, notes } = open_p5_with_kick_on_118(&scratch, &[NOTE_ON_CH10, NOTE_OFF_CH10]);
     drums.set_row_dynamics(&mut app, &hs, kick, Some(91), None).unwrap();
     let row = drums.build_view(&app, true).unwrap().drum_rows.unwrap().into_iter().find(|r| r.drum_row_index == Some(kick)).unwrap().row.unwrap();
     let mut check = |path: &str, velocity: u8| {

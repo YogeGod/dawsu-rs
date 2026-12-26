@@ -164,7 +164,7 @@ pub(super) fn show_instrument_picker_menu(
         }
         for idx in matches {
             let plugin = choices[idx];
-            let active = ks::is_track_vst3_active(track, &plugin.id, &plugin.path, "");
+            let active = ks::is_track_vst3_active(track, &plugin.id, &plugin.path);
             let label = label_of(&plugin);
             if crate::controls::add_enabled(ui, summary.sidecar_available && !roll.loading_vst3, egui::Button::selectable(active, label))
                 .on_disabled_hover_text(if roll.loading_vst3 { "Loading VST3 instrument…" } else { "VST3 host unavailable" })

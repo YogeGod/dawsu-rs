@@ -171,47 +171,15 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    struct FakeSession {
-        reject_state: bool,
-        peak: f32,
-        renders: usize,
-    }
-
-    impl FakeSession {
-        fn set_state(&mut self, _state: &str) -> Result<(), String> {
-            if self.reject_state { Err("state rejected".into()) } else { Ok(()) }
-        }
-
-        fn render(&mut self) -> Result<RenderResult, String> {
-            self.renders += 1;
-            Ok(RenderResult { frames: 64, truncated: false, peak: self.peak })
-        }
-    }
-
     fn kontakt() -> &'static Path {
         if cfg!(windows) { Path::new(r"C:\Program Files\Common Files\VST3\Kontakt 7.vst3") } else { Path::new("/Library/Audio/Plug-Ins/VST3/Kontakt 7.vst3") }
     }
 
-    const KONTAKT_REJECTED: &str = "Kontakt 7 did not accept its saved settings (for a sampler like Kontakt: the loaded library); it plays its default sound.";
     const KONTAKT_SILENT: &str = "Kontakt 7 made no sound. Check its license or the loaded kit or library in the plug-in window.";
 
     #[test]
-    fn a_rejected_state_warns_in_plain_words_and_the_render_still_runs() {
-        let mut session = FakeSession { reject_state: true, peak: 0.5, renders: 0 };
-        let warning = rejected_state_warning(&session.set_state("blob"), kontakt(), PluginRole::Instrument);
-        let mut silence = SilenceCheck::default();
-        let rendered = silence.note(session.render().expect("render runs"));
-        assert_eq!(session.renders, 1, "the render must still run after a rejected state");
-        assert_eq!(rendered.peak, 0.5);
-        assert_eq!(warning.as_deref(), Some(KONTAKT_REJECTED));
-        assert_eq!(silence.warning(kontakt()), None);
-    }
-
-    #[test]
     fn an_accepted_state_gives_no_warning() {
-        let mut session = FakeSession { reject_state: false, peak: 0.5, renders: 0 };
-        let result = session.set_state("blob");
-        assert_eq!(rejected_state_warning(&result, kontakt(), PluginRole::Instrument), None);
+        assert_eq!(rejected_state_warning(&Ok::<(), String>(()), kontakt(), PluginRole::Instrument), None);
     }
 
     #[test]
@@ -224,10 +192,9 @@ mod tests {
 
     #[test]
     fn an_all_zero_render_says_the_plug_in_made_no_sound() {
-        let mut session = FakeSession { reject_state: false, peak: 0.0, renders: 0 };
         let mut silence = SilenceCheck::default();
         for _ in 0..3 {
-            silence.note(session.render().unwrap());
+            silence.note_peak(0.0);
         }
         assert_eq!(silence.warning(kontakt()).as_deref(), Some(KONTAKT_SILENT));
     }
@@ -236,7 +203,7 @@ mod tests {
     fn a_render_with_any_non_zero_sample_is_not_called_silent() {
         let mut silence = SilenceCheck::default();
         silence.note_peak(0.0);
-        silence.note_peak(1e-9);
+        assert_eq!(silence.note(RenderResult { frames: 64, truncated: false, peak: 1e-9 }).peak, 1e-9);
         silence.note_peak(0.0);
         assert_eq!(silence.warning(kontakt()), None);
     }

@@ -256,6 +256,7 @@ pub fn ensure_onnxruntime_library(data_root: &Path, cancel: &AtomicBool, mut on_
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_foundation::digest::sha256_hex as sha256_of;
     use dawsu_test_support::Scratch;
 
     fn write_package(path: &Path, entries: &[(&str, &[u8])]) {
@@ -266,10 +267,6 @@ mod tests {
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
-    }
-
-    fn sha256_of(bytes: &[u8]) -> String {
-        hex(&Sha256::digest(bytes))
     }
 
     #[test]

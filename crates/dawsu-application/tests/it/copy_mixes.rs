@@ -1,7 +1,7 @@
 use dawsu_application::{Document, output};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions};
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, wav16};
 use std::{fs, path::Path};
 
 const HEADER: &str = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
@@ -9,10 +9,7 @@ const SOURCE_OBJECTS: &str = "256,192,1000,1,0,0:0:0:40:one.wav\n300,192,1000,1,
 const TARGET_OBJECTS: &str = "100,100,1000,1,0,0:0:0:0:\n";
 
 fn write_tone(path: &Path, value: i16) -> Vec<u8> {
-    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
-    for _ in 0..2 {
-        wav.extend(value.to_le_bytes());
-    }
+    let wav = wav16(48_000, 1, &[value; 2]);
     fs::write(path, &wav).unwrap();
     wav
 }

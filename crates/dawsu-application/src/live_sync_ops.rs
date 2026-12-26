@@ -606,7 +606,7 @@ impl Application {
         self.shell.preferences.live_sync_enabled = enabled;
         self.plugins.live_sync.simulated_source = enabled;
         if enabled {
-            self.plugins.live_sync.set_test_synced_inner(playing);
+            self.plugins.live_sync.set_test_synced(playing);
         } else {
             self.plugins.live_sync.status = LiveSyncStatus::Off;
             self.plugins.live_sync.clock_lock.reset();
@@ -769,6 +769,7 @@ mod tests {
     mod seek_queue;
 
     use super::*;
+    use crate::tests::{open_text as open_map, wait};
     use dawsu_editor::tempo::SnapMode;
     use dawsu_live_sync::format_osu_edit_selection_uri;
     use dawsu_test_support::Scratch;
@@ -807,25 +808,6 @@ SliderTickRate: 1
 400,100,2500,5,0,0:0:0:0:
 256,192,3000,12,0,4000,0:0:0:0:
 ";
-
-    fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out waiting for app job");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    fn open_map(scratch: &Scratch, name: &str, text: &str) -> (Application, std::path::PathBuf) {
-        let map = scratch.path(name);
-        std::fs::write(&map, text).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        wait_idle(&mut app);
-        assert!(app.error().is_none(), "{:?}", app.error());
-        (app, map)
-    }
 
     #[test]
     fn reload_completion_keeps_only_the_latest_seek_until_stable_settles() {
@@ -1183,7 +1165,7 @@ SliderTickRate: 1
         app.set_snap_options(true, 1, 8, SnapMode::Grid);
         assert_eq!(app.plugins.live_sync.pending_beat_divisor, Some(8));
         app.save();
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(app.error().is_none(), "{:?}", app.error());
         let saved = OsuFile::read(std::fs::read(&map).unwrap()).file;
         assert_eq!(saved.value("Editor", "BeatDivisor").as_deref(), Some("8"));
@@ -1204,7 +1186,7 @@ SliderTickRate: 1
         };
         app.doc_session.document.as_mut().unwrap().composer.add(1_000.0, clap, 100, 1.0);
         app.save();
-        wait_idle(&mut app);
+        wait(&mut app);
         assert!(app.error().is_none(), "{:?}", app.error());
         let saved2 = OsuFile::read(std::fs::read(&map).unwrap()).file;
         assert_eq!(saved2.value("Editor", "BeatDivisor").as_deref(), Some("8"), "follow-up save after Sync OFF must preserve BeatDivisor: 8");
@@ -1223,7 +1205,7 @@ SliderTickRate: 1
 
         let mut reopened_app = Application::headless_with_projects(scratch.path("data"));
         reopened_app.restore_recovery(&offer.id).expect("start crash recovery restore");
-        wait_idle(&mut reopened_app);
+        wait(&mut reopened_app);
         assert!(reopened_app.error().is_none(), "recovery must reproduce BeatDivisor: 8 cleanly, got {:?}", reopened_app.error());
         let restored_doc = reopened_app.document().expect("restored document");
         assert_eq!(restored_doc.file.value("Editor", "BeatDivisor").as_deref(), Some("8"));

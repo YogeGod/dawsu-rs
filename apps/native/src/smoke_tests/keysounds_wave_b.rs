@@ -40,7 +40,7 @@ SliderTickRate: 1
     map
 }
 
-fn open_editor_in_keysounds(scratch: &Scratch) -> Harness<'static, Native> {
+pub(super) fn open_editor_in_keysounds(scratch: &Scratch) -> Harness<'static, Native> {
     open_editor_in_keysounds_at(scratch, None)
 }
 

@@ -273,28 +273,21 @@ fn mockup_ready_checks_the_files_and_refuses_a_network_url() {
     assert!(app_receives(&dirs).is_empty());
 }
 
-/// The queue step of the skill with a stub in place of `ravenseat add`: claim, add (stub), then
-/// `queued`; a second delivery of the same request stops at the claim.
+/// The queue step of the skill: claim, then `queued`; a second delivery of the same request stops
+/// at the claim.
 #[test]
-fn queued_needs_the_claim_and_a_repeated_request_never_adds_twice() {
+fn queued_needs_the_claim_and_a_repeated_request_stops_at_the_claim() {
     let (_s, dirs) = setup("cli-queued");
     idea_with(&dirs, &[("idea.md", "Bigger play button")]);
     let early = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
     assert_eq!(early.code, EXIT_ERROR, "no claim yet");
     assert!(early.err.contains("queue-claim"), "{}", early.err);
 
-    let mut added = Vec::new();
-    for _delivery in 0..2 {
-        let claim = cli(&dirs, &["queue-claim", IDEA], "");
-        if claim.code == EXIT_ALREADY_CLAIMED {
-            continue;
-        }
-        assert_eq!(claim.code, EXIT_OK, "{}", claim.err);
-        added.push("T-12"); // stub for `ravenseat add`
-        let r = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
-        assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    }
-    assert_eq!(added.len(), 1, "added once");
+    let claim = cli(&dirs, &["queue-claim", IDEA], "");
+    assert_eq!(claim.code, EXIT_OK, "{}", claim.err);
+    let r = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    assert_eq!(cli(&dirs, &["queue-claim", IDEA], "").code, EXIT_ALREADY_CLAIMED);
     let got: Vec<Message> = app_receives(&dirs).into_iter().map(|e| e.message).collect();
     assert_eq!(got, vec![Message::Queued { idea_id: IDEA.into(), task_id: "T-12".into() }]);
     assert_eq!(cli(&dirs, &["queued", "--session", "s1", IDEA, r"..\x"], "").code, EXIT_USAGE, "a task id is never a path");

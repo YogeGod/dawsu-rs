@@ -35,11 +35,7 @@ fn unused_files_are_listed_ticked_and_removed_only_when_asked() {
         std::fs::create_dir_all(crate::mockups::gallery_dir()).unwrap();
         harness.render().unwrap().save(crate::mockups::gallery_dir().join("unused-sounds.png")).unwrap();
     }
-    harness
-        .query_all_by_role(egui::accesskit::Role::Button)
-        .find(|b| b.accesskit_node().label().is_some_and(|l| l.starts_with("Remove ")))
-        .expect("Remove")
-        .click();
+    harness.get_by_label("Remove 1").click();
     harness.run_steps(3);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
     assert!(!folder.join("old kick.wav").exists());

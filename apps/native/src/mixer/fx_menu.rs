@@ -183,12 +183,12 @@ fn slot_rows(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use dawsu_application::{AbBank, AvailableEffectView, FxSlotView};
     use egui_kittest::kittest::Queryable;
 
-    fn slot(i: usize) -> FxSlotView {
+    pub(crate) fn slot(i: usize) -> FxSlotView {
         FxSlotView {
             slot_id: format!("slot-{i}"),
             plugin_path: format!("C:/VST3/Fx{i}.vst3"),

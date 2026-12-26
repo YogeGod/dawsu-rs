@@ -1,6 +1,6 @@
 //! Headless `egui_kittest` smoke test for the top-bar Live Sync pill and settings popover.
 
-use super::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, wheel};
 use dawsu_application::{SyncAudioRouting, SyncDirection};
 use dawsu_test_support::Scratch;
 use eframe::egui;
@@ -132,15 +132,7 @@ fn live_sync_mimics_osu_wheel_and_centering_only_while_synced_and_restores_daw_b
     let timeline_center = egui::pos2(720.0, 360.0);
     let pos_before = harness.state().app.position_ms();
     let row_scroll_before = harness.state().view.row_scroll;
-    harness.input_mut().events.push(egui::Event::PointerMoved(timeline_center));
-    harness.input_mut().events.push(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: egui::vec2(0.0, -1.0),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-    });
-    harness.run_steps(3);
+    wheel(&mut harness, timeline_center, egui::MouseWheelUnit::Line, egui::vec2(0.0, -1.0), egui::Modifiers::NONE);
     assert!(
         harness.state().app.position_ms() > pos_before + 1.0,
         "plain wheel while Synced must step playhead forward like osu! (before={pos_before}, after={})",
@@ -157,15 +149,7 @@ fn live_sync_mimics_osu_wheel_and_centering_only_while_synced_and_restores_daw_b
     assert_eq!(harness.state().follow.centre, follow_before.centre);
 
     let pos_after_off = harness.state().app.position_ms();
-    harness.input_mut().events.push(egui::Event::PointerMoved(timeline_center));
-    harness.input_mut().events.push(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: egui::vec2(0.0, -1.0),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-    });
-    harness.run_steps(3);
+    wheel(&mut harness, timeline_center, egui::MouseWheelUnit::Line, egui::vec2(0.0, -1.0), egui::Modifiers::NONE);
     assert!(
         (harness.state().app.position_ms() - pos_after_off).abs() < 1e-3,
         "plain wheel after Sync OFF in DAW preset must NOT move playhead (was {pos_after_off}, got {})",

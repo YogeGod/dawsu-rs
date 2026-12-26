@@ -112,8 +112,8 @@ fn a_change_survives_save_and_another_difficulty_while_the_base_file_is_held() {
     add_whistle(&mut app, 1000.0);
     app.refresh_recovery_edit();
     save_map(&mut app);
-    open_map(&mut app, &map_file(&scratch, "Insane"));
-    open_map(&mut app, &map_file(&scratch, "Hard"));
+    open_map(&mut app, map_file(&scratch, "Insane"));
+    open_map(&mut app, map_file(&scratch, "Hard"));
     drop(holder);
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
@@ -171,7 +171,7 @@ fn a_change_is_there_after_a_restart_when_the_base_file_was_held_until_then() {
     drop(app);
 
     let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &map_file(&scratch, "Hard"));
+    open_map(&mut app, map_file(&scratch, "Hard"));
     drop(holder);
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
@@ -186,7 +186,7 @@ fn a_change_by_hand_keeps_what_another_window_wrote_since() {
     app.refresh_recovery_edit();
     drop(holder);
     let mut other = app_with_temp_data(&scratch);
-    open_map(&mut other, &map_file(&scratch, "Insane"));
+    open_map(&mut other, map_file(&scratch, "Insane"));
     add_whistle(&mut other, 2000.0);
     other.refresh_recovery_edit();
 
@@ -231,7 +231,7 @@ fn a_change_by_hand_stays_when_the_base_file_only_got_a_new_date() {
     fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
 
     let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &map_file(&scratch, "Hard"));
+    open_map(&mut app, map_file(&scratch, "Hard"));
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
 }

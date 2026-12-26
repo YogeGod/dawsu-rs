@@ -3,7 +3,7 @@
 //! small buttons are easy to hit.
 
 use super::color_schemes::{face_and_icon, shapes};
-use super::overview_screen::{click_at, four_diff_mapset, settle_overview};
+use super::overview_screen::{four_diff_mapset, settle_overview};
 use super::*;
 use eframe::egui::{Color32, Rect, Shape, vec2};
 

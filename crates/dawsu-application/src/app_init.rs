@@ -136,7 +136,6 @@ impl Application {
                 samples: HashMap::new(),
                 drum_sounds: HashMap::new(),
                 song: None,
-                sample_file: None,
                 playback_speed: 1.0,
                 waveform: Vec::new(),
                 song_wave_levels: None,

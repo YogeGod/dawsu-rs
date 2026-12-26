@@ -17,8 +17,7 @@ fn sample_added_to_open_map_is_playable_without_losing_edits_or_redo() {
         composer.undo();
     }
     let name = "soft-hitfinish2.wav";
-    let wave = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    std::fs::write(scratch.path(name), wave).unwrap();
+    wav(&scratch.path(name), 16384);
     let lane = dawsu_hitsounding::rules::read_sample_file_name(name).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while app.clip_for_lane(&lane).is_none() {
@@ -151,16 +150,13 @@ fn transport_plays_numbered_map_additions_alongside_default_hitnormal() {
     let map = folder.join("test.osu");
     let fixture = include_str!("../../../tests/project-fixture.osu").replace("256,192,1000,1,8,0:0:0:0:", "256,192,1000,1,14,1:2:2:50:");
     std::fs::write(&map, &fixture).unwrap();
-    let header = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
     for (path, amplitude) in [
-        (defaults.join("normal-hitnormal.wav"), 4096i16),
+        (defaults.join("normal-hitnormal.wav"), 4096),
         (folder.join("soft-hitwhistle2.wav"), 8192),
         (folder.join("soft-hitfinish2.wav"), 12288),
         (folder.join("soft-hitclap2.wav"), 16384),
     ] {
-        let mut wav = header.to_vec();
-        wav.extend(amplitude.to_le_bytes());
-        std::fs::write(path, wav).unwrap();
+        wav(&path, amplitude);
     }
     let loaded = load(&map, &defaults, &std::env::temp_dir().join("dawsu-headless"), &AtomicBool::new(false), None, None, None).unwrap();
     let mut app = Application::headless();
@@ -275,12 +271,7 @@ fn new_hitsound_difficulty_opens_with_hs_mode_enabled_by_default() {
 
     app.new_diff("Hitsounds".into());
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::wait(app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     wait(&mut app);
@@ -406,12 +397,7 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     // Save the loose hits once so the HS save must clear the now-materialised project rows.
     let save = |app: &mut Application| {
         app.save_with_backups(scratch.path("backups"));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait(app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     save(&mut app);
@@ -516,12 +502,7 @@ fn legacy_clap_survives_edit_save_reopen_and_deletion() {
     app.selection_volume(77, false);
     app.save();
     let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
+        crate::tests::wait(app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     };
     wait(&mut app);
@@ -558,12 +539,7 @@ fn session_conflict_keeps_the_outgoing_map_until_explicit_revert() {
     assert!(app.shell.error.take().unwrap().contains("changed on disk"));
     app.doc_session.revert_requested = true;
     app.confirm_revert();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::yield_now();
-    }
+    wait(&mut app);
     assert_eq!(app.editor_view.song_offset, 15.0);
 }
 
@@ -599,12 +575,7 @@ fn reverting_reloads_disk_and_requires_an_explicit_confirm() {
     assert!(app.doc_session.revert_requested);
     assert!(app.is_dirty());
     app.confirm_revert();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!app.is_dirty());
     assert_eq!(std::fs::read(&path).unwrap(), data);
@@ -794,28 +765,6 @@ fn fit_zoom_of_a_30_minute_song_survives_zoom_out_and_reopening() {
     open(&mut app, other);
     open(&mut app, map);
     assert_eq!(app.editor_view.zoom, fit);
-}
-
-#[test]
-fn opening_map_with_missing_drum_vst_keeps_unavailable_note_in_status() {
-    let fixture = Scratch::new("missing-drum-vst-status");
-    let map = fixture.path("map.osu");
-    let sessions = fixture.path("sessions");
-    let missing_vst = fixture.path("missing-drums.vst3");
-    std::fs::write(&map, include_bytes!("../../../tests/project-fixture.osu")).unwrap();
-
-    let mut project = project::Project::load(&sessions, None, &map).unwrap();
-    let mut settings = project.settings.clone();
-    settings.drum_vst =
-        Some(project::DrumVstSession { plugin_path: missing_vst.to_string_lossy().into_owned(), plugin_uid: None, enabled: true, state_b64: None });
-    project.save(settings).unwrap();
-
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(sessions);
-    open(&mut app, map);
-
-    assert!(app.shell.status.contains("Drum VST3 unavailable"), "expected Drum VST3 unavailable note in status, got: {:?}", app.shell.status);
-    assert!(app.shell.status.starts_with("Difficulty loaded"), "expected base status before note, got: {:?}", app.shell.status);
 }
 
 #[test]

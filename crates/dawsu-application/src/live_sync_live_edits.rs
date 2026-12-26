@@ -596,8 +596,9 @@ impl Application {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::tests::open_text as open_map;
     use dawsu_hitsounding::reanchor::PlaceKind;
     use dawsu_live_sync::{LiveEdgeSound, LiveObjectHitsoundDelta, LiveObjectKind, LiveSelectionSnapshot, SyncDirection, TosuClientKind, TosuSnapshot};
     use dawsu_test_support::Scratch;
@@ -653,12 +654,16 @@ SliderTickRate: 1
 256,192,1000,1,0,0:0:5:85:kick-layer.wav
 ";
 
-    fn wait_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out waiting for app job");
-            std::thread::sleep(Duration::from_millis(2));
+    /// A circle as osu!'s editor reports it after a change of its sounds.
+    pub(crate) fn circle_delta(ms: i32, sound_type: i32, sample_set: i32) -> LiveObjectHitsoundDelta {
+        LiveObjectHitsoundDelta {
+            start_time_ms: ms,
+            end_time_ms: ms,
+            kind: LiveObjectKind::Circle,
+            sound_type,
+            sample_set,
+            addition_set: 0,
+            edge_sounds: Vec::new(),
         }
     }
 
@@ -669,11 +674,7 @@ SliderTickRate: 1
     #[test]
     fn pending_slider_disk_conflict_requires_choice() {
         let scratch = Scratch::new("disk-slider-conflict");
-        let map = scratch.path("Slider.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        wait_idle(&mut app);
+        let (mut app, map) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
         app.doc_session
             .document
             .as_mut()
@@ -705,11 +706,7 @@ SliderTickRate: 1
     fn pending_slider_choice_and_ambiguous_time_are_safe() {
         assert_eq!(super::LiveEditIndex::nearest(&[(1000., 0), (1000., 1)], 1000.), None);
         let scratch = Scratch::new("pending-body");
-        let map = scratch.path("Slider.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        wait_idle(&mut app);
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
         app.doc_session
             .document
             .as_mut()
@@ -742,13 +739,7 @@ SliderTickRate: 1
     #[test]
     fn live_unsaved_circle_and_slider_edge_edits_apply_undoably_without_arming_auto_push() {
         let scratch = Scratch::new("live-sync-stage2b-edits");
-        let map = scratch.path("LiveEdit.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        wait_idle(&mut app);
-        assert!(app.error().is_none(), "{:?}", app.error());
+        let (mut app, _) = open_map(&scratch, "LiveEdit.osu", LIVE_EDIT_MAP);
 
         app.shell.preferences.live_sync_enabled = true;
         app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
@@ -759,15 +750,7 @@ SliderTickRate: 1
         // 1. Circle at 1000 ms adds Clap (2 -> 10); Slider at 2000 ms sets body Normal+Drum whistle,
         //    head Drum+Whistle, tail Auto (0:0 -> must resolve to timing point Soft, NOT body Normal!) + Clap.
         let deltas = vec![
-            LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 10,
-                sample_set: 0,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            },
+            circle_delta(1000, 10, 0),
             LiveObjectHitsoundDelta {
                 start_time_ms: 2000,
                 end_time_ms: 2357,
@@ -844,57 +827,14 @@ SliderTickRate: 1
     #[test]
     fn multi_delta_batch_collapse_prevents_toggle_stuck_on_and_dual_hitnormals() {
         let scratch = Scratch::new("live-sync-stage2b-collapse");
-        let map = scratch.path("Collapse.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        wait_idle(&mut app);
+        let (mut app, _) = open_map(&scratch, "Collapse.osu", LIVE_EDIT_MAP);
 
         // Toggle Clap ON then OFF in one queued batch -> must be a clean no-op, NOT stuck ON!
-        let toggle_on_off = vec![
-            LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 10,
-                sample_set: 0,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            },
-            LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 2,
-                sample_set: 0,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            },
-        ];
+        let toggle_on_off = vec![circle_delta(1000, 10, 0), circle_delta(1000, 2, 0)];
         assert!(!app.apply_live_osu_hitsound_deltas(&toggle_on_off));
 
         // Bank cycle Normal(1) -> Soft(2) -> Drum(3) in one batch -> must land ONLY on Drum, never dual hitnormals!
-        let bank_cycle = vec![
-            LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 2,
-                sample_set: 1,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            },
-            LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 2,
-                sample_set: 3,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            },
-        ];
+        let bank_cycle = vec![circle_delta(1000, 2, 1), circle_delta(1000, 2, 3)];
         assert!(app.apply_live_osu_hitsound_deltas(&bank_cycle));
         let hits = app.document().unwrap().composer.hitsounds();
         let circle = hits.find_moment_by_time_and_kind(1000.0, PlaceKind::Circle, 1.5).unwrap();
@@ -906,22 +846,9 @@ SliderTickRate: 1
     #[test]
     fn custom_file_backed_circle_toggle_preserves_file_without_synthesizing_hitnormal() {
         let scratch = Scratch::new("live-sync-stage2b-custom-file");
-        let map = scratch.path("CustomFile.osu");
-        std::fs::write(&map, CUSTOM_FILE_CIRCLE_MAP).unwrap();
+        let (mut app, _) = open_map(&scratch, "CustomFile.osu", CUSTOM_FILE_CIRCLE_MAP);
 
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        wait_idle(&mut app);
-
-        let delta = vec![LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: LiveObjectKind::Circle,
-            sound_type: 8,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: Vec::new(),
-        }];
+        let delta = vec![circle_delta(1000, 8, 0)];
         assert!(app.apply_live_osu_hitsound_deltas(&delta));
 
         let hits = app.document().unwrap().composer.hitsounds();
@@ -940,25 +867,13 @@ SliderTickRate: 1
     fn requesting_reload_does_not_discard_real_incoming_edits() {
         for success in [false, true] {
             let scratch = Scratch::new("live-sync-reload-result");
-            let map = scratch.path("Reload.osu");
-            std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-            let mut app = Application::headless_with_projects(scratch.path("data"));
-            app.request_open(map);
-            wait_idle(&mut app);
+            let (mut app, _) = open_map(&scratch, "Reload.osu", LIVE_EDIT_MAP);
             app.shell.preferences.live_sync_enabled = true;
             app.plugins.live_sync.set_test_synced(false);
             let (tx, rx) = std::sync::mpsc::channel();
             app.plugins.live_sync.outbound_job = Some(rx);
             app.plugins.live_sync.outbound_job_is_reload = true;
-            app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
-                start_time_ms: 1000,
-                end_time_ms: 1000,
-                kind: LiveObjectKind::Circle,
-                sound_type: 10,
-                sample_set: 0,
-                addition_set: 0,
-                edge_sounds: Vec::new(),
-            });
+            app.plugins.live_sync.pending_live_hitsound_deltas.push(circle_delta(1000, 10, 0));
             app.flush_live_sync_editor_diffs(0);
             assert_eq!(app.plugins.live_sync.pending_live_hitsound_deltas.len(), 1);
             assert!(!app.is_dirty());
@@ -975,12 +890,7 @@ SliderTickRate: 1
     #[test]
     fn live_selection_respects_edits_only_reload_suppress_and_status_transitions() {
         let scratch = Scratch::new("live-sync-stage2b-guards");
-        let map = scratch.path("Guards.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        wait_idle(&mut app);
+        let (mut app, _) = open_map(&scratch, "Guards.osu", LIVE_EDIT_MAP);
 
         let rev_before = app.playback.playhead_seek_revision;
         let sel = LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle), (2000, LiveObjectKind::Slider)] };
@@ -999,15 +909,7 @@ SliderTickRate: 1
 
         // A request cannot erase an independent edit during transport settling.
         app.plugins.live_sync.reload_suppress_until_ns = Some(5_000_000);
-        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: LiveObjectKind::Circle,
-            sound_type: 10,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: Vec::new(),
-        });
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(circle_delta(1000, 10, 0));
         app.flush_live_sync_editor_diffs(2_000_000);
         assert!(app.plugins.live_sync.pending_live_hitsound_deltas.is_empty());
         let circle = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(1000.0, PlaceKind::Circle, 1.5).unwrap();
@@ -1019,12 +921,7 @@ SliderTickRate: 1
         use dawsu_editor::tempo::SnapMode;
 
         let scratch = Scratch::new("live-sync-switching-e2e");
-        let map = scratch.path("SwitchE2E.osu");
-        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
-
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        wait_idle(&mut app);
+        let (mut app, map) = open_map(&scratch, "SwitchE2E.osu", LIVE_EDIT_MAP);
         let original_song_gain = app.preferences().song_gain;
         app.set_locators(1_000.0, 3_000.0, true);
         app.set_snap_options(true, 1, 4, SnapMode::Objects);
@@ -1041,15 +938,7 @@ SliderTickRate: 1
 
         // 1. In osu!stable: select circle 0 and press R (Clap=8 -> 10) without saving.
         app.plugins.live_sync.pending_live_selection = Some(LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle)] });
-        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: LiveObjectKind::Circle,
-            sound_type: 10,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: Vec::new(),
-        });
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(circle_delta(1000, 10, 0));
         app.flush_live_sync_editor_diffs(10_000_000);
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([0]));
         assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
@@ -1102,15 +991,7 @@ SliderTickRate: 1
         });
         assert!(app.plugins.live_sync.recompute_status(&app.shell.preferences, app.doc_session.document.as_ref()));
         assert!(matches!(app.plugins.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
-        app.plugins.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
-            start_time_ms: 1000,
-            end_time_ms: 1000,
-            kind: LiveObjectKind::Circle,
-            sound_type: 0,
-            sample_set: 0,
-            addition_set: 0,
-            edge_sounds: Vec::new(),
-        });
+        app.plugins.live_sync.pending_live_hitsound_deltas.push(circle_delta(1000, 0, 0));
 
         app.plugins.live_sync.latest_snapshot =
             Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: true, resolved_path: Some(map.clone()), ..TosuSnapshot::default() });

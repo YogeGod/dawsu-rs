@@ -281,7 +281,6 @@ mod tests {
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{Duration, Instant};
 
     const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: song.mp3\nMode: 0\n\n[Metadata]\nTitle:T\nArtist:A\nCreator:C\nVersion:";
     const TAIL: &str = "\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
@@ -322,12 +321,7 @@ mod tests {
     }
 
     fn settle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.document().is_none() || app.is_busy() || app.has_active_background_jobs() {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::until(app, "the jobs", |app| app.document().is_some() && !app.is_busy() && !app.has_active_background_jobs());
     }
 
     fn find(app: &Application) -> UnusedSounds {

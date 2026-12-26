@@ -3,9 +3,9 @@
 //! row or a widget behind a modal) and never clicks it; the box tool never drags in the editor.
 
 use super::test_helper::{
-    build_helper_harness, build_helper_harness_at, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper,
+    build_helper_harness, build_helper_harness_at, click_at, open_panel, step_until_helper, type_text, wait_for_files, wait_for_hello, with_helper,
 };
-use super::{DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
+use super::{DEFAULT_SIZE, copy_fixture_map, open_copied_map, press, selection_count, total_hits};
 use crate::debug_drawer::test_helper::Tab;
 use crate::debug_drawer::test_helper::{self as helper, BoxTool, FORGET_LABEL, POINT_HINT, POINT_LABEL};
 use crate::{Native, theme};
@@ -31,6 +31,24 @@ struct Probe {
 }
 
 fn probe_harness(scratch: &Scratch) -> (Harness<'static, Probe>, PathBuf) {
+    small_app(scratch, |ui, probe: &mut Probe| {
+        if ui.button("Count").clicked() {
+            probe.count += 1;
+        }
+        ui.add_space(200.0);
+        egui::ScrollArea::vertical().id_salt("rows").max_height(100.0).vertical_scroll_offset(150.0).show(ui, |ui| {
+            for i in 0..40 {
+                let _ = ui.button(format!("Row {i}"));
+            }
+        });
+        if probe.modal {
+            egui::Modal::new(egui::Id::unique("probe-modal")).show(ui.ctx(), |ui| ui.label("Busy"));
+        }
+    })
+}
+
+/// A harness that draws only `draw` and then the helper. Returns the helper folder too.
+pub(super) fn small_app<S: Default + 'static>(scratch: &Scratch, draw: fn(&mut egui::Ui, &mut S)) -> (Harness<'static, S>, PathBuf) {
     let data = scratch.path("data");
     let root = data.join("test-helper");
     let harness = Harness::builder()
@@ -42,22 +60,11 @@ fn probe_harness(scratch: &Scratch) -> (Harness<'static, Probe>, PathBuf) {
             helper::install(ctx, &data, helper::ALL_ON);
         })
         .build_ui_state(
-            |ui, probe: &mut Probe| {
-                if ui.button("Count").clicked() {
-                    probe.count += 1;
-                }
-                ui.add_space(200.0);
-                egui::ScrollArea::vertical().id_salt("rows").max_height(100.0).vertical_scroll_offset(150.0).show(ui, |ui| {
-                    for i in 0..40 {
-                        let _ = ui.button(format!("Row {i}"));
-                    }
-                });
-                if probe.modal {
-                    egui::Modal::new(egui::Id::unique("probe-modal")).show(ui.ctx(), |ui| ui.label("Busy"));
-                }
+            move |ui, state: &mut S| {
+                draw(ui, state);
                 helper::end_frame(ui.ctx());
             },
-            Probe::default(),
+            S::default(),
         );
     (harness, root)
 }
@@ -104,19 +111,11 @@ fn helper_pick_names_the_button_and_never_clicks_it() {
     step_until_helper(&mut h, WAIT, "the pick is outlined", |p| p.tools.shown.is_some());
     assert!(h.query_by_label("Pointing at: \"Count\"").is_some(), "the label without the raw role (finding 46)");
     // The pick goes out as `element_picked` and with the next chat message.
-    let deadline = std::time::Instant::now() + WAIT;
-    while outbox_files(&root, "element_picked").is_empty() {
-        assert!(std::time::Instant::now() < deadline, "no element_picked file");
-        h.step();
-    }
+    wait_for_files(&mut h, &root, "element_picked", 1);
     type_text(&mut h, "this one is grey");
     h.get_by_label("Send").click();
-    let deadline = std::time::Instant::now() + WAIT;
-    while outbox_files(&root, "chat").is_empty() {
-        assert!(std::time::Instant::now() < deadline, "no chat file");
-        h.step();
-    }
-    let chat: Envelope = serde_json::from_slice(&fs::read(&outbox_files(&root, "chat")[0]).unwrap()).unwrap();
+    let chats = wait_for_files(&mut h, &root, "chat", 1);
+    let chat: Envelope = serde_json::from_slice(&fs::read(&chats[0]).unwrap()).unwrap();
     assert!(matches!(chat.message, Message::Chat { element: Some(ref e), .. } if e.label.as_deref() == Some("Count")), "{chat:?}");
     assert!(with_helper(&h, |p| p.panel.attached.is_none()), "Send uses the pick once");
     // After the pick, clicks reach the app again.
@@ -243,13 +242,12 @@ fn helper_pick_behind_the_closing_modal_names_nothing_from_the_editor() {
 pub(super) fn drag(h: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
     h.input_mut().events.push(Event::PointerMoved(from));
     press(h, from, true);
-    h.run_steps(1);
     for t in [0.25, 0.5, 1.0] {
         h.input_mut().events.push(Event::PointerMoved(from.lerp(to, t)));
         h.run_steps(1);
     }
     press(h, to, false);
-    h.run_steps(2);
+    h.step();
 }
 
 #[test]

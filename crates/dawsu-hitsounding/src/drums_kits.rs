@@ -504,14 +504,9 @@ fn preferred_slot(family: DrumFamily, name: &str, first_tom: bool, last_tom: boo
 /// The default osu! hitsound for each kit row named in `names` ([`DRUM_FAMILY_SOUNDS`]): first the
 /// rows that ask for a slot take it on custom index 0, then the others take a family slot still
 /// free on index 0, else go round the family's slots on custom index 2, 3, …. A hitsound in
-/// `taken` (another row's) is never given out.
-pub fn default_osu_lanes(names: &[&str], taken: &std::collections::HashSet<SampleIdentity>) -> Vec<SampleIdentity> {
-    default_osu_lanes_with(names, taken, &DrumSoundTable::default())
-}
-
-/// [`default_osu_lanes`] with the user's drum sound defaults: the family slots take the table's
-/// sounds, and a pinned piece (Ride, China, …) asks for its own sound on custom index 0 after the
-/// slots have been given out, and goes round it first when that is taken.
+/// `taken` (another row's) is never given out. `table` holds the user's drum sound defaults: the
+/// family slots take its sounds, and a pinned piece (Ride, China, …) asks for its own sound on
+/// custom index 0 after the slots have been given out, and goes round it first when that is taken.
 pub fn default_osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<SampleIdentity>, table: &DrumSoundTable) -> Vec<SampleIdentity> {
     let target = |(set, sound): (SampleSet, Hitsound), index: u32| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
     let families: Vec<DrumFamily> = names.iter().map(|n| drum_family(n)).collect();
@@ -675,16 +670,13 @@ pub fn match_instrument_kit(plugin_name: &str) -> (&'static str, Vec<Articulatio
 mod tests {
     use super::*;
     use crate::drums::drum_map_from_kit;
+    use crate::test_hits::std as lane;
     use std::collections::HashSet;
-
-    fn lane(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-    }
 
     #[test]
     fn the_owners_table_on_a_small_kit() {
         let names = ["Kick", "Snare", "Tom 1", "Tom 2", "Tom 3", "Tom 4", "Hi-Hat", "Closed Hi-Hat", "Crash", "Crash 2", "Ride", "China", "Cowbell"];
-        let got = default_osu_lanes(&names, &HashSet::new());
+        let got = default_osu_lanes_with(&names, &HashSet::new(), &DrumSoundTable::default());
         use Hitsound::{Clap, Finish, Whistle};
         use SampleSet::{Drum, Soft};
         let (n, normal) = (Hitsound::Normal, SampleSet::Normal);
@@ -706,7 +698,7 @@ mod tests {
         assert_eq!(got, want);
         // A hitsound another row plays is never given out.
         let taken = HashSet::from([lane(Drum, n, 0)]);
-        assert_eq!(default_osu_lanes(&["Kick"], &taken), [lane(Drum, n, 2)]);
+        assert_eq!(default_osu_lanes_with(&["Kick"], &taken, &DrumSoundTable::default()), [lane(Drum, n, 2)]);
     }
 
     fn choices(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -737,9 +729,6 @@ mod tests {
         assert_eq!(junk, DrumSoundTable::default());
         assert!(is_valid_drum_sound_choice("ride", AUTOMATIC) && !is_valid_drum_sound_choice("kick", AUTOMATIC));
         assert_eq!(junk.sound("kick"), Some((SampleSet::Drum, Hitsound::Normal)));
-        // The built-in table is the owner's table.
-        let names = ["Kick", "Snare", "Tom 1", "Tom 2", "Hi-Hat", "Closed Hi-Hat", "Crash", "Crash 2", "Ride", "Cowbell"];
-        assert_eq!(default_osu_lanes_with(&names, &HashSet::new(), &DrumSoundTable::default()), default_osu_lanes(&names, &HashSet::new()));
     }
 
     fn row(name: &str, lane: Option<&str>) -> crate::drums::DrumRow {
@@ -762,8 +751,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn apply_keeps_chosen_rows_unless_replace_is_on() {
+    /// The user's own kick sound, and a saved map: a chosen Kick, a Snare without a lane and a Tom
+    /// on a `vst-drum-*` file.
+    fn kick_choice_and_saved_map() -> (DrumSoundTable, crate::drums::DrumMap) {
         let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal")]));
         let map = crate::drums::DrumMap {
             id: "m".into(),
@@ -771,6 +761,12 @@ mod tests {
             rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None), row("Tom 1", Some("BeatmapFile|vst-drum-033-tom.wav"))],
             audio: Vec::new(),
         };
+        (table, map)
+    }
+
+    #[test]
+    fn apply_keeps_chosen_rows_unless_replace_is_on() {
+        let (table, map) = kick_choice_and_saved_map();
         let mut off = map.clone();
         assert_eq!(apply_drum_sound_defaults(&mut off, false, &table), 2);
         let lanes = |m: &crate::drums::DrumMap| m.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
@@ -790,13 +786,7 @@ mod tests {
     /// (its notes move then); Replace off fills only rows without a lane.
     #[test]
     fn a_closed_difficulty_keeps_its_vst_drum_rows() {
-        let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal")]));
-        let map = crate::drums::DrumMap {
-            id: "m".into(),
-            name: "Saved".into(),
-            rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None), row("Tom 1", Some("BeatmapFile|vst-drum-033-tom.wav"))],
-            audio: Vec::new(),
-        };
+        let (table, map) = kick_choice_and_saved_map();
         let lanes = |m: &crate::drums::DrumMap| m.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
         let mut off = map.clone();
         assert_eq!(apply_drum_sound_defaults_to_closed_difficulty(&mut off, false, &table), 1);
@@ -816,7 +806,7 @@ mod tests {
                     format!("id-{n}")
                 });
                 let names: Vec<&str> = map.rows.iter().map(|r| r.name.as_str()).collect();
-                let lanes = default_osu_lanes(&names, &HashSet::new());
+                let lanes = default_osu_lanes_with(&names, &HashSet::new(), &DrumSoundTable::default());
                 assert_eq!(lanes.iter().collect::<HashSet<_>>().len(), lanes.len(), "{name}: every row has its own hitsound");
                 let first = |family: DrumFamily| names.iter().position(|n| drum_family(n) == family).map(|i| lanes[i].clone());
                 assert_eq!(first(DrumFamily::Kick), Some(lane(SampleSet::Drum, Hitsound::Normal, 0)), "{name}: kick");
@@ -839,7 +829,7 @@ mod tests {
 
     #[test]
     fn hi_hats_and_cross_sticks_get_the_sounds_of_their_family() {
-        let alone = |name: &str| default_osu_lanes(&[name], &HashSet::new()).remove(0);
+        let alone = |name: &str| default_osu_lanes_with(&[name], &HashSet::new(), &DrumSoundTable::default()).remove(0);
         let got = ["Tight Tip", "Closed Edge", "Cross Stick", "Reverse Crash"].map(|name| (name, drum_family(name), alone(name)));
         let want = [
             ("Tight Tip", DrumFamily::HiHat, lane(SampleSet::Drum, Hitsound::Whistle, 0)),

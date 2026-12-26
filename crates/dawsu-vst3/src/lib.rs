@@ -20,15 +20,13 @@ pub use mixer_fx::{
     AbBank, AvailableEffectView, FxSlotConfig, FxSlotView, MAX_INSERTS_PER_STRIP, MAX_MIXER_FX_UNDO, MixerFxManager, MixerFxMutation, MixerFxSession,
     MixerFxSnapshot, available_effects_from, normalize_strip_key,
 };
-#[cfg(any(test, feature = "mock-host"))]
-pub use offline::execute_vst3_drum_export_with;
 pub use offline::{OfflineRenderer, execute_vst3_drum_export_with_options, render_midi_batches_standalone, run_offline_drum_export, scan_dirs_with_blacklist};
 pub use pick::{SCAN_CACHE_FILE, Vst3PickDone, Vst3PickFor};
 #[cfg(any(test, feature = "mock-host"))]
 pub use shm_fx::TestEffectHost;
 pub use shm_fx::{FxSlotRuntime, SpawnEffectParams, SpawnedEffectResult, SpawnedSlotOutcome, spawn_effect_session};
 pub use types::{
-    AUTO_TRIM_MINUS_60_DBFS, BounceCancelToken, BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip,
-    VelocityExportMode, Vst3BounceJob, Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3RenderTarget, Vst3ScanReport, plan_vst3_drum_export,
+    AUTO_TRIM_MINUS_60_DBFS, BounceCancelToken, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip, VelocityExportMode,
+    Vst3BounceJob, Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3ScanReport, plan_vst3_drum_export,
 };
 pub use warnings::{PluginWarningQueue, SilenceCheck};

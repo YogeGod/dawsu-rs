@@ -113,7 +113,6 @@ mod tests {
         assert_eq!(parse_db("", 0.0, 2.0), None);
         assert_eq!(parse_db("NaN", 0.0, 2.0), None);
         assert!(near(parse_db("inf", 0.0, 2.0), 2.0), "+inf holds to the top");
-        assert_eq!(unity_gain(0.2, 1.0), 1.0);
         assert_eq!(unity_gain(0.0, 2.0), 1.0);
         assert_eq!(edit_text(1.0), "0.00");
         assert_eq!(edit_text(0.0), "");

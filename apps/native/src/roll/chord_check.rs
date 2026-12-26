@@ -24,15 +24,14 @@ impl Checks {
     }
 }
 
-/// The footer banner text: chords to resolve and the check's findings, or empty for no banner.
+/// The footer banner text: the check's findings, or empty for no banner.
 /// It counts rows, not notes: one doubled row stands for two or more notes.
-pub fn banner(chords: &str, checks: usize) -> String {
-    let found = match checks {
-        0 => return chords.to_owned(),
+pub fn banner(checks: usize) -> String {
+    match checks {
+        0 => String::new(),
         1 => "1 thing to check".to_owned(),
         n => format!("{n} things to check"),
-    };
-    if chords.is_empty() { found } else { format!("{chords} · {found}") }
+    }
 }
 
 /// What a row says is wrong, without the time, naming the pitch as the chord title does (`C#4`).
@@ -97,11 +96,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_banner_counts_chords_and_checks() {
-        assert_eq!(banner("", 0), "");
-        assert_eq!(banner("2 chords to resolve", 0), "2 chords to resolve");
-        assert_eq!(banner("", 1), "1 thing to check");
-        assert_eq!(banner("1 chord to resolve", 3), "1 chord to resolve · 3 things to check");
+    fn the_banner_counts_the_checks() {
+        assert_eq!(banner(0), "");
+        assert_eq!(banner(1), "1 thing to check");
+        assert_eq!(banner(3), "3 things to check");
         assert_eq!(heading(3), "Things to check (3)");
     }
 
@@ -111,7 +109,6 @@ mod tests {
         assert_eq!(row_text(&row(61, 1, 1, false)), "C#4 is 1 ms after its object");
         assert_eq!(row_text(&row(72, -2, 1, false)), "C5 is 2 ms before its object");
         assert_eq!(row_text(&row(60, 0, 2, true)), "C4 plays 2 times on one object");
-        assert_eq!(crate::keysounds::format_chord_pitches(&[61]), "C#4", "title and rows share one notation");
     }
 
     #[test]

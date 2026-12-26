@@ -786,19 +786,21 @@ mod tests {
         }
     }
 
+    fn draw_test_modal(ctx: &egui::Context, open: &mut bool) {
+        modal_frame(ctx, ModalSpec::new("test-modal", "Test", 320.0), open, |m| {
+            m.body(|ui| {
+                ui.label("body");
+            });
+        });
+    }
+
     #[test]
     fn modal_frame_same_frame_guard_survives_multipass_and_consecutive_reopen() {
         let ctx = egui::Context::default();
         let mut open = true;
 
         // Frame 0 (opening frame): same-frame Escape must NOT dismiss the modal.
-        let mut out = ctx.run_ui(key_escape_input(), |ui| {
-            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
-                m.body(|ui| {
-                    ui.label("body");
-                });
-            });
-        });
+        let mut out = ctx.run_ui(key_escape_input(), |ui| draw_test_modal(ui.ctx(), &mut open));
         out.textures_delta.clear();
         assert!(open, "Escape on the opening frame must not dismiss modal_frame");
 
@@ -810,11 +812,7 @@ mod tests {
             if pass == 1 {
                 ui.ctx().request_discard("simulate layout sizing pass");
             }
-            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
-                m.body(|ui| {
-                    ui.label("body");
-                });
-            });
+            draw_test_modal(ui.ctx(), &mut open);
         });
         out.textures_delta.clear();
         assert_eq!(pass, 2, "test must exercise a 2-pass frame");
@@ -824,13 +822,7 @@ mod tests {
         assert_eq!(recorded, Some((1, 0)), "pass 2 of Frame 1 must preserve opened_on=0 rather than re-arming opened_this_frame");
 
         // Frame 2 (steady-state Escape): MUST dismiss the modal and clear open_frames state.
-        let mut out = ctx.run_ui(key_escape_input(), |ui| {
-            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
-                m.body(|ui| {
-                    ui.label("body");
-                });
-            });
-        });
+        let mut out = ctx.run_ui(key_escape_input(), |ui| draw_test_modal(ui.ctx(), &mut open));
         out.textures_delta.clear();
         assert!(!open, "Escape on a steady-state frame must dismiss modal_frame");
         assert_eq!(ctx.data(|d| d.get_temp::<(u64, u64)>(seen_key)), None, "closing modal_frame must clear open_frames state");
@@ -838,13 +830,7 @@ mod tests {
         // Frame 3 (immediately reopened on the consecutive frame after closing):
         // same-frame Escape must again be suppressed.
         open = true;
-        let mut out = ctx.run_ui(key_escape_input(), |ui| {
-            modal_frame(ui.ctx(), ModalSpec::new("test-modal", "Test", 320.0), &mut open, |m| {
-                m.body(|ui| {
-                    ui.label("body");
-                });
-            });
-        });
+        let mut out = ctx.run_ui(key_escape_input(), |ui| draw_test_modal(ui.ctx(), &mut open));
         out.textures_delta.clear();
         assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
     }

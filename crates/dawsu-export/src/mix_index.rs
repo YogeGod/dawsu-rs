@@ -485,12 +485,17 @@ mod tests {
         assert!(!has_contents(&root, "missing.wav", b""));
     }
 
-    #[test]
-    fn export_index_schema_keeps_unchanged_mix_indices_stable_across_reexports() {
-        let scratch = dawsu_test_support::Scratch::new("mix-index-schema-stability");
+    /// An empty mapset folder, which goes when the `Scratch` does, and an empty map.
+    fn empty_mapset(name: &str) -> (dawsu_test_support::Scratch, std::path::PathBuf, OsuFile) {
+        let scratch = dawsu_test_support::Scratch::new(name);
         let root = scratch.path("mapset");
         fs::create_dir(&root).unwrap();
-        let empty = OsuFile::read(Vec::new()).file;
+        (scratch, root, OsuFile::read(Vec::new()).file)
+    }
+
+    #[test]
+    fn export_index_schema_keeps_unchanged_mix_indices_stable_across_reexports() {
+        let (_scratch, root, empty) = empty_mapset("mix-index-schema-stability");
 
         let mix_a = vec![1u8, 2, 3, 4];
         let mix_b = vec![5u8, 6, 7, 8];
@@ -534,10 +539,7 @@ mod tests {
 
     #[test]
     fn allocate_roles_packed_packs_compatible_fresh_slots_and_deduplicates_shared_files() {
-        let scratch = dawsu_test_support::Scratch::new("mix-index-pack-compatible");
-        let root = scratch.path("mapset");
-        fs::create_dir(&root).unwrap();
-        let empty = OsuFile::read(Vec::new()).file;
+        let (_scratch, root, empty) = empty_mapset("mix-index-pack-compatible");
         let folder = FolderIndex::new(&[]);
         let mut indexes = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
 
@@ -561,10 +563,7 @@ mod tests {
 
     #[test]
     fn allocate_roles_packed_enforces_bidirectional_skin_slots_and_hitnormal_rules() {
-        let scratch = dawsu_test_support::Scratch::new("mix-index-pack-conflicts");
-        let root = scratch.path("mapset");
-        fs::create_dir(&root).unwrap();
-        let empty = OsuFile::read(Vec::new()).file;
+        let (_scratch, root, empty) = empty_mapset("mix-index-pack-conflicts");
         let folder = FolderIndex::new(&[]);
         let mut indexes = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
 
@@ -597,10 +596,7 @@ mod tests {
 
     #[test]
     fn allocate_export_packs_disjoint_roles_and_seed_planned_roles_reuses_across_diffs() {
-        let scratch = dawsu_test_support::Scratch::new("mix-index-export-packing");
-        let root = scratch.path("mapset");
-        fs::create_dir(&root).unwrap();
-        let empty = OsuFile::read(Vec::new()).file;
+        let (_scratch, root, empty) = empty_mapset("mix-index-export-packing");
         let folder = FolderIndex::new(&[]);
         let prev = BTreeSet::new();
 

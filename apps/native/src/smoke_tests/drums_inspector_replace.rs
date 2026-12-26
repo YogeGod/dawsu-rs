@@ -1,41 +1,19 @@
 //! Headless `egui_kittest` journeys for replacing a drum lane's sample from the Left Inspector
 //! while in the Drums tab (both `Sample & Routing` card and pinned `Track presets` menu).
 
-use super::{CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, settle_jobs};
+use super::ux_wave1::open_with_a_merged_row;
+use super::{CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, press, settle_jobs};
 use crate::inspector_track_header::SAMPLE_PICK_FOR_TEST;
-use dawsu_application::drum_view::DrumMapAction;
 use dawsu_foundation::SampleIdentity;
+use dawsu_test_support::wav16;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
-use std::path::Path;
-
-fn write_pcm_wav(path: &Path, sample_val: i16) {
-    let mut wav = Vec::with_capacity(44 + 480);
-    let data_bytes: u32 = 480;
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&48_000u32.to_le_bytes());
-    wav.extend_from_slice(&96_000u32.to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for _ in 0..240 {
-        wav.extend_from_slice(&sample_val.to_le_bytes());
-    }
-    std::fs::write(path, wav).unwrap();
-}
 
 fn click_point(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2) {
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
-    harness.run_steps(3);
+    press(harness, pos, true);
+    press(harness, pos, false);
+    harness.run_steps(2);
 }
 
 #[test]
@@ -44,8 +22,8 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
     let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Replace (Tests) [Test].osu");
     let ext_wav_a = scratch.path("punchy_kick.wav");
     let ext_wav_b = scratch.path("snappy_snare.wav");
-    write_pcm_wav(&ext_wav_a, 16_384);
-    write_pcm_wav(&ext_wav_b, -12_000);
+    std::fs::write(&ext_wav_a, wav16(48_000, 1, &[16_384; 240])).unwrap();
+    std::fs::write(&ext_wav_b, wav16(48_000, 1, &[-12_000; 240])).unwrap();
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, map_path);
@@ -127,57 +105,13 @@ fn drums_tab_inspector_replaces_selected_drum_lane_sample_with_undo() {
 #[test]
 fn drums_tab_inspector_replaces_merged_drum_row_when_secondary_member_is_active() {
     let scratch = Scratch::new("kittest-drums-inspector-merged-secondary");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir_all(&folder).unwrap();
-    write_pcm_wav(&folder.join("kick_a.wav"), 4000);
-    write_pcm_wav(&folder.join("kick_b.wav"), 4000);
     let replacement = scratch.path("tight_kick.wav");
-    write_pcm_wav(&replacement, 20_000);
-
-    let map_path = folder.join("dawsu! - Merged Drum (Tests) [Test].osu");
-    std::fs::write(
-        &map_path,
-        "\
-osu file format v14
-
-[General]
-Mode:0
-
-[Metadata]
-Artist:dawsu!
-Title:Merged Drum
-Creator:Tests
-Version:Test
-
-[TimingPoints]
-0,500,4,1,0,100,1,0
-
-[HitObjects]
-256,192,1000,1,0,0:0:0:0:kick_a.wav
-256,192,1500,1,0,0:0:0:0:kick_b.wav
-",
-    )
-    .unwrap();
-
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
-    harness.get_by_label("Drums").click();
-    harness.run_steps(3);
-    settle_jobs(&mut harness, "entering Drums mode on merged map");
-
-    // Assign kick_a.wav to row 0 so identical-audio kick_b.wav merges into row 0 as its secondary member.
-    {
-        let native = harness.state_mut();
-        let canonical = native.app.document().unwrap().path.clone();
-        native.drums.apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::NewMap).unwrap();
-        native
-            .drums
-            .apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|kick_a.wav".into()) })
-            .unwrap();
-        let kick_b = SampleIdentity::File("kick_b.wav".into());
-        let secondary_row = native.app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_b).unwrap();
-        native.app.set_active_lane(secondary_row);
-    }
+    std::fs::write(&replacement, wav16(48_000, 1, &[20_000; 240])).unwrap();
+    let mut harness = open_with_a_merged_row(&scratch);
+    let kick_b = SampleIdentity::File("kick_b.wav".into());
+    let app = &mut harness.state_mut().app;
+    let secondary_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_b).unwrap();
+    app.set_active_lane(secondary_row);
     harness.run_steps(3);
 
     let active = harness.state().app.active_lane();

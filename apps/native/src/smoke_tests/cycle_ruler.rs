@@ -53,7 +53,7 @@ fn button(h: &mut H, pos: Pos2, pressed: bool, modifiers: Modifiers) {
     h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers });
 }
 
-fn drag(h: &mut H, from: Pos2, to: Pos2, modifiers: Modifiers) {
+pub(super) fn drag(h: &mut H, from: Pos2, to: Pos2, modifiers: Modifiers) {
     if modifiers != Modifiers::NONE {
         h.input_mut().events.push(Event::ModifiersChanged(modifiers));
     }
@@ -78,15 +78,6 @@ fn click(h: &mut H, at: Pos2) {
 fn locators(h: &H) -> (f64, f64, bool) {
     let app = &h.state().app;
     (app.locator_left(), app.locator_right(), app.cycle_enabled())
-}
-
-#[test]
-fn upper_band_drag_sets_snapped_locators_and_cycle_on() {
-    let (_s, mut h) = setup("cycle-ruler-drag", 4.0, (0.0, 9000.0, false));
-    let (from, to) = (upper(&h, 1148.0), upper(&h, 1612.0));
-    drag(&mut h, from, to, Modifiers::NONE);
-    assert_eq!(locators(&h), (1125.0, 1625.0, true));
-    assert_eq!(h.state().app.position_ms(), 0.0, "a cycle drag never moves the playhead");
 }
 
 #[test]
@@ -132,6 +123,7 @@ fn upper_band_press_does_not_scrub_and_commits_only_on_release() {
     h.step();
     assert!(!h.state().view.ruler_scrubbing);
     assert_eq!(locators(&h), (1125.0, 1625.0, true));
+    assert_eq!(h.state().app.position_ms(), 0.0, "a cycle drag never moves the playhead");
 }
 
 #[test]

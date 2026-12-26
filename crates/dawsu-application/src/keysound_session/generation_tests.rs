@@ -1,4 +1,6 @@
 use super::*;
+use crate::tests::{bounce_keysounds, keysounds_bounced, wait};
+use dawsu_keysounding::generate::plan_generate_keysounds;
 use dawsu_test_support::Scratch;
 use std::fs;
 
@@ -44,17 +46,8 @@ fn generation_blocks_close_and_competing_writers_until_polled() {
     app.close_document_nonblocking();
     app.close_document();
     assert!(app.document().is_some());
-    assert!(handle(&mut app, &json!({"kind":"generate_keysounds"})).is_err());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        app.poll();
-        if let Some(result) = app.take_keysounds_bounce_result() {
-            result.unwrap();
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::yield_now();
-    }
+    assert!(app.spawn_keysounds_bounce(json!({}), false).is_err());
+    keysounds_bounced(&mut app).unwrap();
 }
 
 #[test]
@@ -68,40 +61,15 @@ fn generation_stale_or_cancelled_while_locked_publishes_nothing() {
             app.bump_view_revision();
         } else {
             app.keysound.bounce_cancel.cancel();
-            assert!(handle(&mut app, &json!({"kind":"preview_bounce"})).is_err());
+            assert!(app.spawn_keysounds_bounce(json!({}), true).is_err());
             assert!(app.keysound.bounce_cancel.is_cancelled());
         }
         drop(reservation);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        loop {
-            app.poll();
-            if let Some(result) = app.take_keysounds_bounce_result() {
-                assert!(result.is_err());
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::yield_now();
-        }
+        assert!(keysounds_bounced(&mut app).is_err());
         assert!(!app.is_busy());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
     }
-}
-
-#[test]
-fn generation_sync_refuses_contended_mapset_without_waiting() {
-    let (_scratch, folder, mut app) = generation_fixture("generation-lock");
-    let reservation = crate::original_snapshot::lock(&app.shell.data_root, &folder).unwrap();
-    let (send, receive) = std::sync::mpsc::channel();
-    let release = std::thread::spawn(move || {
-        let replied = receive.recv_timeout(std::time::Duration::from_secs(3)).is_ok();
-        drop(reservation);
-        replied
-    });
-    let result = handle(&mut app, &json!({"kind":"generate_keysounds"}));
-    let _ = send.send(());
-    assert!(release.join().unwrap(), "waited for the lock");
-    assert!(result.is_err());
 }
 
 #[test]
@@ -115,12 +83,12 @@ fn generation_refuses_shared_base_apply_in_flight_without_resetting_cancel() {
 }
 
 #[test]
-fn generation_sync_rolls_back_if_recording_fails() {
+fn generation_rolls_back_if_recording_fails() {
     let (_scratch, folder, mut app) = generation_fixture("generation-record");
     let lock = crate::original_snapshot::writer(&app.shell.data_root, &folder).unwrap();
     fs::write(crate::original_snapshot::snapshot_dir(&app.shell.data_root, &folder).join("created.json"), b"broken").unwrap();
     drop(lock);
-    assert!(handle(&mut app, &json!({"kind":"generate_keysounds"})).is_err());
+    assert!(bounce_keysounds(&mut app, json!({"kind":"generate_keysounds"})).is_err());
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
 }
@@ -143,7 +111,7 @@ fn publisher_keysounds_reconciles_ghost_and_restores_ledger_absence_on_failure()
         if fail {
             safe_write::write_new(&original_snapshot::snapshot_dir(&app.shell.data_root, &folder).join("created.json"), b"{").unwrap();
         }
-        let result = staged::generate(&mut app, &json!({}));
+        let result = bounce_keysounds(&mut app, json!({"kind":"generate_keysounds"}));
         if fail {
             assert!(result.unwrap_err().contains("EOF"));
             assert_eq!(std::fs::read(path).unwrap(), before);
@@ -151,12 +119,7 @@ fn publisher_keysounds_reconciles_ghost_and_restores_ledger_absence_on_failure()
             assert!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap().is_none());
         } else {
             result.unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while app.jobs.busy {
-                assert!(std::time::Instant::now() < deadline);
-                app.poll();
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
+            wait(&mut app);
             assert!(folder.join(name).exists());
             assert!(export_manifest::load_manifest(&app.shell.data_root, &folder).owned_samples.is_empty());
         }

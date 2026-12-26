@@ -267,13 +267,9 @@ impl Application {
 mod tests {
     use super::*;
     use crate::save_document;
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+    use crate::tests::{open, standard, wait};
+    use dawsu_foundation::{Hitsound, SampleSet};
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
-
-    fn std(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-    }
 
     fn open_map(scratch: &Scratch, timings: &str, objects: &str) -> (Application, std::path::PathBuf) {
         let map = scratch.path("song/test.osu");
@@ -283,15 +279,14 @@ mod tests {
         );
         std::fs::write(&map, raw).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, map.clone());
         (app, map)
+    }
+
+    fn save_and_wait(app: &mut Application) {
+        app.save();
+        wait(app);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     #[test]
@@ -354,7 +349,7 @@ mod tests {
         // Add default claps and create a per-hit volume split on moment 0 (80 vs 40).
         {
             let doc = app.doc_session.document.as_mut().unwrap();
-            let clap = std(SampleSet::Soft, Hitsound::Clap, 0);
+            let clap = standard(SampleSet::Soft, Hitsound::Clap, 0);
             doc.composer.apply("Add split clap", |hits| {
                 hits.add_hit_with_volume(MomentId(0), clap.clone(), 40);
                 hits.add_hit_with_volume(MomentId(2), clap, 80);
@@ -387,7 +382,7 @@ mod tests {
         let reverted = app.document().unwrap().composer.hitsounds();
         assert!(reverted.moment(MomentId(0)).has_hit_volume_overrides());
         assert_eq!(reverted.moment(MomentId(0)).volume(), 80);
-        assert_eq!(reverted.moment(MomentId(0)).hit_volume(&std(SampleSet::Soft, Hitsound::Clap, 0)), 40);
+        assert_eq!(reverted.moment(MomentId(0)).hit_volume(&standard(SampleSet::Soft, Hitsound::Clap, 0)), 40);
     }
 
     #[test]
@@ -438,7 +433,7 @@ mod tests {
     fn default_mode_volume_line_keeps_the_kept_hit_volume() {
         let scratch = Scratch::new("volume-line-default-kept");
         let (mut app, _) = open_map(&scratch, "0,500,4,1,1,80,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
-        let kept = std(SampleSet::Normal, Hitsound::Normal, 2);
+        let kept = standard(SampleSet::Normal, Hitsound::Normal, 2);
         let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
         composer.default_hitsound_mode = true;
         composer.apply("fixture", |hits| hits.add_hit_with_volume(MomentId(0), kept.clone(), 30));
@@ -469,14 +464,7 @@ mod tests {
         // Flatten to a single 80% point (deleting the 40% node) and save via the async save pipeline.
         let flattened = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step }]);
         assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
-        app.save();
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        save_and_wait(&mut app);
         assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
     }
 
@@ -539,17 +527,6 @@ mod tests {
         let scratch = Scratch::new("volume-line-green-vs-per-note");
         let (mut app, map) =
             open_map(&scratch, "0,500,4,1,0,100,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
-
-        let save_and_wait = |app: &mut Application| {
-            app.save();
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while app.jobs.busy {
-                app.poll();
-                assert!(Instant::now() < deadline);
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-        };
 
         // 1. Line mode Step point at 2000ms (40%) -> green line at 2000ms, circles inherit green line.
         let env = VolumeEnvelope::new(vec![

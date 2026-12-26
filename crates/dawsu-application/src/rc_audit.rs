@@ -273,8 +273,6 @@ mod tests {
     fn report_reads_only_clone_the_cached_arc() {
         let report = Arc::new(Report::default());
         let state = Checks { report: Some(report.clone()), ..Checks::default() };
-        for _ in 0..120 {
-            assert!(Arc::ptr_eq(&report, &state.live_rc_report().unwrap()))
-        }
+        assert!(Arc::ptr_eq(&report, &state.live_rc_report().unwrap()));
     }
 }

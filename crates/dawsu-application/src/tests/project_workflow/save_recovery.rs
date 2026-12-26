@@ -14,13 +14,7 @@ fn undo_after_restoring_a_recovery_copy_keeps_loose_hits() {
     app.doc_session.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Clap), 80, 0.0);
     save_through_summary(&mut app, scratch.path("backups"));
     app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    let mut restored = restored_copy(&mut app);
     restored.command("undo");
     let loose = |app: &Application| {
         app.document()
@@ -44,13 +38,7 @@ fn undo_after_restoring_a_recovery_copy_keeps_loose_hits() {
 #[test]
 fn a_body_volume_left_out_in_normal_mode_keeps_the_head_written_beside_it() {
     let scratch = Scratch::new("record-body-green-lines");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, SLIDER_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, SLIDER_MAP, true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Body 40, head 60", |hits| {
         hits.set_body_volume(0, 40);
         let head = hits.moments().iter().position(|m| matches!(m.place(), dawsu_hitsounding::Place::SliderNode { node: 0, .. })).unwrap();
@@ -83,13 +71,7 @@ fn a_body_volume_left_out_in_normal_mode_keeps_the_head_written_beside_it() {
 #[test]
 fn the_objects_row_keeps_every_object_after_a_save_adds_green_lines() {
     let scratch = Scratch::new("objects-row-after-green-lines");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, SLIDER_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, SLIDER_MAP, true);
     let before = presentation::gameplay_overlay(app.document().unwrap());
     assert!(!before.points.is_empty());
     app.doc_session.document.as_mut().unwrap().composer.apply("Head 60", |hits| {
@@ -109,18 +91,7 @@ fn the_objects_row_keeps_every_object_after_a_save_adds_green_lines() {
 #[test]
 fn a_recovery_copy_taken_after_a_partial_save_restores() {
     let scratch = Scratch::new("recovery-after-partial-save");
-    let (mut app, _map) = open_left_out_fixture(&scratch, true);
-    app.shell.data_root = scratch.path("data");
-    let drawn = tail_hits(&app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    let (restored, drawn) = restore_after_partial_save(&scratch, false);
     let hits = restored.document().unwrap().composer.hitsounds();
     assert_eq!(hits.moment(dawsu_hitsounding::MomentId(0)).volume(), 33);
     assert_eq!(tail_hits(&restored), drawn);
@@ -188,13 +159,7 @@ fn a_recovery_copy_preserves_per_hit_volumes() {
         hits.add_hit(m, clap.clone());
         hits.set_hit_volume(m, &clap, 30);
     });
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    let restored = restored_copy(&mut app);
     let moment = restored.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(0));
     assert_eq!(moment.volume(), 100);
     assert_eq!(moment.hit_volume(&clap), 30);
@@ -363,13 +328,7 @@ fn a_pending_open_save_shows_the_summary_first_and_opens_after_its_save() {
 #[test]
 fn editing_a_left_out_hs_group_drops_it_from_the_list_and_undo_brings_it_back() {
     let scratch = Scratch::new("left-out-group-listing");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, LEFT_OUT_INDEXED_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, _) = open_map(&scratch, LEFT_OUT_INDEXED_MAP, true);
     app.set_hs_mode(true);
     let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
     composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Normal), 80, 0.0);
@@ -385,13 +344,7 @@ fn editing_a_left_out_hs_group_drops_it_from_the_list_and_undo_brings_it_back() 
 #[test]
 fn a_left_out_tail_beside_a_written_head_green_line_comes_back_on_reopen() {
     let scratch = Scratch::new("left-out-tail-green-line");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, SLIDER_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, SLIDER_MAP, true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Head 60, empty tail", |hits| {
         let head = hits.moments().iter().position(|m| matches!(m.place(), dawsu_hitsounding::Place::SliderNode { node: 0, .. })).unwrap();
         hits.set_volume(dawsu_hitsounding::MomentId(head), 60);
@@ -433,13 +386,7 @@ fn an_hs_circle_made_before_a_left_out_tail_shifts_its_record_ordinal_and_reopen
 #[test]
 fn an_emptied_circle_is_left_out_and_comes_back_empty_on_reopen() {
     let scratch = Scratch::new("left-out-empty-circle");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir(&folder).unwrap();
-    let map = folder.join("a.osu");
-    std::fs::write(&map, SLIDER_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
+    let (mut app, map) = open_map(&scratch, SLIDER_MAP, true);
     app.doc_session.document.as_mut().unwrap().composer.apply("Empty the circle", |hits| {
         let lanes: Vec<_> = hits.moment(dawsu_hitsounding::MomentId(0)).hits().cloned().collect();
         for lane in lanes {

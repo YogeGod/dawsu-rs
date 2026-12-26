@@ -50,8 +50,6 @@ pub struct ThreeWayMergeResult {
     pub deleted_clean_moments: Vec<MomentId>,
     pub orphaned_moments: Vec<MomentId>,
     pub conflicts: Vec<SyncConflict>,
-    pub auto_applied_count: usize,
-    pub local_preserved_count: usize,
     pub added_from_external_count: usize,
     pub orphaned_count: usize,
     pub bodies_changed: bool,
@@ -84,7 +82,6 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
     let base_to_inc = match_moments(base_moments, inc_moments);
 
     let mut matched_inc = vec![false; inc_moments.len()];
-    let mut matched_cur = vec![false; cur_moments.len()];
 
     for (base_idx, base_m) in base_moments.iter().enumerate() {
         let kind = place_kind(base_m.place());
@@ -95,7 +92,6 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
 
         match (base_to_cur[base_idx], base_to_inc[base_idx]) {
             (Some(cur_idx), Some(inc_idx)) => {
-                matched_cur[cur_idx] = true;
                 matched_inc[inc_idx] = true;
                 let cur_snap = MomentHitsSnapshot::from_moment(&cur_moments[cur_idx]);
                 let inc_snap = MomentHitsSnapshot::from_moment(&inc_moments[inc_idx]);
@@ -103,7 +99,8 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
                 let ext_changed = inc_snap != base_snap;
 
                 match (local_changed, ext_changed) {
-                    (false, false) => {}
+                    // Nothing new from osu!: a local edit stays as it is.
+                    (_, false) => {}
                     (false, true) => {
                         result.external_edits.push(ExternalMomentEdit {
                             moment_id: MomentId(cur_idx),
@@ -111,10 +108,6 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
                             place_kind: kind,
                             snapshot: inc_snap,
                         });
-                        result.auto_applied_count += 1;
-                    }
-                    (true, false) => {
-                        result.local_preserved_count += 1;
                     }
                     (true, true) if cur_snap == inc_snap => {
                         // Both sides converged on the exact same hitsounds; refresh baseline cleanly.
@@ -124,7 +117,6 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
                             place_kind: kind,
                             snapshot: inc_snap,
                         });
-                        result.auto_applied_count += 1;
                     }
                     (true, true) => {
                         let time_ms = inc_moments[inc_idx].time().ms();
@@ -146,7 +138,6 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
                 }
             }
             (Some(cur_idx), None) => {
-                matched_cur[cur_idx] = true;
                 let cur_snap = MomentHitsSnapshot::from_moment(&cur_moments[cur_idx]);
                 if cur_snap != base_snap && !cur_snap.hits.is_empty() {
                     // Object was deleted in osu!stable while dawsu! had unsaved hits on it:
@@ -172,29 +163,14 @@ pub fn compute_three_way_merge(sync_base: &Hitsounds, current: &Hitsounds, incom
         }
     }
 
-    // Count local-only moments (e.g. NoObject hits added in dawsu!).
-    for (cur_idx, cur_m) in cur_moments.iter().enumerate() {
-        if !matched_cur[cur_idx] && cur_m.hits().next().is_some() {
-            result.local_preserved_count += 1;
-        }
-    }
-
     result.bodies_changed = bodies_differ(sync_base, incoming);
     result
 }
 
-/// Applies a [`ThreeWayMergeResult`] onto `target`:
-/// 1. Reanchors `target` to `incoming` (remapping `ObjectId`s, refreshing baselines, appending
-///    new incoming objects, remapping slider bodies while keeping local body edits, and
-///    converting deleted objects to `Place::NoObject`).
-/// 2. Auto-applies non-conflicting external edits (and clears unmodified deleted moments).
-/// 3. Keeps dawsu!'s local version on conflicted moments and orphaned hits intact.
-pub fn apply_merge_to_hitsounds(target: &mut Hitsounds, incoming: &Hitsounds, plan: &ThreeWayMergeResult) {
-    target.reanchor_to_disk(incoming);
-    apply_merge_edits(target, plan);
-}
-
-/// Steps 2 and 3 of [`apply_merge_to_hitsounds`], for a `target` that is reanchored already.
+/// Applies a [`ThreeWayMergeResult`] onto `target`, which a
+/// [`Reanchor`](dawsu_hitsounding::reanchor::Reanchor) has moved onto `incoming` already:
+/// auto-applies non-conflicting external edits (and clears unmodified deleted moments), and keeps
+/// dawsu!'s local version on conflicted moments and orphaned hits intact.
 pub fn apply_merge_edits(target: &mut Hitsounds, plan: &ThreeWayMergeResult) {
     for edit in &plan.external_edits {
         if edit.moment_id.0 < target.moments().len() {
@@ -265,6 +241,7 @@ fn format_timestamp(ms: f64) -> String {
 mod tests {
     use super::*;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_hitsounding::reanchor::Reanchor;
     use dawsu_hitsounding::{Decompiled, decompile};
     use dawsu_osu_format::OsuFile;
 
@@ -286,6 +263,12 @@ mod tests {
         SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
     }
 
+    /// Moves `target` onto `incoming` and applies `plan`, as dawsu! does.
+    fn apply_merge_to_hitsounds(target: &mut Hitsounds, incoming: &Hitsounds, plan: &ThreeWayMergeResult) {
+        Reanchor::new(incoming).apply(target);
+        apply_merge_edits(target, plan);
+    }
+
     #[test]
     fn non_overlapping_edits_merge_automatically_without_conflicts() {
         let base_file = make_file("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
@@ -302,8 +285,6 @@ mod tests {
 
         let plan = compute_three_way_merge(&sync_base, &current, &incoming);
         assert!(!plan.has_conflicts());
-        assert_eq!(plan.auto_applied_count, 1);
-        assert_eq!(plan.local_preserved_count, 1);
         assert_eq!(plan.added_from_external_count, 1);
         assert_eq!(plan.orphaned_count, 0);
 

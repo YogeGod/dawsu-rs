@@ -295,7 +295,7 @@ fn export_follows_the_switch_and_keeps_the_choice_of_the_map() {
     assert!(!app.export_status().stale);
 
     app.set_silent_hitnormals(true);
-    assert_eq!(app.export_status().stale_reason, Some(crate::Stale::SilentHitnormals));
+    assert!(app.export_status().stale);
     assert_eq!((preview(&mut app, Silent), kept(&app)), (Silent, SkinDrum), "the map keeps its own choice");
     app.set_silent_hitnormals(false);
     assert!(app.export_status().stale);

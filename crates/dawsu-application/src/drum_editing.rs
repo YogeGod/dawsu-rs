@@ -671,13 +671,10 @@ pub(crate) fn select_across_drum_groups(composer: &mut Composer, rows: &[usize],
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::standard as std_id;
     use dawsu_foundation::SongTime;
     use dawsu_hitsounding::{Decompiled, decompile};
     use dawsu_osu_format::OsuFile;
-
-    fn std_id(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
-    }
 
     fn decompile_fixture(osu_text: &str, files: &[&str]) -> (Hitsounds, OsuFile) {
         let parsed = OsuFile::read(osu_text.as_bytes().to_vec()).file;
@@ -778,6 +775,16 @@ mod tests {
 
     fn has(composer: &Composer, at_ms: f64, lane: &SampleIdentity) -> bool {
         moment_at(composer, at_ms).is_some_and(|m| composer.hitsounds().moments()[m].has_hit(lane))
+    }
+
+    /// Moves `keys` in the drum rows as one step called `label`.
+    fn move_hits(composer: &mut Composer, file: &OsuFile, groups: &DrumRowGroups, label: &str, keys: &[HitKey], ms: f64, rows: i32) {
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer, file, ctx, move_stroke: &mut stroke };
+        target.begin(label);
+        target.move_by(keys, ms, rows);
+        target.commit();
     }
 
     #[test]
@@ -928,13 +935,8 @@ mod tests {
         let m = seed(&mut composer, 1000.0, &[kick_b()], 70);
         let key = HitKey { moment: m, lane: kick_b() };
         composer.selected.replace([key.clone()]);
-        let mut stroke = None;
-        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
-        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
 
-        target.begin("Nudge");
-        target.move_by(std::slice::from_ref(&key), 250.0, 0);
-        target.commit();
+        move_hits(&mut composer, &file, &groups, "Nudge", &[key], 250.0, 0);
         assert!(has(&composer, 1250.0, &kick_b()), "the nudged file-lane hit still exists");
         let moved = moment_at(&composer, 1250.0).unwrap();
         assert_eq!(composer.hitsounds().moments()[moved].hit_volume(&kick_b()), 70, "it keeps its volume");
@@ -955,13 +957,8 @@ mod tests {
         });
         let keys = [HitKey { moment: m, lane: kick_b() }, HitKey { moment: m, lane: normal() }];
         composer.selected.replace(keys.clone());
-        let mut stroke = None;
-        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
-        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
 
-        target.begin("Move");
-        target.move_by(&keys, 250.0, 0);
-        target.commit();
+        move_hits(&mut composer, &file, &groups, "Move", &keys, 250.0, 0);
         let moved = moment_at(&composer, 1250.0).expect("the hits moved");
         let at = &composer.hitsounds().moments()[moved];
         assert_eq!(at.hit_volume(&normal()), 60, "the skin hit keeps its volume");
@@ -982,13 +979,8 @@ mod tests {
         });
         let keys = [HitKey { moment: m, lane: kick_a() }, HitKey { moment: m, lane: kick_b() }];
         composer.selected.replace(keys.clone());
-        let mut stroke = None;
-        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
-        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
 
-        target.begin("Move");
-        target.move_by(&keys, 0.0, 1);
-        target.commit();
+        move_hits(&mut composer, &file, &groups, "Move", &keys, 0.0, 1);
         let at = moment_at(&composer, 1000.0).expect("the moment stays");
         let moment = &composer.hitsounds().moments()[at];
         assert_eq!(moment.hits().cloned().collect::<Vec<_>>(), vec![snare()], "one snare hit, no kicks");
@@ -1008,13 +1000,8 @@ mod tests {
         let b = seed(&mut composer, 200.0, &[kick_b()], 40);
         let keys = [HitKey { moment: s, lane: snare() }, HitKey { moment: a, lane: kick_a() }, HitKey { moment: b, lane: kick_b() }];
         composer.selected.replace(keys.clone());
-        let mut stroke = None;
-        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
-        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
 
-        target.begin("Move");
-        target.move_by(&keys, -400.0, 0);
-        target.commit();
+        move_hits(&mut composer, &file, &groups, "Move", &keys, -400.0, 0);
         let zero = moment_at(&composer, 0.0).expect("the 0 ms moment");
         let moment = &composer.hitsounds().moments()[zero];
         assert_eq!(moment.hits().count(), 2, "one snare and one kick at 0 ms");

@@ -34,14 +34,6 @@ impl Default for SpectrumFrame {
     }
 }
 
-/// Applies spectral tilt around 1 kHz (`+3.0` for pink-flat, `+4.5` for mix balance).
-pub fn apply_tilt(db: f32, freq_hz: f32, tilt_db_per_oct: f32) -> f32 {
-    if !db.is_finite() || freq_hz <= 0.0 || tilt_db_per_oct == 0.0 {
-        return db;
-    }
-    db + tilt_db_per_oct * (freq_hz / 1000.0).log2()
-}
-
 pub fn bin_center_hz(index: usize) -> f32 {
     let t = index as f32 / (SPECTRUM_BINS.saturating_sub(1).max(1)) as f32;
     SPECTRUM_MIN_HZ * (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ).powf(t)
@@ -290,16 +282,11 @@ mod tests {
             let hz = bin_center_hz(i);
             if (300.0..=6000.0).contains(&hz) {
                 let db = (10.0 * (sum_p / hop_count as f64).log10()) as f32;
-                tilted_3db.push(apply_tilt(db, hz, 3.0));
+                tilted_3db.push(db + 3.0 * (hz / 1000.0).log2());
             }
         }
         let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
         let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
         assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
-
-        // The tilt turns around 1 kHz, by its slope for each octave.
-        for (hz, db) in [(1000.0, -20.0), (2000.0, -15.5), (500.0, -24.5)] {
-            assert!((apply_tilt(-20.0, hz, 4.5) - db).abs() < 1e-4, "{hz} Hz");
-        }
     }
 }

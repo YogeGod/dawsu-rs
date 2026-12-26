@@ -47,6 +47,15 @@ SliderTickRate: 1
     map
 }
 
+/// Goes to Keysounds and adds a track there.
+pub(super) fn keysounds_with_a_new_track(harness: &mut Harness<'_, Native>) {
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    let native = harness.state_mut();
+    native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
+    harness.run_steps(2);
+}
+
 fn open_keysounds_with_track(scratch: &Scratch) -> (Harness<'static, Native>, u64) {
     let map = make_wave_c_map(scratch);
     let mut harness = build_harness(scratch);
@@ -55,13 +64,7 @@ fn open_keysounds_with_track(scratch: &Scratch) -> (Harness<'static, Native>, u6
     settle_jobs(&mut harness, "open map for keysounds wave c");
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     harness.run_steps(2);
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
-    {
-        let native = harness.state_mut();
-        native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
-    }
-    harness.run_steps(2);
+    keysounds_with_a_new_track(&mut harness);
     let tid = harness.state().roll.track_id().expect("active keysounds track");
     (harness, tid)
 }
@@ -107,17 +110,7 @@ fn note_screen_pos(harness: &Harness<'_, Native>, note_idx: usize) -> Pos2 {
 #[test]
 fn held_note_sustain_and_live_tap_record_capture_duration() {
     let scratch = Scratch::new("keysounds-wave-c-live-hold");
-    let (map, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    harness.state_mut().app.set_workspace_preset(dawsu_application::WorkspacePreset::Studio);
-    harness.state_mut().app.request_open(map);
-    settle_jobs(&mut harness, "open map for keysounds live hold");
-    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
-    harness.run_steps(2);
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
-    roll_run(&mut harness, crate::roll::Ask::AddTrack);
-    harness.run_steps(2);
+    let (mut harness, _) = open_keysounds_with_track(&scratch);
 
     // Enable Musical Typing via Alt+K.
     harness.key_press_modifiers(Modifiers::ALT, Key::K);
@@ -206,11 +199,7 @@ fn keysounds_scissor_split_single_multi_and_alt_repeated() {
     harness.key_press_modifiers(CTRL, Key::A);
     harness.run_steps(2);
     let pt = note_screen_pos(&harness, 0);
-    harness.input_mut().events.push(Event::PointerMoved(pt));
-    harness.run_steps(1);
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.run_steps(3);
+    click_at(&mut harness, pt, 1);
     assert_eq!(harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.len(), 4, "clicking selected note with Scissor splits all selected notes");
 
     // Single Undo restores both unsplit notes.
@@ -300,38 +289,20 @@ fn cubase_shortcuts_double_click_copy_drag_and_velocity_drag() {
 
     // Double-click existing note in Select MUST select/preview and NOT delete!
     let pt = note_screen_pos(&harness, 0);
-    harness.input_mut().events.push(Event::PointerMoved(pt));
-    harness.run_steps(1);
-    for _ in 0..2 {
-        harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-        harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    }
-    harness.run_steps(3);
+    click_at(&mut harness, pt, 2);
     assert_eq!(harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.len(), 2, "double-click on note must never delete it");
 
     // Ctrl+Alt+drag copies selected note while preserving original.
     let dest = Pos2::new(pt.x, pt.y - harness.state().roll.row_height() * 2.0);
-    harness.input_mut().events.push(Event::ModifiersChanged(CTRL_ALT));
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: true, modifiers: CTRL_ALT });
+    super::cycle_ruler::drag(&mut harness, pt, dest, CTRL_ALT);
     harness.run_steps(1);
-    harness.input_mut().events.push(Event::PointerMoved(dest));
-    harness.run_steps(1);
-    harness.input_mut().events.push(Event::PointerButton { pos: dest, button: egui::PointerButton::Primary, pressed: false, modifiers: CTRL_ALT });
-    harness.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
-    harness.run_steps(3);
     assert_eq!(harness.state().roll.summary.as_ref().unwrap().tracks[0].notes.len(), 3, "Ctrl+Alt+drag must copy note");
 
     // Ctrl+Shift+drag vertically adjusts velocity.
     let vel_before = harness.state().roll.summary.as_ref().unwrap().tracks[0].notes[0].velocity;
     let up = Pos2::new(pt.x, pt.y - 18.0);
-    harness.input_mut().events.push(Event::ModifiersChanged(CTRL_SHIFT));
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: egui::PointerButton::Primary, pressed: true, modifiers: CTRL_SHIFT });
+    super::cycle_ruler::drag(&mut harness, pt, up, CTRL_SHIFT);
     harness.run_steps(1);
-    harness.input_mut().events.push(Event::PointerMoved(up));
-    harness.run_steps(1);
-    harness.input_mut().events.push(Event::PointerButton { pos: up, button: egui::PointerButton::Primary, pressed: false, modifiers: CTRL_SHIFT });
-    harness.input_mut().events.push(Event::ModifiersChanged(Modifiers::NONE));
-    harness.run_steps(3);
     assert!(harness.state().roll.summary.as_ref().unwrap().tracks[0].notes[0].velocity > vel_before, "Ctrl+Shift+drag up must raise velocity");
 
     // Ctrl+Shift+Z redoes after Ctrl+Z.

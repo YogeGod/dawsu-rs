@@ -20,19 +20,9 @@ const TICKS: [(&str, usize, &str); 9] = [
 ];
 
 fn sources() -> Vec<(String, String)> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        for entry in fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if entry.file_type().unwrap().is_dir() {
-                walk(&path, out);
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                out.push(path);
-            }
-        }
-    }
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
-    walk(&src, &mut files);
+    super::one_radius::rust_files(&src, &mut files);
     let name = |file: &PathBuf| file.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
     // The Test Helper is a window of its own in test builds, with its own look.
     let files = files.iter().filter(|f| !["smoke_tests/", "test_helper/", "mockups/"].iter().any(|dir| name(f).starts_with(dir)));
@@ -71,21 +61,35 @@ fn sliders_drop_downs_and_folding_headers_come_from_one_place() {
     assert!(found.is_empty(), "use controls::slider, combo, toggle, submenu_button, fold_arrow, add_enabled and enabled_ui:\n{}", found.join("\n"));
 }
 
-fn open(scratch: &Scratch) -> Harness<'static, Native> {
+fn open_at(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
     let path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", "Studio [Hitsounds].osu");
-    let mut harness = build_harness_with_size(scratch, egui::vec2(1616.0, 916.0));
+    let mut harness = build_harness_with_size(scratch, size);
     harness.state_mut().start.home = false;
     open_copied_map(&mut harness, path);
     settle_jobs(&mut harness, "open the map");
+    harness
+}
+
+fn open(scratch: &Scratch) -> Harness<'static, Native> {
+    let mut harness = open_at(scratch, egui::vec2(1616.0, 916.0));
     harness.run_steps(3);
     harness
+}
+
+/// Opens a short clap in the Sample Editor.
+fn open_clap(harness: &mut Harness<'_, Native>, scratch: &Scratch) {
+    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
+    let file = scratch.path("clap.wav");
+    fs::write(&file, wav).unwrap();
+    harness.state_mut().app.open_sample_editor_for_file(&file).unwrap();
+    harness.run_steps(5);
 }
 
 /// The X `name`: 28 × 28, and a click near its corner closes too.
 fn click_the_x(harness: &mut Harness<'_, Native>, name: &str) {
     let rect = harness.get_by_label(name).rect();
     assert_eq!(rect.size(), egui::Vec2::splat(28.0), "{name}");
-    super::overview_screen::click_at(harness, rect.min + egui::vec2(3.0, 3.0), 1);
+    super::click_at(harness, rect.min + egui::vec2(3.0, 3.0), 1);
     harness.run_steps(3);
 }
 
@@ -154,16 +158,8 @@ fn the_edit_button_without_an_instrument_is_only_a_line() {
 #[test]
 fn the_filter_buttons_of_the_equalizer_fit_in_a_small_window() {
     let scratch = Scratch::new("one-look-eq");
-    let path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "Studio [Hitsounds].osu");
-    let mut harness = build_harness_with_size(&scratch, egui::vec2(1024.0, 640.0));
-    harness.state_mut().start.home = false;
-    open_copied_map(&mut harness, path);
-    settle_jobs(&mut harness, "open the map");
-    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
-    let file = scratch.path("clap.wav");
-    fs::write(&file, wav).unwrap();
-    harness.state_mut().app.open_sample_editor_for_file(&file).unwrap();
-    harness.run_steps(5);
+    let mut harness = open_at(&scratch, egui::vec2(1024.0, 640.0));
+    open_clap(&mut harness, &scratch);
     harness.get_by_label("Equalizer").click();
     harness.run_steps(5);
     let next = harness.get_by_label("Use 1 LO").rect();
@@ -187,7 +183,7 @@ fn every_message_has_its_own_x() {
     assert_eq!(id_clashes(&harness), [""; 0]);
     let upper = harness.get_all_by_label("Dismiss").map(|x| x.rect()).reduce(|a, b| if a.top() < b.top() { a } else { b }).unwrap();
     let hard_is_upper = harness.get_by_label("Saved [Hard]").rect().center().y < upper.bottom();
-    super::overview_screen::click_at(&mut harness, upper.center(), 1);
+    super::click_at(&mut harness, upper.center(), 1);
     harness.run_steps(3);
     assert_eq!(harness.query_by_label("Saved [Hard]").is_some(), !hard_is_upper);
     assert_eq!(harness.query_by_label("Saved [Insane]").is_some(), hard_is_upper);
@@ -211,11 +207,7 @@ fn the_snap_slider_is_blue_like_the_others() {
 fn the_sample_editor_zooms_with_the_same_buttons() {
     let scratch = Scratch::new("one-look-zoom");
     let mut harness = open(&scratch);
-    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
-    let file = scratch.path("clap.wav");
-    fs::write(&file, wav).unwrap();
-    harness.state_mut().app.open_sample_editor_for_file(&file).unwrap();
-    harness.run_steps(5);
+    open_clap(&mut harness, &scratch);
     const FIT: &str = "Fit: show the whole sound";
     let off = |harness: &Harness<'_, Native>, name: &str| harness.get_by_label(name).accesskit_node().is_disabled();
     let shown = |harness: &Harness<'_, Native>| harness.state().app.sample_editor_snapshot().map(|s| s.view_end_frac - s.view_start_frac).unwrap();

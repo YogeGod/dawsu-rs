@@ -4,9 +4,7 @@
 //! - Sampler playback & stereo summing stability with `dawsu_audio::Mixer`.
 
 use dawsu_audio::{AudioClip, LiveAudioSource, Mixer};
-use dawsu_audio_instruments::{
-    MidiEvent, MidiStateTracker, ShmEvent, enforce_same_pitch_note_off_gap, enforce_same_pitch_note_off_gap_frames, same_pitch_gap_samples,
-};
+use dawsu_audio_instruments::{MidiEvent, MidiStateTracker, ShmEvent, enforce_same_pitch_note_off_gap, enforce_same_pitch_note_off_gap_frames};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -18,9 +16,7 @@ fn shm(offset: i32, status: u8, d1: u8, d2: u8) -> ShmEvent {
 
 #[test]
 fn same_pitch_retrigger_enforces_1_5ms_note_off_gap_at_44k1_and_48k() {
-    for rate in [44_100u32, 48_000u32] {
-        let gap = same_pitch_gap_samples(rate);
-        assert!((44..=96).contains(&gap), "1.5 ms gap at {rate} Hz must be in 1..2 ms range (got {gap})");
+    for (rate, gap) in [(44_100u32, 66), (48_000u32, 72)] {
         let mut events = vec![
             shm(200, 0x80, 60, 0),
             shm(200, 0x90, 60, 100),
@@ -30,7 +26,7 @@ fn same_pitch_retrigger_enforces_1_5ms_note_off_gap_at_44k1_and_48k() {
         let off = events.iter().find(|e| e.status == 0x80 && e.data1 == 60).unwrap();
         let on60 = events.iter().find(|e| e.status == 0x90 && e.data1 == 60).unwrap();
         let on64 = events.iter().find(|e| e.status == 0x90 && e.data1 == 64).unwrap();
-        assert_eq!(on60.offset - off.offset, gap);
+        assert_eq!(on60.offset - off.offset, gap, "1.5 ms at {rate} Hz");
         assert_eq!(on64.offset, 200);
         assert!(events.windows(2).all(|w| w[0].offset <= w[1].offset));
     }
@@ -39,7 +35,6 @@ fn same_pitch_retrigger_enforces_1_5ms_note_off_gap_at_44k1_and_48k() {
 #[test]
 fn same_pitch_offline_midi_events_enforce_note_off_gap() {
     let rate = 48_000u32;
-    let gap = same_pitch_gap_samples(rate) as u64;
     let mut events = vec![
         MidiEvent { frame: 0, status: 0x90, data1: 60, data2: 100 },
         MidiEvent { frame: 4800, status: 0x80, data1: 60, data2: 0 },
@@ -49,7 +44,7 @@ fn same_pitch_offline_midi_events_enforce_note_off_gap() {
     enforce_same_pitch_note_off_gap_frames(&mut events, rate);
     assert_eq!(events[1].status, 0x80);
     assert_eq!(events[2].status, 0x90);
-    assert_eq!(events[2].frame - events[1].frame, gap);
+    assert_eq!(events[2].frame - events[1].frame, 72);
 }
 
 #[test]
@@ -79,10 +74,7 @@ impl LiveAudioSource for MockKeysoundVstSource {
             right.fill(0.25);
         } else {
             if self.was_playing {
-                let mut ev = Vec::new();
-                self.tracker.flush_channel(0, 0, &mut ev, 32);
-                let ok = ev.iter().any(|e| e.data1 == 64 && e.data2 == 0) && ev.iter().any(|e| e.data1 == 123 && e.data2 == 0);
-                self.flushed.store(ok, Ordering::Release);
+                self.reset();
                 self.was_playing = false;
             }
             left.fill(0.0);

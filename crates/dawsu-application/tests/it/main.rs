@@ -16,3 +16,23 @@ mod output;
 mod recovery;
 mod stale_job_status;
 mod wave_drum_bands;
+
+use dawsu_application::Application;
+use std::time::{Duration, Instant};
+
+/// Polls until `done`, for at most 60 seconds. `what` names it when that is too long.
+#[track_caller]
+fn until(app: &mut Application, what: &str, done: impl Fn(&Application) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(app) {
+        app.poll();
+        assert!(Instant::now() < deadline, "timed out waiting for {what}: {} {:?}", app.status(), app.error());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Polls until no job runs any more. The last one may have ended with an error.
+#[track_caller]
+fn poll_until_idle(app: &mut Application) {
+    until(app, "the job", |app| !app.is_busy());
+}

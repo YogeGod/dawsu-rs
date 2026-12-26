@@ -167,38 +167,14 @@ mod tests {
     /// <file>", Export, and the file on disk with the row that names it.
     mod kittest_journey {
         use super::super::WRITE;
-        use crate::export::smoke::{ONE, export, open_export};
-        use crate::smoke_tests::{build_harness, open_copied_map};
-        use dawsu_foundation::safe_write::write_new;
-        use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+        use crate::export::smoke::{ONE, export, map_with_a_default_copy, open_export};
         use dawsu_test_support::Scratch;
         use egui_kittest::kittest::Queryable;
-
-        const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
         #[test]
         fn write_the_copy_in_the_export_window_writes_the_file_and_names_it_after_export() {
             let scratch = Scratch::new("kittest-export-default-copy");
-            let mapset = scratch.path("mapset");
-            std::fs::create_dir_all(&mapset).unwrap();
-            let source = mapset.join("dawsu! - Journey (Tests) [Hitsounds].osu");
-            let target = mapset.join("dawsu! - Journey (Tests) [Hard].osu");
-            // 1000 ms: the mapset's own hitnormal at index 3; 2000 ms: a default soft clap (index 1).
-            let hits = "256,192,1000,1,0,1:0:3:100:\n256,192,2000,1,8,2:2:1:100:\n";
-            write_new(&source, format!("{}{hits}", HEAD.replace("DIFF", "Hitsounds")).as_bytes()).unwrap();
-            let circles = "128,192,1000,1,0,0:0:0:0:\n384,192,2000,1,0,0:0:0:0:\n";
-            write_new(&target, format!("{}{circles}", HEAD.replace("DIFF", "Hard")).as_bytes()).unwrap();
-            let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
-            wav.extend([0x00, 0x20, 0x00, 0x20]);
-            write_new(&mapset.join("normal-hitnormal3.wav"), &wav).unwrap();
-
-            let mut harness = build_harness(&scratch);
-            open_copied_map(&mut harness, source);
-            // Draw the default soft clap on the custom hitnormal's hit: osu! needs a sample mix.
-            let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-            let row = harness.state().app.document().unwrap().composer.lanes.iter().position(|lane| *lane == clap).expect("soft clap lane");
-            harness.state_mut().app.set_insert_volume(100);
-            assert_eq!(harness.state_mut().app.paint_hits_on_lane(row, 1000.0, 1000.0), 1);
+            let (mut harness, mapset, _) = map_with_a_default_copy(&scratch);
 
             open_export(&mut harness);
             let name = harness.state().app.export_status().preview.unwrap().default_copies[0].file_name.clone();

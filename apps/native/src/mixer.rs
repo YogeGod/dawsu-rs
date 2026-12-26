@@ -115,14 +115,6 @@ pub fn fader_reach(min: f64, max: f64) -> (f64, f64) {
     (fader_position(max), fader_position(min))
 }
 
-/// `stripShades`: a strip's colour, fill (20 % on the strip ground), selected fill (42 %) and edge.
-#[cfg(test)]
-pub fn strip_shades(colour: Option<&str>) -> [String; 4] {
-    let strip = crate::colour::lane_shades(colour).strip;
-    let mix = |p, base| crate::colour::mix_into_canvas(&strip, p, base);
-    [strip.clone(), mix(20.0, "#181818"), mix(42.0, "#181818"), mix(30.0, "#151515")]
-}
-
 /// `stripFxKey`: the FX strip a lane's inserts belong to: its own `lane:` key, else `lane:` and its
 /// colour key, else `lane:` and its source key.
 pub fn strip_fx_key(fx_key: &str, colour_key: &str, source_key: &str) -> Option<String> {
@@ -632,16 +624,8 @@ mod tests {
     }
 
     #[test]
-    fn strip_shades_and_fx_labels_match_the_js() {
+    fn fx_labels_and_keys_match_the_js() {
         let c = cases();
-        for x in c["mixerShades"].as_array().unwrap() {
-            let [colour, fill, selected, edge] = strip_shades(x[0].as_str());
-            assert_eq!(
-                [colour.as_str(), fill.as_str(), selected.as_str(), edge.as_str()],
-                [x[1]["colour"].as_str().unwrap(), x[1]["fill"].as_str().unwrap(), x[1]["selected"].as_str().unwrap(), x[1]["edge"].as_str().unwrap()],
-                "{x}"
-            );
-        }
         for x in c["fxWet"].as_array().unwrap() {
             assert_eq!(u64::from(wet_dry_percent(f(&x[0]))), x[1].as_u64().unwrap(), "{x}");
         }
@@ -721,24 +705,8 @@ mod tests {
     #[test]
     fn an_insert_button_opens_turns_off_and_copies_by_drag() {
         use egui_kittest::kittest::Queryable;
-        let slot = |name: &str| FxSlotView {
-            slot_id: format!("id-{name}"),
-            plugin_path: String::new(),
-            plugin_uid: None,
-            name: name.into(),
-            bypassed: false,
-            wet_dry: 1.0,
-            active_bank: Default::default(),
-            has_state_a: false,
-            has_state_b: false,
-            pinned: false,
-            editor_open: false,
-            alive: true,
-            available: true,
-            latency_samples: 0,
-            late_blocks: 0,
-            unavailable_reason: None,
-        };
+        let slot =
+            |name: &str| FxSlotView { slot_id: format!("id-{name}"), plugin_path: String::new(), name: name.into(), wet_dry: 1.0, ..fx_menu::tests::slot(0) };
         let kick: Vec<FxSlotView> = ["EQ", "Reverb", "Delay", "Chorus", "Limiter"].into_iter().map(slot).collect();
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(240.0, 260.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
             move |ui, asked: &mut Vec<(&'static str, String)>| {

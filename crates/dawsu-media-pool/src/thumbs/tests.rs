@@ -1,26 +1,5 @@
 use super::*;
-use dawsu_test_support::Scratch;
-
-fn wav_bytes(rate: u32, samples: &[i16]) -> Vec<u8> {
-    let data = (samples.len() * 2) as u32;
-    let mut b = Vec::new();
-    b.extend_from_slice(b"RIFF");
-    b.extend_from_slice(&(36 + data).to_le_bytes());
-    b.extend_from_slice(b"WAVEfmt ");
-    b.extend_from_slice(&16u32.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&1u16.to_le_bytes());
-    b.extend_from_slice(&rate.to_le_bytes());
-    b.extend_from_slice(&(rate * 2).to_le_bytes());
-    b.extend_from_slice(&2u16.to_le_bytes());
-    b.extend_from_slice(&16u16.to_le_bytes());
-    b.extend_from_slice(b"data");
-    b.extend_from_slice(&data.to_le_bytes());
-    for s in samples {
-        b.extend_from_slice(&s.to_le_bytes());
-    }
-    b
-}
+use dawsu_test_support::{Scratch, wav16};
 
 fn entry_for(root: &Path, rel: &str) -> MediaSampleEntry {
     let meta = std::fs::metadata(root.join(rel)).unwrap();
@@ -50,7 +29,7 @@ fn a_thumbnail_is_made_in_the_background_and_shows_the_late_attack() {
     let scratch = Scratch::new("thumbs-make");
     let root = scratch.path("lib");
     std::fs::create_dir_all(root.join("Kit")).unwrap();
-    std::fs::write(root.join("Kit/kick.wav"), wav_bytes(8_000, &late_hit())).unwrap();
+    std::fs::write(root.join("Kit/kick.wav"), wav16(8_000, 1, &late_hit())).unwrap();
     let cache = ThumbCache::new(scratch.path("cache"));
     let entry = entry_for(&root, "Kit/kick.wav");
     assert!(cache.get(&root, &entry).is_none(), "nothing before a request");
@@ -60,7 +39,8 @@ fn a_thumbnail_is_made_in_the_background_and_shows_the_late_attack() {
     assert_eq!(thumb.wave.len(), THUMB_COLUMNS);
     assert!((thumb.attack.lead_ms - 10.0).abs() < 0.2, "10 ms of silence before the hit: {:?}", thumb.attack);
     // 80 of 880 frames is 9.1 % of 256 columns: the first sound is in column 23.
-    assert_eq!(thumb.wave.onset(), Some(23));
+    let first_sound = thumb.wave.min.iter().zip(&thumb.wave.max).position(|(min, max)| *min != 0 || *max != 0);
+    assert_eq!(first_sound, Some(23));
 }
 
 #[test]
@@ -68,7 +48,7 @@ fn the_cache_file_survives_a_restart_and_a_changed_file_is_made_again() {
     let scratch = Scratch::new("thumbs-reload");
     let root = scratch.path("lib");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("a.wav"), wav_bytes(8_000, &late_hit())).unwrap();
+    std::fs::write(root.join("a.wav"), wav16(8_000, 1, &late_hit())).unwrap();
     let entry = entry_for(&root, "a.wav");
     let first = ThumbCache::new(scratch.path("cache"));
     first.request(&root, &entry);
@@ -98,7 +78,7 @@ fn a_silent_or_broken_file_never_retries_every_frame() {
     let scratch = Scratch::new("thumbs-bad");
     let root = scratch.path("lib");
     std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(root.join("blank.wav"), wav_bytes(8_000, &[])).unwrap();
+    std::fs::write(root.join("blank.wav"), wav16(8_000, 1, &[])).unwrap();
     std::fs::write(root.join("broken.wav"), b"RIFF not a wav").unwrap();
     let cache = ThumbCache::new(scratch.path("cache"));
     let blank = entry_for(&root, "blank.wav");
@@ -107,7 +87,7 @@ fn a_silent_or_broken_file_never_retries_every_frame() {
     cache.request(&root, &broken);
     cache.wait_idle();
     let flat = cache.get(&root, &blank).expect("a 0-frame WAV is a flat thumbnail");
-    assert!(flat.wave.onset().is_none());
+    assert!(flat.wave.min.iter().chain(&flat.wave.max).all(|v| *v == 0));
     assert!(cache.get(&root, &broken).is_none());
     cache.request(&root, &broken);
     assert!(!cache.busy(), "a failed file with the same size and time is not queued again");

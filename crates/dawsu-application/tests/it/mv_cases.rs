@@ -8,16 +8,13 @@
 
 use dawsu_application::{Document, output, save_document};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_test_support::workspace_root as repo;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Hits within this distance count as the same moment across difficulties (MV's own window).
 const SAME_MOMENT_MS: f64 = 2.0;
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
-}
 
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;

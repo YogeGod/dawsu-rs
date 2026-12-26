@@ -270,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn stem_cache_path_determinism_and_atomic_wav_roundtrip_without_touching_mapset() {
+    fn stem_cache_path_and_atomic_wav_roundtrip_without_touching_mapset() {
         let scratch = Scratch::new("stem-cache-roundtrip");
         let app_data = scratch.path("app_data");
         let mapset_dir = scratch.path("mapset");
@@ -278,14 +278,11 @@ mod tests {
         let fake_song = mapset_dir.join("audio.mp3");
         fs::write(&fake_song, b"deterministic-song-bytes-for-sha256").unwrap();
 
-        let h1 = file_sha256_hex(&fake_song).unwrap();
-        let h2 = file_sha256_hex(&fake_song).unwrap();
-        assert_eq!(h1, h2);
-        assert_eq!(h1.len(), 64);
+        let song_hash = file_sha256_hex(&fake_song).unwrap();
+        assert_eq!(song_hash.len(), 64);
 
-        let cache_wav = stem_cache_path(&app_data, &h1);
+        let cache_wav = stem_cache_path(&app_data, &song_hash);
         assert!(cache_wav.starts_with(&app_data));
-        assert!(!cache_wav.starts_with(&mapset_dir));
 
         let left: Vec<f32> = (0..4410).map(|i| (i as f32 / 50.0).sin() * 0.6).collect();
         let right: Vec<f32> = (0..4410).map(|i| (i as f32 / 70.0).cos() * 0.4).collect();

@@ -1,14 +1,10 @@
 use super::*;
-use crate::recording::{RawFrame, Recorder};
+use crate::recording::{RawFrame, Recorder, tests::rect};
 use dawsu_test_support::Scratch;
 use image::AnimationDecoder;
 use image::codecs::gif::GifDecoder;
 use std::collections::BTreeSet;
 use std::io::Cursor;
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
-    Rect { min: [x, y], max: [x + w, y + h] }
-}
 
 fn grey(w: u32, h: u32, shade: u8) -> Vec<u8> {
     [shade, shade, shade, 255].repeat((w * h) as usize)

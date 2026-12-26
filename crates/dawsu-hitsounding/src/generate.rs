@@ -3,7 +3,7 @@
 //!
 //! A plan is a changed copy of the source difficulty: it starts from the source's bytes (ADR 0028
 //! Decision 3) and keeps its line endings, BOM and format version. Because of that it must be
-//! written only as a new file (`OsuFile::save_new`): written over the source's path, the one
+//! written only as a new file (`safe_write::create`): written over the source's path, the one
 //! write's changed-on-disk check would pass and the source would be replaced. Planning opens and
 //! writes no file (invariant 1).
 
@@ -163,15 +163,6 @@ pub enum NewDiff {
 /// the folder's `.osu` files with their Versions, which the caller reads.
 pub fn new_hitsound_diff(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
     plan_named(source, source_file_name, version, folder, empty_copy)
-}
-
-/// Plans a hitsound difficulty that plays exactly like `source`: every line kept byte for byte
-/// (timing points with their sample set, index and volume, and each hit object with its
-/// hitsound, sample sets, index, volume and file name), only `Version:` set to `version`
-/// (trimmed) and `BeatmapID:` to 0. It uses the sample files the source already uses, so writing
-/// it needs no mix or other new sample file, and it places no hit the source does not have.
-pub fn hitsound_diff_like_source(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
-    plan_named(source, source_file_name, version, folder, renamed_copy)
 }
 
 /// Plans Generate hitsound difficulty: the source with its hit objects replaced by one hit circle
@@ -346,13 +337,6 @@ fn empty_copy(source: &OsuFile, version: &str) -> OsuFile {
     file.remove_all_hit_objects();
     rename(&mut file, version);
     let _ = file.set_value("General", "StackLeniency", "0");
-    file
-}
-
-/// The source with the given Version and `BeatmapID:0`, every other line kept.
-fn renamed_copy(source: &OsuFile, version: &str) -> OsuFile {
-    let mut file = source.clone();
-    rename(&mut file, version);
     file
 }
 

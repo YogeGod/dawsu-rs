@@ -34,13 +34,8 @@ fn guide_controls_leave_transport_history_and_snap_untouched() {
     let guides = Guides::read(&h.ctx);
     assert!(guides.visible(0) && guides.visible(1) && !guides.visible(2));
     let open_settings = |h: &mut egui_kittest::Harness<'_, Native>| {
-        let pos = h.get_by_label("Hats").rect().center();
-        h.event(egui::Event::PointerMoved(pos));
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
-            h.step();
-        }
-        h.run_steps(3);
+        h.get_by_label("Hats").click_secondary();
+        h.run_steps(4);
     };
     open_settings(&mut h);
     h.get_by_label("Extend guides through lanes").click();

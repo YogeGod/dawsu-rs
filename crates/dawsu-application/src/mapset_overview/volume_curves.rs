@@ -620,10 +620,4 @@ impl Application {
     pub(crate) fn volume_curve_gates(&self) -> CurveGates {
         self.jobs.async_jobs.mapset_overview.volume_curves.gates.clone()
     }
-
-    /// Test seam: asks the overview for a row refresh, as a sibling change on disk does.
-    #[cfg(test)]
-    pub(crate) fn refresh_overview_rows_for_tests(&mut self) {
-        self.jobs.async_jobs.mapset_overview.rerun_requested = true;
-    }
 }

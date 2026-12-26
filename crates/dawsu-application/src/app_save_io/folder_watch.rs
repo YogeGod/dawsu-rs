@@ -127,21 +127,13 @@ impl Application {
 #[cfg(test)]
 mod export_watch_tests {
     use crate::Application;
+    use crate::tests::{open, wait};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use dawsu_hitsounding::copy::CopyOptions;
     use std::path::Path;
     use std::time::{Duration, Instant};
 
     const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
-
-    fn wait_main(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "main job did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     fn preview(app: &mut Application, target: &Path) -> u64 {
         let options = crate::ExportOptions {
@@ -180,9 +172,7 @@ mod export_watch_tests {
         let data = source.parent().unwrap().join("data");
         app.shell.data_root = data.clone();
         app.doc_session.project_root = Some(data.join("projects"));
-        app.request_open(source);
-        wait_main(&mut app);
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        open(&mut app, source);
         let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
         app.doc_session.document.as_mut().unwrap().composer.add(1000.0, clap, 100, 1.0);
 
@@ -191,7 +181,7 @@ mod export_watch_tests {
             app.export_status().preview.unwrap().plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect();
         assert!(!mixes.is_empty(), "the export writes a new mix");
         app.run_export_in(id, scratch.path("backups")).unwrap();
-        wait_main(&mut app);
+        wait(&mut app);
         assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
         // Listening to the target right after the write, before any watch scan, plays the new mixes.
         let is_mix = |id: &SampleIdentity| matches!(id, SampleIdentity::File(name) if mixes.iter().any(|mix| mix.eq_ignore_ascii_case(name)));
@@ -224,7 +214,7 @@ mod export_watch_tests {
             assert!(app.playback.samples.contains_key(&SampleIdentity::File(mix.clone())), "{mix} has its clip");
         }
         app.run_export_in(id, scratch.path("backups")).unwrap();
-        wait_main(&mut app);
+        wait(&mut app);
         assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
     }
 }

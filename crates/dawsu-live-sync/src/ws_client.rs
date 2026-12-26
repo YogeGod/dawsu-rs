@@ -73,13 +73,9 @@ pub struct LiveSyncClient {
 }
 
 impl LiveSyncClient {
-    /// Starts background reader threads for `/websocket/v2` and `/websocket/v2/precise` on `127.0.0.1:<port>`.
-    pub fn start(port: u16) -> Self {
-        Self::start_with_wake(port, None)
-    }
-
-    /// Like [`Self::start`], invoking `wake` whenever a WebSocket event arrives so the UI thread
-    /// can repaint immediately instead of waiting for an idle poll timer.
+    /// Starts background reader threads for `/websocket/v2` and `/websocket/v2/precise` on `127.0.0.1:<port>`,
+    /// invoking `wake` whenever a WebSocket event arrives so the UI thread can repaint immediately
+    /// instead of waiting for an idle poll timer.
     pub fn start_with_wake(port: u16, wake: Option<WakeCallback>) -> Self {
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
@@ -717,7 +713,7 @@ mod tests {
             }
         });
 
-        let client = LiveSyncClient::start(port);
+        let client = LiveSyncClient::start_with_wake(port, None);
         // Wait briefly for both endpoints to connect so shutdown exercises active-socket wakeup.
         let wait_start = Instant::now();
         let mut connected_count = 0usize;

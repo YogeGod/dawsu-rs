@@ -1,6 +1,7 @@
 //! Headless journeys for a drum lane that unfolds into its sounds: group from the lane menu, fold
 //! with the arrow, draw on the folded lane, and take a sound out again.
 
+use super::drums_copy_paste::grid_point;
 use super::{CTRL, Scratch, harness_with_a_drum_vst_kit};
 use crate::Native;
 use crate::lanes::HeaderRow;
@@ -50,12 +51,6 @@ fn header(h: &H, slot: usize) -> Pos2 {
     egui::pos2(g.outer.left() + 18.0, g.rows_top + (slot as f32 + 0.5) * g.row_h)
 }
 
-fn grid(h: &H, slot: usize, ms: f64) -> Pos2 {
-    let s = h.state();
-    let g = s.view.drop_geom;
-    egui::pos2(g.time_left + s.view.x_of(ms), g.rows_top + (slot as f32 + 0.5) * g.row_h)
-}
-
 fn menu(h: &mut H, slot: usize, item: &str) {
     let at = header(h, slot);
     click(h, at, PointerButton::Secondary, Modifiers::NONE);
@@ -100,7 +95,7 @@ fn drums_group_into_one_lane_that_unfolds_and_draws_its_main_sound() {
         let row = &h.state().lanes.rows[0];
         row.hits_ms.iter().all(|t| (t - ms).abs() > 60.0) && h.state().view.x_of(*ms) > 20.0
     });
-    let at = grid(&h, 0, free.unwrap());
+    let at = grid_point(&h, free.unwrap(), 0.0);
     click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
     // One of the sounds can have several lanes, so the kit piece has at least three.
     let mut drawn = had.clone();
@@ -117,7 +112,7 @@ fn drums_group_into_one_lane_that_unfolds_and_draws_its_main_sound() {
     assert_eq!(head.hits_ms.len(), had.iter().sum::<usize>() + 1, "the drum's row still shows every hit");
 
     // Its row takes no drawing.
-    let (at, all) = (grid(&h, 0, free.unwrap() + 125.0), counts(&h));
+    let (at, all) = (grid_point(&h, free.unwrap() + 125.0, 0.0), counts(&h));
     click(&mut h, at, PointerButton::Primary, Modifiers::NONE);
     assert_eq!(counts(&h), all);
     h.get_by_label(&format!("Hide the sounds of {piece}")).click();
@@ -192,8 +187,8 @@ fn a_box_does_not_start_on_the_row_of_an_unfolded_drum() {
     assert!(h.state_mut().app.toggle_step_hit(row, 1000.0));
     h.state_mut().app.set_tool(ToolKind::Select);
     h.run_steps(2);
-    let drag = |h: &mut H, slot: usize| {
-        let (from, to) = (grid(h, slot, 750.0), grid(h, 1, 1250.0));
+    let drag = |h: &mut H, slot: f32| {
+        let (from, to) = (grid_point(h, 750.0, slot), grid_point(h, 1250.0, 1.0));
         h.input_mut().events.push(Event::PointerMoved(from));
         h.step();
         h.input_mut().events.push(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
@@ -206,6 +201,6 @@ fn a_box_does_not_start_on_the_row_of_an_unfolded_drum() {
         h.run_steps(2);
         h.state().app.document().unwrap().composer.selected.items().len()
     };
-    assert_eq!(drag(&mut h, 0), 0, "the drum's own row takes no clicks");
-    assert!(drag(&mut h, 1) > 0, "a box on the lane under it selects the hit");
+    assert_eq!(drag(&mut h, 0.0), 0, "the drum's own row takes no clicks");
+    assert!(drag(&mut h, 1.0) > 0, "a box on the lane under it selects the hit");
 }

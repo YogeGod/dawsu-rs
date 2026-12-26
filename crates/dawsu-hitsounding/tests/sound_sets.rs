@@ -263,13 +263,7 @@ fn capturing_takes_each_hits_lane_role_volume_and_audio_like_the_old_app() {
 
 #[test]
 fn capturing_refuses_slider_sounds_and_what_a_set_can_not_hold() {
-    let mut ids = {
-        let mut n = 0;
-        move || {
-            n += 1;
-            format!("bbbbbbbb-0000-4000-8000-{n:012}")
-        }
-    };
+    let mut ids = || ID.to_string();
     let slider = capture(&mut ids, "Slide", vec![hit(SetSource::File, "soft-sliderslide.wav", "BeatmapFile|soft-sliderslide.wav", 50, b"s")]).unwrap_err();
     assert!(slider.to_string().contains("hitnormal, whistle, finish or clap"), "{slider}");
     assert!(capture(&mut ids, "  ", vec![hit(SetSource::File, "drum-hitclap.wav", "BeatmapFile|drum-hitclap.wav", 50, b"c")]).is_err(), "a blank name");

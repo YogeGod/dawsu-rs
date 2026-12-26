@@ -797,27 +797,32 @@ impl crate::Application {
 #[cfg(test)]
 mod osu_target_tests {
     use crate::drum_view::{DrumMapAction, DrumView};
+    use crate::tests::{SilentProcessor, open, skin};
     use crate::*;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow};
     use dawsu_test_support::Scratch;
-
-    struct SilentDrumProcessor;
-    impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
 
     const MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle: Song\r\nArtist: Artist\r\nVersion: Insane\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 
-    fn settle(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    /// A row on MIDI note 36. Its kind comes from the name.
+    fn row(id: &str, name: &str, lane: Option<&str>) -> DrumRow {
+        DrumRow {
+            id: id.into(),
+            name: name.into(),
+            lane: lane.map(str::to_string),
+            slot: None,
+            midi_note: Some(36),
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            strength: None,
+            input_velocity: None,
+            snap_divisor: None,
+            muted: false,
+            piece: None,
+            kind: DrumKind::from_name(name),
+            color: None,
         }
     }
 
@@ -858,13 +863,7 @@ mod osu_target_tests {
     }
 
     fn wave(frames: u16) -> Vec<u8> {
-        let data = frames as u32 * 2;
-        let mut bytes = b"RIFF".to_vec();
-        bytes.extend((36 + data).to_le_bytes());
-        bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-        bytes.extend(data.to_le_bytes());
-        bytes.extend((0..frames).flat_map(|i| ((i % 300) as i16 * 100).to_le_bytes()));
-        bytes
+        dawsu_test_support::wav16(48_000, 1, &(0..frames).map(|i| (i % 300) as i16 * 100).collect::<Vec<_>>())
     }
 
     /// A Vst3Kit hitsound difficulty with the GGD P5 kit and a live Drum VST3, and the index of
@@ -880,14 +879,12 @@ mod osu_target_tests {
         let mut app = Application::headless();
         app.doc_session.project_root = Some(scratch.path("projects"));
         app.shell.preferences.default_samples = defaults;
-        let hs = app.create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
-        app.request_open(hs.clone());
-        settle(&mut app);
+        let hs = app.create_hitsound_diff(&insane, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
+        open(&mut app, hs.clone());
         let mut drums = DrumView::for_editor();
         drums.sync_on_document_open(&mut app);
         drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, None, false).unwrap();
-        let (handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-t".into(), "GGD P5".into(), "GGD P5.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+        let (handle, _source) = drum_vst::DrumVstLiveHandle::new("vst-t".into(), "GGD P5".into(), "GGD P5.vst3".into(), None, true, Box::new(SilentProcessor));
         app.install_drum_vst_for_test(handle);
         drums.sync_on_document_open(&mut app);
         let view = drums.build_view(&app, true).unwrap();
@@ -978,10 +975,6 @@ mod osu_target_tests {
         }
     }
 
-    fn std_lane(set: SampleSet, sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
-    }
-
     fn row_lane(drums: &DrumView, app: &Application, name: &str) -> Option<String> {
         drums.build_view(app, true).unwrap().drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).and_then(|r| r.lane_key.clone())
     }
@@ -1039,7 +1032,7 @@ mod osu_target_tests {
         let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
         let snare = drums.build_view(&app, true).unwrap().drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case("snare")).unwrap().index;
         // The user swaps the Kick and the Snare.
-        let (clap, hitnormal) = (std_lane(SampleSet::Soft, Hitsound::Clap), drum_hitnormal());
+        let (clap, hitnormal) = (skin(SampleSet::Soft, Hitsound::Clap), drum_hitnormal());
         for (row, lane) in [(kick, &clap), (snare, &hitnormal)] {
             let key = app.ensure_drum_target_lane(lane).unwrap();
             drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::AssignRow { row_index: row, lane_key: Some(key) }).unwrap();
@@ -1067,28 +1060,13 @@ mod osu_target_tests {
     /// and the cached library reads it again.
     #[test]
     fn apply_to_saved_drum_maps_keeps_or_replaces_chosen_rows() {
-        use dawsu_hitsounding::drums::{DrumMap, DrumRow, read_dawsudrum};
+        use dawsu_hitsounding::drums::read_dawsudrum;
         let scratch = Scratch::new("drum-defaults-library");
         let (mut app, mut drums, hs, _) = vst_kit(&scratch);
-        let row = |name: &str, lane: Option<&str>| DrumRow {
-            id: format!("d1000000-0000-4000-8000-00000000000{}", name.len()),
-            name: name.into(),
-            lane: lane.map(str::to_string),
-            slot: None,
-            midi_note: Some(36),
-            choke_group: None,
-            input_note: None,
-            midi_channel: None,
-            strength: None,
-            input_velocity: None,
-            snap_divisor: None,
-            muted: false,
-            piece: None,
-            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
-            color: None,
-        };
         let id = "d1000000-0000-4000-8000-0000000000aa";
-        let map = DrumMap { id: id.into(), name: "Mine".into(), rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None)], audio: Vec::new() };
+        let rows =
+            vec![row("d1000000-0000-4000-8000-000000000004", "Kick", Some("Skin|soft-hitwhistle")), row("d1000000-0000-4000-8000-000000000005", "Snare", None)];
+        let map = DrumMap { id: id.into(), name: "Mine".into(), rows, audio: Vec::new() };
         super::DrumMapLibrary::default().save_map(app.data_root(), &map).unwrap();
         // Saved past the drum view's cached library, as another window's save would be.
         super::LIBRARY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1119,28 +1097,8 @@ mod osu_target_tests {
             let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(1000.0), 60);
             hits.add_hit_with_volume(moment, old.clone(), 60);
         });
-        let mut kit = dawsu_hitsounding::drums::DrumMap {
-            id: "k".into(),
-            name: "Saved".into(),
-            rows: vec![dawsu_hitsounding::drums::DrumRow {
-                id: "r".into(),
-                name: "Kick".into(),
-                lane: Some("BeatmapFile|vst-drum-036-kick.wav".into()),
-                slot: None,
-                midi_note: Some(36),
-                choke_group: None,
-                input_note: None,
-                midi_channel: None,
-                strength: None,
-                input_velocity: None,
-                snap_divisor: None,
-                muted: false,
-                piece: None,
-                kind: dawsu_hitsounding::drums::DrumKind::Kick,
-                color: None,
-            }],
-            audio: Vec::new(),
-        };
+        let kick = row("r", "Kick", Some("BeatmapFile|vst-drum-036-kick.wav"));
+        let mut kit = DrumMap { id: "k".into(), name: "Saved".into(), rows: vec![kick], audio: Vec::new() };
         let skin_hitnormal_taken = app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&drum_hitnormal()));
         app.ensure_virtual_lanes_for_existing_rows(&kit);
         let before = app.document().unwrap().composer.history.position();
@@ -1167,27 +1125,10 @@ mod osu_target_tests {
     #[test]
     fn a_renamed_row_takes_its_new_names_kind_unless_its_kind_was_set_apart() {
         use dawsu_hitsounding::colors::drum_kind_color;
-        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow};
-        let row = |name: &str, kind: DrumKind| DrumRow {
-            id: format!("r-{name}"),
-            name: name.into(),
-            lane: None,
-            slot: None,
-            midi_note: None,
-            choke_group: None,
-            input_note: None,
-            midi_channel: None,
-            strength: None,
-            input_velocity: None,
-            snap_divisor: None,
-            muted: false,
-            piece: None,
-            kind,
-            color: None,
-        };
+        let no_note = |name: &str, kind: DrumKind| DrumRow { midi_note: None, kind, ..row(&format!("r-{name}"), name, None) };
         // "Sound 5" gives no kind (Other); "Low Drum" gives none either, so FloorTom was set apart.
-        let mut kit =
-            DrumMap { id: "k".into(), name: "Kit".into(), rows: vec![row("Sound 5", DrumKind::Other), row("Low Drum", DrumKind::FloorTom)], audio: Vec::new() };
+        let rows = vec![no_note("Sound 5", DrumKind::Other), no_note("Low Drum", DrumKind::FloorTom)];
+        let mut kit = DrumMap { id: "k".into(), name: "Kit".into(), rows, audio: Vec::new() };
         assert_ne!(drum_kind_color(DrumKind::Crash), drum_kind_color(DrumKind::Other), "the test needs two different colors");
 
         super::rename_row(&mut kit, 0, "Crash").unwrap();
@@ -1202,7 +1143,7 @@ mod osu_target_tests {
 
     #[test]
     fn installed_and_community_pack_drum_maps_load_select_override_and_exclude_ggd() {
-        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow, write_dawsudrum};
+        use dawsu_hitsounding::drums::write_dawsudrum;
         let scratch = Scratch::new("drum-library-pack-maps");
         let data_root = scratch.path("data");
         let pack_dir = scratch.path("app").join("Sample Packs").join("Drum Maps");
@@ -1212,21 +1153,9 @@ mod osu_target_tests {
             id: id.into(),
             name: name.into(),
             rows: vec![DrumRow {
-                id: "f1000000-0000-4000-8000-000000000001".into(),
-                name: row_name.into(),
-                lane: Some("BeatmapFile|drum-hitnormal.wav".into()),
                 slot: Some("BeatmapFile|drum-hitnormal.wav".into()),
-                midi_note: Some(36),
-                choke_group: None,
-                input_note: None,
-                midi_channel: None,
-                strength: None,
-                input_velocity: None,
-                snap_divisor: None,
-                muted: false,
-                piece: None,
                 kind: DrumKind::Kick,
-                color: None,
+                ..row("f1000000-0000-4000-8000-000000000001", row_name, Some("BeatmapFile|drum-hitnormal.wav"))
             }],
             audio: Vec::new(),
         };
@@ -1321,7 +1250,7 @@ mod osu_target_tests {
 
     #[test]
     fn sample_packs_pointer_discovers_custom_drum_maps_folder() {
-        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow, write_dawsudrum};
+        use dawsu_hitsounding::drums::write_dawsudrum;
         let scratch = Scratch::new("drum-library-pointer-maps");
         let data_root = scratch.path("data");
         let custom_packs = scratch.path("custom-packs");
@@ -1334,21 +1263,8 @@ mod osu_target_tests {
             id: id.into(),
             name: "Pointer Pack Kit".into(),
             rows: vec![DrumRow {
-                id: "f3000000-0000-4000-8000-000000000002".into(),
-                name: "Kick".into(),
-                lane: Some("BeatmapFile|drum-hitnormal.wav".into()),
                 slot: Some("BeatmapFile|drum-hitnormal.wav".into()),
-                midi_note: Some(36),
-                choke_group: None,
-                input_note: None,
-                midi_channel: None,
-                strength: None,
-                input_velocity: None,
-                snap_divisor: None,
-                muted: false,
-                piece: None,
-                kind: DrumKind::Kick,
-                color: None,
+                ..row("f3000000-0000-4000-8000-000000000002", "Kick", Some("BeatmapFile|drum-hitnormal.wav"))
             }],
             audio: Vec::new(),
         };

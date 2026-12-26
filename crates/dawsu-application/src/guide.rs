@@ -137,29 +137,13 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{sample_osu, until};
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{Duration, Instant};
-
-    fn sample_osu(version: &str, objects: &[&str]) -> String {
-        let mut out = format!(
-            "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: Artist\nCreator: Mapper\nVersion: {version}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n"
-        );
-        for obj in objects {
-            out.push_str(obj);
-            out.push('\n');
-        }
-        out
-    }
 
     fn open_and_settle_scan(app: &mut Application, path: &Path) {
         app.request_open(path.to_path_buf());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.is_busy() || app.jobs.async_jobs.shared_base_scan.is_active() {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out waiting for open + sibling scan");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until(app, "open + sibling scan", |app| !app.is_busy() && !app.jobs.async_jobs.shared_base_scan.is_active());
         assert!(app.error().is_none(), "{:?}", app.error());
     }
 

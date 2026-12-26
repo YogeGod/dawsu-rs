@@ -8,7 +8,7 @@ use crate::theme::Palette;
 use eframe::egui::{Color32, Pos2, Rect, Shape};
 
 /// Puts the palette in use back, also when a test fails.
-struct Restore(egui::Context, Palette);
+pub(super) struct Restore(pub(super) egui::Context, pub(super) Palette);
 
 impl Drop for Restore {
     fn drop(&mut self) {
@@ -57,11 +57,6 @@ pub(super) fn shapes<'a>(harness: &'a Harness<'_, Native>) -> impl Iterator<Item
     out.into_iter()
 }
 
-/// `top` painted over the opaque `back`.
-fn over(top: Color32, back: Color32) -> Color32 {
-    back.blend(top)
-}
-
 /// Every word inside `area` that is hard to read on what is painted behind it: its text and contrast.
 fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<String> {
     let all: Vec<_> = shapes(harness).collect();
@@ -74,8 +69,8 @@ fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<Str
         }
         seen += 1;
         let back = all[..i].iter().fold(p.panel, |back, s| match s {
-            Shape::Rect(r) if r.brush.is_none() && r.rect.contains(at.center()) => over(r.fill, back),
-            Shape::Path(path) if Rect::from_points(&path.points).contains(at.center()) => over(path.fill, back),
+            Shape::Rect(r) if r.brush.is_none() && r.rect.contains(at.center()) => back.blend(r.fill),
+            Shape::Path(path) if Rect::from_points(&path.points).contains(at.center()) => back.blend(path.fill),
             _ => back,
         });
         let ink = t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color).gamma_multiply(t.opacity_factor);
@@ -88,7 +83,7 @@ fn weak_words(harness: &Harness<'_, Native>, area: Rect, p: &Palette) -> Vec<Str
         } else {
             4.5
         };
-        let got = contrast32(over(ink, back), back);
+        let got = contrast32(back.blend(ink), back);
         if got < least {
             weak.push(format!("{:?} has {ink:?} on {back:?}, {got:.1}:1", t.galley.job.text));
         }
@@ -231,12 +226,12 @@ fn a_picked_sample_in_media_takes_the_color_of_the_scheme() {
     for (scheme, p) in schemes() {
         theme::set_palette(&harness.ctx, p);
         harness.run_steps(3);
-        let seen = colors_in(&harness, harness.ctx.content_rect());
-        for old in [[22, 54, 68], [27, 43, 53], [101, 205, 252], [24, 54, 68], [34, 35, 41]] {
-            assert!(!seen.contains_key(&[old[0], old[1], old[2], 255]), "{scheme}: Media still paints {old:?}");
+        let row = harness.get_by_label("soft-hitclap.wav").rect();
+        let seen = colors_in(&harness, row.expand(1.0));
+        for (what, color) in [("back", crate::ribbon::active_face(&p).0), ("mark", p.accent_mark())] {
+            assert!(seen.contains_key(&color.to_array()), "{scheme}: the {what} of the picked row is {color:?}");
         }
-        let row = harness.get_by_label("soft-hitclap.wav").rect().expand2(egui::vec2(400.0, 4.0));
-        assert_eq!(weak_words(&harness, row, &p), Vec::<String>::new(), "{scheme}: the picked row");
+        assert_eq!(weak_words(&harness, row.expand2(egui::vec2(400.0, 4.0)), &p), Vec::<String>::new(), "{scheme}: the picked row");
     }
 }
 
@@ -260,7 +255,7 @@ fn a_switched_off_icon_is_still_visible_in_every_scheme() {
             _ => None,
         });
         let back = p.toolbar_bg();
-        let got = contrast32(over(icon.last().expect("a painted icon"), back), back);
+        let got = contrast32(back.blend(icon.last().expect("a painted icon")), back);
         assert!(got >= 3.0, "{scheme}: {got:.1}:1");
     }
 }

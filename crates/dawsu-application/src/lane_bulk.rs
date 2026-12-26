@@ -301,9 +301,6 @@ impl Application {
                             data: self.shell.data_root.clone(),
                         });
                     }
-                    if self.playback.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
-                        self.playback.sample_file = None;
-                    }
                 }
                 Err(err) => {
                     let Some(pending_file) = pending_copy else {

@@ -32,23 +32,12 @@ fn save_two_hitnormals(scratch: &Scratch, normal: Vec<u8>, soft: Vec<u8>) -> App
     let layers = [(hitnormal(SampleSet::Normal), 70), (hitnormal(SampleSet::Soft), 70)];
     app.doc_session.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), 70, layers.iter().cloned()));
     app.save_with_backups(scratch.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    wait_save(&mut app);
     app
 }
 
 fn wait_save(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
@@ -113,8 +102,7 @@ fn a_generate_without_indexed_mixes_keeps_the_index_schema() {
         let doc = Document::read(&map).unwrap();
         let mut source = crate::output::Source::from_document(&doc);
         source.export_index_schema = [("kept".to_string(), 7)].into();
-        let plan =
-            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, false, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
+        let plan = crate::output::generate(&source, &|| false).unwrap();
         assert!(plan.export_index_schema.as_ref().is_none_or(|schema| schema.contains_key("kept")), "{:?}", plan.export_index_schema);
     }
 }

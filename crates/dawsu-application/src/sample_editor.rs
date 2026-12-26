@@ -793,9 +793,10 @@ impl Application {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::sample_checks::encode_pcm16_wav;
+    use crate::tests::{poll_until, until};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, SliderSound};
     use std::path::PathBuf;
     use std::time::Duration;
@@ -805,7 +806,7 @@ mod tests {
         encode_pcm16_wav(&samples, 44_100, 1).unwrap()
     }
 
-    fn open_test_map(name: &str) -> (dawsu_test_support::Scratch, Application, PathBuf) {
+    pub(crate) fn open_test_map(name: &str) -> (dawsu_test_support::Scratch, Application, PathBuf) {
         let scratch = dawsu_test_support::Scratch::new(name);
         let map_dir = scratch.path("mapset");
         std::fs::create_dir_all(&map_dir).unwrap();
@@ -816,28 +817,13 @@ mod tests {
         std::fs::write(&osu_path, osu).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.open_now(crate::OpenSource::Map(osu_path.clone()));
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.document().is_none() || app.has_active_background_jobs() {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out opening map");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until(&mut app, "the map", |app| app.document().is_some() && !app.has_active_background_jobs());
         (scratch, app, osu_path)
     }
 
     fn wait_for_render(app: &mut Application) -> SampleEditorSnapshot {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            app.poll();
-            if let Some(snap) = app.sample_editor_snapshot()
-                && !snap.rendering
-                && snap.metrics.is_some()
-            {
-                return snap;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for sample editor render");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        poll_until(app, "the render", |app| app.sample_editor_snapshot().is_some_and(|snap| !snap.rendering && snap.metrics.is_some()));
+        app.sample_editor_snapshot().unwrap()
     }
 
     #[test]

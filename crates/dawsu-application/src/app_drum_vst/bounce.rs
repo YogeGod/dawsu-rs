@@ -352,11 +352,6 @@ pub(crate) fn build_drum_vst_preview_json(plan: &Vst3DrumExportPlan, base_bytes:
 impl Application {
     /// Plans a "Render drums to WAVs…" bake over all hits on currently routed VST3 drum lanes,
     /// picking free filenames that do not collide with existing mapset or pending files.
-    pub fn plan_drum_vst_render(&self, mode: VelocityExportMode) -> Result<Vst3DrumExportPlan, String> {
-        let (plan, _) = self.plan_drum_vst_render_with_sources(mode)?;
-        Ok(plan)
-    }
-
     pub(crate) fn plan_drum_vst_render_with_sources(&self, mode: VelocityExportMode) -> Result<(Vst3DrumExportPlan, Vec<DrumVstSource>), String> {
         self.plan_drum_vst_render_named(mode).map(|(plan, sources, _)| (plan, sources))
     }
@@ -422,11 +417,7 @@ impl Application {
         let mapset_root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
         let base_bytes = crate::osz_budget::mapset_osz_uncompressed_bytes(&mapset_root);
         if plan.jobs.is_empty() {
-            return Ok(serde_json::json!({
-                "baseBytes": base_bytes,
-                "bouncedBytes": 0u64,
-                "samples": [],
-            }));
+            return Ok(build_drum_vst_preview_json(&plan, base_bytes, &[]));
         }
         let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         let preview_dir = self.shell.data_root.join("renders").join(format!("preview-{}", std::process::id()));

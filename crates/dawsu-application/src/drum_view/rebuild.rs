@@ -36,17 +36,6 @@ pub enum RebuildKitSource {
     Preset,
 }
 
-impl RebuildKitSource {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::PluginNotes => "plugin_notes",
-            Self::CradleState => "cradle_state",
-            Self::Preset => "preset",
-        }
-    }
-}
-
 /// One candidate articulation inside a kit-piece group in the rebuild checklist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -375,7 +364,7 @@ impl DrumView {
             if !save_to_library && before.name == preset.name {
                 preset.id.clone_from(&before.id);
                 if preset == before && self.active_map(app).is_some() {
-                    return Ok(BuiltKitSummary { source: preview.source.as_str(), kit_name: preset.name, row_count: preset.rows.len() });
+                    return Ok(BuiltKitSummary { kit_name: preset.name, row_count: preset.rows.len() });
                 }
             }
             preset.validate().map_err(|e| e.to_string())?;
@@ -412,7 +401,7 @@ impl DrumView {
         self.persist_per_diff(app);
         self.sync_app(app);
         self.bump_revision();
-        Ok(BuiltKitSummary { source: preview.source.as_str(), kit_name, row_count })
+        Ok(BuiltKitSummary { kit_name, row_count })
     }
 
     /// Builds and activates this difficulty's `DrumMap` from the loaded Drum VST3, leaving out misc.

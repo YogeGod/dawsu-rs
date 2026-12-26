@@ -27,6 +27,14 @@ fn fixture(root: &Path) -> Application {
     app
 }
 
+/// Gives the second of the two hits, a quarter of a millisecond later, this volume.
+fn set_second(app: &mut Application, label: &str, volume: i32) {
+    app.doc_session.document.as_mut().unwrap().composer.apply(label, |hits| {
+        let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
+        hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), volume);
+    });
+}
+
 fn check(app: &Application, second: i32) {
     check_strength(app, second, 69);
 }
@@ -83,10 +91,7 @@ fn collision_same_lane_restart_edit_and_switch() {
         open(&mut app, map.clone());
         check(&app, 40);
     }
-    app.doc_session.document.as_mut().unwrap().composer.apply("Only second", |hits| {
-        let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
-        hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), 27);
-    });
+    set_second(&mut app, "Only second", 27);
     save_through_summary(&mut app, root.join("backups"));
     check(&fresh(root), 27);
 }
@@ -99,10 +104,7 @@ fn collision_survives_a_crash_after_reopening() {
     save_through_summary(&mut app, root.join("backups"));
     let map = fs::read(root.join("map/a.osu")).unwrap();
     app = fresh(root);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Only second", |hits| {
-        let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
-        hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), 27);
-    });
+    set_second(&mut app, "Only second", 27);
     app.poll();
     let offer = app.write_recovery_copy().unwrap().unwrap();
     drop(app);
@@ -197,16 +199,10 @@ fn collision_interrupted_publication() {
         let root = PathBuf::from(dir);
         let mut app = fixture(&root);
         app.set_hs_mode(false);
-        app.doc_session.document.as_mut().unwrap().composer.apply("Previous loose value", |hits| {
-            let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
-            hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), 31);
-        });
+        set_second(&mut app, "Previous loose value", 31);
         save_through_summary(&mut app, root.join("backups"));
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(app.doc_session.project.as_ref().unwrap().path()).unwrap()).unwrap()["version"], 1);
-        app.doc_session.document.as_mut().unwrap().composer.apply("New loose value", |hits| {
-            let i = hits.moments().iter().position(|m| m.time().ms() == 10000.25).unwrap();
-            hits.set_hit_volume(dawsu_hitsounding::MomentId(i), &SampleIdentity::File("a.wav".into()), 40);
-        });
+        set_second(&mut app, "New loose value", 40);
         app.set_hs_mode(true);
         crate::tests::STOP_SAVE_AT.set(std::env::var("DAWSU_COLLISION_STOP").unwrap()).unwrap();
         save_through_summary(&mut app, root.join("backups"));

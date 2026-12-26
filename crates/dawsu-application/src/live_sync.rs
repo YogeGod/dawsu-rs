@@ -292,7 +292,7 @@ impl LiveSyncHandle {
         self.reload_suppress_until_ns = None;
     }
 
-    pub(crate) fn set_test_synced_inner(&mut self, playing: bool) {
+    pub(crate) fn set_test_synced(&mut self, playing: bool) {
         self.connected_v2 = true;
         self.connected_precise = true;
         self.status = LiveSyncStatus::Synced;
@@ -304,11 +304,6 @@ impl LiveSyncHandle {
             self.clock_lock.reset();
         }
         self.bump_coarse_revision();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_test_synced(&mut self, playing: bool) {
-        self.set_test_synced_inner(playing);
     }
 }
 

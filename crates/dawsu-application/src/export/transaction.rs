@@ -187,7 +187,7 @@ pub(crate) fn save(
     if plan.map_changed && matches!(look, Look::Ask(_)) {
         return Err(original_snapshot::interrupted(folder));
     }
-    let (_guard, marker) = original_snapshot::acquire_for_save(data, folder, true)?;
+    let (_guard, marker) = original_snapshot::acquire_for_save(data, folder)?;
     let interrupted = optional(&marker)?;
     if interrupted.is_none() {
         original_snapshot::capture_locked(data, folder)?;

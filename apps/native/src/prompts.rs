@@ -640,9 +640,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
     false
 }
 
-/// `reviewMixSections`: the .wav files as sections (new and reused apart when the review splits
-/// them, else one Sample mixes list), each with its index among all mixes for audition; the volume
-/// lines, and the details without them (they show once, under Volumes).
+/// `reviewMixSections`: the .wav files as sections (new and reused apart), each with its index
+/// among all mixes for audition; the volume lines, and the details without them (they show once,
+/// under Volumes).
 #[expect(clippy::type_complexity, reason = "the three lists the Tauri helper returns")]
 pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Vec<(String, Option<usize>)>)>, Vec<String>, Vec<String>) {
     let strings = |key: &str| -> Vec<String> { review[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect() };
@@ -658,12 +658,8 @@ pub fn review_mix_sections(review: &serde_json::Value) -> (Vec<(&'static str, Ve
             })
             .collect()
     };
-    let split = review["createdMixes"].is_array() || review["reusedMixes"].is_array();
-    let sections = if split {
-        vec![("New .wav files dawsu! creates", rows(strings("createdMixes"))), ("Existing .wav files reused (left as they are)", rows(strings("reusedMixes")))]
-    } else {
-        vec![("Sample mixes", rows(mixes.clone()))]
-    };
+    let sections =
+        [("New .wav files dawsu! creates", rows(strings("createdMixes"))), ("Existing .wav files reused (left as they are)", rows(strings("reusedMixes")))];
     (sections.into_iter().filter(|(_, rows)| !rows.is_empty()).collect(), volumes, details)
 }
 
@@ -675,17 +671,13 @@ pub fn review_sample_warnings(review: &serde_json::Value) -> Vec<String> {
 #[cfg(test)]
 mod review_tests {
     use super::*;
+    use crate::smoke_tests::open_without_window;
     use serde_json::json;
 
-    #[test]
-    fn display_path_strips_windows_verbatim_and_unc_prefixes() {
-        assert_eq!(display_path(r"\\?\E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
-        assert_eq!(display_path(r"\\?\UNC\server\share\Songs\diff.osu"), r"\\server\share\Songs\diff.osu");
-        assert_eq!(display_path(r"\\?\unc\server\share\diff.osu"), r"\\server\share\diff.osu");
-        assert_eq!(display_path(r"\\?\音楽\song.osu"), r"音楽\song.osu");
-        assert_eq!(display_path(r"E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
-        assert_eq!(display_path("/home/user/Songs/diff.osu"), "/home/user/Songs/diff.osu");
-        assert_eq!(display_path(""), "");
+    /// A 1280x720 window in which Enter goes down.
+    fn enter_input() -> egui::RawInput {
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events: vec![enter], ..Default::default() }
     }
 
     #[test]
@@ -756,8 +748,6 @@ mod review_tests {
         );
         assert_eq!(volumes, vec![volume.to_string(), mixes_line.to_string()]);
         assert_eq!(details, vec!["Copy from Hard".to_string()]);
-        let (sections, volumes, details) = review_mix_sections(&json!({ "details": ["a"], "mixes": ["x.wav"] }));
-        assert_eq!((sections, volumes, details), (vec![("Sample mixes", vec![("x.wav".to_string(), Some(0))])], vec![], vec!["a".to_string()]));
         assert_eq!(review_mix_sections(&json!({ "details": [], "mixes": [], "createdMixes": [], "reusedMixes": [] })), (vec![], vec![], vec![]));
         let warning = "hot-cymbal.wav reaches +0.5 dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.";
         assert_eq!(review_sample_warnings(&json!({ "sampleWarnings": [warning] })), vec![warning.to_string()]);
@@ -770,24 +760,14 @@ mod review_tests {
         let map = scratch.path("Artist - Song (Me) [Hard].osu");
         std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        open_without_window(&mut app, map);
         let ctx = egui::Context::default();
         let mut dlg = GenerateDialog::default();
         dlg.open(&app);
         assert!(dlg.open);
 
-        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
-        let raw = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-            events: vec![enter],
-            ..Default::default()
-        };
         let mut enter_remaining = true;
-        let mut out = ctx.run_ui(raw, |ui| {
+        let mut out = ctx.run_ui(enter_input(), |ui| {
             dlg.show(ui.ctx(), &mut app);
             enter_remaining = ui.ctx().input(|i| i.key_pressed(egui::Key::Enter));
             // Simulate a synchronous modal queued right after Generate/Bookmark submit.
@@ -803,48 +783,21 @@ mod review_tests {
     /// Map › Generate hitsound difficulty on a ranked-style difficulty (R-HSDIFF-NO-MIXES).
     mod generate_menu_copies_the_source {
         use super::super::GenerateDialog;
+        use super::enter_input;
+        use crate::smoke_tests::{open_without_window, settle_without_window};
         use dawsu_application::Application;
+        use dawsu_test_support::{RANKED_SOURCE, ranked_copy};
         use eframe::egui;
         use std::collections::BTreeSet;
-        use std::path::{Path, PathBuf};
-
-        const WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
-        const SOURCE: &str = "Artist - Song (Mapper) [Hard].osu";
-
-        /// A copy of the ranked-style fixture (stacked additions, volume and index changes) with its samples.
-        fn ranked_copy(scratch: &dawsu_test_support::Scratch) -> PathBuf {
-            let folder = scratch.path("mapset");
-            std::fs::create_dir_all(&folder).unwrap();
-            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hs-diff-no-mixes").join(SOURCE);
-            std::fs::copy(&fixture, folder.join(SOURCE)).unwrap();
-            for name in ["soft-hitnormal.wav", "soft-hitwhistle.wav", "soft-hitclap.wav", "soft-hitnormal2.wav", "soft-hitwhistle2.wav", "clap-custom.wav"] {
-                std::fs::write(folder.join(name), WAV).unwrap();
-            }
-            folder
-        }
+        use std::path::Path;
 
         fn names(folder: &Path) -> BTreeSet<String> {
             std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
         }
 
-        fn settle(app: &mut Application) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while app.is_busy() {
-                app.poll();
-                assert!(std::time::Instant::now() < deadline, "the job finishes");
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-        }
-
         fn press_enter(dialog: &mut GenerateDialog, app: &mut Application) {
             let ctx = egui::Context::default();
-            let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
-            let raw = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
-                events: vec![enter],
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(raw, |ui| dialog.show(ui.ctx(), app));
+            let mut out = ctx.run_ui(enter_input(), |ui| dialog.show(ui.ctx(), app));
             out.textures_delta.clear();
         }
 
@@ -852,17 +805,16 @@ mod review_tests {
         fn generate_writes_only_the_hitsounds_diff_and_opens_it() {
             let scratch = dawsu_test_support::Scratch::new("native-generate-no-mixes");
             let folder = ranked_copy(&scratch);
-            let source = folder.join(SOURCE);
+            let source = folder.join(RANKED_SOURCE);
             let source_bytes = std::fs::read(&source).unwrap();
             let before = names(&folder);
             let mut app = Application::headless_with_projects(scratch.path("data"));
-            app.request_open(source.clone());
-            settle(&mut app);
+            open_without_window(&mut app, source.clone());
 
             let mut dialog = GenerateDialog::default();
             dialog.open(&app);
             press_enter(&mut dialog, &mut app);
-            settle(&mut app);
+            settle_without_window(&mut app);
 
             assert!(!dialog.open, "Generate closes the dialog");
             assert_eq!(app.error(), None);
@@ -879,14 +831,13 @@ mod review_tests {
             let scratch = dawsu_test_support::Scratch::new("native-generate-unsaved");
             let folder = ranked_copy(&scratch);
             let mut app = Application::headless_with_projects(scratch.path("data"));
-            app.request_open(folder.join(SOURCE));
-            settle(&mut app);
+            open_without_window(&mut app, folder.join(RANKED_SOURCE));
             assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
 
             let mut dialog = GenerateDialog::default();
             dialog.open(&app);
             press_enter(&mut dialog, &mut app);
-            settle(&mut app);
+            settle_without_window(&mut app);
 
             assert!(dialog.open, "the dialog stays open to Generate after the save");
             assert!(!names(&folder).iter().any(|n| n.contains("[Hitsounds]")), "nothing is generated from unsaved edits");
@@ -898,39 +849,17 @@ mod review_tests {
     /// (R-DEFAULT-COPY-COPY-GENERATE).
     mod default_copy_journey {
         use crate::export::default_copies::WRITE;
-        use crate::smoke_tests::{build_harness, open_copied_map, step_until};
-        use dawsu_foundation::safe_write::write_new;
-        use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+        use crate::export::smoke::map_with_a_default_copy;
+        use crate::smoke_tests::step_until;
         use dawsu_hitsounding::copy::CopyOptions;
         use dawsu_test_support::Scratch;
         use egui_kittest::kittest::Queryable;
         use std::time::Duration;
 
-        const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
-
         #[test]
         fn write_the_copy_in_the_copy_review_writes_the_file() {
             let scratch = Scratch::new("kittest-copy-review-default-copy");
-            let mapset = scratch.path("mapset");
-            std::fs::create_dir_all(&mapset).unwrap();
-            let source = mapset.join("dawsu! - Journey (Tests) [Hitsounds].osu");
-            let target = mapset.join("dawsu! - Journey (Tests) [Hard].osu");
-            // 1000 ms: the mapset's own hitnormal at index 3; 2000 ms: a default soft clap (index 1).
-            let hits = "256,192,1000,1,0,1:0:3:100:\n256,192,2000,1,8,2:2:1:100:\n";
-            write_new(&source, format!("{}{hits}", HEAD.replace("DIFF", "Hitsounds")).as_bytes()).unwrap();
-            let circles = "128,192,1000,1,0,0:0:0:0:\n384,192,2000,1,0,0:0:0:0:\n";
-            write_new(&target, format!("{}{circles}", HEAD.replace("DIFF", "Hard")).as_bytes()).unwrap();
-            let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
-            wav.extend([0x00, 0x20, 0x00, 0x20]);
-            write_new(&mapset.join("normal-hitnormal3.wav"), &wav).unwrap();
-
-            let mut harness = build_harness(&scratch);
-            open_copied_map(&mut harness, source);
-            // A default soft clap on the custom hitnormal's hit: osu! needs a sample mix.
-            let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
-            let row = harness.state().app.document().unwrap().composer.lanes.iter().position(|lane| *lane == clap).expect("soft clap lane");
-            harness.state_mut().app.set_insert_volume(100);
-            assert_eq!(harness.state_mut().app.paint_hits_on_lane(row, 1000.0, 1000.0), 1);
+            let (mut harness, mapset, target) = map_with_a_default_copy(&scratch);
 
             let target = target.canonicalize().unwrap();
             harness.state_mut().app.copy_hitsounds(vec![target], CopyOptions { leniency: 5.0, ..CopyOptions::default() });

@@ -134,31 +134,13 @@ mod decode_tests {
     use super::*;
 
     fn write_test_pcm16_wav(path: &Path, sample_rate: u32, channels: u16, frames: usize) {
-        let data_bytes = (frames * usize::from(channels) * 2) as u32;
-        let riff_size = 36 + data_bytes;
-        let byte_rate = sample_rate * u32::from(channels) * 2;
-        let block_align = channels * 2;
-        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
-        bytes.extend_from_slice(b"RIFF");
-        bytes.extend_from_slice(&riff_size.to_le_bytes());
-        bytes.extend_from_slice(b"WAVE");
-        bytes.extend_from_slice(b"fmt ");
-        bytes.extend_from_slice(&16_u32.to_le_bytes());
-        bytes.extend_from_slice(&1_u16.to_le_bytes()); // PCM
-        bytes.extend_from_slice(&channels.to_le_bytes());
-        bytes.extend_from_slice(&sample_rate.to_le_bytes());
-        bytes.extend_from_slice(&byte_rate.to_le_bytes());
-        bytes.extend_from_slice(&block_align.to_le_bytes());
-        bytes.extend_from_slice(&16_u16.to_le_bytes());
-        bytes.extend_from_slice(b"data");
-        bytes.extend_from_slice(&data_bytes.to_le_bytes());
+        let mut samples = Vec::new();
         for frame in 0..frames {
-            for ch in 0..usize::from(channels) {
-                let sample: i16 = if ch == 0 { ((frame % 100) as i16) * 100 } else { -((frame % 100) as i16) * 100 };
-                bytes.extend_from_slice(&sample.to_le_bytes());
+            for ch in 0..channels {
+                samples.push(if ch == 0 { ((frame % 100) as i16) * 100 } else { -((frame % 100) as i16) * 100 });
             }
         }
-        std::fs::write(path, bytes).unwrap();
+        std::fs::write(path, dawsu_test_support::wav16(sample_rate, channels, &samples)).unwrap();
     }
 
     #[test]

@@ -22,20 +22,15 @@ fn open(scratch: &Scratch, size: egui::Vec2, more: usize) -> Harness<'static, Na
     harness
 }
 
-fn button(harness: &mut Harness<'_, Native>, pos: egui::Pos2, pressed: bool) {
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
-    harness.step();
-}
-
 /// Two clicks at one place, 0.17 s apart: the rows are on their way in between.
 fn slow_double_click(harness: &mut Harness<'_, Native>, pos: egui::Pos2) {
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
     harness.step();
-    button(harness, pos, true);
-    button(harness, pos, false);
+    press(harness, pos, true);
+    press(harness, pos, false);
     harness.run_steps(8);
-    button(harness, pos, true);
-    button(harness, pos, false);
+    press(harness, pos, true);
+    press(harness, pos, false);
 }
 
 #[test]
@@ -85,7 +80,7 @@ fn the_x_of_the_differences_is_as_big_as_the_others_and_takes_no_focus() {
     let scratch = Scratch::new("ovc-differences-x");
     let mut harness = open(&scratch, DEFAULT_SIZE, 0);
     let row = row_rect(&harness, "Normal");
-    super::overview_screen::click_at(&mut harness, egui::pos2(row.left() + 150.0, row.center().y), 1);
+    super::click_at(&mut harness, egui::pos2(row.left() + 150.0, row.center().y), 1);
     harness.state_mut().overview.differences.open = true;
     harness.run_steps(30);
     let x = harness.get_by_label("Close the differences");
@@ -94,7 +89,7 @@ fn the_x_of_the_differences_is_as_big_as_the_others_and_takes_no_focus() {
     harness.run_steps(2);
     assert_eq!(harness.ctx.memory(|m| m.focused()), None, "the rows keep the keyboard");
     let at = harness.get_by_label("Close the differences").rect().center();
-    super::overview_screen::click_at(&mut harness, at, 1);
+    super::click_at(&mut harness, at, 1);
     harness.run_steps(3);
     assert!(!harness.state().overview.differences.open);
 }
@@ -128,8 +123,8 @@ fn a_click_after_a_pause_is_not_a_double_click() {
     let at = egui::pos2(row.right() - 200.0, row.center().y);
     harness.input_mut().events.push(egui::Event::PointerMoved(at));
     for _ in 0..2 {
-        button(&mut harness, at, true);
-        button(&mut harness, at, false);
+        press(&mut harness, at, true);
+        press(&mut harness, at, false);
         harness.run_steps(30);
     }
     assert_eq!(harness.state().overview.screen, Screen::Overview);
@@ -181,7 +176,7 @@ fn an_unreadable_difficulty_cannot_be_opened() {
     assert!(harness.get_by_label(crate::overview_screen::row::OPEN).accesskit_node().is_disabled(), "Open in editor is off");
     let row = row_rect(&harness, &broken.version);
     let at = egui::pos2(row.left() + names_w(&harness) + 300.0, row.top() + 12.0);
-    overview_screen::click_at(&mut harness, at, 2);
+    super::click_at(&mut harness, at, 2);
     assert_eq!(harness.state().overview.screen, Screen::Overview, "a double-click does not open it either");
     assert!(!harness.state().app.is_busy());
 }

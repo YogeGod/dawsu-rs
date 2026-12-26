@@ -2,24 +2,16 @@
 //! without touching what decompile found, so a part that differs from the file still counts as
 //! changed, and a lane's hidden state and a head's volume stay as they are.
 
+mod common;
+
+use common::{dec, read};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::hs::{CompiledHs, compile_hs, hs_group_time, hs_groups};
-use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, Place, Placement, decompile};
+use dawsu_hitsounding::{Hitsounds, MomentId, Place, Placement};
 use dawsu_osu_format::OsuFile;
-
-fn read(bytes: &[u8]) -> OsuFile {
-    OsuFile::read(bytes.to_vec()).file
-}
 
 fn map() -> OsuFile {
     read(b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n")
-}
-
-fn dec(file: &OsuFile) -> Hitsounds {
-    match decompile(file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn hit(set: SampleSet, sound: Hitsound) -> SampleIdentity {

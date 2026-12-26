@@ -413,6 +413,7 @@ mod enabled {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::tests::until;
         use dawsu_test_support::Scratch;
         use std::fs::File;
 
@@ -484,18 +485,9 @@ mod enabled {
             app.doc_session.project_root = Some(data_root.join("projects"));
             app.shell.data_root = data_root;
             app.request_open(map);
-            wait_for(&mut app, |app| app.jobs.busy || app.jobs.song_loading);
+            until(&mut app, "the map and its song", |app| !app.jobs.busy && !app.jobs.song_loading);
             assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
             app
-        }
-
-        fn wait_for(app: &mut Application, still_waiting: impl Fn(&Application) -> bool) {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while still_waiting(app) {
-                app.poll();
-                assert!(std::time::Instant::now() < deadline, "job timed out");
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
         }
 
         /// What the separation thread leaves behind: a `Done` job nobody has applied yet.
@@ -582,7 +574,7 @@ mod enabled {
             } else {
                 assert!(app.has_drum_stem());
             }
-            wait_for(&mut app, |app| app.playback.drum_stem_loading);
+            until(&mut app, "the drum stem", |app| !app.playback.drum_stem_loading);
             assert!(app.has_drum_stem());
             assert_eq!(app.drum_stem_path(), Some(stem.as_path()));
             assert_eq!(app.shell.status, READY);

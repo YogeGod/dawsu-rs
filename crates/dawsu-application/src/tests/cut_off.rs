@@ -374,7 +374,7 @@ fn a_file_that_changed_after_the_stop_keeps_the_block() {
 fn a_write_that_is_still_running_is_left_alone() {
     let desk = Desk::new("cut-off-live");
     desk.arm(&[(desk.file("a.osu"), b"new map")]);
-    let running = original_snapshot::acquire_for_save(&desk.data, &desk.folder, true).unwrap();
+    let running = original_snapshot::acquire_for_save(&desk.data, &desk.folder).unwrap();
     assert_eq!(desk.look(Clear::All), "nothing");
     let app = desk.app();
     assert!(!app.shell.status.contains("cut off"), "{}", app.shell.status);

@@ -781,7 +781,8 @@ impl Context<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Decompiled, MomentId, decompile};
+    use crate::MomentId;
+    use crate::test_hits::dec;
     use dawsu_foundation::CustomIndex;
 
     fn map(version: u32) -> OsuFile {
@@ -791,10 +792,14 @@ mod tests {
         OsuFile::read(raw.into_bytes()).file
     }
 
-    fn dec(file: &OsuFile) -> Hitsounds {
-        match decompile(file, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(h) => h,
-            other => panic!("{other:?}"),
+    /// Puts every hit of the first moment on custom index 0.
+    fn first_moment_to_index_0(h: &mut Hitsounds) {
+        let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
+        for hit in hits {
+            h.remove_hit(MomentId(0), &hit);
+            if let SampleIdentity::Standard { set, sound, .. } = hit {
+                h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
+            }
         }
     }
 
@@ -807,13 +812,7 @@ mod tests {
             let mut h = dec(&file);
             assert_eq!(h.moments()[0].time().ms(), 1000.0 + offset, "v{version} moments are lazer time");
             // The red line plays custom index 1; index 0 on the first circle needs a green line.
-            let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
-            for hit in hits {
-                h.remove_hit(MomentId(0), &hit);
-                if let SampleIdentity::Standard { set, sound, .. } = hit {
-                    h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
-                }
-            }
+            first_moment_to_index_0(&mut h);
             let index_of = |h: &Hitsounds, k: usize| -> Vec<u32> {
                 h.moments()[k]
                     .hits()
@@ -847,13 +846,7 @@ mod tests {
             );
             let file = OsuFile::read(raw.into_bytes()).file;
             let mut h = dec(&file);
-            let hits: Vec<SampleIdentity> = h.moments()[0].hits().cloned().collect();
-            for hit in hits {
-                h.remove_hit(MomentId(0), &hit);
-                if let SampleIdentity::Standard { set, sound, .. } = hit {
-                    h.add_hit(MomentId(0), SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
-                }
-            }
+            first_moment_to_index_0(&mut h);
             let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
             assert!(problems.is_empty(), "v{version}: {problems:?}");
             let ours: Vec<_> = out.timing_points().into_iter().filter(|t| !t.uninherited() && t.time() >= 1000.0 && t.time() < 1010.0).collect();

@@ -4,9 +4,8 @@
 //! - A lit M is blue and a lit S is yellow; "Skin sounds only" shows a sign that turns it off.
 
 use super::media_browser::write_wav;
-use super::overview_screen::click_at;
+use super::sample_browser::show_library;
 use super::*;
-use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
 use dawsu_application::sample_editor::{LayerBRecipe, SampleEditRecipe};
 use dawsu_editor::keys::{Key as EditorKey, KeyCombination, Mods};
 use eframe::egui::{Color32, Key, Modifiers, Shape};
@@ -259,7 +258,6 @@ fn the_bookmarks_tab_works_in_keysounds() {
         p.right_zone_tab = "bookmarks".into();
     });
     harness.run_steps(3);
-    assert!(harness.query_by_label_contains("Switch to Hitsounds or Drums to edit bookmarks").is_none());
     assert!(!harness.get_by_label("Add bookmark").accesskit_node().is_disabled());
     harness.state_mut().app.add_bookmark_at(1000.0, None).unwrap();
     harness.run_steps(3);
@@ -277,14 +275,7 @@ fn media(scratch: &Scratch, keys_mode: bool) -> Harness<'static, Native> {
         write_wav(&pack.join(name), 44_100, 1, 16, 6_000);
     }
     let mut harness = open(scratch, keys_mode);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib.clone());
-        p.show_browser = true;
-    });
-    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
-    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
-    harness.run_steps(3);
+    show_library(&mut harness, scratch, &lib);
     harness
 }
 

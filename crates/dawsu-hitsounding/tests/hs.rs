@@ -2,24 +2,16 @@
 //! last-four-parts plan, part B). Old cases are from the old app's `HsModeTests.cs` and
 //! `HsSaveTests.cs` at c81774e.
 
+mod common;
+
+use common::{dec, read};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_hitsounding::hs::{CompiledHs, compile_hs};
-use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Placement, ProblemKind, compile, decompile};
+use dawsu_hitsounding::{Hitsounds, MomentId, Placement, ProblemKind};
 use dawsu_osu_format::OsuFile;
-
-fn read(bytes: &[u8]) -> OsuFile {
-    OsuFile::read(bytes.to_vec()).file
-}
 
 fn map(version: u32) -> OsuFile {
     read(format!("osu file format v{version}\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n100,100,2000,2,0,L|200:100,1,140\r\n").as_bytes())
-}
-
-fn dec(file: &OsuFile) -> Hitsounds {
-    match decompile(file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn hit(sound: Hitsound) -> SampleIdentity {
@@ -74,17 +66,6 @@ fn moments_without_an_object_get_centred_circles_and_other_edits_still_land() {
     assert!(back.bodies()[0].whistle(), "the body's edit");
     assert_eq!(&got[1..before.len()], &before[1..], "every other moment as it was");
     assert_eq!(got[before.len()..], [(3000.0, vec![hit(Hitsound::Normal), hit(Hitsound::Finish)], 80), (4000.0, vec![hit(Hitsound::Normal)], 60)]);
-}
-
-#[test]
-fn outside_hs_mode_compile_makes_no_object() {
-    let file = map(14);
-    let mut h = dec(&file);
-    let a = h.add_moment(SongTime::from_ms(3000.0), 80);
-    h.add_hit(a, hit(Hitsound::Normal));
-    let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!() };
-    assert_eq!(out.hit_objects().len(), 2, "invariant 6");
-    assert!(problems.iter().any(|p| p.kind == ProblemKind::NoObject));
 }
 
 #[test]

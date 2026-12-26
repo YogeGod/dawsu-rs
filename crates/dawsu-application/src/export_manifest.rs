@@ -39,8 +39,6 @@ pub struct ExportOwnershipManifest {
 #[serde(rename_all = "camelCase")]
 pub struct StaleCleanupReport {
     pub moved_to_removed: Vec<String>,
-    pub skipped_modified: Vec<String>,
-    pub skipped_retained: Vec<String>,
     /// Why the clean-up stopped or did not run. The files in `moved_to_removed` still moved.
     pub error: Option<String>,
 }
@@ -117,12 +115,10 @@ pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Ve
     if manifest.version <= MANIFEST_VERSION && rename_row(rows, &old, new) { serde_json::to_vec_pretty(&manifest).ok() } else { None }
 }
 
-pub fn load_manifest(data_root: &Path, mapset_root: &Path) -> ExportOwnershipManifest {
-    let path = manifest_path(data_root, mapset_root);
-    let Ok(bytes) = fs::read(&path) else {
-        return ExportOwnershipManifest { version: MANIFEST_VERSION, ..Default::default() };
-    };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| ExportOwnershipManifest { version: MANIFEST_VERSION, ..Default::default() })
+/// The record as Export reads it. A damaged one fails the test.
+#[cfg(test)]
+pub(crate) fn load_manifest(data_root: &Path, mapset_root: &Path) -> ExportOwnershipManifest {
+    crate::export::transaction::strict(data_root, mapset_root).unwrap()
 }
 
 pub fn save_manifest(data_root: &Path, mapset_root: &Path, manifest: &ExportOwnershipManifest) -> Result<(), String> {
@@ -252,7 +248,7 @@ pub fn cleanup_stale_samples(
 ) -> StaleCleanupReport {
     let CleanupRoots { mapset_root, data_root, backups_root } = *roots;
     let decisions = decide(mapset_root, manifest, active_samples, retained_names, take_over_samples, takeover_candidates);
-    let mut report = StaleCleanupReport { skipped_modified: decisions.skipped_modified, skipped_retained: decisions.skipped_retained, ..Default::default() };
+    let mut report = StaleCleanupReport::default();
     for name in &decisions.forget {
         manifest.owned_samples.remove(name);
     }
@@ -673,8 +669,6 @@ mod tests {
 
         assert_eq!(report.error, None);
         assert_eq!(report.moved_to_removed, vec!["dawsu-mix-stale.wav"]);
-        assert_eq!(report.skipped_modified, vec!["dawsu-mix-edited.wav"]);
-        assert_eq!(report.skipped_retained, vec!["dawsu-mix-undo.wav"]);
         assert!(!mapset.join("dawsu-mix-stale.wav").exists());
         assert!(mapset.join("dawsu-mix-kept.wav").exists());
         assert!(mapset.join("dawsu-mix-edited.wav").exists());

@@ -495,10 +495,6 @@ impl OwnChanges {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    /// How many hits have a change.
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
     /// To save them beside the file that Export writes.
     pub fn entries(&self) -> impl Iterator<Item = (Spot, Parts)> + '_ {
         self.0.iter().map(|(spot, change)| (*spot, change.parts))

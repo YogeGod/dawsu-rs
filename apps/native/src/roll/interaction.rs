@@ -471,8 +471,9 @@ mod tests {
     }
 
     /// Where notes at (start, pitch) land after a drag of `anchor` by `dx` ms and `rows_up` rows, Snap off.
-    fn dragged(notes: &[(f64, u8)], anchor: usize, dx: f64, rows_up: i32, scale: &str) -> Vec<(f64, u8)> {
-        let axis = RollAxis { top: 0.0, height: 400.0, row_height: 10.0, scroll_y: 0.0, pitches: ks::visible_roll_pitches(0.0, scale, true) };
+    fn dragged(notes: &[(f64, u8)], anchor: usize, dx: f64, rows_up: i32, scale: &'static str) -> Vec<(f64, u8)> {
+        let roll = Roll { scale, fold: true, ..Roll::default() };
+        let axis = RollAxis { top: 0.0, height: 400.0, row_height: 10.0, scroll_y: 0.0, pitches: roll.pitches() };
         let notes: Vec<Note> = notes
             .iter()
             .enumerate()

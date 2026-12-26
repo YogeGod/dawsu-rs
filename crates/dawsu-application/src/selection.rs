@@ -210,18 +210,6 @@ pub(crate) fn moment_playback_for_app<'a>(
 /// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest
 /// selected moment in `selection`. Reuses `dawsu_hitsounding::rules::played_volume` and cached
 /// `SetMergeInfo` rather than duplicating sample-set resolution.
-pub fn resolve_moment_playback<'a>(
-    hits: &Hitsounds,
-    selection: impl Iterator<Item = (usize, &'a SampleIdentity)>,
-    muted: &[SampleIdentity],
-    solo: &[SampleIdentity],
-    skin_sounds_only: bool,
-    routed_vst_note: impl Fn(&SampleIdentity) -> Option<u8>,
-    set_merges: &[SetMergeInfo],
-) -> Option<MomentPlaybackSummary> {
-    resolve_moment_playback_with_mutes(hits, selection, muted, solo, skin_sounds_only, routed_vst_note, |_, _| false, set_merges)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn resolve_moment_playback_with_mutes<'a>(
     hits: &Hitsounds,
@@ -330,8 +318,9 @@ mod tests {
         let solo: Vec<SampleIdentity> = Vec::new();
         let sel = [(0usize, &l_normal), (1usize, hits.moments()[1].hits().next().unwrap())];
 
-        let summary = resolve_moment_playback(&hits, sel.into_iter(), &muted, &solo, false, |lane| if *lane == l_normal { Some(36) } else { None }, &merges)
-            .expect("playback summary");
+        let vst_note = |lane: &SampleIdentity| if *lane == l_normal { Some(36) } else { None };
+        let summary =
+            resolve_moment_playback_with_mutes(&hits, sel.into_iter(), &muted, &solo, false, vst_note, |_, _| false, &merges).expect("playback summary");
 
         assert_eq!(summary.time_ms, 1000);
         assert_eq!(summary.extra_moments, 1);
@@ -352,7 +341,7 @@ mod tests {
         assert_eq!(whistle.volume, 60);
 
         // Skin-sounds-only reports skin origin even for custom mapset files and suppresses VST3 overrides.
-        let skin_only = resolve_moment_playback(&hits, [(0usize, &l_normal)].into_iter(), &[], &[], true, |_| Some(36), &[]).unwrap();
+        let skin_only = resolve_moment_playback_with_mutes(&hits, [(0usize, &l_normal)].into_iter(), &[], &[], true, |_| Some(36), |_, _| false, &[]).unwrap();
         assert!(skin_only.sounds.iter().all(|s| s.origin == SoundOrigin::Skin && s.vst_note.is_none()));
 
         // Per-hit listen mute marks only the muted hit as muted; simultaneous normal+additions merges report both.
@@ -391,19 +380,11 @@ mod tests {
 
     #[test]
     fn moment_playback_for_app_tracks_skin_only_vst3_plays_as_and_bus_mute() {
+        use crate::tests::SilentProcessor;
         use crate::{Application, drum_vst};
         use dawsu_test_support::Scratch;
         use std::collections::HashMap;
         use std::time::{Duration, Instant};
-
-        struct SilentProcessor;
-        impl drum_vst::DrumBlockProcessor for SilentProcessor {
-            fn process_block(&mut self, _sr: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-                left.fill(0.0);
-                right.fill(0.0);
-                true
-            }
-        }
 
         let scratch = Scratch::new("selection-playback-app-truth");
         let map = scratch.path("Map.osu");

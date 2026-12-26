@@ -17,40 +17,12 @@ use dawsu_application::{
     drum_view_presets::PresetAction,
 };
 use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, write_dawsudrum};
-use dawsu_test_support::{Scratch, workspace_root};
+use dawsu_test_support::{Scratch, wav16, workspace_root};
 use std::fs;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-fn wait(app: &mut Application, done: impl Fn(&Application) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done(app) {
-        app.poll();
-        assert!(Instant::now() < deadline, "timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// A 16-bit mono WAV of 64 samples.
-fn wav() -> Vec<u8> {
-    let n = 64u32;
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + n * 2).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&1u16.to_le_bytes()); // mono
-    out.extend_from_slice(&44_100u32.to_le_bytes());
-    out.extend_from_slice(&88_200u32.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&(n * 2).to_le_bytes());
-    for _ in 0..n {
-        out.extend_from_slice(&1000i16.to_le_bytes());
-    }
-    out
+fn wait_for_preset_job(app: &mut Application) {
+    crate::until(app, "the preset job", |app| !app.sample_preset_job_running());
 }
 
 /// Writes one sample preset into the app's data folder; returns its id.
@@ -74,7 +46,7 @@ fn seed_preset(data_root: &Path) -> String {
         kind: dawsu_hitsounding::drums::DrumKind::Kick,
         color: None,
     };
-    let audio = DrumAudio { lane: slot.clone(), slot, bytes: wav() };
+    let audio = DrumAudio { lane: slot.clone(), slot, bytes: wav16(44_100, 1, &[1000; 64]) };
     let preset = DrumMap { id: id.into(), name: "Stale kit".into(), rows: vec![row], audio: vec![audio] };
     let dir = data_root.join("drum-maps").join("sample-presets");
     fs::create_dir_all(&dir).unwrap();
@@ -95,7 +67,7 @@ fn a_new_preset_job_drops_the_last_jobs_unread_status() {
 
     let mut app = Application::headless_with_projects(data_root);
     app.request_open(map);
-    wait(&mut app, |a| !a.is_busy());
+    crate::poll_until_idle(&mut app);
     assert!(app.error().is_none(), "{:?}", app.error());
     let map = app.document().expect("the map opens").path.clone();
     let mut drums = DrumView::for_editor();
@@ -104,16 +76,16 @@ fn a_new_preset_job_drops_the_last_jobs_unread_status() {
 
     // The window opens: it lists the presets.
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
-    wait(&mut app, |a| !a.sample_preset_job_running());
+    wait_for_preset_job(&mut app);
     assert!(app.sample_presets().iter().any(|p| p.id == id), "the seeded preset is listed");
 
     // Delete, then the window closes: the job finishes and nobody reads its status.
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Delete { id })).unwrap();
-    wait(&mut app, |a| !a.sample_preset_job_running());
+    wait_for_preset_job(&mut app);
 
     // The window opens again: it lists the presets, then reads the status line.
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
     assert_eq!(app.take_sample_preset_result(), None, "the reopened window must not show the closed window's Delete status");
-    wait(&mut app, |a| !a.sample_preset_job_running());
+    wait_for_preset_job(&mut app);
     assert_eq!(app.take_sample_preset_result(), None, "a Refresh reports no status line");
 }

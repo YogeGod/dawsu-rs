@@ -1,26 +1,11 @@
 //! P3-01 S1: Copy reports one outcome per source moment (`TargetPlan::moments`), without changing
 //! which moments match.
 
+mod common;
+
+use common::{map, plan};
 use dawsu_foundation::SongTime;
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
-use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
-use dawsu_osu_format::OsuFile;
-
-fn map(objects: &str) -> OsuFile {
-    OsuFile::read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n").into_bytes()).file
-}
-
-fn plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan {
-    let Decompiled::Done(hits) = decompile(source, &[], &|| false, &mut |_, _| {}) else { panic!("source") };
-    let hits: Hitsounds = hits;
-    let CopyOutcome::Targets(mut outcomes) = copy_hitsounds(&hits, source, std::slice::from_ref(target), &[], options, &|| false, &mut |_, _| {}) else {
-        panic!("copy refused")
-    };
-    match outcomes.remove(0) {
-        TargetOutcome::Planned(plan) => *plan,
-        other => panic!("{other:?}"),
-    }
-}
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, MomentOutcome, TargetPlan};
 
 /// Each source moment's time and outcome.
 fn outcomes(plan: &TargetPlan) -> Vec<(f64, MomentOutcome)> {

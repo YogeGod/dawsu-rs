@@ -64,35 +64,29 @@ fn hover_lanes_with(
     (pt, out.platform_output.cursor_icon, sprites)
 }
 
-fn assert_single_drumstick_at_tip(tool: ToolKind, alt: bool) {
-    let (pt, cursor, sprites) = hover_lanes_with(tool, None, alt, "Drumstick");
-    assert_eq!(cursor, egui::CursorIcon::None, "{tool:?} alt={alt}: the OS cursor must hide under the drumstick");
+/// The drumstick, or the pencil with a `keys_tool`, replaces the OS cursor with its tip on the pointer.
+fn assert_single_sprite_at_tip(hits_tool: ToolKind, keys_tool: Option<crate::tools::KeysoundTool>, alt: bool) {
+    let (sprite, hotspot) =
+        if keys_tool.is_some() { ("Pencil", crate::timeline_ux::PENCIL_HOTSPOT) } else { ("Drumstick", crate::timeline_ux::DRUMSTICK_HOTSPOT) };
+    let what = format!("{sprite}, {hits_tool:?} {keys_tool:?} alt={alt}");
+    let (pt, cursor, sprites) = hover_lanes_with(hits_tool, keys_tool, alt, sprite);
+    assert_eq!(cursor, egui::CursorIcon::None, "{what}: the OS cursor must hide under the sprite");
     // The sprite may paint twice (shadow + ink) but at one place: every copy's tip is on the pointer.
-    assert!(!sprites.is_empty(), "{tool:?} alt={alt}: a drumstick sprite must paint");
+    assert!(!sprites.is_empty(), "{what}: the sprite must paint");
     for r in &sprites {
-        let tip = r.min + r.size() * crate::timeline_ux::DRUMSTICK_HOTSPOT;
-        assert!(tip.distance(pt) <= 1.5, "{tool:?} alt={alt}: drumstick tip {tip:?} must sit on the pointer {pt:?} (sprite {r:?})");
-    }
-}
-
-fn assert_single_pencil_at_tip(tool: crate::tools::KeysoundTool, alt: bool) {
-    let (pt, cursor, sprites) = hover_lanes_with(ToolKind::Select, Some(tool), alt, "Pencil");
-    assert_eq!(cursor, egui::CursorIcon::None, "{tool:?} alt={alt}: the OS cursor must hide under the pencil");
-    assert!(!sprites.is_empty(), "{tool:?} alt={alt}: a pencil sprite must paint in Keysounds");
-    for r in &sprites {
-        let tip = r.min + r.size() * crate::timeline_ux::PENCIL_HOTSPOT;
-        assert!(tip.distance(pt) <= 1.5, "{tool:?} alt={alt}: pencil tip {tip:?} must sit on the pointer {pt:?} (sprite {r:?})");
+        let tip = r.min + r.size() * hotspot;
+        assert!(tip.distance(pt) <= 1.5, "{what}: tip {tip:?} must sit on the pointer {pt:?} (sprite {r:?})");
     }
 }
 
 #[test]
 fn draw_tool_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
-    assert_single_drumstick_at_tip(ToolKind::Draw, false);
+    assert_single_sprite_at_tip(ToolKind::Draw, None, false);
 }
 
 #[test]
 fn alt_draw_override_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
-    assert_single_drumstick_at_tip(ToolKind::Select, true);
+    assert_single_sprite_at_tip(ToolKind::Select, None, true);
 }
 
 #[test]
@@ -104,8 +98,8 @@ fn select_tool_keeps_the_os_cursor() {
 
 #[test]
 fn keysound_roll_draw_and_alt_hide_os_cursor_and_paint_one_pencil_at_the_tip() {
-    assert_single_pencil_at_tip(crate::tools::KeysoundTool::Draw, false);
-    assert_single_pencil_at_tip(crate::tools::KeysoundTool::Select, true);
+    assert_single_sprite_at_tip(ToolKind::Select, Some(crate::tools::KeysoundTool::Draw), false);
+    assert_single_sprite_at_tip(ToolKind::Select, Some(crate::tools::KeysoundTool::Select), true);
 }
 
 #[test]

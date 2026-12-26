@@ -620,34 +620,6 @@ impl Application {
     }
 }
 
-/// Computes the next free numbered variant filename (e.g. `soft-hitwhistle.wav` ->
-/// `soft-hitwhistle2.wav`, `soft-hitwhistle2.wav` -> `soft-hitwhistle3.wav`), checking
-/// `existing_names` case-insensitively.
-#[cfg(test)]
-pub fn next_numbered_variant_name(existing_names: &[String], source_name: &str) -> String {
-    let (stem, ext) = match source_name.rfind('.') {
-        Some(dot) if dot > 0 => (&source_name[..dot], Some(&source_name[dot..])),
-        _ => (source_name, None),
-    };
-    let digit_start = stem.char_indices().rev().take_while(|(_, ch)| ch.is_ascii_digit()).last().map(|(idx, _)| idx).unwrap_or(stem.len());
-    let (base, mut next_num) = if digit_start < stem.len() && digit_start > 0 {
-        let parsed = stem[digit_start..].parse::<u32>().unwrap_or(1);
-        (&stem[..digit_start], parsed.saturating_add(1).max(2))
-    } else {
-        (stem, 2)
-    };
-    loop {
-        let candidate = match ext {
-            Some(ext) => format!("{base}{next_num}{ext}"),
-            None => format!("{base}{next_num}"),
-        };
-        if !existing_names.iter().any(|name| name.eq_ignore_ascii_case(&candidate)) {
-            return candidate;
-        }
-        next_num = next_num.saturating_add(1);
-    }
-}
-
 /// A lane's name as its header shows it: the mapper's own name, else the sound and its number
 /// ("Finish 3"), else a map file's name. app.js's `laneSound` names lanes the same way.
 /// The (lane order, folder order, folder colours) a layout step moves between.
@@ -792,16 +764,24 @@ fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_clip_wav16, next_numbered_variant_name};
+    use super::encode_clip_wav16;
     use crate::Application;
     use dawsu_test_support::Scratch;
 
-    #[test]
-    fn numbered_variant_increments_and_avoids_case_insensitive_collisions() {
-        let existing = vec!["soft-hitwhistle.wav".to_owned(), "SOFT-HITWHISTLE2.WAV".to_owned()];
-        assert_eq!(next_numbered_variant_name(&existing, "soft-hitwhistle.wav"), "soft-hitwhistle3.wav");
-        assert_eq!(next_numbered_variant_name(&existing, "soft-hitwhistle2.wav"), "soft-hitwhistle3.wav");
-        assert_eq!(next_numbered_variant_name(&[], "drum-snare.wav"), "drum-snare2.wav");
+    /// One circle, opened with a data folder of its own.
+    fn opened(name: &str) -> (Scratch, Application) {
+        let scratch = Scratch::new(name);
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        crate::tests::until(&mut app, "the map", |app| !app.is_busy());
+        (scratch, app)
     }
 
     #[test]
@@ -820,20 +800,7 @@ mod tests {
 
     #[test]
     fn lane_reorder_undo_survives_max_history_evictions_from_normal_edits() {
-        let scratch = Scratch::new("lane-reorder-eviction");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
-             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("lane-reorder-eviction");
 
         // Push 10 edits, then a lane reorder, then 250 more edits (> MAX_HISTORY_STEPS = 256)
         // so the oldest steps evict while the lane reorder remains inside the retained history.
@@ -867,20 +834,7 @@ mod tests {
 
     #[test]
     fn show_lanes_reveals_multiple_hidden_lanes_in_one_undo_step() {
-        let scratch = Scratch::new("show-lanes-atomic");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
-             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("show-lanes-atomic");
 
         let map = app.document().unwrap().path.clone();
         let candidates = app.lane_add_candidates();
@@ -900,20 +854,7 @@ mod tests {
 
     #[test]
     fn set_folder_color_validates_persists_and_undoes_without_dirtying_osu() {
-        let scratch = Scratch::new("folder-color-undo");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
-             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-        )
-        .unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (_scratch, mut app) = opened("folder-color-undo");
         assert!(app.set_folder_color("invalid", Some("#ef4444")).is_err());
         assert!(app.set_folder_color("soft", Some("not-hex")).is_err());
 

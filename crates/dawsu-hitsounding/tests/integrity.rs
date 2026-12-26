@@ -1,9 +1,13 @@
 //! Cross-difficulty integrity (P3-03 S2) against real files and through a real Import write.
 
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
+mod common;
+
+use common::dec_with as dec;
+use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::Hitsounds;
 use dawsu_hitsounding::copy::{CopyOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
 use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check, import_options};
-use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
+use dawsu_hitsounding::rules::sample_file_name;
 use dawsu_osu_format::OsuFile;
 
 fn read(bytes: Vec<u8>) -> OsuFile {
@@ -12,13 +16,6 @@ fn read(bytes: Vec<u8>) -> OsuFile {
 
 fn pack(name: &str) -> OsuFile {
     read(dawsu_test_support::save_pack_bytes(name))
-}
-
-fn dec(file: &OsuFile, folder: &[String]) -> Hitsounds {
-    match decompile(file, folder, &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn report(master: &Hitsounds, master_file: &OsuFile, child: &OsuFile, folder: &[String]) -> IntegrityReport {
@@ -46,23 +43,7 @@ fn custom_files(master: &Hitsounds) -> Vec<String> {
         .iter()
         .flat_map(|m| m.hits().cloned().collect::<Vec<_>>())
         .filter_map(|lane| match lane {
-            SampleIdentity::Standard { set, sound, index } if index.get() >= 2 => {
-                let set = match set {
-                    SampleSet::Normal => "normal",
-                    SampleSet::Soft => "soft",
-                    SampleSet::Drum => "drum",
-                };
-                let sound = match sound {
-                    Sound::Hit(Hitsound::Normal) => "hitnormal",
-                    Sound::Hit(Hitsound::Whistle) => "hitwhistle",
-                    Sound::Hit(Hitsound::Finish) => "hitfinish",
-                    Sound::Hit(Hitsound::Clap) => "hitclap",
-                    Sound::Slider(SliderSound::Slide) => "sliderslide",
-                    Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
-                    Sound::Slider(SliderSound::Tick) => "slidertick",
-                };
-                Some(format!("{set}-{sound}{}.wav", index.get()))
-            }
+            SampleIdentity::Standard { set, sound, index } if index.get() >= 2 => sample_file_name(set, sound, index),
             _ => None,
         })
         .collect();
@@ -82,19 +63,6 @@ fn catalyst_pair_reports_real_blocking_count() {
     assert_eq!(folder.len(), 32, "{folder:?}");
     let master = dec(&master_file, &folder);
     let r = report(&master, &master_file, &child_file, &folder);
-    eprintln!(
-        "catalyst: blocking={} not_checked={} missing={} extra={} volume_only={} child_only={} uncovered_neutral={} pile_ups={} covered={} child_objects={}",
-        r.blocking,
-        r.not_checked,
-        r.missing,
-        r.extra,
-        r.volume_only,
-        r.child_only,
-        r.uncovered_neutral,
-        r.pile_ups.len(),
-        r.covered,
-        r.child_objects
-    );
     assert_eq!((r.blocking, r.not_checked), (0, 0), "{r:?}");
     assert!(r.pile_ups.is_empty());
     assert!(!r.is_clean() && r.import_would_change(), "unblocked dirty row can be imported");

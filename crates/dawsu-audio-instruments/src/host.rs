@@ -427,7 +427,6 @@ pub struct HostSession<T: HostTransport = ProcessTransport> {
     transport: T,
     shm: Option<crate::shm::ShmChannel>,
     plugin_name: String,
-    protocol_version: u32,
     next_id: u64,
     crashed: bool,
     closed: bool,
@@ -473,15 +472,11 @@ impl<T: HostTransport> HostSession<T> {
             transport.kill();
             return Err(HostError::ProtocolMismatch { expected: PROTOCOL_VERSION, actual: protocol_version });
         }
-        Ok(Self { transport, shm: None, plugin_name, protocol_version, next_id: 1, crashed: false, closed: false })
+        Ok(Self { transport, shm: None, plugin_name, next_id: 1, crashed: false, closed: false })
     }
 
     pub fn plugin_name(&self) -> &str {
         &self.plugin_name
-    }
-
-    pub fn protocol_version(&self) -> u32 {
-        self.protocol_version
     }
 
     pub fn is_crashed(&mut self) -> bool {
@@ -799,7 +794,6 @@ mod tests {
 
         let mut session = HostSession::from_transport(transport).unwrap();
         assert_eq!(session.plugin_name(), "Vital");
-        assert_eq!(session.protocol_version(), 4);
 
         session.show().unwrap();
         session.hide().unwrap();

@@ -421,7 +421,7 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -434,30 +434,18 @@ mod tests {
 
     #[test]
     fn folder_sort_orders_by_top_folder_then_name() {
-        let entry = |rel: &str| MediaSampleEntry {
-            title: None,
-            rel_path: rel.into(),
-            file_name: rel.rsplit('/').next().unwrap().into(),
-            size_bytes: 0,
-            mtime_ms: 0,
-            duration_ms: 0.0,
-            sample_rate: 44_100,
-            bit_depth: None,
-            channels: 1,
-            codec: crate::AudioCodec::Wav,
-        };
-        let mut entries = [entry("b-pack/a.wav"), entry("root.wav"), entry("A-pack/z.wav"), entry("A-pack/sub/b.wav")];
+        let mut entries = [dated("b-pack/a.wav", 0), dated("root.wav", 0), dated("A-pack/z.wav", 0), dated("A-pack/sub/b.wav", 0)];
         let query = MediaQuery { sort_column: SortColumn::Folder, ..MediaQuery::default() };
         entries.sort_by(|a, b| compare_media_entries(&query, a, b));
         let order: Vec<&str> = entries.iter().map(|e| e.rel_path.as_str()).collect();
         assert_eq!(order, ["root.wav", "A-pack/sub/b.wav", "A-pack/z.wav", "b-pack/a.wav"]);
     }
 
-    fn dated(rel: &str, mtime_ms: i128) -> MediaSampleEntry {
+    pub(crate) fn dated(rel: &str, mtime_ms: i128) -> MediaSampleEntry {
         MediaSampleEntry {
             title: None,
             rel_path: rel.into(),
-            file_name: rel.rsplit('/').next().unwrap().into(),
+            file_name: rel.rsplit(['/', '\\']).next().unwrap().into(),
             size_bytes: 0,
             mtime_ms,
             duration_ms: 0.0,

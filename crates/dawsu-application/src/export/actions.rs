@@ -1,7 +1,7 @@
 //! `Application` Export preview, listening, run, polling, and background worker actions.
 
 use super::slot::{ExportPreview, ExportStatus, PendingManifestCommit, Running};
-use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin, Stale};
+use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin};
 use crate::{Application, export_manifest, output};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -137,25 +137,17 @@ impl Application {
     }
 
     pub(super) fn preview_is_current(&self, preview: &ExportPreview) -> bool {
-        self.staleness(preview).is_none()
-    }
-
-    fn staleness(&self, preview: &ExportPreview) -> Option<Stale> {
-        let document = self.doc_session.document.as_ref().filter(|d| {
+        self.doc_session.document.as_ref().is_some_and(|d| {
             preview.origin == PreviewOrigin::Export
                 && preview.generation == self.doc_session.document_generation
                 && d.path == preview.plan.source
                 && d.composer.history.version() == preview.plan.version
                 && d.hs_mode == preview.hs_mode
                 && self.shell.preferences.clean_redundant_greenlines == preview.clean_redundant_greenlines
-        });
-        match document {
-            None => Some(Stale::Map),
-            // Merge settings change only what the base difficulty writes; Copy does not use them yet.
-            Some(d) if preview.plan.generated.is_some() && d.export_settings != preview.settings => Some(Stale::MergeSettings),
-            Some(_) if self.addition_only_normal(preview.options.addition_only_normal) != preview.options.addition_only_normal => Some(Stale::SilentHitnormals),
-            Some(_) => None,
-        }
+                // Merge settings change only what the base difficulty writes; Copy does not use them yet.
+                && (preview.plan.generated.is_none() || d.export_settings == preview.settings)
+                && self.addition_only_normal(preview.options.addition_only_normal) == preview.options.addition_only_normal
+        })
     }
 
     pub fn export_status(&self) -> ExportStatus<'_> {
@@ -164,7 +156,6 @@ impl Application {
             requested: (slot.last_id > 0).then_some(slot.last_id),
             preview: slot.preview.as_ref(),
             stale: slot.preview.as_ref().is_some_and(|preview| !self.preview_is_current(preview)),
-            stale_reason: slot.preview.as_ref().and_then(|preview| self.staleness(preview)),
             waiting: slot.waiting.is_some(),
             running: slot.running.is_some(),
             progress: slot.running.as_ref().and_then(|running| running.worker.progress.lock().ok().and_then(|current| *current)),
@@ -238,7 +229,6 @@ impl Application {
         let mut preview = self.save_export.export.preview.take().expect("checked above");
         let copies = crate::default_copies::put_back(&mut preview.plan, &preview.held_copies, &preview.write_copies);
         let exported = output::Exported::of(&preview.plan, preview.default_copies.len() - copies.len());
-        self.save_export.export.copies.written = (!preview.default_copies.is_empty()).then_some(copies);
         Ok((preview, exported))
     }
 

@@ -1,24 +1,14 @@
 //! Bounded fallback scanning of .osu headers.
 
-use super::binary::records_to_entries;
 use super::build::is_safe_osu_filename;
-use super::{
-    CachedDiff, DiffStats, FolderRecord, HEADER_MAX_BYTES, HEADER_MAX_LINES, MAX_SCAN_WORKERS, PARALLEL_THRESHOLD, SongMapsetEntry, SubfolderInfo,
-    list_subfolders,
-};
+use super::{CachedDiff, DiffStats, FolderRecord, HEADER_MAX_BYTES, HEADER_MAX_LINES, MAX_SCAN_WORKERS, PARALLEL_THRESHOLD, SubfolderInfo};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Fast header-only directory scan of `songs_dir`, reading only `[General]` and
-/// `[Metadata]` of each `.osu` file in bounded parallel workers and stopping before `[HitObjects]`.
-pub fn scan_songs_folder_fallback(songs_dir: &Path) -> Vec<SongMapsetEntry> {
-    let folders: Vec<SubfolderInfo> = list_subfolders(songs_dir).into_values().collect();
-    let records = scan_folders_parallel(&folders);
-    records_to_entries(records, songs_dir)
-}
-
+/// Fast header-only scan of `folders`, reading only `[General]` and `[Metadata]` of each `.osu`
+/// file in bounded parallel workers and stopping before `[HitObjects]`.
 pub(super) fn scan_folders_parallel(folders: &[SubfolderInfo]) -> Vec<FolderRecord> {
     if folders.is_empty() {
         return Vec::new();
@@ -56,11 +46,6 @@ pub(super) fn scan_folders_parallel(folders: &[SubfolderInfo]) -> Vec<FolderReco
     }
     ordered.sort_by_key(|(idx, _)| *idx);
     ordered.into_iter().map(|(_, rec)| rec).collect()
-}
-
-pub(super) fn scan_single_folder(folder: &SubfolderInfo) -> FolderRecord {
-    let mut buf = Vec::with_capacity(512);
-    scan_single_folder_with_buf(folder, &mut buf)
 }
 
 fn scan_single_folder_with_buf(folder: &SubfolderInfo, line_buf: &mut Vec<u8>) -> FolderRecord {

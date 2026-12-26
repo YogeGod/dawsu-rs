@@ -4,12 +4,15 @@
 //! off-thread slot retirement, and `MidiStateTracker` channel flushes on mute/pause/seek/cycle)
 //! while supporting arbitrary polyphonic chords and per-track MIDI channels/durations.
 
+// The audio thread takes and hands back slots in their boxes. Unboxing one there would free memory.
+#![allow(clippy::vec_box)]
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
+use dawsu_audio::{SpscConsumer, SpscProducer, spsc_ring};
 use dawsu_audio_instruments::{MAX_EVENTS, MidiStateTracker, ShmEvent};
 
 use crate::Application;
@@ -306,7 +309,7 @@ enum KeysoundRackCmd {
     ClearAll,
 }
 
-/// Audio-thread `LiveAudioSource` mixing all active Keysounds VST3 tracks without heap allocation.
+/// Audio-thread part of `CompositeKeysoundLiveSource` mixing all active Keysounds VST3 tracks without heap allocation.
 pub struct KeysoundVstRackSource {
     slots: Vec<Box<KeysoundVstTrackSlot>>,
     playback_active: Arc<AtomicBool>,
@@ -375,6 +378,13 @@ impl KeysoundVstRackSource {
             offset += chunk;
         }
     }
+
+    pub(crate) fn reset(&mut self) {
+        for slot in &mut self.slots {
+            slot.state.needs_reset = true;
+            slot.state.last_block_end_ms = None;
+        }
+    }
 }
 
 impl Drop for KeysoundVstRackSource {
@@ -386,30 +396,6 @@ impl Drop for KeysoundVstRackSource {
             && let Ok(mut bin) = self.reclaim.lock()
         {
             bin.extend(self.slots.drain(..));
-        }
-    }
-}
-
-impl LiveAudioSource for KeysoundVstRackSource {
-    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
-        self.process_timeline_block(left, right, sample_rate, is_playing, 0.0, 1.0);
-    }
-
-    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) {
-        let total = left.len().min(right.len());
-        if total == 0 {
-            self.drain_commands();
-            return;
-        }
-        left[..total].fill(0.0);
-        right[..total].fill(0.0);
-        self.mix_into_timeline_block(left, right, sample_rate, is_playing, position_ms, speed);
-    }
-
-    fn reset(&mut self) {
-        for slot in &mut self.slots {
-            slot.state.needs_reset = true;
-            slot.state.last_block_end_ms = None;
         }
     }
 }
@@ -714,6 +700,13 @@ mod tests {
         }
     }
 
+    /// Plays one block at 48 kHz and normal speed over silence.
+    fn play(source: &mut KeysoundVstRackSource, left: &mut [f32], right: &mut [f32], is_playing: bool, position_ms: f64) {
+        left.fill(0.0);
+        right.fill(0.0);
+        source.mix_into_timeline_block(left, right, 48_000, is_playing, position_ms, 1.0);
+    }
+
     #[test]
     fn rack_plays_polyphonic_chord_releases_at_duration_and_flushes_on_seek_and_mute() {
         let events = Arc::new(Mutex::new(Vec::new()));
@@ -732,16 +725,15 @@ mod tests {
         ];
         *handle.tracks.get(&1).unwrap().schedule.write().unwrap() = cues;
 
-        let sr = 48_000u32;
         let mut left = vec![0.0_f32; 512];
         let mut right = vec![0.0_f32; 512];
         let block_ms = 512.0 * 1000.0 / 48_000.0;
-        source.process_timeline_block(&mut left, &mut right, sr, true, 0.0, 1.0);
+        play(&mut source, &mut left, &mut right, true, 0.0);
         assert!((left[0] - 0.25).abs() < 1e-6);
 
         // Advance two more blocks (~21.33 ms total): all 3 Note Offs fire at 960 frames (20 ms).
-        source.process_timeline_block(&mut left, &mut right, sr, true, block_ms, 1.0);
-        source.process_timeline_block(&mut left, &mut right, sr, true, block_ms * 2.0, 1.0);
+        play(&mut source, &mut left, &mut right, true, block_ms);
+        play(&mut source, &mut left, &mut right, true, block_ms * 2.0);
 
         let recorded = events.lock().unwrap().clone();
         let note_ons: Vec<u8> = recorded.iter().flat_map(|(_, evs)| evs).filter(|e| e.status == 0x90).map(|e| e.data1).collect();
@@ -758,14 +750,14 @@ mod tests {
             let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
             tx.try_push(LivePreviewCmd::Timed { pitch: 72, velocity: 110, dur_ms: 50 }).unwrap();
         }
-        source.process_timeline_block(&mut left, &mut right, sr, false, 0.0, 1.0);
+        play(&mut source, &mut left, &mut right, false, 0.0);
         let preview_evs = events.lock().unwrap().clone();
         assert!(preview_evs.iter().flat_map(|(_, e)| e).any(|e| e.status == 0x90 && e.data1 == 72 && e.data2 == 110));
 
         // Muting track flushes active channel notes cleanly and outputs silence.
         events.lock().unwrap().clear();
         handle.tracks.get(&1).unwrap().audible.store(false, Ordering::Relaxed);
-        source.process_timeline_block(&mut left, &mut right, sr, false, 0.0, 1.0);
+        play(&mut source, &mut left, &mut right, false, 0.0);
         assert!(left.iter().all(|&s| s == 0.0));
         let flush_evs = events.lock().unwrap().clone();
         assert!(flush_evs.iter().flat_map(|(_, e)| e).any(|e| e.status == 0x80 && e.data1 == 72));
@@ -787,7 +779,7 @@ mod tests {
         let mut left = vec![0.0_f32; 512];
         let mut right = vec![0.0_f32; 512];
         for _ in 0..470 {
-            source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+            play(&mut source, &mut left, &mut right, false, 0.0);
         }
         {
             let evs = events.lock().unwrap();
@@ -801,7 +793,7 @@ mod tests {
             let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
             tx.try_push(LivePreviewCmd::NoteOn { pitch: 64, velocity: 115 }).unwrap();
         }
-        source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+        play(&mut source, &mut left, &mut right, false, 0.0);
         {
             let evs: Vec<_> = events.lock().unwrap().iter().flat_map(|(_, e)| e.clone()).collect();
             assert_eq!(evs.len(), 2);
@@ -814,7 +806,7 @@ mod tests {
             let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
             tx.try_push(LivePreviewCmd::NoteOff { pitch: 64 }).unwrap();
         }
-        source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+        play(&mut source, &mut left, &mut right, false, 0.0);
         assert!(events.lock().unwrap().iter().flat_map(|(_, e)| e).any(|e| e.status == 0x80 && e.data1 == 64));
     }
 
@@ -868,7 +860,7 @@ mod tests {
         handle.attach_track_processor(1, 0, true, Box::new(RecordingProcessor { events: events.clone(), ..Default::default() }));
         *handle.tracks.get(&1).unwrap().schedule.write().unwrap() = cues;
         for block in 0..blocks {
-            source.process_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, true, block as f64 * 512.0 / 48.0, 1.0);
+            source.mix_into_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, true, block as f64 * 512.0 / 48.0, 1.0);
         }
         let recorded = events.lock().unwrap();
         let of = |status: u8| -> BlockOffsets {
@@ -905,7 +897,7 @@ mod tests {
             for cmd in *cmds {
                 handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap().try_push(*cmd).unwrap();
             }
-            source.process_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, false, 0.0, 1.0);
+            source.mix_into_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, false, 0.0, 1.0);
         }
         let recorded = events.lock().unwrap();
         let of = |status: u8| -> BlockOffsets {

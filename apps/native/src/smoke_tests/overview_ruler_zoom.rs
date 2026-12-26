@@ -1,7 +1,7 @@
 //! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
 //! the editor's own since R-OVX-SHARED-RULER.
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
+use super::overview_screen::{four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
 use super::*;
 use crate::overview_screen::row::{hover_text, info_text};
 use crate::overview_screen::{LEGEND, Screen, marks, ruler, view};
@@ -56,7 +56,7 @@ fn marks_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<egui::Rect> 
 }
 
 /// The 4-difficulty mapset; `edit` changes the `[Hard]` (anchor) text before it opens.
-fn open_with(scratch: &Scratch, size: egui::Vec2, edit: impl FnOnce(String) -> String) -> (Harness<'static, Native>, PathBuf) {
+pub(super) fn open_with(scratch: &Scratch, size: egui::Vec2, edit: impl FnOnce(String) -> String) -> (Harness<'static, Native>, PathBuf) {
     let (_, hard) = four_diff_mapset(scratch);
     let text = fs::read_to_string(&hard).unwrap();
     fs::write(&hard, edit(text)).unwrap();
@@ -95,7 +95,8 @@ fn marks_of(harness: &Harness<'_, Native>, version: &str) -> Vec<(f64, usize)> {
     let row = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).unwrap().clone();
     // A dot after the last hitsound has no lane.
     let dot = |ms: f64| row.sounds.last_hitsound_ms.is_none_or(|last| ms > last);
-    row.hits.iter().map(|h| (h.0, if dot(h.0) { 1 } else { marks::mark_rows(h, row.lane_count()).len() })).collect()
+    let lanes = dawsu_application::mapset_overview::lane_count(&row.hits);
+    row.hits.iter().map(|h| (h.0, if dot(h.0) { 1 } else { marks::mark_rows(h, lanes).len() })).collect()
 }
 
 /// The row's hits, sorted by time.
@@ -379,17 +380,18 @@ fn info_strip_shows_selected_row_stats() {
     assert!(strip.bottom() <= DEFAULT_SIZE.y && strip.top() > hard.bottom(), "at the bottom: {strip:?}");
 }
 
+/// Whether the time `ms` is inside the part of the song on screen.
+fn shows(harness: &Harness<'_, Native>, ms: f64) -> bool {
+    let v = harness.state().overview.view;
+    let f = ms / duration(harness);
+    v.scroll <= f && f <= v.scroll + v.span()
+}
+
 #[test]
 fn follow_is_the_editors_and_a_manual_scroll_suspends_it() {
     let scratch = Scratch::new("overview-follow");
     let (mut harness, _) = open(&scratch);
     set_view(&mut harness, 8.0, 0.0);
-    let d = duration(&harness);
-    let shows = |harness: &Harness<'_, Native>, ms: f64| {
-        let v = harness.state().overview.view;
-        let f = ms / d;
-        v.scroll <= f && f <= v.scroll + v.span()
-    };
     // A ruler seek (no navigation reveal, as in the editor).
     harness.state_mut().app.seek_timeline(4000.0);
     harness.run_steps(2);
@@ -422,12 +424,6 @@ fn overview_header_has_the_editors_follow_toggle() {
     let scratch = Scratch::new("overview-follow-toggle");
     let (mut harness, _) = open(&scratch);
     set_view(&mut harness, 8.0, 0.0);
-    let d = duration(&harness);
-    let shows = |harness: &Harness<'_, Native>, ms: f64| {
-        let v = harness.state().overview.view;
-        let f = ms / d;
-        v.scroll <= f && f <= v.scroll + v.span()
-    };
     let follow_pref = |harness: &Harness<'_, Native>| harness.state().app.preferences().follow;
     let click_follow = |harness: &mut Harness<'_, Native>| {
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
@@ -625,20 +621,6 @@ fn tab_never_focuses_the_ruler() {
         harness.run_steps(2);
         assert!(!harness.get_by_label(ruler::LABEL).is_focused(), "the ruler took keyboard focus");
     }
-}
-
-/// Presses `button` at `from`, moves to `to` in four steps and releases.
-fn drag(harness: &mut Harness<'_, Native>, button: egui::PointerButton, from: egui::Pos2, to: egui::Pos2) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button, pressed: true, modifiers: egui::Modifiers::NONE });
-    harness.step();
-    for f in [0.25, 0.5, 0.75, 1.0] {
-        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * f));
-        harness.step();
-    }
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button, pressed: false, modifiers: egui::Modifiers::NONE });
-    harness.run_steps(2);
 }
 
 /// A zoom drag whose release frame also moves the pointer down (press, then move and release in
@@ -856,17 +838,10 @@ fn bookmarks_are_the_editors_pins_without_labels() {
 #[test]
 fn overview_edit_primary_contrast_in_every_scheme() {
     use crate::schemes::{ColorConfig, SCHEMES, contrast32, native_palette};
-    struct Restore(egui::Context, crate::theme::Palette);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            crate::theme::set_palette(&self.0, self.1);
-        }
-    }
-
     let _lock = palette_lock();
     let scratch = Scratch::new("overview-edit-contrast");
     let (mut harness, _) = open_with(&scratch, egui::vec2(960.0, 932.0), |t| t);
-    let _restore = Restore(harness.ctx.clone(), crate::theme::palette());
+    let _restore = color_schemes::Restore(harness.ctx.clone(), crate::theme::palette());
     for (scheme, _, _) in SCHEMES {
         let p = native_palette(&ColorConfig { scheme: scheme.into(), ..Default::default() });
         crate::theme::set_palette(&harness.ctx, p);

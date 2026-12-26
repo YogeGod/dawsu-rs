@@ -18,14 +18,7 @@ mod live_osu_reload_tests {
     );
 
     fn wait_busy(app: &mut Application) {
-        for _ in 0..2000 {
-            app.poll();
-            if !app.jobs.busy {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("timed out waiting for background job");
+        crate::tests::poll_until(app, "the job", |app| !app.jobs.busy);
     }
 
     fn make_app(scratch: &Scratch) -> Application {
@@ -251,27 +244,10 @@ mod live_osu_reload_tests {
     #[test]
     fn dirty_document_keeps_edits_on_external_osu_change_and_supports_keep_and_reload() {
         let scratch = Scratch::new("live-osu-reload-dirty");
+        // With an unsaved hitsound edit (a Clap at moment 0).
+        let mut app = edited_map(&scratch);
         let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
-        std::fs::write(&path, BASE_MAP).unwrap();
-
-        let mut app = make_app(&scratch);
-        app.open_now(OpenSource::Map(path.clone()));
-        wait_busy(&mut app);
-
-        // Make an unsaved hitsound edit (add Clap at moment 0).
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
-        app.doc_session
-            .document
-            .as_mut()
-            .unwrap()
-            .composer
-            .history
-            .apply("Add hit", true, |hits| {
-                hits.add_hit(dawsu_hitsounding::MomentId(0), clap.clone());
-                Ok::<_, ()>(())
-            })
-            .unwrap();
-        assert!(app.is_dirty());
 
         app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
 
@@ -556,14 +532,7 @@ mod draw_paint_stroke_tests {
         )
         .unwrap();
         let mut app = Application::headless();
-        app.request_open(path);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, path);
 
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
         // Ensure clap lane exists and pre-place one clap at 1250 ms at volume 90.

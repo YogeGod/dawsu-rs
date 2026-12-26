@@ -38,19 +38,10 @@ pub fn orphaned_hit_times(hits: &Hitsounds, hs_mode: bool) -> Vec<f64> {
 
 #[cfg(test)]
 mod tests {
+    use crate::tests::wait;
     use crate::{Application, Document};
     use dawsu_foundation::SampleIdentity;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
-
-    fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "save check did not finish");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     #[test]
     fn save_review_preserves_diagnostics_and_continuation_uses_checked_save() {

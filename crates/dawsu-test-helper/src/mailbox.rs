@@ -233,12 +233,8 @@ pub fn pending_names(dir: &Path) -> Result<Vec<MessageName>, MailError> {
 
 /// Waits until a message file waits in `dir`, checking every `poll`. True when one does;
 /// false after `timeout` (`None`: wait for ever). Returns at once while one waits already.
-pub fn wait_for_pending(dir: &Path, timeout: Option<Duration>, poll: Duration) -> Result<bool, MailError> {
-    wait_for_pending_beating(dir, timeout, poll, Duration::MAX, &mut || {})
-}
-
-/// [`wait_for_pending`] that also calls `beat` at start and at least every `every` while it
-/// waits (the listener heartbeat of `dawsu-helper wait`).
+/// Calls `beat` at start and at least every `every` while it waits (the listener heartbeat of
+/// `dawsu-helper wait`).
 pub fn wait_for_pending_beating(dir: &Path, timeout: Option<Duration>, poll: Duration, every: Duration, beat: &mut dyn FnMut()) -> Result<bool, MailError> {
     let started = Instant::now();
     beat();

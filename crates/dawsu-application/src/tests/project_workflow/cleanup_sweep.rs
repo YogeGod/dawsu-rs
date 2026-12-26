@@ -1,5 +1,22 @@
 use super::*;
 
+/// Whether a lane plays this file of the mapset.
+fn has_file_lane(app: &Application, file: &str) -> bool {
+    let hits = app.document().unwrap().composer.hitsounds();
+    hits.lanes().iter().any(|lane| matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name) if name == file))
+}
+
+/// The bytes of each damaged ledger of the open mapset that dawsu! kept aside.
+pub(super) fn corrupt_ledgers(app: &Application) -> Vec<Vec<u8>> {
+    let key = pending::mapset_key(app.document().unwrap().path.parent().unwrap());
+    let ledgers = std::fs::read_dir(app.shell.data_root.join("created-samples")).unwrap().flatten();
+    let aside = ledgers.filter(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with(&key) && name.contains("corrupt")
+    });
+    aside.map(|e| std::fs::read(e.path()).unwrap()).collect()
+}
+
 #[test]
 fn a_file_changed_after_its_check_stays_in_the_mapset_as_changed() {
     let scratch = Scratch::new("sweep-changed-before-move");
@@ -39,26 +56,13 @@ fn a_file_a_stopped_cleanup_left_aside_comes_back_under_its_name() {
 fn a_file_only_a_lane_names_goes_to_removed_samples_not_pending() {
     let scratch = Scratch::new("sweep-lane-only");
     let (mut app, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    let mut bytes = TONE.to_vec();
-    *bytes.last_mut().unwrap() = 0x61;
-    std::fs::write(folder.join("normal-hitclap7.wav"), &bytes).unwrap();
-    let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
-    app.document().unwrap().pending.ledger().unwrap().add(&[pending::PendingSample { name: "normal-hitclap7.wav".into(), sha256: sha256.clone() }]).unwrap();
+    let (bytes, sha256) = unused_file(&app, &folder);
     // Closed while another session holds the mapset, so nothing is cleaned up yet.
     let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     app.close_document();
     drop(other);
     open(&mut app, map);
-    assert!(
-        app.document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .any(|lane| matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name) if name == "normal-hitclap7.wav")),
-        "it has a lane"
-    );
+    assert!(has_file_lane(&app, "normal-hitclap7.wav"), "it has a lane");
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(!folder.join("normal-hitclap7.wav").exists());
     assert_eq!(std::fs::read(app.shell.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
@@ -74,10 +78,7 @@ fn a_file_a_hit_plays_comes_back_when_the_cleanup_stops_before_the_project_lists
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
-    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
-        hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(0));
-        hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
-    });
+    mix_with_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     drop(other);
     assert!(folder.join("normal-hitnormal2.wav").exists(), "kept while the other session was open");
@@ -150,10 +151,8 @@ fn a_damaged_copy_in_removed_samples_is_replaced_before_the_file_leaves() {
     let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    drop(other);
     let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, b"damaged").unwrap();
@@ -207,10 +206,7 @@ fn the_project_lists_a_kept_mix_source_even_when_nothing_moved() {
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
-        hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(0));
-        hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
-    });
+    mix_with_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(!folder.join("normal-hitnormal2.wav").exists(), "a mix plays it now");
     // Read through the open document's path: open stores it in its full form, which on
@@ -241,7 +237,7 @@ fn two_windows_writing_the_ledger_at_once_keep_each_others_entries() {
                     let name = format!("{window}-{n}.wav");
                     ledger.add(&[pending::PendingSample { name: name.clone(), sha256: "0".repeat(64) }]).unwrap();
                     if n % 4 == 3 {
-                        ledger.remove(&[name]).unwrap();
+                        ledger.update(|entries| entries.retain(|entry| !entry.name.eq_ignore_ascii_case(&name))).unwrap();
                     }
                 }
             })
@@ -356,10 +352,8 @@ fn a_reused_copy_in_removed_samples_counts_from_its_latest_removal() {
     std::fs::File::options().write(true).open(&kept).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 3600)).unwrap();
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
     back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    drop(other);
     let data_root = app.shell.data_root.clone();
     app.close_document();
     wait(&mut app);
@@ -411,16 +405,7 @@ fn a_second_corrupt_ledger_is_kept_aside_beside_the_first() {
         std::fs::write(&path, text).unwrap();
         assert!(ledger.entries().unwrap().is_empty());
     }
-    let key = pending::mapset_key(app.document().unwrap().path.parent().unwrap());
-    let mut aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
-        .unwrap()
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with(&key) && name.contains("corrupt")
-        })
-        .map(|e| std::fs::read(e.path()).unwrap())
-        .collect();
+    let mut aside = corrupt_ledgers(&app);
     aside.sort();
     assert_eq!(aside, [b"{ first".to_vec(), b"{ second".to_vec()]);
 }
@@ -563,17 +548,7 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     crashed.close_document();
     open(&mut crashed, map.clone());
     drop(other);
-    assert!(
-        crashed
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .any(|lane| matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name) if name == "normal-hitclap7.wav")),
-        "it has a lane"
-    );
+    assert!(has_file_lane(&crashed, "normal-hitclap7.wav"), "it has a lane");
     crashed.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
     crashed.poll();
     crashed.write_recovery_copy().unwrap().unwrap();

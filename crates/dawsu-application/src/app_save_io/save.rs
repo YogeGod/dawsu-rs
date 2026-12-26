@@ -1,9 +1,6 @@
 use super::{left_out_problem, project_hits};
 use crate::document::{PrepareSaveInput, prepare_save};
-use crate::{
-    Application, JobResult, OpenSource, OutputProblem, PendingSave, SampleHealthReport, generate_receipt, keysound_session, output, project, roll_back,
-    sample_checks,
-};
+use crate::{Application, JobResult, OpenSource, OutputProblem, PendingSave, generate_receipt, keysound_session, output, project, roll_back};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -399,10 +396,6 @@ impl Application {
         self.generate_with_options(false, false);
     }
 
-    pub fn generate_with_slider_audio(&mut self, include_slider_audio: bool) {
-        self.generate_with_options(include_slider_audio, false);
-    }
-
     pub fn generate_with_options(&mut self, include_slider_audio: bool, auto_fix_staged_mixes: bool) {
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
@@ -440,14 +433,6 @@ impl Application {
         }
     }
 
-    /// Audits hitsound audio files in the open mapset folder against osu! Ranking Criteria
-    /// and playback rules. Never modifies any file on disk; returns reports for samples with issues.
-    pub fn audit_mapset_samples(&self) -> Result<Vec<SampleHealthReport>, String> {
-        let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-        let root = document.path.parent().ok_or("Missing mapset folder.")?;
-        let song_audio = document.file.value("General", "AudioFilename");
-        Ok(sample_checks::audit_folder(root, &document.files, song_audio.as_deref()))
-    }
     pub fn new_diff(&mut self, name: String) {
         self.review_job(move |source, _, _, _| output::new_diff(&source, &name));
     }

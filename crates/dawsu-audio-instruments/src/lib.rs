@@ -16,11 +16,7 @@ pub mod shm;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use bounce::{
-    CrossfadeCurve, DEFAULT_TAIL_FADE_MS, apply_head_fade, crossfade_stereo, encode_wav_f32, encode_wav_f32_with_fade, encode_wav_i16,
-    encode_wav_i16_with_fade, relative_tail_threshold, trim_and_fade_tail, trim_silence_tail, write_wav_f32, write_wav_f32_with_fade, write_wav_i16,
-    write_wav_i16_with_fade,
-};
+pub use bounce::{DEFAULT_TAIL_FADE_MS, relative_tail_threshold, trim_and_fade_tail, trim_silence_tail, write_wav_i16};
 pub use host::{
     CTX_FLAG_BAR_POSITION_VALID, CTX_FLAG_CYCLE_ACTIVE, CTX_FLAG_CYCLE_VALID, CTX_FLAG_PLAYING, CTX_FLAG_PROJECT_TIME_MUSIC_VALID, CTX_FLAG_TEMPO_VALID,
     CTX_FLAG_TIME_SIG_VALID, HostCommand, HostError, HostReply, HostSession, HostTransport, MAX_EVENTS, MAX_FRAMES, MidiEvent, PROTOCOL_MAGIC,
@@ -33,12 +29,12 @@ pub use midi_state::{
     MidiStateTracker, SAME_PITCH_NOTE_OFF_GAP_MS, enforce_same_pitch_note_off_gap, enforce_same_pitch_note_off_gap_frames, same_pitch_gap_samples,
 };
 pub use scanner::{
-    BlacklistEntry, ScanError, Vst3Blacklist, Vst3PluginInfo, binary_fingerprint, canonical_hex_to_com_guid_hex, canonicalize_vst3_uid,
-    com_guid_hex_to_canonical_hex, default_vst3_dirs, discover_vst3_paths, discover_vst3_paths_in, parse_scan_line, parse_scan_output, resolve_vst3_binary,
-    scan_plugin, try_scan_moduleinfo, tuid_bytes_to_canonical_hex, uids_equivalent,
+    BlacklistEntry, ScanError, Vst3Blacklist, Vst3PluginInfo, binary_fingerprint, canonicalize_vst3_uid, default_vst3_dirs, discover_vst3_paths,
+    discover_vst3_paths_in, parse_scan_line, parse_scan_output, resolve_vst3_binary, scan_plugin, swap_guid_byte_order, try_scan_moduleinfo,
+    tuid_bytes_to_canonical_hex, uids_equivalent,
 };
 pub use sf2::{Sf2Instrument, Sf2LiveZone, Sf2Preset, Sf2Zone};
-pub use sfz::{SamplerAudio, SamplerClip, SamplerNote, SamplerSummary, SfzInstrument, SfzRegion, decode_wav_bytes, decode_wav_file, parse_sfz_note};
+pub use sfz::{SamplerAudio, SamplerClip, SamplerNote, SamplerSummary, SfzInstrument, SfzRegion, parse_sfz_note};
 pub use shm::ShmChannel;
 
 /// Unified pure-Rust sample-based instrument (`.sfz` or `.sf2`).

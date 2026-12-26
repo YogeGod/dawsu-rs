@@ -4,26 +4,15 @@
 //! Copy's output across refactors. Regenerate only for an intended output change:
 //! `DAWSU_BLESS_COPY_SNAPSHOTS=1 cargo test -p dawsu-hitsounding --test copy_snapshot`.
 
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, TargetOutcome, TargetPlan, copy_hitsounds};
-use dawsu_hitsounding::{Decompiled, decompile};
-use dawsu_osu_format::OsuFile;
+mod common;
+
+use common::read;
+use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyMode, CopyOptions, TargetPlan};
 use dawsu_test_support::{save_pack_bytes, workspace_root};
 use std::fmt::Write as _;
 
 fn plan(source: &str, target: &str, options: &CopyOptions) -> TargetPlan {
-    let source_file = OsuFile::read(save_pack_bytes(source)).file;
-    let target_file = OsuFile::read(save_pack_bytes(target)).file;
-    let source_hs = match decompile(&source_file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{source}: {other:?}"),
-    };
-    match copy_hitsounds(&source_hs, &source_file, std::slice::from_ref(&target_file), &[], options, &|| false, &mut |_, _| {}) {
-        CopyOutcome::Targets(mut t) => match t.remove(0) {
-            TargetOutcome::Planned(p) => *p,
-            other => panic!("{target}: {other:?}"),
-        },
-        other => panic!("{target}: {other:?}"),
-    }
+    common::plan(&read(&save_pack_bytes(source)), &read(&save_pack_bytes(target)), options)
 }
 
 /// Everything the plan reports besides the file, one item per line.

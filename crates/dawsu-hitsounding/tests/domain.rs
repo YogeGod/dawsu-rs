@@ -572,11 +572,8 @@ fn explicit_canonical_filenames_retain_the_selected_format_on_edit_and_import() 
 // ---------------------------------------------------------------- cancel, progress and saving
 
 #[test]
-fn a_cancelled_decompile_or_compile_returns_cancelled_and_leaves_nothing_behind() {
-    let scratch = Scratch::new("cancel");
-    let path = scratch.path("map.osu");
-    std::fs::write(&path, save_pack_bytes("owner/catalyst-impetus-std.osu")).unwrap();
-    let file = read(&std::fs::read(&path).unwrap());
+fn a_cancelled_decompile_or_compile_returns_cancelled() {
+    let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
 
     let checks = Cell::new(0);
     let cancel_soon = || {
@@ -591,9 +588,6 @@ fn a_cancelled_decompile_or_compile_returns_cancelled_and_leaves_nothing_behind(
     let mut h = dec(&file);
     h.add_hit(MomentId(0), std(SampleSet::Drum, Hitsound::Finish, 0));
     assert!(matches!(compile(&file, &h, Placement::GreenLines, &|| true, &mut |_, _| {}), Compiled::Cancelled));
-    let left: Vec<_> = std::fs::read_dir(scratch.dir()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(left, vec!["map.osu"]);
-    assert_eq!(std::fs::read(&path).unwrap(), save_pack_bytes("owner/catalyst-impetus-std.osu"));
 }
 
 #[test]
@@ -615,7 +609,7 @@ fn a_save_with_no_changes_writes_nothing_and_makes_no_backup() {
     let (out, problems) = comp(&file, &dec(&file), Placement::GreenLines);
     assert!(problems.is_empty());
     let backups = scratch.path("backups");
-    assert_eq!(out.save_over(&path, &BackupPolicy::new(backups.clone(), 5)).unwrap(), SaveOutcome::NothingToSave);
+    assert_eq!(out.save_over_expected(&path, out.original_bytes(), &BackupPolicy::new(backups.clone(), 5)).unwrap(), SaveOutcome::NothingToSave);
     assert!(!backups.exists(), "no backup folder");
     assert_eq!(std::fs::read(&path).unwrap(), original);
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);

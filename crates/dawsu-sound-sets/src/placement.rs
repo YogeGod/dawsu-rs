@@ -321,14 +321,9 @@ pub fn format_kept_hitnormals_note(kept: &[f64]) -> String {
 mod tests {
     use super::*;
     use crate::library::audio_checksum;
+    use crate::library::tests::wav;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
     use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, SetSource};
-
-    fn wav(frame: i16) -> Vec<u8> {
-        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-        wav.extend(frame.to_le_bytes());
-        wav
-    }
 
     fn clap_set(name_on_disk: &str) -> SoundSet {
         SoundSet {

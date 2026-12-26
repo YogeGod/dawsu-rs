@@ -341,7 +341,6 @@ mod tests {
     use crate::Application;
     use crate::drum_view::{DrumMapAction, DrumView};
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
     const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Drums\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,3:0:0:0:\n256,192,1500,1,8,1:1:0:0:\n";
 
@@ -362,14 +361,7 @@ mod tests {
         let map = folder.join("Test - Drums (Me) [Hard].osu");
         fs::write(&map, MAP).unwrap();
         let mut app = Application::headless_with_projects(data_root(name));
-        app.request_open(map);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, map);
         let canonical = app.document().unwrap().path.clone();
         (scratch, canonical, app)
     }

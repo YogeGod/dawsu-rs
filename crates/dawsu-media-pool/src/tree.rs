@@ -66,26 +66,11 @@ fn sort(node: &mut FolderNode) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::AudioCodec;
-
-    fn entry(rel: &str) -> MediaSampleEntry {
-        MediaSampleEntry {
-            title: None,
-            rel_path: rel.into(),
-            file_name: rel.rsplit(['/', '\\']).next().unwrap().into(),
-            size_bytes: 0,
-            mtime_ms: 0,
-            duration_ms: 0.0,
-            sample_rate: 44_100,
-            bit_depth: None,
-            channels: 1,
-            codec: AudioCodec::Wav,
-        }
-    }
+    use crate::query::tests::dated;
 
     #[test]
     fn the_tree_holds_every_audio_folder_with_counts_in_name_order() {
-        let entries = ["b/x.wav", "a/y.wav", "a/Deep/z.wav", "a\\Deep\\w.wav", "root.wav", "Ü-Pack/ä.wav", "A/caps.wav"].map(entry);
+        let entries = ["b/x.wav", "a/y.wav", "a/Deep/z.wav", "a\\Deep\\w.wav", "root.wav", "Ü-Pack/ä.wav", "A/caps.wav"].map(|rel| dated(rel, 0));
         let tree = folder_tree(&entries);
         assert_eq!(tree.file_count, 7);
         let names: Vec<&str> = tree.children.iter().map(|c| c.name.as_str()).collect();

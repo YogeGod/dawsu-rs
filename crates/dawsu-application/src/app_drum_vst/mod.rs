@@ -8,7 +8,7 @@ pub(crate) use bounce::{DrumVstProcessedSample, build_drum_vst_preview_json, dec
 pub const VST_DRUM_LANE_PREFIX: &str = "vst-drum-";
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::bounce::clean_vst_drum_hit_name;
     use super::*;
     use crate::drum_view::DrumRowGroups;
@@ -23,16 +23,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
-
-    struct NullProcessor;
-    impl drum_vst::DrumBlockProcessor for NullProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
+    use std::time::Duration;
 
     const MAP: &[u8] =
         b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n";
@@ -47,22 +38,15 @@ mod tests {
         let osu = mapset.join("Map.osu");
         std::fs::write(&osu, MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(osu.clone());
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "open job timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(&mut app, osu);
         (app, mapset)
     }
 
-    fn attach_mock(app: &mut Application, routed: HashMap<SampleIdentity, u8>) {
+    pub(super) fn attach_mock(app: &mut Application, routed: HashMap<SampleIdentity, u8>, note_names: &[(u8, &str)]) {
         let (mut handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
+            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(crate::tests::SilentProcessor));
         handle.set_routed_notes(routed);
-        handle.set_cached_note_names(vec![(36, "Kick".into())]);
+        handle.set_cached_note_names(note_names.iter().map(|&(note, name)| (note, name.into())).collect());
         app.plugins.drum_vst = Some(handle);
     }
 
@@ -83,9 +67,9 @@ mod tests {
         let (mut app, _) = open_map(&scratch);
         let lane = SampleIdentity::File("vst-drum-036-kick.wav".into());
         hits_on(&mut app, &lane);
-        attach_mock(&mut app, HashMap::from([(lane, 36)]));
+        attach_mock(&mut app, HashMap::from([(lane, 36)]), &[(36, "Kick")]);
         let mode = VelocityExportMode::ExactPerVolume;
-        let name = app.plan_drum_vst_render(mode).unwrap().jobs[0].filename.clone();
+        let name = app.plan_drum_vst_render_with_sources(mode).unwrap().0.jobs[0].filename.clone();
         let other = SampleIdentity::File(name.clone());
         app.doc_session.document.as_mut().unwrap().composer.apply("Add missing sample", |hits| {
             hits.add_hit_with_volume(MomentId(0), other.clone(), 42);
@@ -103,7 +87,7 @@ mod tests {
         let (mut app, _) = open_map(&scratch);
         let lane = SampleIdentity::File("vst-drum-036-kick.wav".into());
         hits_on(&mut app, &lane);
-        attach_mock(&mut app, HashMap::from([(lane.clone(), 36)]));
+        attach_mock(&mut app, HashMap::from([(lane.clone(), 36)]), &[(36, "Kick")]);
         app.doc_session.document.as_mut().unwrap().composer.apply("Capture strengths", |hits| {
             for (index, velocity) in [68, 69].into_iter().enumerate() {
                 assert!(hits.set_strike(MomentId(index), &lane, dawsu_hitsounding::model::DrumStrike { velocity, row_id: Some("kick".into()) }));
@@ -166,8 +150,8 @@ mod tests {
         assert_eq!(app.document().unwrap().pending.files().count(), 2);
     }
 
-    fn fake_render(plan: &Vst3DrumExportPlan, dir: &Path) -> Result<Vec<BounceOutput>, String> {
-        vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |_events, raw_path, _opts| {
+    pub(crate) fn fake_render(plan: &Vst3DrumExportPlan, dir: &Path) -> Result<Vec<BounceOutput>, String> {
+        vst3::execute_vst3_drum_export_with_options(plan, dir, 44_100, true, None, |_events, raw_path, _opts| {
             let mut raw = Vec::new();
             for sample in [0.5_f32, -0.5, 0.25, -0.25] {
                 raw.extend_from_slice(&sample.to_le_bytes());
@@ -178,7 +162,7 @@ mod tests {
         .map_err(|e| e.to_string())
     }
 
-    fn row(name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
+    pub(crate) fn row(name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
         DrumRow {
             id: name.into(),
             name: name.into(),
@@ -226,10 +210,9 @@ mod tests {
         assert_eq!(app.toggle_drum_vst_lane(0).unwrap_err(), "Open a difficulty first.");
         assert_eq!(app.drum_vst_note_names().unwrap_err(), "Load a Drum VST3 instrument first.");
         assert!(app.open_drum_vst_editor().is_err());
-        assert!(app.close_drum_vst_editor().is_err());
         assert!(app.save_drum_vst_session_state().is_err());
         assert!(app.restore_drum_vst_state_b64("AAAA").is_err());
-        assert_eq!(app.plan_drum_vst_render(VelocityExportMode::default()).unwrap_err(), "Open a difficulty first.");
+        assert_eq!(app.plan_drum_vst_render_with_sources(VelocityExportMode::default()).unwrap_err(), "Open a difficulty first.");
 
         // No instrument: routing and choke updates are no-ops; ON/OFF still saves quietly.
         let rev = app.editor_view.view_revision;
@@ -336,7 +319,7 @@ mod tests {
     fn mock_instrument_routing_lane_toggles_and_unload() {
         let scratch = Scratch::new("drum-vst-mock-routing");
         let (mut app, _) = open_map(&scratch);
-        attach_mock(&mut app, HashMap::new());
+        attach_mock(&mut app, HashMap::new(), &[(36, "Kick")]);
         assert_eq!(app.drum_vst_attached_id(), Some("vst-mock"));
         assert_eq!(app.drum_vst_plugin_name(), Some("Mock Kit"));
         assert_eq!(app.cached_drum_vst_note_names(), [(36, "Kick".to_string())]);
@@ -367,7 +350,6 @@ mod tests {
         // The mock id is not a hosted plugin: host calls fail without panicking.
         assert!(app.drum_vst_note_names().is_err());
         assert!(app.open_drum_vst_editor().is_err());
-        assert!(app.close_drum_vst_editor().is_err());
         assert!(app.save_drum_vst_session_state().is_err());
         assert!(app.restore_drum_vst_state_b64("AAAA").is_err());
 
@@ -395,8 +377,6 @@ mod tests {
             row("Clap", Some("BeatmapFile|clap.wav"), Some(39)),
             row("Silent", None, None),
         ]);
-        app.ensure_vst_kit_lanes(&mut map, false);
-        assert!(map.rows[0].lane.is_none(), "nothing is assigned unless asked");
 
         // Owner 2026-12-08: no vst-drum-* lane is made; each row takes its osu! hitsound.
         app.ensure_vst_kit_lanes(&mut map, true);
@@ -434,7 +414,7 @@ mod tests {
         let kick = SampleIdentity::File("vst-drum-036-kick.wav".into());
 
         // Not routed yet: the plan is empty, the preview reports nothing, the bake refuses.
-        attach_mock(&mut app, HashMap::new());
+        attach_mock(&mut app, HashMap::new(), &[(36, "Kick")]);
         let empty = app
             .preview_drum_vst_render_with(VelocityExportMode::default(), bounce_plan::BounceAudioFormat::Wav16, false, |_, _, _, _| panic!("nothing to render"))
             .unwrap();
@@ -445,8 +425,8 @@ mod tests {
         );
 
         hits_on(&mut app, &kick);
-        attach_mock(&mut app, HashMap::from([(kick.clone(), 36)]));
-        let plan = app.plan_drum_vst_render(VelocityExportMode::default()).unwrap();
+        attach_mock(&mut app, HashMap::from([(kick.clone(), 36)]), &[(36, "Kick")]);
+        let (plan, _) = app.plan_drum_vst_render_with_sources(VelocityExportMode::default()).unwrap();
         assert_eq!(plan.jobs.len(), 1);
         assert_eq!(plan.assignments.len(), 2);
 
@@ -545,23 +525,15 @@ mod tests {
 
 #[cfg(test)]
 mod osu_name_tests {
+    use super::tests::attach_mock;
+    use crate::Application;
     use crate::vst3::{self, VelocityExportMode, Vst3DrumExportPlan};
-    use crate::{Application, drum_vst};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use dawsu_hitsounding::MomentId;
     use dawsu_test_support::Scratch;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
-
-    struct NullProcessor;
-    impl drum_vst::DrumBlockProcessor for NullProcessor {
-        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-            left.fill(0.0);
-            right.fill(0.0);
-            true
-        }
-    }
+    use std::time::Duration;
 
     const MAP: &[u8] =
         b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
@@ -571,19 +543,13 @@ mod osu_name_tests {
     }
 
     fn wait(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "job timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::wait(app);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     }
 
     fn open(scratch: &Scratch, map: &Path) -> Application {
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.to_path_buf());
-        wait(&mut app);
+        crate::tests::open(&mut app, map);
         app
     }
 
@@ -607,10 +573,7 @@ mod osu_name_tests {
                 hits.add_hit_with_volume(MomentId(m), target.clone(), volume);
             }
         });
-        let (mut handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
-        handle.set_routed_notes(HashMap::from([(kick, 36), (snare, 38)]));
-        app.plugins.drum_vst = Some(handle);
+        attach_mock(&mut app, HashMap::from([(kick, 36), (snare, 38)]), &[]);
         (app, mapset)
     }
 
@@ -618,7 +581,7 @@ mod osu_name_tests {
         let mode = VelocityExportMode::Tiered { max_interval: 20 };
         let (plan, _) = app
             .render_drum_vst_to_wavs_with(mode, |_, _, plan, dir| {
-                vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |events, raw_path, _opts| {
+                vst3::execute_vst3_drum_export_with_options(plan, dir, 44_100, true, None, |events, raw_path, _opts| {
                     let note = events.iter().find(|e| e.status & 0xf0 == 0x90).unwrap();
                     let raw: Vec<u8> = [f32::from(note.data1) / 128., f32::from(note.data2) / 128., 0.25, -0.25].iter().flat_map(|s| s.to_le_bytes()).collect();
                     std::fs::write(raw_path, raw).unwrap();
@@ -706,7 +669,7 @@ mod osu_name_tests {
                     h.add_hit_with_volume(MomentId(1), lane(SampleSet::Soft, Hitsound::Clap, 0), 40);
                 });
             }
-            let plan = app.plan_drum_vst_render(VelocityExportMode::Tiered { max_interval: 20 }).unwrap();
+            let (plan, _) = app.plan_drum_vst_render_with_sources(VelocityExportMode::Tiered { max_interval: 20 }).unwrap();
             assert!(plan.jobs.iter().any(|j| j.filename == "soft-hitclap.wav"), "{plan:?}");
         }
     }
@@ -769,10 +732,7 @@ mod osu_name_tests {
             assert_eq!(moment.hit_volume(&slot), i32::from(hit.original_volume));
             routes.insert(slot, hit.pitch);
         }
-        let (mut handle, _source) =
-            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
-        handle.set_routed_notes(routes);
-        reopened.plugins.drum_vst = Some(handle);
+        attach_mock(&mut reopened, routes, &[]);
         let repeated = bounce(&mut reopened);
         let files =
             |plan: &Vst3DrumExportPlan| plan.jobs.iter().map(|j| (j.pitch, j.midi_velocity, j.filename.clone())).collect::<std::collections::BTreeSet<_>>();

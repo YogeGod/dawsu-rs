@@ -17,10 +17,11 @@
 use super::{settle_jobs, step_until, warp_snapshot_guard};
 use crate::Native;
 use crate::mockups::examples;
-use crate::mockups::harness::{self as shared, DataRoot};
+use crate::mockups::harness::{self as shared, DataRoot, open_practice, to_editor};
 use eframe::egui;
 use egui_kittest::Harness;
 use std::path::PathBuf;
+use std::sync::MutexGuard;
 use std::time::Duration;
 
 const W: f32 = 1600.0;
@@ -36,31 +37,25 @@ fn out(name: &str) -> PathBuf {
 
 // The data folder, harness, render + crop + save, practice open and editor switch are shared with
 // the mockup gallery (`crate::mockups::harness`, R-MOCK-1).
-fn harness(root: &DataRoot) -> Harness<'static, Native> {
-    shared::build(root, egui::vec2(W, H), None)
+/// The app to take a picture of, or nothing without `DAWSU_SHOTS=1`. Keep all three until the last picture.
+fn shots() -> Option<(MutexGuard<'static, ()>, DataRoot, Harness<'static, Native>)> {
+    if !enabled() {
+        return None;
+    }
+    let guard = warp_snapshot_guard();
+    let root = DataRoot::create();
+    let harness = shared::build(&root, egui::vec2(W, H), None);
+    Some((guard, root, harness))
 }
 
 fn save(harness: &mut Harness<'_, Native>, name: &str) {
     shared::render_png(harness, &out(name));
 }
 
-fn open_practice(harness: &mut Harness<'_, Native>) {
-    shared::open_practice(harness);
-}
-
-fn to_editor(harness: &mut Harness<'_, Native>) {
-    shared::to_editor(harness);
-}
-
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_start_screen() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     settle_jobs(&mut h, "start");
     save(&mut h, "start-screen.png");
 }
@@ -71,12 +66,7 @@ fn render_start_screen() {
 #[ignore = "makes a picture, checks nothing"]
 fn render_readme_song_list() {
     let Ok(songs) = std::env::var("DAWSU_SHOTS_SONGS") else { return };
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     // A map with a difficulty of every color.
     let map = PathBuf::from(&songs).join("1608572 Ando Hirokazu - Gourmet Race [no video]");
     assert!(map.is_dir(), "pick another ranked map: {} is gone", map.display());
@@ -107,12 +97,7 @@ fn render_readme_song_list() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_readme_overview() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     (examples::OVERVIEW_SONG.setup)(&mut h);
     save(&mut h, "readme/overview.png");
 }
@@ -120,12 +105,7 @@ fn render_readme_overview() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_timeline_editor() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     open_practice(&mut h);
     to_editor(&mut h);
     save(&mut h, "timeline-editor.png");
@@ -134,12 +114,7 @@ fn render_timeline_editor() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_export_review() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     open_practice(&mut h);
     to_editor(&mut h);
     crate::export::smoke::open_export(&mut h);
@@ -150,12 +125,7 @@ fn render_export_review() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_shared_base() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     open_practice(&mut h);
     to_editor(&mut h);
     h.state_mut().shared_base.show_window();
@@ -166,12 +136,7 @@ fn render_shared_base() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_keysounds() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     open_practice(&mut h);
     to_editor(&mut h);
     h.state_mut().open_keysounds_mode();
@@ -197,12 +162,7 @@ fn render_keysounds() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_sample_editor() {
-    if !enabled() {
-        return;
-    }
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
+    let Some((_guard, _root, mut h)) = shots() else { return };
     open_practice(&mut h);
     to_editor(&mut h);
     h.state_mut().open_mixer();
@@ -232,13 +192,8 @@ fn render_sample_editor() {
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_readme_shots() {
-    if !enabled() {
-        return;
-    }
+    let Some((_guard, _root, mut h)) = shots() else { return };
     use egui_kittest::kittest::Queryable;
-    let _guard = warp_snapshot_guard();
-    let root = DataRoot::create();
-    let mut h = harness(&root);
     open_practice(&mut h);
     to_editor(&mut h);
     h.state_mut().open_mixer();

@@ -2,7 +2,7 @@
 //! nothing is there twice, and Save works after it.
 
 use super::drum_round_trip::{KICK, SNARE, fixture, voices};
-use super::osu_saved::{in_osu, other_volume};
+use super::osu_saved::{files_in, in_osu, other_volume};
 use super::*;
 use crate::tests::moved_in_osu;
 use dawsu_hitsounding::{MomentId, Place};
@@ -15,15 +15,6 @@ const HEAD: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[M
 
 fn clap() -> SampleIdentity {
     skin(SampleSet::Normal, Hitsound::Clap)
-}
-
-fn until(app: &mut Application, what: &str, done: impl Fn(&Application) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !done(app) {
-        app.poll();
-        assert!(Instant::now() < deadline, "{what}: {} {:?}", app.shell.status, app.shell.error);
-        std::thread::sleep(Duration::from_millis(5));
-    }
 }
 
 /// osu! saves the open map, and dawsu! says so.
@@ -87,7 +78,7 @@ fn merge(app: &mut Application, path: &Path, button: bool, change: impl FnOnce(S
 }
 
 /// What plays before the circles that osu! added.
-fn mine(app: &Application) -> Vec<(i64, String, i32)> {
+pub(super) fn mine(app: &Application) -> Vec<(i64, String, i32)> {
     voices(app).into_iter().filter(|voice| voice.0 < 9000).collect()
 }
 
@@ -100,12 +91,6 @@ fn with(app: &Application, lane: &str) -> MomentId {
 fn erase(app: &mut Application, lane: &str) {
     let id = with(app, lane);
     edit(app, |hits| hits.remove_hit(id, &project::lane_identity(lane).unwrap()));
-}
-
-fn cold(scratch: &Scratch, path: &Path) -> Application {
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    open(&mut app, path.to_path_buf());
-    app
 }
 
 fn plain(scratch: &Scratch, objects: &str) -> (Application, PathBuf) {
@@ -130,16 +115,7 @@ fn a_hitsounds_difficulty_has_one_circle_at_each_time() {
             edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(SNARE).unwrap()));
         }
         let expected = voices(&app);
-        if button {
-            osu_saves(&mut app, &path, |text| text + AWAY);
-            keep(&mut app);
-        } else {
-            in_osu(&path, |text| text + AWAY);
-            let generation = app.document_generation();
-            app.spawn_live_sync_disk_parse();
-            until(&mut app, "the merge", |app| app.document_generation() != generation);
-        }
-        let mine = |app: &Application| voices(app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>();
+        merge(&mut app, &path, button, |text| text + AWAY);
         assert_eq!(mine(&app), expected, "button {button}, deleted {deleted}");
         assert!(app.is_dirty());
         save(&mut app, &scratch);
@@ -614,14 +590,7 @@ fn an_unsaved_clap_and_a_circle_from_osu_are_both_in_the_file() {
     save(&mut app, &scratch);
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("100,100,1000,1,8,") && text.contains("300,50,9000,"), "{text}");
-    let mut folders = vec![scratch.path("backups")];
-    let mut kept = false;
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
-            if entry.is_dir() { folders.push(entry) } else { kept |= fs::read(entry).unwrap() == theirs }
-        }
-    }
-    assert!(kept, "the backup has osu!'s version");
+    assert!(files_in(&scratch.path("backups")).iter().any(|(_, bytes)| *bytes == theirs), "the backup has osu!'s version");
 }
 
 #[test]

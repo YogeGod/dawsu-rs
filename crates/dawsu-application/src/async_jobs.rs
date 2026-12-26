@@ -1,5 +1,5 @@
 //! Non-blocking background job spawners and `Application::poll()` completion handlers
-//! for long-running sidecar, bounce, sound-set, and mixer FX operations.
+//! for long-running sidecar, bounce, and mixer FX operations.
 
 mod activity;
 mod drum_review;
@@ -17,7 +17,6 @@ use crate::keysound_session::{
     render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
 };
 use crate::mixer_fx::{FxSlotConfig, MixerFxSession, MixerFxSnapshot};
-use crate::sound_sets::{SaveSetError, execute_save_sound_set};
 use crate::vst3::{
     BounceOutput, PluginRole, VelocityExportMode, Vst3Blacklist, Vst3DrumExportPlan, Vst3Error, Vst3ScanReport, run_offline_drum_export,
     scan_dirs_with_blacklist,
@@ -108,8 +107,6 @@ pub(crate) struct AsyncJobsState {
     /// Goes up when the effects of the open difficulty go away: a load from before is not wanted.
     mixer_fx_load_seq: u64,
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
-    sound_set_save: Option<mpsc::Receiver<Result<(String, usize), SaveSetError>>>,
-    sound_set_save_result: Option<Result<(), SaveSetError>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) vst3_pack_preview: crate::bounce_plan::vst3_pack::PackPreviewJobState,
@@ -147,7 +144,6 @@ impl AsyncJobsState {
             || self.keysounds_bounce.is_some()
             || self.mixer_fx_add.is_some()
             || !self.mixer_fx_restore.is_empty()
-            || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
             || self.vst3_pack_preview.is_active()
@@ -158,13 +154,9 @@ impl AsyncJobsState {
             || self.shared_base_apply_all.is_some()
     }
 
-    /// Jobs that write files (bounces, sound set save, sample presets, shared base apply-all): closing waits for them.
+    /// Jobs that write files (bounces, sample presets, shared base apply-all): closing waits for them.
     pub(crate) fn has_disk_write_in_flight(&self) -> bool {
-        self.drum_vst_bounce.is_some()
-            || self.keysounds_bounce.is_some()
-            || self.sound_set_save.is_some()
-            || self.drum_presets.is_active()
-            || self.shared_base_apply_all.is_some()
+        self.drum_vst_bounce.is_some() || self.keysounds_bounce.is_some() || self.drum_presets.is_active() || self.shared_base_apply_all.is_some()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
@@ -263,6 +255,7 @@ impl Application {
         if self.jobs.async_jobs.mixer_fx_add.is_some() || !self.jobs.async_jobs.mixer_fx_restore.is_empty() {
             return Err("Wait for the current mixer FX operation to finish.".into());
         }
+        #[cfg(test)]
         if self.plugins.mixer_fx.has_test_host() {
             let res = self.mixer_fx_add_insert(strip, plugin_path, plugin_uid, name);
             self.jobs.async_jobs.mixer_fx_result = Some(res.clone());
@@ -300,6 +293,7 @@ impl Application {
 
     pub fn spawn_restore_mixer_fx_from_session(&mut self, saved: Option<MixerFxSession>) {
         self.jobs.async_jobs.drop_mixer_fx_loads();
+        #[cfg(test)]
         if self.plugins.mixer_fx.has_test_host() {
             self.restore_mixer_fx_from_session(saved);
             return;
@@ -370,25 +364,6 @@ impl Application {
 
     pub fn take_mixer_fx_job_result(&mut self) -> Option<Result<MixerFxSnapshot, String>> {
         self.jobs.async_jobs.mixer_fx_result.take()
-    }
-
-    pub fn spawn_save_sound_set_from_selection(&mut self, map: PathBuf, name: String) -> Result<(), SaveSetError> {
-        if self.jobs.async_jobs.sound_set_save.is_some() {
-            return Err(SaveSetError::Refused("Wait for the current saved hit save to finish.".into()));
-        }
-        let prepared = self.prepare_save_sound_set_from_selection(&map, &name)?;
-        let (send, recv) = mpsc::channel();
-        self.jobs.async_jobs.sound_set_save = Some(recv);
-        self.jobs.async_jobs.sound_set_save_result = None;
-        self.bump_view_revision();
-        std::thread::spawn(move || {
-            let _ = send.send(execute_save_sound_set(prepared));
-        });
-        Ok(())
-    }
-
-    pub fn take_save_sound_set_result(&mut self) -> Option<Result<(), SaveSetError>> {
-        self.jobs.async_jobs.sound_set_save_result.take()
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
@@ -580,18 +555,6 @@ impl Application {
             }
             self.bump_view_revision();
         }
-
-        if let Some(msg) = try_take_channel(&mut self.jobs.async_jobs.sound_set_save) {
-            self.jobs.async_jobs.sound_set_save_result = Some(match msg {
-                Ok(Ok((saved_name, silent))) => {
-                    self.apply_save_sound_set_success(&saved_name, silent);
-                    Ok(())
-                }
-                Ok(Err(err)) => Err(err),
-                Err(()) => Err(SaveSetError::Refused("Saved hit save stopped unexpectedly.".into())),
-            });
-            self.bump_view_revision();
-        }
         self.apply_plugin_warnings();
     }
 }
@@ -610,6 +573,7 @@ mod tests {
         assert!(crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/artist - song (me) [keysounds].osu")));
         assert!(!crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/Artist - Song (Me) [Hard].osu")));
     }
+    use crate::tests::{SilentProcessor, open, poll_until};
     use crate::{ColorSchemePreference, Preferences};
     use dawsu_editor_composer::VolumeScope;
     use dawsu_foundation::SampleIdentity;
@@ -637,16 +601,32 @@ Version: Normal
 256,192,500,1,0,0:0:0:0:
 ";
 
-    fn poll_until(app: &mut Application, done: impl Fn(&mut Application) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while Instant::now() < deadline {
-            app.poll();
-            if done(app) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("timed out polling async job");
+    fn opened(app: &mut Application) {
+        poll_until(app, "the difficulty", |app| app.document().is_some() && !app.is_busy());
+    }
+
+    fn finish_jobs(app: &mut Application) {
+        poll_until(app, "the background jobs", |app| !app.has_active_background_jobs());
+    }
+
+    /// The map with a pretend plug-in host that cannot start.
+    fn open_with_dummy_host(scratch: &Scratch) -> Application {
+        let map = scratch.path("Normal.osu");
+        std::fs::write(&map, MINIMAL_MAP).unwrap();
+        let dummy_host = scratch.path("dummy-vst3-host.exe");
+        std::fs::write(&dummy_host, b"").unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
+        app.open_now(crate::OpenSource::Map(map));
+        opened(&mut app);
+        app
+    }
+
+    /// A drum plug-in that plays this lane with note 36. Its source has to live as long.
+    fn silent_kit(lane: &SampleIdentity) -> (crate::drum_vst::DrumVstLiveHandle, crate::drum_vst::DrumVstLiveSource) {
+        let (mut kit, source) = crate::drum_vst::DrumVstLiveHandle::new("id".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(SilentProcessor));
+        kit.set_routed_notes([(lane.clone(), 36)].into());
+        (kit, source)
     }
 
     /// A Save gives the document a new generation, but the difficulty and its effects stay.
@@ -657,7 +637,7 @@ Version: Normal
         std::fs::write(&map, MINIMAL_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.request_open(map);
-        poll_until(&mut app, |app| app.document().is_some() && !app.is_busy());
+        opened(&mut app);
         let slot: FxSlotConfig = serde_json::from_str(r#"{"slot_id":"fx-1","plugin_path":"C:/Gone.vst3","name":"Gone"}"#).unwrap();
         for closes in [false, true] {
             let saved = MixerFxSession { strips: [("master".to_owned(), vec![slot.clone()])].into() };
@@ -695,12 +675,6 @@ Version: Normal
     }
 
     fn check_cached_take(replace: bool) {
-        struct Silent;
-        impl crate::drum_vst::DrumBlockProcessor for Silent {
-            fn process_block(&mut self, _: f64, _: &[crate::drum_vst::ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
-                true
-            }
-        }
         let scratch = Scratch::new("late-preview");
         let path = scratch.path("map.osu");
         let existing = scratch.path("normal-hitnormal3.wav");
@@ -713,11 +687,9 @@ Version: Normal
             std::fs::write(&path, MINIMAL_MAP).unwrap();
         }
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(path);
-        poll_until(&mut app, |app| !app.jobs.busy);
+        open(&mut app, path);
         let lane = app.document().unwrap().composer.hitsounds().moment(dawsu_hitsounding::MomentId(0)).hits().next().unwrap().clone();
-        let (mut kit, _source) = crate::drum_vst::DrumVstLiveHandle::new("id".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
-        kit.set_routed_notes([(lane.clone(), 36)].into());
+        let (kit, _source) = silent_kit(&lane);
         app.plugins.drum_vst = Some(kit);
         let mode = VelocityExportMode::ExactPerVolume;
         let format = BounceAudioFormat::Wav16;
@@ -770,7 +742,7 @@ Version: Normal
         assert_eq!(app.drum_take_clip(&name).unwrap().samples[0], 0.31);
         assert!(app.spawn_drum_vst_bounce(mode, format, false, true, false).is_err());
         app.spawn_drum_vst_bounce(mode, format, true, true, false).unwrap();
-        poll_until(&mut app, |app| app.jobs.async_jobs.drum_vst_bounce_result.is_some());
+        poll_until(&mut app, "the drum bounce", |app| app.jobs.async_jobs.drum_vst_bounce_result.is_some());
         if replace {
             assert!(app.take_drum_vst_bounce_result().unwrap().unwrap_err().contains("normal-hitnormal3.wav changed"));
             assert!(app.document().unwrap().pending.is_empty());
@@ -783,21 +755,13 @@ Version: Normal
 
     #[test]
     fn delayed_drum_preview_rejects_edits_and_rerouting_on_same_map() {
-        struct Silent;
-        impl crate::drum_vst::DrumBlockProcessor for Silent {
-            fn process_block(&mut self, _: f64, _: &[crate::drum_vst::ShmEvent], _: &mut [f32], _: &mut [f32]) -> bool {
-                true
-            }
-        }
         let scratch = Scratch::new("late-preview");
         let path = scratch.path("map.osu");
         std::fs::write(&path, MINIMAL_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.request_open(path);
-        poll_until(&mut app, |app| !app.jobs.busy);
+        open(&mut app, path);
         let lane = app.document().unwrap().composer.lanes[0].clone();
-        let (mut kit, _source) = crate::drum_vst::DrumVstLiveHandle::new("id".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(Silent));
-        kit.set_routed_notes([(lane.clone(), 36)].into());
+        let (kit, _source) = silent_kit(&lane);
         app.plugins.drum_vst = Some(kit);
         for case in ["unchanged", "edit", "routing", "mute", "choke", "kit"] {
             let revision = DrumRevision::capture(&app).unwrap();
@@ -861,15 +825,14 @@ Version: Normal
         let mut custom = BTreeMap::new();
         custom.insert("accent".to_string(), [210.0, 80.0, 90.0]);
         let scheme = Some(ColorSchemePreference { preset: Some("midnight".into()), custom_hsb: custom });
-        app.set_ui_scale_pct(250);
-        assert_eq!(app.preferences().ui_scale_pct, 200);
-        app.set_ui_scale_pct(50);
-        assert_eq!(app.preferences().ui_scale_pct, 90);
-        app.set_color_scheme(scheme.clone());
+        app.update_preferences(|prefs| {
+            prefs.ui_scale_pct = 90;
+            prefs.color_scheme = scheme.clone();
+            prefs.setup_checklist_dismissed = true;
+            prefs.practice_tried = true;
+            prefs.preview_skin = Some("classic".into());
+        });
         app.set_midi_input_port(Some("Launchpad".into()));
-        app.set_setup_checklist_dismissed(true);
-        app.set_practice_tried(true);
-        app.set_preview_skin(Some("classic".into()));
         app.set_autosave_interval_secs(999);
         assert_eq!(app.preferences().autosave_interval_secs, 120);
         app.set_autosave_interval_secs(5);
@@ -893,7 +856,7 @@ Version: Normal
 
         let mut app = Application::headless();
         app.open_now(crate::OpenSource::Map(map.clone()));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        opened(&mut app);
 
         macro_rules! assert_token_bumps {
             ($label:literal, $op:expr) => {{
@@ -908,12 +871,9 @@ Version: Normal
         assert_token_bumps!("set_normal_protection", app.set_normal_protection(true));
         assert_token_bumps!("set_reload_osu_after_save", app.set_reload_osu_after_save(true));
         assert_token_bumps!("set_auto_check_updates", app.set_auto_check_updates(false));
-        assert_token_bumps!("set_ui_scale_pct", app.set_ui_scale_pct(125));
-        assert_token_bumps!("set_setup_checklist_dismissed", app.set_setup_checklist_dismissed(true));
-        assert_token_bumps!("set_practice_tried", app.set_practice_tried(true));
         assert_token_bumps!("set_autosave_interval_secs", app.set_autosave_interval_secs(15));
-        assert_token_bumps!("set_preview_skin", app.set_preview_skin(Some("default".into())));
-        assert_token_bumps!("set_selection_lane_scope", app.set_selection_lane_scope(Some(BTreeSet::from([SampleIdentity::File("kick.wav".into())]))).unwrap());
+        let kick = crate::SelectionVolumeScope::SelectedLanes(BTreeSet::from([SampleIdentity::File("kick.wav".into())]));
+        assert_token_bumps!("set_selection_volume_scope", app.set_selection_volume_scope(kick).unwrap());
         assert_token_bumps!("set_export_settings", app.set_export_settings(crate::ExportSettings::default()).unwrap());
         assert_token_bumps!("keysound_history.mark_saved", app.keysound.keysound_history.mark_saved(scratch.path("p.dawsuks"), vec![1, 2]));
         let t1 = app.keysounds_add_track("Lead", None);
@@ -934,18 +894,18 @@ Version: Normal
     }
 
     #[test]
-    fn a_failed_explicit_drum_vst_load_keeps_the_saved_session_as_the_sync_load_does() {
+    fn a_drum_vst_that_never_loaded_does_not_become_the_sessions_one() {
         let scratch = Scratch::new("slice0-drum-vst-load-fail");
         let map = scratch.path("Normal.osu");
         std::fs::write(&map, MINIMAL_MAP).unwrap();
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.open_now(crate::OpenSource::Map(map));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        opened(&mut app);
         assert!(app.plugins.drum_vst_saved.is_none());
 
         app.spawn_load_drum_vst(scratch.path("missing.vst3"), None);
         assert!(app.has_active_background_jobs());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         assert!(app.drum_vst().is_none());
         assert!(app.plugins.drum_vst_saved.is_none(), "a plug-in that never loaded must not become the session's drum VST3");
         assert!(!app.jobs.async_jobs.drum_vst_write_session_on_attach);
@@ -969,7 +929,7 @@ Version: Normal
 
     /// PL-FINDING-11: each file-writing job keeps the window open, while `is_busy` stays narrow.
     #[test]
-    fn has_disk_write_in_flight_counts_bounces_and_sound_set_saves() {
+    fn has_disk_write_in_flight_counts_bounces() {
         let mut app = Application::headless();
         assert!(!app.has_disk_write_in_flight());
 
@@ -985,45 +945,15 @@ Version: Normal
         assert!(!app.is_busy());
         app.jobs.async_jobs.keysounds_bounce = None;
 
-        let (_set_send, set_recv) = mpsc::channel();
-        app.jobs.async_jobs.sound_set_save = Some(set_recv);
-        assert!(app.has_disk_write_in_flight(), "saved hit save writes the set");
-        assert!(!app.is_busy());
-        app.jobs.async_jobs.sound_set_save = None;
-
         assert!(!app.has_disk_write_in_flight());
     }
 
     #[test]
-    fn nonblocking_vst3_scan_keysounds_bounce_cancel_save_set_and_close() {
+    fn nonblocking_vst3_scan_keysounds_bounce_cancel_and_close() {
         let scratch = Scratch::new("slice0-async-jobs");
         let empty_vst_dir = scratch.path("vst3-empty");
         std::fs::create_dir_all(&empty_vst_dir).unwrap();
-        let lib_dir = scratch.path("library");
-        std::fs::create_dir_all(&lib_dir).unwrap();
-        let sample_wav = scratch.path("kick.wav");
-        let clip = dawsu_audio::AudioClip { samples: vec![0.25, 0.25, -0.25, -0.25], channels: 2, sample_rate: 44_100 };
-        let wav_bytes = {
-            let mut v = Vec::new();
-            let data_bytes = (clip.samples.len() * 2) as u32;
-            v.extend_from_slice(b"RIFF");
-            v.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-            v.extend_from_slice(b"WAVEfmt ");
-            v.extend_from_slice(&16u32.to_le_bytes());
-            v.extend_from_slice(&1u16.to_le_bytes());
-            v.extend_from_slice(&2u16.to_le_bytes());
-            v.extend_from_slice(&44_100u32.to_le_bytes());
-            v.extend_from_slice(&(44_100u32 * 4).to_le_bytes());
-            v.extend_from_slice(&4u16.to_le_bytes());
-            v.extend_from_slice(&16u16.to_le_bytes());
-            v.extend_from_slice(b"data");
-            v.extend_from_slice(&data_bytes.to_le_bytes());
-            for s in clip.samples {
-                v.extend_from_slice(&((s * 32767.0).round() as i16).to_le_bytes());
-            }
-            v
-        };
-        std::fs::write(&sample_wav, &wav_bytes).unwrap();
+        std::fs::write(scratch.path("kick.wav"), crate::bounce_plan::encode_wav16_stereo(&[0.25, 0.25, -0.25, -0.25], 44_100)).unwrap();
         let map = scratch.path("Normal.osu");
         std::fs::write(
             &map,
@@ -1050,7 +980,7 @@ Version: Normal
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.open_now(crate::OpenSource::Map(map.clone()));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        opened(&mut app);
         app.reset_fresh_open_for_tests();
         let map_canonical = app.document().unwrap().path.clone();
 
@@ -1058,7 +988,7 @@ Version: Normal
         app.set_drum_vst_search_dirs(vec![empty_vst_dir]);
         app.spawn_vst3_scan(false);
         assert!(app.has_active_background_jobs());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let scan = app.take_vst3_scan_result().expect("scan result").expect("ok");
         assert!(scan.plugins.is_empty());
         // A second caller that started the same scan polls after the first took the result.
@@ -1066,7 +996,7 @@ Version: Normal
         assert!(again.plugins.is_empty());
         app.spawn_vst3_scan(false);
         assert!(app.poll_vst3_scan().is_none(), "a running scan has no answer yet");
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         assert!(app.poll_vst3_scan().expect("finished").is_ok());
 
         // 2. Non-blocking keysounds preview & immediate cancellation
@@ -1085,7 +1015,7 @@ Version: Normal
         .unwrap();
         app.spawn_keysounds_bounce(json!({}), true).unwrap();
         assert!(app.has_active_background_jobs());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let preview = app.take_keysounds_bounce_result().expect("preview result").expect("preview ok");
         assert!(preview.get("bouncePreview").is_some());
         // The preview names the `[Keysounds]` file Commit writes and says whether it is there
@@ -1097,7 +1027,7 @@ Version: Normal
         let target_path = map_canonical.with_file_name(&target_name);
         std::fs::copy(&map_canonical, &target_path).unwrap();
         app.spawn_keysounds_bounce(json!({}), true).unwrap();
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let again = app.take_keysounds_bounce_result().expect("preview result").expect("preview ok");
         assert_eq!(again["bouncePreview"]["targetFile"]["exists"], json!(true), "a [Keysounds] file already there");
         std::fs::remove_file(&target_path).unwrap();
@@ -1110,29 +1040,19 @@ Version: Normal
         app.keysound.bounce_cancel.cancel();
         assert!(app.spawn_keysounds_bounce(json!({}), true).is_err());
         assert!(app.keysound.bounce_cancel.is_cancelled(), "a refused spawn leaves the cancel standing");
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let _ = app.take_keysounds_bounce_result().expect("first bounce result");
 
         app.spawn_keysounds_bounce(json!({}), false).unwrap();
         app.keysound.bounce_cancel.cancel();
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let cancelled = app.take_keysounds_bounce_result().expect("cancelled bounce").unwrap_err();
         assert!(cancelled.contains("cancelled"));
 
-        // 3. Non-blocking sound set save
-        app.update_preferences(|p| p.hitsound_library = Some(lib_dir.clone()));
-        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
-        app.select_box(-1.0, 1000.0, &rows, false, None);
-        app.spawn_save_sound_set_from_selection(map_canonical.clone(), "KickSet".into()).unwrap();
-        assert!(app.has_active_background_jobs());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
-        app.take_save_sound_set_result().expect("saved hit save result").expect("saved");
-        assert!(app.sound_set_library().unwrap().sets.iter().any(|s| s.name == "KickSet"));
-
-        // 4. Non-blocking close_document_nonblocking
+        // 3. Non-blocking close_document_nonblocking
         app.close_document_nonblocking();
         assert!(app.document().is_none());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
     }
 
     #[test]
@@ -1169,9 +1089,8 @@ Version: Normal
         app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
 
         app.open_now(crate::OpenSource::Map(map.clone()));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
-        assert!(app.document().is_some());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        opened(&mut app);
+        finish_jobs(&mut app);
 
         let snap = app.mixer_fx_snapshot();
         let slots = snap.strips.get("master").expect("master slot restored");
@@ -1183,7 +1102,7 @@ Version: Normal
             slots[0].unavailable_reason
         );
         app.close_document_nonblocking();
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
 
         // Also test async worker restore path when `host_executable` exists on disk.
         let dummy_host = scratch.path("dummy-restore-host.exe");
@@ -1192,8 +1111,8 @@ Version: Normal
         async_app.doc_session.project_root = Some(projects);
         async_app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
         async_app.open_now(crate::OpenSource::Map(map));
-        poll_until(&mut async_app, |a| a.document().is_some() && !a.is_busy());
-        poll_until(&mut async_app, |a| !a.has_active_background_jobs());
+        opened(&mut async_app);
+        finish_jobs(&mut async_app);
         let snap2 = async_app.mixer_fx_snapshot();
         let slots2 = snap2.strips.get("master").expect("worker restore slot");
         assert_eq!(slots2.len(), 1);
@@ -1208,15 +1127,7 @@ Version: Normal
     #[test]
     fn async_mixer_fx_add_insert_single_flight_and_missing_plugin_error() {
         let scratch = Scratch::new("slice0-mixer-fx-add-async");
-        let map = scratch.path("Normal.osu");
-        std::fs::write(&map, MINIMAL_MAP).unwrap();
-
-        let dummy_host = scratch.path("dummy-vst3-host.exe");
-        std::fs::write(&dummy_host, b"").unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
-        app.open_now(crate::OpenSource::Map(map));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        let mut app = open_with_dummy_host(&scratch);
 
         let missing = scratch.path("missing-eq.vst3").to_string_lossy().into_owned();
         app.spawn_mixer_fx_add_insert("master", missing.clone(), None, Some("EQ".into())).unwrap();
@@ -1225,23 +1136,15 @@ Version: Normal
             app.spawn_mixer_fx_add_insert("master", missing, None, Some("EQ2".into())).is_err(),
             "concurrent mixer FX add must be refused while one is in flight"
         );
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let err = app.take_mixer_fx_job_result().expect("mixer FX add outcome").unwrap_err();
         assert!(!err.is_empty());
     }
 
     #[test]
-    fn task04_guards_sweep_keysounds_vst3_drum_bounce_scan_saveset_and_keymap() {
+    fn task04_guards_sweep_keysounds_vst3_drum_bounce_scan_and_keymap() {
         let scratch = Scratch::new("slice0-task04-guards");
-        let map = scratch.path("Normal.osu");
-        std::fs::write(&map, MINIMAL_MAP).unwrap();
-
-        let dummy_host = scratch.path("dummy-vst3-host.exe");
-        std::fs::write(&dummy_host, b"").unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.plugins.vst3 = crate::vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(dummy_host);
-        app.open_now(crate::OpenSource::Map(map.clone()));
-        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        let mut app = open_with_dummy_host(&scratch);
 
         // 1. keymap_mut bumps ViewStateToken
         let before = app.view_state_token();
@@ -1275,8 +1178,8 @@ Version: Normal
         let tid = app.keysounds_add_track("Lead", None);
         app.spawn_keysounds_load_vst3(tid, scratch.path("missing.vst3"), None, "Missing".into()).unwrap();
         assert!(app.spawn_keysounds_load_vst3(tid, scratch.path("missing2.vst3"), None, "Missing2".into()).is_err());
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
-        let err = app.take_keysounds_vst3_load_result().expect("keysounds vst3 load result").unwrap_err();
+        finish_jobs(&mut app);
+        let err = app.jobs.async_jobs.keysounds_vst3_load_result.take().expect("keysounds vst3 load result").unwrap_err();
         assert!(!err.is_empty());
 
         // 5. spawn_vst3_scan skips when a scan is already active
@@ -1293,20 +1196,12 @@ Version: Normal
                 .is_ok(),
             "existing scan channel must remain intact when duplicate spawn_vst3_scan is ignored"
         );
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         assert!(app.take_vst3_scan_result().is_some());
 
-        // 6. spawn_save_sound_set_from_selection refuses when already saving
-        let (ss_tx, ss_rx) = mpsc::channel();
-        app.jobs.async_jobs.sound_set_save = Some(ss_rx);
-        let save_err = app.spawn_save_sound_set_from_selection(map, "DupSet".into()).unwrap_err();
-        assert!(matches!(save_err, SaveSetError::Refused(_)));
-        drop(ss_tx);
-        app.jobs.async_jobs.sound_set_save = None;
-
-        // 7. poll_keysounds_vst3_load transitions pending -> settled -> cancelled
+        // 6. poll_keysounds_vst3_load transitions pending -> settled -> cancelled
         app.spawn_keysounds_load_vst3(tid, scratch.path("missing-ks-poll.vst3"), None, "MissingKs".into()).unwrap();
-        poll_until(&mut app, |a| !a.has_active_background_jobs());
+        finish_jobs(&mut app);
         let ks_err = app.poll_keysounds_vst3_load().expect("settled keysounds load result").unwrap_err();
         assert!(!ks_err.is_empty());
         assert_eq!(
@@ -1315,24 +1210,24 @@ Version: Normal
             "second poll with no active load must report cancelled instead of hanging"
         );
 
-        // 8. poll_drum_vst_load tracks monotonic generation, settled errors, and document switches
+        // 7. poll_drum_vst_load tracks monotonic generation, settled errors, and document switches
         let gen1 = app.spawn_load_drum_vst(scratch.path("missing-drum.vst3"), None);
         let gen2 = app.spawn_load_drum_vst(scratch.path("missing-drum-2.vst3"), None);
         assert!(gen2 != gen1);
         assert!(app.poll_drum_vst_load(gen1).is_some_and(|r| r.is_err()), "superseded generation must settle immediately with an error");
-        poll_until(&mut app, |a| !a.is_drum_vst_loading());
+        poll_until(&mut app, "the drum VST3", |a| !a.is_drum_vst_loading());
         let drum_err = app.poll_drum_vst_load(gen2).expect("settled drum load result").unwrap_err();
         assert!(!drum_err.is_empty());
 
         // A settled Ok result from Doc #1 must never leak across opening Doc #2, even if
         // document_generation catches up to the old drum_vst_generation.
         let gen3 = app.spawn_load_drum_vst(scratch.path("missing-drum-3.vst3"), None);
-        poll_until(&mut app, |a| !a.is_drum_vst_loading());
+        poll_until(&mut app, "the drum VST3", |a| !a.is_drum_vst_loading());
         app.jobs.async_jobs.drum_vst_load_result = Some(Ok(()));
         let map2 = scratch.path("map2.osu");
         std::fs::write(&map2, MINIMAL_MAP).unwrap();
         app.open_now(crate::OpenSource::Map(map2.clone()));
-        poll_until(&mut app, |a| !a.is_busy() && a.document().and_then(|d| d.path.file_name()) == map2.file_name());
+        poll_until(&mut app, "the second map", |a| !a.is_busy() && a.document().and_then(|d| d.path.file_name()) == map2.file_name());
         assert!(
             app.poll_drum_vst_load(gen3).is_some_and(|r| r.is_err()),
             "opening a new map must advance drum_vst_generation monotonically and clear stale results"

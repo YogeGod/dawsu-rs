@@ -300,8 +300,8 @@ fn a_full_outbox_drops_hello_first_then_element_picked_then_refuses() {
 fn wait_returns_when_a_message_lands_and_times_out_otherwise() {
     let scratch = Scratch::new("helper-wait");
     let dirs = dirs(&scratch);
-    let poll = Duration::from_millis(20);
-    assert!(!wait_for_pending(&dirs.outbox(), Some(Duration::from_millis(100)), poll).unwrap());
+    let wait = |dir: &Path, timeout| wait_for_pending_beating(dir, Some(timeout), Duration::from_millis(20), Duration::MAX, &mut || {}).unwrap();
+    assert!(!wait(&dirs.outbox(), Duration::from_millis(100)));
 
     let outbox = dirs.outbox();
     let writer = std::thread::spawn(move || {
@@ -309,19 +309,19 @@ fn wait_returns_when_a_message_lands_and_times_out_otherwise() {
         Sender::new(outbox, None).send(&chat("s", "wake")).unwrap();
     });
     let started = Instant::now();
-    assert!(wait_for_pending(&dirs.outbox(), Some(Duration::from_secs(10)), poll).unwrap());
+    assert!(wait(&dirs.outbox(), Duration::from_secs(10)));
     assert!(started.elapsed() < Duration::from_secs(5));
     writer.join().unwrap();
     // Returns at once while an unclaimed message waits (no lost wake-up).
     let started = Instant::now();
-    assert!(wait_for_pending(&dirs.outbox(), Some(Duration::from_secs(10)), poll).unwrap());
+    assert!(wait(&dirs.outbox(), Duration::from_secs(10)));
     assert!(started.elapsed() < Duration::from_secs(1));
     // Temporary files from safe_write never wake it.
     let scratch2 = Scratch::new("helper-wait-temp");
     let dirs2 = HelperDirs::new(scratch2.path("th"));
     dirs2.ensure().unwrap();
     std::fs::write(dirs2.outbox().join(".1765430000123-1-0-chat.json.tmp"), b"{}").unwrap();
-    assert!(!wait_for_pending(&dirs2.outbox(), Some(Duration::from_millis(60)), poll).unwrap());
+    assert!(!wait(&dirs2.outbox(), Duration::from_millis(60)));
 }
 
 #[test]

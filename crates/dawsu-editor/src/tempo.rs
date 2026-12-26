@@ -28,22 +28,6 @@ pub enum SnapSpacingError {
 }
 
 impl SnapSpacing {
-    /// The values the snap menu offers (Responsibility 4): 4/1, 3/1, 2/1, then 1/1 to 1/9.
-    pub const OPTIONS: [SnapSpacing; 12] = [
-        SnapSpacing { beats: 4, divisions: 1 },
-        SnapSpacing { beats: 3, divisions: 1 },
-        SnapSpacing { beats: 2, divisions: 1 },
-        SnapSpacing { beats: 1, divisions: 1 },
-        SnapSpacing { beats: 1, divisions: 2 },
-        SnapSpacing { beats: 1, divisions: 3 },
-        SnapSpacing { beats: 1, divisions: 4 },
-        SnapSpacing { beats: 1, divisions: 5 },
-        SnapSpacing { beats: 1, divisions: 6 },
-        SnapSpacing { beats: 1, divisions: 7 },
-        SnapSpacing { beats: 1, divisions: 8 },
-        SnapSpacing { beats: 1, divisions: 9 },
-    ];
-
     pub fn new(beats: u32, divisions: u32) -> Result<SnapSpacing, SnapSpacingError> {
         if beats == 0 || divisions == 0 {
             return Err(SnapSpacingError::Zero);
@@ -73,12 +57,6 @@ impl SnapSpacing {
 
     pub fn step_ms(self, beat_length_ms: f64) -> f64 {
         beat_length_ms * self.beats as f64 / self.divisions as f64
-    }
-
-    /// The next finer (`direction` > 0) or coarser option in `OPTIONS` (Alt+wheel), clamped.
-    pub fn neighbour(self, direction: i32) -> SnapSpacing {
-        let i = SnapSpacing::OPTIONS.iter().position(|o| *o == self).unwrap_or(3) as i32;
-        SnapSpacing::OPTIONS[(i + direction.signum()).clamp(0, SnapSpacing::OPTIONS.len() as i32 - 1) as usize]
     }
 }
 
@@ -193,24 +171,6 @@ impl TempoMap {
         let fraction = (time.ms() - left.ms()) / (right.ms() - left.ms());
         let (start, end) = if direction < 0 { (self.grid_step(left, -1, spacing), left) } else { (right, self.grid_step(right, 1, spacing)) };
         SongTime::from_ms(start.ms() + fraction * (end.ms() - start.ms()))
-    }
-
-    /// Visible ruler ticks use the active section's beat or bar at the requested zoom.
-    pub fn ruler_ticks(&self, start: f64, end: f64, pixels_per_ms: f64) -> impl Iterator<Item = SongTime> + '_ {
-        let spacing_at = move |time| {
-            let section = self.section_at(time);
-            let beats = if section.beat_length_ms * pixels_per_ms < 35.0 { section.beats_per_bar.max(1) } else { 1 };
-            SnapSpacing::new(beats, 1).expect("beats >= 1 and denominator is 1")
-        };
-        let left = SongTime::from_ms(start);
-        let snapped = self.snap(left, spacing_at(left));
-        let first = if (snapped.ms() - start).abs() < 1e-6 { left } else { self.grid_step(left, 1, spacing_at(left)) };
-        std::iter::successors(Some(first), move |&time| {
-            let next = self.grid_step(time, 1, spacing_at(time));
-            (next.ms() > time.ms()).then_some(next)
-        })
-        .take_while(move |t| t.ms() <= end)
-        .take(2000)
     }
 
     /// The bar and beat at `time`. Each red line starts a new bar, as in osu!.

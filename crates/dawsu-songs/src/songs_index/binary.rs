@@ -2,44 +2,16 @@
 
 use super::build::{clean_path_for_compare, is_safe_folder_name, is_safe_osu_filename};
 use super::{
-    CACHE_MAGIC, CACHE_VERSION, CachedDiff, DiffStats, FileStamp, FolderRecord, IndexedMapset, MIN_OSU_DB_ENTRY_BYTES, MIN_SIDX_DIFF_BYTES,
-    MIN_SIDX_RECORD_BYTES, OsuDbFingerprint, SongMapsetEntry, SongsIndex, SubfolderInfo, list_subfolders, most_common_bpm, status_from_stable,
-    ticks_to_unix_ms,
+    CACHE_MAGIC, CACHE_VERSION, CachedDiff, DiffStats, FileStamp, FolderRecord, MIN_OSU_DB_ENTRY_BYTES, MIN_SIDX_DIFF_BYTES, MIN_SIDX_RECORD_BYTES,
+    OsuDbFingerprint, SongsIndex, SubfolderInfo, most_common_bpm, status_from_stable, ticks_to_unix_ms,
 };
 use dawsu_foundation::digest::sha256_hex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Parse osu!'s binary `osu!.db` beatmap table (v20140609 through v2025+) and
-/// resolve difficulty paths against `songs_dir`, skipping missing folders.
-pub fn parse_osu_db(bytes: &[u8], songs_dir: &Path) -> Result<Vec<SongMapsetEntry>, String> {
-    let subfolders = list_subfolders(songs_dir);
-    let (_, records) = parse_osu_db_records(bytes, &subfolders)?;
-    Ok(records_to_entries(records.into_values().collect(), songs_dir))
-}
-
-/// Fast in-memory `osu!.db` parse given a pre-supplied `(folder_name, mtime)` list,
-/// avoiding filesystem directory creation in large benchmarks and unit tests.
-pub fn parse_osu_db_with_folders(bytes: &[u8], songs_dir: &Path, folders: &[(String, (i64, u32))]) -> Result<Vec<SongMapsetEntry>, String> {
-    let mut subfolders = HashMap::with_capacity(folders.len());
-    for (name, mtime) in folders {
-        if is_safe_folder_name(name) {
-            subfolders.insert(name.to_lowercase(), SubfolderInfo { path: songs_dir.join(name), name: name.clone(), mtime: *mtime });
-        }
-    }
-    let (_, records) = parse_osu_db_records(bytes, &subfolders)?;
-    Ok(records_to_entries(records.into_values().collect(), songs_dir))
-}
-
-pub(super) fn records_to_entries(records: Vec<FolderRecord>, songs_dir: &Path) -> Vec<SongMapsetEntry> {
-    let mut mapsets: Vec<SongMapsetEntry> =
-        records.into_iter().filter(|r| !r.diffs.is_empty()).map(|r| IndexedMapset::from_record(r, songs_dir).entry).collect();
-    mapsets.sort_by_cached_key(|m| (m.artist.to_lowercase(), m.title.to_lowercase(), m.folder.to_lowercase()));
-    mapsets
-}
-
-/// osu!.db's beatmaps grouped by lowercase folder name, plus the player name in its header.
+/// The beatmap table of osu!'s binary `osu!.db`, grouped by lowercase folder name, plus the player
+/// name in its header. A folder that is not in `existing_folders` is skipped.
 pub(super) fn parse_osu_db_records(bytes: &[u8], existing_folders: &HashMap<String, SubfolderInfo>) -> Result<(String, HashMap<String, FolderRecord>), String> {
     let mut reader = DbReader::new(bytes);
     let version = reader.read_i32()?;
@@ -225,7 +197,6 @@ pub(super) struct LoadedCache {
     pub(super) osu_db: Option<OsuDbFingerprint>,
     pub(super) records: Vec<FolderRecord>,
     pub(super) player_name: String,
-    pub(super) version: u32,
 }
 
 pub(super) fn encode_cache_bytes(index: &SongsIndex) -> Vec<u8> {
@@ -314,13 +285,9 @@ pub(super) fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Opt
     if reader.read_slice(8).ok()? != CACHE_MAGIC {
         return None;
     }
-    // A v2 cache (before osu!.db stats) still decodes, with zero stats, so the one osu!.db
-    // parse after the upgrade keeps locally made difficulties osu!.db never scanned.
-    let version = reader.read_u32().ok()?;
-    if version != CACHE_VERSION && version != 2 {
+    if reader.read_u32().ok()? != CACHE_VERSION {
         return None;
     }
-    let v3 = version == CACHE_VERSION;
     let cached_dir = reader.read_cache_string().ok()?;
     if cached_dir != clean_path_for_compare(expected_songs_dir) {
         return None;
@@ -339,7 +306,7 @@ pub(super) fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Opt
     };
     let _songs_mtime_secs = reader.read_i64().ok()?;
     let _songs_mtime_nanos = reader.read_u32().ok()?;
-    let player_name = if v3 { reader.read_cache_string().ok()? } else { String::new() };
+    let player_name = reader.read_cache_string().ok()?;
     let entry_count = reader.read_u32().ok()? as usize;
     if entry_count > reader.remaining() / MIN_SIDX_RECORD_BYTES {
         return None;
@@ -364,23 +331,19 @@ pub(super) fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Opt
         let title = reader.read_cache_string().ok()?;
         let creator = reader.read_cache_string().ok()?;
         let tags = reader.read_cache_string().ok()?;
-        let (artist_unicode, title_unicode, source) = if v3 {
-            (reader.read_cache_string().ok()?, reader.read_cache_string().ok()?, reader.read_cache_string().ok()?)
-        } else {
-            let _unicode_terms = reader.read_cache_string().ok()?;
-            Default::default()
-        };
+        let artist_unicode = reader.read_cache_string().ok()?;
+        let title_unicode = reader.read_cache_string().ok()?;
+        let source = reader.read_cache_string().ok()?;
         let diff_count = reader.read_u32().ok()? as usize;
-        let min_diff = if v3 { MIN_SIDX_DIFF_BYTES } else { 9 };
-        if diff_count > reader.remaining() / min_diff {
+        if diff_count > reader.remaining() / MIN_SIDX_DIFF_BYTES {
             return None;
         }
-        let mut diffs = Vec::with_capacity(diff_count.min(reader.remaining() / min_diff));
+        let mut diffs = Vec::with_capacity(diff_count.min(reader.remaining() / MIN_SIDX_DIFF_BYTES));
         for _ in 0..diff_count {
             let version = reader.read_cache_string().ok()?;
             let filename = reader.read_cache_string().ok()?;
             let mode = reader.read_u8().ok()?;
-            let stats = if v3 { read_cache_stats(&mut reader)? } else { DiffStats::default() };
+            let stats = read_cache_stats(&mut reader)?;
             if is_safe_osu_filename(&filename) {
                 diffs.push(CachedDiff { version, filename, mode, stats });
             }
@@ -404,7 +367,7 @@ pub(super) fn decode_cache_bytes(bytes: &[u8], expected_songs_dir: &Path) -> Opt
         }
     }
 
-    Some(LoadedCache { source_kind, osu_db, records, player_name, version })
+    Some(LoadedCache { source_kind, osu_db, records, player_name })
 }
 
 fn read_cache_stats(reader: &mut DbReader) -> Option<DiffStats> {

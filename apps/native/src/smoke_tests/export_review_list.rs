@@ -9,7 +9,7 @@ use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use std::fs;
 
-fn position(harness: &egui_kittest::Harness<'_, crate::Native>) -> f64 {
+pub(super) fn position(harness: &egui_kittest::Harness<'_, crate::Native>) -> f64 {
     harness.state().app.position_ms()
 }
 

@@ -4,7 +4,9 @@
 //! Every journey drives the real `Native::draw_ui` loop via AccessKit queries, real pointer
 //! drags, and real keyboard modifiers/shortcuts (never bypassing via backend mutators).
 
-use super::{CRAMPED_SIZE, CTRL, assert_rect_in_viewport, build_harness, build_harness_with_size, open_copied_map, selection_count, total_hits};
+use super::{
+    CRAMPED_SIZE, CTRL, assert_rect_in_viewport, build_harness, build_harness_with_size, mouse_button, open_copied_map, press, selection_count, total_hits,
+};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
@@ -59,6 +61,25 @@ fn time_left(native: &crate::Native) -> f32 {
 fn volume_lane_mid_y(harness: &Harness<'_, crate::Native>) -> f32 {
     // Bottom layout: 32 px status bar + 45 px overview strip + 160 px volume lane.
     harness.ctx.content_rect().bottom() - 32.0 - 45.0 - 80.0
+}
+
+/// Adds and picks the keysound track "Lead" with `notes` (start in ms, pitch, velocity), each `length_ms` long.
+fn add_lead_track(harness: &mut Harness<'_, crate::Native>, length_ms: f64, notes: [(f64, u8, u8); 3]) {
+    let s = harness.state_mut();
+    s.roll.send(&mut s.app, serde_json::json!({ "kind": "add_track", "name": "Lead" }));
+    let tid = s.roll.summary.as_ref().unwrap().tracks[0].id;
+    s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
+    for (start, pitch, vel) in notes {
+        let end = start + length_ms;
+        let note = serde_json::json!({ "kind": "add_note", "trackId": tid, "startMs": start, "endMs": end, "pitch": pitch, "velocity": vel });
+        s.roll.send(&mut s.app, note);
+    }
+    harness.run_steps(3);
+}
+
+/// The velocity of each note of the picked keysound track.
+fn vels(native: &crate::Native) -> Vec<u8> {
+    native.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect()
 }
 
 fn set_mods(harness: &mut Harness<'_, crate::Native>, mods: egui::Modifiers) {
@@ -126,96 +147,49 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     harness.step();
 
     // 2. Test all 8 vertical Cubase transform modes via real handle drags + single Ctrl+Z undo.
-    // Mode 1: Tilt Left (up -> left rises, right anchored at 80).
-    drag_handle_by_label(&mut harness, "Tilt Left", -35.0, egui::Modifiers::NONE);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] > 40 && v[2] == 80, "Tilt Left up: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-    assert!(!harness.state().app.is_dirty());
-
-    // Mode 2: Alt + Compress Left (down -> left pulled toward mean 60, right anchored at 80).
-    drag_handle_by_label(&mut harness, "Compress Left", 60.0, egui::Modifiers::ALT);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] > 40 && v[0] <= 60 && v[2] == 80, "Compress Left down: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 3: Scale Vertically (up -> all rise proportionally).
-    drag_handle_by_label(&mut harness, "Scale Vertically", -35.0, egui::Modifiers::NONE);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] > 40 && v[1] > 60 && v[2] > 80, "Scale Vertically up: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 4: Move Vertically (up past lane top — C1 unclamped -> uniform shift).
-    drag_handle_by_label(&mut harness, "Move Vertically", -25.0, egui::Modifiers::NONE);
-    let v = moment_volumes(harness.state());
-    let delta = v[0] - 40;
-    assert!(delta > 5 && v[1] - 60 == delta && v[2] - 80 == delta, "Move Vertically: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 5: Alt + Compress Right (down -> right pulled toward mean 60, left anchored at 40).
-    drag_handle_by_label(&mut harness, "Compress Right", 60.0, egui::Modifiers::ALT);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] == 40 && v[2] < 80 && v[2] >= 60, "Compress Right down: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 6: Tilt Right (down -> right drops, left anchored at 40).
-    drag_handle_by_label(&mut harness, "Tilt Right", 35.0, egui::Modifiers::NONE);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] == 40 && v[2] < 80, "Tilt Right down: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 8: Scale Around Absolute Center (52.5%) — drag down collapses toward 52%.
-    drag_handle_by_label(&mut harness, "Scale Around Absolute Center", 80.0, egui::Modifiers::NONE);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] > 40 && v[1] < 60 && v[2] < 80, "Scale Abs Center down: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
-
-    // Mode 9: Alt + Scale Around Relative Center (mean = 60%) — drag down collapses toward 60%.
-    drag_handle_by_label(&mut harness, "Scale Around Relative Center", 80.0, egui::Modifiers::ALT);
-    let v = moment_volumes(harness.state());
-    assert!(v[0] > 40 && v[1] == 60 && v[2] < 80, "Scale Rel Center down: {v:?}");
-    harness.key_press_modifiers(CTRL, egui::Key::Z);
-    harness.run_steps(2);
-    assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80]);
+    type Check = fn(&[i32]) -> bool;
+    let (none, alt) = (egui::Modifiers::NONE, egui::Modifiers::ALT);
+    let modes: [(&str, f32, egui::Modifiers, Check); 8] = [
+        // Up: left rises, right anchored at 80.
+        ("Tilt Left", -35.0, none, |v| v[0] > 40 && v[2] == 80),
+        // Down: left pulled toward mean 60, right anchored at 80.
+        ("Compress Left", 60.0, alt, |v| v[0] > 40 && v[0] <= 60 && v[2] == 80),
+        // Up: all rise proportionally.
+        ("Scale Vertically", -35.0, none, |v| v[0] > 40 && v[1] > 60 && v[2] > 80),
+        // Up past lane top: C1 unclamped, a uniform shift.
+        ("Move Vertically", -25.0, none, |v| v[0] - 40 > 5 && v[1] - 60 == v[0] - 40 && v[2] - 80 == v[0] - 40),
+        // Down: right pulled toward mean 60, left anchored at 40.
+        ("Compress Right", 60.0, alt, |v| v[0] == 40 && v[2] < 80 && v[2] >= 60),
+        // Down: right drops, left anchored at 40.
+        ("Tilt Right", 35.0, none, |v| v[0] == 40 && v[2] < 80),
+        // Down: collapses toward the absolute center (52.5%).
+        ("Scale Around Absolute Center", 80.0, none, |v| v[0] > 40 && v[1] < 60 && v[2] < 80),
+        // Down: collapses toward the relative center (mean = 60%).
+        ("Scale Around Relative Center", 80.0, alt, |v| v[0] > 40 && v[1] == 60 && v[2] < 80),
+    ];
+    for (label, dy, mods, expected) in modes {
+        drag_handle_by_label(&mut harness, label, dy, mods);
+        let v = moment_volumes(harness.state());
+        assert!(expected(&v), "{label}, dragged by {dy}: {v:?}");
+        harness.key_press_modifiers(CTRL, egui::Key::Z);
+        harness.run_steps(2);
+        assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80], "{label}: Ctrl+Z");
+        assert!(!harness.state().app.is_dirty(), "{label}: Ctrl+Z leaves the map clean");
+    }
 
     // 3. Escape mid-drag cancels cleanly without deselecting or dirtying the map (C2).
     let tl_pos = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(tl_pos));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: tl_pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, tl_pos, true);
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(tl_pos.x, tl_pos.y - 45.0)));
     harness.step();
     assert_ne!(moment_volumes(harness.state()), vec![40, 60, 80], "live preview must update");
 
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: egui::pos2(tl_pos.x, tl_pos.y - 45.0),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    press(&mut harness, egui::pos2(tl_pos.x, tl_pos.y - 45.0), false);
+    harness.step();
     assert_eq!(moment_volumes(harness.state()), vec![40, 60, 80], "Esc restores originals");
     assert!(!harness.state().app.is_dirty(), "Esc cancel must leave map clean");
     assert_eq!(selection_count(harness.state()), 3, "Esc cancel must preserve selection");
@@ -224,25 +198,14 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     let tl_mid = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tilt Left").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(tl_mid));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: tl_mid,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, tl_mid, true);
     // Hold Alt mid-drag and drag down 60 px -> Compress Left pulls left bar (40) UP toward mean (60),
     // opposite of Tilt Left dragging down (which would push 40 DOWN)!
     set_mods(&mut harness, egui::Modifiers::ALT);
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(tl_mid.x, tl_mid.y + 60.0)));
     harness.step();
     set_mods(&mut harness, egui::Modifiers::ALT);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: egui::pos2(tl_mid.x, tl_mid.y + 60.0),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::ALT,
-    });
+    mouse_button(&mut harness, egui::pos2(tl_mid.x, tl_mid.y + 60.0), egui::PointerButton::Primary, false, egui::Modifiers::ALT);
     harness.step();
     set_mods(&mut harness, egui::Modifiers::NONE);
     harness.run_steps(2);
@@ -287,13 +250,7 @@ fn space_during_a_volume_stroke_does_not_play() {
     // Press and move, but do not release: the marquee stroke stays open.
     harness.input_mut().events.push(egui::Event::PointerMoved(from));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, from, true);
     harness.input_mut().events.push(egui::Event::PointerMoved(to));
     harness.step();
     harness.get_by_label("Compact toolbar").focus();
@@ -305,13 +262,8 @@ fn space_during_a_volume_stroke_does_not_play() {
     harness.step();
     assert!(!harness.state().app.is_playing(), "Space does not play during a stroke");
     assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: to,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    press(&mut harness, to, false);
+    harness.step();
 }
 
 #[test]
@@ -368,24 +320,7 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     assert!(harness.state().keys_mode);
 
     // Seed one track with 3 notes at 1000, 1500, 2000 ms (velocities 40, 80, 120).
-    let tid = {
-        let s = harness.state_mut();
-        s.roll.send(&mut s.app, serde_json::json!({ "kind": "add_track", "name": "Lead" }));
-        let tid = s.roll.summary.as_ref().unwrap().tracks[0].id;
-        s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
-        for (t, vel) in [(1000.0, 40), (1500.0, 80), (2000.0, 120)] {
-            s.roll.send(
-                &mut s.app,
-                serde_json::json!({
-                    "kind": "add_note", "trackId": tid,
-                    "startMs": t, "endMs": t + 200.0, "pitch": 60, "velocity": vel
-                }),
-            );
-        }
-        tid
-    };
-    let _ = tid;
-    harness.run_steps(3);
+    add_lead_track(&mut harness, 200.0, [(1000.0, 60, 40), (1500.0, 60, 80), (2000.0, 60, 120)]);
 
     // Marquee drag in Keysounds Velocity lane selects all 3 notes and reveals the 5 handles.
     let tl = harness.state().zones.left_inspector.map_or(harness.ctx.content_rect().left(), |r| r.right())
@@ -396,7 +331,6 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     drag_with_mods(&mut harness, egui::pos2(x0, mid_y), egui::pos2(x1, mid_y), egui::Modifiers::NONE);
     assert_eq!(harness.state().roll.selected_notes.len(), 3, "Velocity marquee drag must select all 3 keysound notes");
 
-    let vels = |n: &crate::Native| -> Vec<u8> { n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect() };
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
 
     // Drag Tilt Left handle down -> lowers left note velocity, anchors right note at 120.
@@ -413,25 +347,14 @@ fn keysounds_velocity_marquee_handle_drag_and_undo() {
     let mv_pos = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Move Vertically").rect().center();
     harness.input_mut().events.push(egui::Event::PointerMoved(mv_pos));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: mv_pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, mv_pos, true);
     harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(mv_pos.x, mv_pos.y - 30.0)));
     harness.step();
     assert!(harness.state().roll.vel_handles.is_dragging());
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: egui::pos2(mv_pos.x, mv_pos.y - 30.0),
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    press(&mut harness, egui::pos2(mv_pos.x, mv_pos.y - 30.0), false);
+    harness.step();
     assert!(!harness.state().roll.vel_handles.is_active());
     assert_eq!(harness.state().roll.selected_notes.len(), 3, "Esc cancels drag without deselecting");
     assert_eq!(vels(harness.state()), vec![40, 80, 120]);
@@ -519,36 +442,13 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     let double_click_drag = |harness: &mut Harness<'_, crate::Native>, from: egui::Pos2, to: egui::Pos2| {
         harness.input_mut().events.push(egui::Event::PointerMoved(from));
         harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: from,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: from,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: from,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
+        for pressed in [true, false, true] {
+            press(harness, from, pressed);
+        }
         harness.input_mut().events.push(egui::Event::PointerMoved(to));
         harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos: to,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.run_steps(2);
+        press(harness, to, false);
+        harness.step();
     };
 
     double_click_drag(&mut harness, start_pos, end_pos);
@@ -606,13 +506,7 @@ fn cubase_drum_editor_draw_alt_lane_and_shift_time_via_ui() {
     let p_shift = egui::pos2(x_shift, row1_y);
     harness.input_mut().events.push(egui::Event::PointerMoved(p0));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: p0,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, p0, true);
     set_mods(&mut harness, egui::Modifiers::ALT);
     harness.input_mut().events.push(egui::Event::PointerMoved(p_alt));
     harness.step();
@@ -620,13 +514,8 @@ fn cubase_drum_editor_draw_alt_lane_and_shift_time_via_ui() {
     harness.input_mut().events.push(egui::Event::PointerMoved(p_shift));
     harness.step();
     set_mods(&mut harness, egui::Modifiers::NONE);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: p_shift,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    press(&mut harness, p_shift, false);
+    harness.step();
 
     let row1_hits = &harness.state().lanes.rows[row1_idx].hits_ms;
     assert_eq!(row1_hits.len(), row1_before + 1, "Alt lane move + Shift time shift must place the single hit onto row 1");
@@ -715,27 +604,11 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.state().keys_mode);
-    {
-        let s = harness.state_mut();
-        s.roll.send(&mut s.app, serde_json::json!({ "kind": "add_track", "name": "Lead" }));
-        let tid = s.roll.summary.as_ref().unwrap().tracks[0].id;
-        s.roll.send(&mut s.app, serde_json::json!({ "kind": "select_track", "trackId": tid }));
-        for (ms, pitch, vel) in [(1000.0, 60, 80), (1500.0, 64, 80), (2000.0, 67, 80)] {
-            s.roll.send(
-                &mut s.app,
-                serde_json::json!({
-                    "kind": "add_note", "trackId": tid,
-                    "startMs": ms, "endMs": ms + 250.0, "pitch": pitch, "velocity": vel,
-                }),
-            );
-        }
-    }
-    harness.run_steps(3);
+    add_lead_track(&mut harness, 250.0, [(1000.0, 60, 80), (1500.0, 64, 80), (2000.0, 67, 80)]);
     let ks_tl = harness.state().zones.left_inspector.map_or(harness.ctx.content_rect().left(), |r| r.right())
         + crate::timeline::header_width(harness.ctx.content_rect().width());
     let ks_x0 = ks_tl + harness.state().view.x_of(850.0);
     let ks_x1 = ks_tl + harness.state().view.x_of(2150.0);
-    let vels = |n: &crate::Native| -> Vec<u8> { n.roll.summary.as_ref().unwrap().active().unwrap().notes.iter().map(|note| note.velocity).collect() };
     assert_eq!(vels(harness.state()), vec![80, 80, 80]);
 
     harness.get_by_label("Draw").click();

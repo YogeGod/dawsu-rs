@@ -2,7 +2,6 @@
 //! sound, and a write that stops halfway. The window's own steps are in `open_project`.
 
 use super::no_paths::use_every_path;
-use super::round_trip::wave;
 use super::*;
 use crate::export::{last_export, transaction::settle::Clear};
 use crate::export_manifest::{ExportOwnershipManifest, save_manifest};
@@ -10,6 +9,7 @@ use crate::original_snapshot;
 use crate::pending::{Pending, PendingSample};
 use crate::project_file::to_osu::{self, Affected, Choices, Plan, Request, State};
 use crate::tests::cut_off::{COMPLETE, Stopped, UNSTARTED, look};
+use crate::tests::{keysounds_elsewhere, wave};
 use crate::tick_sounds::put_tick_sound;
 use dawsu_foundation::{SampleSet, digest::sha256_hex};
 use dawsu_hitsounding::tick_render::{TickSound, tick_pairs_at};
@@ -391,11 +391,7 @@ fn a_difficulty_that_stays_is_named_before_it_sounds_different() {
 #[test]
 fn the_keysounds_come_along_and_a_place_that_works_is_never_lost() {
     let mut desk = Desk::new("to-osu-keysounds");
-    let mut keysounds = dawsu_keysounding::KeysoundProject::new("", "Mine");
-    keysounds.document.add_track("Elsewhere", 0, false);
-    let elsewhere = desk.scratch.path("mine.dawsuks");
-    std::fs::write(&elsewhere, keysounds.to_json().unwrap()).unwrap();
-    desk.keysounds = Some(elsewhere);
+    desk.keysounds = Some(keysounds_elsewhere(&desk.scratch));
     desk.export();
     let there = |desk: &Desk| stores::keysounds_path(&desk.computer.roots(), &desk.folder().join("hard.osu"));
     assert!(text(&there(&desk)).contains("Elsewhere"), "also when they are not in dawsu!'s own place");

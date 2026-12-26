@@ -34,7 +34,7 @@ pub(super) struct Brought {
 /// difficulty comes last, and `opened` after the others, so the next open finds the rest.
 pub(super) fn bring(roots: &DataRoots<'_>, search: &Search, plan: &Plan, opened: &Path) -> Result<Brought, String> {
     let folder = opened.parent().ok_or("Missing mapset folder")?;
-    let _here = acquire_for_save(roots.data, folder, true)?;
+    let _here = acquire_for_save(roots.data, folder)?;
     let _there = plan.folder.as_ref().map(|old| lock_old_place(roots, &old.folder)).transpose()?;
     // On a disk that is not connected, the map can still be there.
     let copies = plan.folder.as_ref().is_some_and(|old| !disk_is_there(&old.folder));

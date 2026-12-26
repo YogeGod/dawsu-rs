@@ -48,7 +48,6 @@ pub enum Plays {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sample {
     pub lazer: LegacySample,
-    pub lookup_names: Vec<String>,
     pub plays: Plays,
     pub played_volume: i32,
 }
@@ -203,7 +202,7 @@ pub fn folder_has_bare_hitsound(folder: &FolderIndex, role: Hitsound) -> bool {
 
 fn resolve_with<'a>(sample: &LegacySample, find: impl Fn(&str) -> Option<&'a str>) -> Sample {
     let plays = beatmap_file(sample, find).map(Plays::BeatmapFile).unwrap_or_else(|| Plays::Skin { lookup_names: sample.legacy_lookup_names(false) });
-    Sample { lazer: sample.clone(), lookup_names: sample.lookup_names(), plays, played_volume: played_volume(sample.volume) }
+    Sample { lazer: sample.clone(), plays, played_volume: played_volume(sample.volume) }
 }
 
 fn beatmap_file<'a>(sample: &LegacySample, find: impl Fn(&str) -> Option<&'a str>) -> Option<String> {

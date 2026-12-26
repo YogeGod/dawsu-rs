@@ -432,7 +432,7 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>,
     let p = crate::theme::palette();
     let (caption, time) = match summary {
         Some((count, start)) => (if count == 1 { "1 hit".to_owned() } else { format!("{count} hits") }, clock(start)),
-        None => ("Selection".to_owned(), parse_time(stamp).map(clock).unwrap_or_else(|| short_stamp(stamp))),
+        None => ("Selection".to_owned(), parse_time(stamp).map(clock).unwrap_or_else(|| stamp.to_owned())),
     };
     let pink = p.hit_selection_text(p.ruler);
     let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), pink);
@@ -469,28 +469,6 @@ fn copy_toast(stamp: &str) -> crate::toasts::Input {
 fn chrome_divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 22.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0.0, crate::theme::palette().border);
-}
-
-/// The selection's modding timestamp as the readout shows it: a long combo list is cut after the
-/// last whole number that fits, `00:42:123 (1,2,3,…) -`. Copy takes the full text.
-pub fn short_stamp(stamp: &str) -> String {
-    const LIMIT: usize = 28;
-    let (Some(open), Some(list)) = (stamp.find(" ("), stamp.strip_suffix(") -")) else {
-        return stamp.to_string();
-    };
-    if stamp.chars().count() <= LIMIT {
-        return stamp.to_string();
-    }
-    let mut kept = String::new();
-    for number in list[open + 2..].split(',') {
-        // `time (` + kept + `number,` + `…) -`
-        if !kept.is_empty() && open + 2 + kept.len() + number.len() + 1 + 4 > LIMIT {
-            break;
-        }
-        kept.push_str(number);
-        kept.push(',');
-    }
-    format!("{} ({kept}…) -", &stamp[..open])
 }
 
 /// True while the readout holds typed text, so Space types a space instead of playing.
@@ -554,16 +532,6 @@ mod tests {
         for (ms, combos) in [(42_123.0, &[1u32, 2][..]), (29_582.0, &[][..]), (61_005.0, &[3][..]), (3_599_999.0, &[1, 2, 3, 4][..])] {
             assert_eq!(parse_time(&modding_timestamp(ms, combos)), Some(ms), "{ms} {combos:?}");
         }
-    }
-
-    #[test]
-    fn a_long_combo_list_is_cut_in_the_readout_only() {
-        assert_eq!(short_stamp("00:42:123 (1,2) -"), "00:42:123 (1,2) -");
-        assert_eq!(short_stamp("00:42:123 -"), "00:42:123 -");
-        let long = "00:42:123 (1,2,3,4,5,6,7,8,9,10,11,12) -";
-        let shown = short_stamp(long);
-        assert_eq!(shown, "00:42:123 (1,2,3,4,5,6,…) -");
-        assert!(shown.chars().count() <= 28);
     }
 
     /// IDEA-8 fix round 1: the SELECTION cell is a button that copies the full stamp and says so.

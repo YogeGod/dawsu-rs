@@ -2,58 +2,16 @@
 //! mapper chose Write the copy in the review; leaving it out changes no other file.
 
 use crate::Application;
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use crate::default_copies::tests::{MAP, files, mapset};
+use crate::tests::{standard, wait};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
 use dawsu_hitsounding::copy::CopyOptions;
 use dawsu_test_support::Scratch;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
-const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:DIFF\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
 fn soft_clap() -> SampleIdentity {
-    SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) }
-}
-
-/// A source whose hit at 1000 ms has a custom hitnormal at index 3 (`normal-hitnormal3.wav`) and
-/// a default soft clap drawn on it, and a target with a circle at 1000 ms.
-fn mapset(name: &str) -> (Scratch, Application, PathBuf) {
-    let scratch = Scratch::new(name);
-    std::fs::write(scratch.path("source.osu"), format!("{}256,192,1000,1,0,1:0:3:100:\n", MAP.replace("DIFF", "Source"))).unwrap();
-    std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
-    let mut wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x04\0\0\0".to_vec();
-    wav.extend([0x00, 0x20, 0x00, 0x20]);
-    std::fs::write(scratch.path("normal-hitnormal3.wav"), &wav).unwrap();
-    let source = scratch.path("source.osu").canonicalize().unwrap();
-    let target = scratch.path("target.osu").canonicalize().unwrap();
-    let mut app = Application::headless();
-    let data = source.parent().unwrap().join("data");
-    app.shell.data_root = data.clone();
-    app.doc_session.project_root = Some(data.join("projects"));
-    app.request_open(source);
-    wait(&mut app);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, soft_clap(), 100, 1.0);
-    (scratch, app, target)
-}
-
-fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline, "job did not finish");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// Every file in the mapset folder, by name.
-fn files(scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
-    std::fs::read_dir(scratch.path(""))
-        .unwrap()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap()))
-        .collect()
+    standard(SampleSet::Soft, Hitsound::Clap, 1)
 }
 
 /// The review's one default copy: its file name. The review does not list it to be written.
@@ -93,7 +51,7 @@ fn copy_hitsounds_writes_a_default_copy_only_when_chosen_and_leaving_it_out_chan
         app.copy_hitsounds(vec![target], CopyOptions { leniency: 5.0, ..CopyOptions::default() });
         wait(app);
     };
-    let (left_scratch, mut app, target) = mapset("review-copy-left-out");
+    let (left_scratch, mut app, target) = mapset("review-copy-left-out", soft_clap());
     copy(&mut app, target);
     let name = offered(&app);
     let left = write(&mut app, &left_scratch, &name, false);
@@ -101,7 +59,7 @@ fn copy_hitsounds_writes_a_default_copy_only_when_chosen_and_leaving_it_out_chan
     let untouched = format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"));
     assert_ne!(left["target.osu"], untouched.as_bytes(), "the copy wrote the target");
 
-    let (written_scratch, mut app, target) = mapset("review-copy-written");
+    let (written_scratch, mut app, target) = mapset("review-copy-written", soft_clap());
     copy(&mut app, target);
     assert_eq!(offered(&app), name);
     let mut written = write(&mut app, &written_scratch, &name, true);
@@ -125,7 +83,7 @@ fn generate_writes_a_default_copy_only_when_chosen_and_its_receipt_lists_it_then
         let plan = app.output_review().unwrap_or_else(|| panic!("{:?}", app.shell.error));
         plan.generation.clone().expect("Generate records a receipt")
     };
-    let (left_scratch, mut app, _) = mapset("review-generate-left-out");
+    let (left_scratch, mut app, _) = mapset("review-generate-left-out", soft_clap());
     let receipt = generate(&mut app);
     let name = offered(&app);
     let left = write(&mut app, &left_scratch, &name, false);
@@ -133,7 +91,7 @@ fn generate_writes_a_default_copy_only_when_chosen_and_its_receipt_lists_it_then
     let left_mixes = receipt_mixes(&receipt);
     assert!(!left_mixes.contains(&name), "{left_mixes:?}");
 
-    let (written_scratch, mut app, _) = mapset("review-generate-written");
+    let (written_scratch, mut app, _) = mapset("review-generate-written", soft_clap());
     let receipt = generate(&mut app);
     assert_eq!(offered(&app), name);
     let mut written = write(&mut app, &written_scratch, &name, true);
@@ -149,7 +107,7 @@ fn generate_writes_a_default_copy_only_when_chosen_and_its_receipt_lists_it_then
 
 #[test]
 fn a_new_review_starts_at_leave_it_out_and_choices_need_a_review() {
-    let (_scratch, mut app, target) = mapset("review-copy-fresh");
+    let (_scratch, mut app, target) = mapset("review-copy-fresh", soft_clap());
     app.choose_output_default_copy(None, true);
     assert!(app.output_default_copies().0.is_empty());
     let options = CopyOptions { leniency: 5.0, ..CopyOptions::default() };

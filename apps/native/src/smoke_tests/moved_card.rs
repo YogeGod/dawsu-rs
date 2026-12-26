@@ -1,12 +1,11 @@
 //! The question whether a difficulty was renamed: its words and buttons, and the messages after it.
 
-use super::project_file::{WAIT, shoot};
-use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, settle_jobs, step_until};
+use super::project_file::{WAIT, click, says, shoot};
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
 use dawsu_test_support::Scratch;
-use eframe::egui::{Key, accesskit::Role};
+use eframe::egui::Key;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
 use std::fs;
 use std::path::PathBuf;
 
@@ -40,14 +39,8 @@ fn ask(harness: &mut Harness<'_, Native>, map: PathBuf) {
     assert!(says(harness, TITLE));
 }
 
-fn says(harness: &Harness<'_, Native>, text: &str) -> bool {
-    harness.query_all_by_label_contains(text).next().is_some()
-}
-
-fn click(harness: &mut Harness<'_, Native>, label: &str) {
-    harness.get_by_role_and_label(Role::Button, label).click();
-    harness.run_steps(2);
-    settle_jobs(harness, label);
+fn answer(harness: &mut Harness<'_, Native>, label: &str) {
+    click(harness, label);
     assert!(harness.state().app.moved_question().is_none() && !says(harness, TITLE));
 }
 
@@ -62,7 +55,7 @@ fn yes_opens_the_difficulty_with_its_earlier_work() {
     harness.key_press(Key::Enter);
     harness.run_steps(3);
     assert!(says(&harness, TITLE), "Enter does not answer");
-    click(&mut harness, YES);
+    answer(&mut harness, YES);
     assert_eq!(harness.state().app.song_offset(), -77.0);
     assert!(says(&harness, "Found this difficulty's earlier work"));
     assert!(says(&harness, "It was called [Hard] before. Your lanes, hits and keysounds are here again."));
@@ -74,7 +67,7 @@ fn start_new_opens_it_without_the_earlier_work() {
     let (_, insane) = renamed(&scratch);
     let mut harness = build_harness(&scratch);
     ask(&mut harness, insane);
-    click(&mut harness, NEW);
+    answer(&mut harness, NEW);
     let app = &harness.state().app;
     assert!(app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Insane].osu") && app.song_offset() != -77.0);
     assert!(!says(&harness, "earlier work"));
@@ -87,7 +80,7 @@ fn cancel_and_escape_keep_the_open_difficulty() {
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     ask(&mut harness, insane.clone());
-    click(&mut harness, "Cancel");
+    answer(&mut harness, "Cancel");
     ask(&mut harness, insane);
     harness.key_press(Key::Escape);
     harness.run_steps(3);

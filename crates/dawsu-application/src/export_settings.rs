@@ -267,12 +267,15 @@ mod tests {
             );
         });
         let settings = ExportSettings { pair_samples: true, ..ExportSettings::default() };
-        let plan = crate::output::generate_report(
+        let plan = crate::output::generate_report_with_options_and_format(
             &crate::output::Source::from_document(&d),
             std::path::Path::new(""),
             Some(&settings),
             None,
             false,
+            false,
+            crate::MixFormat::Wav16,
+            Some(&[]),
             &|| false,
             &mut Vec::new(),
             &mut |_, _| {},

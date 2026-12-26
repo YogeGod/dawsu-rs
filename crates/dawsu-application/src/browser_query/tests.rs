@@ -3,7 +3,7 @@ use crate::media_facets::build_facets;
 use crate::media_pool::AudioCodec;
 use dawsu_foundation::Hitsound;
 
-fn entry(rel: &str, len: f64) -> MediaSampleEntry {
+pub(crate) fn entry(rel: &str, len: f64) -> MediaSampleEntry {
     MediaSampleEntry {
         title: None,
         rel_path: rel.into(),

@@ -172,8 +172,8 @@ pub use mixer_fx::{
     AbBank, AvailableEffectView, FxSlotConfig, FxSlotView, MAX_INSERTS_PER_STRIP, MixerFxManager, MixerFxSession, MixerFxSnapshot, normalize_strip_key,
 };
 pub use vst3::{
-    BounceFormat, BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip, VelocityExportMode, Vst3BounceJob,
-    Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3ScanReport, plan_vst3_drum_export,
+    BounceOptions, BounceOutput, LoadedPluginSummary, MidiPreviewNote, PluginRole, ScanSkip, VelocityExportMode, Vst3BounceJob, Vst3DrumExportPlan,
+    Vst3DrumHit, Vst3Error, Vst3HitAssignment, Vst3Manager, Vst3ScanReport, plan_vst3_drum_export,
 };
 mod drum_guide_preferences;
 mod preferences;
@@ -208,7 +208,7 @@ pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
-pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin, Stale};
+pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::SnapshotPreview;
@@ -217,7 +217,7 @@ pub use project::{HsStarterMode, LaneLayout};
 pub use recovery::{AUTOSAVE_INTERVAL_CHOICES, DEFAULT_AUTOSAVE_INTERVAL_SECS, RecoveryOffer, autosave_due, normalize_autosave_interval_secs};
 pub use sample_checks::{FixedWav, SampleHealthIssue, SampleHealthReport};
 pub use sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
-pub use waveform::{WaveBin, build_pyramid_levels, pool_wave_bins_r4};
+pub use waveform::WaveBin;
 
 #[cfg(test)]
 use dawsu_audio::AudioClip;

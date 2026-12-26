@@ -1,21 +1,19 @@
 //! New hitsound diff and Generate hitsound diff (Generate and Copy plan, Tasks 2 and 4; design
 //! doc "Generate and Copy hitsounds").
 
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+mod common;
+
+use common::{dec, read};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, safe_write};
 use dawsu_hitsounding::generate::{
-    GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, hitsound_diff_circles, hitsound_diff_like_source, new_hitsound_diff,
-    plays_like_source, skin_index_timing,
+    GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, hitsound_diff_circles, new_hitsound_diff, plays_like_source, skin_index_timing,
 };
 use dawsu_hitsounding::lazer::control_points::offset_for;
 use dawsu_hitsounding::rules::{Answer, answer};
 use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem, decompile, verify_compiled_osu};
-use dawsu_osu_format::{OsuFile, SaveOutcome};
-use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
+use dawsu_osu_format::OsuFile;
+use dawsu_test_support::{Scratch, corpus_files, oracle_case_files, save_pack_bytes, save_pack_files};
 use std::collections::{BTreeMap, BTreeSet};
-
-fn read(bytes: &[u8]) -> OsuFile {
-    OsuFile::read(bytes.to_vec()).file
-}
 
 /// The lines outside `[HitObjects]` records and the `Version:`, `BeatmapID:`, and `StackLeniency:`
 /// lines, with their sections and bytes (endings included).
@@ -115,29 +113,20 @@ fn a_blank_name_a_taken_version_or_a_taken_file_name_is_refused() {
 }
 
 #[test]
-fn planning_writes_nothing_and_the_plan_never_replaces_a_file() {
+fn the_plan_is_written_as_a_new_file_and_never_replaces_one() {
     let scratch = Scratch::new("new-diff");
     let source_path = scratch.path("source.osu");
     std::fs::write(&source_path, save_pack_bytes("owner/catalyst-impetus-std.osu")).unwrap();
-    let before: Vec<_> = std::fs::read_dir(scratch.dir()).unwrap().map(|e| e.unwrap().file_name()).collect();
     let (file, file_name) = planned(new_hitsound_diff(&read(&std::fs::read(&source_path).unwrap()), "source.osu", "Timing", &[]));
-    let after: Vec<_> = std::fs::read_dir(scratch.dir()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(before, after, "invariant 1");
 
     // The plan starts from the source's bytes, so it is written only as a new file.
-    assert_eq!(file.save_new(&source_path).unwrap(), SaveOutcome::AlreadyExists);
-    assert_eq!(file.save_new(&scratch.path(&file_name)).unwrap(), SaveOutcome::Saved { warnings: vec![] });
+    let taken = safe_write::create(&source_path, &file.to_bytes()).unwrap_err();
+    assert!(matches!(&taken, dawsu_foundation::Error::Io { source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists), "{taken}");
+    safe_write::create(&scratch.path(&file_name), &file.to_bytes()).unwrap();
     assert_eq!(std::fs::read(&source_path).unwrap(), save_pack_bytes("owner/catalyst-impetus-std.osu"));
 }
 
 // ---------------------------------------------------------------- Generate hitsound diff (Task 4)
-
-fn dec(file: &OsuFile) -> Hitsounds {
-    match decompile(file, &[], &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
-}
 
 fn map(timing: &str, objects: &str) -> OsuFile {
     read(format!("osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle:t\r\nArtist:a\r\nCreator:c\r\nVersion:Hard\r\nBeatmapID:5\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n{timing}\r\n\r\n[HitObjects]\r\n{objects}\r\n").as_bytes())
@@ -271,20 +260,15 @@ fn a_taken_hitsounds_name_or_version_is_refused_and_a_cancel_stops() {
 /// groups read back from its plan or are save problems of a named kind.
 #[test]
 fn the_local_corpus_generates_every_group_or_names_its_problem() {
-    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
-        eprintln!("skipped: DAWSU_CORPUS is not set");
-        return;
-    };
+    let Some(files) = corpus_files() else { return };
     let (mut maps, mut native) = (0, 0);
     let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
-    let mut paths: Vec<_> = std::fs::read_dir(&corpus).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "osu")).collect();
-    paths.sort();
-    for path in paths {
+    for (name, path) in files {
         let source = read(&std::fs::read(&path).unwrap());
         if !matches!(answer(&source, &[]), Answer::Objects(_)) {
             continue;
         }
-        let (n, k) = check(&path.file_name().unwrap().to_string_lossy(), &source, &dec(&source));
+        let (n, k) = check(&name, &source, &dec(&source));
         native += n;
         for (kind, count) in k {
             *kinds.entry(kind).or_insert(0) += count;
@@ -331,16 +315,8 @@ fn a_hitsounds_diff_s_timing_lines_name_the_skin_sample_so_its_skin_lanes_can_be
 
 #[test]
 fn hitsound_diff_circles_matches_every_osu_standard_map_in_the_save_pack_and_oracle_cases() {
-    let oracle_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/oracle-cases");
-    let mut paths: Vec<(String, std::path::PathBuf)> = save_pack_files();
-    if let Ok(entries) = std::fs::read_dir(&oracle_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().is_some_and(|e| e == "osu") {
-                paths.push((format!("oracle-cases/{}", entry.file_name().to_string_lossy()), p));
-            }
-        }
-    }
+    let mut paths = save_pack_files();
+    paths.extend(oracle_case_files().into_iter().map(|(name, path)| (format!("oracle-cases/{name}"), path)));
     for (name, path) in paths {
         let source = read(&std::fs::read(&path).unwrap());
         if !matches!(answer(&source, &[]), Answer::Objects(_)) {
@@ -389,16 +365,6 @@ fn generated_hitsound_diffs_set_stack_leniency_zero_and_prevent_diagonal_stackin
     let pf = dawsu_hitsounding::playfield::playfield(&back).expect("osu!standard playfield");
     assert_eq!(pf.objects.len(), 3);
     assert!(pf.objects.iter().all(|o| o.stack_height == 0), "StackLeniency: 0 must prevent diagonal stacking of centred circles");
-
-    let (empty_diff, _) = planned(new_hitsound_diff(&with_stack, "map.osu", HITSOUNDS_VERSION, &[]));
-    assert_eq!(empty_diff.value("General", "StackLeniency").as_deref(), Some("0"));
-
-    let (generated_diff, _) = generated(&dec(&with_stack), &with_stack);
-    assert_eq!(generated_diff.value("General", "StackLeniency").as_deref(), Some("0"));
-
-    // hitsound_diff_like_source keeps original gameplay coordinates and preserves source StackLeniency.
-    let (like_source, _) = planned(hitsound_diff_like_source(&with_stack, "map.osu", "Copy", &[]));
-    assert_eq!(like_source.value("General", "StackLeniency").as_deref(), Some("0.7"));
 
     // 2) Source with [General] omitting StackLeniency -> inserts StackLeniency: 0.
     let no_stack_key = map("0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:");

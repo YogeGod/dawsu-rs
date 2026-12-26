@@ -152,23 +152,12 @@ pub(super) fn build_status(document: &Document, layer: Option<&SharedBaseLayer>)
     let key = diff_key(document);
     let overrides = layer.overrides_by_diff.get(&key);
     let current_diff_overrides = overrides.map_or(0, BTreeSet::len);
-    let index = ObjectTimeIndex::from_hitsounds(document.composer.hitsounds());
-    let mut current_diff_inherited = 0usize;
-    for moment in &layer.moments {
-        if let Some((_, matched_ms)) = index.find_nearest(moment.time_ms, DEFAULT_LENIENCY_MS) {
-            let is_overridden = overrides.is_some_and(|set| set.contains(&matched_ms) || set.contains(&moment.time_ms));
-            if !is_overridden {
-                current_diff_inherited += 1;
-            }
-        }
-    }
     SharedBaseStatus {
         enabled: layer.enabled,
         has_base: !layer.moments.is_empty(),
         source_difficulty: layer.source_difficulty.clone(),
         base_moment_count: layer.moments.len(),
         current_diff_overrides,
-        current_diff_inherited,
     }
 }
 

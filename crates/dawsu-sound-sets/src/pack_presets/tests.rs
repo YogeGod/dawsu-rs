@@ -1,14 +1,9 @@
 use super::*;
 use dawsu_hitsounding::drums::read_dawsudrum;
+use std::fs;
+use std::path::Path;
 
 const CREDITS: &str = include_str!("../../hitsound-packs/CREDITS.md");
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("dawsu-pack-presets-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
 
 fn preset(samples: &str) -> String {
     format!(
@@ -127,57 +122,18 @@ fn the_drum_map_names_each_slot_once_with_fixed_ids() {
 }
 
 #[test]
-fn find_files_matches_names_in_any_case_other_extensions_and_one_subfolder() {
-    let dir = scratch("find");
-    fs::create_dir_all(dir.join("Drums")).unwrap();
-    fs::write(dir.join("KICK.WAV"), b"x").unwrap();
-    fs::write(dir.join("Drums").join("snare.ogg"), b"x").unwrap();
-    let p = read_pack_preset(&preset(
-        r#"{"file":"Kick.wav","role":"Kick","slot":"drum-hitnormal"},{"file":"drums/Snare.wav","role":"Snare","slot":"soft-hitclap"},{"file":"Crash.wav","role":"Crash","slot":"soft-hitfinish"}"#,
-    ))
-    .unwrap();
-    let files = p.find_files(&dir);
-    assert_eq!(files.found, vec![("drum-hitnormal".to_string(), dir.join("KICK.WAV")), ("soft-hitclap".to_string(), dir.join("Drums").join("snare.ogg"))]);
-    assert_eq!(files.missing, vec!["Crash.wav".to_string()]);
-    assert_eq!(p.find_files(&dir.join("not-there")).missing.len(), 3, "a missing folder finds nothing");
-    let unseen = read_pack_preset(&preset(r#"{"role":"Kick","slot":"drum-hitnormal"},{"role":"Crash","slot":"soft-hitfinish"}"#)).unwrap();
-    fs::write(dir.join("Drum-HitNormal.ogg"), b"x").unwrap();
-    let files = unseen.find_files(&dir);
-    assert_eq!(files.found, vec![("drum-hitnormal".to_string(), dir.join("Drum-HitNormal.ogg"))], "no file name: the slot's own name");
-    assert_eq!(files.missing, vec!["soft-hitfinish.wav".to_string()]);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn find_files_takes_the_extension_from_the_file_name_not_a_dotted_folder() {
-    let dir = scratch("dotted");
-    fs::create_dir_all(dir.join("v1.2")).unwrap();
-    fs::write(dir.join("v1.2").join("kick.ogg"), b"x").unwrap();
-    let p = read_pack_preset(&preset(r#"{"file":"v1.2/Kick","role":"Kick","slot":"drum-hitnormal"}"#)).unwrap();
-    let files = p.find_files(&dir);
-    assert_eq!(files.found, vec![("drum-hitnormal".to_string(), dir.join("v1.2").join("kick.ogg"))]);
-    assert!(files.missing.is_empty());
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn both_lasse_presets_find_every_file_in_his_starter_pack_as_he_ships_it() {
-    // The file list of `hitsounding_starter_pack.zip` (March 2020), audio replaced by empty files.
-    let dir = scratch("lasse");
-    fs::create_dir_all(dir.join("useful defaults")).unwrap();
-    for name in ["all purpose clap", "cymbal_a", "cymbal_b", "cymbal_c", "kick_a", "kick_b", "kick_c", "snare_a", "snare_b", "snare_c"] {
-        fs::write(dir.join(format!("{name}.wav")), b"").unwrap();
-    }
-    for name in ["drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle"] {
-        fs::write(dir.join("useful defaults").join(format!("{name}.wav")), b"").unwrap();
-    }
+fn both_lasse_presets_name_only_files_in_his_starter_pack_as_he_ships_it() {
+    // The file list of `hitsounding_starter_pack.zip` (March 2020), without `.wav`.
+    let top = ["all purpose clap", "cymbal_a", "cymbal_b", "cymbal_c", "kick_a", "kick_b", "kick_c", "snare_a", "snare_b", "snare_c"];
+    let useful_defaults = ["drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle"];
     for id in ["lasse-technique-1", "lasse-technique-2"] {
         let p = built_in_pack_presets().into_iter().find(|p| p.id == id).unwrap();
-        let files = p.find_files(&dir);
-        assert!(files.missing.is_empty(), "{id} misses {:?}", files.missing);
-        assert_eq!(files.found.len(), p.samples.len(), "{id}");
+        for file in p.samples.iter().map(|s| s.file.as_deref().unwrap()) {
+            let name = file.strip_suffix(".wav").unwrap();
+            let shipped = name.strip_prefix("useful defaults/").map_or(top.contains(&name), |name| useful_defaults.contains(&name));
+            assert!(shipped, "{id}: {file}");
+        }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 /// Writes each pack's drum map from its `.json` file (`hitsound-packs/CREDITS.md`, "Changing a preset").

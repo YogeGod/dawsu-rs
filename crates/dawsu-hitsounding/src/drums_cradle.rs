@@ -48,8 +48,6 @@ pub struct CradleKitGroup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CradleKit {
     pub plugin_name: Option<String>,
-    pub company_name: Option<String>,
-    pub bundle_identifier: Option<String>,
     pub groups: Vec<CradleKitGroup>,
 }
 
@@ -108,7 +106,7 @@ pub fn parse_cradle_lua_text(text: &str) -> Option<CradleKit> {
         return None;
     }
     let mut parser = LuaParser::new(text);
-    let mut project = ProjectInfo::default();
+    let mut plugin_name: Option<String> = None;
     let mut samplers: Vec<RawSampler> = Vec::new();
     let mut midi_mapping: HashMap<String, u8> = HashMap::new();
 
@@ -122,7 +120,7 @@ pub fn parse_cradle_lua_text(text: &str) -> Option<CradleKit> {
             break;
         }
         if parser.peek_char() == Some('{') {
-            if !parser.parse_top_table(&mut project, &mut samplers, &mut midi_mapping, 0) {
+            if !parser.parse_top_table(&mut plugin_name, &mut samplers, &mut midi_mapping, 0) {
                 break;
             }
         } else if !parser.skip_value(0) {
@@ -134,14 +132,7 @@ pub fn parse_cradle_lua_text(text: &str) -> Option<CradleKit> {
     if groups.is_empty() {
         return None;
     }
-    Some(CradleKit { plugin_name: project.name, company_name: project.company_name, bundle_identifier: project.bundle_identifier, groups })
-}
-
-#[derive(Default)]
-struct ProjectInfo {
-    name: Option<String>,
-    company_name: Option<String>,
-    bundle_identifier: Option<String>,
+    Some(CradleKit { plugin_name, groups })
 }
 
 struct RawSampler {
@@ -505,26 +496,12 @@ impl<'a> LuaParser<'a> {
         }
     }
 
-    fn parse_top_table(&mut self, project: &mut ProjectInfo, samplers: &mut Vec<RawSampler>, midi_mapping: &mut HashMap<String, u8>, depth: usize) -> bool {
+    fn parse_top_table(&mut self, name: &mut Option<String>, samplers: &mut Vec<RawSampler>, midi_mapping: &mut HashMap<String, u8>, depth: usize) -> bool {
         self.parse_table(depth, |p, key| match key.as_deref() {
             Some("name") => p.parse_string().map_or_else(
                 || p.skip_value(depth + 1),
                 |s| {
-                    project.name.get_or_insert(s);
-                    true
-                },
-            ),
-            Some("companyName") => p.parse_string().map_or_else(
-                || p.skip_value(depth + 1),
-                |s| {
-                    project.company_name = Some(s);
-                    true
-                },
-            ),
-            Some("bundleIdentifier") => p.parse_string().map_or_else(
-                || p.skip_value(depth + 1),
-                |s| {
-                    project.bundle_identifier = Some(s);
+                    name.get_or_insert(s);
                     true
                 },
             ),

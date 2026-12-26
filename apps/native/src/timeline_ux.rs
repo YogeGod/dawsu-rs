@@ -703,7 +703,6 @@ mod tests {
         assert_eq!(effective_tool(ToolKind::Erase, true), ToolKind::Draw);
         for tool in ToolKind::ALL {
             assert!(!tool_icon_name(tool).is_empty());
-            let _ = tool_cursor_icon(tool);
         }
     }
 

@@ -3,7 +3,6 @@
 //! Treats `DAWSU_CORPUS` strictly read-only and never touches live osu! `Songs/` folders.
 
 use dawsu_test_support::Scratch;
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -69,9 +68,6 @@ pub(crate) fn index_osu_files(root: &Path) -> Vec<PathBuf> {
             let Ok(ft) = entry.file_type() else {
                 continue;
             };
-            if ft.is_symlink() {
-                continue;
-            }
             let path = entry.path();
             if ft.is_dir() {
                 stack.push(path);
@@ -109,20 +105,6 @@ pub(crate) fn sample_paths(pool: &[PathBuf], count: usize, seed: u64) -> Vec<Pat
     indices.into_iter().take(take).map(|i| pool[i].clone()).collect()
 }
 
-/// Controls what minimal files are staged into `Scratch` alongside the primary `.osu`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct StageOptions {
-    pub(crate) copy_siblings: bool,
-    pub(crate) copy_osb: bool,
-    pub(crate) copy_referenced_samples: bool,
-}
-
-impl Default for StageOptions {
-    fn default() -> Self {
-        Self { copy_siblings: true, copy_osb: false, copy_referenced_samples: false }
-    }
-}
-
 /// Result of staging a read-only corpus mapset into an isolated `Scratch` subfolder.
 pub(crate) struct StagedMapset {
     pub(crate) source_osu: PathBuf,
@@ -131,9 +113,9 @@ pub(crate) struct StagedMapset {
     pub(crate) dir: PathBuf,
 }
 
-/// Copies only the selected `.osu` (and optionally sibling `.osu` diffs, `.osb`, or referenced
-/// hitsound samples) into `scratch/sub_dir`. Never copies videos, backgrounds, or unused media.
-pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path, opts: StageOptions) -> StagedMapset {
+/// Copies only the selected `.osu` and its sibling `.osu` diffs into `scratch/sub_dir`. Never copies
+/// videos, backgrounds, or other media.
+pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path) -> StagedMapset {
     let dir = scratch.path(sub_dir);
     fs::create_dir_all(&dir).expect("create staged mapset dir");
 
@@ -146,7 +128,6 @@ pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path, 
         && let Ok(entries) = fs::read_dir(parent)
     {
         let mut sibling_sources = Vec::new();
-        let mut osb_sources = Vec::new();
         for entry in entries.flatten() {
             let Ok(ft) = entry.file_type() else {
                 continue;
@@ -158,10 +139,8 @@ pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path, 
             if p == source_osu {
                 continue;
             }
-            if opts.copy_siblings && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
                 sibling_sources.push(p);
-            } else if opts.copy_osb && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osb")) {
-                osb_sources.push(p);
             }
         }
         sibling_sources.sort();
@@ -172,88 +151,9 @@ pub(crate) fn stage_mapset(scratch: &Scratch, sub_dir: &str, source_osu: &Path, 
                 staged_siblings.push(dst);
             }
         }
-        osb_sources.sort();
-        for src in osb_sources {
-            if let Some(name) = src.file_name() {
-                let dst = dir.join(name);
-                fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copy .osb {}: {e}", src.display()));
-            }
-        }
-        if opts.copy_referenced_samples {
-            stage_referenced_samples(parent, &dir, &staged_osu);
-        }
     }
 
     StagedMapset { source_osu: source_osu.to_path_buf(), staged_osu, staged_siblings, dir }
-}
-
-fn stage_referenced_samples(src_root: &Path, dst_root: &Path, osu_path: &Path) {
-    let Ok(bytes) = fs::read(osu_path) else {
-        return;
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    let mut section = "";
-    let mut refs = HashSet::new();
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line;
-            continue;
-        }
-        if section == "[HitObjects]" {
-            // Last colon-separated field of the trailing hitSample tuple is optional filename.
-            if let Some(last_comma) = line.rsplit(',').next()
-                && let Some(file) = last_comma.rsplit(':').next()
-            {
-                let trimmed = file.trim().trim_matches('"');
-                if is_audio_sample_ref(trimmed) {
-                    refs.insert(trimmed.to_string());
-                }
-            }
-        } else if section == "[Events]" && (line.starts_with("Sample,") || line.starts_with("5,")) {
-            let parts: Vec<&str> = line.split(',').collect();
-            if let Some(raw_file) = parts.get(3) {
-                let trimmed = raw_file.trim().trim_matches('"');
-                if is_audio_sample_ref(trimmed) {
-                    refs.insert(trimmed.to_string());
-                }
-            }
-        }
-    }
-    for rel in refs {
-        let rel_path = Path::new(&rel);
-        if !is_safe_relative_sample_path(rel_path) {
-            continue;
-        }
-        let src = src_root.join(rel_path);
-        if src.is_file() {
-            let dst = dst_root.join(rel_path);
-            if let Some(parent) = dst.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::copy(&src, &dst);
-        }
-    }
-}
-
-fn is_safe_relative_sample_path(path: &Path) -> bool {
-    let mut has_normal = false;
-    for comp in path.components() {
-        match comp {
-            std::path::Component::Normal(_) => has_normal = true,
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_) => return false,
-        }
-    }
-    has_normal
-}
-
-fn is_audio_sample_ref(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("");
-    ext.eq_ignore_ascii_case("wav") || ext.eq_ignore_ascii_case("ogg") || ext.eq_ignore_ascii_case("mp3")
 }
 
 /// Formats a copy-pasteable 1-command replay string for a sampled corpus run.
@@ -295,21 +195,11 @@ mod tests {
         assert_eq!(s1.len(), 2);
         assert_ne!(s1[0], s1[1]);
 
-        let staged = stage_mapset(&scratch, "staged-a", &a1, StageOptions::default());
+        let staged = stage_mapset(&scratch, "staged-a", &a1);
         assert!(staged.staged_osu.is_file());
         assert_eq!(staged.staged_siblings.len(), 1);
         assert!(!staged.dir.join("video.mp4").exists(), "never copy videos");
         assert!(!staged.dir.join("bg.jpg").exists(), "never copy backgrounds");
         assert!(!staged.dir.join("Artist - Song A.osb").exists(), "skip .osb by default");
-
-        assert!(is_safe_relative_sample_path(Path::new("kick.wav")));
-        assert!(is_safe_relative_sample_path(Path::new("samples/kick.wav")));
-        assert!(!is_safe_relative_sample_path(Path::new("../escape.wav")));
-        assert!(!is_safe_relative_sample_path(Path::new("/rooted.wav")));
-        #[cfg(windows)]
-        {
-            assert!(!is_safe_relative_sample_path(Path::new(r"\rooted.wav")));
-            assert!(!is_safe_relative_sample_path(Path::new(r"C:drive.wav")));
-        }
     }
 }

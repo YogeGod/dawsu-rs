@@ -314,7 +314,8 @@ mod tests {
     use super::*;
     use crate::copy::TargetPlan;
     use crate::model::MomentId;
-    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use crate::test_hits::std as std_lane;
+    use dawsu_foundation::{Hitsound, SampleSet};
 
     fn read(text: &str) -> OsuFile {
         OsuFile::read(text.as_bytes().to_vec()).file
@@ -360,10 +361,6 @@ mod tests {
             },
             other => panic!("{other:?}"),
         }
-    }
-
-    fn std_lane(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
-        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
     }
 
     const PLAIN: &str = "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:";
@@ -442,6 +439,9 @@ mod tests {
         let f = &r.findings[0];
         assert_eq!((f.kind, f.volume, f.mixed_gains), (FindingKind::VolumeOnly, Some((40, 80)), false));
         assert!(f.add.is_empty() && f.remove.is_empty());
+        assert!(r.is_clean(), "another volume alone does not block clean");
+        assert!(r.import_would_change());
+        assert_eq!(r.discrepancies(), 0);
     }
 
     #[test]
@@ -475,6 +475,9 @@ mod tests {
         assert_eq!(r.compared + r.pile_ups.len() + r.not_checked, r.covered);
         assert!(r.findings.is_empty(), "the blocked moment is not compared: {r:?}");
         assert!(r.pile_ups.is_empty());
+        assert_eq!(r.missing + r.extra + r.child_only + r.unresolved_pile_ups(), 0, "nothing else to flag: {r:?}");
+        assert!(!r.is_clean());
+        assert!(!r.import_would_change(), "Copy refuses the plan while a blocking problem is left");
     }
 
     #[test]
@@ -488,6 +491,10 @@ mod tests {
         assert_eq!((r.blocking, r.not_checked, r.compared), (0, 0, 1));
         assert_eq!(r.compared + r.pile_ups.len() + r.not_checked, r.covered);
         assert!(r.findings.is_empty(), "a pile-up is never compared as Missing or Extra: {r:?}");
+        assert_eq!((r.unresolved_pile_ups(), r.missing, r.extra, r.child_only, r.blocking), (1, 0, 0, 0, 0), "{r:?}");
+        assert!(!r.is_clean());
+        assert!(r.import_would_change());
+        assert_eq!(r.discrepancies(), 1);
     }
 
     #[test]
@@ -560,49 +567,10 @@ mod tests {
         assert!(matches!(f.place, Place::SliderNode { node: 1, .. }), "{f:?}");
         assert!(f.add.is_empty());
         assert!(f.remove.contains(&std_lane(SampleSet::Soft, Hitsound::Clap, 1)), "{f:?}");
-    }
-
-    #[test]
-    fn row_with_only_child_only_extras_is_not_clean_and_import_would_not_change_it() {
-        let r = report(&map(MASTER_NO_TAIL), &child_with_tail(8, "0:0"));
         assert!(!r.is_clean(), "{r:?}");
         assert!(!r.import_would_change(), "Import keeps child-only sounds: {r:?}");
         assert!(!r.nothing_to_compare());
         assert_eq!(r.discrepancies(), 1);
-    }
-
-    #[test]
-    fn blocking_problem_blocks_clean() {
-        let file = map("100,100,1000,2,0,L|101:100,3,1");
-        let mut master = dec(&file, &[]);
-        let node1 = master.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 1, .. })).unwrap();
-        master.set_volume(MomentId(node1), 77);
-        let r = report_with(&master, &file, &file, &[]);
-        assert_eq!(r.blocking, 1, "{r:?}");
-        assert_eq!(r.missing + r.extra + r.child_only + r.unresolved_pile_ups(), 0, "nothing else to flag: {r:?}");
-        assert!(!r.is_clean());
-        assert!(!r.import_would_change(), "Copy refuses the plan while a blocking problem is left");
-    }
-
-    #[test]
-    fn unresolved_pile_up_blocks_clean() {
-        let master = map("256,192,1000,1,0,0:0:0:0:\r\n300,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
-        let r = report(&master, &map(PLAIN));
-        assert_eq!((r.unresolved_pile_ups(), r.missing, r.extra, r.child_only, r.blocking), (1, 0, 0, 0, 0), "{r:?}");
-        assert!(!r.is_clean());
-        assert!(r.import_would_change());
-        assert_eq!(r.discrepancies(), 1);
-    }
-
-    #[test]
-    fn volume_only_does_not_block_clean_but_import_would_change_it() {
-        let master = map("256,192,1000,1,0,0:0:0:80:\r\n256,192,2000,1,0,0:0:0:0:");
-        let child = map("256,192,1000,1,0,0:0:0:40:\r\n256,192,2000,1,0,0:0:0:0:");
-        let r = report(&master, &child);
-        assert_eq!(r.volume_only, 1, "{r:?}");
-        assert!(r.is_clean());
-        assert!(r.import_would_change());
-        assert_eq!(r.discrepancies(), 0);
     }
 
     #[test]

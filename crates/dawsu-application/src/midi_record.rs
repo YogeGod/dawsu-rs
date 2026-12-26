@@ -146,7 +146,7 @@ impl MidiListener {
 /// Bounded circular buffer preserving recent unarmed MIDI notes and keyboard taps.
 #[derive(Debug, Default)]
 pub struct RetrospectiveRing {
-    midi: VecDeque<RecordedMidiNote>,
+    pub(crate) midi: VecDeque<RecordedMidiNote>,
     pub(crate) lanes: VecDeque<Option<SampleIdentity>>,
     taps: VecDeque<RecordedTap>,
 }
@@ -171,10 +171,6 @@ impl RetrospectiveRing {
             self.taps.pop_front();
         }
         self.taps.push_back(tap);
-    }
-
-    pub fn midi_len(&self) -> usize {
-        self.midi.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -312,24 +308,8 @@ impl MidiRecorder {
         Ok(name)
     }
 
-    /// Disarms MIDI recording after draining queued events while keeping `listener` open.
-    pub fn disarm(&mut self) -> Vec<RecordedMidiNote> {
-        if let Some((last_now, last_pos, last_playing, last_speed)) = self.last_clock {
-            let now = Instant::now();
-            let elapsed_ms = if last_playing { now.saturating_duration_since(last_now).as_secs_f64() * 1000.0 * last_speed } else { 0.0 };
-            let _ = self.poll_with_clock(last_pos + elapsed_ms, last_playing, last_speed, now);
-        }
-        self.armed = false;
-        self.last_clock = None;
-        std::mem::take(&mut self.recorded)
-    }
-
-    /// Disarms MIDI recording after draining queued events against the exact current playback clock.
-    pub fn disarm_with_clock(&mut self, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
-        self.disarm_with_snapshot(None, position_ms, playing, speed)
-    }
-
-    /// Disarms MIDI recording using an optional audio-callback DLL [`ClockSnapshot`].
+    /// Disarms MIDI recording after draining queued events against the exact current playback clock
+    /// (an optional audio-callback DLL [`ClockSnapshot`]), while keeping `listener` open.
     pub fn disarm_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
         self.unheard = self.poll_with_snapshot(snapshot, position_ms, playing, speed, Instant::now());
         if playing {
@@ -340,18 +320,8 @@ impl MidiRecorder {
         std::mem::take(&mut self.recorded)
     }
 
-    /// Drains live MIDI input events at `1.0Ã—` playback speed.
-    pub fn poll(&mut self, position_ms: f64, playing: bool) -> Vec<MidiInputEvent> {
-        self.poll_with_clock(position_ms, playing, 1.0, Instant::now())
-    }
-
-    /// Drains live MIDI input events using linear fallback timing (`poll_with_snapshot(None, ...)`).
-    pub fn poll_with_clock(&mut self, position_ms: f64, playing: bool, speed: f64, now: Instant) -> Vec<MidiInputEvent> {
-        self.poll_with_snapshot(None, position_ms, playing, speed, now)
-    }
-
     /// Drains live MIDI input events using the audio callback's DLL [`ClockSnapshot`] when
-    /// available, updating both the continuous [`RetrospectiveRing`] and armed buffer.
+    /// available (linear timing without one), updating both the continuous [`RetrospectiveRing`] and armed buffer.
     pub fn poll_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64, now: Instant) -> Vec<MidiInputEvent> {
         let eff_speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
         let prev_clock = self.last_clock;
@@ -503,10 +473,6 @@ fn map_pitch_to_lane(pitch: u8, note_to_lane: &HashMap<u8, SampleIdentity>) -> O
 pub(crate) mod routing;
 
 /// Commits recorded MIDI notes into `composer` as a single `"Record MIDI"` undo step.
-pub fn commit_to_composer(notes: &[RecordedMidiNote], composer: &mut Composer, drum_map: Option<&DrumMap>, snap_divisor: Option<u32>) -> Result<usize, String> {
-    record_notes(notes, composer, drum_map, snap_divisor, None)
-}
-
 pub(crate) fn record_notes(
     notes: &[RecordedMidiNote],
     composer: &mut Composer,
@@ -608,10 +574,6 @@ fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, plan
 /// Commits live keyboard lane taps into `composer` as a single `"Record taps"` undo step,
 /// respecting the composer's active snap mode (Grid, Grid relative, Objects, or Snap off)
 /// and preserving each tap's recorded volume.
-pub fn commit_taps_to_composer(taps: &[RecordedTap], composer: &mut Composer) -> Result<usize, String> {
-    record_taps(taps, composer, None)
-}
-
 pub(crate) fn record_taps(taps: &[RecordedTap], composer: &mut Composer, routes: Option<&routing::Routes>) -> Result<usize, String> {
     if taps.is_empty() {
         return Ok(0);
@@ -637,16 +599,6 @@ fn capture_time(composer: &Composer, raw: f64, grid: Option<u32>, routes: Option
 
 /// Commits buffered retrospective MIDI notes and keyboard taps together into `composer` as
 /// a single `"Capture retrospective"` Undo step.
-pub fn commit_retrospective_to_composer(
-    notes: &[RecordedMidiNote],
-    taps: &[RecordedTap],
-    composer: &mut Composer,
-    drum_map: Option<&DrumMap>,
-    snap_divisor: Option<u32>,
-) -> Result<usize, String> {
-    record_retrospective(notes, taps, composer, drum_map, snap_divisor, None)
-}
-
 pub(crate) fn record_retrospective(
     notes: &[RecordedMidiNote],
     taps: &[RecordedTap],
@@ -712,16 +664,20 @@ mod tests {
     use dawsu_hitsounding::{Decompiled, decompile};
     use dawsu_osu_format::OsuFile;
 
-    #[test]
-    fn simulated_midi_recording_quantizes_commits_one_undo_step_and_captures_keysounds() {
-        let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
-        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
-        let hitsounds = match decompile(&osu, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(hs) => hs,
-            _ => panic!("minimal osu file must decompile"),
+    /// A map at 120 BPM with these hit objects.
+    fn composer_with(objects: &str) -> Composer {
+        let map = format!("osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n{objects}");
+        let Decompiled::Done(hitsounds) = decompile(&OsuFile::read(map.into_bytes()).file, &[], &|| false, &mut |_, _| {}) else {
+            panic!("minimal osu file must decompile");
         };
         let mut composer = Composer::new(hitsounds);
         composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+        composer
+    }
+
+    #[test]
+    fn simulated_midi_recording_quantizes_commits_one_undo_step_and_captures_keysounds() {
+        let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
 
         let mut rec = MidiRecorder::new();
         rec.arm(None).unwrap();
@@ -732,12 +688,12 @@ mod tests {
         // Velocity 0 NoteOn is ignored as NoteOff.
         rec.record_event(1600.0, MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 0 });
 
-        let captured = rec.disarm();
+        let captured = rec.disarm_with_snapshot(None, 1600.0, false, 1.0);
         assert!(!rec.armed);
         assert_eq!(captured.len(), 2);
 
         let before = composer.hitsounds().moments().len();
-        let added = commit_to_composer(&captured, &mut composer, None, Some(4)).unwrap();
+        let added = record_notes(&captured, &mut composer, None, Some(4), None).unwrap();
         assert_eq!(added, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);
         let times: Vec<f64> = composer.hitsounds().moments().iter().map(|m| m.time().ms()).collect();
@@ -798,13 +754,13 @@ mod tests {
         })
         .unwrap();
 
-        let drained = rec.poll_with_clock(1000.0, true, 1.0, poll_now);
+        let drained = rec.poll_with_snapshot(None, 1000.0, true, 1.0, poll_now);
         assert_eq!(drained.len(), 2);
 
         // A final hit arrives right before disarming with no intermediate poll.
         tx.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 0, pitch: 67, velocity: 110 } }).unwrap();
 
-        let notes = rec.disarm_with_clock(1050.0, true, 1.0);
+        let notes = rec.disarm_with_snapshot(None, 1050.0, true, 1.0);
         assert_eq!(notes.len(), 3, "final queued hit must be drained before closing port");
         assert!((notes[0].time_ms - 920.0).abs() < 2.0, "got {}", notes[0].time_ms);
         assert!((notes[1].time_ms - 980.0).abs() < 2.0, "got {}", notes[1].time_ms);
@@ -814,14 +770,7 @@ mod tests {
 
     #[test]
     fn keyboard_taps_snap_deduplicate_and_commit_in_one_undo_step() {
-        let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
-        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
-        let hitsounds = match decompile(&osu, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(hs) => hs,
-            _ => panic!("minimal osu file must decompile"),
-        };
-        let mut composer = Composer::new(hitsounds);
-        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+        let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
         composer.snap_enabled = true;
         composer.spacing = SnapSpacing::fraction(4).unwrap();
 
@@ -834,7 +783,7 @@ mod tests {
             RecordedTap { strike: None, time_ms: 1126.0, lane: lane_a.clone(), volume: 80 },
             RecordedTap { strike: None, time_ms: 1495.0, lane: lane_b.clone(), volume: 65 },
         ];
-        let added = commit_taps_to_composer(&taps, &mut composer).unwrap();
+        let added = record_taps(&taps, &mut composer, None).unwrap();
         assert_eq!(added, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);
         let moments = composer.hitsounds().moments();
@@ -859,7 +808,7 @@ mod tests {
         let mut rec = MidiRecorder::new();
         rec.listener.attach_test_receiver(rx);
         rec.arm(None).unwrap();
-        rec.disarm();
+        rec.disarm_with_snapshot(None, 0.0, false, 1.0);
         assert!(!rec.armed);
         assert!(rec.listener.is_connected());
 
@@ -876,7 +825,7 @@ mod tests {
 
         let drained = rec.poll_with_snapshot(Some(snap), 1000.0, true, 1.0, base_now + Duration::from_millis(180));
         assert_eq!(drained.len(), 2);
-        assert_eq!(rec.retrospective.midi_len(), 1);
+        assert_eq!(rec.retrospective.midi.len(), 1);
 
         // Hot-unplug recovers cleanly without panicking.
         drop(tx);
@@ -900,21 +849,14 @@ mod tests {
 
     #[test]
     fn commit_retrospective_merges_midi_and_keyboard_taps_in_one_undo_step() {
-        let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
-        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
-        let hitsounds = match decompile(&osu, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(hs) => hs,
-            _ => panic!("minimal osu file must decompile"),
-        };
-        let mut composer = Composer::new(hitsounds);
-        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+        let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
         composer.snap_enabled = true;
         composer.spacing = SnapSpacing::fraction(4).unwrap();
 
         let before = composer.hitsounds().moments().len();
         let notes = vec![RecordedMidiNote { time_ms: 1122.0, pitch: 36, velocity: 100, channel: 9, duration_ms: Some(150.0) }];
         let taps = vec![RecordedTap { strike: None, time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
-        let committed = commit_retrospective_to_composer(&notes, &taps, &mut composer, None, None).unwrap();
+        let committed = record_retrospective(&notes, &taps, &mut composer, None, None, None).unwrap();
         assert_eq!(committed, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);
 
@@ -925,15 +867,8 @@ mod tests {
     #[test]
     fn recording_in_snap_mode_objects_lands_on_the_closest_object() {
         // Snap mode Objects: recorded MIDI notes and taps land on a hit object, never on a grid line.
-        let map =
-            "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1270,1,0,0:0:0:0:\n";
-        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
-        let Decompiled::Done(hitsounds) = decompile(&osu, &[], &|| false, &mut |_, _| {}) else {
-            panic!("minimal osu file must decompile");
-        };
         let fresh = || {
-            let mut composer = Composer::new(hitsounds.clone());
-            composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+            let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n256,192,1270,1,0,0:0:0:0:\n");
             composer.snap_enabled = true;
             composer.spacing = SnapSpacing::fraction(4).unwrap();
             composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
@@ -944,12 +879,12 @@ mod tests {
         let note = vec![RecordedMidiNote { time_ms: 1180.0, pitch: 36, velocity: 100, channel: 9, duration_ms: None }];
 
         let mut composer = fresh();
-        assert_eq!(commit_to_composer(&note, &mut composer, None, Some(4)).unwrap(), 1);
+        assert_eq!(record_notes(&note, &mut composer, None, Some(4), None).unwrap(), 1);
         assert_eq!(times(&composer), [1000.0, 1270.0], "Record MIDI lands on the closest object, no new moment");
 
         let mut composer = fresh();
         let tap = vec![RecordedTap { strike: None, time_ms: 1180.0, lane: composer.lanes[1].clone(), volume: 75 }];
-        assert_eq!(commit_retrospective_to_composer(&note, &tap, &mut composer, None, Some(4)).unwrap(), 2);
+        assert_eq!(record_retrospective(&note, &tap, &mut composer, None, Some(4), None).unwrap(), 2);
         assert_eq!(times(&composer), [1000.0, 1270.0], "a captured note and tap land on the closest object, no new moment");
     }
 
@@ -961,7 +896,7 @@ mod tests {
         rec.listener.attach_test_receiver(rx);
         let pressed = Instant::now();
         tx.send(TimestampedMidiEvent { received_at: pressed, event: MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 } }).unwrap();
-        rec.poll_with_clock(1000.0, true, 1.0, pressed);
+        rec.poll_with_snapshot(None, 1000.0, true, 1.0, pressed);
         (rec, tx, pressed)
     }
 
@@ -981,12 +916,12 @@ mod tests {
         use std::time::Duration;
 
         let (mut rec, tx, pressed) = held_key();
-        rec.poll_with_clock(2990.0, true, 1.0, pressed + Duration::from_millis(1990));
-        rec.poll_with_clock(stopped_at_ms, false, 1.0, pressed + Duration::from_millis(2000));
+        rec.poll_with_snapshot(None, 2990.0, true, 1.0, pressed + Duration::from_millis(1990));
+        rec.poll_with_snapshot(None, stopped_at_ms, false, 1.0, pressed + Duration::from_millis(2000));
         let released = pressed + Duration::from_millis(2500);
         tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
-        rec.poll_with_clock(stopped_at_ms, false, 1.0, released);
-        let recorded = rec.disarm_with_clock(stopped_at_ms, false, 1.0);
+        rec.poll_with_snapshot(None, stopped_at_ms, false, 1.0, released);
+        let recorded = rec.disarm_with_snapshot(None, stopped_at_ms, false, 1.0);
         (in_track(&recorded), in_track(&rec.take_retrospective().0))
     }
 
@@ -1003,7 +938,7 @@ mod tests {
     #[test]
     fn a_note_held_while_the_recording_ends_lasts_until_then() {
         let (mut rec, _tx, _) = held_key();
-        assert_eq!(in_track(&rec.disarm_with_clock(2500.0, true, 1.0)), [(1000.0, 2500.0)]);
+        assert_eq!(in_track(&rec.disarm_with_snapshot(None, 2500.0, true, 1.0)), [(1000.0, 2500.0)]);
     }
 
     #[test]
@@ -1011,12 +946,12 @@ mod tests {
         use std::time::Duration;
 
         let (mut rec, tx, pressed) = held_key();
-        rec.poll_with_clock(2990.0, true, 1.0, pressed + Duration::from_millis(1990));
-        rec.poll_with_clock(1010.0, true, 1.0, pressed + Duration::from_millis(2010));
+        rec.poll_with_snapshot(None, 2990.0, true, 1.0, pressed + Duration::from_millis(1990));
+        rec.poll_with_snapshot(None, 1010.0, true, 1.0, pressed + Duration::from_millis(2010));
         let released = pressed + Duration::from_millis(2200);
         tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
-        rec.poll_with_clock(1200.0, true, 1.0, released);
-        assert_eq!(in_track(&rec.disarm_with_clock(1300.0, true, 1.0)), [(1000.0, 2990.0)]);
+        rec.poll_with_snapshot(None, 1200.0, true, 1.0, released);
+        assert_eq!(in_track(&rec.disarm_with_snapshot(None, 1300.0, true, 1.0)), [(1000.0, 2990.0)]);
         assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2990.0)]);
     }
 
@@ -1027,13 +962,13 @@ mod tests {
         let (mut rec, tx, pressed) = held_key();
         // Polled ahead of the real time, so that no time passes until the view changes.
         let changed = pressed + Duration::from_secs(60);
-        rec.poll_with_clock(2500.0, true, 1.0, changed);
+        rec.poll_with_snapshot(None, 2500.0, true, 1.0, changed);
         assert_eq!(in_track(&rec.take_so_far(true).0), [(1000.0, 2500.0)]);
 
         let released = changed + Duration::from_millis(200);
         tx.send(TimestampedMidiEvent { received_at: released, event: MidiInputEvent::NoteOff { channel: 0, pitch: 60 } }).unwrap();
-        rec.poll_with_clock(2700.0, true, 1.0, released);
-        assert!(rec.disarm_with_clock(2800.0, true, 1.0).is_empty(), "the release changes nothing");
+        rec.poll_with_snapshot(None, 2700.0, true, 1.0, released);
+        assert!(rec.disarm_with_snapshot(None, 2800.0, true, 1.0).is_empty(), "the release changes nothing");
         assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2500.0)]);
     }
 }

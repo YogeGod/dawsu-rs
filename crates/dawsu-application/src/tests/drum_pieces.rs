@@ -1,6 +1,7 @@
 //! Kit pieces: several sounds of one drum on a lane that unfolds.
 
-use super::drum_rebuild::{SilentProcessor, open_vst_diff, separate_lanes};
+use super::SilentProcessor;
+use super::drum_rebuild::{open_vst_diff, separate_lanes};
 use crate::drum_view::{DrumMapAction, DrumView, piece_fold_key};
 use crate::drum_vst::DrumVstLiveHandle;
 use crate::{Application, PointerPhase};

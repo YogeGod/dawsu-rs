@@ -235,10 +235,7 @@ mod tests {
         std::fs::write(&map, text).unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
         app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        crate::tests::until(&mut app, "the map", |app| !app.is_busy());
         app
     }
 
@@ -321,20 +318,7 @@ mod tests {
         assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
         app.update_volume_transform(TransformMode::MoveVertically, 15.0);
         // Stray PointerPhase::Up must neither drop controller_stroke nor leak an open transaction.
-        app.pointer(
-            crate::PointerPhase::Up,
-            dawsu_editor::tools::PointerInput {
-                time: dawsu_foundation::SongTime::from_ms(1000.0),
-                row: 0,
-                x: 0.0,
-                y: 0.0,
-                button: dawsu_editor::tools::PointerButton::Left,
-                mods: dawsu_editor::keys::Mods::NONE,
-                surface: dawsu_editor::tools::PointerSurface::Grid,
-                row_value: None,
-                click_count: 1,
-            },
-        );
+        app.pointer(crate::PointerPhase::Up, dawsu_editor::tools::PointerInput::at(1000.0, 0));
         assert!(app.is_stroke_open(), "stray Up must not clear Transform stroke");
         app.update_volume_transform(TransformMode::MoveVertically, 20.0);
         app.finish_volume_transform();

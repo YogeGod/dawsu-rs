@@ -261,21 +261,7 @@ mod tests {
     }
 
     fn settle_preview_audio(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.playback.preview_skin_audio.is_active() {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "preview skin audio job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-
-    fn settle_busy(app: &mut Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(std::time::Instant::now() < deadline, "busy job timed out");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        crate::tests::until(app, "the preview skin's sounds", |app| !app.playback.preview_skin_audio.is_active());
     }
 
     #[test]
@@ -353,8 +339,7 @@ mod tests {
         let mut app = Application::headless();
         app.playback.preview_skin_audio.lazer_dll_override = Some(None);
         app.shell.preferences.default_samples = defaults;
-        app.request_open(map_path.clone());
-        settle_busy(&mut app);
+        crate::tests::open(&mut app, map_path.clone());
 
         let hitnormal_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) };
         let clap2_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };

@@ -811,28 +811,27 @@ SliderMultiplier:1.4
         assert!(f1.ends_with(".wav"));
     }
 
+    /// One track with a chord of these pitches at 1000 to 1250 ms.
+    fn chord_doc(pitches: &[u8]) -> KeysoundDocument {
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 0, false);
+        doc.tracks[0].notes = pitches.iter().map(|&pitch| KeysoundNote::new(1000.0, 1250.0, pitch, 100)).collect();
+        doc
+    }
+
     #[test]
     fn flatten_polyphonic_chord_generates_polyphonic_manifest_entry_distinct_from_top_note_only() {
         use crate::chords::{ChordResolution, resolve_all_chords};
         let reference = parse_sample_map();
 
-        let make_doc = || {
-            let mut doc = KeysoundDocument::default();
-            doc.add_track("Piano", 0, false);
-            doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
-            doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
-            doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
-            doc
-        };
-
-        let mut flat_doc = make_doc();
+        let mut flat_doc = chord_doc(&[60, 64, 67]);
         assert_eq!(resolve_all_chords(&mut flat_doc, &reference, 10.0, ChordResolution::FlattenPolyphonic), 1);
         let flat_plan = plan_generate_keysounds(&flat_doc, &reference, "ref.osu", &ExportSettings::default());
         assert_eq!(flat_plan.manifest.len(), 1);
         assert_eq!(flat_plan.manifest[0].chord_pitches, vec![60, 64, 67]);
         assert!(flat_plan.manifest[0].filename.contains("chord_c4_e4_g4"));
 
-        let mut top_doc = make_doc();
+        let mut top_doc = chord_doc(&[60, 64, 67]);
         assert_eq!(resolve_all_chords(&mut top_doc, &reference, 10.0, ChordResolution::TopNoteOnly), 1);
         let top_plan = plan_generate_keysounds(&top_doc, &reference, "ref.osu", &ExportSettings::default());
         assert_eq!(top_plan.manifest.len(), 1);
@@ -975,11 +974,8 @@ SliderMultiplier:1.4
     #[test]
     fn unmuted_polyphonic_chord_auto_flattens_without_muting_or_resolver() {
         let reference = parse_sample_map();
-        let mut doc = KeysoundDocument::default();
-        let tid = doc.add_track("Piano", 0, false);
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
+        let doc = chord_doc(&[60, 64, 67]);
+        let tid = doc.tracks[0].id;
 
         let settings = ExportSettings::default();
         let flags = sync_flags(&doc, &reference, &settings);
@@ -1007,11 +1003,7 @@ SliderMultiplier:1.4
                 .to_vec(),
         )
         .file;
-        let mut doc = KeysoundDocument::default();
-        doc.add_track("Piano", 0, false);
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
+        let doc = chord_doc(&[60, 64, 67]);
 
         let plan = plan_generate_keysounds(&doc, &mania, "mania.osu", &ExportSettings::default());
         assert_eq!(plan.manifest.len(), 3, "3 simultaneous mania columns stay independent");
@@ -1027,12 +1019,7 @@ SliderMultiplier:1.4
                 .to_vec(),
         )
         .file;
-        let mut doc = KeysoundDocument::default();
-        doc.add_track("Piano", 0, false);
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 72, 100));
+        let doc = chord_doc(&[60, 64, 67, 72]);
 
         let plan = plan_generate_keysounds(&doc, &mania, "mania.osu", &ExportSettings::default());
         assert_eq!(plan.sync.synced.len(), 4);
@@ -1046,10 +1033,7 @@ SliderMultiplier:1.4
     #[test]
     fn flatten_chords_false_keeps_one_note_per_slot() {
         let reference = parse_sample_map();
-        let mut doc = KeysoundDocument::default();
-        doc.add_track("Piano", 0, false);
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
-        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
+        let doc = chord_doc(&[60, 64]);
 
         let settings = ExportSettings { flatten_chords: false, ..ExportSettings::default() };
         let plan = plan_generate_keysounds(&doc, &reference, "ref.osu", &settings);

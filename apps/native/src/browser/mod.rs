@@ -144,25 +144,6 @@ pub fn mapset_samples(scene: &SceneSnapshot) -> Vec<(String, usize)> {
     samples
 }
 
-/// `previewLength`: v3's `"0.21 s"`.
-#[cfg(test)]
-pub fn preview_length(ms: f64) -> String {
-    format!("{} s", crate::colour::fixed(ms / 1000.0, 2))
-}
-
-/// `outlineBars`: one bar per peak in a box `peaks.len()` wide and 1 high, centred on the middle
-/// line and never thinner than a hairline `(x, y, width, height)`.
-pub fn outline_bars(peaks: &[f64]) -> Vec<(f64, f64, f64, f64)> {
-    peaks
-        .iter()
-        .enumerate()
-        .map(|(index, peak)| {
-            let height = peak.clamp(0.04, 1.0);
-            (index as f64 + 0.15, ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0, 0.7, height)
-        })
-        .collect()
-}
-
 /// The name chip that follows the pointer while samples are dragged.
 pub(crate) fn paint_drag_chip(ctx: &egui::Context, id: egui::Id, pos: egui::Pos2, label: String) {
     let p = crate::theme::palette();
@@ -254,21 +235,6 @@ impl Browser {
         self.docked = ListView::default();
         self.wide = ListView::default();
         self.tree_expanded.clear();
-    }
-
-    #[cfg(test)]
-    pub fn selected_key(&self) -> Option<&str> {
-        self.selected_key.as_deref()
-    }
-
-    #[cfg(test)]
-    pub fn selected_keys(&self) -> &[String] {
-        &self.selected_keys
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cache_rebuilds(&self) -> u64 {
-        self.cache_rebuilds
     }
 
     #[cfg(test)]

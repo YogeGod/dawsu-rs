@@ -6,9 +6,7 @@ use std::fs;
 const MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
 
 fn wave(amplitude: i16) -> Vec<u8> {
-    let mut bytes = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-    bytes.extend(amplitude.to_le_bytes());
-    bytes
+    dawsu_test_support::wav16(48_000, 1, &[amplitude])
 }
 
 #[test]

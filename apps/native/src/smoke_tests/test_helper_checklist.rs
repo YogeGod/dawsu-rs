@@ -6,11 +6,13 @@
 //! height whatever the tab and the list.
 
 use super::DEFAULT_SIZE;
-use super::test_helper::{build_helper_harness, build_helper_harness_at, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{
+    build_helper_harness, build_helper_harness_at, open_panel, open_tab, panel_rect, step_until_helper, type_text, wait_for_hello, with_helper,
+};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MORE_LABEL, MascotReaction, NO_LIST, PASSED_PREFIX, POINT_LABEL, QuipEvent,
-    QuipLineSet, SAVE_NOTE_LABEL, Tab, panel_area_id,
+    QuipLineSet, SAVE_NOTE_LABEL, Tab,
 };
 use dawsu_test_helper::checklist::{Checklist, Item, Mark, Source, Tick, Ticks, VERSION};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
@@ -50,15 +52,6 @@ fn write_list(scratch: &Scratch, items: Vec<Item>) -> HelperDirs {
 /// The y of the first widget whose label is `text`.
 fn top_of(h: &Harness<'_, Native>, text: &str) -> f32 {
     h.get_by_label(text).rect().min.y
-}
-
-fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
-    h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")
-}
-
-fn open_tab(h: &mut Harness<'_, Native>, label: &str) {
-    h.get_by_label(label).click();
-    h.run_steps(2);
 }
 
 #[test]
@@ -105,12 +98,7 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
 
         h.get_by_label(SEND_STEP).click();
         h.run_steps(2);
-        let deadline = Instant::now() + WAIT;
-        while Ticks::load(&dirs.ticks()).mark(&earlier, "b2") != Some(Mark::Passed) {
-            assert!(Instant::now() < deadline, "the tick is saved in ticks.json");
-            h.step();
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_for_ticks(&mut h, &dirs, "the tick", |t| t.mark(&earlier, "b2") == Some(Mark::Passed));
         let saved = Ticks::load(&dirs.ticks());
         assert_eq!(saved.ticks.len(), 1);
         assert_eq!((saved.ticks[0].build.as_str(), saved.ticks[0].hash.as_str()), ("b1", earlier.hash.as_str()), "keyed by the item's own build");

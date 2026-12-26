@@ -54,10 +54,7 @@ impl EditDialog {
         Ok(match self.kind {
             Some("quantize") if (1.0..=100.0).contains(&self.strength) => TimelineEdit::Quantize(self.strength),
             Some("quantize") => return Err("Enter a strength from 1% to 100%."),
-            Some("repeat") if (1..=64).contains(&self.copies) && (1..=1024).contains(&self.gap) => {
-                TimelineEdit::Repeat { copies: self.copies, gap_steps: self.gap }
-            }
-            Some("repeat") => return Err("Enter 1–64 copies and a gap of 1–1024 steps."),
+            Some("repeat") => TimelineEdit::Repeat { copies: self.copies, gap_steps: self.gap },
             Some("range") => {
                 let (_, operation) = OPERATIONS[self.operation];
                 let offset = if matches!(operation, RangeOperation::Delete) { 0.0 } else { self.offset };
@@ -200,8 +197,6 @@ mod tests {
         };
         assert_eq!(d("quantize", &|x| x.strength = 50.0), None);
         assert_eq!(d("quantize", &|x| x.strength = 0.5), Some("Enter a strength from 1% to 100%."));
-        assert_eq!(d("repeat", &|x| x.copies = 65), Some("Enter 1–64 copies and a gap of 1–1024 steps."));
-        assert_eq!(d("repeat", &|x| x.gap = 0), Some("Enter 1–64 copies and a gap of 1–1024 steps."));
         assert_eq!(d("range", &|x| x.offset = f64::NAN), Some("Enter a time offset in milliseconds."));
         assert_eq!(
             d("range", &|x| {

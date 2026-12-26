@@ -1,6 +1,6 @@
 //! Headless `egui_kittest` smoke tests for Keysounds Wave A (items #1–#5):
-//! - Restriction-free polyphonic chords (all voices synced, unmuted, zero chord-conflict banner).
-//! - Select tool parity (overflow tool normalization, marquee selection, multi-note drag + 1-step Undo,
+//! - Restriction-free polyphonic chords (all voices synced, unmuted).
+//! - Select tool parity (marquee selection, multi-note drag + 1-step Undo,
 //!   right-click empty roll tool picker).
 //! - High-contrast Snap-following piano-roll grid marks.
 //! - Highlight audition gating (`preferences().audition`).
@@ -11,46 +11,10 @@ use serde_json::json;
 #[test]
 fn keysounds_wave_a_chords_marquee_multimove_tool_picker_and_snap_grid() {
     let scratch = Scratch::new("keysounds-wave-a");
-    let map_dir = scratch.path("mapset");
-    fs::create_dir_all(&map_dir).unwrap();
-    let map = map_dir.join("Artist - Song (Mapper) [Hard].osu");
-    let osu = "\
-osu file format v14
+    let mut harness = super::keysounds_wave_b::open_editor_in_keysounds(&scratch);
 
-[General]
-AudioFilename: audio.mp3
-Mode: 0
-
-[Metadata]
-Title: Song
-Artist: Artist
-Creator: Mapper
-Version: Hard
-
-[Difficulty]
-SliderMultiplier: 1.4
-SliderTickRate: 1
-
-[TimingPoints]
-0,500,4,1,0,100,1,0
-
-[HitObjects]
-256,192,1000,1,0,0:0:0:0:
-256,192,1500,1,0,0:0:0:0:
-256,192,2000,1,0,0:0:0:0:
-";
-    fs::write(&map, osu.as_bytes()).unwrap();
-
-    let mut harness = build_harness(&scratch);
-    harness.state_mut().app.request_open(map);
-    settle_jobs(&mut harness, "open map for keysounds wave a");
-    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
-    harness.run_steps(2);
-
-    // Enter Keysounds mode while an overflow tool (`Grab`) is active to verify Select normalization.
     let obj_ms = {
         let native = harness.state_mut();
-        native.app.set_tool(dawsu_editor::tools::ToolKind::Grab);
         native.app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
         native.keys_mode = true;
         native.app.set_keysounds_playback(true);
@@ -89,7 +53,7 @@ SliderTickRate: 1
     };
     harness.run_steps(4);
 
-    // 1. Polyphonic chord: all 3 chord notes synced & unmuted, zero "chords to resolve" banner.
+    // 1. Polyphonic chord: all 3 chord notes synced & unmuted.
     {
         let summary = harness.state().roll.summary.as_ref().expect("summary");
         let track = summary.active().expect("active track");
@@ -98,9 +62,7 @@ SliderTickRate: 1
             assert_eq!(note.synced, Some(true), "chord pitch {} must be synced without resolver", note.pitch);
             assert!(!note.muted, "chord pitch {} must remain unmuted", note.pitch);
         }
-        assert!(!harness.state().roll.chords_open);
     }
-    assert!(harness.query_by_label_contains("chords to resolve").is_none(), "chord-conflict banner must not appear");
 
     // 2. Snap grid marks follow Snap divisor (1/4 -> 1/8 increases Sub marks).
     let sub_count = |harness: &egui_kittest::Harness<'_, crate::Native>| -> usize {
@@ -117,7 +79,7 @@ SliderTickRate: 1
     harness.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
     harness.run_steps(2);
 
-    // 3. Marquee drag over the 3 chord notes (while Grab tool is active -> normalized to Select).
+    // 3. Marquee drag over the 3 chord notes.
     let geom = harness.state().view.drop_geom;
     let roll_left = geom.time_left;
     let roll_top = geom.outer.top();
@@ -128,46 +90,15 @@ SliderTickRate: 1
     let marquee_start = egui::pos2((chord_x - 30.0).max(roll_left + 4.0), roll_top + 6.0);
     let marquee_end = egui::pos2(chord_x + 45.0, (roll_bottom - 6.0).max(roll_top + 40.0));
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(marquee_start));
+    drag(&mut harness, egui::PointerButton::Primary, marquee_start, marquee_end);
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: marquee_start,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(marquee_end));
-    harness.run_steps(2);
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: marquee_end,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(3);
 
     let selected_after_marquee = harness.state().roll.selected_note_indices();
     assert_eq!(selected_after_marquee.len(), 3, "marquee must select all 3 chord notes, got {selected_after_marquee:?}");
 
     // 4. Right-click on empty roll space opens the Keysounds tool picker (Select / Draw / Erase).
     let empty_pos = egui::pos2(chord_x + 260.0, roll_top + 14.0);
-    harness.input_mut().events.push(egui::Event::PointerMoved(empty_pos));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: empty_pos,
-        button: egui::PointerButton::Secondary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: empty_pos,
-        button: egui::PointerButton::Secondary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(3);
+    right_click(&mut harness, empty_pos);
     assert!(harness.state().tool_picker.is_some(), "right-click on empty roll must open tool picker");
 
     // 5. Batch move_notes via Ask::MovedMany moves all 3 chord notes in 1 single Undo step.

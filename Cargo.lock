@@ -1342,8 +1342,6 @@ version = "2.5.0-beta.3"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
- "serde",
- "serde_json",
 ]
 
 [[package]]

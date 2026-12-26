@@ -5,57 +5,20 @@
 //! right-to-center Media drag-and-drop, and `1024x640` cramped viewport verification.
 
 use super::{
-    CRAMPED_SIZE, CTRL, DEFAULT_SIZE, assert_rect_in_viewport, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, total_hits,
+    CRAMPED_SIZE, CTRL, DEFAULT_SIZE, assert_rect_in_viewport, build_harness, build_harness_for, build_harness_with_size, copy_synthetic_multi_diff, drag_via,
+    open_copied_map, total_hits,
 };
-use crate::{Native, theme, updater};
+use crate::Native;
 use dawsu_application::Application;
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, wav16};
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use std::fs;
-use std::sync::Arc;
 
-fn build_persistent_harness(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
-    let app = Application::headless_persistent(scratch.path("data"));
-    let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
-    Harness::builder()
-        .with_size(size)
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(|ctx| {
-            theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-        })
-        .build_ui_state(
-            |ui, native: &mut Native| {
-                native.draw_ui(ui);
-            },
-            state,
-        )
-}
-
-fn minimal_pcm_wav_bytes(sample_val: i16) -> Vec<u8> {
-    let num_samples: u32 = 200;
-    let data_len = num_samples * 2;
-    let mut out = Vec::with_capacity(44 + data_len as usize);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&44100u32.to_le_bytes());
-    out.extend_from_slice(&(44100u32 * 2).to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for _ in 0..num_samples {
-        out.extend_from_slice(&sample_val.to_le_bytes());
-    }
-    out
+/// The window with its preferences saved in the scratch folder.
+pub(super) fn build_persistent_harness(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
+    build_harness_for(Application::headless_persistent(scratch.path("data")), size)
 }
 
 #[test]
@@ -159,7 +122,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let lib_dir = scratch.path("sample-lib");
     fs::create_dir_all(&lib_dir).unwrap();
-    fs::write(lib_dir.join("right_zone_snare.wav"), minimal_pcm_wav_bytes(9000)).unwrap();
+    fs::write(lib_dir.join("right_zone_snare.wav"), wav16(44_100, 1, &[9000; 200])).unwrap();
 
     let mut harness = build_harness_with_size(&scratch, super::CRAMPED_SIZE);
     open_copied_map(&mut harness, source);
@@ -227,25 +190,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     let target_scene_row = harness.state().lanes.rows[lane_idx].scene_row;
     let before_sample = harness.state().scene.as_ref().unwrap().lanes[target_scene_row].sample.clone();
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(sample_pos));
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: sample_pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(sample_pos.x - 24.0, sample_pos.y)));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(drop_target));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: drop_target,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(3);
+    drag_via(&mut harness, sample_pos, egui::pos2(sample_pos.x - 24.0, sample_pos.y), drop_target);
     // "Start at hit" stages a Library sample on a worker; the lane changes when it is done.
     super::wait_imports(&mut harness);
 
@@ -393,17 +338,8 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     let hist_after_drag = harness.state().scene.as_ref().unwrap().history.len();
     assert_eq!(hist_after_drag, hist_before + 1, "Multi-step drag on volume gradient slider must create exactly 1 History entry");
     let vol_after_drag = crate::inspector::selected_volume_range(&harness.state().lanes).unwrap();
-    let mid = crate::inspector::volume_slider_value(vol_before.0, vol_before.1);
-    let expected_after_drag = if vol_before.0 == vol_before.1 {
-        (100, 100)
-    } else {
-        let delta = 100 - mid;
-        ((vol_before.0 + delta).clamp(5, 100), (vol_before.1 + delta).clamp(5, 100))
-    };
-    assert_eq!(
-        vol_after_drag, expected_after_drag,
-        "Gradient slider release must commit the release-frame position (100%, expected {expected_after_drag:?}), got {vol_after_drag:?}"
-    );
+    // The hits have 70 to 85 %, so the slider stands at 78 % and 100 % adds 22.
+    assert_eq!(vol_after_drag, (92, 100), "Gradient slider release must commit the release-frame position (100%)");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(crate::inspector::selected_volume_range(&harness.state().lanes).unwrap(), vol_before, "Single Ctrl+Z must undo the entire gradient slider drag");

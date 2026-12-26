@@ -112,24 +112,29 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use crate::Application;
-    use crate::drum_view::{DrumMapAction, DrumView};
+    use crate::drum_view::{DecoratedDrumView, DrumMapAction, DrumView};
     use dawsu_test_support::Scratch;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
 
     const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Drums\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,3:0:0:0:\n";
 
     fn open(app: &mut Application, drums: &mut DrumView, path: PathBuf) -> PathBuf {
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline, "timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+        crate::tests::open(app, path);
         drums.sync_on_document_open(app);
         app.document().unwrap().path.clone()
+    }
+
+    /// [`MAP`], open in a mapset of its own. No drum map is loaded yet.
+    fn open_fixture(name: &str) -> (Scratch, Application, DrumView, PathBuf) {
+        let scratch = Scratch::new(name);
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("Test - Drums (Me) [Hard].osu");
+        std::fs::write(&path, MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let mut drums = DrumView::for_editor();
+        let map = open(&mut app, &mut drums, path);
+        (scratch, app, drums, map)
     }
 
     fn saved_lanes(app: &Application, map: &Path) -> Vec<Option<String>> {
@@ -193,16 +198,7 @@ mod tests {
     /// "Kick on normal-hitnormal" and "Kick on drum-hitnormal" load the same Kick. No note moves.
     #[test]
     fn a_picked_built_in_drum_map_takes_the_current_defaults() {
-        let scratch = Scratch::new("drum-defaults-builtin");
-        let folder = scratch.path("mapset");
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        let mut drums = DrumView::for_editor();
-        let map = open(&mut app, &mut drums, {
-            let path = folder.join("Test - Drums (Me) [Hard].osu");
-            std::fs::write(&path, MAP).unwrap();
-            path
-        });
+        let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-builtin");
         drums.ensure_initialized(&mut app, &map).unwrap();
         let hits = |app: &Application| {
             app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.hits().cloned().collect::<Vec<_>>()).collect::<Vec<_>>()
@@ -225,8 +221,7 @@ mod tests {
 
     /// A row the defaults put on a custom index (`Snare 2` on `soft-hitclap2`) shows on that lane,
     /// never as unassigned. The number of such rows.
-    fn assert_custom_index_rows_assigned(app: &Application, drums: &DrumView, what: &str) -> usize {
-        let view = drums.build_view(app, true).expect("a drum view");
+    fn assert_custom_index_rows_assigned(view: &DecoratedDrumView, what: &str) -> usize {
         let custom = |key: &str| {
             dawsu_hitsounding::drums::DrumFamily::osu_lane_of_key(key)
                 .is_some_and(|lane| matches!(lane, dawsu_foundation::SampleIdentity::Standard { index, .. } if index.get() > 0))
@@ -242,31 +237,22 @@ mod tests {
     /// custom-index rows (Snare 2 ...) shown on their lanes, also after the difficulty is reopened.
     #[test]
     fn every_built_in_drum_map_shows_its_custom_index_rows_assigned() {
-        let scratch = Scratch::new("drum-defaults-builtin-assigned");
-        let folder = scratch.path("mapset");
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        let mut drums = DrumView::for_editor();
-        let map = open(&mut app, &mut drums, {
-            let path = folder.join("Test - Drums (Me) [Hard].osu");
-            std::fs::write(&path, MAP).unwrap();
-            path
-        });
+        let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-builtin-assigned");
         drums.ensure_initialized(&mut app, &map).unwrap();
         app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
         let mut custom_rows = 0;
         for (name, _) in dawsu_hitsounding::drums::BUILTIN_DRUM_MAPS {
             drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: (*name).into() }).unwrap();
-            custom_rows += assert_custom_index_rows_assigned(&app, &drums, name);
+            custom_rows += assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), name);
         }
         assert!(custom_rows > 0, "the built-ins have rows on a custom index");
 
         // Reopened, the difficulty's lanes start fresh: the drum map's custom-index lanes come back.
         let name = dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
         drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: name.into() }).unwrap();
-        assert!(assert_custom_index_rows_assigned(&app, &drums, name) > 0, "{name} has rows on a custom index");
+        assert!(assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), name) > 0, "{name} has rows on a custom index");
         open(&mut app, &mut drums, map);
-        assert!(assert_custom_index_rows_assigned(&app, &drums, "reopened") > 0);
+        assert!(assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), "reopened") > 0);
     }
 
     /// Owner 2026-12-08 (r1): Drum Map Setup opened while the Drums view is still off loads the
@@ -274,28 +260,11 @@ mod tests {
     /// `soft-hitclap2`) shows on its lane in Setup, never as unassigned.
     #[test]
     fn setup_opened_with_the_drums_view_off_shows_custom_index_rows_assigned() {
-        let scratch = Scratch::new("drum-defaults-setup-off");
-        let folder = scratch.path("mapset");
-        std::fs::create_dir_all(&folder).unwrap();
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        let mut drums = DrumView::for_editor();
-        let map = open(&mut app, &mut drums, {
-            let path = folder.join("Test - Drums (Me) [Hard].osu");
-            std::fs::write(&path, MAP).unwrap();
-            path
-        });
+        let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-setup-off");
         drums.ensure_initialized(&mut app, &map).unwrap();
         assert!(drums.active_map(&app).is_none(), "the Drums view stays off");
         let (_, view) = drums.rows_even_when_off(&app).expect("Setup shows the drum rows");
-        let custom = |key: &str| {
-            dawsu_hitsounding::drums::DrumFamily::osu_lane_of_key(key)
-                .is_some_and(|lane| matches!(lane, dawsu_foundation::SampleIdentity::Standard { index, .. } if index.get() > 0))
-        };
-        let rows: Vec<_> = view.drum_view.rows.iter().filter(|row| row.lane_key.as_deref().is_some_and(custom)).collect();
-        assert!(!rows.is_empty(), "the defaults put rows on a custom index");
-        for row in rows {
-            assert!(row.assigned, "{} is unassigned ({:?})", row.name, row.lane_key);
-        }
+        assert!(assert_custom_index_rows_assigned(&view, "Drums view off") > 0, "the defaults put rows on a custom index");
     }
 
     /// Owner 2026-12-08 (r1): a built-in drum map loaded on its own also takes the current
@@ -304,16 +273,7 @@ mod tests {
     #[test]
     fn a_built_in_drum_map_loaded_on_its_own_takes_the_current_defaults() {
         for setup_first in [false, true] {
-            let scratch = Scratch::new("drum-defaults-auto-load");
-            let folder = scratch.path("mapset");
-            std::fs::create_dir_all(&folder).unwrap();
-            let mut app = Application::headless_with_projects(scratch.path("data"));
-            let mut drums = DrumView::for_editor();
-            let map = open(&mut app, &mut drums, {
-                let path = folder.join("Test - Drums (Me) [Hard].osu");
-                std::fs::write(&path, MAP).unwrap();
-                path
-            });
+            let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-auto-load");
             app.set_drum_sound_default("kick", "soft-hitwhistle").unwrap();
             if setup_first {
                 drums.ensure_initialized(&mut app, &map).unwrap();
@@ -327,7 +287,7 @@ mod tests {
                 .find_map(|(lane, name)| name.ends_with("Kick").then_some(lane))
                 .expect("a Kick row");
             assert_eq!(kick.as_deref(), Some("Skin|soft-hitwhistle"), "Setup first: {setup_first}");
-            assert!(assert_custom_index_rows_assigned(&app, &drums, "Drums view on") > 0, "Setup first: {setup_first}");
+            assert!(assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), "Drums view on") > 0, "Setup first: {setup_first}");
         }
     }
 }

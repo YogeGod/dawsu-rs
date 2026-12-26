@@ -152,54 +152,19 @@ impl Application {
 mod tests {
     use super::*;
     use crate::mixer_fx::tests::{MockHostHandle, MockHostState};
+    use crate::mixer_write::tests::Gain;
     use crate::sample_checks::encode_pcm16_wav;
     use crate::sample_editor::{SampleBounceTarget, SampleEditRecipe};
     use crate::sample_editor_vst_chain::SampleFxProcessor;
-    use dawsu_audio_instruments::host::ShmProcessContext;
     use dawsu_test_support::Scratch;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::time::{Duration, Instant};
-
-    /// An effect that plays everything at this part of its volume.
-    struct Quieter(f32);
-
-    impl SampleFxProcessor for Quieter {
-        fn latency_samples(&self) -> u32 {
-            0
-        }
-        fn take_restart_flags(&mut self) -> u32 {
-            0
-        }
-        fn set_timeout_override_ms(&mut self, _: Option<u32>) {}
-        fn process_audio_block(
-            &mut self,
-            _: f64,
-            _: Option<&ShmProcessContext>,
-            in_l: &[f32],
-            in_r: &[f32],
-            out_l: &mut [f32],
-            out_r: &mut [f32],
-            _: bool,
-        ) -> bool {
-            for (out, input) in [(out_l, in_l), (out_r, in_r)] {
-                out.iter_mut().zip(input).for_each(|(o, i)| *o = i * self.0);
-            }
-            true
-        }
-    }
 
     const HALF: &str = "C:/Plugins/Half.vst3";
     const TENTH: &str = "C:/Plugins/Tenth.vst3";
     const BROKEN: &str = "C:/Plugins/Broken.vst3";
 
     fn settle(app: &mut Application) {
-        let start = Instant::now();
-        app.poll();
-        while app.has_active_background_jobs() {
-            assert!(start.elapsed() < Duration::from_secs(10), "{:?}", app.error());
-            app.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        crate::tests::poll_until(app, "the jobs", |app| !app.has_active_background_jobs());
     }
 
     /// The Sample Editor on the clap of a map, whose file peaks at 0.4, with pretend plug-ins.
@@ -237,7 +202,7 @@ mod tests {
                 TENTH => 0.1,
                 _ => return Err("the file is gone".into()),
             };
-            Ok((Box::new(Quieter(volume)) as Box<dyn SampleFxProcessor>, None))
+            Ok((Box::new(Gain(volume)) as Box<dyn SampleFxProcessor>, None))
         }));
         app.editor_view.sample_editor.vst.lane_copies = Some(Arc::new(Mutex::new(copies)));
     }

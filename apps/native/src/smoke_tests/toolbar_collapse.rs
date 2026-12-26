@@ -209,7 +209,9 @@ fn design_c_four_layouts_keep_grid_and_controls_stable() {
         // egui rescales the previous frame's rectangle on a zoom change, overriding
         // any simultaneous resize. Apply the logical client dimensions afterwards.
         h.step();
-        for (width, height, mixer, grid) in [(1920., 1032., 300., 1138.), (1920., 1032., 420., 1138.), (960., 932., 220., 625.), (601., 932., 160., 461.)] {
+        for (width, height, mixer, grid, mixer_height) in
+            [(1920., 1032., 300., 1138., 300.), (1920., 1032., 420., 1138., 420.), (960., 932., 220., 625., 208.), (601., 932., 160., 461., 58.)]
+        {
             h.state_mut().view.sizes.mixer = Some(mixer);
             h.set_size(egui::vec2(width + 16., height + 16.));
             h.run_steps(12);
@@ -223,14 +225,7 @@ fn design_c_four_layouts_keep_grid_and_controls_stable() {
                 assert_eq!(h.ctx.pixels_per_point(), scale);
                 assert!((n.view.sizes.client_width(&h.ctx) - width).abs() <= 0.5);
                 assert!((geom.timeline.right() - geom.time_left - grid).abs() <= 1.);
-                let expected = if width == 601. {
-                    58.
-                } else if width == 960. {
-                    208.
-                } else {
-                    mixer
-                };
-                assert!((n.mixer_rect.unwrap().height() - expected).abs() <= 1.);
+                assert!((n.mixer_rect.unwrap().height() - mixer_height).abs() <= 1.);
                 assert_eq!(controls, toolbar_controls(&h));
             }
         }
@@ -347,8 +342,7 @@ fn new_vst3_kit_diff_opens_the_instrument_list_in_a_narrow_window() {
         let scratch = Scratch::new(&format!("kittest-toolbar-collapse-starter-{width}"));
         let (_, reference) = copy_synthetic_multi_diff(&scratch);
         let mut harness = build_harness_with_size(&scratch, egui::vec2(width, 900.0));
-        let created =
-            harness.state().app.create_hitsound_diff(&reference, false, Some(dawsu_application::HsStarterMode::Vst3Kit)).expect("create the Hitsound diff");
+        let created = harness.state().app.create_hitsound_diff(&reference, Some(dawsu_application::HsStarterMode::Vst3Kit)).expect("create the Hitsound diff");
         harness.state_mut().app.set_workspace_preset(WorkspacePreset::Studio);
         open_copied_map(&mut harness, created);
         harness.run_steps(10);

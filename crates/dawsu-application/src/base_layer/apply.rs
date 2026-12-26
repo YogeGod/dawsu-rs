@@ -408,55 +408,7 @@ impl Application {
     }
 
     /// Applies the mapset's Shared Base to the currently open difficulty (in memory, 1 Undo step)
-    /// and synchronously to every other sibling `.osu` difficulty in the mapset folder.
-    #[allow(clippy::disallowed_methods)]
-    pub fn shared_base_apply_to_all_diffs(&mut self, leniency_ms: f64, overwrite_overrides: bool) -> Result<SharedBaseApplyAllResult, String> {
-        if self.is_busy() {
-            return Err("Wait for the current job to finish first.".into());
-        }
-        let before_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
-        let current_result = self.shared_base_apply_to_current(leniency_ms, overwrite_overrides)?;
-        let after_history = self.doc_session.document.as_ref().map(|d| d.composer.history.version());
-        let current_updated = current_result.applied_moments > 0 || before_history != after_history;
-
-        let (mapset_root, path, existing) = self.load_base_for_write()?;
-        let mut layer = existing.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
-        let leniency = clamp_leniency(leniency_ms);
-        let (current_path, siblings) = {
-            let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
-            (document.path.clone(), document.difficulties.clone())
-        };
-        let current_canon = current_path.canonicalize().unwrap_or_else(|_| current_path.clone());
-        let folder_files = current_path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
-
-        let _guard = crate::original_snapshot::writer(&self.shell.data_root, &mapset_root)?;
-        let batch = apply_siblings_batch(&layer, &current_canon, &siblings, &folder_files, self.backups_folder(), leniency, overwrite_overrides);
-        for path in &batch.updated_sibling_stamps {
-            crate::original_snapshot::record_map(&self.shell.data_root, path, false)?;
-        }
-        if apply_pending_overrides(&mut layer, &batch.pending_overrides_to_merge) {
-            self.keep_base_and_update_cache(mapset_root, path, layer.clone())?;
-        }
-        if !batch.updated_sibling_stamps.is_empty() {
-            self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&batch.updated_sibling_stamps);
-            self.request_shared_base_scan(leniency);
-        }
-
-        let updated_diffs = usize::from(current_updated) + batch.updated_diffs;
-        let skipped_diffs = usize::from(!current_updated) + batch.skipped_diffs;
-        let total_applied_moments = current_result.applied_moments + batch.total_applied_moments;
-        let total_skipped_overrides = current_result.skipped_overrides + batch.total_skipped_overrides;
-        let failed_diffs = batch.failed_diffs;
-        let status = self.doc_session.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
-        self.shell.status = if failed_diffs.is_empty() {
-            format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {total_skipped_overrides} overrides kept).")
-        } else {
-            format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {} issue(s)).", failed_diffs.len())
-        };
-        self.bump_view_revision();
-        Ok(SharedBaseApplyAllResult { updated_diffs, skipped_diffs, total_applied_moments, total_skipped_overrides, failed_diffs, status })
-    }
-
+    /// and on a worker to every other sibling `.osu` difficulty in the mapset folder.
     #[allow(clippy::disallowed_methods)]
     pub fn spawn_shared_base_apply_all(&mut self, leniency_ms: f64, overwrite_overrides: bool) -> Result<(), String> {
         if self.is_busy() {

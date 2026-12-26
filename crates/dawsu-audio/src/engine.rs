@@ -654,8 +654,6 @@ mod tests {
                 assert!(guard.try_push(Command::HitsoundGain(1.0)).is_ok(), "slot {i}");
             }
         }
-        let seen_stop = Arc::new(AtomicBool::new(false));
-        let seen_stop_reader = Arc::clone(&seen_stop);
         let reader = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(5));
             // Keep draining until the stop arrives: the sender's retry can land after the ring
@@ -663,18 +661,16 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
                 match rx.try_pop() {
-                    Some(Command::Play(false, 99)) => {
-                        seen_stop_reader.store(true, Ordering::Release);
-                        break;
-                    }
+                    Some(Command::Play(false, 99)) => return true,
                     Some(_) => {}
                     None => std::thread::sleep(Duration::from_millis(1)),
                 }
             }
+            false
         });
         send_command_with_retry(&tx, &retire_rx, &retire_fx_rx, Command::Play(false, 99), true);
-        reader.join().unwrap();
-        assert!(seen_stop.load(Ordering::Acquire));
+        let seen_stop = reader.join().unwrap();
+        assert!(seen_stop);
     }
 
     #[test]
@@ -751,18 +747,20 @@ mod tests {
         assert!(slot.start(None).is_none() && !slot.is_listening());
     }
 
+    /// Looks every `poll_ms` whether the worker of `output` has done what it was told.
+    #[cfg(windows)]
+    fn wait_for(output: &str, poll_ms: u64, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !condition() {
+            assert!(Instant::now() < deadline, "{output} worker did not process its command");
+            std::thread::sleep(Duration::from_millis(poll_ms));
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     #[ignore = "opens Windows audio devices"]
     fn native_outputs_process_silent_transport_commands() {
-        fn wait_for(condition: impl Fn() -> bool) {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !condition() {
-                assert!(Instant::now() < deadline, "audio worker did not process its command");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-
         for backend in [OutputBackend::Mme, OutputBackend::DirectSound] {
             let devices = AudioEngine::output_devices(backend).unwrap();
             assert!(!devices.is_empty(), "{} returned no devices", backend.label());
@@ -778,12 +776,12 @@ mod tests {
                 assert!(audio.effective_buffer_ms().unwrap() >= 60);
                 // An empty schedule exercises the actual callback without producing audible samples.
                 audio.seek(1000.0);
-                wait_for(|| audio.position_ms() == 1000.0);
+                wait_for(backend.label(), 10, || audio.position_ms() == 1000.0);
                 audio.play(true);
-                wait_for(|| audio.is_playing() && audio.position_ms() > 1000.0);
+                wait_for(backend.label(), 10, || audio.is_playing() && audio.position_ms() > 1000.0);
                 assert_eq!(audio.peaks().0.to_bits(), 0);
                 audio.play(false);
-                wait_for(|| !audio.is_playing());
+                wait_for(backend.label(), 10, || !audio.is_playing());
                 assert_eq!(audio.errors.load(Ordering::Relaxed), 0, "{} stream errored", backend.label());
             }
         }
@@ -793,24 +791,16 @@ mod tests {
     #[test]
     #[ignore = "opens Windows audio devices"]
     fn wasapi_low_latency_shared_mode_negotiates_low_latency_without_underruns() {
-        fn wait_for(condition: impl Fn() -> bool) {
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !condition() {
-                assert!(Instant::now() < deadline, "WASAPI worker did not process command");
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        }
-
         let audio = AudioEngine::open_output(OutputBackend::System, None, None).expect("default WASAPI output opens");
         let eff = audio.effective_buffer_ms();
         eprintln!("WASAPI default device '{}' ({} Hz) effective_buffer_ms={eff:?}", audio.device_name, audio.sample_rate());
         assert!(eff.is_some_and(|ms| ms <= 10), "expected low-latency WASAPI buffer, got {eff:?}");
         audio.seek(500.0);
-        wait_for(|| audio.position_ms() == 500.0);
+        wait_for("WASAPI", 5, || audio.position_ms() == 500.0);
         audio.play(true);
-        wait_for(|| audio.is_playing() && audio.position_ms() > 500.0);
+        wait_for("WASAPI", 5, || audio.is_playing() && audio.position_ms() > 500.0);
         audio.play(false);
-        wait_for(|| !audio.is_playing());
+        wait_for("WASAPI", 5, || !audio.is_playing());
         assert_eq!(audio.errors.load(Ordering::Relaxed), 0);
         assert_eq!(audio.underruns(), 0);
     }

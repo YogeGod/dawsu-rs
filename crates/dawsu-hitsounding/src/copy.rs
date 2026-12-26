@@ -285,7 +285,7 @@ pub struct CopyCollision {
 
 #[derive(Debug, Clone)]
 pub struct TargetPlan {
-    /// The target with its new hitsounds: write it over the target's own file (`save_over`).
+    /// The target with its new hitsounds: write it over the target's own file (`save_over_expected`).
     pub file: OsuFile,
     /// Compile's save problems, and pile-ups that need a sample mix; each such moment keeps its sound.
     /// With `CopyOptions::leave_out` only the ones a mix can write.
@@ -923,12 +923,15 @@ mod tests {
         OsuFile::read(text.into_bytes()).file
     }
 
-    fn run_plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan {
-        let dec = match decompile(source, &[], &|| false, &mut |_, _| {}) {
+    fn dec(file: &OsuFile) -> Hitsounds {
+        match decompile(file, &[], &|| false, &mut |_, _| {}) {
             Decompiled::Done(h) => h,
             _ => panic!("decompile failed"),
-        };
-        match copy_hitsounds(&dec, source, std::slice::from_ref(target), &[], options, &|| false, &mut |_, _| {}) {
+        }
+    }
+
+    fn run_plan(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> TargetPlan {
+        match copy_hitsounds(&dec(source), source, std::slice::from_ref(target), &[], options, &|| false, &mut |_, _| {}) {
             CopyOutcome::Targets(mut list) => match list.remove(0) {
                 TargetOutcome::Planned(plan) => *plan,
                 other => panic!("unexpected target outcome: {other:?}"),
@@ -939,11 +942,7 @@ mod tests {
 
     fn moment_volumes(file: &OsuFile) -> Vec<(f64, Place, i32, Vec<SampleIdentity>)> {
         let parsed = OsuFile::read(file.to_bytes()).file;
-        let dec = match decompile(&parsed, &[], &|| false, &mut |_, _| {}) {
-            Decompiled::Done(h) => h,
-            _ => panic!("decompile failed"),
-        };
-        dec.moments().iter().map(|m| (m.time().ms(), m.place(), m.volume(), m.hits().cloned().collect())).collect()
+        dec(&parsed).moments().iter().map(|m| (m.time().ms(), m.place(), m.volume(), m.hits().cloned().collect())).collect()
     }
 
     #[test]
@@ -1057,9 +1056,6 @@ mod tests {
         );
         let source_file = OsuFile::read(source_bytes.as_bytes().to_vec()).file;
         let target_file = OsuFile::read(target_bytes.as_bytes().to_vec()).file;
-        let Decompiled::Done(source_hits) = decompile(&source_file, &[], &|| false, &mut |_, _| {}) else {
-            panic!("decompile source");
-        };
 
         // With fallback_sound: Some(Soft Normal @ 60%), matched object at 1000ms keeps Drum Clap @ 85%,
         // while unmatched object at 2000ms gets Soft Normal @ 60%.
@@ -1068,19 +1064,10 @@ mod tests {
             fallback_sound: Some(FallbackSound::new(SampleSet::Soft, Hitsound::Normal, 60)),
             ..CopyOptions::default()
         };
-        let CopyOutcome::Targets(mut outcomes) =
-            copy_hitsounds(&source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_with_fallback, &|| false, &mut |_, _| {})
-        else {
-            panic!("copy outcome");
-        };
-        let TargetOutcome::Planned(plan) = outcomes.remove(0) else {
-            panic!("target planned");
-        };
+        let plan = run_plan(&source_file, &target_file, &opts_with_fallback);
         assert_eq!(plan.matched, 1);
         assert_eq!(plan.fallback_applied, 1);
-        let Decompiled::Done(result_hits) = decompile(&plan.file, &[], &|| false, &mut |_, _| {}) else {
-            panic!("decompile result");
-        };
+        let result_hits = dec(&plan.file);
         let m0 = &result_hits.moments()[0];
         assert_eq!(m0.volume(), 85);
         assert!(m0.hits().any(|h| matches!(h, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Clap), .. })));
@@ -1091,18 +1078,9 @@ mod tests {
 
         // With fallback_sound: None, unmatched object at 2000ms stays untouched (Normal @ 90%).
         let opts_no_fallback = CopyOptions { mode: CopyMode::OverwriteOnlyDefined, fallback_sound: None, ..CopyOptions::default() };
-        let CopyOutcome::Targets(mut outcomes) =
-            copy_hitsounds(&source_hits, &source_file, std::slice::from_ref(&target_file), &[], &opts_no_fallback, &|| false, &mut |_, _| {})
-        else {
-            panic!("copy outcome");
-        };
-        let TargetOutcome::Planned(plan_none) = outcomes.remove(0) else {
-            panic!("target planned");
-        };
+        let plan_none = run_plan(&source_file, &target_file, &opts_no_fallback);
         assert_eq!(plan_none.fallback_applied, 0);
-        let Decompiled::Done(result_none) = decompile(&plan_none.file, &[], &|| false, &mut |_, _| {}) else {
-            panic!("decompile result_none");
-        };
+        let result_none = dec(&plan_none.file);
         let m1_none = &result_none.moments()[1];
         assert_eq!(m1_none.volume(), 90);
         let m1_none_hits: Vec<_> = m1_none.hits().cloned().collect();

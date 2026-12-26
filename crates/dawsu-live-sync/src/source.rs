@@ -49,7 +49,6 @@ pub struct LiveSyncSource {
     direct_rx: Option<mpsc::Receiver<DirectEvent>>,
     tosu: LiveSyncClient,
     direct_attached: bool,
-    active_source: TelemetrySource,
     port: u16,
 }
 
@@ -64,22 +63,11 @@ impl LiveSyncSource {
         } else {
             (None, None)
         };
-        Self {
-            direct,
-            direct_rx,
-            tosu,
-            direct_attached: false,
-            active_source: if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu },
-            port,
-        }
+        Self { direct, direct_rx, tosu, direct_attached: false, port }
     }
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    pub fn active_source(&self) -> TelemetrySource {
-        self.active_source
     }
 
     /// Non-blocking drain returning the next arbitrated telemetry event (`<0.1 ms`).
@@ -90,7 +78,6 @@ impl LiveSyncSource {
             match ev {
                 DirectEvent::Attached => {
                     self.direct_attached = true;
-                    self.active_source = TelemetrySource::Direct;
                     return Some(LiveSyncEvent::Connected { endpoint: Endpoint::V2, source: TelemetrySource::Direct });
                 }
                 DirectEvent::Detached => {
@@ -99,7 +86,6 @@ impl LiveSyncSource {
                 }
                 DirectEvent::SignaturesMissing => {
                     self.direct_attached = false;
-                    self.active_source = TelemetrySource::Tosu;
                     return Some(LiveSyncEvent::DirectSignaturesMissing);
                 }
                 DirectEvent::LazerDetected => {
@@ -110,17 +96,14 @@ impl LiveSyncSource {
                 }
                 DirectEvent::Snapshot { snapshot, received_at } => {
                     self.direct_attached = true;
-                    self.active_source = TelemetrySource::Direct;
                     return Some(LiveSyncEvent::V2Snapshot { snapshot, received_at, source: TelemetrySource::Direct });
                 }
                 DirectEvent::PreciseTick { current_time_ms, received_at } => {
                     self.direct_attached = true;
-                    self.active_source = TelemetrySource::Direct;
                     return Some(LiveSyncEvent::PreciseTick { current_time_ms, received_at, source: TelemetrySource::Direct });
                 }
                 DirectEvent::LiveEditorDiff { diff, received_at } => {
                     self.direct_attached = true;
-                    self.active_source = TelemetrySource::Direct;
                     return Some(LiveSyncEvent::LiveEditorDiff { diff, received_at, source: TelemetrySource::Direct });
                 }
             }
@@ -134,18 +117,15 @@ impl LiveSyncSource {
             }
             match ev {
                 WsEvent::Connected { endpoint } => {
-                    self.active_source = TelemetrySource::Tosu;
                     return Some(LiveSyncEvent::Connected { endpoint, source: TelemetrySource::Tosu });
                 }
                 WsEvent::Disconnected { endpoint } => {
                     return Some(LiveSyncEvent::Disconnected { endpoint, source: TelemetrySource::Tosu });
                 }
                 WsEvent::V2Snapshot { snapshot, received_at } => {
-                    self.active_source = TelemetrySource::Tosu;
                     return Some(LiveSyncEvent::V2Snapshot { snapshot, received_at, source: TelemetrySource::Tosu });
                 }
                 WsEvent::PreciseTick { current_time_ms, received_at } => {
-                    self.active_source = TelemetrySource::Tosu;
                     return Some(LiveSyncEvent::PreciseTick { current_time_ms, received_at, source: TelemetrySource::Tosu });
                 }
                 WsEvent::ExternalDelta { .. } => {}
@@ -181,14 +161,7 @@ mod tests {
     fn test_source_with_direct_channel() -> (LiveSyncSource, mpsc::SyncSender<DirectEvent>) {
         let (tx, rx) = mpsc::sync_channel(16);
         // Port 1 is unused loopback so `tosu` will not interfere; `direct` worker is None.
-        let src = LiveSyncSource {
-            direct: None,
-            direct_rx: Some(rx),
-            tosu: LiveSyncClient::start_with_wake(1, None),
-            direct_attached: false,
-            active_source: TelemetrySource::Direct,
-            port: 1,
-        };
+        let src = LiveSyncSource { direct: None, direct_rx: Some(rx), tosu: LiveSyncClient::start_with_wake(1, None), direct_attached: false, port: 1 };
         (src, tx)
     }
 
@@ -210,7 +183,6 @@ mod tests {
 
         tx.send(DirectEvent::Attached).unwrap();
         assert!(matches!(src.try_recv(), Some(LiveSyncEvent::Connected { endpoint: Endpoint::V2, source: TelemetrySource::Direct })));
-        assert_eq!(src.active_source(), TelemetrySource::Direct);
 
         tx.send(DirectEvent::PreciseTick { current_time_ms: 1234.0, received_at: now }).unwrap();
         assert!(
@@ -222,6 +194,5 @@ mod tests {
 
         tx.send(DirectEvent::SignaturesMissing).unwrap();
         assert!(matches!(src.try_recv(), Some(LiveSyncEvent::DirectSignaturesMissing)));
-        assert_eq!(src.active_source(), TelemetrySource::Tosu);
     }
 }

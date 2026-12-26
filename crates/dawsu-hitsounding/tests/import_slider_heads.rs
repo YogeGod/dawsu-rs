@@ -2,33 +2,22 @@
 //! master's custom index and its body follows the head's volume, the one green line both read is
 //! written at the head's index, as long as the body plays the same files at both indexes.
 
+mod common;
+
+use common::{dec_with as dec, read};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check, import_options};
-use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, decompile, verify_compiled_osu};
+use dawsu_hitsounding::{Compiled, Hitsounds, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, verify_compiled_osu};
 use dawsu_osu_format::OsuFile;
-
-fn read(bytes: &[u8]) -> OsuFile {
-    OsuFile::read(bytes.to_vec()).file
-}
 
 /// A soft map with one timing line at `index` and `volume`.
 fn map(index: u32, volume: u32, objects: &str) -> OsuFile {
-    read(format!(
-        "osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,2,{index},{volume},1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n"
-    )
-    .as_bytes())
+    map_with(&format!("0,500,4,2,{index},{volume},1,0"), objects)
 }
 
 /// A 714 ms slider at 1000 ms with one tick (1500 ms); `sound` is its hitsound field.
 fn child(sound: u8) -> OsuFile {
     map(0, 60, &format!("100,100,1000,2,{sound},L|300:100,1,200"))
-}
-
-fn dec(file: &OsuFile, folder: &[String]) -> Hitsounds {
-    match decompile(file, folder, &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => panic!("{other:?}"),
-    }
 }
 
 fn comp(file: &OsuFile, h: &Hitsounds) -> (OsuFile, Vec<SaveProblem>) {

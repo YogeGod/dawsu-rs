@@ -425,21 +425,10 @@ fn decode_preview_background(path: &Path, generation: u64, cancel: &AtomicBool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     fn wait_for_preview(app: &mut Application, expected_key: &str) -> MediaPreviewSnapshot {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            app.poll();
-            if let Some(snap) = app.media_preview_snapshot()
-                && snap.key == expected_key
-                && !snap.loading
-            {
-                return snap;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for preview {expected_key}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::poll_until(app, "the preview", |app| app.media_preview_snapshot().is_some_and(|snap| snap.key == expected_key && !snap.loading));
+        app.media_preview_snapshot().unwrap()
     }
 
     #[test]

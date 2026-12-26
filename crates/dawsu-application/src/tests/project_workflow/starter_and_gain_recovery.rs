@@ -22,7 +22,7 @@ fn task2_path1_create_hitsound_diff_preserves_bytes_and_seeds_custom_only_projec
 
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
-    let created = app.create_hitsound_diff(&source_path, false, Some(crate::HsStarterMode::CustomOnly)).unwrap();
+    let created = app.create_hitsound_diff(&source_path, Some(crate::HsStarterMode::CustomOnly)).unwrap();
     let created_bytes = std::fs::read(&created).unwrap();
     assert!(created_bytes.starts_with(&[0xEF, 0xBB, 0xBF]), "BOM must be preserved");
     let text = String::from_utf8_lossy(&created_bytes);
@@ -31,7 +31,7 @@ fn task2_path1_create_hitsound_diff_preserves_bytes_and_seeds_custom_only_projec
     assert!(text.contains("Version:Hitsounds\r\n"), "Version must be Hitsounds");
     assert!(text.contains("BeatmapID:0\r\n"), "BeatmapID must be reset to 0");
 
-    open(&mut app, created.clone());
+    open(&mut app, created);
     let doc = app.document().unwrap();
     assert!(doc.hs_mode);
     assert_eq!(doc.starter_mode, Some(crate::HsStarterMode::CustomOnly));
@@ -39,12 +39,6 @@ fn task2_path1_create_hitsound_diff_preserves_bytes_and_seeds_custom_only_projec
     assert_eq!(visible_count, 0, "Path 1 must open with 0 visible lanes");
     assert!(doc.lane_layout().is_some_and(|l| l.plain_list));
     assert_eq!(doc.export_choices().map(|c| c.addition_only_normal), Some(dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent));
-
-    // Calling reuse_existing=true returns the existing diff without overwriting its project.
-    let reused = app.create_hitsound_diff(&source_path, true, Some(crate::HsStarterMode::Default12)).unwrap();
-    assert_eq!(reused.canonicalize().unwrap(), created.canonicalize().unwrap());
-    open(&mut app, reused);
-    assert_eq!(app.document().unwrap().starter_mode, Some(crate::HsStarterMode::CustomOnly), "reuse_existing must not overwrite existing starter_mode");
 }
 
 #[test]
@@ -58,7 +52,7 @@ fn a_new_hitsounds_diff_saves_skin_lane_hits_from_a_map_whose_lines_use_a_custom
     std::fs::write(&map, "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:Artist\r\nCreator:Mapper\r\nVersion:Hard\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,70,1,0\r\n2000,-100,4,2,2,85,0,1\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n").unwrap();
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
-    let created = app.create_hitsound_diff(&map, false, Some(crate::HsStarterMode::Default12)).unwrap();
+    let created = app.create_hitsound_diff(&map, Some(crate::HsStarterMode::Default12)).unwrap();
     let text = std::fs::read_to_string(&created).unwrap();
     assert!(text.contains("0,500,4,2,0,70,1,0\r\n") && text.contains("2000,-100,4,2,0,85,0,1\r\n"), "{text}");
     open(&mut app, created.clone());
@@ -73,10 +67,8 @@ fn a_new_hitsounds_diff_saves_skin_lane_hits_from_a_map_whose_lines_use_a_custom
     assert_eq!(reopened.document().unwrap().composer.hitsounds().moments().iter().filter(|m| m.hits().next().is_some()).count(), 2);
 }
 
-#[test]
-#[allow(clippy::disallowed_methods)]
-fn task2_add_lane_from_file_stages_safely_sanitizes_and_reuses_mapset_files() {
-    let scratch = Scratch::new("task2-add-lane");
+/// A mapset folder with a one-circle difficulty, and the path of that difficulty.
+fn hard_map(scratch: &Scratch) -> (PathBuf, PathBuf) {
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
     let map = folder.join("Artist - Song (Mapper) [Hard].osu");
@@ -85,6 +77,14 @@ fn task2_add_lane_from_file_stages_safely_sanitizes_and_reuses_mapset_files() {
         "osu file format v14\n[General]\nMode: 0\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hard\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
     )
     .unwrap();
+    (folder, map)
+}
+
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn task2_add_lane_from_file_stages_safely_sanitizes_and_reuses_mapset_files() {
+    let scratch = Scratch::new("task2-add-lane");
+    let (folder, map) = hard_map(&scratch);
     let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
     let existing_in_map = folder.join("existing-kick.wav");
     std::fs::write(&existing_in_map, wav).unwrap();
@@ -95,7 +95,7 @@ fn task2_add_lane_from_file_stages_safely_sanitizes_and_reuses_mapset_files() {
 
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
-    let created = app.create_hitsound_diff(&map, false, Some(crate::HsStarterMode::CustomOnly)).unwrap();
+    let created = app.create_hitsound_diff(&map, Some(crate::HsStarterMode::CustomOnly)).unwrap();
     open(&mut app, created.clone());
     let doc_path = app.document().unwrap().path.clone();
     let before_files = dawsu_osu_format::list_folder(&folder).unwrap();
@@ -133,21 +133,14 @@ fn task2_add_lane_from_file_stages_safely_sanitizes_and_reuses_mapset_files() {
 #[test]
 fn task2_show_default_skin_lanes_and_index1_upgrade_work() {
     let scratch = Scratch::new("task2-show-skin-index1");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir_all(&folder).unwrap();
-    let map = folder.join("Artist - Song (Mapper) [Hard].osu");
-    std::fs::write(
-        &map,
-        "osu file format v14\n[General]\nMode: 0\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hard\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
+    let (_, map) = hard_map(&scratch);
     let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
     let ext = scratch.path("my-kick.wav");
     std::fs::write(&ext, wav).unwrap();
 
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
-    let created = app.create_hitsound_diff(&map, false, Some(crate::HsStarterMode::CustomOnly)).unwrap();
+    let created = app.create_hitsound_diff(&map, Some(crate::HsStarterMode::CustomOnly)).unwrap();
     open(&mut app, created);
     let doc_path = app.document().unwrap().path.clone();
 
@@ -169,33 +162,6 @@ fn task2_show_default_skin_lanes_and_index1_upgrade_work() {
     app.editor_view.active_lane = app.document().unwrap().composer.lanes.iter().position(|l| l == &skin_normal).unwrap();
     app.replace_lane_sample(&doc_path, &skin_normal, &ext).unwrap();
     assert!(app.document().unwrap().pending.get("normal-hitnormal.wav").is_some(), "Replacing unreserved Index-0 skin lane should upgrade to Index 1");
-}
-
-#[test]
-fn task2_create_hitsound_diff_from_current_preserves_source_and_writes_hitsounds() {
-    let scratch = Scratch::new("task2-from-current");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir_all(&folder).unwrap();
-    let map = folder.join("Artist - Song (Mapper) [Hard].osu");
-    let original = concat!(
-        "osu file format v14\r\n",
-        "[General]\r\nMode: 0\r\n",
-        "[Metadata]\r\nTitle:Song\r\nArtist:Artist\r\nCreator:Mapper\r\nVersion:Hard\r\n",
-        "[TimingPoints]\r\n0,500,4,1,0,80,1,0\r\n",
-        "[HitObjects]\r\n256,192,1000,1,8,0:0:0:0:\r\n",
-    );
-    std::fs::write(&map, original).unwrap();
-
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, map.clone());
-    let created = app.create_hitsound_diff_from_current().unwrap();
-    assert_eq!(std::fs::read(&map).unwrap(), original.as_bytes(), "Source diff must remain byte-identical");
-    assert!(created.exists());
-    open(&mut app, created);
-    let doc = app.document().unwrap();
-    assert!(doc.hs_mode);
-    assert_eq!(doc.composer.hitsounds().moments().len(), 1);
 }
 
 #[test]
@@ -284,14 +250,7 @@ fn a_recovery_copy_after_a_save_with_a_mix_on_a_slider_node_restores() {
         assert!(app.document().unwrap().left_out.is_empty(), "hs {hs}");
         assert!(app.shell.status.contains("Added 1 green line"), "hs {hs}: {}", app.shell.status);
         app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
-        app.poll();
-        let offer = app.write_recovery_copy().unwrap().unwrap();
-        let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-        restored.doc_session.project_root = app.doc_session.project_root.clone();
-        restored.restore_recovery(&offer.id).unwrap();
-        wait(&mut restored);
-        assert!(restored.shell.error.is_none(), "hs {hs}: {:?}", restored.shell.error);
-        assert_eq!(tail_hits(&restored), drawn, "hs {hs}");
+        assert_eq!(tail_hits(&restored_copy(&mut app)), drawn, "hs {hs}");
     }
 }
 
@@ -328,60 +287,51 @@ fn hs_save_adds_the_green_line_a_skin_sound_needs_and_says_so() {
     assert_eq!(app.shell.status, "Saved with backup");
     // A recovery copy taken after this Save reproduces it.
     app.doc_session.document.as_mut().unwrap().composer.add(1000.0, skin(SampleSet::Soft, Hitsound::Finish), 80, 0.0);
-    app.poll();
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    restored.doc_session.project_root = app.doc_session.project_root.clone();
-    restored.restore_recovery(&offer.id).unwrap();
-    wait(&mut restored);
-    assert!(restored.shell.error.is_none(), "{:?}", restored.shell.error);
+    restored_copy(&mut app);
+}
+
+/// Two circles at one time, the first with a clap, after a Save with that circle's hitnormal at 35.
+/// Gives the hitnormal and the clap. The hitnormal is still selected.
+fn mixed_save(fixture: &Scratch) -> (Application, SampleIdentity, SampleIdentity) {
+    let path = fixture.path("map.osu");
+    let map =
+        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,70,1,0\n[HitObjects]\n256,192,1000,1,8,1:1:1:70:\n128,192,1000,1,0,1:1:1:70:\n";
+    std::fs::write(&path, map).unwrap();
+    wav(&fixture.path("normal-hitnormal.wav"), 8192);
+    wav(&fixture.path("normal-hitclap.wav"), 16384);
+
+    let mut app = Application::with_data_root(fixture.path("app-data"));
+    app.clear_error();
+    app.playback.audio = None;
+    app.doc_session.project_root = Some(fixture.path("sessions"));
+    open(&mut app, path);
+
+    let lanes: Vec<_> = app.document().unwrap().composer.hitsounds().moments()[0].hits().cloned().collect();
+    let normal = lanes.iter().find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap().clone();
+    let clap = lanes.iter().find(|lane| *lane != &normal).unwrap().clone();
+    app.select_hit(HitKey { moment: 0, lane: normal.clone() }, false);
+    app.selection_volume(35, false);
+    app.save_with_backups(fixture.path("backups"));
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    (app, normal, clap)
 }
 
 #[test]
 fn recovery_copy_with_project_gain_recovery_preserves_working_edits_without_warning() {
     let fixture = Scratch::new("recovery-copy-gain-recovery");
-    let path = fixture.path("map.osu");
-    let map =
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,70,1,0\n[HitObjects]\n256,192,1000,1,8,1:1:1:70:\n128,192,1000,1,0,1:1:1:70:\n";
-    std::fs::write(&path, map).unwrap();
-    let wav_head = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-    for (name, sample) in [("normal-hitnormal.wav", 8192_i16), ("normal-hitclap.wav", 16384)] {
-        let mut wav = wav_head.to_vec();
-        wav.extend(sample.to_le_bytes());
-        std::fs::write(fixture.path(name), wav).unwrap();
-    }
-
-    let data = fixture.path("app-data");
-    let sessions = fixture.path("sessions");
-    let mut app = Application::with_data_root(data.clone());
-    app.clear_error();
-    app.playback.audio = None;
-    app.doc_session.project_root = Some(sessions.clone());
-    open(&mut app, path.clone());
-
-    let lanes: Vec<_> = app.document().unwrap().composer.hitsounds().moments()[0].hits().cloned().collect();
-    let normal = lanes.iter().find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap().clone();
-    let clap = lanes.iter().find(|lane| *lane != &normal).unwrap().clone();
-
     // Save once with mixed per-hit volumes so project.settings.gain_recovery is populated.
-    app.select_hit(HitKey { moment: 0, lane: normal.clone() }, false);
-    app.selection_volume(35, false);
-    app.save_with_backups(fixture.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    let (app, normal, clap) = mixed_save(&fixture);
 
     // Reopen cleanly with project gain_recovery active, then edit and capture a crash recovery copy.
     drop(app);
+    let data = fixture.path("app-data");
+    let sessions = fixture.path("sessions");
     let mut session2 = Application::with_data_root(data.clone());
     session2.clear_error();
     session2.playback.audio = None;
     session2.doc_session.project_root = Some(sessions.clone());
-    open(&mut session2, path.clone());
+    open(&mut session2, fixture.path("map.osu"));
     session2.select_hit(HitKey { moment: 0, lane: normal.clone() }, false);
     session2.selection_volume(90, false);
     session2.refresh_recovery_edit();
@@ -393,12 +343,7 @@ fn recovery_copy_with_project_gain_recovery_preserves_working_edits_without_warn
     reopened.playback.audio = None;
     reopened.doc_session.project_root = Some(sessions);
     reopened.restore_recovery(&offer.id).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while reopened.jobs.busy {
-        reopened.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut reopened);
     assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
     assert!(
         reopened.warnings().iter().all(|w| !w.contains("Editable hit gains could not be restored")),
@@ -471,34 +416,7 @@ fn hs_mode_gain_recovery_preserves_distinct_times_in_same_group() {
 #[test]
 fn same_session_recovery_copy_after_mixed_save_restores_working_edits_and_undo() {
     let fixture = Scratch::new("same-session-post-mix-recovery");
-    let path = fixture.path("map.osu");
-    let map =
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,70,1,0\n[HitObjects]\n256,192,1000,1,8,1:1:1:70:\n128,192,1000,1,0,1:1:1:70:\n";
-    std::fs::write(&path, map).unwrap();
-    let wav_head = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-    for (name, sample) in [("normal-hitnormal.wav", 8192_i16), ("normal-hitclap.wav", 16384)] {
-        let mut wav = wav_head.to_vec();
-        wav.extend(sample.to_le_bytes());
-        std::fs::write(fixture.path(name), wav).unwrap();
-    }
-
-    let data = fixture.path("app-data");
-    let sessions = fixture.path("sessions");
-    let mut app = Application::with_data_root(data.clone());
-    app.clear_error();
-    app.playback.audio = None;
-    app.doc_session.project_root = Some(sessions.clone());
-    open(&mut app, path.clone());
-
-    let lanes: Vec<_> = app.document().unwrap().composer.hitsounds().moments()[0].hits().cloned().collect();
-    let normal = lanes.iter().find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap().clone();
-    let clap = lanes.iter().find(|lane| *lane != &normal).unwrap().clone();
-
-    app.select_hit(HitKey { moment: 0, lane: normal.clone() }, false);
-    app.selection_volume(35, false);
-    app.save_with_backups(fixture.path("backups"));
-    wait(&mut app);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    let (mut app, normal, clap) = mixed_save(&fixture);
 
     // Edit again in the same session right after a sample-mixing Save and capture a recovery copy.
     app.selection_volume(90, false);
@@ -506,10 +424,10 @@ fn same_session_recovery_copy_after_mixed_save_restores_working_edits_and_undo()
     let offer = app.write_recovery_copy().unwrap().unwrap();
     drop(app);
 
-    let mut reopened = Application::with_data_root(data);
+    let mut reopened = Application::with_data_root(fixture.path("app-data"));
     reopened.clear_error();
     reopened.playback.audio = None;
-    reopened.doc_session.project_root = Some(sessions);
+    reopened.doc_session.project_root = Some(fixture.path("sessions"));
     reopened.restore_recovery(&offer.id).unwrap();
     wait(&mut reopened);
     assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
@@ -595,21 +513,7 @@ fn hs_mode_gain_recovery_keeps_each_occurrence_of_repeated_lane() {
 fn same_session_recovery_after_greenline_cleanup_save_restores_cleanly() {
     let fixture = Scratch::new("same-session-greenline-cleanup-recovery");
     let path = fixture.path("Artist - Song (Mapper) [Hard].osu");
-    let map = concat!(
-        "osu file format v14\n",
-        "[General]\n",
-        "Mode:0\n",
-        "SampleSet:Normal\n",
-        "[Metadata]\n",
-        "Version:Hard\n",
-        "[TimingPoints]\n",
-        "0,500,4,1,0,100,1,0\n",
-        "500,-100,4,1,0,100,0,0\n",
-        "1000,-100,4,1,0,75,0,0\n",
-        "[HitObjects]\n",
-        "256,192,1000,1,0,0:0:0:0:\n",
-    );
-    std::fs::write(&path, map).unwrap();
+    std::fs::write(&path, crate::tests::greenline_cleanup::ONE_REDUNDANT_LINE).unwrap();
 
     let data = fixture.path("app-data");
     let mut app = Application::with_data_root(data.clone());
@@ -645,41 +549,14 @@ fn same_session_recovery_after_greenline_cleanup_save_restores_cleanly() {
 #[test]
 fn same_session_recovery_rejects_tampered_last_save_mixed_entry() {
     let fixture = Scratch::new("tampered-post-mix-recovery");
-    let path = fixture.path("map.osu");
-    let map =
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,70,1,0\n[HitObjects]\n256,192,1000,1,8,1:1:1:70:\n128,192,1000,1,0,1:1:1:70:\n";
-    std::fs::write(&path, map).unwrap();
-    let wav_head = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-    for (name, sample) in [("normal-hitnormal.wav", 8192_i16), ("normal-hitclap.wav", 16384)] {
-        let mut wav = wav_head.to_vec();
-        wav.extend(sample.to_le_bytes());
-        std::fs::write(fixture.path(name), wav).unwrap();
-    }
-
-    let data = fixture.path("app-data");
-    let sessions = fixture.path("sessions");
-    let mut app = Application::with_data_root(data.clone());
-    app.clear_error();
-    app.playback.audio = None;
-    app.doc_session.project_root = Some(sessions.clone());
-    open(&mut app, path);
-
-    let normal = app.document().unwrap().composer.hitsounds().moments()[0]
-        .hits()
-        .find(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }))
-        .unwrap()
-        .clone();
-    app.select_hit(HitKey { moment: 0, lane: normal }, false);
-    app.selection_volume(35, false);
-    app.save_with_backups(fixture.path("backups"));
-    wait(&mut app);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    let (mut app, _, _) = mixed_save(&fixture);
 
     app.selection_volume(90, false);
     app.refresh_recovery_edit();
     let offer = app.write_recovery_copy().unwrap().unwrap();
     drop(app);
 
+    let data = fixture.path("app-data");
     let copy_path = data.join("recovery").join(&offer.id);
     let mut copy: serde_json::Value = serde_json::from_slice(&std::fs::read(&copy_path).unwrap()).unwrap();
     copy["checkpoint"]["last_save"]["mixed"][0]["volume"] = serde_json::json!(12);
@@ -688,7 +565,7 @@ fn same_session_recovery_rejects_tampered_last_save_mixed_entry() {
     let mut reopened = Application::with_data_root(data);
     reopened.clear_error();
     reopened.playback.audio = None;
-    reopened.doc_session.project_root = Some(sessions);
+    reopened.doc_session.project_root = Some(fixture.path("sessions"));
     reopened.restore_recovery(&offer.id).unwrap();
     wait(&mut reopened);
     assert!(reopened.document().is_none());

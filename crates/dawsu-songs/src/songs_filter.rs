@@ -7,8 +7,7 @@
 //! `created=`/`submitted=` and `divisor=` are checked like lazer checks them, taken out of the
 //! search text and reported in [`Criteria::skipped`].
 
-use crate::songs_index::{DiffStats, IndexedMapset, SongMapsetEntry, SongsIndex};
-use serde::{Deserialize, Serialize};
+use crate::songs_index::{DiffStats, IndexedMapset, SongsIndex};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,8 +16,7 @@ mod parser;
 
 pub use parser::{Criteria, MatchMode, Operator, Range, StatusSet, TextFilter, parse_query};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortMode {
     #[default]
     Artist,
@@ -32,8 +30,7 @@ pub enum SortMode {
     Title,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GroupMode {
     #[default]
     None,
@@ -52,14 +49,10 @@ pub enum GroupMode {
     Title,
 }
 
-/// The Songs list controls next to the search box. Every field has a default, so an older UI
-/// that sends none of them gets today's list.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// The Songs list controls next to the search box.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SongsFilterOptions {
-    #[serde(deserialize_with = "lenient")]
     pub sort: SortMode,
-    #[serde(deserialize_with = "lenient")]
     pub group: GroupMode,
     /// Title of the group whose cards to return; the first group when absent or gone.
     pub open_group: Option<String>,
@@ -75,17 +68,6 @@ pub struct SongsFilterOptions {
     /// "Hide offline maps": the set has an online beatmap set id. (Not ranked status: osu!stable
     /// stops calling a ranked set ranked once its files change locally.)
     pub online_only: bool,
-}
-
-/// An unknown or malformed value (an older or newer UI, a hand-edited setting) becomes the
-/// default instead of failing the whole search.
-fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned + Default,
-{
-    let value = serde_json::Value::deserialize(d)?;
-    Ok(T::deserialize(value).unwrap_or_default())
 }
 
 impl Default for SongsFilterOptions {
@@ -111,33 +93,18 @@ pub struct Collection {
     pub md5s: HashSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupSummary {
     pub title: String,
     /// Cards in the group.
     pub count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CollectionSummary {
     pub name: String,
     /// Difficulties listed in the collection (osu!stable counts it the same way).
     pub count: usize,
-}
-
-/// One page of filtered Songs cards.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct FilterOutcome {
-    pub matches: Vec<SongMapsetEntry>,
-    /// Cards that matched, before the page limit (in the open group when grouping).
-    pub matching: usize,
-    pub groups: Vec<GroupSummary>,
-    pub open_group: Option<String>,
-    pub skipped: Vec<String>,
-    /// A map stats filter leaves out 0, but the index has no stats (no osu!.db: the folder scan stores 0).
-    pub needs_osu_db: bool,
 }
 
 /// `DateTimeOffset.MinValue` (0001-01-01) as unix ms.
@@ -542,26 +509,8 @@ fn groups_of(g: &GroupInputs, set: &IndexedMapset, i: usize) -> Vec<GroupDef> {
 
 impl SongsIndex {
     /// osu!lazer song-select filtering: matches difficulties, sorts and groups cards and returns
-    /// up to `limit` cards of the open group. Each card lists every difficulty of its set (the
-    /// mapset panel needs them all) with `matched` set on the ones it shows.
-    pub fn filter(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], limit: usize) -> FilterOutcome {
-        self.filter_at(query, opts, collections, limit, now_ms())
-    }
-
-    /// [`filter`](Self::filter) against a given "now" (unix ms) for `lastplayed` and date groups.
-    pub fn filter_at(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], limit: usize, now: i64) -> FilterOutcome {
-        let found = self.select(query, opts, collections, now);
-        FilterOutcome {
-            matches: found.cards.iter().take(limit).map(|card| self.card_entry(card)).collect(),
-            matching: found.cards.len(),
-            groups: found.groups,
-            open_group: found.open_group,
-            skipped: found.skipped,
-            needs_osu_db: found.needs_osu_db,
-        }
-    }
-
-    /// The cards behind [`filter_at`](Self::filter_at), without copying their sets.
+    /// the cards of the open group, without copying their sets. `now` (unix ms) is for
+    /// `lastplayed` and date groups.
     pub(crate) fn select(&self, query: &str, opts: &SongsFilterOptions, collections: &[Collection], now: i64) -> Selection {
         let criteria = parse_query(query, now);
         let ctx = MatchContext { c: &criteria, opts, collection: opts.collection.as_ref().and_then(|name| collections.iter().find(|c| &c.name == name)) };
@@ -637,31 +586,14 @@ impl SongsIndex {
             needs_osu_db,
         }
     }
-
-    /// The card's set with every difficulty, its shown ones first in card order, flagged.
-    fn card_entry(&self, card: &Card) -> SongMapsetEntry {
-        let set = &self.mapsets[card.set];
-        let mut entry = set.entry.clone();
-        let mut order: Vec<usize> = card.diffs.clone();
-        order.extend((0..entry.diffs.len()).filter(|i| !card.diffs.contains(i)));
-        let all = std::mem::take(&mut entry.diffs);
-        entry.diffs = order
-            .into_iter()
-            .map(|i| {
-                let mut d = all[i].clone();
-                d.matched = card.diffs.contains(&i);
-                d.stars = native_stars(d.mode, &set.diff_stats[i]);
-                d
-            })
-            .collect();
-        entry
-    }
 }
 
 #[cfg(test)]
-mod filter_tests {
+pub(crate) mod filter_tests {
     use super::*;
     use crate::songs_index::{TestSet, test_index};
+    use crate::songs_list::SongsList;
+    use std::sync::Arc;
 
     const NOW: i64 = 1_774_958_400_000;
 
@@ -671,7 +603,7 @@ mod filter_tests {
         s
     }
 
-    fn fixture() -> SongsIndex {
+    pub(crate) fn fixture() -> Arc<SongsIndex> {
         let ranked = |mut s: DiffStats| {
             s.status = 1;
             s.added_ms = 1_000;
@@ -690,7 +622,7 @@ mod filter_tests {
         fd.length_ms = 260_000.0;
         let mut seven_k = pending(st(3, 5.0, 222.22, "b2"));
         seven_k.cs = 7.0;
-        test_index(
+        Arc::new(test_index(
             vec![
                 TestSet {
                     folder: "123456 Camellia - Ghost",
@@ -726,20 +658,19 @@ mod filter_tests {
                 },
             ],
             "Yoge God",
-        )
+        ))
     }
 
-    fn run(idx: &SongsIndex, q: &str, opts: &SongsFilterOptions) -> FilterOutcome {
-        idx.filter_at(q, opts, &[], 50, NOW)
+    fn run(idx: &Arc<SongsIndex>, q: &str, opts: &SongsFilterOptions) -> SongsList {
+        SongsList::new(idx.clone(), q, opts, &[], NOW)
     }
 
     /// Each card as "Title: shown diffs".
-    fn cards(out: &FilterOutcome) -> Vec<String> {
-        out.matches
-            .iter()
-            .map(|e| {
-                let shown: Vec<&str> = e.diffs.iter().filter(|d| d.matched).map(|d| d.version.as_str()).collect();
-                format!("{}: {}", e.title, shown.join(", "))
+    fn cards(out: &SongsList) -> Vec<String> {
+        out.rows()
+            .map(|row| {
+                let shown: Vec<&str> = row.difficulties().filter(|d| d.shown).map(|d| d.entry.version.as_str()).collect();
+                format!("{}: {}", row.entry().title, shown.join(", "))
             })
             .collect()
     }
@@ -754,7 +685,7 @@ mod filter_tests {
     fn bpm_and_stars_filters_say_they_need_osu_db_when_the_index_has_no_stats() {
         let mut idx = fixture();
         assert!(!run(&idx, "bpm>200", &opts()).needs_osu_db, "an osu!.db index has stats");
-        idx.source_kind = crate::songs_index::SOURCE_FOLDER_SCAN;
+        Arc::make_mut(&mut idx).source_kind = crate::songs_index::SOURCE_FOLDER_SCAN;
         assert!(run(&idx, "bpm>200", &opts()).needs_osu_db);
         assert!(run(&idx, "stars>5", &opts()).needs_osu_db);
         assert!(run(&idx, "", &SongsFilterOptions { stars_min: Some(4.5), ..opts() }).needs_osu_db);
@@ -773,9 +704,10 @@ mod filter_tests {
         let idx = fixture();
         let out = run(&idx, "", &opts());
         assert_eq!(cards(&out), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another", "Local: Hitsounds",]);
-        assert_eq!(out.matching, 3);
+        assert_eq!(out.len(), 3);
         assert!(out.groups.is_empty() && out.open_group.is_none());
-        assert_eq!(out.matches[0].diffs[1].stars, 6.8);
+        let stars: Vec<f64> = out.row(0).unwrap().difficulties().map(|d| d.stars).collect();
+        assert_eq!(stars, [2.1, 6.8, 4.5], "each in its own mode");
     }
 
     #[test]
@@ -783,9 +715,9 @@ mod filter_tests {
         let idx = fixture();
         let out = run(&idx, "stars>5", &opts());
         assert_eq!(cards(&out), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
-        // The mapset panel still gets every difficulty, the shown ones first.
-        let all: Vec<&str> = out.matches[0].diffs.iter().map(|d| d.version.as_str()).collect();
-        assert_eq!(all, ["Expert", "Easy", "Oni"]);
+        // The mapset panel still gets every difficulty with its stars, the shown ones first.
+        let all: Vec<_> = out.row(0).unwrap().difficulties().map(|d| (d.entry.version.as_str(), d.shown, d.stars)).collect();
+        assert_eq!(all, [("Expert", true, 6.8), ("Easy", false, 2.1), ("Oni", false, 4.5)]);
         assert_eq!(cards(&run(&idx, "camellia expert", &opts())), ["Ghost: Expert"]);
         assert_eq!(cards(&run(&idx, "かめりあ", &opts())), ["Ghost: Easy, Expert, Oni"]);
         assert_eq!(cards(&run(&idx, "42000", &opts())), ["Freedom Dive: Four Dimensions, 7K Another"]);
@@ -804,7 +736,7 @@ mod filter_tests {
     }
 
     #[test]
-    fn mode_converts_hide_offline_star_slider_and_limit() {
+    fn mode_converts_hide_offline_and_star_slider() {
         let idx = fixture();
         let taiko = SongsFilterOptions { mode: Some(1), ..opts() };
         assert_eq!(cards(&run(&idx, "", &taiko)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions", "Local: Hitsounds",]);
@@ -817,14 +749,13 @@ mod filter_tests {
         // The slider is inclusive on the raw rating; unrated diffs drop out under a minimum.
         let slider = SongsFilterOptions { stars_min: Some(4.5), stars_max: Some(6.8), ..opts() };
         assert_eq!(cards(&run(&idx, "", &slider)), ["Ghost: Expert, Oni", "Freedom Dive: 7K Another"]);
-        let out = idx.filter_at("", &opts(), &[], 1, NOW);
-        assert_eq!((out.matches.len(), out.matching), (1, 3));
     }
 
     #[test]
     fn sort_orders_follow_lazer() {
         let idx = fixture();
-        let order = |sort: SortMode| -> Vec<String> { run(&idx, "", &SongsFilterOptions { sort, ..opts() }).matches.into_iter().map(|e| e.title).collect() };
+        let order =
+            |sort: SortMode| -> Vec<String> { run(&idx, "", &SongsFilterOptions { sort, ..opts() }).rows().map(|row| row.entry().title.clone()).collect() };
         assert_eq!(order(SortMode::Artist), ["Ghost", "Freedom Dive", "Local"]);
         assert_eq!(order(SortMode::Title), ["Freedom Dive", "Ghost", "Local"]);
         assert_eq!(order(SortMode::Author), ["Ghost", "Freedom Dive", "Local"]);
@@ -847,12 +778,12 @@ mod filter_tests {
         assert_eq!(compare_text("_a", "b"), Ordering::Greater);
     }
 
-    fn grouped(idx: &SongsIndex, group: GroupMode, open: Option<&str>, collections: &[Collection]) -> FilterOutcome {
+    fn grouped(idx: &Arc<SongsIndex>, group: GroupMode, open: Option<&str>, collections: &[Collection]) -> SongsList {
         let o = SongsFilterOptions { group, open_group: open.map(String::from), ..opts() };
-        idx.filter_at("", &o, collections, 50, NOW)
+        SongsList::new(idx.clone(), "", &o, collections, NOW)
     }
 
-    fn titles(out: &FilterOutcome) -> Vec<(String, usize)> {
+    fn titles(out: &SongsList) -> Vec<(String, usize)> {
         out.groups.iter().map(|g| (g.title.clone(), g.count)).collect()
     }
 
@@ -901,20 +832,9 @@ mod filter_tests {
         assert_eq!(titles(&out), t(&[("favs", 2), ("taiko", 1), ("Not in collection", 2)]));
         assert_eq!(cards(&out), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
         let pick = SongsFilterOptions { collection: Some("favs".into()), ..opts() };
-        assert_eq!(cards(&idx.filter_at("", &pick, &cols, 50, NOW)), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
+        assert_eq!(cards(&SongsList::new(idx.clone(), "", &pick, &cols, NOW)), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
         // A collection that no longer exists filters nothing (lazer does the same).
         let gone = SongsFilterOptions { collection: Some("renamed".into()), ..opts() };
-        assert_eq!(idx.filter_at("", &gone, &cols, 50, NOW).matching, 3);
-    }
-
-    #[test]
-    fn unknown_option_values_fall_back_to_defaults() {
-        let o: SongsFilterOptions = serde_json::from_str(r#"{"sort":"bogus","group":"title","converts":false,"starsMin":2.5}"#).unwrap();
-        assert_eq!((o.sort, o.group, o.converts, o.stars_min), (SortMode::Artist, GroupMode::Title, false, Some(2.5)));
-        let o: SongsFilterOptions = serde_json::from_str("{}").unwrap();
-        assert_eq!(o, SongsFilterOptions::default());
-        assert!(o.converts);
-        let o: SongsFilterOptions = serde_json::from_str(r#"{"sort":"dateAdded","group":"rankAchieved","openGroup":"A"}"#).unwrap();
-        assert_eq!((o.sort, o.group, o.open_group.as_deref()), (SortMode::DateAdded, GroupMode::RankAchieved, Some("A")));
+        assert_eq!(SongsList::new(idx.clone(), "", &gone, &cols, NOW).len(), 3);
     }
 }

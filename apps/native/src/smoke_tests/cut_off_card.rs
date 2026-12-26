@@ -1,7 +1,7 @@
 //! The card about a write that was cut off: what it says in each state, its buttons, and that the map
 //! can be saved after the answer. No key answers it.
 
-use super::project_file::{WAIT, shoot, with_project};
+use super::project_file::{WAIT, click, says, shoot, with_project};
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, settle_jobs, step_until};
 use crate::Native;
 use dawsu_foundation::digest::sha256_hex;
@@ -59,18 +59,8 @@ fn moved(path: &Path) -> String {
     fs::read_to_string(path).unwrap().replace("256,192,1500", "300,192,1500")
 }
 
-fn says(harness: &Harness<'_, Native>, text: &str) -> bool {
-    harness.query_all_by_label_contains(text).next().is_some()
-}
-
 fn has_button(harness: &Harness<'_, Native>, label: &str) -> bool {
     harness.query_by_role_and_label(Role::Button, label).is_some()
-}
-
-fn click(harness: &mut Harness<'_, Native>, label: &str) {
-    harness.get_by_role_and_label(Role::Button, label).click();
-    harness.run_steps(2);
-    settle_jobs(harness, label);
 }
 
 fn edit_and_save(harness: &mut Harness<'_, Native>) {

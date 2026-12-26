@@ -1,56 +1,38 @@
+use super::{open, stored, until};
 use crate::*;
-use dawsu_test_support::Scratch;
-use std::time::{Duration, Instant};
+use dawsu_test_support::{Scratch, wav16};
 
 fn test_wav(frames: u32) -> Vec<u8> {
-    let data = frames * 2;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + data).to_le_bytes());
-    wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-    wav.extend(data.to_le_bytes());
-    for i in 0..frames {
-        let sample = (((i % 100) as f32 / 100.0) * 16_000.0) as i16;
-        wav.extend(sample.to_le_bytes());
-    }
-    wav
+    let ramp: Vec<i16> = (0..frames).map(|i| (((i % 100) as f32 / 100.0) * 16_000.0) as i16).collect();
+    wav16(48_000, 1, &ramp)
 }
 
+/// Waits for a map that opens already. It has to open without an error.
 fn wait_open(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline, "open job timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    super::wait(app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
 fn wait_song(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.song_loading {
-        app.poll();
-        assert!(Instant::now() < deadline, "song decode job timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(app, "the song", |app| !app.jobs.song_loading);
+}
+
+fn wait_drum_vst(app: &mut Application) {
+    until(app, "the drum VST3", |app| !app.plugins.drum_vst_loading);
 }
 
 #[test]
 fn document_is_open_and_editable_before_song_ready_and_pending_play_starts_on_arrival() {
     let scratch = Scratch::new("async-song-ready");
     let map = scratch.path("Map.osu");
-    std::fs::write(
-        &map,
-        b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
+    std::fs::write(&map, ONE_HIT_MAP).unwrap();
     // 4 seconds of audio so song duration (4000 ms) exceeds document duration (3000 ms).
     std::fs::write(scratch.path("song.wav"), test_wav(48_000 * 4)).unwrap();
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.jobs.song_decode_hold = Some(hold.clone());
-    app.request_open(map);
-    wait_open(&mut app);
+    open(&mut app, map);
 
     assert!(app.document().is_some());
     assert!(!app.jobs.busy);
@@ -109,8 +91,7 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.jobs.song_decode_hold = Some(hold.clone());
-    app.request_open(first);
-    wait_open(&mut app);
+    open(&mut app, first);
     let gen1 = app.document_generation();
     let first_cancel = app.jobs.song_cancel.clone();
     assert!(!first_cancel.load(Ordering::Relaxed));
@@ -150,18 +131,13 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
 fn play_from_while_song_loading_waits_and_stop_clears_pending_play() {
     let scratch = Scratch::new("async-song-stop");
     let map = scratch.path("Map.osu");
-    std::fs::write(
-        &map,
-        b"osu file format v14\n[General]\nMode:0\nAudioFilename: song.wav\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
+    std::fs::write(&map, ONE_HIT_MAP).unwrap();
     std::fs::write(scratch.path("song.wav"), test_wav(48_000 * 2)).unwrap();
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.jobs.song_decode_hold = Some(hold.clone());
-    app.request_open(map);
-    wait_open(&mut app);
+    open(&mut app, map);
 
     app.play_from(400.0);
     assert!(app.jobs.pending_play_on_song);
@@ -239,13 +215,17 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
 
     let mut app = Application::headless();
     app.doc_session.project_root = Some(root.clone());
-    app.request_open(map.clone());
-    wait_open(&mut app);
+    open(&mut app, map.clone());
     assert!(app.plugins.drum_vst.is_none());
     assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // A failing replacement load must not wipe the saved Drum VST3 choice or preset.
-    assert!(app.load_drum_vst(PathBuf::from("other-missing.vst3"), None).is_err());
+    let generation = app.spawn_load_drum_vst(PathBuf::from("other-missing.vst3"), None);
+    wait_drum_vst(&mut app);
+    assert_eq!(app.plugins.drum_vst_generation, generation);
+    let failed = app.jobs.async_jobs.drum_vst_load_result.clone();
+    assert!(matches!(failed, Some(Err(_))), "it was tried: {failed:?}");
+    assert_eq!(app.poll_drum_vst_load(generation), failed);
     assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // Saving other session changes while the Drum VST3 is unavailable keeps it intact.
@@ -257,18 +237,21 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
     assert!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst.is_none());
 }
 
-fn stored(app: &Application) -> project::SessionSettings {
-    let path = &app.document().unwrap().path;
-    project::Project::load(app.doc_session.project_root.as_ref().unwrap(), None, path).unwrap().settings
-}
-
-fn wait_drum_vst(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.plugins.drum_vst_loading {
-        app.poll();
-        assert!(Instant::now() < deadline, "drum VST3 restore job timed out");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+/// Saves a drum kit that is no real plug-in, with these settings, in the project of `map`.
+fn save_dummy_kit(scratch: &Scratch, projects: &Path, map: &Path, state_b64: Option<&str>) -> project::DrumVstSession {
+    let plugin_path = scratch.path("DummyKit.vst3");
+    std::fs::write(&plugin_path, b"dummy vst3").unwrap();
+    let saved_vst = project::DrumVstSession {
+        plugin_path: plugin_path.to_string_lossy().into_owned(),
+        plugin_uid: Some("uid-kit-1".into()),
+        enabled: true,
+        state_b64: state_b64.map(Into::into),
+    };
+    let mut proj = project::Project::load(projects, None, map).unwrap();
+    let mut settings = proj.settings.clone();
+    settings.drum_vst = Some(saved_vst.clone());
+    proj.save(settings).unwrap();
+    saved_vst
 }
 
 #[test]
@@ -276,28 +259,15 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     let scratch = Scratch::new("async-drum-vst-open");
     let projects = scratch.path("projects");
     let map = scratch.path("Map.osu");
-    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
-    let plugin_path = scratch.path("DummyKit.vst3");
-    std::fs::write(&plugin_path, b"dummy vst3").unwrap();
-
-    let saved_vst = project::DrumVstSession {
-        plugin_path: plugin_path.to_string_lossy().into_owned(),
-        plugin_uid: Some("uid-kit-1".into()),
-        enabled: true,
-        state_b64: Some("AQID".into()),
-    };
-    let mut proj = project::Project::load(&projects, None, &map).unwrap();
-    let mut settings = proj.settings.clone();
-    settings.drum_vst = Some(saved_vst.clone());
-    proj.save(settings).unwrap();
+    std::fs::write(&map, NO_SONG_MAP).unwrap();
+    let saved_vst = save_dummy_kit(&scratch, &projects, &map, Some("AQID"));
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
     app.doc_session.project_root = Some(projects.clone());
     app.plugins.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
     app.plugins.drum_vst_restore_hold = Some(hold.clone());
-    app.request_open(map.clone());
-    wait_open(&mut app);
+    open(&mut app, map.clone());
 
     // Map opens immediately and is editable while the sidecar restore is still running.
     assert!(app.document().is_some());
@@ -324,13 +294,13 @@ fn opening_map_with_saved_drum_vst_is_nonblocking_and_preserves_session_on_error
     assert_eq!(stored(&app).drum_vst.as_ref(), Some(&saved_vst));
 
     // Missing plugin path reports unavailable immediately without spawning a background thread.
-    std::fs::remove_file(&plugin_path).unwrap();
+    std::fs::remove_file(&saved_vst.plugin_path).unwrap();
     let mut reopened = Application::headless();
     reopened.doc_session.project_root = Some(projects);
-    reopened.request_open(map);
-    wait_open(&mut reopened);
+    open(&mut reopened, map);
     assert!(!reopened.plugins.drum_vst_loading);
     assert!(reopened.shell.status.contains("Drum VST3 unavailable:"), "unexpected status for missing plugin file: {}", reopened.shell.status);
+    assert!(reopened.shell.status.starts_with("Difficulty loaded"), "expected base status before note, got: {:?}", reopened.shell.status);
     reopened.save_session().unwrap();
     assert_eq!(stored(&reopened).drum_vst.as_ref(), Some(&saved_vst));
 }
@@ -341,21 +311,9 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     let projects = scratch.path("projects");
     let first = scratch.path("First.osu");
     let second = scratch.path("Second.osu");
-    std::fs::write(&first, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
-    std::fs::write(&second, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").unwrap();
-    let plugin_path = scratch.path("DummyKit.vst3");
-    std::fs::write(&plugin_path, b"dummy vst3").unwrap();
-
-    let saved_vst = project::DrumVstSession {
-        plugin_path: plugin_path.to_string_lossy().into_owned(),
-        plugin_uid: Some("uid-kit-1".into()),
-        enabled: true,
-        state_b64: None,
-    };
-    let mut proj = project::Project::load(&projects, None, &first).unwrap();
-    let mut settings = proj.settings.clone();
-    settings.drum_vst = Some(saved_vst.clone());
-    proj.save(settings).unwrap();
+    std::fs::write(&first, NO_SONG_MAP).unwrap();
+    std::fs::write(&second, NO_SONG_MAP).unwrap();
+    let saved_vst = save_dummy_kit(&scratch, &projects, &first, None);
 
     let hold = Arc::new(AtomicBool::new(true));
     let mut app = Application::headless();
@@ -363,8 +321,7 @@ fn opening_second_map_cancels_first_drum_vst_restore_and_drops_stale_ready() {
     app.plugins.vst3 = vst3::Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(scratch.path("missing-dawsu-vst3-host.exe"));
     app.plugins.drum_vst_restore_hold = Some(hold.clone());
 
-    app.request_open(first);
-    wait_open(&mut app);
+    open(&mut app, first);
     let gen1 = app.document_generation();
     let first_cancel = app.plugins.drum_vst_cancel.clone();
     assert!(app.plugins.drum_vst_loading);
@@ -402,8 +359,7 @@ const NO_SONG_MAP: &[u8] = b"osu file format v14\n[General]\nMode:0\n[TimingPoin
 
 fn open_map(app: &mut Application, path: &std::path::Path, hold: Option<Arc<AtomicBool>>) {
     app.jobs.song_decode_hold = hold;
-    app.request_open(path.to_path_buf());
-    wait_open(app);
+    open(app, path);
 }
 
 #[test]

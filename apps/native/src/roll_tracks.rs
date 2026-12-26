@@ -12,10 +12,7 @@ const TRACK_H: f32 = 46.0;
 /// The track list's line with no tracks yet. Worded like `ks::empty_roll_hint`: a plain click
 /// in the roll places nothing in Select, so it names Draw (and its key) or the double-click.
 fn no_tracks_hint(draw_key: Option<&str>) -> String {
-    let draw = match draw_key.filter(|k| matches!(*k, "1" | "2" | "3" | "4")) {
-        Some(key) => format!("Draw ({key})"),
-        None => "Draw".to_string(),
-    };
+    let draw = draw_key.map_or("Draw".to_string(), |key| format!("Draw ({key})"));
     format!("No keysound tracks yet. Add a track below, then double-click in the roll, or pick {draw}, to place notes.")
 }
 
@@ -227,8 +224,6 @@ mod tests {
     /// A plain click in the roll does nothing in Select: the hint names the double-click and Draw.
     #[test]
     fn the_no_tracks_hint_names_draw_and_the_double_click() {
-        assert_eq!(no_tracks_hint(Some("2")), "No keysound tracks yet. Add a track below, then double-click in the roll, or pick Draw (2), to place notes.");
-        assert!(no_tracks_hint(None).contains("or pick Draw, to place notes"));
-        assert!(!no_tracks_hint(Some("q")).contains("(q)"));
+        assert_eq!(no_tracks_hint(Some("3")), "No keysound tracks yet. Add a track below, then double-click in the roll, or pick Draw (3), to place notes.");
     }
 }

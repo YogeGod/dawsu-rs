@@ -123,12 +123,9 @@ pub(crate) fn atomic_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_foundation::digest::sha256_hex as sha256_of;
     use dawsu_test_support::Scratch;
     use std::fs;
-
-    fn sha256_of(bytes: &[u8]) -> String {
-        hex(&Sha256::digest(bytes))
-    }
 
     #[test]
     fn file_matches_sha256_only_for_the_exact_bytes() {

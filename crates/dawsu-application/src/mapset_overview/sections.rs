@@ -105,12 +105,12 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::poll_until;
     use crate::{OpenSource, Preferences};
     use dawsu_audio::AudioClip;
     use dawsu_test_support::Scratch;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::time::Duration;
 
     fn kinds(sections: &[Section]) -> Vec<(f64, f64, SectionKind)> {
         sections.iter().map(|s| (s.start, s.end, s.kind)).collect()
@@ -218,15 +218,8 @@ mod tests {
 
     fn open(app: &mut Application, path: &Path) {
         app.open_now(OpenSource::Map(path.to_path_buf()));
-        for _ in 0..5000 {
-            app.poll();
-            if !app.jobs.busy {
-                assert!(app.document().is_some(), "the map did not open");
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!("timed out waiting for the open");
+        poll_until(app, "the open", |a| !a.jobs.busy);
+        assert!(app.document().is_some(), "the map did not open");
     }
 
     #[test]

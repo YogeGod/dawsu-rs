@@ -9,48 +9,15 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Sha
 #[cfg(test)]
 pub use crate::tour_catalog::{EXTENDED_STEP_COUNT, GUIDED_STEP_COUNT};
 
-/// Best first hit-object timestamp in `song` (used by tests and step staging).
-#[cfg(test)]
-pub fn first_object_target_ms(song: &crate::timeline::Song) -> Option<f64> {
-    song.objects
-        .iter()
-        .map(|&(_, time)| time)
-        .filter(|t| t.is_finite())
-        .min_by(f64::total_cmp)
-        .or_else(|| song.moments.iter().map(|&(time, _)| time).filter(|t| t.is_finite()).min_by(f64::total_cmp))
-}
-
-/// Best seek target for empty/problem coverage inspection.
-#[cfg(test)]
-pub fn difficulty_target_ms(
-    app: &dawsu_application::Application,
-    scene: Option<&dawsu_application::view::SceneSnapshot>,
-    song: &crate::timeline::Song,
-) -> Option<f64> {
-    if let Some(scene) = scene {
-        let issues = crate::coverage::analyze(&crate::coverage::moments(scene)).issues;
-        if let Some(issue) = issues.iter().find(|i| i.empty).or_else(|| issues.first()) {
-            return Some(issue.time.max(0.0));
-        }
-    }
-    if let Some(problem) = app.output_problems().first() {
-        return Some(problem.time.max(0.0));
-    }
-    if let Some(tail_ms) = song.gameplay_spans.iter().find(|s| s.0 == "slider" && s.2.is_finite()).map(|s| s.2) {
-        return Some(tail_ms.max(0.0));
-    }
-    first_object_target_ms(song).map(|t| t.max(0.0))
-}
-
 /// 1-based step clamp into `1..=max_steps`.
 pub fn clamp_step(step: f64, max_steps: usize) -> usize {
     let s = if step.is_finite() { step.trunc() } else { 0.0 };
     if s < 1.0 { 1 } else { (s as usize).min(max_steps.max(1)) }
 }
 
-/// Auto-opens once a map is open, not on the Start screen or First-Launch modal, and not done yet.
-pub fn should_auto_open(has_document: bool, show_home: bool, first_launch: bool, done: bool) -> bool {
-    has_document && !show_home && !first_launch && !done
+/// Auto-opens once a map is open, not on the Start screen, and not done yet.
+pub fn should_auto_open(has_document: bool, show_home: bool, done: bool) -> bool {
+    has_document && !show_home && !done
 }
 
 fn done_marker(data_root: &std::path::Path) -> std::path::PathBuf {
@@ -241,7 +208,7 @@ fn paint_pointer_arrow(painter: &egui::Painter, card: Rect, hole: Rect, side: Ca
 pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: bool, draw_key: Option<&str>, tour: &mut QuickStart) -> Option<TourTransition> {
     if !tour.checked && tour.step == 0 && app.document().is_some() && !home && !app.first_launch() {
         tour.checked = true;
-        if should_auto_open(true, false, false, done_marker(app.data_root()).is_file()) {
+        if should_auto_open(true, false, done_marker(app.data_root()).is_file()) {
             tour.open_mandatory();
         }
     }
@@ -478,9 +445,8 @@ mod tests {
         }
         assert_eq!(clamp_step(0.0, GUIDED_STEP_COUNT), 1);
         assert_eq!(clamp_step(999.0, EXTENDED_STEP_COUNT), EXTENDED_STEP_COUNT);
-        assert!(should_auto_open(true, false, false, false));
-        assert!(!should_auto_open(true, false, true, false));
-        assert!(!should_auto_open(true, false, false, true));
+        assert!(should_auto_open(true, false, false));
+        assert!(!should_auto_open(true, false, true));
     }
 
     #[test]

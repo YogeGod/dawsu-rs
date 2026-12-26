@@ -2,7 +2,7 @@
 //! hand; one undo step per gesture; 6-100 %; no `.osu` change; no seek or open), and P3-05 S7: the
 //! Group header and the "Write volume curves…" button.
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_rect};
+use super::overview_screen::{four_diff_mapset, history_version, names_w, osu_bytes, row_rect};
 use super::*;
 use crate::overview_screen::Screen;
 use crate::overview_screen::volume_header;
@@ -67,43 +67,6 @@ fn curve(harness: &Harness<'_, Native>, path: &std::path::Path) -> Vec<VolumePoi
     harness.state().app.volume_curves().curve(path).map(|e| e.points.clone()).unwrap_or_default()
 }
 
-fn press(harness: &mut Harness<'_, Native>, pos: egui::Pos2, button: egui::PointerButton, pressed: bool) {
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
-    harness.step();
-}
-
-fn right_click(harness: &mut Harness<'_, Native>, pos: egui::Pos2) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.step();
-    press(harness, pos, egui::PointerButton::Secondary, true);
-    press(harness, pos, egui::PointerButton::Secondary, false);
-    harness.run_steps(2);
-}
-
-/// Presses at `from`, moves to `to` in steps (Escape after the second step when `escape`), releases.
-fn drag(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2, escape: bool) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.step();
-    press(harness, from, egui::PointerButton::Primary, true);
-    for i in 1..=6 {
-        let at = from + (to - from) * (i as f32 / 6.0);
-        harness.input_mut().events.push(egui::Event::PointerMoved(at));
-        harness.step();
-        if escape && i == 2 {
-            harness.input_mut().events.push(egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            });
-            harness.step();
-        }
-    }
-    press(harness, to, egui::PointerButton::Primary, false);
-    harness.run_steps(2);
-}
-
 fn can_undo(harness: &Harness<'_, Native>) -> bool {
     harness.state().app.volume_curves().can_undo()
 }
@@ -161,7 +124,7 @@ fn click_adds_point_drag_moves_it_one_undo_step() {
     let added = add_point(&mut harness, &hard);
     let from = point_pos(&harness, "Hard", added);
     let to = lane_at(&harness, "Hard", 0.7, 80.0);
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     let moved = curve(&harness, &hard);
     assert_eq!(moved.len(), 1, "the drag moves the point, it adds none: {moved:?}");
     assert!(moved[0].time_ms > added.time_ms && (78..=82).contains(&moved[0].volume), "moved later and louder: {moved:?}");
@@ -216,7 +179,7 @@ fn shift_drag_keeps_the_time() {
     let from = point_pos(&harness, "Hard", added);
     let to = lane_at(&harness, "Hard", 0.7, 90.0);
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     harness.run_steps(1);
     let moved = curve(&harness, &hard);
@@ -248,15 +211,7 @@ fn a_right_drag_leaves_the_point() {
     let added = add_point(&mut harness, &hard);
     let from = point_pos(&harness, "Hard", added);
     let to = lane_at(&harness, "Hard", 0.7, 80.0);
-    harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.step();
-    press(&mut harness, from, egui::PointerButton::Secondary, true);
-    for at in [from + (to - from) * 0.5, to] {
-        harness.input_mut().events.push(egui::Event::PointerMoved(at));
-        harness.step();
-    }
-    press(&mut harness, to, egui::PointerButton::Secondary, false);
-    harness.run_steps(2);
+    drag(&mut harness, egui::PointerButton::Secondary, from, to);
     assert_eq!(curve(&harness, &hard), vec![added], "a right-drag moves nothing");
 }
 
@@ -296,7 +251,7 @@ fn pinned_hitsound_row_lane_adds_and_moves() {
     assert_eq!(added.len(), 1, "the pinned row's lane adds a point");
     let from = point_pos(&harness, "Hitsounds", added[0]);
     let to = lane_at(&harness, "Hitsounds", 0.6, 80.0);
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     let moved = curve(&harness, &hs);
     assert!(moved.len() == 1 && moved[0].time_ms > added[0].time_ms, "and moves it: {moved:?}");
 }
@@ -309,7 +264,19 @@ fn escape_cancels_drag() {
     let added = add_point(&mut harness, &hard);
     let from = point_pos(&harness, "Hard", added);
     let to = lane_at(&harness, "Hard", 0.7, 90.0);
-    drag(&mut harness, from, to, true);
+    harness.hover_at(from);
+    harness.step();
+    press(&mut harness, from, true);
+    for i in 1..=6 {
+        harness.hover_at(from + (to - from) * (i as f32 / 6.0));
+        harness.step();
+        if i == 2 {
+            harness.key_down(egui::Key::Escape);
+            harness.step();
+        }
+    }
+    press(&mut harness, to, false);
+    harness.run_steps(2);
     assert_eq!(curve(&harness, &hard), vec![added], "Escape during the drag leaves the point");
     harness.state_mut().app.volume_curve_undo();
     assert!(!can_undo(&harness), "the cancelled drag made no undo step");
@@ -354,7 +321,7 @@ fn lane_alone(diff: DiffSummary, curves: VolumeCurvesState) -> Harness<'static, 
 
 const ALONE_NAMES_W: f32 = 340.0;
 
-fn painted_text(harness: &Harness<'_, (LaneState, Vec<Act>)>) -> Vec<String> {
+fn painted_text<S>(harness: &Harness<'_, S>) -> Vec<String> {
     harness
         .output()
         .shapes
@@ -388,16 +355,7 @@ fn lane_shows_loading_until_curves_load() {
     unfold(&mut harness, "Hard");
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::Ready);
     harness.run_steps(1);
-    let texts: Vec<String> = harness
-        .output()
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-            _ => None,
-        })
-        .collect();
-    assert!(!texts.iter().any(|t| t == "Loading volume curves…"), "the note is gone once loaded");
+    assert!(!painted_text(&harness).iter().any(|t| t == "Loading volume curves…"), "the note is gone once loaded");
 }
 
 #[test]
@@ -412,11 +370,11 @@ fn lane_clamps_input_to_6() {
     assert_eq!(points.iter().map(|p| p.volume).collect::<Vec<_>>(), vec![6], "the lane's bottom adds 6 %, never 5");
     let from = point_pos(&harness, "Hard", points[0]);
     let to = egui::pos2(lane_at(&harness, "Hard", 0.3, 0.0).x, rect.top() - 30.0);
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     assert_eq!(curve(&harness, &hard)[0].volume, 100, "dragged above the lane: 100 %");
     let from = point_pos(&harness, "Hard", curve(&harness, &hard)[0]);
     let to = egui::pos2(from.x, rect.bottom() + 60.0);
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     assert_eq!(curve(&harness, &hard)[0].volume, 6, "dragged below the lane: 6 %");
 }
 
@@ -464,38 +422,37 @@ fn curves_file(scratch: &Scratch) -> Option<PathBuf> {
     out.into_iter().next()
 }
 
-#[test]
-fn read_only_curves_refuse_gestures() {
-    let scratch = Scratch::new("vol-lane-read-only");
-    let (mut harness, hard) = open(&scratch, 4);
+/// Hard's lane after a fresh start that finds `bytes` in the file its curve was saved to. Also the
+/// path of Hard and that file.
+fn restarted_with_curves(scratch: &Scratch, bytes: &[u8]) -> (Harness<'static, Native>, PathBuf, PathBuf) {
+    let (mut harness, hard) = open(scratch, 4);
     unfold(&mut harness, "Hard");
     add_point(&mut harness, &hard);
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
     drop(harness);
-    let file = curves_file(&scratch).expect("the curves file was written");
-    let newer = br#"{ "version": 2, "curves": {} }"#;
-    fs::write(&file, newer).unwrap();
-    // A fresh start on the same data: the newer file makes the curves read-only.
-    let mut harness = build_harness(&scratch);
+    let file = curves_file(scratch).expect("the curves file was written");
+    fs::write(&file, bytes).unwrap();
+    let mut harness = build_harness(scratch);
     open_copied_map_to_overview(&mut harness, hard.clone());
     step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
     harness.run_steps(3);
     unfold(&mut harness, "Hard");
+    (harness, hard, file)
+}
+
+#[test]
+fn read_only_curves_refuse_gestures() {
+    let scratch = Scratch::new("vol-lane-read-only");
+    // The newer file makes the curves read-only.
+    let newer = br#"{ "version": 2, "curves": {} }"#;
+    let (mut harness, hard, file) = restarted_with_curves(&scratch, newer);
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::ReadOnly);
     let at = lane_at(&harness, "Hard", 0.4, 60.0);
     click_at(&mut harness, at, 1);
     right_click(&mut harness, at);
     click_at(&mut harness, at, 2);
     assert!(curve(&harness, &hard).is_empty(), "no gesture edits read-only curves");
-    let texts: Vec<String> = harness
-        .output()
-        .shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
-            _ => None,
-        })
-        .collect();
+    let texts = painted_text(&harness);
     assert!(texts.iter().any(|t| t.starts_with("Read-only: Volume curves were saved by a newer dawsu!")), "the status shows: {texts:?}");
     assert!(harness.get_by_label("Undo volume change").accesskit_node().is_disabled(), "Undo is off");
     harness.run_steps(5);
@@ -505,19 +462,8 @@ fn read_only_curves_refuse_gestures() {
 #[test]
 fn status_note_never_covers_points() {
     let scratch = Scratch::new("vol-lane-status-note");
-    let (mut harness, hard) = open(&scratch, 4);
-    unfold(&mut harness, "Hard");
-    add_point(&mut harness, &hard);
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.volume_curves().is_dirty() && !n.app.volume_curves().is_writing());
-    drop(harness);
-    let file = curves_file(&scratch).expect("the curves file was written");
-    fs::write(&file, b"not json").unwrap();
-    // A fresh start: the unreadable file is kept aside and the lane stays editable with a status.
-    let mut harness = build_harness(&scratch);
-    open_copied_map_to_overview(&mut harness, hard.clone());
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
-    harness.run_steps(3);
-    unfold(&mut harness, "Hard");
+    // The unreadable file is kept aside and the lane stays editable with a status.
+    let (mut harness, hard, _) = restarted_with_curves(&scratch, b"not json");
     assert_eq!(harness.state().app.volume_curves().load_state(), CurveLoad::Ready);
     assert!(harness.state().app.volume_curves().status().is_some(), "a status is set");
     // A loud point at the lane's far left, where a note in the time area would sit.
@@ -541,14 +487,14 @@ fn status_note_never_covers_points() {
     assert!(note.is_some_and(|pos| pos.x < area_left), "the status sits in the header column: {note:?}");
     // And the point where the note used to be still drags.
     let to = lane_at(&harness, "Hard", 0.3, 40.0);
-    drag(&mut harness, dot, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, dot, to);
     let moved = curve(&harness, &hard);
     assert!(moved.len() == 1 && moved[0].time_ms > points[0].time_ms && (38..=42).contains(&moved[0].volume), "the point drags: {moved:?}");
 }
 
 // P3-05 S7: the Group header and the "Write volume curves…" button.
 
-fn row_path(harness: &Harness<'_, Native>, version: &str) -> PathBuf {
+pub(super) fn row_path(harness: &Harness<'_, Native>, version: &str) -> PathBuf {
     harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).map(|r| r.path.clone()).expect("the row exists")
 }
 
@@ -625,7 +571,7 @@ fn group_relative_edit_keeps_row_offsets() {
     // Lower Hard's point at its own time.
     let from = point_pos(&harness, "Hard", h0[0]);
     let to = egui::pos2(from.x, point_pos(&harness, "Hard", VolumePoint { volume: 40, ..h0[0] }).y);
-    drag(&mut harness, from, to, false);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
     let (h1, e1) = (curve(&harness, &hard), curve(&harness, &easy));
     assert!(h1.len() == 1 && e1.len() == 1 && h1[0].volume < h0[0].volume, "Hard got quieter: {h1:?} {e1:?}");
     let expected = (f64::from(e0[0].volume) * f64::from(h1[0].volume) / f64::from(h0[0].volume)).round();
@@ -811,13 +757,13 @@ fn a_drag_ends_when_its_row_folds_away() {
     let at = lane_at(&harness, "Hitsounds", 0.5, 50.0);
     click_at(&mut harness, at, 1);
     let to = at + egui::vec2(60.0, -10.0);
-    press(&mut harness, at, egui::PointerButton::Primary, true);
+    press(&mut harness, at, true);
     harness.input_mut().events.push(egui::Event::PointerMoved(to));
     harness.step();
     assert!(harness.state().overview.vol.drag.is_some(), "the point moves with the pointer");
     harness.key_press(egui::Key::ArrowDown);
     harness.run_steps(3);
-    press(&mut harness, to, egui::PointerButton::Primary, false);
+    press(&mut harness, to, false);
     harness.run_steps(2);
     assert!(harness.state().overview.vol.drag.is_none(), "nothing is dragged any more");
     harness.key_press(egui::Key::Escape);

@@ -91,6 +91,7 @@ fn audio_filename(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::audit_map;
     use super::super::{encode_pcm16_wav, inspect_file, inspect_pcm, inspect_wav_bytes};
     use super::*;
     use std::fs;
@@ -265,9 +266,7 @@ mod tests {
         fs::write(scratch.path("audio-cut.mp3"), &song).unwrap();
         fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
 
-        let mut app = crate::Application::headless();
-        app.doc_session.document = Some(crate::Document::read(&normal).unwrap());
-        let reports = app.audit_mapset_samples().unwrap();
+        let reports = audit_map(&normal);
         let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["soft-hitclap.mp3"], "{reports:?}");
     }
@@ -288,9 +287,7 @@ mod tests {
         fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
         fs::write(scratch.path("drum-hitwhistle.wav"), encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap()).unwrap();
 
-        let mut app = crate::Application::headless();
-        app.doc_session.document = Some(crate::Document::read(&map).unwrap());
-        let mut reports = app.audit_mapset_samples().unwrap();
+        let mut reports = audit_map(&map);
         reports.sort_by(|a, b| a.name.cmp(&b.name));
         let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["drum-hitwhistle.wav", "soft-hitclap.mp3"], "{reports:?}");

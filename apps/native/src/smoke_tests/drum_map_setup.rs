@@ -2,10 +2,21 @@
 //! Cubase 2-pane Drum Map Setup modal, vertical-grip drag-to-reorder, mute sync,
 //! multi-map persistence, and cramped-viewport bounds.
 
-use super::{CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, copy_fixture_map, open_copied_map, settle_jobs};
-use dawsu_test_support::Scratch;
+use super::{
+    CRAMPED_SIZE, SilentDrumProcessor, assert_label_in_viewport, build_harness, build_harness_with_size, copy_fixture_map, open_copied_map, settle_jobs,
+};
+use dawsu_test_support::{Scratch, wav16};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
+
+/// A copy of the synthetic map called `file_name`, open in a window.
+fn opened(scratch_name: &str, file_name: &str) -> (Scratch, egui_kittest::Harness<'static, crate::Native>) {
+    let scratch = Scratch::new(scratch_name);
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", file_name);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    (scratch, harness)
+}
 
 #[test]
 fn drum_map_setup_two_pane_lifecycle_and_no_legacy_arrows() {
@@ -210,10 +221,7 @@ fn drum_map_setup_opens_from_hitsounds_mode_and_fits_cramped_viewport() {
 /// come back, header and cells together, when it is ticked.
 #[test]
 fn drum_map_midi_columns_toggle() {
-    let scratch = Scratch::new("kittest-drum-map-midi-columns");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Setup (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-map-midi-columns", "dawsu! - Drum Setup (Tests) [Test].osu");
     harness.state_mut().drum_ui.setup = true;
     harness.run_steps(3);
 
@@ -258,10 +266,7 @@ fn assert_cells_under_headers(harness: &egui_kittest::Harness<'_, crate::Native>
 /// setup table's grip does, across sample sets (drum rows have no folders).
 #[test]
 fn drums_lane_header_drag_reorders_drum_rows() {
-    let scratch = Scratch::new("kittest-drum-header-reorder");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Header (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-header-reorder", "dawsu! - Drum Header (Tests) [Test].osu");
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled) && !harness.state().drum_ui.setup);
@@ -301,10 +306,7 @@ fn drums_lane_header_drag_reorders_drum_rows() {
 /// top-down (the row becomes the active lane) without Tap record armed, and record nothing.
 #[test]
 fn alt_k_musical_typing_plays_visible_rows_in_hitsounds() {
-    let scratch = Scratch::new("kittest-hs-musical-typing");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Typing (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-hs-musical-typing", "dawsu! - Typing (Tests) [Test].osu");
     harness.run_steps(3);
     assert!(!harness.state().app.tap_recording_armed());
     let third = {
@@ -336,10 +338,7 @@ fn alt_k_musical_typing_plays_visible_rows_in_hitsounds() {
 /// "Typing" chip; a click on it or Alt+K ends the mode, and Keysounds mode turns it off.
 #[test]
 fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
-    let scratch = Scratch::new("kittest-hs-typing-chip");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Typing Chip (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-hs-typing-chip", "dawsu! - Typing Chip (Tests) [Test].osu");
     harness.run_steps(3);
     let chip =
         |h: &egui_kittest::Harness<'_, crate::Native>| h.query_by_role_and_label(egui::accesskit::Role::Button, "Typing").map(|n| n.accesskit_node().toggled());
@@ -360,28 +359,6 @@ fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
     assert!(!harness.state().musical_typing, "Keysounds mode turns Hitsounds typing off");
 }
 
-/// A 16-bit mono WAV of `n` samples at `level`.
-fn smoke_wav(n: usize, level: i16) -> Vec<u8> {
-    let data = (n * 2) as u32;
-    let mut out = Vec::new();
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data).to_le_bytes());
-    out.extend_from_slice(b"WAVEfmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&44_100u32.to_le_bytes());
-    out.extend_from_slice(&88_200u32.to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data.to_le_bytes());
-    for _ in 0..n {
-        out.extend_from_slice(&level.to_le_bytes());
-    }
-    out
-}
-
 /// Issue #129 S4: a seeded sample preset shows in Drum Map Setup's "Sample presets" section with
 /// its size; Apply runs on the worker, shows a spinner meanwhile, and ends with a status line.
 #[test]
@@ -398,7 +375,7 @@ fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
 
 /// Writes the "Smoke kit" sample preset into the scratch data folder; returns its id and the
 /// label the Sample presets list shows for it.
-fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
+pub(crate) fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
     use dawsu_hitsounding::drums::{DrumAudio, DrumMap, DrumRow, write_dawsudrum};
     // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
     let mut rows = Vec::new();
@@ -424,7 +401,7 @@ fn seed_smoke_preset(scratch: &Scratch) -> (String, String) {
                 kind: dawsu_hitsounding::drums::DrumKind::Other,
                 color: None,
             });
-            audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: smoke_wav(64 + n as usize, 1000 + n as i16) });
+            audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: wav16(44_100, 1, &vec![1000 + n as i16; 64 + n as usize]) });
         }
     }
     let id = "e2000000-0000-4000-8000-000000000001";
@@ -458,13 +435,8 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
     }
     assert!(harness.state().drum_ui.setup);
     // The list is read on the worker when the window opens.
-    for _ in 0..400 {
-        harness.run_steps(1);
-        if harness.query_by_label(&label).is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    settle_jobs(&mut harness, "after opening Drum Map Setup");
+    harness.run_steps(2);
     for text in ["Sample presets", "Apply", "Delete", "Save samples as preset…", label.as_str()] {
         assert!(harness.query_all_by_label(text).next().is_some(), "Drum Map Setup should display {text:?}");
     }
@@ -556,15 +528,6 @@ fn reopened_drum_map_setup_does_not_show_a_closed_windows_preset_status() {
     assert!(harness.query_by_label_contains("Deleted sample preset").is_none(), "no stale Delete status line");
 }
 
-struct SilentDrumProcessor;
-impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
-    fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_application::drum_vst::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
-        left.fill(0.0);
-        right.fill(0.0);
-        true
-    }
-}
-
 /// Puts a silent Drum VST3 called `kit` live on the open map and builds its drum map.
 pub(crate) fn build_silent_kit(native: &mut crate::Native, kit: &str) {
     let (handle, _source) =
@@ -609,21 +572,12 @@ fn kick_audition_velocity_is_separate_from_song_edits() {
     let scratch = Scratch::new("kittest-drum-strength");
     let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Strength (Tests) [Test].osu");
     let version = h.state().app.document().unwrap().composer.history.version();
-    let pos = h.get_by_label("Audition Kick").rect().center();
-    h.event(egui::Event::PointerMoved(pos));
-    for pressed in [true, false] {
-        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
-        h.step();
-    }
-    h.run_steps(3);
+    h.get_by_label("Audition Kick").click_secondary();
+    h.run_steps(4);
     h.get_by_label("Preview at 100").click();
     h.run_steps(2);
-    h.event(egui::Event::PointerMoved(pos));
-    for pressed in [true, false] {
-        h.event(egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
-        h.step();
-    }
-    h.run_steps(3);
+    h.get_by_label("Audition Kick").click_secondary();
+    h.run_steps(4);
     h.get_by_label("Use for this row").click();
     h.run_steps(2);
     let json = h.state().app.saved_drum_map().0.unwrap();
@@ -705,10 +659,7 @@ fn lanes_colored(native: &crate::Native, hex: &str) -> usize {
 /// color (Ctrl+Alt+wheel) is left as it was.
 #[test]
 fn drum_map_setup_color_swatch_sets_the_instrument_color() {
-    let scratch = Scratch::new("kittest-drum-lane-color");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Color (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-lane-color", "dawsu! - Drum Color (Tests) [Test].osu");
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     harness.get_by_label("Drums").click();
@@ -739,10 +690,7 @@ fn drum_map_setup_color_swatch_sets_the_instrument_color() {
 #[test]
 fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
     use crate::color_popover::ColorTarget;
-    let scratch = Scratch::new("kittest-drum-lane-color-controls");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Lane Color (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-lane-color-controls", "dawsu! - Drum Lane Color (Tests) [Test].osu");
     settle_jobs(&mut harness, "after opening the map");
     let ctx = harness.ctx.clone();
 
@@ -814,10 +762,7 @@ fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
 /// lane color (the Hitsounds view's) stays.
 #[test]
 fn ctrl_alt_wheel_and_reset_on_a_drums_view_lane_change_only_the_instrument_color() {
-    let scratch = Scratch::new("kittest-drum-lane-wheel-reset");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Lane Wheel (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-lane-wheel-reset", "dawsu! - Drum Lane Wheel (Tests) [Test].osu");
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     settle_jobs(&mut harness, "after entering the Drums view");
@@ -834,17 +779,8 @@ fn ctrl_alt_wheel_and_reset_on_a_drums_view_lane_change_only_the_instrument_colo
 
     // Ctrl+Alt+wheel over the lane's header.
     let header = harness.state().view.header_rects.iter().find(|(i, _)| *i == lane_index).expect("the lane's header").1;
-    harness.input_mut().events.push(egui::Event::PointerMoved(header.center()));
-    harness.step();
     let modifiers = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND).plus(egui::Modifiers::ALT);
-    harness.input_mut().events.push(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        delta: egui::vec2(0.0, -1.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers,
-    });
-    harness.run_steps(3);
+    send_header_wheel(&mut harness, header.center(), -1.0, modifiers);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
     let picked = row_color(harness.state()).expect("Ctrl+Alt+wheel sets the instrument's color");
     let shown = harness.state().lanes.rows.iter().find(|l| l.name == name).and_then(|l| l.colour.clone());
@@ -867,10 +803,7 @@ fn ctrl_alt_wheel_and_reset_on_a_drums_view_lane_change_only_the_instrument_colo
 /// changes a default (kept in preferences), Apply reports, and Escape closes only that window.
 #[test]
 fn drum_sound_defaults_window_changes_a_default() {
-    let scratch = Scratch::new("kittest-drum-sound-defaults");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Defaults (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drum-sound-defaults", "dawsu! - Drum Defaults (Tests) [Test].osu");
     harness.state_mut().drum_ui.setup = true;
     harness.run_steps(3);
     settle_jobs(&mut harness, "after opening Drum Map Setup");
@@ -964,10 +897,7 @@ fn send_header_wheel(harness: &mut egui_kittest::Harness<'_, crate::Native>, pt:
 
 #[test]
 fn ctrl_alt_wheel_on_folder_header_cycles_and_persists_folder_color() {
-    let scratch = Scratch::new("kittest-folder-header-wheel-color");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Folder Wheel Color (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-folder-header-wheel-color", "dawsu! - Folder Wheel Color (Tests) [Test].osu");
     settle_jobs(&mut harness, "after opening the map");
 
     let (slot, group) = harness
@@ -1011,13 +941,20 @@ fn ctrl_alt_wheel_on_folder_header_cycles_and_persists_folder_color() {
     assert_eq!(harness.state().lanes.folder_colours.get(&group).map(String::as_str), Some(swatches[swatches.len() - 1].as_str()));
 }
 
+/// Shows the drum rows without a sound and adds one.
+pub(super) fn add_unassigned_row(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
+    use dawsu_application::drum_view::DrumMapAction;
+    let native = harness.state_mut();
+    let doc = native.app.document().unwrap().path.clone();
+    native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::SetHideUnassigned { on: false }).unwrap();
+    native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::AddRow).unwrap();
+    harness.run_steps(3);
+}
+
 #[test]
 fn ctrl_alt_wheel_in_drums_tab_cycles_assigned_and_unassigned_rows_both_directions() {
     use dawsu_application::drum_view::DrumMapAction;
-    let scratch = Scratch::new("kittest-drums-tab-wheel-both");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drums Wheel Both (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map_path);
+    let (_scratch, mut harness) = opened("kittest-drums-tab-wheel-both", "dawsu! - Drums Wheel Both (Tests) [Test].osu");
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
     settle_jobs(&mut harness, "after entering Drums tab");
@@ -1074,13 +1011,7 @@ fn ctrl_alt_wheel_in_drums_tab_cycles_assigned_and_unassigned_rows_both_directio
     assert_eq!(assigned_own(harness.state()).as_deref(), Some(swatches[swatches.len() - 1].as_str()));
 
     // 2. Unassigned HeaderRow::Drum row: show unassigned rows, add one, scroll into view if needed, then cycle down twice and up once.
-    {
-        let native = harness.state_mut();
-        let doc = native.app.document().unwrap().path.clone();
-        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::SetHideUnassigned { on: false }).unwrap();
-        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::AddRow).unwrap();
-    }
-    harness.run_steps(3);
+    add_unassigned_row(&mut harness);
     let (unassigned_slot, unassigned_idx) = harness
         .state()
         .lanes

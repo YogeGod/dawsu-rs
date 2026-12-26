@@ -173,17 +173,13 @@ struct Shown {
 }
 
 fn shown(wheel: [WheelAction; 5]) -> Harness<'static, Shown> {
-    in_a_window(Shown { timeline: timeline(3), look: Look::default(), wheel, asked: Vec::new() })
-}
-
-fn in_a_window(state: Shown) -> Harness<'static, Shown> {
     let theme = |ctx: &egui::Context| crate::theme::apply(ctx);
     let mut harness = Harness::builder().with_size(vec2(760.0, 300.0)).with_context_setup(theme).build_ui_state(
         |ui, state: &mut Shown| {
             let at = Playing { playhead_ms: 0.0, playing: false, duration_ms: SONG, wheel: state.wheel };
             state.asked.extend(draw(ui, "Hard", &state.timeline, &mut state.look, at));
         },
-        state,
+        Shown { timeline: timeline(3), look: Look::default(), wheel, asked: Vec::new() },
     );
     harness.run();
     harness

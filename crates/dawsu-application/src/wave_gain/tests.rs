@@ -1,18 +1,6 @@
 use super::*;
+use crate::tests::open;
 use dawsu_test_support::Scratch;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
-fn open(app: &mut Application, path: PathBuf) {
-    app.request_open(path);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-}
 
 #[test]
 fn the_vertical_zoom_is_clamped_to_a_quarter_and_eight_times() {
@@ -29,7 +17,7 @@ fn the_vertical_zoom_is_clamped_to_a_quarter_and_eight_times() {
     app.set_wave_gain(50.0);
     assert_eq!(app.wave_gain(), MAX);
     assert!(app.editor_view.view_revision > before, "a zoom change is a view change");
-    app.step_wave_gain(-100);
+    app.set_wave_gain(stepped(app.wave_gain(), -100));
     assert_eq!(app.wave_gain(), MIN);
     assert_eq!(label(2.0), "2.0x");
     assert_eq!(label(0.5), "0.50x");

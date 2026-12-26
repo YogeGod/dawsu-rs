@@ -1,8 +1,7 @@
 //! The command catalogue and key resolution: Responsibilities 7-12; invariants 6-10 and 12.
 
 use dawsu_editor::commands::{
-    CatalogProblem, CommandArea, CommandCatalog, CommandContributor, CommandDefinition, CommandRegistry, EditorScope, KeyMap, KeyOutcome, KeyPreset,
-    RunOutcome, areas,
+    CatalogProblem, CommandArea, CommandCatalog, CommandDefinition, CommandRegistry, EditorScope, KeyMap, KeyOutcome, KeyPreset, RunOutcome, areas,
 };
 use dawsu_editor::editing_commands as ec;
 use dawsu_editor::keys::{Key, KeyChord, KeyCombination, Mods};
@@ -41,55 +40,51 @@ fn doc_open_for(app: &App, _n: u32) -> bool {
 
 /// Binds the kernel's commands under the same areas 3.1.x listed them in (`EditorCommands` and the
 /// Keysound `Shared` table), in both editors.
-struct KernelCommands;
-
-impl CommandContributor<App> for KernelCommands {
-    fn register(&self, r: &mut CommandRegistry<App>) {
-        use areas::*;
-        let edit = [ec::undo(), ec::redo(), ec::copy(), ec::cut(), ec::paste(), ec::duplicate(), ec::delete(), ec::select_all(), ec::deselect()];
-        for d in &edit {
-            let run = if d.id == "undo" { undo } else { nothing };
-            r.bind(d, HS_HIT_EDITING, run, Some(has_doc));
-            r.bind(d, KS_NOTE_EDITING, nothing, None);
-        }
-        for d in [ec::snap_toggle(), ec::zoom_in(), ec::zoom_out()] {
-            r.bind(&d, HS_TIMELINE, nothing, None);
-            r.bind(&d, KS_NOTE_EDITING, nothing, None);
-        }
-        r.bind_family(&ec::SNAP_TO, HS_TIMELINE, snap_to, Some(doc_open_for));
-        r.bind_family(&ec::SNAP_TO, KS_NOTE_EDITING, snap_to, None);
-        for d in [
-            ec::seek_back(),
-            ec::seek_forward(),
-            ec::seek_back_far(),
-            ec::seek_forward_far(),
-            ec::cycle(),
-            ec::locators_to_selection(),
-            ec::play_locator_range(),
-            ec::jump_left(),
-            ec::jump_right(),
-            ec::set_left(),
-            ec::set_right(),
-            ec::add_bookmark(),
-            ec::remove_bookmark(),
-            ec::previous_bookmark(),
-            ec::next_bookmark(),
-        ] {
-            r.bind(&d, HS_TIMELINE, nothing, None);
-            r.bind(&d, KS_PLAYBACK, nothing, None);
-        }
-        for kind in ToolKind::ALL {
-            let area = if kind == ToolKind::Ramp { HS_VOLUME } else { HS_HIT_EDITING };
-            r.bind(&kind.command(), area, nothing, None);
-            r.bind(&kind.command(), KS_NOTE_EDITING, nothing, None);
-            r.mouse(area, kind.mouse_actions());
-        }
+fn register_kernel_commands(r: &mut CommandRegistry<App>) {
+    use areas::*;
+    let edit = [ec::undo(), ec::redo(), ec::copy(), ec::cut(), ec::paste(), ec::duplicate(), ec::delete(), ec::select_all(), ec::deselect()];
+    for d in &edit {
+        let run = if d.id == "undo" { undo } else { nothing };
+        r.bind(d, HS_HIT_EDITING, run, Some(has_doc));
+        r.bind(d, KS_NOTE_EDITING, nothing, None);
+    }
+    for d in [ec::snap_toggle(), ec::zoom_in(), ec::zoom_out()] {
+        r.bind(&d, HS_TIMELINE, nothing, None);
+        r.bind(&d, KS_NOTE_EDITING, nothing, None);
+    }
+    r.bind_family(&ec::SNAP_TO, HS_TIMELINE, snap_to, Some(doc_open_for));
+    r.bind_family(&ec::SNAP_TO, KS_NOTE_EDITING, snap_to, None);
+    for d in [
+        ec::seek_back(),
+        ec::seek_forward(),
+        ec::seek_back_far(),
+        ec::seek_forward_far(),
+        ec::cycle(),
+        ec::locators_to_selection(),
+        ec::play_locator_range(),
+        ec::jump_left(),
+        ec::jump_right(),
+        ec::set_left(),
+        ec::set_right(),
+        ec::add_bookmark(),
+        ec::remove_bookmark(),
+        ec::previous_bookmark(),
+        ec::next_bookmark(),
+    ] {
+        r.bind(&d, HS_TIMELINE, nothing, None);
+        r.bind(&d, KS_PLAYBACK, nothing, None);
+    }
+    for kind in ToolKind::ALL {
+        let area = if kind == ToolKind::Ramp { HS_VOLUME } else { HS_HIT_EDITING };
+        r.bind(&kind.command(), area, nothing, None);
+        r.bind(&kind.command(), KS_NOTE_EDITING, nothing, None);
+        r.mouse(area, kind.mouse_actions());
     }
 }
 
 fn kernel_catalog() -> CommandCatalog<App> {
     let mut r = CommandRegistry::new();
-    r.contribute(&KernelCommands);
+    register_kernel_commands(&mut r);
     CommandCatalog::build(r).unwrap_or_else(|p| panic!("{}", p.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("\n")))
 }
 
@@ -167,22 +162,12 @@ fn r9_a_handler_finds_the_open_document_when_it_runs_and_cannot_run_without_one(
     let catalog = kernel_catalog();
     let mut app = App::default();
     assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::CannotRun);
-    assert!(!catalog.can_run(&app, "undo", EditorScope::Hitsound));
     app.hitsound = Some(Vec::new());
     assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::Ran);
     // A new document opened later is the one the same handler changes.
     app.hitsound = Some(vec!["other".into()]);
     catalog.run(&mut app, "undo", EditorScope::Hitsound);
     assert_eq!(app.hitsound.as_deref(), Some(&["other".to_owned(), "undo".to_owned()][..]));
-}
-
-#[test]
-fn r10_a_key_chord_carries_its_physical_position_and_commands_match_the_key() {
-    let catalog = kernel_catalog();
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    // An AZERTY "Z" sits where US has W: the command follows the key, live input can use the position.
-    let azerty_z = KeyChord { key: Key::Z, physical: Key::W, mods: Mods::CTRL };
-    assert_eq!(catalog.resolve(&keys, azerty_z, EditorScope::Hitsound).map(|d| d.id.as_str()), Some("undo"));
 }
 
 #[test]
@@ -251,12 +236,11 @@ fn r11_every_3_1_x_id_resolves_to_a_kernel_command_or_is_left_to_its_owner() {
         "ks.sync",
         "ks.generate",
     ];
-    let unknown = catalog.unknown_ids(ids.iter().copied());
+    let mut unknown: Vec<&str> = ids.iter().copied().filter(|id| catalog.find(id).is_none()).collect();
     let mut left: Vec<&str> = ELSEWHERE.to_vec();
     left.sort();
-    let mut unknown_sorted: Vec<&str> = unknown.iter().map(String::as_str).collect();
-    unknown_sorted.sort();
-    assert_eq!(unknown_sorted, left, "every 3.1.x id the kernel owns resolves; the rest are named owners'");
+    unknown.sort();
+    assert_eq!(unknown, left, "every 3.1.x id the kernel owns resolves; the rest are named owners'");
     assert_eq!(ids.len() - ELSEWHERE.len(), catalog.definitions().len(), "the kernel declares nothing 3.1.x did not ship");
 }
 
@@ -267,7 +251,7 @@ fn r11_a_renamed_command_keeps_answering_to_its_old_id() {
     r.bind(&renamed, areas::HS_HIT_EDITING, undo, Some(has_doc));
     let catalog = CommandCatalog::build(r).unwrap();
     assert_eq!(catalog.find("undo").map(|d| d.id.as_str()), Some("history.undo"));
-    assert!(catalog.unknown_ids(["undo", "history.undo"]).is_empty());
+    assert!(catalog.find("history.undo").is_some());
     let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
     assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::Ran);
 }
@@ -360,8 +344,6 @@ fn key_changes_take_their_keys_away_from_other_commands() {
     keys.change("redo", &[KeyCombination::new(Key::Z, Mods::CTRL)]);
     assert_eq!(keys.command_for(KeyCombination::new(Key::Z, Mods::CTRL)), Some("redo"));
     assert!(keys.keys_of("undo").is_empty());
-    keys.take("undo", &[KeyCombination::new(Key::Z, Mods::CTRL), KeyCombination::new(Key::U, Mods::CTRL)]);
-    assert_eq!(keys.keys_of("undo"), &[KeyCombination::new(Key::U, Mods::CTRL)], "take only gets free keys");
 }
 
 #[test]

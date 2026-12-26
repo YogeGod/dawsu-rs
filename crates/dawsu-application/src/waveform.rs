@@ -4,8 +4,7 @@
 //!    and gated BS.1770 4x true-peak measurement (`true_peak`, unclamped).
 //! 2. 1024-sample Hann-windowed radix-2 FFT for Low (20–100 Hz), Mid (100–2000 Hz),
 //!    and High (2000–12000 Hz) intensities.
-//! 3. Peak-preserving resampling down to at most `MAX_BINS` (45,000) bins and $R=4$
-//!    mipmap pyramid pooling so transients survive across all zoom levels.
+//! 3. Peak-preserving resampling down to at most `MAX_BINS` (45,000) bins so transients survive.
 //! 4. Track-wide normalization by `low_max`, `mid_max`, `high_max`.
 use dawsu_audio::AudioClip;
 pub(crate) use dawsu_audio::true_peak_4x_interleaved;
@@ -18,8 +17,6 @@ const HIGH_MIN_HZ: f32 = 2000.0;
 const HIGH_MAX_HZ: f32 = 12000.0;
 const MAX_BINS: usize = 45_000;
 const TRUE_PEAK_GATE: f32 = 0.65;
-const PYRAMID_MIN_BINS: usize = 256;
-const PYRAMID_MAX_LEVELS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WaveBin {
@@ -85,70 +82,6 @@ fn resample_peak_preserving(points: &[RawPoint], target_count: usize) -> Vec<Raw
         out.push(RawPoint { amp_l, amp_r, true_peak, low, mid, high });
     }
     out
-}
-
-/// Pools a level of [`WaveBin`] values by factor R=4, preserving peak, amp_l, amp_r and true_peak
-/// while amplitude-weighting spectral colour bands.
-pub fn pool_wave_bins_r4(level: &[WaveBin]) -> Vec<WaveBin> {
-    if level.len() <= 1 {
-        return level.to_vec();
-    }
-    let out_len = level.len().div_ceil(4);
-    let mut out = Vec::with_capacity(out_len);
-    for chunk in level.chunks(4) {
-        let mut peak = 0.0_f32;
-        let mut amp_l = 0.0_f32;
-        let mut amp_r = 0.0_f32;
-        let mut true_peak = 0.0_f32;
-        let mut w_low = 0.0_f32;
-        let mut w_mid = 0.0_f32;
-        let mut w_high = 0.0_f32;
-        let mut w_sum = 0.0_f32;
-        let mut s_low = 0.0_f32;
-        let mut s_mid = 0.0_f32;
-        let mut s_high = 0.0_f32;
-        for b in chunk {
-            peak = peak.max(b.peak);
-            amp_l = amp_l.max(b.amp_l);
-            amp_r = amp_r.max(b.amp_r);
-            true_peak = true_peak.max(b.true_peak);
-            let w = b.amp_l.max(b.amp_r).max(b.peak);
-            w_low += b.low * w;
-            w_mid += b.mid * w;
-            w_high += b.high * w;
-            w_sum += w;
-            s_low += b.low;
-            s_mid += b.mid;
-            s_high += b.high;
-        }
-        let inv_n = 1.0 / chunk.len() as f32;
-        let (low, mid, high) = if w_sum > 1e-6 {
-            let inv_w = 1.0 / w_sum;
-            (w_low * inv_w, w_mid * inv_w, w_high * inv_w)
-        } else {
-            (s_low * inv_n, s_mid * inv_n, s_high * inv_n)
-        };
-        out.push(WaveBin { peak, low, mid, high, amp_l, amp_r, true_peak });
-    }
-    out
-}
-
-/// Builds an R=4 peak-preserving mipmap pyramid rooted at `base`.
-/// Level 0 is `base` itself; coarsened levels are appended while `len > 256` (up to 8 levels).
-pub fn build_pyramid_levels(base: &[WaveBin]) -> Vec<Vec<WaveBin>> {
-    if base.is_empty() {
-        return Vec::new();
-    }
-    let mut levels = Vec::with_capacity(PYRAMID_MAX_LEVELS);
-    levels.push(base.to_vec());
-    while levels.len() < PYRAMID_MAX_LEVELS {
-        let Some(prev) = levels.last() else { break };
-        if prev.len() <= PYRAMID_MIN_BINS {
-            break;
-        }
-        levels.push(pool_wave_bins_r4(prev));
-    }
-    levels
 }
 
 pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
@@ -379,11 +312,7 @@ mod tests {
     #[test]
     fn stereo_split_and_long_track_gaussian_resampling() {
         // Stereo: left = 0.8, right = 0.25.
-        let mut samples = Vec::with_capacity(4800 * 2);
-        for _ in 0..4800 {
-            samples.push(0.8);
-            samples.push(0.25);
-        }
+        let samples = [0.8, 0.25].repeat(4800);
         let bins = analyse(&AudioClip { sample_rate: 48_000, channels: 2, samples });
         assert_eq!(bins.len(), 100);
         assert!((bins[50].amp_l - 0.8).abs() < 1e-4);
@@ -398,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn impulse_in_five_minute_track_survives_all_pyramid_levels() {
+    fn impulse_in_five_minute_track_survives_the_resampling() {
         // 5-minute track @ 16 kHz = 300,000 ms (> MAX_BINS), with a single +1.0 impulse.
         let sample_rate = 16_000u32;
         let frames = sample_rate as usize * 300;
@@ -406,12 +335,8 @@ mod tests {
         samples[frames / 2 + 7] = 1.0;
         let bins = analyse(&AudioClip { sample_rate, channels: 1, samples });
         assert_eq!(bins.len(), MAX_BINS);
-        let levels = build_pyramid_levels(&bins);
-        assert!(levels.len() >= 4, "expected multi-level pyramid, got {}", levels.len());
-        for (lvl_idx, lvl) in levels.iter().enumerate() {
-            let max_peak = lvl.iter().map(|b| b.peak).fold(0.0_f32, f32::max);
-            assert!(max_peak >= 0.99, "pyramid level {lvl_idx} (len={}) attenuated impulse to {max_peak}", lvl.len());
-        }
+        let max_peak = bins.iter().map(|b| b.peak).fold(0.0_f32, f32::max);
+        assert!(max_peak >= 0.99, "attenuated impulse to {max_peak}");
     }
 
     #[test]

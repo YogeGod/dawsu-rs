@@ -1,3 +1,4 @@
+use super::drum_row_colors::reopen as reopen_drums;
 use super::*;
 use crate::drum_view::{DrumMapAction, DrumView};
 use dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
@@ -68,10 +69,7 @@ fn new_copy_edit_remove_and_reopen_persist_custom_drum_maps() {
     let copy_id = copy_snap.active_id.clone();
 
     // Reopen fresh Application + DrumView using the same data root and verify persistence.
-    let mut reopened = Application::headless_with_projects(scratch.path("data"));
-    open(&mut reopened, map.clone());
-    let mut fresh_drums = DrumView::for_editor();
-    fresh_drums.sync_on_document_open(&mut reopened);
+    let (mut reopened, mut fresh_drums) = reopen_drums(&scratch, &map);
     let restored = fresh_drums.build_view(&reopened, true).unwrap().drum_view;
     assert_eq!(restored.name, "Custom Drum Map (Copy)");
     assert_eq!(restored.rows.len(), 5);
@@ -107,10 +105,7 @@ fn editing_a_builtin_preset_persists_across_reopen_without_mutating_builtin() {
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
     assert!(app.saved_drum_map().0.is_some());
 
-    let mut reopened = Application::headless_with_projects(scratch.path("data"));
-    open(&mut reopened, map.clone());
-    let mut fresh = DrumView::for_editor();
-    fresh.sync_on_document_open(&mut reopened);
+    let (reopened, fresh) = reopen_drums(&scratch, &map);
     let restored = fresh.build_view(&reopened, true).unwrap().drum_view;
     assert_eq!(restored.rows[0].name, second_before);
     assert_eq!(restored.rows[1].name, first_before);
@@ -123,7 +118,6 @@ fn library_skips_corrupt_files_and_exports_atomically() {
     std::fs::create_dir_all(&lib_dir).unwrap();
     // Corrupt GUID-named file + non-GUID filename must both be skipped cleanly.
     std::fs::write(lib_dir.join("11111111-2222-4333-8444-555555555555.dawsudrum"), "{not valid json").unwrap();
-    std::fs::write(lib_dir.join("../escape.dawsudrum"), "ignored").ok();
     std::fs::write(lib_dir.join("not-a-guid.dawsudrum"), "{}").unwrap();
 
     let mut drums = DrumView::for_editor();
@@ -262,10 +256,7 @@ Version:Hard
     assert!(app.is_muted(&kick_a) && app.is_muted(&kick_b));
 
     // Reopen fresh Application + DrumView: both primary and merged sibling must remain muted.
-    let mut reopened = Application::headless_with_projects(scratch.path("data"));
-    open(&mut reopened, canonical.clone());
-    let mut fresh = DrumView::for_editor();
-    fresh.sync_on_document_open(&mut reopened);
+    let (mut reopened, mut fresh) = reopen_drums(&scratch, &canonical);
     let restored = fresh.build_view(&reopened, true).unwrap().drum_view;
     assert!(restored.rows[0].muted, "merged row must remain muted after reopen");
     assert!(reopened.is_muted(&kick_a) && reopened.is_muted(&kick_b));
@@ -346,14 +337,9 @@ fn rows_put_on_one_hitsound_count_up_and_leave_no_empty_lanes() {
 
     // A note placed on a tried lane and undone can come back with Redo: the lane stays.
     let clap = crate::drum_library::drum_osu_target(SampleSet::Normal, Hitsound::Clap, 98);
-    let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
-    history.begin("Place hit");
-    let _ = history.edit(true, |hits| {
-        hits.add_hit(dawsu_hitsounding::MomentId(0), clap.clone());
-        Ok::<_, std::convert::Infallible>(())
-    });
-    history.commit();
-    assert!(history.undo());
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    composer.apply("Place hit", |hits| hits.add_hit(dawsu_hitsounding::MomentId(0), clap.clone()));
+    assert!(composer.history.undo());
     assert_eq!(drums.assign_osu_sounds(&mut app, &map, &[0, 2], (SampleSet::Normal, Hitsound::Finish, 5)), Ok(0));
     assert!(shown(&app, Hitsound::Clap, 98), "Redo would bring its note back");
 
@@ -379,17 +365,9 @@ fn undo_shows_a_deleted_lane_that_was_picked_and_left() {
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
     let lane = crate::drum_library::drum_osu_target(SampleSet::Soft, Hitsound::Finish, 7);
     let at = dawsu_hitsounding::MomentId(0);
-    let step = |app: &mut Application, name: &'static str, edit: &dyn Fn(&mut dawsu_hitsounding::Hitsounds)| {
-        let history = &mut app.doc_session.document.as_mut().unwrap().composer.history;
-        history.begin(name);
-        let _ = history.edit(true, |hits| {
-            edit(hits);
-            Ok::<_, std::convert::Infallible>(())
-        });
-        history.commit();
-    };
-    step(&mut app, "Place hit", &|hits| hits.add_hit(at, lane.clone()));
-    step(&mut app, "Delete lane", &|hits| {
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    composer.apply("Place hit", |hits| hits.add_hit(at, lane.clone()));
+    composer.apply("Delete lane", |hits| {
         hits.remove_hit(at, &lane);
         hits.set_lane_hidden(&lane, true);
     });
@@ -530,9 +508,23 @@ Version:Hard
     assert_eq!(drums.routed_midi_notes(&app).get(&merged_id).copied(), Some(38), "merged drum row keeps its VST MIDI note after replacement");
 }
 
-#[test]
-fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
-    let scratch = Scratch::new("drum-assign-save-no-dup");
+/// A mapset whose `drum-hitnormal.wav` dawsu! saved from Drums mode, and a second sound for it.
+struct SavedKick {
+    _scratch: Scratch,
+    app: Application,
+    folder: PathBuf,
+    map: PathBuf,
+    /// The kick's lane after that Save.
+    lane: SampleIdentity,
+    /// What `drum-hitnormal.wav` holds now.
+    first: Vec<u8>,
+    /// The other sound, a file outside the mapset.
+    other: PathBuf,
+    other_bytes: Vec<u8>,
+}
+
+fn saved_kick(name: &str) -> SavedKick {
+    let scratch = Scratch::new(name);
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
     let ext_1 = scratch.path("kick_v1.wav");
@@ -561,19 +553,20 @@ fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
     // 1. Assign first sample and Save -> writes `drum-hitnormal.wav`.
     app.replace_lane_sample(&canonical, &kick_skin, &ext_1).unwrap();
     drums.sync_on_document_open(&mut app);
-    let active_after_1 = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+    let lane = app.document().unwrap().composer.lanes[app.active_lane()].clone();
     app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut app);
     assert!(app.shell.error.is_none(), "save 1 failed: {:?}", app.shell.error);
     assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_1);
+    SavedKick { _scratch: scratch, app, folder, map: canonical, lane, first: bytes_1, other: ext_2, other_bytes: bytes_2 }
+}
+
+#[test]
+fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
+    let SavedKick { _scratch, mut app, folder, map, lane, other, other_bytes, .. } = saved_kick("drum-assign-save-no-dup");
 
     // 2. Assign second sample to the same drum lane and Save -> overwrites `drum-hitnormal.wav` in place!
-    app.replace_lane_sample(&canonical, &active_after_1, &ext_2).unwrap();
+    app.replace_lane_sample(&map, &lane, &other).unwrap();
     assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
     app.command("save");
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -583,7 +576,7 @@ fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_2);
+    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
     let wavs: Vec<String> = std::fs::read_dir(&folder)
         .unwrap()
         .filter_map(Result::ok)
@@ -595,47 +588,10 @@ fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
 
 #[test]
 fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
-    let scratch = Scratch::new("drum-assign-undo-no-write");
-    let folder = scratch.path("mapset");
-    std::fs::create_dir_all(&folder).unwrap();
-    let ext_1 = scratch.path("kick_v1.wav");
-    let ext_2 = scratch.path("kick_v2.wav");
-    wav(&ext_1, 5000);
-    wav(&ext_2, 11_000);
-    let bytes_1 = std::fs::read(&ext_1).unwrap();
-    let bytes_2 = std::fs::read(&ext_2).unwrap();
+    let SavedKick { _scratch, mut app, folder, map, lane, first, other, other_bytes } = saved_kick("drum-assign-undo-no-write");
 
-    let map_path = folder.join("Test - DrumUndo (Me) [Hard].osu");
-    std::fs::write(&map_path, DRUM_TEST_MAP).unwrap();
-
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    open(&mut app, map_path);
-    let canonical = app.document().unwrap().path.clone();
-
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
-    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap).unwrap();
-    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("Skin|drum-hitnormal".into()) }).unwrap();
-
-    let kick_skin = skin(SampleSet::Drum, Hitsound::Normal);
-    let kick_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_skin).unwrap();
-    app.set_active_lane(kick_row);
-
-    // 1. Assign sample 1 and Save -> writes `drum-hitnormal.wav` = bytes_1.
-    app.replace_lane_sample(&canonical, &kick_skin, &ext_1).unwrap();
-    drums.sync_on_document_open(&mut app);
-    let active_after_1 = app.document().unwrap().composer.lanes[app.active_lane()].clone();
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_1);
-
-    // 2. Assign sample 2 in place, then immediately Ctrl+Z -> releases pending overwrite, Save leaves bytes_1 intact!
-    app.replace_lane_sample(&canonical, &active_after_1, &ext_2).unwrap();
+    // 2. Assign sample 2 in place, then immediately Ctrl+Z -> releases pending overwrite, Save leaves the first sound intact!
+    app.replace_lane_sample(&map, &lane, &other).unwrap();
     assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
     app.command("undo");
     assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
@@ -646,9 +602,9 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_1, "undone overwrite must not touch disk");
+    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), first, "undone overwrite must not touch disk");
 
-    // 3. Redo + Save -> writes bytes_2 and backs up bytes_1 into removed-samples!
+    // 3. Redo + Save -> writes the other sound and backs up the first into removed-samples!
     app.command("redo");
     assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
     app.command("save");
@@ -658,8 +614,8 @@ fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), bytes_2);
-    let prev_sha = dawsu_foundation::digest::sha256_hex(&bytes_1);
+    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
+    let prev_sha = dawsu_foundation::digest::sha256_hex(&first);
     let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
     assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
 }

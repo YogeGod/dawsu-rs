@@ -32,17 +32,7 @@ fn loading_an_sfz_names_its_missing_samples() {
 
 /// What the window says about `Piano.sfz` after an export.
 fn warnings_of_an_export(app: &mut Application, kind: &str) -> Vec<String> {
-    app.spawn_keysounds_bounce(json!({ "kind": kind }), false).unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        app.poll();
-        if let Some(result) = app.take_keysounds_bounce_result() {
-            result.unwrap();
-            break;
-        }
-        assert!(std::time::Instant::now() < deadline, "{kind} did not finish");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
+    crate::tests::bounce_keysounds(app, json!({ "kind": kind })).unwrap();
     app.shell.warnings.iter().filter(|warning| warning.contains("Piano.sfz")).cloned().collect()
 }
 

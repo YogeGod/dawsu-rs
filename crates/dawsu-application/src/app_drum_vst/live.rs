@@ -276,8 +276,8 @@ impl Application {
         }
         self.plugins.drum_vst_loading = false;
         self.bump_view_revision();
-        // An explicit load (`spawn_load_drum_vst`) writes the session once attached and, like
-        // `load_drum_vst`, leaves the saved session alone when it fails; a restore keeps it.
+        // An explicit load (`spawn_load_drum_vst`) writes the session once attached and
+        // leaves the saved session alone when it fails; a restore keeps it.
         let explicit = std::mem::take(&mut self.jobs.async_jobs.drum_vst_write_session_on_attach);
         match result {
             Ok(session) => {
@@ -322,30 +322,6 @@ impl Application {
         }
     }
 
-    /// Loads a VST3 drum instrument into an isolated sidecar and attaches it to live audio playback.
-    pub fn load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
-        let sr = self.live_sample_rate();
-        let summary = self.plugins.vst3.load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
-        let warnings = self.plugins.vst3.warnings().clone();
-        let state_b64 = warnings.state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path);
-        let note_names = self.plugins.vst3.note_names(&summary.id).unwrap_or_default();
-        if let Err(err) = self.attach_drum_vst_instance(&summary, &plugin_path, plugin_uid, true, state_b64, note_names) {
-            let _ = self.plugins.vst3.unload_plugin(&summary.id);
-            return Err(err);
-        }
-        self.plugins.drum_vst_cancel.store(true, Ordering::Relaxed);
-        self.plugins.drum_vst_job = None;
-        self.plugins.drum_vst_loading = false;
-        self.plugins.drum_vst_generation = self.plugins.drum_vst_generation.wrapping_add(1);
-        self.jobs.async_jobs.drum_vst_load_result = None;
-        self.plugins.drum_vst_saved = None;
-        self.sync_audio();
-        let _ = self.write_session(None, None, None, None);
-        self.apply_plugin_warnings();
-        self.bump_view_revision();
-        Ok(summary)
-    }
-
     /// Instant ON/OFF toggle for live VST3 drum routing (keeps plugin loaded in memory).
     pub fn set_drum_vst_enabled(&mut self, enabled: bool) {
         if let Some(vst) = &self.plugins.drum_vst {
@@ -380,14 +356,6 @@ impl Application {
     pub fn open_drum_vst_editor(&mut self) -> Result<(), String> {
         let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         self.plugins.vst3.open_editor(&id).map_err(|e| e.to_string())?;
-        self.bump_view_revision();
-        Ok(())
-    }
-
-    pub fn close_drum_vst_editor(&mut self) -> Result<(), String> {
-        let id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
-        self.plugins.vst3.close_editor(&id).map_err(|e| e.to_string())?;
-        let _ = self.save_drum_vst_session_state();
         self.bump_view_revision();
         Ok(())
     }

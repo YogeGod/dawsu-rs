@@ -363,10 +363,7 @@ fn sample_set_code(bank: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn pt(time_ms: i64, volume: u32, curve: CurveKind) -> VolumePoint {
-        VolumePoint { time_ms, volume, curve }
-    }
+    use crate::test_hits::pt;
 
     #[test]
     fn empty_envelope_leaves_volume_and_file_unchanged() {

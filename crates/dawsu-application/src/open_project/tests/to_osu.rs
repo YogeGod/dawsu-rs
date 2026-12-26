@@ -6,16 +6,10 @@ use crate::project_file::to_osu::State;
 
 /// Waits for the check of what the window shows now.
 fn check(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        app.poll();
+    poll_until(app, "the check", |app| {
         let window = app.to_osu().expect("the window is open");
-        if !window.is_checking() && (window.plan().is_some() || window.error().is_some()) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "not checked");
-        std::thread::sleep(Duration::from_millis(3));
-    }
+        !window.is_checking() && (window.plan().is_some() || window.error().is_some())
+    });
 }
 
 fn polls(app: &mut Application) {
@@ -268,9 +262,7 @@ fn agreeing_to_replace_a_sound_counts_for_one_export() {
     app.open_to_osu();
     for theirs in [3000, 4000] {
         std::fs::write(&sound, wave(theirs)).unwrap();
-        app.check_to_osu_again();
-        app.poll();
-        check(&mut app);
+        check_again(&mut app);
         let plan = app.to_osu().unwrap().plan().unwrap();
         assert!(plan.blocked(), "the mapper is asked every time, also for {theirs}: {plan:?}");
         app.export_to_osu();
@@ -287,9 +279,7 @@ fn agreeing_to_replace_a_sound_counts_for_one_export() {
     }
     // One that stops counts, too: the mapper did not see the newest sound.
     std::fs::write(&sound, wave(5000)).unwrap();
-    app.check_to_osu_again();
-    app.poll();
-    check(&mut app);
+    check_again(&mut app);
     app.agree_in_osu(true);
     app.poll();
     check(&mut app);

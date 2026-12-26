@@ -1,20 +1,8 @@
 use super::*;
-use crate::media_pool::AudioCodec;
 use dawsu_foundation::Hitsound;
 
 fn entry(rel: &str) -> MediaSampleEntry {
-    MediaSampleEntry {
-        title: None,
-        rel_path: rel.into(),
-        file_name: rel.rsplit('/').next().unwrap().into(),
-        size_bytes: 1,
-        mtime_ms: 0,
-        duration_ms: 100.0,
-        sample_rate: 44_100,
-        bit_depth: Some(16),
-        channels: 1,
-        codec: AudioCodec::Wav,
-    }
+    crate::browser_query::tests::entry(rel, 100.0)
 }
 
 const ANIME: [&str; 8] = [

@@ -457,18 +457,11 @@ pub fn audio_output_settings(app: &Application, requested: Option<OutputBackend>
 #[cfg(test)]
 mod background_tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("dawsu_bg_{label}_{nanos}"));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn resolves_quoted_unquoted_video_image_and_sibling_backgrounds() {
-        let dir = temp_dir("formats");
+        let scratch = dawsu_test_support::Scratch::new("background-formats");
+        let dir = scratch.dir();
         let bg_jpg = dir.join("cover.jpg");
         std::fs::write(&bg_jpg, b"\xFF\xD8\xFF\xE0fakejpg").unwrap();
 
@@ -489,8 +482,6 @@ mod background_tests {
         let diff_bad = dir.join("bad.osu");
         std::fs::write(&diff_bad, "[Events]\n0,0,\"../secret.png\",0,0\n").unwrap();
         assert_eq!(resolve_osu_background_path(&diff_bad), None);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

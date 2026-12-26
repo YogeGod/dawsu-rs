@@ -26,12 +26,7 @@ fn unpadded(path: &Path, frames: usize) -> Vec<f32> {
 }
 
 fn wait(app: &mut Application) {
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    super::wait(app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
@@ -185,11 +180,7 @@ fn a_copy_keeps_an_earlier_tiny_per_role_mix_at_its_index() {
     for (name, level) in [("normal-hitnormal2.wav", 0.25), ("soft-hitnormal3.wav", 0.125), ("soft-hitclap4.wav", 0.5)] {
         fs::write(mapset.join(name), encode_wav16(&[level; 2]).unwrap()).unwrap();
     }
-    let mut document = Document::read(&source_path).unwrap();
-    for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 3), (SampleSet::Soft, Hitsound::Clap, 4)] {
-        document.composer.add(1000.0, SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }, 100, 1.0);
-    }
-    let source = crate::output::Source::from_document(&document);
+    let source = per_role_copy_source(&mapset, 4);
     let backups = scratch.path("backups");
     let copy = || crate::output::copy(&source, std::slice::from_ref(&target), &CopyOptions::default(), &|| false).unwrap();
 

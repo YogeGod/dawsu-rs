@@ -1156,7 +1156,7 @@ impl Native {
                 Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
                 Some(menus::Ask::Window("openCrashLogs")) => {
                     let folder = dawsu_application::folders::Folder::CrashLogs;
-                    if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
+                    if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder()).and_then(|path| folder.open(&path)) {
                         toasts::show(toasts::Input {
                             tone: "error",
                             title: "Could not open crash log folder".into(),

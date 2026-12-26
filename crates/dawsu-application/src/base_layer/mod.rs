@@ -120,8 +120,6 @@ pub struct DiffProjectionTab {
 pub struct RelinkMapsetResult {
     pub old_path: String,
     pub new_path: String,
-    pub migrated_base: bool,
-    pub migrated_project: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,7 +176,6 @@ pub struct SharedBaseStatus {
     pub source_difficulty: Option<String>,
     pub base_moment_count: usize,
     pub current_diff_overrides: usize,
-    pub current_diff_inherited: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

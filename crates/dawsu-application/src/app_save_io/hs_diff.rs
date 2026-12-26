@@ -139,25 +139,14 @@ impl Application {
     /// Creates a new byte-preserving `[Hitsounds]` difficulty cloned from `sibling_path` (keeping
     /// CRLF, BOM, non-UTF-8 lines, timing points, and bookmarks) and optionally seeds its
     /// [`project::Project`] for a beginner starter path (`CustomOnly` or `Default12`).
-    ///
-    /// When `reuse_existing` is `true` and a hitsound diff already exists in the folder, returns
-    /// that path without touching or overwriting its saved project.
-    pub fn create_hitsound_diff(&self, sibling_path: &Path, reuse_existing: bool, starter_mode: Option<project::HsStarterMode>) -> Result<PathBuf, String> {
-        Self::create_reference(
-            &self.shell.data_root,
-            self.doc_session.project_root.as_deref(),
-            sibling_path,
-            reuse_existing,
-            starter_mode,
-            &AtomicBool::new(false),
-        )
+    pub fn create_hitsound_diff(&self, sibling_path: &Path, starter_mode: Option<project::HsStarterMode>) -> Result<PathBuf, String> {
+        Self::create_reference(&self.shell.data_root, self.doc_session.project_root.as_deref(), sibling_path, starter_mode, &AtomicBool::new(false))
     }
 
     fn create_reference(
         data: &Path,
         project_root: Option<&Path>,
         sibling_path: &Path,
-        reuse_existing: bool,
         starter_mode: Option<project::HsStarterMode>,
         cancel: &AtomicBool,
     ) -> Result<PathBuf, String> {
@@ -205,9 +194,6 @@ impl Application {
             let Ok(bytes) = std::fs::read(p) else { continue };
             let file = dawsu_osu_format::OsuFile::read(bytes).file;
             let version = file.value("Metadata", "Version");
-            if reuse_existing && is_existing_hs_diff(&file, version.as_deref()) {
-                return Ok(p.clone());
-            }
             if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                 sibling_entries.push((name.to_string(), version));
             }
@@ -293,7 +279,7 @@ impl Application {
         self.bump_view_revision();
         std::thread::spawn(move || {
             let result = match starter {
-                Some(mode) => Self::create_reference(&data, projects.as_deref(), &path, false, Some(mode), &cancel),
+                Some(mode) => Self::create_reference(&data, projects.as_deref(), &path, Some(mode), &cancel),
                 None => Self::create_saved(&data, projects.as_deref(), &path, &cancel),
             };
             let _ = tx.send(crate::JobResult::Created(generation, cancel, result));
@@ -360,44 +346,26 @@ impl Application {
     }
 }
 
-fn is_existing_hs_diff(file: &dawsu_osu_format::OsuFile, version: Option<&str>) -> bool {
-    crate::desktop_services::is_hs_version_name(version.unwrap_or(""), !file.hit_objects().is_empty())
-}
-
 #[cfg(test)]
 mod tests {
     use crate::Application;
     use crate::project;
-    use dawsu_test_support::Scratch;
+    use crate::tests::open;
+    use dawsu_test_support::{RANKED_SOURCE as SOURCE, Scratch, ranked_copy};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
     const WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
-    const SOURCE: &str = "Artist - Song (Mapper) [Hard].osu";
 
-    fn open(app: &mut Application, path: PathBuf) {
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
+    /// Polls until the job is done, at the latest at `deadline`. It may end with an error.
+    #[track_caller]
+    fn wait_until(app: &mut Application, deadline: Instant) {
         while app.jobs.busy {
             app.poll();
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    }
-
-    /// A copy of the ranked-style fixture (stacked additions, volume and index changes, a slider,
-    /// a spinner and a custom file name) with the custom samples it names.
-    fn ranked_copy(scratch: &Scratch) -> PathBuf {
-        let folder = scratch.path("mapset");
-        std::fs::create_dir_all(&folder).unwrap();
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hs-diff-no-mixes").join(SOURCE);
-        std::fs::copy(&fixture, folder.join(SOURCE)).unwrap();
-        for name in ["soft-hitnormal.wav", "soft-hitwhistle.wav", "soft-hitclap.wav", "soft-hitnormal2.wav", "soft-hitwhistle2.wav", "clap-custom.wav"] {
-            std::fs::write(folder.join(name), WAV).unwrap();
-        }
-        folder
     }
 
     #[test]
@@ -426,12 +394,7 @@ mod tests {
             }
             assert_eq!(names(&folder), before);
             drop(guard);
-            let until = Instant::now() + Duration::from_secs(30);
-            while app.jobs.busy {
-                app.poll();
-                assert!(Instant::now() < until);
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            wait_until(&mut app, Instant::now() + Duration::from_secs(30));
             assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
             assert!(app.doc_session.document.is_some());
             assert_eq!(names(&folder).difference(&before).count(), 1);
@@ -533,19 +496,11 @@ mod tests {
         app.cancel_job();
         drop(guard);
         let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(&mut app, deadline);
         assert_eq!(names(&folder), before);
         app.shell.error = None;
         app.generate_hitsound_diff();
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(&mut app, deadline);
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(names(&folder).difference(&before).count(), 1);
         assert!(app.take_created_difficulty());
@@ -561,12 +516,7 @@ mod tests {
         std::fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
         let before = names(&folder);
         app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
-        let until = Instant::now() + Duration::from_secs(10);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < until);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(&mut app, Instant::now() + Duration::from_secs(10));
         assert!(app.shell.error.is_some());
         assert_eq!(names(&folder), before);
     }

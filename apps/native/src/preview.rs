@@ -140,16 +140,6 @@ pub fn follow_point_range(objects: &[Object], time: f64, preempt: f64) -> (usize
     (start, end)
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "Tauri's canvas draws with the piece and body opacities and arrowsShown; kept with its recorded cases"))]
-/// `opacity`: fading in from (time − preempt), held to the end, then fading out.
-pub fn opacity(model: &Model, o: &Object, time: f64) -> f64 {
-    let appear = o.time - model.preempt;
-    if time < o.end {
-        return clamp01((time - appear) / model.fade_in.max(1.0));
-    }
-    clamp01(1.0 - (time - o.end) / if o.kind == "spinner" { SPINNER_FADE } else { AFTER_HIT })
-}
-
 /// `approach`: the approach circle's scale and opacity, until the object's time.
 pub fn approach(model: &Model, o: &Object, time: f64) -> Option<(f64, f64)> {
     let appear = o.time - model.preempt;
@@ -224,23 +214,6 @@ pub fn slider_progress(o: &Object, time: f64) -> (usize, f64) {
 /// `ball`: the slider ball while the slider runs.
 pub fn ball(o: &Object, time: f64) -> Option<(f64, f64)> {
     (o.kind == "slider" && time >= o.time && time <= o.end).then(|| point_at(o, slider_progress(o, time).1 * path_length(o)))
-}
-
-#[cfg_attr(not(test), expect(dead_code, reason = "Tauri's canvas draws with the piece and body opacities and arrowsShown; kept with its recorded cases"))]
-/// `reverseArrow`: the arrow on the end the ball heads to while that end still turns it back.
-pub fn reverse_arrow(o: &Object, time: f64) -> Option<(f64, f64, f64)> {
-    if o.kind != "slider" || o.spans < 2 || time > o.end {
-        return None;
-    }
-    let span = if time < o.time { 0 } else { slider_progress(o, time).0 };
-    if span >= o.spans - 1 {
-        return None;
-    }
-    let length = path_length(o);
-    let to_end = span % 2 == 0;
-    let at = point_at(o, if to_end { length } else { 0.0 });
-    let before = point_at(o, if to_end { (length - 4.0).max(0.0) } else { length.min(4.0) });
-    Some((at.0, at.1, (before.1 - at.1).atan2(before.0 - at.0)))
 }
 
 pub fn combo_colour<'a>(model: &'a Model, o: &Object) -> &'a str {
@@ -525,6 +498,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::smoke_tests::{open_without_window, settle_without_window};
     use serde_json::Value;
 
     /// An error is said as one; only a map of another mode gets "osu! and osu!catch maps only".
@@ -548,14 +522,6 @@ mod tests {
         }
     }
 
-    fn settle(app: &mut dawsu_application::Application) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while app.is_busy() && std::time::Instant::now() < deadline {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
-
     /// The same difficulty read again from disk (File › Revert, here with a second circle in the
     /// file) is asked for again, not shown from the model of the first read.
     #[test]
@@ -571,14 +537,13 @@ mod tests {
         };
         std::fs::write(&map, body("256,192,1000,1,0,0:0:0:0:\n")).unwrap();
         let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map.clone());
-        settle(&mut app);
+        open_without_window(&mut app, map.clone());
         let generation = app.document_generation();
         let mut preview = Preview::default();
         assert_eq!(objects_shown(&app, &mut preview), Some(1), "first read");
         std::fs::write(&map, body("256,192,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n")).unwrap();
         app.revert_document();
-        settle(&mut app);
+        settle_without_window(&mut app);
         assert_ne!(app.document_generation(), generation, "read again: {:?}", app.error());
         assert_eq!(objects_shown(&app, &mut preview), Some(2), "the second read is shown, not the cached first model");
     }
@@ -589,8 +554,7 @@ mod tests {
         let map = scratch.path("Rain.osu");
         std::fs::write(&map, dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).unwrap();
         let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
-        app.request_open(map);
-        settle(&mut app);
+        open_without_window(&mut app, map);
         let mut preview = Preview::default();
         assert!(objects_shown(&app, &mut preview).is_some_and(|objects| objects > 4), "{:?}", app.error());
         assert!(matches!(&preview.model, Some((_, Ok(Some(model)))) if model.catch));
@@ -639,29 +603,24 @@ mod tests {
             let shown: Vec<u64> = frame[1].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
             assert_eq!(visible(&model, t).iter().map(|&i| i as u64).collect::<Vec<_>>(), shown, "visible {t}");
             for (o, want) in model.objects.iter().zip(frame[2].as_array().unwrap()) {
-                assert!(close(opacity(&model, o, t), &want[0]), "opacity {t}");
                 match approach(&model, o, t) {
-                    Some((s, a)) => assert!(close(s, &want[1][0]) && close(a, &want[1][1]), "approach {t}"),
-                    None => assert!(want[1].is_null(), "approach {t}"),
+                    Some((s, a)) => assert!(close(s, &want[0][0]) && close(a, &want[0][1]), "approach {t}"),
+                    None => assert!(want[0].is_null(), "approach {t}"),
                 }
-                assert!(close(snake(&model, o, t), &want[2]), "snake {t}");
-                assert!(point(ball(o, t), &want[3]), "ball {t} {:?}", ball(o, t));
-                match reverse_arrow(o, t) {
-                    Some((x, y, a)) => assert!(close(x, &want[4][0]) && close(y, &want[4][1]) && close(a, &want[4][2]), "arrow {t}"),
-                    None => assert!(want[4].is_null(), "arrow {t}"),
-                }
+                assert!(close(snake(&model, o, t), &want[1]), "snake {t}");
+                assert!(point(ball(o, t), &want[2]), "ball {t} {:?}", ball(o, t));
                 let ticks = ticks_shown(&model, o, t);
-                assert_eq!(ticks.len(), want[5].as_array().unwrap().len(), "ticks {t}");
-                for (k, w) in ticks.iter().zip(want[5].as_array().unwrap()) {
+                assert_eq!(ticks.len(), want[3].as_array().unwrap().len(), "ticks {t}");
+                for (k, w) in ticks.iter().zip(want[3].as_array().unwrap()) {
                     assert!(close(k.0, &w[0]) && close(k.1, &w[1]) && close(k.2, &w[2]), "tick {t}");
                 }
                 let arrows = arrows_shown(&model, o, t);
-                assert_eq!(arrows.len(), want[6].as_array().unwrap().len(), "arrows {t}");
-                for (k, w) in arrows.iter().zip(want[6].as_array().unwrap()) {
+                assert_eq!(arrows.len(), want[4].as_array().unwrap().len(), "arrows {t}");
+                for (k, w) in arrows.iter().zip(want[4].as_array().unwrap()) {
                     assert!(close(k.0, &w[0]) && close(k.1, &w[1]) && close(k.2, &w[2]) && close(k.3, &w[3]) && close(k.4, &w[4]), "arrows {t}");
                 }
-                assert!(close(piece_opacity(&model, o, t, o.time), &want[7]), "piece {t}");
-                assert!(close(body_opacity(&model, o, t), &want[8]), "body {t}");
+                assert!(close(piece_opacity(&model, o, t, o.time), &want[5]), "piece {t}");
+                assert!(close(body_opacity(&model, o, t), &want[6]), "body {t}");
             }
             let (s, e) = follow_point_range(&model.objects, t, model.preempt);
             assert_eq!((s as u64, e as u64), (frame[3][0].as_u64().unwrap(), frame[3][1].as_u64().unwrap()), "follow {t}");

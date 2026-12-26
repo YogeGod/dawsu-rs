@@ -3,7 +3,6 @@
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_osu_format::{
     FolderIndex, LineEnding, OsuFile, PathRefusal, Refusal, SaveOutcome, SetOutcome, check_map_path, find_case_insensitive, list_folder, path_on_disk,
-    round_trip_check,
 };
 use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
 use std::fs;
@@ -20,14 +19,26 @@ macro_rules! round_trip {
             #[test]
             fn $test() {
                 let bytes = save_pack_bytes($name);
-                let file = OsuFile::read(bytes.clone()).file;
+                let mut file = OsuFile::read(bytes.clone()).file;
                 assert_eq!(file.to_bytes(), bytes, "{} must write back byte for byte", $name);
-                let report = round_trip_check(&bytes);
-                assert!(report.same_bytes, "{}: {report:?}", $name);
-                assert!(report.same_value_write_changes_nothing, "{}: {report:?}", $name);
+                set_every_field_to_its_own_value(&mut file);
+                assert_eq!(file.to_bytes(), bytes, "{}: the same values give the same bytes", $name);
+                assert!(file.change_summary().is_empty(), "{}: {:?}", $name, file.change_summary());
             }
         )*
     };
+}
+
+/// Every field of every timing line and hit object.
+fn set_every_field_to_its_own_value(file: &mut OsuFile) {
+    let timing_lines: Vec<_> = file.timing_points().iter().map(|t| t.line()).collect();
+    let objects: Vec<_> = file.hit_objects().iter().map(|o| o.line()).collect();
+    for id in timing_lines.into_iter().chain(objects) {
+        let Some(text) = file.line_text(id) else { continue };
+        for (n, value) in text.split(',').enumerate() {
+            let _ = file.set_field(id, n, value);
+        }
+    }
 }
 
 round_trip! {
@@ -236,12 +247,12 @@ fn a_new_line_copies_its_neighbours_line_ending() {
     let mut file = read("synthetic/mixed-line-endings.osu");
     let id = file.insert_green_line("3000,-100,4,2,0,50,0,0");
     // The new line follows "2000,-100,4,2,1,60,0,1", whose ending is CRLF.
-    assert_eq!(file.line_ending(id), Some(LineEnding::CrLf));
+    assert_eq!(file.lines().find(|l| l.id() == id).unwrap().ending(), LineEnding::CrLf);
 
     let mut lf = read("synthetic/lf-no-final-newline.osu");
     let id = lf.insert_hit_object("128,128,999999,1,0,0:0:0:0:");
     // After a last line with no ending, the old last line gets the file's first ending and the new line has none.
-    assert_eq!(lf.line_ending(id), Some(LineEnding::None));
+    assert_eq!(lf.lines().find(|l| l.id() == id).unwrap().ending(), LineEnding::None);
     assert!(lf.to_bytes().ends_with(b"\n128,128,999999,1,0,0:0:0:0:"));
 }
 
@@ -253,14 +264,6 @@ fn a_red_line_is_never_removed_as_a_green_line() {
     assert_eq!(file.remove_green_line(red), Err(Refusal::RedLine));
     assert_eq!(file.remove_green_line(green), Ok(()));
     assert_eq!(file.timing_points().len(), 3);
-}
-
-#[test]
-fn bookmarks_go_into_the_editor_section_and_a_missing_section_is_added() {
-    let mut file = read("synthetic/v3-short-fields.osu");
-    file.set_bookmarks(&[1000, 2000]);
-    let text = String::from_utf8(file.to_bytes()).unwrap();
-    assert!(text.contains("[Editor]\r\nBookmarks: 1000,2000\r\n"), "{text}");
 }
 
 // ---- Responsibility 6: the change summary
@@ -278,7 +281,7 @@ fn the_change_summary_names_every_changed_line() {
     assert_eq!(summary.green_lines_edited, 1);
     assert_eq!(summary.green_lines_added, 1);
     assert_eq!(summary.other_lines_changed, 0);
-    assert!(!summary.touches_more_than_hitsounds());
+    assert_eq!((summary.hit_objects_added, summary.hit_objects_removed, summary.red_lines_changed), (0, 0, 0));
 }
 
 // ---- Responsibility 9: folder listing and path checks
@@ -340,7 +343,7 @@ fn the_one_write_saves_and_keeps_a_backup() {
     let line = file.hit_objects()[0].line();
     file.set_field(line, 4, "8").unwrap();
 
-    let outcome = file.save_over(&target, &BackupPolicy::new(s.path("backups"), 20)).unwrap();
+    let outcome = file.save_over_expected(&target, file.original_bytes(), &BackupPolicy::new(s.path("backups"), 20)).unwrap();
 
     assert_eq!(outcome, SaveOutcome::Saved { warnings: vec![] });
     assert_eq!(fs::read(&target).unwrap(), file.to_bytes());
@@ -358,7 +361,7 @@ fn the_one_write_answers_changed_on_disk_and_leaves_the_file() {
     file.set_field(line, 4, "8").unwrap();
     fs::write(&target, b"osu! saved this meanwhile").unwrap();
 
-    let outcome = file.save_over(&target, &BackupPolicy::new(s.path("backups"), 20)).unwrap();
+    let outcome = file.save_over_expected(&target, file.original_bytes(), &BackupPolicy::new(s.path("backups"), 20)).unwrap();
 
     assert_eq!(outcome, SaveOutcome::ChangedOnDisk);
     assert_eq!(fs::read(&target).unwrap(), b"osu! saved this meanwhile");
@@ -370,7 +373,7 @@ fn a_save_with_no_changes_writes_nothing_and_keeps_no_backup() {
     let target = s.path("map.osu");
     fs::write(&target, save_pack_bytes("synthetic/custom-samples-and-edges.osu")).unwrap();
     let file = OsuFile::read(fs::read(&target).unwrap()).file;
-    let outcome = file.save_over(&target, &BackupPolicy::new(s.path("backups"), 20)).unwrap();
+    let outcome = file.save_over_expected(&target, file.original_bytes(), &BackupPolicy::new(s.path("backups"), 20)).unwrap();
     assert_eq!(outcome, SaveOutcome::NothingToSave);
     assert!(!s.path("backups").exists());
 }

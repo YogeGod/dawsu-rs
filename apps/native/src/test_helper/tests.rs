@@ -1,4 +1,5 @@
 use super::*;
+use crate::smoke_tests::test_helper::with_helper as with_harness_helper;
 use dawsu_test_helper::{AppLock, HelperDirs, LockOutcome};
 use dawsu_test_support::Scratch;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput, ViewportCommand, ViewportId, pos2};
@@ -440,12 +441,6 @@ fn helper_a_change_before_the_saved_layout_is_read_keeps_the_saved_mascot_spot()
     step_harness_until(&mut h, "the spot and the change saved together", |_| layout::load(&root) == Some(layout::Layout::new(Some(spot), true)));
     h.run_steps(5);
     assert_eq!(layout::load(&root), Some(layout::Layout::new(Some(spot), true)), "the saved spot was never lost");
-}
-
-fn with_harness_helper<R>(h: &egui_kittest::Harness<'_>, f: impl FnOnce(&mut Helper) -> R) -> R {
-    let plugin = h.ctx.plugin::<HelperPlugin>();
-    let plugin = plugin.lock();
-    f(&mut plugin.helper())
 }
 
 fn mascot_now(h: &egui_kittest::Harness<'_>) -> egui::Rect {

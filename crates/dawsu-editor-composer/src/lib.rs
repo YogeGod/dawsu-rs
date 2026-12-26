@@ -318,9 +318,6 @@ impl Composer {
             }
         }
     }
-    pub fn volume(&mut self, value: i32, relative: bool) {
-        self.volume_for_lanes(value, relative, None);
-    }
 
     /// Applies volume at the selected hit moments. A lane scope uses logical slot identities.
     /// The result is kept between 5 and 100.
@@ -986,14 +983,13 @@ impl ToolTarget for Composer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_editor::keys::Mods;
     use dawsu_editor::tempo::TimingSection;
-    use dawsu_editor::tools::{PointerButton, PointerSurface, ToolBox, ToolKind};
+    use dawsu_editor::tools::{ToolBox, ToolKind};
     use dawsu_foundation::{CustomIndex, SampleSet};
     use dawsu_hitsounding::{Decompiled, Place, decompile};
     use dawsu_osu_format::OsuFile;
 
-    fn empty_composer() -> Composer {
+    pub(crate) fn empty_composer() -> Composer {
         let f = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n".to_vec()).file;
         let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else { panic!("empty fixture") };
         Composer::new(h)
@@ -1048,7 +1044,7 @@ mod tests {
         c.move_by_in_view(&keys, 50., 0, None);
         c.commit();
         check(&c);
-        c.quantize();
+        c.quantize_with_strength(100.0);
         check(&c);
     }
 
@@ -1266,21 +1262,9 @@ mod tests {
         let mut tools = ToolBox::new();
         tools.select_tool(ToolKind::Draw, &mut composer);
 
-        let ev = |ms: f64| PointerInput {
-            time: SongTime::from_ms(ms),
-            row: 0,
-            row_value: None,
-            surface: PointerSurface::Grid,
-            button: PointerButton::Left,
-            mods: Mods::NONE,
-            click_count: 1,
-            x: 0.0,
-            y: 0.0,
-        };
-
-        tools.down(&mut composer, ev(0.0));
-        tools.moved(&mut composer, ev(15.0));
-        tools.up(&mut composer, ev(15.0));
+        tools.down(&mut composer, PointerInput::at(0.0, 0));
+        tools.moved(&mut composer, PointerInput::at(15.0, 0));
+        tools.up(&mut composer, PointerInput::at(15.0, 0));
 
         assert_eq!(composer.hitsounds().moments().len(), 3);
     }

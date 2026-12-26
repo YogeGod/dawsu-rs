@@ -24,12 +24,7 @@ fn held() -> Held {
     let mut app = Application::with_data_root(data.clone());
     app.clear_error();
     open(&mut app, map.clone());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.has_active_background_jobs() {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until(&mut app, "the background jobs", |app| !app.has_active_background_jobs());
     let hold = Arc::new(AtomicBool::new(true));
     app.recovery.autosave_write_hold = Some(hold.clone());
     Held { _scratch: scratch, app, map, data, hold }

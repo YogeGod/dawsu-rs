@@ -6,7 +6,8 @@
 //! - Zooming out stops once the whole song (from the -1000 ms lead-in) fits.
 
 use super::fix04_follow_and_snap::write_tempo_shift_map;
-use super::{build_harness, open_copied_map};
+use super::zoom_sliders::{click, span_ms};
+use super::{build_harness, open_copied_map, wheel};
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
@@ -14,16 +15,7 @@ use egui_kittest::kittest::Queryable;
 
 fn opened(name: &str) -> (Scratch, Harness<'static, crate::Native>) {
     let scratch = Scratch::new(name);
-    let map = write_tempo_shift_map(&scratch, 1000);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map);
-    harness.run_steps(2);
-    {
-        let native = harness.state_mut();
-        native.view.start_ms = 2000.0;
-        native.view.ms_per_px = 4.0;
-    }
-    harness.run_steps(2);
+    let (_, harness) = super::zoom_sliders::opened(&scratch);
     (scratch, harness)
 }
 
@@ -39,11 +31,6 @@ fn design_c_mixer_owns_the_wheel_under_the_lane_headers() {
         wheel(&mut h, point, MouseWheelUnit::Line, vec2(0., -1.), modifier);
         assert_eq!((h.state().view.row_scroll, h.state().view.start_ms), before);
     }
-}
-
-/// Visible time span of the timeline, in ms.
-fn span_ms(native: &crate::Native) -> f64 {
-    f64::from(native.view.drop_geom.timeline.right() - native.view.drop_geom.time_left) * native.view.ms_per_px
 }
 
 #[test]
@@ -150,13 +137,6 @@ fn design_c_overlay_owns_click_drag_and_wheel() {
 fn lanes_pt(native: &crate::Native) -> Pos2 {
     let t = native.view.drop_geom.timeline;
     Pos2::new((native.view.drop_geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6)
-}
-
-fn wheel(harness: &mut Harness<'_, crate::Native>, pos: Pos2, unit: MouseWheelUnit, delta: egui::Vec2, modifiers: Modifiers) {
-    harness.input_mut().events.push(Event::PointerMoved(pos));
-    harness.step();
-    harness.input_mut().events.push(Event::MouseWheel { unit, delta, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Unknown, modifiers });
-    harness.run_steps(2);
 }
 
 #[test]
@@ -309,13 +289,7 @@ fn time_zoom_slider_stops_at_the_song_end_cap() {
     let (_s, mut harness) = opened("fix05-slider-cap");
     // The corner time-zoom slider's left end is the widest zoom.
     let slider = harness.get_by_label("Time zoom").rect();
-    let pt = Pos2::new(slider.left() + 2.0, slider.center().y);
-    harness.input_mut().events.push(Event::PointerMoved(pt));
-    harness.step();
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    harness.step();
-    harness.input_mut().events.push(Event::PointerButton { pos: pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    harness.run_steps(2);
+    click(&mut harness, Pos2::new(slider.left() + 2.0, slider.center().y));
     let duration = harness.state().app.duration_ms().max(1000.0);
     let span = span_ms(harness.state());
     assert!(harness.state().view.ms_per_px > 4.0, "the slider click must zoom out (probe hit the slider)");

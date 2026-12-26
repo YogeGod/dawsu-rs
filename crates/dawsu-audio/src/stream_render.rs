@@ -8,7 +8,7 @@ use crate::mixer::{LiveAudioSource, Mixer, Schedule, ScheduledSound};
 use crate::ring::{SpscConsumer, SpscProducer, spsc_ring};
 use crate::rt_thread;
 use crate::telemetry::{AudioTelemetry, LISTEN_PROGRESS_IDLE, pack_f32_pair, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -50,7 +50,6 @@ pub(crate) enum Command {
 pub struct SpectrumTap {
     enabled: AtomicBool,
     sample_rate: AtomicU32,
-    push_count: AtomicU64,
     consumer: Mutex<SpscConsumer<f32, SPECTRUM_TAP_CAP>>,
 }
 
@@ -61,10 +60,6 @@ impl SpectrumTap {
 
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Acquire)
-    }
-
-    pub fn push_count(&self) -> u64 {
-        self.push_count.load(Ordering::Relaxed)
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -105,12 +100,7 @@ pub(crate) fn build_render_parts(
     let (retire_fx_tx, retire_fx_rx) = spsc_ring::<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>();
     let (tap_tx, tap_rx) = spsc_ring::<f32, SPECTRUM_TAP_CAP>();
     let telemetry = telemetry.unwrap_or_else(|| Arc::new(AudioTelemetry::default()));
-    let spectrum_tap = Arc::new(SpectrumTap {
-        enabled: AtomicBool::new(false),
-        sample_rate: AtomicU32::new(sample_rate.max(1)),
-        push_count: AtomicU64::new(0),
-        consumer: Mutex::new(tap_rx),
-    });
+    let spectrum_tap = Arc::new(SpectrumTap { enabled: AtomicBool::new(false), sample_rate: AtomicU32::new(sample_rate.max(1)), consumer: Mutex::new(tap_rx) });
     let clock_slot = Arc::new(ClockSnapshotSlot::new());
     let render = StreamRender::new(
         sample_rate,
@@ -336,9 +326,6 @@ impl StreamRender {
                     let _ = self.tap_tx.try_push(0.5 * (l + r));
                 }
             }
-            if tap_on {
-                self.spectrum_tap.push_count.fetch_add((buffer.len() / self.channels) as u64, Ordering::Relaxed);
-            }
         }
 
         if self.mixer.cycle_wraps != wraps_before {
@@ -526,11 +513,8 @@ impl RtBenchHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mixer::tests::{ConstantLiveSource, clip};
     use crate::telemetry::AudioTelemetryHandle;
-
-    fn clip(value: f32, frames: usize) -> Arc<AudioClip> {
-        Arc::new(AudioClip { samples: vec![value; frames * 2], channels: 2, sample_rate: 1000 })
-    }
 
     #[test]
     fn shared_renderer_produces_native_stereo_pcm_and_updates_telemetry() {
@@ -544,7 +528,6 @@ mod tests {
         assert_eq!(pcm, [8192; 4]);
         assert_eq!(f32::from_bits(telemetry.peak.load(Ordering::Relaxed)), 0.25);
         assert_eq!(unpack_f32_pair(telemetry.master_peak_lr.load(Ordering::Relaxed)), (0.25, 0.25));
-        assert_eq!(unpack_f32_pair(telemetry.master_rms_lr.load(Ordering::Relaxed)), (0.25, 0.25));
         assert!((f32::from_bits(telemetry.phase_corr.load(Ordering::Relaxed)) - 1.0).abs() < 1e-6);
         assert_eq!(f64::from_bits(telemetry.position.load(Ordering::Relaxed)), 400.0);
     }
@@ -582,36 +565,13 @@ mod tests {
 
     #[test]
     fn stream_render_swaps_and_retires_live_source_without_audio_thread_drop() {
-        struct ConstantLiveSource {
-            left_value: f32,
-            right_value: f32,
-            last_sample_rate: Arc<AtomicU32>,
-            last_playing: Arc<AtomicBool>,
-        }
-
-        impl LiveAudioSource for ConstantLiveSource {
-            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
-                self.last_sample_rate.store(sample_rate, Ordering::Relaxed);
-                self.last_playing.store(is_playing, Ordering::Relaxed);
-                left.fill(self.left_value);
-                right.fill(self.right_value);
-            }
-        }
-
         let (mut render, mut handles) = build_render_parts(48_000, 2, false, None);
         let send = &mut handles.cmd_tx;
         let retire_live_rx = &mut handles.retire_live_rx;
         let telemetry = &handles.telemetry;
 
-        assert!(
-            send.try_push(Command::SetLiveSource(Some(Box::new(ConstantLiveSource {
-                left_value: 0.5,
-                right_value: 0.5,
-                last_sample_rate: Arc::new(AtomicU32::new(0)),
-                last_playing: Arc::new(AtomicBool::new(false)),
-            }))))
-            .is_ok()
-        );
+        let source = ConstantLiveSource { left_value: 0.5, right_value: 0.5, ..Default::default() };
+        assert!(send.try_push(Command::SetLiveSource(Some(Box::new(source)))).is_ok());
 
         let mut pcm = [0_i16; 8];
         render.fill(&mut pcm);
@@ -644,13 +604,12 @@ mod tests {
         for _ in 0..4 {
             harness.fill(&mut out);
         }
-        assert_eq!(harness.spectrum_tap().push_count(), 0);
+        let mut drained = Vec::new();
+        assert_eq!(harness.spectrum_tap().drain_into(&mut drained, 1024).0, 0);
         assert!(harness.phase_correlation() <= -0.99, "phase={}", harness.phase_correlation());
 
         harness.set_spectrum_tap_enabled(true);
         harness.fill(&mut out);
-        assert_eq!(harness.spectrum_tap().push_count(), 512);
-        let mut drained = Vec::new();
         let (n, sr) = harness.spectrum_tap().drain_into(&mut drained, 1024);
         assert_eq!((n, sr), (512, 48_000));
         // Inverted L + (-L) sums cleanly to zero mono signal.

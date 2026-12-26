@@ -1,11 +1,11 @@
 //! Opening a map that osu! saved since the last Save here: which layered hits changed is said in a
 //! message that stays, and nothing is said when all of them came back.
 
+use super::project_file::says as shows;
 use super::{build_harness, open_copied_map, settle_jobs};
 use crate::Native;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV;
-use dawsu_test_support::Scratch;
+use dawsu_test_support::{Scratch, wav16};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use std::fs;
@@ -15,12 +15,7 @@ const MAP: &str = "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:H
 
 /// A sound that is not silent, so that two volumes need a mix.
 fn tone(value: i16) -> Vec<u8> {
-    let mut wav = STANDARD_SILENT_WAV.to_vec();
-    let frames = 480_u32;
-    wav[4..8].copy_from_slice(&(36 + frames * 2).to_le_bytes());
-    wav[40..44].copy_from_slice(&(frames * 2).to_le_bytes());
-    wav.extend((0..frames).flat_map(|_| value.to_le_bytes()));
-    wav
+    wav16(44_100, 1, &[value; 480])
 }
 
 /// A map with three layered hits, saved here and closed.
@@ -36,7 +31,7 @@ fn saved(scratch: &Scratch) -> PathBuf {
     let app = &mut harness.state_mut().app;
     let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(5) };
     app.command("selectAll");
-    app.set_selection_lane_scope(Some([normal].into())).unwrap();
+    app.set_selection_volume_scope(dawsu_application::SelectionVolumeScope::SelectedLanes([normal].into())).unwrap();
     app.selection_volume(30, false);
     app.save();
     settle_jobs(&mut harness, "save the layered hits");
@@ -51,10 +46,6 @@ fn reopened(scratch: &Scratch, map: &Path) -> Harness<'static, Native> {
     // Longer than a message that goes away by itself: five seconds at 60 frames each.
     harness.run_steps(6 * 60);
     harness
-}
-
-fn shows(harness: &Harness<'_, Native>, text: &str) -> bool {
-    harness.query_all_by_label_contains(text).next().is_some()
 }
 
 #[test]

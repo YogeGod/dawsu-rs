@@ -28,60 +28,18 @@ fn folder(source: &Source) -> Result<Vec<(String, Option<String>)>, String> {
 }
 
 pub fn generate(source: &Source, cancel: &dyn Fn() -> bool) -> Result<WritePlan, String> {
-    generate_report(source, Path::new(""), None, None, false, cancel, &mut Vec::new(), &mut |_, _| {})
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn generate_report(
-    source: &Source,
-    defaults: &Path,
-    settings: Option<&crate::ExportSettings>,
-    projects: Option<&Path>,
-    include_slider_audio: bool,
-    cancel: &dyn Fn() -> bool,
-    diagnostics: &mut Vec<OutputProblem>,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<WritePlan, String> {
     generate_report_with_options_and_format(
         source,
-        defaults,
-        settings,
-        projects,
-        include_slider_audio,
+        Path::new(""),
+        None,
+        None,
+        false,
         false,
         mixes::MixFormat::Wav16,
         Some(&[]),
         cancel,
-        diagnostics,
-        progress,
-    )
-}
-
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn generate_report_with_options(
-    source: &Source,
-    defaults: &Path,
-    settings: Option<&crate::ExportSettings>,
-    projects: Option<&Path>,
-    include_slider_audio: bool,
-    auto_fix_staged_mixes: bool,
-    cancel: &dyn Fn() -> bool,
-    diagnostics: &mut Vec<OutputProblem>,
-    progress: &mut dyn FnMut(usize, usize),
-) -> Result<WritePlan, String> {
-    generate_report_with_options_and_format(
-        source,
-        defaults,
-        settings,
-        projects,
-        include_slider_audio,
-        auto_fix_staged_mixes,
-        mixes::MixFormat::Wav16,
-        Some(&[]),
-        cancel,
-        diagnostics,
-        progress,
+        &mut Vec::new(),
+        &mut |_, _| {},
     )
 }
 

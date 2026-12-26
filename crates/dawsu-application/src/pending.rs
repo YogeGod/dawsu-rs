@@ -205,11 +205,6 @@ impl Pending {
 
     /// Takes back a pending file a project listed, when its kept bytes still match. Its claim is
     /// kept or made again.
-    #[cfg(test)]
-    pub(crate) fn restore(&mut self, name: &str, sha256: &str) -> Result<PendingFile, String> {
-        self.restore_with_overwrite(name, sha256, false)
-    }
-
     pub(crate) fn restore_with_overwrite(&mut self, name: &str, sha256: &str, overwrite: bool) -> Result<PendingFile, String> {
         bare_name(name)?;
         if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -779,15 +774,6 @@ impl Ledger {
             }
         })?;
         Ok(replaced)
-    }
-
-    /// Drops entries: their files were taken back, moved out or changed by someone else.
-    #[cfg(test)]
-    pub(crate) fn remove(&self, names: &[String]) -> Result<(), String> {
-        if names.is_empty() {
-            return Ok(());
-        }
-        self.update(|entries| entries.retain(|entry| !names.iter().any(|name| name.eq_ignore_ascii_case(&entry.name))))
     }
 }
 

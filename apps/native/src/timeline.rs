@@ -448,8 +448,6 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
 }
 
 pub use crate::lanes::{family_order, saved_order};
-#[cfg(test)]
-pub use drum_rows::drum_lanes_of;
 pub use drum_rows::{PieceHits, drum_lanes_with};
 
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
@@ -926,24 +924,6 @@ pub fn object_line_times<'a>(app: &Application, song: &'a Song) -> std::borrow::
     } else {
         std::borrow::Cow::Owned(song.objects.iter().map(|o| o.1).collect())
     }
-}
-
-/// The ruler's ticks in `view` over `width` px: each tick's time, and its bar number when it starts
-/// a bar. Beats or bars by zoom, as the tempo map spaces them (`TempoMap::ruler_ticks`); bar numbers
-/// follow the editor's time signatures (`Document::editor_bar_at`).
-#[cfg(test)]
-pub fn ticks(app: &Application, view: &View, width: f32) -> Vec<(f64, Option<i64>)> {
-    let Some(document) = app.document() else { return Vec::new() };
-    let end = view.ms_of(width);
-    document
-        .composer
-        .tempo
-        .ruler_ticks(view.start_ms.max(0.0), end, 1.0 / view.ms_per_px)
-        .map(|time| {
-            let (bar_beat, _) = document.editor_bar_at(time);
-            (time.ms(), (bar_beat.beat == 1 && bar_beat.beat_fraction < 1e-6).then_some(bar_beat.bar))
-        })
-        .collect()
 }
 
 /// The song time at `x` on the overview strip, which is drawn from `left` over `width`; none left of
@@ -2216,10 +2196,11 @@ pub fn show(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::smoke_tests::open_without_window;
 
-    fn opened(name: &str, objects: &str) -> (dawsu_test_support::Scratch, Application) {
+    pub(crate) fn opened(name: &str, objects: &str) -> (dawsu_test_support::Scratch, Application) {
         let scratch = dawsu_test_support::Scratch::new(name);
         let map = scratch.path("Artist - Song (Me) [Hard].osu");
         std::fs::write(
@@ -2228,11 +2209,7 @@ mod tests {
         )
         .unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        open_without_window(&mut app, map);
         (scratch, app)
     }
 
@@ -2297,11 +2274,7 @@ mod tests {
         std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n").unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
         app.update_preferences(|p| p.default_samples = defaults);
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        open_without_window(&mut app, map);
         let scene = dawsu_application::view::snapshot_scene(&app, true).unwrap();
         let clap_row = scene.lanes.iter().position(|l| l.colour_key == "Skin|normal-hitclap").unwrap();
         app.set_error(None);
@@ -2620,17 +2593,8 @@ mod tests {
 
     #[test]
     fn rows_list_the_lanes_with_hits_and_their_times() {
-        let scratch = Scratch::new("native-rows");
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        // A whistle object at 1000 ms (hitnormal + hitwhistle) and a plain one at 1500 ms.
-        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n").unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        assert!(lanes(&app).rows.is_empty(), "no map open: no rows");
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let (scratch, app) = open_test_map("native-rows");
+        assert!(lanes(&Application::with_data_root(scratch.path("other"))).rows.is_empty(), "no map open: no rows");
         let Lanes { rows, header, .. } = lanes(&app);
         let names: Vec<(&str, &str, LaneIcon)> = rows.iter().map(|r| (r.name.as_str(), r.set.as_str(), r.icon)).collect();
         assert_eq!(names, [("Normal", "Normal · skin", LaneIcon::Normal), ("Whistle", "Normal · skin", LaneIcon::Whistle)], "{rows:?}");
@@ -2648,58 +2612,16 @@ mod tests {
         let map = scratch.path("Artist - Song (Me) [Hard].osu");
         std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n").unwrap();
         let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        open_without_window(&mut app, map);
         let rows = lanes(&app).rows;
         let clap = rows.iter().find(|r| r.name == "Clap").expect("Clap lane present");
         assert_eq!(clap.icon, LaneIcon::Clap);
         assert_eq!(clap.caption.as_deref(), Some("soft-hitclap.wav"));
     }
 
+    /// A whistle object at 1000 ms (hitnormal + hitwhistle) and a plain one at 1500 ms.
     fn open_test_map(name: &str) -> (Scratch, Application) {
-        let scratch = Scratch::new(name);
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(
-            &map,
-            "osu file format v14
-
-[General]
-Mode:0
-
-[Metadata]
-Version:Hard
-
-[TimingPoints]
-0,500,4,1,0,100,1,0
-
-[HitObjects]
-256,192,1000,1,2,0:0:0:0:
-256,192,1500,1,0,0:0:0:0:
-",
-        )
-        .unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        (scratch, app)
-    }
-
-    #[test]
-    fn ticks_fall_on_beats_and_number_the_bars() {
-        let (_scratch, app) = open_test_map("native-ticks");
-        // 120 BPM 4/4 from 0 ms; 5 ms a pixel puts a beat every 100 px, so every beat is a tick.
-        let ticks = ticks(&app, &View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() }, 1000.0);
-        let times: Vec<f64> = ticks.iter().map(|t| t.0).collect();
-        assert_eq!(times, [0.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0, 4500.0, 5000.0]);
-        let bars: Vec<(f64, i64)> = ticks.iter().filter_map(|&(t, bar)| bar.map(|b| (t, b))).collect();
-        assert_eq!(bars, [(0.0, 1), (2000.0, 2), (4000.0, 3)]);
-        assert!(super::ticks(&Application::with_data_root(_scratch.path("other")), &View::default(), 500.0).is_empty(), "no map: no ticks");
+        opened(name, "256,192,1000,1,2,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n")
     }
 
     #[test]

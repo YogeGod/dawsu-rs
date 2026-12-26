@@ -2,7 +2,7 @@
 //! the sample manifest.
 
 use super::persistence::forget_instruments_that_lack_samples;
-use super::{DecodedSamples, KEYSOUND_RENDER_RATE, load_cached_soundfont, render_soundfont_chord};
+use super::{DecodedSamples, KEYSOUND_RENDER_RATE, render_soundfont_chord};
 use crate::Application;
 use crate::async_jobs::vst3_remember::is_vst3_path;
 use crate::bounce_plan::BounceCancelToken;
@@ -231,104 +231,4 @@ pub(super) fn chord_midi_events(channel: u8, pitches: &[u8], velocity: u8, durat
         events.push(MidiEvent { frame: off_frame, status: 0x80 | ch, data1: p.min(127), data2: 0 });
     }
     events
-}
-
-/// Renders every manifest entry through its track's assigned VST3 instrument when available,
-/// falling back to the built-in synth only for unassigned tracks or when the sidecar is unavailable.
-pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleManifestEntry], cancel: &BounceCancelToken) -> Result<Vec<Vec<f32>>, String> {
-    let mut clips: Vec<Option<Vec<f32>>> = vec![None; manifest.len()];
-    let mut decoded = DecodedSamples::default();
-    let mut by_track: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
-    for (idx, entry) in manifest.iter().enumerate() {
-        by_track.entry(entry.track_id).or_default().push(idx);
-    }
-
-    for (tid, indices) in by_track {
-        if cancel.is_cancelled() {
-            return Err("Render cancelled.".into());
-        }
-        let live_id = app.keysound.keysound_history.track_instances.get(&tid).cloned();
-        let track_meta = app.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {
-            (
-                t.channel,
-                t.instrument.soundfont_path.clone(),
-                t.instrument.vst3_plugin_uid.clone(),
-                t.instrument.vst3_state_b64.clone(),
-                t.instrument.program.unwrap_or(0) as usize,
-            )
-        });
-
-        // Pure-Rust SoundFont / SFZ rendering works on all platforms without a VST3 sidecar.
-        if let Some(sf_path_str) = track_meta.as_ref().and_then(|m| m.1.as_deref())
-            && SampleInstrument::is_soundfont_path(Path::new(sf_path_str))
-            && Path::new(sf_path_str).is_file()
-        {
-            let preset_index = track_meta.as_ref().map_or(0, |m| m.4);
-            let instrument = load_cached_soundfont(app, Path::new(sf_path_str))?;
-            for idx in indices {
-                if cancel.is_cancelled() {
-                    return Err("Render cancelled.".into());
-                }
-                let entry = &manifest[idx];
-                let samples = render_soundfont_chord(
-                    &instrument,
-                    preset_index,
-                    &entry.chord_pitches,
-                    entry.velocity,
-                    entry.duration_ms,
-                    KEYSOUND_RENDER_RATE,
-                    &mut decoded,
-                )?;
-                clips[idx] =
-                    Some(if samples.is_empty() { synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone() } else { samples });
-            }
-            continue;
-        }
-
-        let vst3_info = live_id.as_deref().and_then(|id| app.plugins.vst3.instance_info(id)).or_else(|| {
-            track_meta.as_ref().and_then(|(_, path, uid, _, _)| {
-                let raw = path.as_deref()?;
-                if is_vst3_path(raw) { Some((PathBuf::from(raw), uid.clone())) } else { None }
-            })
-        });
-
-        let channel = track_meta.as_ref().map_or(0, |m| m.0);
-        let saved_state = track_meta.as_ref().and_then(|m| m.3.as_deref());
-
-        if let Some((plugin_path, plugin_uid)) = vst3_info
-            && app.plugins.vst3.is_sidecar_available()
-        {
-            let batches: Vec<Vec<MidiEvent>> = indices
-                .iter()
-                .map(|&idx| {
-                    let entry = &manifest[idx];
-                    chord_midi_events(channel, &entry.chord_pitches, entry.velocity, entry.duration_ms, KEYSOUND_RENDER_RATE)
-                })
-                .collect();
-            let rendered = app
-                .plugins
-                .vst3
-                .render_midi_batches_via_vst3(
-                    crate::vst3::Vst3RenderTarget { live_instance_id: live_id.as_deref(), plugin_path: &plugin_path, plugin_uid, saved_state_b64: saved_state },
-                    &batches,
-                    KEYSOUND_RENDER_RATE,
-                    Some(cancel),
-                )
-                .map_err(|e| e.to_string())?;
-            for (&idx, buf) in indices.iter().zip(rendered) {
-                clips[idx] = Some(buf);
-            }
-            continue;
-        }
-
-        for idx in indices {
-            if cancel.is_cancelled() {
-                return Err("Render cancelled.".into());
-            }
-            let entry = &manifest[idx];
-            clips[idx] = Some(synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone());
-        }
-    }
-
-    Ok(clips.into_iter().map(|c| c.unwrap_or_default()).collect())
 }

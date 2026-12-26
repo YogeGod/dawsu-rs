@@ -16,8 +16,7 @@ fn fixture(name: &str) -> Fx {
     let scratch = Scratch::new(name);
     let path = scratch.path("map.osu");
     std::fs::write(&path, MAP).unwrap();
-    std::fs::write(scratch.path("soft-hitclap.wav"), b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40")
-        .unwrap();
+    wav(&scratch.path("soft-hitclap.wav"), 0x4000);
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, path.clone());
@@ -57,20 +56,10 @@ fn ctrl_click_toggles_and_keeps_others() {
     fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Plain, &shown);
     fx.app.select_lane(std::slice::from_ref(&l2), LaneClick::Toggle, &shown);
     assert_eq!(sorted(fx.app.selected_lanes()), sorted(vec![l0.clone(), l2.clone()]));
-    fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Toggle, &shown);
-    assert_eq!(fx.app.selected_lanes(), vec![l2]);
-}
-
-#[test]
-fn toggle_off_keeps_the_active_lane() {
-    let mut fx = fixture("lane-sel-toggle-active");
-    let shown = fx.lanes.clone();
-    let (l0, l2) = (fx.lanes[0].clone(), fx.lanes[2].clone());
-    fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Plain, &shown);
-    fx.app.select_lane(std::slice::from_ref(&l2), LaneClick::Toggle, &shown);
     assert_eq!(fx.app.active_lane(), row(&fx, &l2), "toggling a lane on makes it active");
     fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Toggle, &shown);
     assert_eq!(fx.app.active_lane(), row(&fx, &l2), "toggling a lane off leaves the active lane alone");
+    assert_eq!(fx.app.selected_lanes(), vec![l2]);
 }
 
 #[test]
@@ -141,10 +130,9 @@ fn replace_sample_keeps_the_lane_selected() {
     let map = folder.join("test.osu");
     let source = include_str!("../../tests/project-fixture.osu").replace("256,192,1000,1,8,0:0:0:0:", "256,192,1000,1,0,1:1:1:67:");
     std::fs::write(&map, &source).unwrap();
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
-    std::fs::write(folder.join("normal-hitnormal.wav"), wav).unwrap();
+    wav(&folder.join("normal-hitnormal.wav"), 0x4000);
     let external = scratch.path("replacement.wav");
-    std::fs::write(&external, wav).unwrap();
+    wav(&external, 0x4000);
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));
     open(&mut app, map);
@@ -179,10 +167,9 @@ fn assign_mapset_sample_undo_restores_lane_list() {
     let source =
         include_str!("../../tests/project-fixture.osu").replace("256,192,1000,1,8,0:0:0:0:", "256,192,1000,1,0,1:1:15:95:\n256,192,1500,1,4,1:1:21:95:");
     std::fs::write(&map, source).unwrap();
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
     let name = "normal-hitfinish21.wav";
     for f in ["normal-hitnormal15.wav", name] {
-        std::fs::write(folder.join(f), wav).unwrap();
+        wav(&folder.join(f), 0x4000);
     }
     let mut app = Application::headless();
     app.doc_session.project_root = Some(scratch.path("projects"));

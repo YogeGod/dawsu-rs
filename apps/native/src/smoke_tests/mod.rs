@@ -43,11 +43,11 @@ mod look_round_screens;
 mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
+mod mouse;
 mod moved_card;
 mod multi_select_and_drag;
 mod one_look;
 mod one_radius;
-pub(crate) mod osu_db;
 mod osu_saved;
 mod overview_clicks;
 mod overview_integrity;
@@ -67,14 +67,14 @@ mod sample_browser;
 mod sample_editor_d1;
 mod sample_editor_d2_d3;
 mod save_options;
-mod shared_base_sound_sets;
+pub(crate) mod shared_base_sound_sets;
 mod slider_samples_lanes;
 mod snap_objects_mode;
 mod song_object_wer;
 mod start_prefs;
 pub(crate) mod start_songs_height;
 #[cfg(feature = "beta-helper")]
-mod test_helper;
+pub(crate) mod test_helper;
 #[cfg(feature = "test-helper")]
 mod test_helper_checklist;
 #[cfg(feature = "test-helper")]
@@ -108,10 +108,11 @@ mod zz_screenshot_capture;
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
 use dawsu_test_support::{Scratch, save_pack_bytes};
-pub(crate) use drum_map_setup::{build_silent_kit, harness_with_a_drum_vst_kit};
+pub(crate) use drum_map_setup::{build_silent_kit, harness_with_a_drum_vst_kit, seed_smoke_preset};
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+pub(crate) use mouse::{click_at, click_now, drag, drag_via, mouse_button, press, right_click, wheel};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -125,6 +126,16 @@ pub(crate) const CRAMPED_SIZE: egui::Vec2 = egui::vec2(1024.0, 640.0);
 /// this much more height, so their layout assertions stay valid.
 pub(crate) const OVERVIEW_H: f32 = 124.0;
 pub(crate) const DEFAULT_WITH_OVERVIEW: egui::Vec2 = egui::vec2(1600.0, 900.0 + OVERVIEW_H);
+
+/// A drum plug-in that is loaded and plays nothing.
+pub(crate) struct SilentDrumProcessor;
+impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_application::drum_vst::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+        left.fill(0.0);
+        right.fill(0.0);
+        true
+    }
+}
 
 /// Serializes Windows 11 WARP `wgpu` snapshot runs to avoid parallel adapter races
 /// (`emilk/egui#8918`). Callers running `egui_kittest` snapshot tests hold this guard.
@@ -244,7 +255,24 @@ pub(crate) fn id_clashes(harness: &Harness<'_, Native>) -> Vec<String> {
 /// Builds a headless `egui_kittest` harness at an explicit viewport size in an isolated scratch
 /// data directory (no audio device, no `%LOCALAPPDATA%` writes).
 pub(crate) fn build_harness_with_size(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
-    let app = Application::headless_with_projects(scratch.path("data"));
+    build_harness_with_overlay(scratch.path("data"), size, |_, _| {})
+}
+
+/// The same in the data folder `data`, with `overlay` drawn on top of the window every frame.
+pub(crate) fn build_harness_with_overlay(data: PathBuf, size: egui::Vec2, overlay: fn(&mut egui::Ui, &Native)) -> Harness<'static, Native> {
+    build_harness_drawing(Application::headless_with_projects(data), size, move |ui, native| {
+        native.draw_ui(ui);
+        overlay(ui, native);
+    })
+}
+
+/// The same around an `app` that the test made itself.
+pub(crate) fn build_harness_for(app: Application, size: egui::Vec2) -> Harness<'static, Native> {
+    build_harness_drawing(app, size, |ui, native| native.draw_ui(ui))
+}
+
+/// The same with `draw` in place of `Native::draw_ui`.
+pub(crate) fn build_harness_drawing(app: Application, size: egui::Vec2, draw: impl FnMut(&mut egui::Ui, &mut Native) + 'static) -> Harness<'static, Native> {
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     Harness::builder()
         .with_size(size)
@@ -254,12 +282,23 @@ pub(crate) fn build_harness_with_size(scratch: &Scratch, size: egui::Vec2) -> Ha
             theme::apply(ctx);
             ctx.options_mut(|o| o.quit_shortcuts.clear());
         })
-        .build_ui_state(
-            |ui, native: &mut Native| {
-                native.draw_ui(ui);
-            },
-            state,
-        )
+        .build_ui_state(draw, state)
+}
+
+/// Opens `map` in an app without a window and waits until it is read.
+pub(crate) fn open_without_window(app: &mut Application, map: PathBuf) {
+    app.request_open(map);
+    settle_without_window(app);
+}
+
+/// Polls an app without a window until no job runs any more.
+pub(crate) fn settle_without_window(app: &mut Application) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while app.is_busy() {
+        app.poll();
+        assert!(Instant::now() < deadline, "the job finishes");
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// Builds a headless `egui_kittest` harness at the default `1600x900` desktop size.
@@ -431,11 +470,18 @@ pub(crate) fn open_menu(harness: &mut Harness<'_, Native>, menu: &str) -> (egui:
 }
 
 /// Opens a top-level menu (`File`, `Edit`, `Map`, `View`, etc.) and clicks an item by label.
+pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
+    queue_menu_item_click(harness, menu, item);
+    // 2 steps complete pointer down+up; 3rd step lets newly opened centered Areas settle.
+    harness.run_steps(3);
+}
+
+/// Opens a top-level menu and puts a click on an item into the next frame.
 /// Matches either exact `item` or `"{item} <shortcut>"` (when egui appends shortcut text in AccessKit),
 /// and picks the dropdown item horizontally aligned with the opened top-level menu below the bar.
 /// When the menus are folded into the "Menus" button (narrow windows, P2-01b), it opens that first
 /// and picks the item from the submenu that opens to the right of `menu`.
-pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
+pub(crate) fn queue_menu_item_click(harness: &mut Harness<'_, Native>, menu: &str, item: &str) {
     let (menu_rect, folded) = open_menu(harness, menu);
     let matches: Vec<_> = harness
         .query_all_by_label_contains(item)
@@ -465,8 +511,6 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
     );
     let target = dropdown.into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
     target.click();
-    // 2 steps complete pointer down+up; 3rd step lets newly opened centered Areas settle.
-    harness.run_steps(3);
 }
 
 /// Opens a top-level menu (`File`, `View`, etc.) and opens a nested submenu (`Import`,
@@ -539,16 +583,7 @@ pub(crate) fn click_submenu_item(harness: &mut Harness<'_, Native>, menu: &str, 
 
 /// Sends a real mouse-wheel scroll at `pos` (`delta_y < 0` scrolls down to reveal lower content).
 pub(crate) fn scroll_at(harness: &mut Harness<'_, Native>, pos: egui::Pos2, delta_y: f32) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, delta_y),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    wheel(harness, pos, egui::MouseWheelUnit::Point, egui::vec2(0.0, delta_y), egui::Modifiers::NONE);
 }
 
 /// Replaces the text in the currently focused `TextEdit` via real keyboard events.

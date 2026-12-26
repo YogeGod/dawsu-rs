@@ -3,11 +3,14 @@
 //! perfect-circle curve. Spinner bonus ticks are not compared: they are spin rewards, not parts
 //! of an object that a map's hitsounds set (ADR 0036 lists the spinner's end).
 
+mod common;
+
+use common::raster_curve;
 use dawsu_hitsounding::rules::{Answer, ClientRules, Kind, ObjectAnswer, PartKind, Sample, answer_for};
-use dawsu_hitsounding::volume_envelope::{CurveKind, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
+use dawsu_hitsounding::volume_envelope::{LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::serde_json::Value;
-use dawsu_test_support::{oracle_case_files, oracle_cases_dir, oracle_result, oracle_results_dir, save_pack_files};
+use dawsu_test_support::{oracle_case_files, oracle_cases_dir, oracle_result, oracle_results_dir, osu_files, save_pack_files};
 use std::path::{Path, PathBuf};
 
 const TOLERANCE_MS: f64 = 0.01;
@@ -62,24 +65,30 @@ impl Check<'_> {
             self.eq(&format!("{w} bank specified"), s.bank_specified, l["bank_specified"].as_bool().unwrap());
             self.eq(&format!("{w} file"), s.filename.as_deref(), l["filename"].as_str());
             let names: Vec<&str> = l["lookup_names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap()).collect();
-            self.eq(&format!("{w} lookup names"), o.lookup_names.iter().map(String::as_str).collect::<Vec<_>>(), names);
+            self.eq(&format!("{w} lookup names"), s.lookup_names().iter().map(String::as_str).collect::<Vec<_>>(), names);
         }
     }
 
-    fn catch_object(&mut self, i: usize, ours: &ObjectAnswer, lazer: &Value, curve_is_circular: bool) {
-        let w = format!("catch object {i} at {}", ours.start_time);
-        let lazer_type = lazer["type"].as_str().unwrap();
+    /// The type, times and samples of the object itself. `types` are lazer's names for a circle, a
+    /// slider and a spinner.
+    fn type_times_and_samples(&mut self, w: &str, ours: &ObjectAnswer, lazer: &Value, types: [&str; 3], curve_is_circular: bool) {
+        let [circle, slider, spinner] = types;
         let expected = match ours.kind {
-            Kind::Circle => "Fruit",
-            Kind::Slider => "JuiceStream",
-            Kind::Spinner => "BananaShower",
+            Kind::Circle => circle,
+            Kind::Slider => slider,
+            Kind::Spinner => spinner,
         };
-        self.eq(&format!("{w} type"), expected, lazer_type);
+        self.eq(&format!("{w} type"), expected, lazer["type"].as_str().unwrap());
         self.time(&format!("{w} start"), ours.start_time, number(&lazer["start_time"]), false);
         if let Some(end) = ours.end_time {
             self.time(&format!("{w} end"), end, number(&lazer["end_time"]), curve_is_circular);
         }
         self.samples(&format!("{w} samples"), &ours.samples, &lazer["samples"]);
+    }
+
+    fn catch_object(&mut self, i: usize, ours: &ObjectAnswer, lazer: &Value, curve_is_circular: bool) {
+        let w = format!("catch object {i} at {}", ours.start_time);
+        self.type_times_and_samples(&w, ours, lazer, ["Fruit", "JuiceStream", "BananaShower"], curve_is_circular);
 
         let Some(slider) = &ours.slider else { return };
         self.eq(&format!("{w} no sliderslide"), slider.sliding_samples.is_empty(), true);
@@ -100,18 +109,7 @@ impl Check<'_> {
 
     fn object(&mut self, i: usize, ours: &ObjectAnswer, lazer: &Value, curve_is_circular: bool) {
         let w = format!("object {i} at {}", ours.start_time);
-        let lazer_type = lazer["type"].as_str().unwrap();
-        let expected = match ours.kind {
-            Kind::Circle => "HitCircle",
-            Kind::Slider => "Slider",
-            Kind::Spinner => "Spinner",
-        };
-        self.eq(&format!("{w} type"), expected, lazer_type);
-        self.time(&format!("{w} start"), ours.start_time, number(&lazer["start_time"]), false);
-        if let Some(end) = ours.end_time {
-            self.time(&format!("{w} end"), end, number(&lazer["end_time"]), curve_is_circular);
-        }
-        self.samples(&format!("{w} samples"), &ours.samples, &lazer["samples"]);
+        self.type_times_and_samples(&w, ours, lazer, ["HitCircle", "Slider", "Spinner"], curve_is_circular);
 
         let Some(slider) = &ours.slider else { return };
         let l = &lazer["slider"];
@@ -203,49 +201,24 @@ fn the_hand_made_slider_velocity_cases_match_lazer() {
     assert_agrees("oracle-cases", oracle_case_files(), &oracle_results_dir());
 }
 
-/// The rasterizer oracle cases: `(name, curve, kept sounds, covered sound count)`. The curves repeat
-/// those in `tests/volume_raster.rs` (`raster_cases`), which writes the committed outputs. A kept
-/// sound is `(lazer time, volume it played before rasterizing)`: frozen, reported or outside the span.
-type RasterCase = (&'static str, VolumeEnvelope, &'static [(f64, i64)], usize);
+/// The rasterizer oracle cases: `(name, kept sounds, covered sound count)`. `tests/volume_raster.rs`
+/// writes their maps. A kept sound is `(lazer time, volume it played before rasterizing)`: frozen,
+/// reported or outside the span.
+type RasterCase = (&'static str, &'static [(f64, i64)], usize);
 
 fn raster_cases() -> Vec<RasterCase> {
-    let pt = |time_ms, volume, curve| VolumePoint { time_ms, volume, curve };
     vec![
         // 8 circles under a ramp 100 -> 40.
-        ("raster-ramp-circles", VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1700, 40, CurveKind::Step)]), &[], 8),
+        ("raster-ramp-circles", &[], 8),
         // A slider whose tail reads a mapper's 5 % line inside the span: the tail stays muted.
-        ("raster-slider-tail-mute", VolumeEnvelope::new(vec![pt(900, 50, CurveKind::Step), pt(2000, 50, CurveKind::Step)]), &[(1357.142857142857, 5)], 2),
+        ("raster-slider-tail-mute", &[(1357.142857142857, 5)], 2),
         // A red line (70 %) in the middle of the span, with a circle on it.
-        ("raster-red-in-span", VolumeEnvelope::new(vec![pt(1000, 100, CurveKind::Linear), pt(1900, 40, CurveKind::Step)]), &[], 6),
+        ("raster-red-in-span", &[], 6),
         // Own volumes 40 and 70 in the span (written), 3 % (frozen), 40 after the span; one circle reads the line.
-        (
-            "raster-own-volume-circles",
-            VolumeEnvelope::new(vec![pt(900, 90, CurveKind::Linear), pt(2000, 30, CurveKind::Step)]),
-            &[(1400.0, 3), (3000.0, 40)],
-            3,
-        ),
+        ("raster-own-volume-circles", &[(1400.0, 3), (3000.0, 40)], 3),
         // Two circles before the first red line (80 %) with differing targets: reported, they keep 80.
-        ("raster-before-first-red", VolumeEnvelope::new(vec![pt(400, 30, CurveKind::Linear), pt(1600, 90, CurveKind::Step)]), &[(500.0, 80), (700.0, 80)], 2),
+        ("raster-before-first-red", &[(500.0, 80), (700.0, 80)], 2),
     ]
-}
-
-/// Ties the copies together: each curve above must be written the same way in
-/// `tests/volume_raster.rs`, whose `raster_cases` produced the committed outputs. A curve changed
-/// in one file only fails here, even where no sound sits on the changed part.
-#[test]
-fn raster_case_curves_match_the_ones_that_wrote_the_outputs() {
-    let writer = include_str!("volume_raster.rs").replace("\r\n", "\n");
-    let cases = raster_cases();
-    for (name, curve, _, _) in &cases {
-        let quoted = format!("\"{name}\"");
-        let start = writer.find(&quoted).unwrap_or_else(|| panic!("{name} is not in tests/volume_raster.rs"));
-        let rest = &writer[start + quoted.len()..];
-        let block = &rest[..rest.find("\n        ),").unwrap_or(rest.len())];
-        let points: Vec<String> = curve.points.iter().map(|p| format!("pt({}, {}, CurveKind::{:?})", p.time_ms, p.volume, p.curve)).collect();
-        let expected = format!("VolumeEnvelope::new(vec![{}])", points.join(", "));
-        assert!(block.contains(&expected), "{name}: tests/volume_raster.rs does not hold {expected}");
-    }
-    assert_eq!(writer.matches("\"raster-").count(), cases.len(), "every written case is checked here");
 }
 
 /// Every sound lazer plays for one hit object: `(time, sample volumes)`. A slider's head, body and
@@ -280,7 +253,8 @@ fn rasterized_cases_play_curve_volumes_in_lazer() {
     let cases = raster_cases();
     assert_eq!(cases.len(), 5);
     let mut all = Vec::new();
-    for (name, curve, kept, covered_count) in cases {
+    for (name, kept, covered_count) in cases {
+        let curve = raster_curve(name);
         let file_name = format!("{name}.osu");
         let bytes = std::fs::read(oracle_cases_dir().join(&file_name)).unwrap();
         let lazer = oracle_result(&oracle_results_dir(), "oracle-cases", &file_name, &bytes);
@@ -337,13 +311,7 @@ fn the_local_corpus_matches_lazer() {
         eprintln!("skipped: no oracle results in {}", results.join(&group).display());
         return;
     }
-    let mut files: Vec<(String, PathBuf)> = std::fs::read_dir(&corpus)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "osu"))
-        .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), p))
-        .collect();
-    files.sort();
+    let files = osu_files(&corpus);
     // The 10 maps holding the 14 sliders whose span Spike B found wrong in the old port
     // (E:\dawsu-rewrite-spikes\spike-b-lazer\parity-report.txt, "SPAN" lines).
     for prefix in [

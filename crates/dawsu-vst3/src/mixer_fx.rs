@@ -103,15 +103,9 @@ impl MixerFxManager {
         format!("fx-{}", self.next_slot_seq)
     }
 
+    #[cfg(any(test, feature = "mock-host"))]
     pub fn has_test_host(&self) -> bool {
-        #[cfg(any(test, feature = "mock-host"))]
-        {
-            self.test_host.is_some()
-        }
-        #[cfg(not(any(test, feature = "mock-host")))]
-        {
-            false
-        }
+        self.test_host.is_some()
     }
 
     fn strip_own_latency(&self, strip_key: &str) -> u32 {

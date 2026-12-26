@@ -220,12 +220,6 @@ fn discover_sample_packs_in_roots(pack_roots: &[PathBuf]) -> InstalledSamplePack
     found
 }
 
-/// Discovers optional sample packs installed for `app_dir` (checking `sample-packs-dir.txt`
-/// first, then `<app_dir>/Sample Packs`).
-pub fn discover_installed_sample_packs(app_dir: &Path) -> InstalledSamplePacks {
-    discover_sample_packs_in_roots(&sample_packs_dirs_from_app_dirs(&[app_dir.to_path_buf()]))
-}
-
 /// Discovers installed sample packs across `candidates` in priority order (checking each
 /// candidate's `sample-packs-dir.txt` before `<candidate>/Sample Packs`), stopping once both
 /// audio packs (`Hitsounds`/`Drums`) and `Drum Maps` are found.
@@ -262,14 +256,6 @@ pub fn apply_installed_sample_packs_in(preferences: &mut crate::Preferences, can
             preferences.custom_media_folders = normalize_custom_folders(std::mem::take(&mut preferences.custom_media_folders));
         }
     }
-}
-
-/// Single-directory convenience wrapper around [`apply_installed_sample_packs_in`].
-pub fn apply_installed_sample_packs(preferences: &mut crate::Preferences, app_dir: Option<&Path>) {
-    let Some(app_dir) = app_dir else {
-        return;
-    };
-    apply_installed_sample_packs_in(preferences, &[app_dir.to_path_buf()]);
 }
 
 /// Excludes proprietary GGD/GetGood/Garstka drum map names (mirrors `installer/dawsu.iss`).
@@ -474,14 +460,14 @@ mod tests {
         write_wav(&hitsounds.join("kick.wav"), 44_100, 1, 441);
         write_wav(&drums.join("snare.wav"), 44_100, 1, 441);
 
-        let discovered = discover_installed_sample_packs(&app_dir);
+        let discovered = discover_installed_sample_packs_in(std::slice::from_ref(&app_dir));
         assert_eq!(discovered.audio_root, Some(app_dir.join("Sample Packs")));
         assert_eq!(discovered.hitsounds_dir, Some(hitsounds.clone()));
         assert_eq!(discovered.drums_dir, Some(drums.clone()));
         assert_eq!(discovered.drum_maps_dir, None);
 
         let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.update_preferences(|p| apply_installed_sample_packs(p, Some(&app_dir)));
+        app.update_preferences(|p| apply_installed_sample_packs_in(p, std::slice::from_ref(&app_dir)));
         assert_eq!(app.preferences().hitsound_library, Some(app_dir.join("Sample Packs")));
         assert!(app.preferences().custom_media_folders.is_empty());
 
@@ -491,7 +477,7 @@ mod tests {
         assert_eq!(resolve_library_or_custom_location(&app, &app_dir.join("Sample Packs")).unwrap(), MediaLocation::HitsoundLibrary);
 
         // Re-applying after preferences already point at Sample Packs must not duplicate folders.
-        app.update_preferences(|p| apply_installed_sample_packs(p, Some(&app_dir)));
+        app.update_preferences(|p| apply_installed_sample_packs_in(p, std::slice::from_ref(&app_dir)));
         assert!(app.preferences().custom_media_folders.is_empty());
     }
 
@@ -511,8 +497,8 @@ mod tests {
         let mut app = Application::headless_with_projects(scratch.path("data"));
         app.update_preferences(|p| {
             p.hitsound_library = Some(user_lib.clone());
-            apply_installed_sample_packs(p, Some(&app_dir));
-            apply_installed_sample_packs(p, Some(&app_dir)); // idempotent deduplication
+            apply_installed_sample_packs_in(p, std::slice::from_ref(&app_dir));
+            apply_installed_sample_packs_in(p, std::slice::from_ref(&app_dir)); // idempotent deduplication
         });
 
         assert_eq!(app.preferences().hitsound_library, Some(user_lib));
@@ -528,18 +514,18 @@ mod tests {
         let scratch = dawsu_test_support::Scratch::new("media-pool-no-packs");
         let app_dir = scratch.path("app");
         std::fs::create_dir_all(&app_dir).unwrap();
-        assert_eq!(discover_installed_sample_packs(&app_dir), InstalledSamplePacks::default());
+        assert_eq!(discover_installed_sample_packs_in(std::slice::from_ref(&app_dir)), InstalledSamplePacks::default());
 
         // Only Drum Maps (no audio packs) must not set hitsound_library either.
         let maps_dir = app_dir.join("Sample Packs").join("Drum Maps");
         std::fs::create_dir_all(&maps_dir).unwrap();
         std::fs::write(maps_dir.join("kit.dawsudrum"), "{}").unwrap();
-        let discovered = discover_installed_sample_packs(&app_dir);
+        let discovered = discover_installed_sample_packs_in(std::slice::from_ref(&app_dir));
         assert_eq!(discovered.audio_root, None);
         assert_eq!(discovered.drum_maps_dir, Some(maps_dir));
 
         let mut prefs = crate::Preferences::default();
-        apply_installed_sample_packs(&mut prefs, Some(&app_dir));
+        apply_installed_sample_packs_in(&mut prefs, std::slice::from_ref(&app_dir));
         assert_eq!(prefs.hitsound_library, None);
         assert!(prefs.custom_media_folders.is_empty());
     }
@@ -614,14 +600,14 @@ mod tests {
         std::fs::write(&pointer, format!("\u{feff}  {}  \r\n", custom_packs.display())).unwrap();
 
         assert_eq!(sample_packs_dirs_from_app_dirs(std::slice::from_ref(&app_dir)), vec![custom_packs.clone()]);
-        let discovered = discover_installed_sample_packs(&app_dir);
+        let discovered = discover_installed_sample_packs_in(std::slice::from_ref(&app_dir));
         assert_eq!(discovered.audio_root, Some(custom_packs.clone()));
         assert_eq!(discovered.hitsounds_dir, Some(hitsounds));
         assert_eq!(discovered.drums_dir, Some(drums));
         assert_eq!(discovered.drum_maps_dir, Some(drum_maps));
 
         let mut prefs = crate::Preferences::default();
-        apply_installed_sample_packs(&mut prefs, Some(&app_dir));
+        apply_installed_sample_packs_in(&mut prefs, std::slice::from_ref(&app_dir));
         assert_eq!(prefs.hitsound_library, Some(custom_packs));
         assert!(prefs.custom_media_folders.is_empty());
 

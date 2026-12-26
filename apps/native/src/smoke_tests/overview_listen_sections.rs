@@ -2,7 +2,8 @@
 //! sections lane on the ruler (click shows a section, double-click cycles it). Also the
 //! `overview_never_edits` check for these controls (P3-02's test lives in `overview_screen.rs`).
 
-use super::overview_screen::{click_at, four_diff_mapset, history_version, names_w, osu_bytes, row_rect, settle_overview};
+use super::mapset_volume_lane::row_path;
+use super::overview_screen::{four_diff_mapset, history_version, names_w, osu_bytes, row_rect, settle_overview};
 use super::*;
 use crate::overview_screen::{Screen, listen, ruler, screen, sections_ui};
 use dawsu_application::mapset_overview::PlaybackTarget;
@@ -11,23 +12,12 @@ use dawsu_editor::{FollowMode, FollowStyle};
 
 /// The 4-difficulty mapset with `edit` applied to `[Hard]`, opened on the Overview (Hard is open).
 fn open_with(scratch: &Scratch, edit: impl FnOnce(String) -> String) -> (Harness<'static, Native>, PathBuf) {
-    let (_, hard) = four_diff_mapset(scratch);
-    let text = fs::read_to_string(&hard).unwrap();
-    fs::write(&hard, edit(text)).unwrap();
-    let mut harness = build_harness(scratch);
-    open_copied_map_to_overview(&mut harness, hard.clone());
-    settle_overview(&mut harness);
-    assert_eq!(harness.state().overview.screen, Screen::Overview);
-    (harness, hard)
+    overview_ruler_zoom::open_with(scratch, DEFAULT_SIZE, edit)
 }
 
 /// Bookmarks at 1000 and 3000 ms cut the song into three sections.
 fn with_bookmarks(text: String) -> String {
     text.replace("[Metadata]", "[Editor]\nBookmarks: 1000,3000\n\n[Metadata]")
-}
-
-fn row_path(harness: &Harness<'_, Native>, version: &str) -> PathBuf {
-    harness.state().app.mapset_overview().rows.iter().find(|r| r.version == version).unwrap().path.clone()
 }
 
 fn click_label(harness: &mut Harness<'_, Native>, label: &str) {
@@ -406,30 +396,6 @@ fn vlines(harness: &Harness<'_, Native>, colour: egui::Color32, width: f32) -> V
         .collect()
 }
 
-/// Presses at `from`, moves to `to` in four steps and releases.
-fn drag_on(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
-    harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: from,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    for f in [0.25, 0.5, 0.75, 1.0] {
-        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * f));
-        harness.step();
-    }
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: to,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
-}
-
 /// The cycle strip's filled range (the editor's `paint_cycle_band` while cycle is on) inside `area`.
 fn cycle_fills(harness: &Harness<'_, Native>, area: egui::Rect) -> Vec<egui::Rect> {
     let fill = crate::cycle_ruler::loop_ink(&theme::palette());
@@ -497,7 +463,7 @@ fn a_cycle_drawn_on_the_overview_shows_in_the_editor_and_the_reverse() {
     let at = |f: f32| egui::pos2(lane_left + lane_w * f, strip_y);
     let d = harness.state().app.duration_ms();
     // Drag on the editor's cycle strip: a loop range, snapped as in the editor.
-    drag_on(&mut harness, at(0.25), at(0.5));
+    drag(&mut harness, egui::PointerButton::Primary, at(0.25), at(0.5));
     let (left, right, on) = cycle(&harness);
     assert!(on && left < right, "a loop: {:?}", cycle(&harness));
     // Snapped to the editor's grid (500 ms beats here).
@@ -530,7 +496,6 @@ fn a_cycle_drawn_on_the_overview_shows_in_the_editor_and_the_reverse() {
 fn no_sections_strip_and_ruler_use_never_edits() {
     let scratch = Scratch::new("ovr-read-only");
     let (mut harness, hard) = open_with(&scratch, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,3000\n\n[Metadata]"));
-    assert!(harness.query_by_label("Overview sections").is_none(), "no separate sections strip");
     let bytes = osu_bytes(&hard);
     let version = history_version(&harness);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
@@ -543,15 +508,15 @@ fn no_sections_strip_and_ruler_use_never_edits() {
     let x = |f: f32| lane_left + lane_w * f;
     let (strip, band, sections) = (ruler_rect.top() + 6.0, ruler_rect.top() + 20.0, ruler_rect.bottom() - 8.0);
     // Cycle: draw, move a flag, toggle.
-    drag_on(&mut harness, egui::pos2(x(0.2), strip), egui::pos2(x(0.6), strip));
+    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(x(0.2), strip), egui::pos2(x(0.6), strip));
     let m = harness.state().overview.view.mapping(lane_left, lane_w, harness.state().app.duration_ms());
     let flag = m.x_of(harness.state().app.locator_right());
-    drag_on(&mut harness, egui::pos2(flag, strip), egui::pos2(x(0.8), strip));
+    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(flag, strip), egui::pos2(x(0.8), strip));
     click_at(&mut harness, egui::pos2(x(0.4), strip), 1);
     // Seek, scrub and the zoom drag on the editor band.
     click_at(&mut harness, egui::pos2(x(0.3), band), 1);
-    drag_on(&mut harness, egui::pos2(x(0.3), band), egui::pos2(x(0.7), band));
-    drag_on(&mut harness, egui::pos2(x(0.5), band), egui::pos2(x(0.5), band + 60.0));
+    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(x(0.3), band), egui::pos2(x(0.7), band));
+    drag(&mut harness, egui::PointerButton::Primary, egui::pos2(x(0.5), band), egui::pos2(x(0.5), band + 60.0));
     assert!(harness.state().overview.view.zoom > 1.0, "a down drag on the ruler zooms in, as in the editor");
     // Sections: click and double-click.
     click_at(&mut harness, egui::pos2(x(0.5), sections), 1);

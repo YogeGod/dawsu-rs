@@ -155,6 +155,7 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::wait;
     use dawsu_test_support::Scratch;
     use std::fs;
     #[test]
@@ -173,14 +174,6 @@ mod tests {
         record_map(&data, &path, true).unwrap();
         fs::remove_file(original).unwrap();
         let mut app = Application::headless_with_projects(data);
-        let wait = |app: &mut Application| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            while app.jobs.busy {
-                app.poll();
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        };
         app.request_open(path.clone());
         wait(&mut app);
         app.begin_preview_revert().unwrap();

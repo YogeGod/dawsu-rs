@@ -527,6 +527,18 @@ mod tests {
     use dawsu_test_support::Scratch;
     use serde_json::json;
 
+    /// An app with one Keysounds track, "Piano", and its id. `playback` turns Keysounds playback on first.
+    fn piano(name: &str, playback: bool) -> (Scratch, Application, u64) {
+        let scratch = Scratch::new(name);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        if playback {
+            app.set_keysounds_playback(true);
+        }
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        (scratch, app, tid)
+    }
+
     #[test]
     fn keysound_playback_cues_and_pending_previews_honor_mute_and_solo() {
         let scratch = Scratch::new("keysound-ops-solo-mute-playback");
@@ -578,11 +590,7 @@ mod tests {
 
     #[test]
     fn scheduled_keysound_cues_play_one_shot_and_scale_velocity_linearly() {
-        let scratch = Scratch::new("keysound-ops-one-shot-linear-vel");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.set_keysounds_playback(true);
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-one-shot-linear-vel", true);
         // Duration 112 ms rounds to 100 ms bucket: end_ms must be None so Mixer never loops the clip.
         app.keysounds_action(&json!({
             "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 212.0, "pitch": 60, "velocity": 64
@@ -606,10 +614,7 @@ mod tests {
 
     #[test]
     fn move_notes_moves_chord_in_single_undo_step_and_preserves_durations() {
-        let scratch = Scratch::new("keysound-ops-move-notes-undo");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-move-notes-undo", false);
         for (start, dur, pitch) in [(1000.0, 200.0, 60u8), (1000.0, 350.0, 64), (1000.0, 500.0, 67)] {
             app.keysounds_action(&json!({
                 "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + dur, "pitch": pitch, "velocity": 100
@@ -637,11 +642,7 @@ mod tests {
 
     #[test]
     fn a_note_shortened_under_the_sustain_pedal_plays_until_pedal_up_or_the_clamp() {
-        let scratch = Scratch::new("keysound-ops-sustain-pedal-cue-length");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.set_keysounds_playback(true);
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-sustain-pedal-cue-length", true);
         // Shortened inside a pedal hold: rings until pedal up at 800 ms (700 ms cue).
         app.keysounds_action(&json!({
             "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 200.0, "pitch": 60, "velocity": 100
@@ -692,11 +693,7 @@ mod tests {
 
     #[test]
     fn live_cue_clips_are_kept_between_builds_and_unused_ones_are_dropped_past_the_cap() {
-        let scratch = Scratch::new("keysound-ops-cue-clip-cache");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.set_keysounds_playback(true);
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-cue-clip-cache", true);
         for (start, pitch) in [(0.0, 60), (500.0, 62), (1000.0, 60)] {
             app.keysounds_action(&json!({
                 "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 300.0, "pitch": pitch, "velocity": 100
@@ -731,11 +728,7 @@ mod tests {
 
     #[test]
     fn a_cue_build_with_missing_clips_returns_at_once_and_resyncs_when_the_worker_is_done() {
-        let scratch = Scratch::new("keysound-ops-cue-synth-worker");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.set_keysounds_playback(true);
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-cue-synth-worker", true);
         for (start, pitch) in [(0.0, 60), (500.0, 64)] {
             app.keysounds_action(&json!({
                 "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 300.0, "pitch": pitch, "velocity": 100
@@ -786,10 +779,7 @@ mod tests {
     /// (`roll.rs` `sustain_spans_of`): a rename on this side must fail here, not go blank there.
     #[test]
     fn the_answer_names_the_active_tracks_sustain_spans_as_the_roll_reads_them() {
-        let scratch = Scratch::new("keysound-ops-sustain-spans-answer");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (_scratch, mut app, tid) = piano("keysound-ops-sustain-spans-answer", false);
         let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
         track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
         let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
@@ -801,11 +791,7 @@ mod tests {
 
     #[test]
     fn switching_the_sustain_pedal_off_plays_each_note_to_its_own_end_and_undoes() {
-        let scratch = Scratch::new("keysound-ops-sustain-pedal-switch");
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        app.set_keysounds_playback(true);
-        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
-        let tid = r["activeTrackId"].as_u64().unwrap();
+        let (scratch, mut app, tid) = piano("keysound-ops-sustain-pedal-switch", true);
         app.keysounds_action(&json!({
             "kind": "add_note", "trackId": tid, "startMs": 100.0, "endMs": 200.0, "pitch": 60, "velocity": 100
         }))

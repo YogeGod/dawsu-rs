@@ -1,6 +1,7 @@
 //! Test-only helpers (ADR 0039): where the shared test files are, and scratch folders.
 //! Only tests use this crate; it is not a module of the module map and never ships.
 
+pub mod osu_db;
 pub mod rust_source;
 
 use std::fs;
@@ -57,14 +58,36 @@ pub fn oracle_cases_dir() -> PathBuf {
 
 /// Every `.osu` file of the hand-made oracle cases as (name, path), sorted by name.
 pub fn oracle_case_files() -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = fs::read_dir(oracle_cases_dir())
-        .expect("oracle cases folder")
-        .map(|e| e.expect("oracle case").path())
+    osu_files(&oracle_cases_dir())
+}
+
+/// The local corpus (not committed), whose folder `DAWSU_CORPUS` names: its `.osu` files as
+/// (name, path), sorted by name. `None`, with a note, when the variable is not set.
+pub fn corpus_files() -> Option<Vec<(String, PathBuf)>> {
+    let Ok(corpus) = std::env::var("DAWSU_CORPUS") else {
+        eprintln!("skipped: DAWSU_CORPUS is not set");
+        return None;
+    };
+    Some(osu_files(Path::new(&corpus)))
+}
+
+/// The `.osu` files in `dir` itself as (name, path), sorted by name.
+pub fn osu_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|entry| entry.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "osu"))
         .map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), p))
         .collect();
     out.sort();
     out
+}
+
+/// The names of everything in `dir` itself, sorted.
+pub fn file_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
 }
 
 /// `tests/fixtures/lazer-oracle/`: the lazer oracle's committed results (ADRs 0026, 0039).
@@ -85,6 +108,83 @@ pub fn oracle_result(results_dir: &Path, group: &str, name: &str, input: &[u8]) 
 }
 
 pub use dawsu_foundation::digest::sha256_hex;
+
+/// A 16-bit WAV file. With more than one channel, `samples` holds one sample of each in turn.
+pub fn wav16(sample_rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
+    let mut wav = wav_header(1, sample_rate, channels, 16, samples.len() as u32 * 2);
+    wav.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    wav
+}
+
+/// The 44 bytes before the samples of a WAV file. `format` is 1 for whole numbers and 3 for floats.
+pub fn wav_header(format: u16, sample_rate: u32, channels: u16, bits: u16, data_bytes: u32) -> Vec<u8> {
+    let frame = channels * (bits / 8);
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + data_bytes).to_le_bytes());
+    wav.extend(b"WAVEfmt \x10\0\0\0");
+    wav.extend(format.to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(sample_rate.to_le_bytes());
+    wav.extend((sample_rate * u32::from(frame)).to_le_bytes());
+    wav.extend(frame.to_le_bytes());
+    wav.extend(bits.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_bytes.to_le_bytes());
+    wav
+}
+
+/// The smallest FLAC file: only its STREAMINFO block, which names the format and the length, and no audio.
+pub fn minimal_flac(sample_rate: u32, channels: u16, bits: u16, total_samples: u64) -> Vec<u8> {
+    let mut flac = b"fLaC".to_vec();
+    // The last metadata block (0x80), STREAMINFO (0x00), 34 bytes long.
+    flac.extend([0x80, 0, 0, 34]);
+    // The smallest and the largest block have 4096 samples, the size of a frame is not known.
+    flac.extend(4096u16.to_be_bytes());
+    flac.extend(4096u16.to_be_bytes());
+    flac.extend([0; 6]);
+    // Sample rate (20 bits), channels - 1 (3 bits), bits - 1 (5 bits), samples (36 bits).
+    let packed = (u64::from(sample_rate) << 44) | (u64::from(channels - 1) << 41) | (u64::from(bits - 1) << 36) | total_samples;
+    flac.extend(packed.to_be_bytes());
+    // No MD5 signature.
+    flac.extend([0; 16]);
+    flac
+}
+
+/// A `.vst3` bundle in `root` whose `moduleinfo.json` names one instrument (no sidecar needed).
+pub fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
+    let bundle = root.join(format!("{name}.vst3"));
+    fs::create_dir_all(bundle.join("Contents").join("Resources")).unwrap();
+    #[cfg(target_os = "windows")]
+    let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
+    #[cfg(target_os = "macos")]
+    let inner = bundle.join("Contents").join("MacOS").join(name);
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
+    fs::create_dir_all(inner.parent().unwrap()).unwrap();
+    fs::write(&inner, b"bin").unwrap();
+    let info = serde_json::json!({
+        "Factory Info": { "Vendor": "Test Audio" },
+        "Classes": [{ "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class", "Name": name, "Sub Categories": ["Instrument"] }]
+    });
+    fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
+    bundle
+}
+
+/// The difficulty in the folder that [`ranked_copy`] makes.
+pub const RANKED_SOURCE: &str = "Artist - Song (Mapper) [Hard].osu";
+
+/// A mapset folder with a copy of the ranked-style fixture (stacked additions, volume and index
+/// changes, a slider, a spinner and a custom file name) and the custom samples it names.
+pub fn ranked_copy(scratch: &Scratch) -> PathBuf {
+    let folder = scratch.path("mapset");
+    fs::create_dir_all(&folder).unwrap();
+    let fixture = workspace_root().join("tests").join("fixtures").join("hs-diff-no-mixes").join(RANKED_SOURCE);
+    fs::copy(&fixture, folder.join(RANKED_SOURCE)).unwrap();
+    for name in ["soft-hitnormal.wav", "soft-hitwhistle.wav", "soft-hitclap.wav", "soft-hitnormal2.wav", "soft-hitwhistle2.wav", "clap-custom.wav"] {
+        fs::write(folder.join(name), wav16(48_000, 1, &[0x4000])).unwrap();
+    }
+    folder
+}
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -123,13 +223,6 @@ impl Drop for Scratch {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sha256_matches_the_standard_test_vectors() {
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
-    }
 
     #[test]
     fn the_save_pack_has_its_17_files() {

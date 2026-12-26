@@ -91,12 +91,7 @@ mod tests {
     const MAP: &str = "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: A\nCreator: C\nVersion: Normal\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
 
     fn wait_for_jobs(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.has_active_background_jobs() {
-            app.poll();
-            assert!(Instant::now() < deadline, "a job timed out");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        crate::tests::until(app, "the jobs", |app| !app.has_active_background_jobs());
         assert!(app.error().is_none(), "{:?}", app.error());
     }
 

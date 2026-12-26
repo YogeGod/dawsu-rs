@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
 
 /// The difficulty whose cues playback loads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,8 +43,6 @@ pub(crate) struct ClosedDiffCues {
     pub(crate) hitsounds: Hitsounds,
     pub(crate) clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     pub(crate) warnings: Vec<String>,
-    /// How long the listen job took (read and decode).
-    pub(crate) elapsed: Duration,
 }
 
 struct ListenDone {
@@ -164,11 +161,6 @@ impl Application {
         self.jobs.async_jobs.mapset_overview.playback.applied.clone()
     }
 
-    /// How long the last delivered listen job took to read and decode its difficulty.
-    pub fn overview_listen_job_time(&self) -> Option<Duration> {
-        self.jobs.async_jobs.mapset_overview.playback.closed.as_ref().map(|c| c.elapsed)
-    }
-
     /// `None` when the open difficulty is both heard and asked for; otherwise the difficulty heard
     /// now, with `loading` while another solo's cues are read.
     pub fn listening_to(&self) -> Option<ListeningTo> {
@@ -283,7 +275,7 @@ impl Application {
         std::thread::spawn(move || {
             #[cfg(test)]
             while hold.load(Ordering::SeqCst) && !cancel.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(1));
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
             let input = ListenInput { path, row_revision, open_clips, overridden, defaults };
             if let Some(result) = read_closed(&input, &cancel) {
@@ -356,12 +348,6 @@ impl Application {
 
 /// When a solo clears, when a soloed difficulty is read again, and the Export target preview guard.
 impl Application {
-    /// An Export target preview plays its own cues (test seam for native tests).
-    #[doc(hidden)]
-    pub fn overview_export_preview(&self) -> bool {
-        self.jobs.async_jobs.mapset_overview.playback.export_preview
-    }
-
     /// The overview's own reloads leave an Export target preview alone.
     fn resync_overview_playback(&mut self) {
         if !self.jobs.async_jobs.mapset_overview.playback.export_preview {
@@ -491,7 +477,6 @@ struct ListenInput {
 
 /// Reads the closed difficulty and builds its self-contained clip map; `None` when cancelled.
 fn read_closed(input: &ListenInput, cancel: &AtomicBool) -> Option<Result<ClosedDiffCues, String>> {
-    let started = Instant::now();
     let cancelled = || cancel.load(Ordering::Relaxed);
     if cancelled() {
         return None;
@@ -530,5 +515,5 @@ fn read_closed(input: &ListenInput, cancel: &AtomicBool) -> Option<Result<Closed
             Err(e) => warnings.push(e),
         }
     }
-    Some(Ok(ClosedDiffCues { path: input.path.clone(), row_revision: input.row_revision, hitsounds, clips, warnings, elapsed: started.elapsed() }))
+    Some(Ok(ClosedDiffCues { path: input.path.clone(), row_revision: input.row_revision, hitsounds, clips, warnings }))
 }

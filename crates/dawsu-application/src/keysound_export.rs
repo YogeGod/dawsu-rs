@@ -8,8 +8,7 @@ use crate::bounce_plan::{BounceAudioFormat, BounceCancelToken, calculate_osz_bud
 use crate::keysound_ops::note_loudness;
 use crate::keysound_session::{
     KEYSOUND_RENDER_RATE, PreparedKeysoundRenderJob, candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name,
-    prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
-    warn_about_missing_samples,
+    prepare_keysound_render_job, render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json, warn_about_missing_samples,
 };
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::SampleInstrument;
@@ -427,69 +426,13 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
     Ok(out)
 }
 
-/// Synchronous handler for `preview_singular_bounce` and `export_keysounds_to_hitsounds` actions.
-pub(crate) fn handle_export_action(app: &mut Application, kind: &str, payload: &Value) -> Result<Value, String> {
-    let preview_only = kind == "preview_singular_bounce";
-    let mut prep = prepare_singular_export(app, payload, preview_only)?;
-    app.keysound.bounce_cancel.reset();
-    let cancel = app.keysound.bounce_cancel.clone();
-    let raw_clips = render_manifest_clips(app, &prep.plan.manifest, &cancel)?;
-    if cancel.is_cancelled() {
-        return Err("Render cancelled.".into());
-    }
-    if preview_only {
-        let mut preview = build_manifest_preview_value(
-            &prep.plan.manifest,
-            prep.plan.placements.len(),
-            0,
-            raw_clips,
-            prep.base_bytes,
-            prep.apply_batch_norm,
-            prep.is_ogg,
-            &cancel,
-        )?;
-        preview["targetFile"] = json!({
-            "mode": "hitsounds",
-            "name": "Hitsounds tab (singular audio files)",
-            "exists": false,
-            "isOpen": false,
-        });
-        let mut out = keysounds_summary_json(app);
-        out["bouncePreview"] = preview;
-        return Ok(out);
-    }
-
-    let (to_stage, decoded_clips) =
-        stage_rendered_singular_samples(&prep.folder, &mut prep.plan, raw_clips, &prep.pending_taken, &prep.pending_hashes, prep.apply_batch_norm)?;
-    commit_staged_hitsound_export(
-        app,
-        StagedHitsoundExport {
-            doc_generation: prep.generation,
-            open_path: prep.open_path,
-            plan: prep.plan,
-            to_stage,
-            decoded_clips,
-            newly_loaded_sf: Vec::new(),
-            soundfont_tracks: prep.render_job.soundfont_tracks(),
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::{bounce_keysounds, wait};
     use dawsu_hitsounding::Decompiled;
     use dawsu_test_support::Scratch;
     use std::fs;
-    use std::time::{Duration, Instant};
-
-    fn poll_until_idle(app: &mut Application) {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy && Instant::now() < deadline {
-            app.poll();
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
 
     #[test]
     #[allow(clippy::disallowed_methods)]
@@ -503,14 +446,14 @@ mod tests {
 
         let mut app = Application::with_data_root(scratch.path("data"));
         app.request_open(map_path.clone());
-        poll_until_idle(&mut app);
+        wait(&mut app);
 
         let tid = app.keysounds_add_track("Lead", None);
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1250.0, "pitch": 60, "velocity": 100 })).unwrap();
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1250.0, "pitch": 64, "velocity": 100 })).unwrap();
         app.keysounds_action(&json!({ "kind": "add_note", "trackId": tid, "startMs": 2250.0, "endMs": 2500.0, "pitch": 67, "velocity": 80 })).unwrap();
 
-        let out = handle_export_action(&mut app, "export_keysounds_to_hitsounds", &json!({ "format": "wav16" })).unwrap();
+        let out = bounce_keysounds(&mut app, json!({ "kind": "export_keysounds_to_hitsounds", "format": "wav16" })).unwrap();
         let info = &out["exportedHitsounds"];
         assert_eq!(info["fileCount"], 3);
         assert_eq!(info["hitCount"], 3);
@@ -544,7 +487,7 @@ mod tests {
 
         // Saving writes compiled/mixed osu! sample files atomically into mapset folder cleanly.
         app.save();
-        poll_until_idle(&mut app);
+        wait(&mut app);
         assert_eq!(app.shell.status, "Saved with backup");
         assert!(!app.save_review_pending());
         let saved_osu = fs::read(&map_path).unwrap();
@@ -572,14 +515,15 @@ mod tests {
             fs::write(&map_path, osu).unwrap();
             let mut app = Application::with_data_root(scratch.path("data"));
             app.request_open(map_path);
-            poll_until_idle(&mut app);
+            wait(&mut app);
             let tid = app.keysounds_add_track("Lead", None);
             for (start, velocity) in [(1000.0, 127), (2250.0, 64)] {
                 let note = json!({ "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 250.0, "pitch": 60, "velocity": velocity });
                 app.keysounds_action(&note).unwrap();
             }
 
-            let out = handle_export_action(&mut app, "export_keysounds_to_hitsounds", &json!({ "format": "wav16", "velocityBuckets": buckets })).unwrap();
+            let export = json!({ "kind": "export_keysounds_to_hitsounds", "format": "wav16", "velocityBuckets": buckets });
+            let out = bounce_keysounds(&mut app, export).unwrap();
             assert_eq!(out["exportedHitsounds"]["fileCount"], files);
             let moments = app.document().unwrap().composer.hitsounds().moments();
             let [loud, quiet] = [1000.0, 2250.0].map(|time: f64| {
@@ -614,7 +558,7 @@ mod tests {
             fs::write(&sfz, "<region> key=60 sample=tone.wav\n").unwrap();
             let mut app = Application::with_data_root(scratch.path("data"));
             app.request_open(map_path);
-            poll_until_idle(&mut app);
+            wait(&mut app);
             app.set_keysounds_playback(true);
             let tid = app.keysounds_add_track("Piano", None);
             app.keysounds_action(&json!({ "kind": "load_soundfont", "trackId": tid, "path": sfz.to_string_lossy() })).unwrap();
@@ -631,7 +575,7 @@ mod tests {
             });
             let roll = quiet / loud;
 
-            handle_export_action(&mut app, "export_keysounds_to_hitsounds", &json!({ "format": "wav16", "velocityBuckets": buckets })).unwrap();
+            bounce_keysounds(&mut app, json!({ "kind": "export_keysounds_to_hitsounds", "format": "wav16", "velocityBuckets": buckets })).unwrap();
             let moments = app.document().unwrap().composer.hitsounds().moments();
             let [loud, quiet] = [1000.0, 2250.0].map(|time: f64| {
                 let mut hits = moments.iter().filter(|m| (m.time().ms() - time).abs() < 1.0).flat_map(|m| m.hits().map(move |lane| (m, lane)));

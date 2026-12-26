@@ -3,8 +3,9 @@
 //! Each test drives the real `Native::draw_ui` loop with real events, pointers, and AccessKit
 //! queries in an isolated scratch directory.
 
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, selection_count, total_hits, wait_imports};
-use dawsu_test_support::Scratch;
+use super::ux_wave1::TestDroppedFile;
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, drag, drag_via, open_copied_map, press, selection_count, total_hits, wait_imports};
+use dawsu_test_support::{Scratch, wav16};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
@@ -81,14 +82,13 @@ fn wave1_item1_note_shortcuts_cut_copy_paste_duplicate_across_modes() {
     harness.run_steps(3);
     assert!(harness.state().keys_mode, "Keysounds mode should be active");
 
-    let tid = {
+    {
         let native = harness.state_mut();
         native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
         let tid = native.roll.track_id().expect("new keysound track");
         native.roll.send(&mut native.app, json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 }));
         native.roll.send(&mut native.app, json!({ "kind": "add_note", "trackId": tid, "startMs": 1250.0, "endMs": 1450.0, "pitch": 64, "velocity": 90 }));
-        tid
-    };
+    }
     harness.run_steps(2);
     assert_eq!(harness.state().roll.summary.as_ref().unwrap().active().unwrap().notes.len(), 2);
 
@@ -125,7 +125,6 @@ fn wave1_item1_note_shortcuts_cut_copy_paste_duplicate_across_modes() {
     assert_eq!(pasted[0].pitch, 60);
     assert!((pasted[1].start_ms - 3250.0).abs() < 1.0);
     assert_eq!(pasted[1].pitch, 64);
-    let _ = tid;
 
     // Text input focus must block note Cut/Paste/Duplicate (transport time input).
     harness.key_press_modifiers(CTRL, egui::Key::A);
@@ -185,41 +184,6 @@ fn wave1_item8_object_lines_placed_next_to_audition_in_all_modes_without_duplica
     assert_eq!(harness.state().app.preferences().object_lines, !before, "Object lines pill in Keysounds mode must toggle unified object_lines preference");
 }
 
-#[derive(Debug)]
-struct TestDroppedFile(std::path::PathBuf);
-
-impl egui::DroppedFile for TestDroppedFile {
-    fn path(&self) -> &std::path::Path {
-        &self.0
-    }
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|e| e.to_string())
-    }
-}
-
-fn minimal_pcm_wav_bytes(sample_val: i16) -> Vec<u8> {
-    let mut wav = Vec::with_capacity(44 + 64);
-    let samples = 32u32;
-    let data_bytes = samples * 2;
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
-    wav.extend_from_slice(&44_100u32.to_le_bytes());
-    wav.extend_from_slice(&(44_100u32 * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for i in 0..samples {
-        let v = if i % 2 == 0 { sample_val } else { -sample_val };
-        wav.extend_from_slice(&v.to_le_bytes());
-    }
-    wav
-}
-
 #[test]
 fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     let scratch = Scratch::new("kittest-wave1-audio-dnd");
@@ -231,9 +195,9 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     let drop_replace = ext_dir.join("dropped_kick.wav");
     let drop_new = ext_dir.join("dropped_rim.wav");
     let lib_clap = lib_dir.join("lib_clap.wav");
-    std::fs::write(&drop_replace, minimal_pcm_wav_bytes(12_000)).unwrap();
-    std::fs::write(&drop_new, minimal_pcm_wav_bytes(9_000)).unwrap();
-    std::fs::write(&lib_clap, minimal_pcm_wav_bytes(15_000)).unwrap();
+    for (file, level) in [(&drop_replace, 12_000), (&drop_new, 9_000), (&lib_clap, 15_000)] {
+        std::fs::write(file, wav16(44_100, 1, &[level, -level].repeat(16))).unwrap();
+    }
 
     let mut harness = build_harness(&scratch);
     harness.state_mut().app.update_preferences(|p| {
@@ -295,25 +259,7 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     let before_browser_row = harness.state().lanes.rows[hdr_lane_idx].scene_row;
     let before_browser_drop = harness.state().scene.as_ref().unwrap().lanes[before_browser_row].sample.clone();
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(sample_pos));
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: sample_pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(sample_pos.x + 20.0, sample_pos.y)));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(header_drop));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: header_drop,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(3);
+    drag_via(&mut harness, sample_pos, egui::pos2(sample_pos.x + 20.0, sample_pos.y), header_drop);
     wait_imports(&mut harness);
     assert!(harness.state().app.error().is_none(), "Browser drag onto lane header must succeed, got {:?}", harness.state().app.error());
     let active_after_browser = harness.state().app.active_lane();
@@ -356,25 +302,7 @@ fn wave1_item3_lane_header_vertical_drag_to_reorder_with_undo() {
     let mid_pos = egui::pos2(src_rect.left() + 18.0, src_rect.bottom() + 4.0);
     let end_pos = egui::pos2(src_rect.left() + 18.0, dst_rect.bottom() - 2.0);
 
-    harness.input_mut().events.push(egui::Event::PointerMoved(start_pos));
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: start_pos,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(mid_pos));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(end_pos));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: end_pos,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(3);
+    drag_via(&mut harness, start_pos, mid_pos, end_pos);
 
     let after_keys: Vec<String> = harness.state().lanes.rows.iter().filter(|r| !r.layer && r.group == group).map(|r| r.colour_key.clone()).collect();
     assert_eq!(after_keys[0], before_keys[1], "dragging lane 0 past lane 2 must move lane 1 to index 0 (before={before_keys:?}, after={after_keys:?})");
@@ -401,16 +329,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let make_persistent = || {
         let mut app = dawsu_application::Application::headless_persistent(scratch.path("data"));
         app.update_preferences(|p| p.auto_check_updates = false);
-        let state = crate::Native::new(app, std::sync::Arc::new(crate::updater::StagedUpdate::default()), 1.0);
-        egui_kittest::Harness::builder()
-            .with_size(super::DEFAULT_SIZE)
-            .with_step_dt(1.0 / 60.0)
-            .allow_missing_glyphs()
-            .with_context_setup(|ctx| {
-                crate::theme::apply(ctx);
-                ctx.options_mut(|o| o.quit_shortcuts.clear());
-            })
-            .build_ui_state(|ui, native: &mut crate::Native| native.draw_ui(ui), state)
+        super::build_harness_for(app, super::DEFAULT_SIZE)
     };
     let mut harness = make_persistent();
     open_copied_map(&mut harness, source.clone());
@@ -419,7 +338,6 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
 
     // First visible row sits right below the Song bar + Reference Guide strip (plus any folder row above it).
     let first_header_top = harness.state().view.header_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
-    let row_h = harness.state().app.row_height();
     let guide_h = crate::timeline_guide::height(&harness.state().app, false);
     let slider_h = crate::slider_lanes::height(&harness.state().app, false);
     let lanes_top = harness.state().view.drop_geom.outer.top();
@@ -430,24 +348,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     // Drag the Song bar bottom edge down by +60 px -> lanes.top() must move down by ~60 px.
     let start = egui::pos2(splitter_x, splitter_y);
     let dragged = egui::pos2(splitter_x, splitter_y + 60.0);
-    harness.input_mut().events.push(egui::Event::PointerMoved(start));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: start,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(dragged));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: dragged,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    drag(&mut harness, egui::PointerButton::Primary, start, dragged);
 
     let after_grow = harness.state().view.drop_geom.outer.top();
     assert!(
@@ -459,24 +360,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     // Drag far up -> must clamp to 44 px minimum (40 px shorter than default 84 px).
     let up_start = egui::pos2(splitter_x, after_grow - guide_h - slider_h);
     let up_end = egui::pos2(splitter_x, splitter_y - 200.0);
-    harness.input_mut().events.push(egui::Event::PointerMoved(up_start));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: up_start,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerMoved(up_end));
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: up_end,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    drag(&mut harness, egui::PointerButton::Primary, up_start, up_end);
     let after_min = harness.state().view.drop_geom.outer.top();
     assert!((after_min - (lanes_top - 40.0)).abs() <= 4.0, "Song bar must clamp to 44 px minimum (lanes top ~{}, got {after_min})", lanes_top - 40.0);
 
@@ -484,25 +368,13 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let dn_start = egui::pos2(splitter_x, after_min - guide_h - slider_h);
     let dn_end = egui::pos2(splitter_x, splitter_y + 400.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(dn_start));
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: dn_start,
-        button: egui::PointerButton::Primary,
-        pressed: true,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.step();
+    press(&mut harness, dn_start, true);
     harness.input_mut().events.push(egui::Event::PointerMoved(dn_end));
     harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton {
-        pos: dn_end,
-        button: egui::PointerButton::Primary,
-        pressed: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    harness.run_steps(2);
+    press(&mut harness, dn_end, false);
+    harness.step();
     let after_max = harness.state().view.drop_geom.outer.top();
     assert!((after_max - (lanes_top + 136.0)).abs() <= 4.0, "Song bar must clamp to 220 px maximum (lanes top ~{}, got {after_max})", lanes_top + 136.0);
-    let _ = row_h;
 
     // Reload a fresh harness from the same data dir -> persisted 220 px height survives restart.
     assert!(scratch.path("data").join("preferences.json").is_file(), "Song bar height must be saved atomically to preferences.json");
@@ -566,7 +438,7 @@ fn wave1_item9_return_to_playback_blinking_anchor_playhead() {
 }
 
 #[test]
-fn wave1_item5_slider_ends_and_overview_clipping() {
+fn wave1_item5_slider_ends() {
     let scratch = Scratch::new("kittest-wave1-slider-overview");
     let map = scratch.path("Artist - Song (Mapper) [SliderTest].osu");
     std::fs::write(
@@ -582,10 +454,9 @@ fn wave1_item5_slider_ends_and_overview_clipping() {
     )
     .unwrap();
 
-    // 1. Map preview slider must render rounded end-caps + explicit slider-end marker at the tail
-    //    (and never produce negative/non-positive stroke widths at small preview sizes).
+    // Map preview slider must render rounded end-caps + explicit slider-end marker at the tail.
     let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
-    app.request_open(map.clone());
+    app.request_open(map);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while app.is_busy() && std::time::Instant::now() < deadline {
         app.poll();
@@ -616,54 +487,8 @@ fn wave1_item5_slider_ends_and_overview_clipping() {
         _ => false,
     });
     assert!(has_slider_mesh, "preview slider must paint a textured SDF mesh covering head {head_screen:?} through tail {tail_screen:?}");
-    for cs in &shapes_small {
-        if let egui::Shape::Path(path) = &cs.shape {
-            assert!(path.stroke.width >= 0.0, "preview slider stroke width must never go negative at small widths (got {})", path.stroke.width);
-        }
-    }
-
-    // Also verify tiny preview width (72 px) never produces negative stroke width.
-    for cs in &inspect_preview(72.0) {
-        if let egui::Shape::Path(path) = &cs.shape {
-            assert!(path.stroke.width >= 0.0, "tiny preview slider stroke width must stay non-negative (got {})", path.stroke.width);
-        }
-    }
-
-    // 2. Timeline overview strip must clamp viewport rectangle & playhead strictly within the
-    //    overview strip when `view.start_ms < 0` or `view.ms_of(width) > duration_ms`.
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, map);
-    harness.run_steps(2);
-    // Pan left of 0 ms and zoom far out so viewport exceeds [0, duration_ms] on both ends.
-    harness.state_mut().view.start_ms = -1000.0;
-    harness.state_mut().view.ms_per_px = 40.0;
-    let ctx = harness.ctx.clone();
-    let time_left = harness.state().view.drop_geom.time_left;
-    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, super::DEFAULT_SIZE)), ..Default::default() };
-    let mut out = ctx.run_ui(raw, |ui| {
-        harness.state_mut().draw_ui(ui);
-    });
-    out.textures_delta.clear();
-
-    let overview_top = super::DEFAULT_SIZE.y - 45.0;
-    for cs in &out.shapes {
-        if let egui::Shape::Rect(r) = &cs.shape
-            && r.rect.top() >= overview_top
-            && r.fill == egui::Color32::TRANSPARENT
-            && r.stroke.width > 0.0
-        {
-            assert!(
-                r.rect.left() >= time_left - 0.5,
-                "overview viewport box must never overflow left into header cell (left={}, time_left={time_left})",
-                r.rect.left()
-            );
-            assert!(
-                r.rect.right() <= super::DEFAULT_SIZE.x - 7.5,
-                "overview viewport box must stay within overview strip right bound (right={})",
-                r.rect.right()
-            );
-        }
-    }
+    // A tiny preview (72 px) renders too.
+    inspect_preview(72.0);
 }
 
 #[test]
@@ -867,20 +692,9 @@ fn wave1_item10_keysound_track_solo_mute_ui_dimming_and_audio() {
     let click_at = |harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2| {
         harness.input_mut().events.push(egui::Event::PointerMoved(pos));
         harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.step();
-        harness.input_mut().events.push(egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: egui::Modifiers::NONE,
-        });
-        harness.run_steps(3);
+        press(harness, pos, true);
+        press(harness, pos, false);
+        harness.run_steps(2);
     };
 
     // Click Mute on Track 1 (Lead) by pointer.

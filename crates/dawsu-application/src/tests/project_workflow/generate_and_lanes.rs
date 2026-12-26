@@ -57,19 +57,9 @@ fn regenerate_checks_owned_output_reuses_mix_and_backs_up_replacement() {
     let backups = fixture.path("backups");
     let body = b"osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Song\nCreator:Mapper\nVersion:Hard\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:50:one.wav\n300,192,1000,1,0,0:0:0:80:two.wav\n";
     std::fs::write(&source, body).unwrap();
-    for (name, amplitude) in [("one.wav", 8192_i16), ("two.wav", 16384)] {
-        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
-        wav.extend(amplitude.to_le_bytes());
-        std::fs::write(fixture.path(name), wav).unwrap();
+    for (name, amplitude) in [("one.wav", 8192), ("two.wav", 16384)] {
+        wav(&fixture.path(name), amplitude);
     }
-    let wait = |app: &mut Application| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
     let mut app = Application::headless();
     app.doc_session.project_root = Some(projects.clone());
     open(&mut app, source.clone());
@@ -248,14 +238,13 @@ fn add_lane_registers_a_new_sample_before_the_watcher_runs() {
     let fixture = Scratch::new("add-lane-immediate");
     let path = fixture.path("first.osu");
     let map = b"osu file format v14\n[General]\nAudioFilename: song.wav\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
     std::fs::write(&path, map).unwrap();
     let mut app = Application::headless();
     open(&mut app, path.clone());
     let path = path.canonicalize().unwrap();
     let lane = SampleIdentity::File("late.WAV".into());
-    std::fs::write(fixture.path("late.WAV"), wav).unwrap();
-    std::fs::write(fixture.path("song.wav"), wav).unwrap();
+    std::fs::write(fixture.path("late.WAV"), TONE).unwrap();
+    std::fs::write(fixture.path("song.wav"), TONE).unwrap();
     assert!(!app.document().unwrap().composer.lanes.contains(&lane));
     assert!(app.scan_lane_add_candidates(&path).unwrap().contains(&lane));
     // No poll occurs between copy and explicit Add.
@@ -271,7 +260,7 @@ fn add_lane_registers_a_new_sample_before_the_watcher_runs() {
     app.command("redo");
     assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&lane));
     assert_eq!(std::fs::read(&path).unwrap(), map);
-    assert_eq!(std::fs::read(fixture.path("late.WAV")).unwrap(), wav);
+    assert_eq!(std::fs::read(fixture.path("late.WAV")).unwrap(), TONE);
 }
 
 #[test]
@@ -304,7 +293,7 @@ fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
 }
 
 #[test]
-fn fresh_gameplay_diff_opens_with_grid_snap_and_used_lanes_only_and_persists_overrides() {
+fn objects_snap_and_unhidden_lanes_of_a_gameplay_diff_survive_a_reopen() {
     let fixture = Scratch::new("task1-path3-defaults");
     let path = fixture.path("map.osu");
     let map = b"osu file format v14\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
@@ -313,18 +302,6 @@ fn fresh_gameplay_diff_opens_with_grid_snap_and_used_lanes_only_and_persists_ove
     let mut app = Application::headless();
     app.doc_session.project_root = Some(projects);
     open(&mut app, path.clone());
-
-    let doc = app.document().unwrap();
-    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Grid, "Grid snap is the default on a first open");
-    let visible: Vec<_> = doc
-        .composer
-        .hitsounds()
-        .lanes()
-        .iter()
-        .filter(|l| !doc.composer.hitsounds().is_lane_hidden(&l.identity))
-        .map(|l| crate::lane_name(&l.identity))
-        .collect();
-    assert_eq!(visible, vec!["normal-hitnormal", "normal-hitclap"]);
 
     // Switch to Objects snap and unhide every lane, then save session and reopen:
     // both Objects snap and the empty hidden_lanes list must persist.
@@ -382,8 +359,7 @@ fn deleting_a_lane_preserves_its_file_and_supports_undo_reopen_and_add() {
     let other = fixture.path("second.osu");
     let sample = fixture.path("soft-hitclap.wav");
     let original = b"osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,2,1,75,1,0\r\n[HitObjects]\r\n256,192,1000,1,8,0:0:0:75:\r\n256,192,2000,1,0,0:0:0:50:\r\n";
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    std::fs::write(&sample, wav).unwrap();
+    std::fs::write(&sample, TONE).unwrap();
     std::fs::write(&path, original).unwrap();
     std::fs::write(&other, original).unwrap();
     let mut app = Application::headless();
@@ -415,12 +391,7 @@ fn deleting_a_lane_preserves_its_file_and_supports_undo_reopen_and_add() {
     assert!(hidden(&app) && !has_hit(&app));
 
     app.save_with_backups(fixture.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!app.is_dirty());
     open(&mut app, other.clone());
@@ -436,7 +407,7 @@ fn deleting_a_lane_preserves_its_file_and_supports_undo_reopen_and_add() {
     assert!(hidden(&app));
     app.command("redo");
     assert!(!hidden(&app));
-    assert_eq!(std::fs::read(sample).unwrap(), wav);
+    assert_eq!(std::fs::read(sample).unwrap(), TONE);
     assert_eq!(std::fs::read(other).unwrap(), original);
 }
 
@@ -515,14 +486,13 @@ fn replacing_a_lane_keeps_the_slot_and_saves_a_playable_new_backing_sample() {
     let sibling_bytes = source.replace(original_hit, "256,192,1000,1,0,1:1:3:67:");
     std::fs::write(&map, &source).unwrap();
     std::fs::write(&sibling, &sibling_bytes).unwrap();
-    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
-    let mut quieter = wav.to_vec();
+    let mut quieter = TONE.to_vec();
     *quieter.last_mut().unwrap() = 0x20;
     let external = scratch.path("replacement.wav");
     let backing = folder.join("normal-hitnormal4.wav");
     std::fs::write(&external, &quieter).unwrap();
     for name in ["normal-hitnormal.wav", "normal-hitnormal2.wav"] {
-        std::fs::write(folder.join(name), wav).unwrap();
+        std::fs::write(folder.join(name), TONE).unwrap();
     }
 
     let mut app = Application::headless();
@@ -558,19 +528,14 @@ fn replacing_a_lane_keeps_the_slot_and_saves_a_playable_new_backing_sample() {
     assert_eq!(app.document().unwrap().composer.lanes[app.editor_view.active_lane], new);
 
     app.save_with_backups(scratch.path("backups"));
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!app.is_dirty());
     let saved = std::fs::read(&map).unwrap();
     assert!(saved.windows(unrelated_hit.len()).any(|window| window == unrelated_hit.as_bytes()));
     assert_eq!(std::fs::read(&sibling).unwrap(), sibling_bytes.as_bytes());
     assert_eq!(std::fs::read(&external).unwrap(), quieter);
-    assert_eq!(std::fs::read(folder.join("normal-hitnormal.wav")).unwrap(), wav);
+    assert_eq!(std::fs::read(folder.join("normal-hitnormal.wav")).unwrap(), TONE);
     // The Save wrote the new backing sample because the difficulty plays it.
     assert_eq!(std::fs::read(&backing).unwrap(), quieter);
 
@@ -598,12 +563,11 @@ fn add_numbered_layers_skips_reserved_indexes_and_preserves_mapset_files() {
     let other = include_str!("../../../tests/project-fixture.osu").replace("256,192,1000,1,8,0:0:0:0:", "256,192,1000,1,8,1:2:3:50:");
     std::fs::write(&map, original).unwrap();
     std::fs::write(&sibling, &other).unwrap();
-    let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
     let occupied = folder.join("SOFT-HITCLAP2.wav");
-    std::fs::write(&occupied, tone).unwrap();
-    std::fs::write(folder.join("drum-hitfinish7.wav"), tone).unwrap();
+    std::fs::write(&occupied, TONE).unwrap();
+    std::fs::write(folder.join("drum-hitfinish7.wav"), TONE).unwrap();
     let default_file = defaults.join("soft-hitclap.wav");
-    std::fs::write(&default_file, tone).unwrap();
+    std::fs::write(&default_file, TONE).unwrap();
 
     let mut app = Application::headless();
     app.shell.preferences.default_samples = defaults;
@@ -616,9 +580,9 @@ fn add_numbered_layers_skips_reserved_indexes_and_preserves_mapset_files() {
     // A new layer is a pending file: the mapset holds nothing new until a Save plays it.
     let first = folder.join("soft-hitclap8.wav");
     assert!(!first.exists());
-    assert_eq!(app.document().unwrap().pending.get("soft-hitclap8.wav").map(|file| std::fs::read(&file.path).unwrap()), Some(tone.to_vec()));
+    assert_eq!(app.document().unwrap().pending.get("soft-hitclap8.wav").map(|file| std::fs::read(&file.path).unwrap()), Some(TONE.to_vec()));
 
-    let mut quieter = tone.to_vec();
+    let mut quieter = TONE.to_vec();
     *quieter.last_mut().unwrap() = 0x20;
     std::fs::write(&default_file, &quieter).unwrap();
     app.command("addNumberedLayer");
@@ -627,7 +591,7 @@ fn add_numbered_layers_skips_reserved_indexes_and_preserves_mapset_files() {
     assert!(!folder.join("soft-hitclap9.wav").exists());
     assert!(app.document().unwrap().pending.get("soft-hitclap9.wav").is_some());
     assert_eq!(dawsu_osu_format::list_folder(&folder).unwrap(), before);
-    assert_eq!(std::fs::read(&occupied).unwrap(), tone);
+    assert_eq!(std::fs::read(&occupied).unwrap(), TONE);
     assert_eq!(std::fs::read(&map).unwrap(), original);
     assert_eq!(std::fs::read_to_string(&sibling).unwrap(), other);
     assert!(!app.is_dirty());

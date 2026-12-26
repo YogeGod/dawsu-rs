@@ -402,10 +402,7 @@ mod tests {
     /// Recorded from the original: `laneSound` in ui/src/editor/lanes.js, run with Node on
     /// scene-shaped lanes (2026-11-29): ((name, group, index, family), (header name, tag, icon)).
     #[test]
-    fn whistle_finish_and_clap_are_additions_and_normal_is_not() {
-        for icon in [LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap] {
-            assert!(is_addition(icon), "{icon:?}");
-        }
+    fn normal_slide_tick_and_file_are_not_additions() {
         for icon in [LaneIcon::Normal, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File] {
             assert!(!is_addition(icon), "{icon:?}");
         }

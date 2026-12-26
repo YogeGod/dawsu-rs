@@ -1,4 +1,4 @@
-use crate::{Application, Document, lane_layout_key, lane_name};
+use crate::{Application, Document, lane_name};
 use dawsu_editor::tempo::SnapMode;
 use dawsu_foundation::{SampleIdentity, SampleSet, SongTime};
 use dawsu_hitsounding::playfield::catch::{CatchKind, CatchObject, catch_field};
@@ -598,64 +598,6 @@ pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentit
     (lane_order, backing_slots)
 }
 
-/// Puts each numbered layer directly under its family's main lane, by number.
-pub fn family_order<'a>(rows: Vec<usize>, lane: impl Fn(usize) -> &'a SampleIdentity) -> Vec<usize> {
-    let family = |row: usize| match lane(row) {
-        SampleIdentity::Standard { set, sound, index } => Some(((*set, *sound), index.get())),
-        SampleIdentity::File(_) => None,
-    };
-    let mut mains = HashMap::new();
-    for &row in &rows {
-        if let Some((key, index @ (0 | 1))) = family(row)
-            && (index == 1 || !mains.contains_key(&key))
-        {
-            mains.insert(key, row);
-        }
-    }
-    let mut layers: HashMap<usize, Vec<(u32, usize)>> = HashMap::new();
-    for &row in &rows {
-        if let Some((key, index)) = family(row)
-            && let Some(&main) = mains.get(&key)
-            && main != row
-        {
-            layers.entry(main).or_default().push((index, row));
-        }
-    }
-    let children: HashSet<usize> = layers.values().flatten().map(|&(_, row)| row).collect();
-    let mut ordered = Vec::with_capacity(rows.len());
-    for row in rows {
-        if children.contains(&row) {
-            continue;
-        }
-        ordered.push(row);
-        if let Some(mut family) = layers.remove(&row) {
-            family.sort_unstable();
-            ordered.extend(family.into_iter().map(|(_, row)| row));
-        }
-    }
-    ordered
-}
-
-/// Each lane's 1-based display number matching its lane header row order.
-pub fn header_numbers(app: &Application) -> HashMap<&SampleIdentity, usize> {
-    let Some(document) = app.document() else {
-        return HashMap::new();
-    };
-    let c = &document.composer;
-    let used: HashSet<_> = c.hitsounds().moments().iter().flat_map(|moment| moment.hits()).collect();
-    let (mut rows, backing_slots) = lane_header_rows(document, &|lane| used.contains(lane));
-    let saved = document.lane_layout().map(|layout| layout.lane_order.as_slice()).unwrap_or_default();
-    if !saved.is_empty() {
-        let rank = |row: &usize| {
-            let key = lane_layout_key(backing_slots.get(row).copied().unwrap_or(&c.lanes[*row]));
-            saved.iter().position(|saved| *saved == key).unwrap_or(saved.len())
-        };
-        rows.sort_by_key(rank);
-    }
-    let rows = family_order(rows, |row| backing_slots.get(&row).copied().unwrap_or(&c.lanes[row]));
-    rows.into_iter().enumerate().map(|(n, row)| (&c.lanes[row], n + 1)).collect()
-}
-
 pub fn assign_sample(app: &mut Application, expected_map: &Path, expected_lane_key: &str, path: PathBuf, mapset: bool) -> Result<(), String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
     let lane = document.composer.lanes.get(app.active_lane()).ok_or("Choose an active lane.")?;
@@ -707,9 +649,9 @@ pub fn paste_status(report: dawsu_editor_composer::PasteReport) -> Option<String
 #[cfg(test)]
 mod modding_timestamp_tests {
     use super::*;
+    use crate::tests::open;
     use dawsu_editor_composer::HitKey;
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
     // New combo at 1000 (1) and 1500 (2), new combo at 2000 (1), a slider at 3000 (2).
     const MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nMode:0\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,5,0,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n256,192,2000,5,0,0:0:0:0:\r\n100,100,3000,2,0,L|200:100,1,140\r\n";
@@ -719,13 +661,7 @@ mod modding_timestamp_tests {
         let path = scratch.path("map.osu");
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless();
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        open(&mut app, path);
         assert!(app.document().is_some(), "{:?}", app.shell.error);
         (scratch, app)
     }
@@ -781,10 +717,10 @@ mod modding_timestamp_tests {
 mod hidden_hits_tests {
     use super::*;
     use crate::drum_view::DrumView;
+    use crate::tests::open;
     use dawsu_editor_composer::HitKey;
     use dawsu_foundation::{CustomIndex, Hitsound, Sound};
     use dawsu_test_support::Scratch;
-    use std::time::{Duration, Instant};
 
     // One circle at 1000 ms on custom index 2 (normal-hitnormal2), one plain circle at 1500 ms.
     const MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nMode:0\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:2:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n";
@@ -793,19 +729,20 @@ mod hidden_hits_tests {
         let path = scratch.path("map.osu");
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        open(&mut app, path);
         assert!(app.document().is_some(), "{:?}", app.shell.error);
         app
     }
 
     fn index2(sound: Hitsound) -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(2) }
+    }
+
+    /// Selects the first hit on `lane`.
+    fn select_first(app: &mut Application, lane: &SampleIdentity) {
+        let c = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(lane)).expect("the index-2 hit");
+        c.selected.replace([HitKey { moment, lane: lane.clone() }]);
     }
 
     /// The scene row (composer lane row) of `lane`, when the lane header list shows it.
@@ -822,8 +759,6 @@ mod hidden_hits_tests {
         app.set_default_hitsound_mode(true);
         let lane = index2(Hitsound::Normal);
         assert!(shown_row(&app, &lane).is_some(), "the index-2 hitnormal lane has a header row in default mode");
-        let numbers = header_numbers(&app);
-        assert!(numbers.contains_key(&lane), "the lane gets a display number");
 
         // The divider splits skin lanes from the rest: only the index-2 row goes under it.
         let scene = crate::view::snapshot_scene(&app, false).expect("scene");
@@ -850,20 +785,10 @@ mod hidden_hits_tests {
         std::fs::write(&path, MAP).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
         app.shell.preferences.default_samples = defaults;
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        open(&mut app, path);
         let (normal2, whistle2) = (index2(Hitsound::Normal), index2(Hitsound::Whistle));
         assert!(app.lane_clip(&normal2).is_some(), "fixture: the index-2 hitnormal plays the skin hitnormal");
-        {
-            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
-            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
-            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
-        }
+        select_first(&mut app, &normal2);
         assert!(app.toggle_selection_addition(Hitsound::Whistle));
         assert!(app.lane_clip(&whistle2).is_some(), "the new whistle lane plays at once");
     }
@@ -875,11 +800,7 @@ mod hidden_hits_tests {
         let mut app = opened(&scratch);
         app.set_default_hitsound_mode(true);
         let normal2 = index2(Hitsound::Normal);
-        {
-            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
-            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
-            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
-        }
+        select_first(&mut app, &normal2);
         app.command("copy");
         app.seek(3000.0);
         app.command("paste");
@@ -897,11 +818,7 @@ mod hidden_hits_tests {
         let mut app = opened(&scratch);
         let normal2 = index2(Hitsound::Normal);
         let whistle2 = index2(Hitsound::Whistle);
-        {
-            let c = &mut app.doc_session.document.as_mut().unwrap().composer;
-            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
-            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
-        }
+        select_first(&mut app, &normal2);
         assert!(app.toggle_selection_addition(Hitsound::Whistle));
         assert!(app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&whistle2)), "the whistle shares the hit's index");
 
@@ -983,13 +900,7 @@ mod hidden_hits_tests {
             std::fs::write(scratch.path(name), wav).unwrap();
         }
         let mut app = Application::headless_persistent(scratch.path("data"));
-        app.request_open(path);
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while app.jobs.busy {
-            app.poll();
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        open(&mut app, path);
         assert!(app.document().is_some(), "{:?}", app.shell.error);
 
         let doc_path = app.document().unwrap().path.clone();
@@ -1021,8 +932,6 @@ mod hidden_hits_tests {
                 let id = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
                 assert!(shown_row(&app, &id).is_some(), "regular hit lane {id:?} must stay visible (default_mode={default_mode})");
             }
-            let numbers = header_numbers(&app);
-            assert!(numbers.keys().all(|lane| !crate::sound_groups::is_slider_identity(lane)), "header_numbers must exclude slider lanes");
         }
 
         std::fs::write(scratch.path("normal-sliderslide3.wav"), wav).unwrap();

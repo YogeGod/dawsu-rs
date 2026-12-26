@@ -491,12 +491,8 @@ impl SfzInstrument {
         }
     }
 
-    /// Renders `notes` into stereo interleaved `f32` audio using the built-in pure-Rust WAV decoder.
-    pub fn render_notes(&self, notes: &[SamplerNote], sample_rate: u32) -> Result<SamplerAudio, String> {
-        self.render_notes_with(notes, sample_rate, |path| decode_wav_file(path).map(Arc::new))
-    }
-
-    /// Renders `notes` using a custom sample decoder (e.g. `dawsu_audio::decode` for `.wav`/`.ogg`/`.flac`/`.mp3`).
+    /// Renders `notes` into stereo interleaved `f32` audio, with the samples that `load_sample` decodes
+    /// (e.g. `dawsu_audio::decode` for `.wav`/`.ogg`/`.flac`/`.mp3`).
     pub fn render_notes_with<F>(&self, notes: &[SamplerNote], sample_rate: u32, mut load_sample: F) -> Result<SamplerAudio, String>
     where
         F: FnMut(&Path) -> Result<Arc<SamplerClip>, String>,
@@ -727,85 +723,11 @@ pub(crate) fn mix_voice_into_stereo(out_stereo: &mut [f32], out_rate: u32, clip:
     }
 }
 
-/// Pure-Rust WAV decoder supporting 8/16/24-bit PCM and 32-bit IEEE float (mono & stereo).
-pub fn decode_wav_file(path: &Path) -> Result<SamplerClip, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Could not read sample {}: {e}", path.display()))?;
-    decode_wav_bytes(&bytes)
-}
-
-pub fn decode_wav_bytes(bytes: &[u8]) -> Result<SamplerClip, String> {
-    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("Not a RIFF WAVE file.".into());
-    }
-    let mut cursor = 12usize;
-    let mut format_tag = 0u16;
-    let mut channels = 0u16;
-    let mut sample_rate = 0u32;
-    let mut bits_per_sample = 0u16;
-    let mut data_slice: Option<&[u8]> = None;
-
-    while cursor + 8 <= bytes.len() {
-        let id = &bytes[cursor..cursor + 4];
-        let size = u32::from_le_bytes([bytes[cursor + 4], bytes[cursor + 5], bytes[cursor + 6], bytes[cursor + 7]]) as usize;
-        cursor += 8;
-        let end = cursor.saturating_add(size).min(bytes.len());
-        let chunk = &bytes[cursor..end];
-        if id == b"fmt " && chunk.len() >= 16 {
-            format_tag = u16::from_le_bytes([chunk[0], chunk[1]]);
-            channels = u16::from_le_bytes([chunk[2], chunk[3]]);
-            sample_rate = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
-            bits_per_sample = u16::from_le_bytes([chunk[14], chunk[15]]);
-        } else if id == b"data" {
-            data_slice = Some(chunk);
-        }
-        cursor = end + (size & 1);
-    }
-
-    let data = data_slice.ok_or("WAV file missing data chunk.")?;
-    if channels == 0 || sample_rate == 0 {
-        return Err("WAV file missing valid fmt chunk.".into());
-    }
-    let samples = match (format_tag, bits_per_sample) {
-        (1, 8) => data.iter().map(|&b| (f32::from(b) - 128.0) / 128.0).collect::<Vec<_>>(),
-        (1, 16) => data.as_chunks::<2>().0.iter().map(|&c| f32::from(i16::from_le_bytes(c)) / 32768.0).collect(),
-        (1, 24) => data
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|&c| {
-                let sign = if c[2] & 0x80 != 0 { 0xff } else { 0x00 };
-                let val = i32::from_le_bytes([c[0], c[1], c[2], sign]);
-                val as f32 / 8_388_608.0
-            })
-            .collect(),
-        (3, 32) => data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| {
-                let v = f32::from_le_bytes(c);
-                if v.is_finite() { v } else { 0.0 }
-            })
-            .collect(),
-        _ => {
-            return Err(format!("Unsupported WAV format tag {format_tag} ({bits_per_sample}-bit)."));
-        }
-    };
-    Ok(SamplerClip { samples, channels, sample_rate })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::bounce::write_wav_i16;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("dawsu-sfz-{label}-{nanos}"));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use dawsu_test_support::Scratch;
 
     fn sine_stereo(freq_hz: f32, sr: u32, frames: usize, amp: f32) -> Vec<f32> {
         let mut out = Vec::with_capacity(frames * 2);
@@ -839,8 +761,8 @@ mod tests {
 
     #[test]
     fn parses_and_renders_sfz_velocity_layers_pitch_shift_and_choke_groups() {
-        let dir = make_temp_dir("render");
-        let samples_dir = dir.join("samples");
+        let scratch = Scratch::new("sfz-render");
+        let samples_dir = scratch.path("samples");
         fs::create_dir_all(&samples_dir).unwrap();
         let soft_wav = samples_dir.join("piano soft.wav");
         let loud_wav = samples_dir.join("piano loud.wav");
@@ -870,7 +792,7 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
 <region> key=46 group=1 off_by=2 sample=hat_open.wav
 <region> key=42 group=2 sample=hat_closed.wav
 "#;
-        let sfz_path = dir.join("kit.sfz");
+        let sfz_path = scratch.path("kit.sfz");
         fs::write(&sfz_path, sfz_text).unwrap();
 
         let inst = SfzInstrument::from_file(&sfz_path).unwrap();
@@ -881,24 +803,28 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         assert_eq!(summary.key_low, Some(42));
         assert_eq!(summary.key_high, Some(72));
 
+        // With the decoder that dawsu! uses.
+        let render = |notes: &[SamplerNote]| {
+            let load = |path: &Path| {
+                let clip = dawsu_audio::decode(path)?;
+                Ok(Arc::new(SamplerClip { samples: clip.samples.clone(), channels: clip.channels as u16, sample_rate: clip.sample_rate }))
+            };
+            inst.render_notes_with(notes, 48_000, load).unwrap()
+        };
+
         // Velocity layer selection: loud note is substantially louder than soft note.
-        let soft_audio = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 50 }], 48_000).unwrap();
-        let loud_audio = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 120 }], 48_000).unwrap();
+        let soft_audio = render(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 50 }]);
+        let loud_audio = render(&[SamplerNote { start_ms: 0.0, duration_ms: 100.0, pitch: 69, velocity: 120 }]);
         let peak = |buf: &[f32]| buf.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
         assert!(peak(&soft_audio.samples) > 0.01);
         assert!(peak(&loud_audio.samples) > peak(&soft_audio.samples) * 3.0);
 
         // Choke group: open hat at 0 ms (400 ms duration) is choked by closed hat at 80 ms.
-        let unchoked = inst.render_notes(&[SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 }], 48_000).unwrap();
-        let choked = inst
-            .render_notes(
-                &[
-                    SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 },
-                    SamplerNote { start_ms: 80.0, duration_ms: 40.0, pitch: 42, velocity: 100 },
-                ],
-                48_000,
-            )
-            .unwrap();
+        let unchoked = render(&[SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 }]);
+        let choked = render(&[
+            SamplerNote { start_ms: 0.0, duration_ms: 400.0, pitch: 46, velocity: 100 },
+            SamplerNote { start_ms: 80.0, duration_ms: 40.0, pitch: 42, velocity: 100 },
+        ]);
         assert!(peak(&choked.samples[..3_000 * 2]) > 0.1, "open hat must sound before choke");
         assert!(
             choked.samples.len() * 2 < unchoked.samples.len(),
@@ -906,20 +832,18 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
             choked.samples.len(),
             unchoked.samples.len()
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Windows signs in to the computer that a path names, and anyone can have made an `.sfz`.
     #[cfg(windows)]
     #[test]
     fn a_sample_in_the_network_is_not_looked_up() {
-        let dir = make_temp_dir("network");
-        fs::write(dir.join("far.wav"), b"far").unwrap();
+        let scratch = Scratch::new("sfz-network");
+        fs::write(scratch.path("far.wav"), b"far").unwrap();
         // On this computer, but it starts like every path into the network, so it shows whether anyone looks there.
-        let far = format!(r"\\.\{}", dir.join("far.wav").display());
+        let far = format!(r"\\.\{}", scratch.path("far.wav").display());
         assert!(Path::new(&far).is_file());
-        let kit = dir.join("kit");
+        let kit = scratch.path("kit");
         let sample = |text: &str| SfzInstrument::parse(text, &kit, "Kit").unwrap().regions.remove(0).sample_path;
         let (folder, name) = far.rsplit_once('\\').unwrap();
         for text in [
@@ -934,8 +858,7 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         let found = sample(r"<region> sample=\\dawsu-no-such-server\share\far.wav");
         assert_eq!(found, kit.join("dawsu-no-such-server").join("share").join("far.wav"));
         // A full path on a drive still plays.
-        assert!(sample(&format!("<region> sample={}", dir.join("far.wav").display())).is_file());
-        let _ = fs::remove_dir_all(&dir);
+        assert!(sample(&format!("<region> sample={}", scratch.path("far.wav").display())).is_file());
     }
 
     #[test]
@@ -959,7 +882,7 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
 
     #[test]
     fn an_sfz_names_each_missing_sample_once() {
-        let scratch = dawsu_test_support::Scratch::new("sfz-missing");
+        let scratch = Scratch::new("sfz-missing");
         fs::write(scratch.path("here.wav"), b"here").unwrap();
         let text = "<region> key=60 sample=here.wav\n<region> key=61 sample=soft\\a.wav\n<region> key=62 sample=soft\\a.wav\n<region> key=63 sample=b.wav\n";
         let missing = |text: &str| SfzInstrument::parse(text, scratch.dir(), "Piano").unwrap().missing_samples;

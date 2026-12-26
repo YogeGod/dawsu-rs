@@ -99,23 +99,8 @@ mod tests {
     use dawsu_test_support::Scratch;
 
     fn wav(samples: usize) -> Vec<u8> {
-        let data = (samples * 2) as u32;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend_from_slice(&(36 + data).to_le_bytes());
-        wav.extend_from_slice(b"WAVEfmt ");
-        wav.extend_from_slice(&16u32.to_le_bytes());
-        for v in [1u16, 1] {
-            wav.extend_from_slice(&v.to_le_bytes());
-        }
-        wav.extend_from_slice(&44_100u32.to_le_bytes());
-        wav.extend_from_slice(&88_200u32.to_le_bytes());
-        for v in [2u16, 16] {
-            wav.extend_from_slice(&v.to_le_bytes());
-        }
-        wav.extend_from_slice(b"data");
-        wav.extend_from_slice(&data.to_le_bytes());
-        wav.extend((0..samples).flat_map(|i| ((i % 50) as i16 * 200).to_le_bytes()));
-        wav
+        let samples: Vec<i16> = (0..samples).map(|i| (i % 50) as i16 * 200).collect();
+        dawsu_test_support::wav16(44_100, 1, &samples)
     }
 
     #[test]

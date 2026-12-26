@@ -7,13 +7,9 @@ fn app_with_problems(scratch: &Scratch, times: &[f64]) -> Application {
     let map = scratch.path("a.osu");
     std::fs::write(&map, SLIDER_MAP).unwrap();
     let mut app = Application::headless();
-    open(&mut app, map.clone());
-    set_problems(&mut app, &map, times);
-    app
-}
-
-fn set_problems(app: &mut Application, _map: &Path, times: &[f64]) {
+    open(&mut app, map);
     app.set_output_problems_for_test(times);
+    app
 }
 
 fn f8(app: &mut Application, mods: Mods) {
@@ -60,11 +56,10 @@ fn f8_with_no_problems_stays_put_and_says_so() {
 #[test]
 fn the_cursor_starts_over_when_the_problem_set_changes() {
     let scratch = Scratch::new("problem-cursor-reset");
-    let map = scratch.path("a.osu");
     let mut app = app_with_problems(&scratch, &[1000.0, 2000.0]);
     f8(&mut app, Mods::NONE);
     assert_eq!(app.position_ms(), 1000.0);
-    set_problems(&mut app, &map, &[1500.0, 2500.0, 3000.0]);
+    app.set_output_problems_for_test(&[1500.0, 2500.0, 3000.0]);
     f8(&mut app, Mods::NONE);
     assert_eq!(app.position_ms(), 1500.0, "a new problem set starts at its first problem");
 }

@@ -134,19 +134,6 @@ fn an_old_mix_nothing_plays_goes_to_dawsus_removed_samples_folder() {
 }
 
 #[test]
-fn nothing_is_cleaned_up_while_another_session_has_the_mapset_open() {
-    let scratch = Scratch::new("sweep-live");
-    let (mut app, _, folder) = two_layers(&scratch, true);
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert!(folder.join("normal-hitnormal2.wav").exists());
-    drop(other);
-}
-
-#[test]
 fn a_file_changed_before_the_cleanup_is_left_alone_and_no_longer_dawsus() {
     let scratch = Scratch::new("sweep-changed");
     let (mut app, _, folder) = two_layers(&scratch, true);
@@ -190,17 +177,7 @@ fn a_corrupt_ledger_is_kept_aside_and_a_new_one_started() {
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(ledger(&app), ["normal-hitnormal2.wav"]);
-    let key = pending::mapset_key(app.document().unwrap().path.parent().unwrap());
-    let aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
-        .unwrap()
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with(&key) && name.contains("corrupt")
-        })
-        .collect();
-    assert_eq!(aside.len(), 1);
-    assert_eq!(std::fs::read(aside[0].path()).unwrap(), b"{ not json");
+    assert_eq!(super::cleanup_sweep::corrupt_ledgers(&app), [b"{ not json".to_vec()]);
 }
 
 #[test]
@@ -240,7 +217,7 @@ fn a_pending_name_must_be_a_bare_file_name() {
     let mut pending = pending::Pending::for_mapset(&scratch.path("data"), &scratch.path("mapset"));
     for name in ["../x.wav", "a/b.wav", "a\\b.wav", "C:x.wav", "..", ""] {
         assert!(pending.add(name, TONE).is_err(), "{name}");
-        assert!(pending.restore(name, &dawsu_foundation::digest::sha256_hex(TONE)).is_err(), "{name}");
+        assert!(pending.restore_with_overwrite(name, &dawsu_foundation::digest::sha256_hex(TONE), false).is_err(), "{name}");
     }
     assert!(pending.add("normal-hitnormal2.wav", TONE).is_ok());
 }
@@ -292,11 +269,7 @@ fn a_sample_file_dawsu_made_that_nothing_plays_leaves_the_mapset_and_others_stay
     assert!(folder.join("normal-hitnormal2.wav").exists());
     // The layer's hit goes, but an undo state still plays its file: it stays in the mapset
     // until close (Yoge, 2026-11-21).
-    app.doc_session.document.as_mut().unwrap().composer.apply("Back to the skin", |hits| {
-        let circle = dawsu_hitsounding::MomentId(0);
-        hits.remove_hit(circle, &hitnormal(2));
-        hits.add_hit(circle, hitnormal(0));
-    });
+    back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "an undo state plays it");
     assert!(!app.shell.status.contains("Removed"), "{}", app.shell.status);

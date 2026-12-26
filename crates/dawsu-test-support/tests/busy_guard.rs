@@ -26,7 +26,6 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
     ("keysounds_preview_rx", "not in is_busy when this gate was added; preview clip, no file write seen in the worker at GATE-1"),
     ("drum_vst_bounce", "writes under data_root/renders; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)"),
     ("keysounds_bounce", "writes WAVs into the mapset; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)"),
-    ("sound_set_save", "writes a saved hit; the close guard waits through has_disk_write_in_flight (PL-FINDING-11)"),
     (
         "mapset_overview",
         "no mapset writes: reads .osu files and osu!.db; may refresh the Songs index cache (.sidx) in the data folder through an atomic safe_write, so an interrupted close loses nothing (P3-02 S1b)",
@@ -134,7 +133,7 @@ fn every_job_slot_counts_in_async_jobs_is_active() {
 }
 
 /// Job slots that write files: the close guard must wait for each (PL-FINDING-11).
-const WRITES_FILES: &[&str] = &["drum_vst_bounce", "keysounds_bounce", "sound_set_save", "drum_presets", "shared_base_apply_all"];
+const WRITES_FILES: &[&str] = &["drum_vst_bounce", "keysounds_bounce", "drum_presets", "shared_base_apply_all"];
 
 #[test]
 fn the_close_guard_waits_for_every_job_that_writes_files() {

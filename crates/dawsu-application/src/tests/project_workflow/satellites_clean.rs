@@ -1,4 +1,5 @@
 //! Change-aware regression using the clean Start Playtest seed. No installed bank or VST needed.
+use super::drum_round_trip::voices;
 use super::*;
 use crate::bounce_plan::vst3_pack::{PackRequest, PackRow, plan_pack, run_pack};
 use crate::drum_view::{DrumMapAction, DrumView};
@@ -7,17 +8,6 @@ use dawsu_foundation::digest::sha256_hex;
 use std::fs;
 
 const KIT: [(&str, u8, &str); 3] = [("Kick R", 36, "Skin|drum-hitnormal"), ("Snare", 38, "Skin|soft-hitclap"), ("Ride Bow", 51, "Skin|normal-hitfinish")];
-
-fn voices(app: &Application) -> Vec<(i64, String, i32)> {
-    let mut list = Vec::new();
-    for moment in app.document().unwrap().composer.hitsounds().moments() {
-        for lane in moment.hits() {
-            list.push((moment.time().ms() as i64, project::lane_key(lane), moment.hit_volume(lane)));
-        }
-    }
-    list.sort();
-    list
-}
 
 fn audio(app: &Application) -> Vec<(u64, u32, String)> {
     let mut cues = Vec::new();
@@ -49,7 +39,7 @@ fn satellites_from_empty_pack_to_65_hits_without_the_export_folder() {
     fs::copy(input.join("audio.ogg"), mapset.join("audio.ogg")).unwrap();
     let data = scratch.path("data");
     let mut app = Application::headless_with_projects(data.clone());
-    let hs = app.create_hitsound_diff(&source, false, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
+    let hs = app.create_hitsound_diff(&source, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
     open(&mut app, hs.clone());
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);

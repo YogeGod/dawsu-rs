@@ -18,21 +18,6 @@ fn map(version: &str, redundant: bool) -> String {
     )
 }
 
-fn diff_name(version: &str) -> String {
-    format!("Artist - Song (m) [{version}].osu")
-}
-
-fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
-    for _ in 0..5000 {
-        app.poll();
-        if done(app) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
-    panic!("timed out waiting for {what}");
-}
-
 struct Set {
     scratch: Scratch,
     folder: PathBuf,
@@ -151,11 +136,24 @@ fn open_set(scratch: Scratch, folder: PathBuf, paths: Vec<PathBuf>, clean: bool)
     Set { scratch, folder, paths, app }
 }
 
-/// `(x, y, time, type)` of every hit object, in file order.
-fn objects(bytes: &[u8]) -> Vec<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let objects = text.split_once("[HitObjects]").map_or("", |(_, rest)| rest);
-    objects.lines().filter(|l| !l.trim().is_empty()).map(|l| l.split(',').take(4).collect::<Vec<_>>().join(",")).collect()
+/// A copy of the save pack's Impetus difficulty, open in a mapset of its own.
+fn open_catalyst(name: &str, clean: bool) -> Set {
+    let scratch = Scratch::new(name);
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("catalyst.osu");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu"), &path).unwrap();
+    open_set(scratch, folder, vec![path], clean)
+}
+
+/// Difficulties A (50 %) and B (70 %) with their Write in review, and their bytes before it.
+fn planned_a_and_b(name: &str, clean: bool) -> (Set, Vec<Vec<u8>>) {
+    let mut s = set(name, &["A", "B"], clean, false);
+    let before = s.bytes();
+    s.curve(0, &[(1000, 50), (3000, 50)]);
+    s.curve(1, &[(1000, 70), (3000, 70)]);
+    s.plan();
+    (s, before)
 }
 
 #[test]
@@ -176,11 +174,7 @@ fn write_volume_curves_plans_off_the_ui_thread() {
 #[test]
 fn write_volume_curves_shows_review_and_writes_nothing_before_apply() {
     for clean in [false, true] {
-        let mut s = set("volume-write-review", &["A", "B"], clean, false);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.plan();
+        let (mut s, before) = planned_a_and_b("volume-write-review", clean);
         let plan = s.app.save_export.output_review.as_ref().expect("a review");
         assert_eq!(plan.label, "Write volume curves");
         assert_eq!(plan.files.len(), 2);
@@ -227,14 +221,8 @@ fn second_write_changes_nothing() {
 
 #[test]
 fn second_write_changes_nothing_on_a_copied_save_pack_map() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu");
     for clean in [false, true] {
-        let scratch = Scratch::new("volume-write-twice-catalyst");
-        let folder = scratch.path("Songs/Set");
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("catalyst.osu");
-        std::fs::copy(&fixture, &path).unwrap();
-        let mut s = open_set(scratch, folder, vec![path], clean);
+        let mut s = open_catalyst("volume-write-twice-catalyst", clean);
         s.curve(0, &[(4480, 30), (60_000, 80), (120_000, 40), (200_000, 100)]);
         let before = s.bytes();
         s.write();
@@ -584,14 +572,8 @@ fn lines_outside_timing_and_objects(bytes: &[u8]) -> Vec<Vec<u8>> {
 
 #[test]
 fn lines_outside_timing_points_and_hit_objects_are_byte_identical_after_a_write() {
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/save-pack/owner/catalyst-impetus-std.osu");
     for clean in [false, true] {
-        let scratch = Scratch::new("volume-write-other-lines");
-        let folder = scratch.path("Songs/Set");
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("catalyst.osu");
-        std::fs::copy(&fixture, &path).unwrap();
-        let mut s = open_set(scratch, folder, vec![path], clean);
+        let mut s = open_catalyst("volume-write-other-lines", clean);
         let before = s.bytes();
         let text = String::from_utf8_lossy(&before[0]);
         for section in ["[General]", "[Editor]", "[Metadata]", "[Difficulty]", "[Events]", "[Colours]"] {
@@ -629,11 +611,7 @@ fn unreadable_folder_entry_stops_planning() {
 #[test]
 fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
     for clean in [false, true] {
-        let mut s = set("volume-write-midway", &["A", "B"], clean, false);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.plan();
+        let (mut s, before) = planned_a_and_b("volume-write-midway", clean);
         let plan = s.app.save_export.output_review.take().expect("a review");
         assert_eq!(plan.files.len(), 2);
         let (paths, originals) = (s.paths.clone(), before.clone());
@@ -649,11 +627,7 @@ fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
 #[test]
 fn failure_in_the_middle_of_a_write_names_a_file_it_could_not_restore() {
     for clean in [false, true] {
-        let mut s = set("volume-write-midway-kept", &["A", "B"], clean, false);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.plan();
+        let (mut s, before) = planned_a_and_b("volume-write-midway-kept", clean);
         let plan = s.app.save_export.output_review.take().expect("a review");
         let first = plan.files[0].path.clone();
         let first_index = s.paths.iter().position(|p| p.file_name() == first.file_name()).unwrap();
@@ -723,11 +697,7 @@ fn nothing_to_write_keeps_the_not_written_lines() {
 #[test]
 fn write_without_a_backup_changes_no_file() {
     for clean in [false, true] {
-        let mut s = set("volume-write-no-backup", &["A", "B"], clean, false);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.plan();
+        let (mut s, before) = planned_a_and_b("volume-write-no-backup", clean);
         // The backups root is a file, so no backup can be made: the backup comes first, so no
         // difficulty is written.
         std::fs::write(s.backups(), b"not a folder").unwrap();

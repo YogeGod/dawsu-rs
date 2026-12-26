@@ -53,12 +53,9 @@ fn name_words(name: &str) -> String {
     words
 }
 
-/// `drumRowToMidiNote`: the row's own note, else the General MIDI note its name suggests (Kick 36,
-/// Snare 38, Hi-Hat 42…), else 39.
-pub fn drum_row_to_midi_note(name: &str, midi_note: Option<u8>) -> u8 {
-    if let Some(note) = midi_note.filter(|n| *n <= 127) {
-        return note;
-    }
+/// `drumRowToMidiNote` for a row without its own note: the General MIDI note its name suggests
+/// (Kick 36, Snare 38, Hi-Hat 42…), else 39.
+pub fn drum_row_to_midi_note(name: &str) -> u8 {
     let words = name_words(name);
     let has_all = |wanted: &&[&str]| wanted.iter().all(|w| words.contains(&format!(" {w} ")));
     NOTE_BY_WORDS.iter().find(|(_, names)| names.iter().any(has_all)).map_or(gm::PERCUSSION, |(note, _)| *note)
@@ -66,9 +63,7 @@ pub fn drum_row_to_midi_note(name: &str, midi_note: Option<u8>) -> u8 {
 
 /// `formatHostLatency`: one audio block's length ("10.7 ms" for 512 frames at 48 kHz).
 pub fn format_host_latency(block_frames: u32, sample_rate: u32) -> String {
-    let frames = if block_frames == 0 { 512 } else { block_frames }.max(32);
-    let rate = if sample_rate == 0 { 48000 } else { sample_rate }.max(8000);
-    format!("{:.1} ms", f64::from(frames) / f64::from(rate) * 1000.0)
+    format!("{:.1} ms", f64::from(block_frames) / f64::from(sample_rate) * 1000.0)
 }
 
 /// `formatMidiNoteLabel`: "C1 (36)", or "Unassigned".
@@ -714,25 +709,16 @@ mod tests {
     use super::*;
 
     use crate::lanes::{HeaderRow, OtherLanes};
-    use crate::timeline::{Lanes, drum_lanes_of, lanes_of};
+    use crate::timeline::{Lanes, drum_lanes_with, lanes_of};
     use dawsu_application::{PointerPhase, view::snapshot_scene};
     use dawsu_editor::tools::ToolKind;
     use dawsu_test_support::Scratch;
 
     /// Drum hitnormal, a normal hit with a drum clap, a drum hit with a drum finish, a soft whistle.
-    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,3:0:0:0:\n256,192,1500,1,8,1:3:0:0:\n256,192,2000,1,4,3:3:0:0:\n256,192,2500,1,2,2:2:0:0:\n";
+    const OBJECTS: &str = "256,192,1000,1,0,3:0:0:0:\n256,192,1500,1,8,1:3:0:0:\n256,192,2000,1,4,3:3:0:0:\n256,192,2500,1,2,2:2:0:0:\n";
 
     fn open(name: &str) -> (Scratch, Application) {
-        let scratch = Scratch::new(name);
-        let map = scratch.path("Artist - Song (Me) [Hard].osu");
-        std::fs::write(&map, MAP).unwrap();
-        let mut app = Application::with_data_root(scratch.path("data"));
-        app.request_open(map);
-        while app.is_busy() {
-            app.poll();
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        (scratch, app)
+        crate::timeline::tests::opened(name, OBJECTS)
     }
 
     /// The rows the native timeline shows, as main.rs builds them: drum rows while the kit is on.
@@ -741,7 +727,7 @@ mod tests {
         let keys: Vec<(String, String)> = scene.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect();
         let decorated = drums.build_decorated_view(app, Some((scene.lane_order.as_slice(), keys.as_slice())));
         match decorated.filter(|d| d.drum_view.enabled).and_then(|d| d.drum_rows) {
-            Some(rows) => (drum_lanes_of(&scene, &rows), Some(rows)),
+            Some(rows) => (drum_lanes_with(&scene, &rows, &Default::default()), Some(rows)),
             None => (lanes_of(&scene), None),
         }
     }
@@ -825,15 +811,15 @@ mod tests {
             row.drum_row_index = None;
         }
         let scene = snapshot_scene(&app, true).unwrap();
-        let all = drum_lanes_of(&scene, &rows);
+        let all = drum_lanes_with(&scene, &rows, &Default::default());
         assert_eq!((all.header.len(), all.others), (4, OtherLanes { count: 2, folded: false }), "one drum, the group's label and its two lanes");
         let kit = crate::popovers::LaneOptions { kit_only: true, ..Default::default() };
-        assert_eq!(crate::timeline::drum_lanes_with(&scene, &rows, &kit).header.len(), 1, "Kit only leaves the drum");
+        assert_eq!(drum_lanes_with(&scene, &rows, &kit).header.len(), 1, "Kit only leaves the drum");
 
         let mut layout = app.document().unwrap().lane_layout().cloned().unwrap_or_default();
         layout.collapsed_folders.insert(crate::lanes::OTHER_LANES_FOLDER.into());
         app.set_lane_layout(layout).unwrap();
-        let folded = drum_lanes_of(&snapshot_scene(&app, true).unwrap(), &rows);
+        let folded = drum_lanes_with(&snapshot_scene(&app, true).unwrap(), &rows, &Default::default());
         assert_eq!((folded.header.len(), folded.rows.len(), folded.others), (2, 3, OtherLanes { count: 2, folded: true }), "folded, the label stays");
     }
 
@@ -862,7 +848,7 @@ mod tests {
             piece: None,
             strength: None,
         }];
-        let mixed_lanes = drum_lanes_of(&scene, &mixed);
+        let mixed_lanes = drum_lanes_with(&scene, &mixed, &Default::default());
         assert!(!mixed_lanes.rows[0].can_replace, "merged drum row with a slider-body lane must not be replaceable");
     }
 
@@ -1038,17 +1024,7 @@ mod tests {
         ("(snare)", 38),
         ("[hat]", 42),
     ];
-    const ROWS: [(&str, Option<u8>, u8); 5] =
-        [("Kick", Some(40), 40), ("Kick", Some(128), 36), ("Snare", None, 38), ("Ride", Some(0), 0), ("Ride", Some(127), 127)];
-    const LATENCY: [(u32, u32, &str); 7] = [
-        (512, 48000, "10.7 ms"),
-        (256, 44100, "5.8 ms"),
-        (16, 48000, "0.7 ms"),
-        (0, 0, "10.7 ms"),
-        (1024, 96000, "10.7 ms"),
-        (128, 4000, "16.0 ms"),
-        (480, 48000, "10.0 ms"),
-    ];
+    const LATENCY: [(u32, u32, &str); 1] = [(512, 48000, "10.7 ms")];
     const LABELS: [(Option<u8>, &str); 10] = [
         (Some(0), "C-2 (0)"),
         (Some(1), "C#-2 (1)"),
@@ -1066,10 +1042,7 @@ mod tests {
     #[test]
     fn drum_helpers_match_the_js() {
         for (name, want) in NOTES {
-            assert_eq!(drum_row_to_midi_note(name, None), want, "{name:?}");
-        }
-        for (name, note, want) in ROWS {
-            assert_eq!(drum_row_to_midi_note(name, note), want, "{name:?} {note:?}");
+            assert_eq!(drum_row_to_midi_note(name), want, "{name:?}");
         }
         for (frames, rate, want) in LATENCY {
             assert_eq!(format_host_latency(frames, rate), want, "{frames} {rate}");

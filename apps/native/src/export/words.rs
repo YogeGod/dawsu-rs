@@ -200,26 +200,22 @@ mod tests {
         Found { hits: HitCounts { written, left_out, no_object, ..HitCounts::default() }, ..Found::default() }
     }
 
-    fn says(found: &Found) -> Vec<(Tone, String)> {
-        status(found)
-    }
-
     #[test]
     fn every_case_has_its_own_status() {
         use Tone::*;
-        assert_eq!(says(&found(18, 0, 0)), [(Good, "✓ all 18 hits".into())]);
-        assert_eq!(says(&found(1, 0, 0)), [(Good, "✓ 1 hit".into())]);
-        assert_eq!(says(&found(200, 0, 1300)), [(Good, "✓ 200 hits".into()), (Quiet, "1,300 have no object here".into())]);
-        assert_eq!(says(&found(16, 2, 0)), [(Warning, "16 of 18 hits".into())]);
-        assert_eq!(says(&found(0, 1, 1)), [(Warning, "0 of 1 hit".into()), (Quiet, "1 has no object here".into())]);
-        assert_eq!(says(&Found { nearest_ms: Some(12.4), ..found(0, 0, 5) }), [(Warning, "no hits land here, the nearest object is 12 ms away".into())]);
-        assert_eq!(says(&found(0, 0, 5)), [(Warning, "this difficulty has no objects".into())]);
-        assert_eq!(says(&found(0, 0, 0)), [(Quiet, "no hits to copy".into())]);
+        assert_eq!(status(&found(18, 0, 0)), [(Good, "✓ all 18 hits".into())]);
+        assert_eq!(status(&found(1, 0, 0)), [(Good, "✓ 1 hit".into())]);
+        assert_eq!(status(&found(200, 0, 1300)), [(Good, "✓ 200 hits".into()), (Quiet, "1,300 have no object here".into())]);
+        assert_eq!(status(&found(16, 2, 0)), [(Warning, "16 of 18 hits".into())]);
+        assert_eq!(status(&found(0, 1, 1)), [(Warning, "0 of 1 hit".into()), (Quiet, "1 has no object here".into())]);
+        assert_eq!(status(&Found { nearest_ms: Some(12.4), ..found(0, 0, 5) }), [(Warning, "no hits land here, the nearest object is 12 ms away".into())]);
+        assert_eq!(status(&found(0, 0, 5)), [(Warning, "this difficulty has no objects".into())]);
+        assert_eq!(status(&found(0, 0, 0)), [(Quiet, "no hits to copy".into())]);
         let mania = Found { skipped: Some("osu!mania difficulty, not supported".into()), ..Found::default() };
-        assert_eq!(says(&mania), [(Quiet, "osu!mania difficulty, not supported".into())]);
-        assert_eq!(says(&Found { failed: Some("a clap is gone".into()), ..found(18, 0, 0) }), [(Error, MISTAKE.into())]);
+        assert_eq!(status(&mania), [(Quiet, "osu!mania difficulty, not supported".into())]);
+        assert_eq!(status(&Found { failed: Some("a clap is gone".into()), ..found(18, 0, 0) }), [(Error, MISTAKE.into())]);
         let later = Found { hits: HitCounts { written: 4, replaced: 2, ..HitCounts::default() }, ..Found::default() };
-        assert_eq!(says(&later), [(Good, "✓ 4 hits".into()), (Quiet, "2 gave way to later hits".into())]);
+        assert_eq!(status(&later), [(Good, "✓ 4 hits".into()), (Quiet, "2 gave way to later hits".into())]);
     }
 
     #[test]

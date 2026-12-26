@@ -2,17 +2,16 @@
 //! picture source (kittest answers a real screenshot request with a GPU render). The panel is
 //! never in a picture, a saved bug holds the box pictures and the map's path only, Record is
 //! refused in a window larger than 1920x1080 pixels, and the helper's Enter and Esc never reach
-//! the app. `render_helper_capture_*` checks the real screenshot path (`DAWSU_SHOTS=1`).
+//! the app. `render_helper_capture_*` checks the real screenshot path and is off by default:
+//! `cargo test -p dawsu-native --features test-helper --lib render_helper_capture -- --ignored`
 
-use super::test_helper::{build_helper_harness, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
-use super::test_helper_pick::{drag, editor_with_map};
-use super::{DEFAULT_SIZE, selection_count, total_hits};
+use super::test_helper::{build_helper_harness, build_helper_harness_at, open_panel, outbox_files, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper_pick::{drag, editor_with_map, small_app};
+use super::{DEFAULT_SIZE, press, selection_count, total_hits};
 use crate::debug_drawer::test_helper::{
     self as helper, BoxTool, DISCARD_LABEL, EguiFrames, FakeFrames, FrameLog, MASCOT_LABEL, MESSAGE_LABEL, NOTE_LABEL, POINT_LABEL, RECORD_LABEL,
     RECORD_NOW_LABEL, RecAction, SAVE_LABEL, STOP_LABEL, Stage,
 };
-use crate::{Native, theme, updater};
-use dawsu_application::Application;
 use dawsu_test_helper::bug::{AppState, BugMeta};
 use dawsu_test_helper::recording::{EndReason, TOO_LARGE};
 use dawsu_test_helper::{Envelope, Message};
@@ -217,21 +216,8 @@ fn helper_record_keeps_the_recording_after_a_failed_save_so_save_can_be_pressed_
 #[test]
 fn helper_record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     let scratch = Scratch::new("helper-record-large");
-    let data = scratch.path("data");
-    let mut app = Application::headless_with_projects(data.clone());
-    app.update_preferences(|p| p.helper = helper::ALL_ON);
-    let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
-    let mut h = Harness::builder()
-        .with_size(DEFAULT_SIZE) // 1600x900 points = 2000x1125 pixels at 125 %
-        .with_pixels_per_point(1.25)
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(move |ctx| {
-            theme::apply(ctx);
-            ctx.options_mut(|o| o.quit_shortcuts.clear());
-            helper::install(ctx, &data, helper::ALL_ON);
-        })
-        .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
+    // 1600x900 points = 2000x1125 pixels at 125 %.
+    let (mut h, _) = build_helper_harness_at(&scratch, DEFAULT_SIZE, 1.25);
     let log = install_fake(&h, true);
     open_panel(&mut h);
     h.get_by_label(RECORD_LABEL).click();
@@ -257,41 +243,25 @@ struct Keys {
 }
 
 fn keys_harness(scratch: &Scratch) -> (Harness<'static, Keys>, PathBuf) {
-    let data = scratch.path("data");
-    let root = data.join("test-helper");
-    let harness = Harness::builder()
-        .with_size(DEFAULT_SIZE)
-        .with_step_dt(1.0 / 60.0)
-        .allow_missing_glyphs()
-        .with_context_setup(move |ctx| {
-            theme::apply(ctx);
-            helper::install(ctx, &data, helper::ALL_ON);
-        })
-        .build_ui_state(
-            |ui, keys: &mut Keys| {
-                ui.input(|i| {
-                    for event in &i.events {
-                        if let Event::Key { key, pressed: true, .. } = event {
-                            keys.seen.push(*key);
-                        }
-                    }
-                });
-                ui.label("app");
-                helper::end_frame(ui.ctx());
-            },
-            Keys::default(),
-        );
-    (harness, root)
+    small_app(scratch, |ui, keys: &mut Keys| {
+        ui.input(|i| {
+            for event in &i.events {
+                if let Event::Key { key, pressed: true, .. } = event {
+                    keys.seen.push(*key);
+                }
+            }
+        });
+        ui.label("app");
+    })
 }
 
 fn drag_any<S>(h: &mut Harness<'_, S>, from: egui::Pos2, to: egui::Pos2) {
     h.input_mut().events.push(Event::PointerMoved(from));
     press(h, from, true);
-    h.run_steps(1);
     h.input_mut().events.push(Event::PointerMoved(to));
     h.run_steps(1);
     press(h, to, false);
-    h.run_steps(2);
+    h.step();
 }
 
 #[test]
@@ -343,43 +313,42 @@ fn helper_record_takes_enter_and_esc_and_the_app_never_sees_them() {
     assert!(h.state().seen.contains(&Key::Enter) && h.state().seen.contains(&Key::Escape), "control: {:?}", h.state().seen);
 }
 
-/// The real screenshot path (`DAWSU_SHOTS=1`, GPU group by name): a recording filled through
-/// egui's screenshot callback keeps opaque pictures of the box at the box's pixel size.
+/// The real screenshot path (GPU group by name; the command is at the top of this file): a recording
+/// filled through egui's screenshot callback keeps opaque pictures of the box at the box's pixel size.
 #[test]
+#[ignore = "needs a real render, about 0.4 s for each picture"]
 fn render_helper_capture_fills_a_recording_through_the_real_callback() {
-    if std::env::var("DAWSU_SHOTS").is_ok_and(|v| v == "1") {
-        let scratch = Scratch::new("helper-capture");
-        let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-        wait_for_hello(&mut h, &root);
-        with_helper(&h, |p| p.recorder.source = Box::new(EguiFrames));
-        let ctx = h.ctx.clone();
-        let box_points = egui::Rect::from_min_size(egui::pos2(40.0, 30.0), egui::vec2(300.0, 160.0));
-        with_helper(&h, |p| {
-            p.recorder.stage = Stage::Boxing;
-            p.tools.boxes = BoxTool::Done(box_points);
-            p.act_for_test(&ctx, RecAction::Record);
-        });
-        // A software (WARP) render takes about 0.4 s per picture here, against egui's fake 1/60 s
-        // per step, so 20 pictures would pass the worker's 7 s wall-clock timeout: stop after 4.
-        let delivered = |p: &helper::Helper| match &p.recorder.stage {
-            Stage::Recording(r) => r.counters.delivered.load(std::sync::atomic::Ordering::SeqCst),
-            _ => 0,
-        };
-        step_until_helper(&mut h, Duration::from_secs(30), "4 real pictures", |p| delivered(p) >= 4);
-        with_helper(&h, |p| p.act_for_test(&ctx, RecAction::Stop));
-        step_until_helper(&mut h, Duration::from_secs(30), "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
-        h.run_steps(2); // the panel opens for the review
-        h.get_by_label(SAVE_LABEL).click();
-        step_until_helper(&mut h, Duration::from_secs(30), "the bug saved", |p| matches!(p.recorder.stage, Stage::Off));
-        let bug = only_bug(&root);
-        let meta: BugMeta = read_json(&bug.join("meta.json"));
-        // `Stopped` (not `Hidden`): every picture asked for came back through the callback.
-        assert_eq!((meta.end_reason, meta.dropped, meta.unusable), (Some(EndReason::Stopped), 0, 0), "{meta:?}");
-        assert!(meta.frame_count >= 4, "{meta:?}");
-        for frame in &meta.frames {
-            let img = image::open(bug.join(&frame.file)).unwrap().to_rgba8();
-            assert_eq!([img.width(), img.height()], [300, 160], "{}", frame.file);
-            assert!(img.pixels().all(|p| p[3] == 255), "{} is opaque", frame.file);
-        }
+    let scratch = Scratch::new("helper-capture");
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    with_helper(&h, |p| p.recorder.source = Box::new(EguiFrames));
+    let ctx = h.ctx.clone();
+    let box_points = egui::Rect::from_min_size(egui::pos2(40.0, 30.0), egui::vec2(300.0, 160.0));
+    with_helper(&h, |p| {
+        p.recorder.stage = Stage::Boxing;
+        p.tools.boxes = BoxTool::Done(box_points);
+        p.act_for_test(&ctx, RecAction::Record);
+    });
+    // A software (WARP) render takes about 0.4 s per picture here, against egui's fake 1/60 s
+    // per step, so 20 pictures would pass the worker's 7 s wall-clock timeout: stop after 4.
+    let delivered = |p: &helper::Helper| match &p.recorder.stage {
+        Stage::Recording(r) => r.counters.delivered.load(std::sync::atomic::Ordering::SeqCst),
+        _ => 0,
+    };
+    step_until_helper(&mut h, Duration::from_secs(30), "4 real pictures", |p| delivered(p) >= 4);
+    with_helper(&h, |p| p.act_for_test(&ctx, RecAction::Stop));
+    step_until_helper(&mut h, Duration::from_secs(30), "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
+    h.run_steps(2); // the panel opens for the review
+    h.get_by_label(SAVE_LABEL).click();
+    step_until_helper(&mut h, Duration::from_secs(30), "the bug saved", |p| matches!(p.recorder.stage, Stage::Off));
+    let bug = only_bug(&root);
+    let meta: BugMeta = read_json(&bug.join("meta.json"));
+    // `Stopped` (not `Hidden`): every picture asked for came back through the callback.
+    assert_eq!((meta.end_reason, meta.dropped, meta.unusable), (Some(EndReason::Stopped), 0, 0), "{meta:?}");
+    assert!(meta.frame_count >= 4, "{meta:?}");
+    for frame in &meta.frames {
+        let img = image::open(bug.join(&frame.file)).unwrap().to_rgba8();
+        assert_eq!([img.width(), img.height()], [300, 160], "{}", frame.file);
+        assert!(img.pixels().all(|p| p[3] == 255), "{} is opaque", frame.file);
     }
 }

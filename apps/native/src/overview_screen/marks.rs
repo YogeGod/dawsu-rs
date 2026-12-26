@@ -286,7 +286,7 @@ pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, look: &Look,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::view::View;
     use super::*;
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, SongTime, Sound};
@@ -294,13 +294,13 @@ mod tests {
     use dawsu_hitsounding::model::Place;
     use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
 
-    const INSIDE: Rect = Rect { min: Pos2 { x: 100.0, y: 50.0 }, max: Pos2 { x: 1100.0, y: 90.0 } };
+    pub(crate) const INSIDE: Rect = Rect { min: Pos2 { x: 100.0, y: 50.0 }, max: Pos2 { x: 1100.0, y: 90.0 } };
     const GUIDE: Color32 = Color32::from_rgba_unmultiplied_const(0xf5, 0xf5, 0xf7, 26);
     const RED: Color32 = Color32::from_rgb(255, 69, 58);
     const GOLD: Color32 = Color32::from_rgb(255, 214, 10);
     const GREY: Color32 = Color32::from_rgb(152, 152, 159);
 
-    fn hit(ms: f64, volume: u8, mask: u64) -> OverviewHit {
+    pub(crate) fn hit(ms: f64, volume: u8, mask: u64) -> OverviewHit {
         OverviewHit(ms, volume, mask)
     }
 
@@ -317,7 +317,7 @@ mod tests {
         row_marks(hits, &DiffSounds { last_hitsound_ms: Some(f64::MAX), ..DiffSounds::default() }, None)
     }
 
-    fn mapping(zoom: f32, duration: f64) -> Mapping {
+    pub(crate) fn mapping(zoom: f32, duration: f64) -> Mapping {
         let mut view = View::default();
         view.set_zoom(zoom);
         view.mapping(INSIDE.left(), INSIDE.width(), duration)
@@ -541,7 +541,6 @@ mod tests {
     }
 
     /// Only the visible part of the song draws, and a dense row stays small: 6 rows x 2000 hits.
-    /// Prints the build time per frame (all 6 rows) at 1x and 8x.
     #[test]
     fn dense_rows_stay_small_and_cull_to_the_view() {
         let duration = 240_000.0;
@@ -550,10 +549,7 @@ mod tests {
             .collect();
         for (zoom, radius) in [(1.0_f32, 2.2), (8.0, 4.0)] {
             let m = mapping(zoom, duration);
-            let started = std::time::Instant::now();
             let meshes: Vec<(Mesh, usize)> = rows.iter().map(|marks| row_mesh(marks, INSIDE, &m, &look(1.0, radius), None)).collect();
-            let took = started.elapsed().as_secs_f64() * 1000.0;
-            println!("6 rows x 2000 hits at {zoom}x: {took:.3} ms, {} vertices", meshes.iter().map(|(m, _)| m.vertices.len()).sum::<usize>());
             for ((mesh, drawn), marks) in meshes.iter().zip(&rows) {
                 let (start, end) = m.window();
                 let visible: usize = marks.lanes.iter().map(|lane| lane.iter().filter(|h| h.0 >= start - 400.0 && h.0 <= end + 400.0).count()).sum();

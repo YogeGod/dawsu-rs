@@ -832,13 +832,7 @@ mod tests {
         let scratch = Scratch::new("keysound-live-async-sfz");
         let wav_path = scratch.path("tone.wav");
         let pcm: Vec<i16> = (0..4800).map(|i| if (i / 16) % 2 == 0 { 12_000 } else { -12_000 }).collect();
-        let data_bytes = (pcm.len() * 2) as u32;
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + data_bytes).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
-        wav.extend(data_bytes.to_le_bytes());
-        wav.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
-        std::fs::write(&wav_path, wav).unwrap();
+        std::fs::write(&wav_path, dawsu_test_support::wav16(48_000, 1, &pcm)).unwrap();
 
         let sfz_path = scratch.path("test.sfz");
         std::fs::write(&sfz_path, "<region> key=60 sample=tone.wav\n").unwrap();

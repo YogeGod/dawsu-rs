@@ -1155,9 +1155,9 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
     let p = &crate::theme::palette();
     let Some(summary) = roll.summary.clone() else { return };
     let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
-    let (_, disabled) = ks::generate_footer(0, any_notes, roll.generating);
+    let disabled = ks::generate_is_off(any_notes, roll.generating);
     roll.checks.update(app, summary.revision);
-    let checks_banner = chord_check::banner("", roll.checks.rows.len());
+    let checks_banner = chord_check::banner(roll.checks.rows.len());
     let mut export_to_hitsounds = false;
     let mut generate_diff = false;
 

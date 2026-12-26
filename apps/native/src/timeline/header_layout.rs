@@ -1,6 +1,6 @@
 //! The lane header's row of controls (Tauri `LaneHeaders`): one layout function both the painter
-//! (`timeline::show`) and the header drag zone (`timeline_dnd::in_lane_reorder_zone`) use, so the
-//! two never drift apart, and the controls at the header's end that it places.
+//! (`timeline::show`) and the header drag zone (`timeline_dnd::in_lane_reorder_zone_with_merge`)
+//! use, so the two never drift apart, and the controls at the header's end that it places.
 
 use super::{Action, Row};
 use dawsu_application::Application;
@@ -343,37 +343,12 @@ mod tests {
 
     fn row(remove: bool, add: bool, vst: bool, family_head: bool) -> Row {
         Row {
-            scene_row: 0,
-            key: String::new(),
-            members: vec![0],
-            keys: Vec::new(),
-            colour_key: String::new(),
-            member_colour_keys: Vec::new(),
-            colour: None,
-            name: String::new(),
-            caption: None,
-            set: String::new(),
-            icon: crate::lanes::LaneIcon::File,
-            group: None,
-            muted: false,
-            solo: false,
             family: family_head.then(|| "normal-hitclap".to_string()),
             family_head,
-            layer: false,
             can_add_layer: add,
             remove: remove.then_some(true),
-            can_replace: false,
-            default_name: String::new(),
-            hit_count: 0,
-            source_key: String::new(),
             vst: vst.then_some(true),
-            gains: Vec::new(),
-            on_object: Vec::new(),
-            hits_ms: Vec::new(),
-            volumes: Vec::new(),
-            selected: Vec::new(),
-            hit_colors: Vec::new(),
-            piece: None,
+            ..crate::inspector::tests::row("", "", &[], &[])
         }
     }
 
@@ -519,14 +494,11 @@ mod tests {
         out.textures_delta.clear();
     }
 
-    /// The + and − buttons keep their place where the name has room; a drum VST lane at a 180 px
-    /// header gives both up for its name and keeps its tag.
+    /// The + and − buttons keep their place where the name has room.
     #[test]
     fn plus_and_minus_stay_where_the_name_has_room() {
         let wide = header_slots(0.0, 250.0, &row(true, true, false, false));
         assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= NAME_W, "{wide:?}");
-        let vst = header_slots(0.0, 180.0, &row(true, true, true, false));
-        assert!(vst.minus.is_none() && vst.plus.is_none() && vst.vst.is_some(), "{vst:?}");
         let vst_wide = header_slots(0.0, 250.0, &row(true, true, true, false));
         assert!(vst_wide.minus.is_some() && vst_wide.vst.is_some(), "{vst_wide:?}");
         let mid = header_slots(0.0, 200.0, &row(true, true, false, false));

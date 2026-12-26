@@ -1,53 +1,15 @@
 use super::rules::resolve_sample;
 use super::store::{load_base, save_base};
+use super::tests::{app_with_temp_data, insane_and_hard};
 use super::*;
+use crate::tests::{open as open_map, sample_osu};
 use dawsu_test_support::Scratch;
 use std::fs;
-use std::time::{Duration, Instant};
-
-fn sample_osu(version: &str, objects: &[&str]) -> String {
-    let mut out = format!(
-        "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: Artist\nCreator: Mapper\nVersion: {version}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n"
-    );
-    for obj in objects {
-        out.push_str(obj);
-        out.push('\n');
-    }
-    out
-}
-
-fn app_with_temp_data(scratch: &Scratch) -> crate::Application {
-    let mut app = crate::Application::headless();
-    let data_root = scratch.path("appdata");
-    app.doc_session.project_root = Some(data_root.join("projects"));
-    app.shell.data_root = data_root;
-    app
-}
-
-fn open_map(app: &mut crate::Application, path: &Path) {
-    app.request_open(path.to_path_buf());
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-}
 
 #[test]
 fn undo_and_redo_after_apply_do_not_poison_overrides() {
     let scratch = Scratch::new("m3-undo-redo-no-poison");
-    let mapset = scratch.path("mapset");
-    fs::create_dir_all(&mapset).unwrap();
-    let insane = mapset.join("Map [Insane].osu");
-    let hard = mapset.join("Map [Hard].osu");
-    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
-    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &insane);
-    app.shared_base_capture_current().unwrap();
+    let (mut app, _, hard) = insane_and_hard(&scratch);
 
     open_map(&mut app, &hard);
     let apply_res = app.shared_base_apply_to_current(5.0, false).unwrap();
@@ -142,16 +104,7 @@ fn redo_a_far_apply(by_history: bool) {
 #[test]
 fn go_to_history_does_not_poison_overrides_and_prunes_restored_matches() {
     let scratch = Scratch::new("m3-go-to-history");
-    let mapset = scratch.path("mapset");
-    fs::create_dir_all(&mapset).unwrap();
-    let insane = mapset.join("Map [Insane].osu");
-    let hard = mapset.join("Map [Hard].osu");
-    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
-    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &insane);
-    app.shared_base_capture_current().unwrap();
+    let (mut app, _, hard) = insane_and_hard(&scratch);
 
     open_map(&mut app, &hard);
     app.shared_base_apply_to_current(5.0, false).unwrap();
@@ -177,16 +130,7 @@ fn go_to_history_does_not_poison_overrides_and_prunes_restored_matches() {
 #[test]
 fn forward_edit_back_to_effective_base_and_partial_undo_prune_overrides() {
     let scratch = Scratch::new("m3-forward-edit-prune");
-    let mapset = scratch.path("mapset");
-    fs::create_dir_all(&mapset).unwrap();
-    let insane = mapset.join("Map [Insane].osu");
-    let hard = mapset.join("Map [Hard].osu");
-    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
-    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &insane);
-    app.shared_base_capture_current().unwrap();
+    let (mut app, _, hard) = insane_and_hard(&scratch);
 
     open_map(&mut app, &hard);
     // Add MuteLane rule for 1000ms clap on Hard -> effective Base at 1000ms is normal-hitnormal @ 85 only.

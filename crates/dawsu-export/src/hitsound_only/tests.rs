@@ -48,7 +48,6 @@ fn copies_all_files_to_an_isolated_folder_and_reuses_identical_destinations() {
     let song_modified = fs::metadata(&song).unwrap().modified().unwrap();
     let second = fixture.export(&|| false).unwrap();
     assert_eq!(first, second);
-    assert_eq!(second.copied_song.as_deref(), Some(SONG));
     assert_eq!(fs::read(&song).unwrap(), b"fake-mp3");
     assert_eq!(fs::metadata(song).unwrap().modified().unwrap(), song_modified);
     assert_eq!(fs::read(fixture.destination().join(DIFFICULTY)).unwrap(), fixture.difficulties[0].1);
@@ -134,8 +133,7 @@ fn kept_files_come_along_and_a_second_run_accepts_them() {
     }
     fixture.kept = ["Drum-HitClap5.WAV", "sb/boom.ogg", "story.osb"].map(str::to_owned).to_vec();
     let first = fixture.export(&|| false).unwrap();
-    assert_eq!(first.sample_files, [SAMPLE, "Drum-HitClap5.WAV", "sb/boom.ogg"]);
-    assert_eq!(first.storyboard_files, ["story.osb"], "a storyboard is no sample");
+    assert_eq!(fs::read(fixture.destination().join(SAMPLE)).unwrap(), fixture.samples[0].1);
     for name in &fixture.kept {
         assert_eq!(fs::read(fixture.destination().join(name)).unwrap(), fs::read(fixture.mapset().join(name)).unwrap(), "{name}");
     }
@@ -171,8 +169,7 @@ fn each_difficulty_gets_its_own_song() {
     fs::write(fixture.mapset().join("slow.mp3"), b"slow").unwrap();
     let difficulty = |song: &str| format!("osu file format v14\r\n\r\n[General]\r\nAudioFilename: {song}\r\nMode: 0\r\n").into_bytes();
     let difficulties = [("a.osu".to_owned(), difficulty(SONG)), ("b.osu".to_owned(), difficulty("slow.mp3")), ("c.osu".to_owned(), difficulty("Slow.mp3"))];
-    let done = write_hitsound_only_directory(&fixture.mapset(), &fixture.destination(), &difficulties, &[], &[], &|| false).unwrap();
-    assert_eq!(done.copied_song.as_deref(), Some(SONG));
+    write_hitsound_only_directory(&fixture.mapset(), &fixture.destination(), &difficulties, &[], &[], &|| false).unwrap();
     assert_eq!(fs::read(fixture.destination().join(SONG)).unwrap(), b"fake-mp3");
     assert_eq!(fs::read(fixture.destination().join("slow.mp3")).unwrap(), b"slow");
 }
@@ -181,8 +178,7 @@ fn each_difficulty_gets_its_own_song() {
 fn a_song_in_other_capitals_comes_along_too() {
     let mut fixture = ExportFixture::new();
     fixture.difficulties[0].1 = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: Music/SONG.mp3\r\nMode: 0\r\n".to_vec();
-    let done = fixture.export(&|| false).unwrap();
-    assert_eq!(done.copied_song.as_deref(), Some("Music/SONG.mp3"));
+    fixture.export(&|| false).unwrap();
     assert_eq!(fs::read(fixture.destination().join("Music/SONG.mp3")).unwrap(), b"fake-mp3");
 }
 

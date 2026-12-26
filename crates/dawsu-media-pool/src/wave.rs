@@ -109,11 +109,6 @@ impl WaveColumns {
             rms: px.iter().map(|p| (p.rms.clamp(0.0, 1.0) * 255.0).round() as u8).collect(),
         }
     }
-
-    /// The first column whose min or max is not 0 (where the sound starts), if any.
-    pub fn onset(&self) -> Option<usize> {
-        (0..self.len()).find(|&i| self.min[i] != 0 || self.max[i] != 0)
-    }
 }
 
 /// Base columns per second of a `WaveLevels` (0.25 ms each), so an attack stays sharp at the
@@ -231,7 +226,6 @@ mod tests {
         s[1_001] = 0.25;
         let w = WaveColumns::from_samples(&s, 2, 100);
         assert_eq!(w.len(), 100);
-        assert_eq!(w.onset(), Some(50), "frame 500 of 1,000 is column 50 of 100: no delay");
         assert_eq!(w.min[50], -64, "the negative half stays negative (-0.5 * 127 rounded away from 0)");
         assert_eq!(w.max[50], 32);
         assert!(w.rms[50] > 0);

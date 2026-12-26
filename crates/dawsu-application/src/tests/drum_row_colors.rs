@@ -34,15 +34,13 @@ fn open_fixture(name: &str) -> (Scratch, PathBuf, Application, DrumView) {
     std::fs::create_dir_all(&folder).unwrap();
     let map = folder.join("Test - Drum colors (Me) [Hard].osu");
     std::fs::write(&map, MAP_TEXT).unwrap();
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    open(&mut app, map);
+    let (app, drums) = reopen(&scratch, &map);
     let canonical = app.document().unwrap().path.clone();
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
     (scratch, canonical, app, drums)
 }
 
-fn reopen(scratch: &Scratch, map: &Path) -> (Application, DrumView) {
+/// A fresh dawsu! on the data folder of `scratch`, with `map` open and its drum rows loaded.
+pub(super) fn reopen(scratch: &Scratch, map: &Path) -> (Application, DrumView) {
     let mut app = Application::headless_with_projects(scratch.path("data"));
     open(&mut app, map.to_path_buf());
     let mut drums = DrumView::for_editor();
