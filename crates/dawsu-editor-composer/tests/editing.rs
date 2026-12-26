@@ -878,6 +878,19 @@ fn a_hit_of_a_folded_layer_moves_from_the_row_that_shows_it() {
 }
 
 #[test]
+fn shift_down_reaches_hits_of_folded_layers_on_the_row_that_shows_them() {
+    // Row 1 shows the hits of layer 2 too.
+    for (from, to) in [(2, 0), (3, 2)] {
+        let mut c = composer();
+        c.folded.insert(c.lanes[2].clone(), c.lanes[1].clone());
+        c.add(1250.0, c.lanes[to].clone(), 80, 0.0);
+        c.add(1200.0, c.lanes[from].clone(), 80, 0.0);
+        c.select_across_lanes(&[3, 1, 0], 1, 100.0);
+        assert_eq!(c.selected.items().len(), 2, "from lane {from} to lane {to}");
+    }
+}
+
+#[test]
 fn fix_moves_a_hit_to_its_object_with_the_recorded_strike() {
     use dawsu_hitsounding::{MomentId, Place, model::DrumStrike};
 

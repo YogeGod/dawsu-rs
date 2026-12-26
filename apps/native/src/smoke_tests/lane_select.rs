@@ -397,6 +397,16 @@ fn the_down_key_takes_a_hit_of_a_folded_layer_to_the_lane_shown_below() {
 }
 
 #[test]
+fn the_lane_below_two_drums_that_share_one_is_another_lane() {
+    let (_s, h) = setup("kittest-below-shared");
+    let shown = &h.state().lanes.rows;
+    let rows = vec![shown[0].clone(), shown[0].clone(), shown[1].clone()];
+    let other = Some(shown[1].scene_row);
+    let drums = crate::timeline::Lanes { rows, header: (0..3).map(crate::lanes::HeaderRow::Lane).collect(), ..Default::default() };
+    assert_eq!([0, 1, 2].map(|row| drums.below(row)), [other, other, None]);
+}
+
+#[test]
 fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
     let (_s, mut h) = setup("kittest-shift-down-reordered");
     let (a, c) = move_a_lane_under_another(&mut h);

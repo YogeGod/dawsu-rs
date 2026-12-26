@@ -108,6 +108,15 @@ fn apply_leaves_a_change_by_hand_alone_that_redo_brought_back() {
 
 #[test]
 fn redo_of_an_apply_is_no_change_by_hand_whatever_its_distance() {
+    redo_a_far_apply(false);
+}
+
+#[test]
+fn a_jump_forward_over_an_apply_is_no_change_by_hand_whatever_its_distance() {
+    redo_a_far_apply(true);
+}
+
+fn redo_a_far_apply(by_history: bool) {
     let scratch = Scratch::new("m3-redo-far-apply");
     let mapset = scratch.path("mapset");
     fs::create_dir_all(&mapset).unwrap();
@@ -119,8 +128,14 @@ fn redo_of_an_apply_is_no_change_by_hand_whatever_its_distance() {
     app.shared_base_capture_current().unwrap();
     open_map(&mut app, &hard);
     assert_eq!(app.shared_base_apply_to_current(30.0, false).unwrap().applied_moments, 1);
-    app.command("undo");
-    app.command("redo");
+    if by_history {
+        let applied = app.document().unwrap().composer.history.position();
+        app.go_to_history(applied - 1);
+        app.go_to_history(applied);
+    } else {
+        app.command("undo");
+        app.command("redo");
+    }
     assert_eq!(app.shared_base_status().current_diff_overrides, 0);
 }
 

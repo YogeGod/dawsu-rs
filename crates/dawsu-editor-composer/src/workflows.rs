@@ -175,6 +175,8 @@ impl Composer {
     }
 
     pub fn select_across_lanes(&mut self, rows: &[usize], direction: isize, max_distance: f64) {
+        // A folded layer shows its hits on another lane.
+        let shown_on = |lane| self.folded.get(lane).unwrap_or(lane);
         let keys = self.selected_keys_in_order();
         let moments = self.hitsounds().moments();
         let Some((anchor, time)) = keys
@@ -187,7 +189,8 @@ impl Composer {
         else {
             return;
         };
-        let Some(start) = rows.iter().position(|&row| self.lanes.get(row) == Some(&anchor.lane)) else {
+        let own = shown_on(&anchor.lane);
+        let Some(start) = rows.iter().position(|&row| self.lanes.get(row) == Some(own)) else {
             return;
         };
         let mut rank = HashMap::new();
@@ -195,7 +198,7 @@ impl Composer {
             let Some(row) = start.checked_add_signed(offset as isize * direction).and_then(|index| rows.get(index)) else {
                 break;
             };
-            if let Some(lane) = self.lanes.get(*row).filter(|lane| *lane != &anchor.lane) {
+            if let Some(lane) = self.lanes.get(*row).filter(|lane| *lane != own) {
                 rank.entry(lane).or_insert(offset);
             }
         }
@@ -207,7 +210,7 @@ impl Composer {
                 continue;
             }
             for lane in moment.hits() {
-                let Some(&lane_rank) = rank.get(lane) else {
+                let Some(&lane_rank) = rank.get(shown_on(lane)) else {
                     continue;
                 };
                 let score = (lane_rank, distance, index);

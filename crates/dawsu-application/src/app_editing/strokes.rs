@@ -98,7 +98,9 @@ impl Application {
             let start = history.evicted().saturating_add(from.min(to) as u64);
             let end = history.evicted().saturating_add(from.max(to) as u64);
             let crosses = |key: &u64| *key > start && *key <= end;
-            if doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
+            // Nor does it tell what Apply did from what was changed by hand.
+            let redoes_apply = history.steps()[from.min(to)..to].contains(&crate::base_layer::APPLY_STEP);
+            if redoes_apply || doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
                 for _ in 0..from.abs_diff(to) {
                     let result = if from > to { self.undo_with_layout() } else { self.redo_with_layout() };
                     if let Err(err) = result {

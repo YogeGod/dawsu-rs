@@ -224,12 +224,11 @@ pub(super) fn rename_rows(roots: &DataRoots<'_>, folder: &Path, old: &Path, new:
         (MapsetStore::ExportManifest, export_manifest::rename_difficulty),
     ];
     for (store, rename) in stores {
-        let path = store.path(roots, folder);
         // A damaged or newer record stays as it is.
-        if let Some(renamed) = read(&path)?.and_then(|bytes| rename(&bytes, &old, &new)) {
+        if let Some(renamed) = store.read(roots, folder)?.and_then(|bytes| rename(&bytes, &old, &new)) {
             // After a Revert, the sample names are only trusted while this file is as it was.
             let is_trusted = store == MapsetStore::ExportManifest && pending::ownership::Ownership::read(roots.data, folder).is_ok();
-            safe_write::write_new(&path, &renamed).map_err(|e| e.to_string())?;
+            safe_write::write_new(&store.path(roots, folder), &renamed).map_err(|e| e.to_string())?;
             if is_trusted {
                 original_snapshot::recovery_set::update_records(roots.data, folder)?;
             }
@@ -248,9 +247,12 @@ pub(crate) fn rename_row<T>(rows: &mut BTreeMap<String, T>, old: &str, new: &str
     true
 }
 
-/// The records about the whole mapset, by their name in the project file.
-pub(crate) fn records_of_mapset(roots: &DataRoots<'_>, folder: &Path) -> Vec<(&'static str, PathBuf)> {
-    MapsetStore::ALL.iter().map(|store| (store.entry(), store.path(roots, folder))).collect()
+/// A record by its name in the project file, with its bytes when there is one.
+type Record = (&'static str, Result<Option<Vec<u8>>, String>);
+
+/// The records about the whole mapset.
+pub(crate) fn records_of_mapset(roots: &DataRoots<'_>, folder: &Path) -> [Record; 5] {
+    MapsetStore::ALL.map(|store| (store.entry(), store.read(roots, folder)))
 }
 
 /// The keysound project and the Generate record of one difficulty.

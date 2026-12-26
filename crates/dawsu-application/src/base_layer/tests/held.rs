@@ -196,8 +196,8 @@ fn a_project_gets_the_change_while_the_base_file_is_held() {
     let roots = crate::project_file::DataRoots { data: &data, projects: &data.join("projects"), legacy: None };
     let folder = canonical_mapset_folder(&map_file(&scratch, "Hard")).unwrap();
     let records = crate::project_file::records_of_mapset(&roots, &folder);
-    let (_, base) = records.iter().find(|(name, _)| *name == "data/base.json").unwrap();
-    let layer = parse_base(&fs::read(base).unwrap()).unwrap();
+    let (_, base) = records.into_iter().find(|(name, _)| *name == "data/base.json").unwrap();
+    let layer = parse_base(&base.unwrap().unwrap()).unwrap();
     assert!(layer.overrides_by_diff.contains_key("song [hard].osu"), "the project would get the old Shared Base");
 }
 

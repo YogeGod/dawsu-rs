@@ -172,8 +172,11 @@ fn could_not_save(error: impl std::fmt::Display) -> String {
 pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
     let bytes = encode(path, layer)?;
     let newest = settle(path);
-    if newest != path {
-        safe_write::rename_waiting(&newest, path).map_err(could_not_save)?;
+    if newest != path
+        && let Err(error) = safe_write::rename_waiting(&newest, path)
+        && newest.exists()
+    {
+        return Err(could_not_save(error));
     }
     safe_write::write_new(path, &bytes).map_err(could_not_save)
 }

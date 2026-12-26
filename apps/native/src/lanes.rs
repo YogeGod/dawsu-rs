@@ -183,9 +183,11 @@ impl crate::timeline::Lanes {
         folded
     }
 
-    /// The scene row of the lane shown right under `rows[row]`.
+    /// The scene row of the next other lane shown under `rows[row]`: two drums can share a lane.
     pub(crate) fn below(&self, row: usize) -> Option<usize> {
-        self.shown_at().skip_while(|&i| i != row).nth(1).map(|i| self.rows[i].scene_row)
+        let mut shown = self.shown_at().skip_while(|&i| i != row).map(|i| self.rows[i].scene_row);
+        let own = shown.next()?;
+        shown.find(|&other| other != own)
     }
 
     fn shown_at(&self) -> impl Iterator<Item = usize> + '_ {
