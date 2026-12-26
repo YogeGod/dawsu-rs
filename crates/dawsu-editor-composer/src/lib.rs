@@ -973,8 +973,8 @@ impl ToolTarget for Composer {
         self.row_offset = (self.row_offset + rows).max(0.0);
     }
     fn set_range(&mut self, range: Option<TimeRange>) {
-        let rows = range.map_or(0..=-1, |r| r.from_row..=r.to_row);
-        self.range_lanes = self.lanes.iter().zip(0..).filter(|(_, row)| rows.contains(row)).map(|(lane, _)| lane.clone()).collect();
+        let marked = |row: i32| range.is_some_and(|r| (r.from_row..=r.to_row).contains(&row));
+        self.range_lanes = self.lanes.iter().zip(0..).filter(|&(_, row)| marked(row)).map(|(lane, _)| lane.clone()).collect();
         self.range = range;
     }
     fn open_tool_picker(&mut self, _at: &PointerInput) {
