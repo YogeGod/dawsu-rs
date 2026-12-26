@@ -552,13 +552,13 @@ fn send_command_with_retry(
     mut cmd: Command,
     critical: bool,
 ) {
-    if let Ok(mut live_rx) = retire_live_rx.lock() {
-        while live_rx.try_pop().is_some() {}
-    }
-    if let Ok(mut fx_rx) = retire_fx_rx.lock() {
-        while fx_rx.try_pop().is_some() {}
-    }
     for attempt in 0..32 {
+        if let Ok(mut live_rx) = retire_live_rx.lock() {
+            while live_rx.try_pop().is_some() {}
+        }
+        if let Ok(mut fx_rx) = retire_fx_rx.lock() {
+            while fx_rx.try_pop().is_some() {}
+        }
         let pushed = {
             let mut tx = cmd_tx.lock().unwrap_or_else(|e| e.into_inner());
             tx.try_push(cmd)

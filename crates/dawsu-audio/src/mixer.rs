@@ -496,56 +496,19 @@ impl Mixer {
                 continue;
             }
             for (frame_idx, frame) in block.chunks_mut(out_channels).enumerate() {
-                let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(nominal_speed, effective_speed);
+                let song_frame = self.begin_frame(nominal_speed, effective_speed);
                 for (channel, value) in frame.iter_mut().enumerate() {
-                    if out_channels > 2 && channel >= 2 {
+                    if channel >= 2 {
                         *value = 0.0;
                         continue;
                     }
-                    let mut song_mix = 0.0;
-                    let mut hs_mix = 0.0;
-                    if self.playing {
-                        if render_song {
-                            if let Some([l, r]) = stretched_song_frame {
-                                let sample = if out_channels == 1 {
-                                    (l + r) * 0.5
-                                } else if channel == 0 {
-                                    l
-                                } else {
-                                    r
-                                };
-                                song_mix += sample * self.song_gain * song_fade;
-                            } else if let Some(song) = &self.song {
-                                song_mix +=
-                                    song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
-                            }
-                        }
-                        // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
-                        for active in &self.active_cues {
-                            let cue = &self.cues[active.index];
-                            if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
-                                continue;
-                            }
-                            let [left, right] = cue.shape.sides;
-                            let side = if out_channels == 1 { (left + right) * 0.5 } else { cue.shape.sides[channel] };
-                            hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * side * self.hitsound_gain;
-                        }
-                    }
-                    for voice in self.voices.iter().chain(&self.listen) {
-                        hs_mix += voice.clip.sample(voice.frame, channel) * voice.gain * self.hitsound_gain;
-                    }
-                    if has_live && frame_idx < block_frames {
-                        let live_l = sanitize_live_sample(self.live_left[frame_idx]);
-                        let live_r = sanitize_live_sample(self.live_right[frame_idx]);
-                        let live_sample = if out_channels == 1 {
-                            (live_l + live_r) * 0.5
-                        } else if channel == 0 {
-                            live_l
-                        } else {
-                            live_r
-                        };
-                        hs_mix += live_sample * self.hitsound_gain;
-                    }
+                    let [song_mix, hs_mix] = if out_channels == 1 {
+                        let left = self.mix_side(0, frame_idx, has_live, &song_frame);
+                        let right = self.mix_side(1, frame_idx, has_live, &song_frame);
+                        [(left[0] + right[0]) * 0.5, (left[1] + right[1]) * 0.5]
+                    } else {
+                        self.mix_side(channel, frame_idx, has_live, &song_frame)
+                    };
                     self.song_peak = self.song_peak.max(song_mix.abs());
                     self.hitsound_peak = self.hitsound_peak.max(hs_mix.abs());
                     let mix = song_mix + hs_mix;
@@ -562,6 +525,39 @@ impl Mixer {
             }
             offset_frames += sub_frames;
         }
+    }
+
+    /// The song and the hits of one side (0 is left, 1 is right) in this frame.
+    #[inline]
+    fn mix_side(&self, side: usize, frame_idx: usize, has_live: bool, song_frame: &SongFrame) -> [f32; 2] {
+        let mut song_mix = 0.0;
+        let mut hs_mix = 0.0;
+        if self.playing {
+            if song_frame.render_song {
+                if let Some(stretched) = song_frame.stretched_song_frame {
+                    song_mix += stretched[side] * self.song_gain * song_frame.song_fade;
+                } else if let Some(song) = &self.song {
+                    let at = (self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0;
+                    song_mix += song.sample(at, side) * self.song_gain * song_frame.song_fade;
+                }
+            }
+            // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
+            for active in &self.active_cues {
+                let cue = &self.cues[active.index];
+                if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
+                    continue;
+                }
+                hs_mix += cue.clip.sample(active.source_frame, side) * cue.gain * cue.shape.sides[side] * self.hitsound_gain;
+            }
+        }
+        for voice in self.voices.iter().chain(&self.listen) {
+            hs_mix += voice.clip.sample(voice.frame, side) * voice.gain * self.hitsound_gain;
+        }
+        if has_live {
+            let live = if side == 0 { self.live_left[frame_idx] } else { self.live_right[frame_idx] };
+            hs_mix += sanitize_live_sample(live) * self.hitsound_gain;
+        }
+        [song_mix, hs_mix]
     }
 
     /// Brings the running sounds up to the position of this frame and picks what the song plays in it.

@@ -392,6 +392,7 @@ impl Application {
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
+        self.poll_mixer_fx_delay();
         self.poll_drum_preset_jobs();
         self.poll_vst3_pack_preview_job();
         self.poll_mapset_overview();

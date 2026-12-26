@@ -15,8 +15,10 @@ use std::time::Instant;
 pub(crate) type Retired = Arc<OnceLock<Schedule>>;
 
 pub(crate) const CMD_RING_CAPACITY: usize = 256;
-pub(crate) const RETIRE_LIVE_CAPACITY: usize = 64;
-pub(crate) const RETIRE_FX_CAPACITY: usize = 256;
+/// Between two collections come at most a full command ring, one command that is being applied and
+/// the one that is being sent. The next size that a ring can have holds them all.
+pub(crate) const RETIRE_LIVE_CAPACITY: usize = CMD_RING_CAPACITY * 2;
+pub(crate) const RETIRE_FX_CAPACITY: usize = CMD_RING_CAPACITY * 2;
 const MAX_COMMANDS_PER_BUFFER: usize = 64;
 const SPECTRUM_TAP_CAP: usize = 16_384;
 

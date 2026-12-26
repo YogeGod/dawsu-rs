@@ -54,6 +54,8 @@ pub struct MixerFxManager {
     pub(crate) revision: u64,
     pub(crate) undo_stack: VecDeque<MixerFxSession>,
     pub(crate) redo_stack: Vec<MixerFxSession>,
+    /// The delay that the last graph has room for.
+    graph_room: u32,
     #[cfg(any(test, feature = "mock-host"))]
     pub(crate) test_host: Option<Box<dyn TestEffectHost>>,
 }
@@ -137,7 +139,12 @@ impl MixerFxManager {
         compute_pdc(&nodes).map_or(0, |plan| plan.total_latency)
     }
 
-    pub fn build_fx_graph(&self, sample_rate: u32) -> Option<Box<MixerFxGraph>> {
+    /// Whether an effect reports a longer delay than the last graph can hold.
+    pub fn needs_more_delay_room(&self) -> bool {
+        self.total_pdc_samples() > self.graph_room
+    }
+
+    pub fn build_fx_graph(&mut self, sample_rate: u32) -> Option<Box<MixerFxGraph>> {
         if self.session.is_empty() {
             return None;
         }
@@ -165,7 +172,9 @@ impl MixerFxManager {
             specs.push(FxStripSpec { id: strip_id, inserts: build_inserts(strip_key), outputs: vec![(STRIP_HITSOUNDS, 1.0)] });
         }
 
-        MixerFxGraph::new(sample_rate, specs).ok().map(Box::new)
+        let graph = MixerFxGraph::new(sample_rate, specs).ok()?;
+        self.graph_room = graph.delay_room();
+        Some(Box::new(graph))
     }
 
     pub(crate) fn spawn_slot_live(&mut self, slot: &FxSlotConfig, vst3: &mut Vst3Manager, sample_rate_hz: u32) {

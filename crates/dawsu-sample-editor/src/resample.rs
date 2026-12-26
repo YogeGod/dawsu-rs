@@ -73,48 +73,46 @@ pub fn sanitize_and_prepare(source: &AudioClip) -> Result<PreparedClip, SampleEd
     Ok(PreparedClip { clip, was_downsampled, was_downmixed, original_sample_rate: orig_sr, original_channels: orig_channels })
 }
 
-/// Folds multi-channel audio (`channels > 2`) into stereo while preventing gain buildup.
-fn downmix_to_stereo(samples: &[f32], channels: usize) -> Vec<f32> {
-    let frames = samples.len() / channels;
-    let mut out = Vec::with_capacity(frames * 2);
-    // Standard center-weighted folddown normalized by channel weight sum.
-    let mut weight_l = 0.0_f32;
-    let mut weight_r = 0.0_f32;
-    for ch in 0..channels {
-        match ch {
-            0 => weight_l += 1.0,
-            1 => weight_r += 1.0,
-            2 => {
-                weight_l += 0.707_106_77;
-                weight_r += 0.707_106_77;
+/// What a channel adds to the left and the right side, in the order of a WAV file.
+fn side_weights(channels: usize, channel: usize) -> [f32; 2] {
+    const LEFT_BACK: [f32; 2] = [0.5, 0.0];
+    const RIGHT_BACK: [f32; 2] = [0.0, 0.5];
+    match (channels, channel) {
+        (_, 0) => [1.0, 0.0],
+        (_, 1) => [0.0, 1.0],
+        (4, 2) | (5, 3) | (7, 5) => LEFT_BACK,
+        (4, 3) | (5, 4) | (7, 6) => RIGHT_BACK,
+        (7, 4) => [0.5 * std::f32::consts::FRAC_1_SQRT_2; 2],
+        (_, 2) => [std::f32::consts::FRAC_1_SQRT_2; 2],
+        // The bass channel is left out.
+        (_, 3) => [0.0, 0.0],
+        (_, back) => {
+            if back % 2 == 0 {
+                LEFT_BACK
+            } else {
+                RIGHT_BACK
             }
-            c if c % 2 == 0 => weight_l += 0.5,
-            _ => weight_r += 0.5,
         }
     }
-    let inv_l = 1.0 / weight_l.max(1.0);
-    let inv_r = 1.0 / weight_r.max(1.0);
+}
 
-    for f in 0..frames {
-        let base = f * channels;
-        let mut l = 0.0_f32;
-        let mut r = 0.0_f32;
-        for ch in 0..channels {
-            let v = samples[base + ch];
-            let s = if v.is_finite() { v } else { 0.0 };
-            match ch {
-                0 => l += s,
-                1 => r += s,
-                2 => {
-                    l += s * 0.707_106_77;
-                    r += s * 0.707_106_77;
-                }
-                c if c % 2 == 0 => l += s * 0.5,
-                _ => r += s * 0.5,
+/// Folds multi-channel audio (`channels > 2`) into stereo while preventing gain buildup.
+fn downmix_to_stereo(samples: &[f32], channels: usize) -> Vec<f32> {
+    let weights: Vec<[f32; 2]> = (0..channels).map(|channel| side_weights(channels, channel)).collect();
+    // One divisor for both sides, or the sound would move to one of them.
+    let sum = |side: usize| weights.iter().map(|weight| weight[side]).sum::<f32>();
+    let scale = 1.0 / sum(0).max(sum(1));
+
+    let mut out = Vec::with_capacity(samples.len() / channels * 2);
+    for frame in samples.chunks_exact(channels) {
+        let mut sides = [0.0_f32; 2];
+        for (&v, weight) in frame.iter().zip(&weights) {
+            if v.is_finite() {
+                sides[0] += v * weight[0];
+                sides[1] += v * weight[1];
             }
         }
-        out.push(l * inv_l);
-        out.push(r * inv_r);
+        out.extend(sides.map(|side| side * scale));
     }
     out
 }
@@ -223,5 +221,15 @@ mod tests {
         assert!(left == 0.0 && right > 0.1, "back right: {left} and {right}");
         let [left, right] = opened(&[0.0, 0.0, 0.8, 0.0]);
         assert!(left > 0.1 && right == 0.0, "back left: {left} and {right}");
+    }
+
+    #[test]
+    fn a_6_1_sound_keeps_its_sides() {
+        let [left, right] = opened(&[0.0, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0]);
+        assert!(left > 0.05 && left == right, "back centre: {left} and {right}");
+        let [left, right] = opened(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.0]);
+        assert!(left > 0.1 && right == 0.0, "side left: {left} and {right}");
+        let [left, right] = opened(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.8]);
+        assert!(left == 0.0 && right > 0.1, "side right: {left} and {right}");
     }
 }

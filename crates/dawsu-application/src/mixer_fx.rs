@@ -71,7 +71,14 @@ impl Application {
         self.plugins.mixer_fx.revision()
     }
 
-    pub(crate) fn push_mixer_fx_graph(&self) {
+    /// Builds the graph again when an effect got a longer delay than it can hold.
+    pub(crate) fn poll_mixer_fx_delay(&mut self) {
+        if self.plugins.mixer_fx.needs_more_delay_room() {
+            self.push_mixer_fx_graph();
+        }
+    }
+
+    pub(crate) fn push_mixer_fx_graph(&mut self) {
         #[cfg(test)]
         if self.playback.audio.is_none()
             && let Some(graph) = self.plugins.mixer_fx.build_fx_graph(self.live_sample_rate())

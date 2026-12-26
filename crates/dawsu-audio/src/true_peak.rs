@@ -58,32 +58,32 @@ fn true_peak_fir_phases() -> &'static [[f32; FIR_TAPS]; 3] {
     })
 }
 
-/// Computes the 4x oversampled BS.1770 true-peak linear magnitude across `start_frame..end_frame`
-/// in interleaved `samples`, gating polyphase FIR evaluation on segments whose sample peak >= 0.65.
-pub fn true_peak_4x_interleaved(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
-    if channels == 0 || start_frame >= end_frame {
-        return 0.0;
-    }
-    let total_frames = samples.len() / channels;
-    let end = end_frame.min(total_frames);
+/// The loudest sample of `start_frame..end_frame`, without what lies between the samples.
+fn sample_peak(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
+    let end = end_frame.min(samples.len().checked_div(channels).unwrap_or(0));
     if start_frame >= end {
         return 0.0;
     }
+    samples[start_frame * channels..end * channels].iter().filter(|v| v.is_finite()).fold(0.0_f32, |peak, v| peak.max(v.abs()))
+}
 
-    let mut max_peak = 0.0_f32;
-    for f in start_frame..end {
-        let base = f * channels;
-        for ch in 0..channels {
-            let v = samples[base + ch];
-            if v.is_finite() {
-                max_peak = max_peak.max(v.abs());
-            }
-        }
-    }
-    if max_peak < TRUE_PEAK_GATE {
-        return max_peak;
-    }
+/// The quick true peak for whole songs: a part whose sample peak is below 0.65 answers with that,
+/// up to 3 dB too low. For a number that is shown or used, take [`true_peak_4x_full`].
+pub fn true_peak_4x_interleaved(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
+    let peak = sample_peak(samples, channels, start_frame, end_frame);
+    if peak < TRUE_PEAK_GATE { peak } else { oversampled_peak(samples, channels, start_frame, end_frame, peak) }
+}
 
+/// Computes the 4x oversampled BS.1770 true-peak linear magnitude across `start_frame..end_frame`
+/// in interleaved `samples`, however quiet they are.
+pub fn true_peak_4x_full(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
+    oversampled_peak(samples, channels, start_frame, end_frame, sample_peak(samples, channels, start_frame, end_frame))
+}
+
+/// The larger of `max_peak` and what lies between the samples.
+fn oversampled_peak(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize, mut max_peak: f32) -> f32 {
+    let total_frames = samples.len().checked_div(channels).unwrap_or(0);
+    let end = end_frame.min(total_frames);
     let phases = true_peak_fir_phases();
     for f in start_frame..end {
         for ch in 0..channels {

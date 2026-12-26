@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
 pub use dawsu_audio_instruments::ShmEvent;
@@ -64,6 +64,8 @@ pub struct DrumVstLiveHandle {
     routed_notes: HashMap<SampleIdentity, u8>,
     muted_vst_lanes: HashSet<SampleIdentity>,
     cached_note_names: Vec<(u8, String)>,
+    /// Holds the source from the end of one audio output to the start of the next.
+    returned: Arc<Mutex<Option<DrumVstLiveSource>>>,
 }
 
 impl DrumVstLiveHandle {
@@ -79,6 +81,8 @@ impl DrumVstLiveHandle {
         let schedule = Arc::new(RwLock::new(Vec::new()));
         let choke_groups: Arc<[AtomicU8; 128]> = Arc::new(std::array::from_fn(|_| AtomicU8::new(0)));
         let (preview_tx, preview_rx) = spsc_ring::<(u8, u8), PREVIEW_RING_CAPACITY>();
+        let returned = Arc::new(Mutex::new(None));
+        let source_returns_to = Arc::downgrade(&returned);
         let handle = Self {
             instance_id,
             plugin_name,
@@ -91,6 +95,7 @@ impl DrumVstLiveHandle {
             routed_notes: HashMap::new(),
             muted_vst_lanes: HashSet::new(),
             cached_note_names: Vec::new(),
+            returned,
         };
         let source = DrumVstLiveSource {
             processor,
@@ -105,6 +110,7 @@ impl DrumVstLiveHandle {
             needs_reset: false,
             last_block_end_ms: None,
             fired_until: None,
+            returns_to: source_returns_to,
         };
         (handle, source)
     }
@@ -192,9 +198,12 @@ impl DrumVstLiveHandle {
         self.routed_notes.get(lane).copied()
     }
 
-    /// The source of an audio output that ended, for the next output.
+    /// The source of an audio output that ended, for the next output. Hits that were auditioned
+    /// without an output are not played later.
     pub fn reclaim_source(&self) -> Option<DrumVstLiveSource> {
-        None
+        let mut source = self.returned.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        while source.preview_rx.try_pop().is_some() {}
+        Some(source)
     }
 
     pub fn preview(&self, note: u8, velocity: u8) {
@@ -222,6 +231,50 @@ pub struct DrumVstLiveSource {
     /// `(play position at the end of the last block, timeline ms fired up to)`. Kept across
     /// `reset()` so a forward jump shorter than the plug-in latency does not fire cues twice.
     fired_until: Option<(f64, f64)>,
+    /// Where the source goes when its audio output ends. Gone when the kit was unloaded.
+    returns_to: Weak<Mutex<Option<DrumVstLiveSource>>>,
+}
+
+impl std::fmt::Debug for DrumVstLiveSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrumVstLiveSource").finish_non_exhaustive()
+    }
+}
+
+/// Stands in for the instrument in a source that was handed back.
+struct NoInstrument;
+
+impl DrumBlockProcessor for NoInstrument {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[ShmEvent], _left: &mut [f32], _right: &mut [f32]) -> bool {
+        false
+    }
+}
+
+impl Drop for DrumVstLiveSource {
+    /// Hands the source back while the kit is loaded. No source is dropped while an output plays.
+    fn drop(&mut self) {
+        let Some(returned) = self.returns_to.upgrade() else {
+            return;
+        };
+        self.reset();
+        let emptied = Self {
+            processor: Box::new(NoInstrument),
+            enabled: Arc::clone(&self.enabled),
+            schedule: Arc::clone(&self.schedule),
+            choke_groups: Arc::clone(&self.choke_groups),
+            preview_rx: spsc_ring().1,
+            events: Vec::new(),
+            active_releases: Vec::new(),
+            midi_state: MidiStateTracker::new(),
+            was_enabled: false,
+            needs_reset: false,
+            last_block_end_ms: None,
+            fired_until: None,
+            returns_to: Weak::new(),
+        };
+        let source = std::mem::replace(self, emptied);
+        *returned.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
 }
 
 impl DrumVstLiveSource {

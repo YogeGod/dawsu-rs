@@ -92,6 +92,16 @@ impl Application {
             self.move_drum_rows_to_osu_lanes(kit, true);
         }
     }
+
+    /// Gives the drum instrument of the audio output that ended to the new one.
+    pub(crate) fn reattach_drum_vst_for_new_audio(&self) {
+        if let Some(audio) = &self.playback.audio
+            && let Some(source) = self.plugins.drum_vst.as_ref().and_then(drum_vst::DrumVstLiveHandle::reclaim_source)
+        {
+            audio.set_live_source(Some(Box::new(source)));
+        }
+    }
+
     pub(crate) fn clear_live_drum_vst(&mut self) {
         self.jobs.async_jobs.vst3_pack_preview.unload_kit();
         if let Some(a) = &self.playback.audio {

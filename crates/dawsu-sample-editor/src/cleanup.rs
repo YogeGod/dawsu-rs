@@ -6,7 +6,7 @@ use crate::layer::blend_layers;
 use crate::pitch_time::apply_pitch_and_time;
 use crate::recipe::{FadeCurve, NormalizeMode, SampleEditRecipe};
 use crate::resample::{SampleEditError, sanitize_and_prepare};
-use dawsu_audio::{AudioClip, true_peak_4x_interleaved};
+use dawsu_audio::{AudioClip, true_peak_4x_full};
 
 /// Leading silence detection threshold: -60 dBFS.
 const LEADING_SILENCE_LINEAR: f32 = 0.001;
@@ -186,19 +186,11 @@ pub fn finalize_post_fx(pre: PreFxSample, processed_clip: Option<AudioClip>, rec
         NormalizeMode::TruePeakOsuSafe => {
             let target_db = recipe.normalize_target_db.min(OSU_SAFE_TRUE_PEAK_DB);
             let target = db_to_linear(target_db);
-            let tp = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
+            let tp = true_peak_4x_full(&samples, ch, 0, out_frames);
             if tp > SILENT_OUTPUT_LINEAR {
                 let scale = target / tp;
                 for s in &mut samples {
                     *s *= scale;
-                }
-                // Second refinement pass in case scaling pushed sample peak across the 0.65 FIR gate.
-                let tp2 = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
-                if tp2 > target && tp2 > SILENT_OUTPUT_LINEAR {
-                    let refine = target / tp2;
-                    for s in &mut samples {
-                        *s *= refine;
-                    }
                 }
             }
         }
@@ -217,7 +209,7 @@ pub fn finalize_post_fx(pre: PreFxSample, processed_clip: Option<AudioClip>, rec
     }
 
     let sp = sample_peak(&samples);
-    let tp = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
+    let tp = true_peak_4x_full(&samples, ch, 0, out_frames);
     let rms = compute_rms(&samples);
     let clip = AudioClip { samples, channels: ch, sample_rate: sr };
     let metrics = SampleMetrics {
@@ -375,7 +367,7 @@ fn apply_safety_limiter(samples: &mut [f32], channels: usize, frames: usize, cei
             *s = shaped.copysign(*s);
         }
     }
-    let tp = true_peak_4x_interleaved(samples, channels, 0, frames);
+    let tp = true_peak_4x_full(samples, channels, 0, frames);
     if tp > ceiling && tp.is_finite() {
         let scale = (ceiling * 0.999) / tp;
         for s in samples.iter_mut() {
