@@ -222,7 +222,8 @@ fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
     // A failing replacement load must not wipe the saved Drum VST3 choice or preset.
     let generation = app.spawn_load_drum_vst(PathBuf::from("other-missing.vst3"), None);
     wait_drum_vst(&mut app);
-    assert!(app.poll_drum_vst_load(generation).is_some_and(|loaded| loaded.is_err()));
+    assert_eq!(app.plugins.drum_vst_generation, generation);
+    assert!(app.jobs.async_jobs.drum_vst_load_result.take().is_some_and(|loaded| loaded.is_err()), "it was tried and failed");
     assert_eq!(project::Project::load(&root, None, &canonical).unwrap().settings.drum_vst, Some(saved_vst.clone()));
 
     // Saving other session changes while the Drum VST3 is unavailable keeps it intact.

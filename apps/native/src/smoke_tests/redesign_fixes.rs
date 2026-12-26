@@ -156,6 +156,8 @@ fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
     h.run_steps(2);
     let set_after = h.state().app.slider_body_info(0).unwrap().set;
     assert_ne!(set_after, set_before, "the Slide set pill changes the selected slider's set");
+    let row_h = crate::slider_lanes::lane_h(&h.state().app);
+    assert!((row_h - h.state().app.row_height().clamp(24.0, 30.0)).abs() < 0.01, "the rows take the lanes' height");
 }
 
 /// The corner left of the ruler was empty: it holds Lane options (opened under it) and Add lane.

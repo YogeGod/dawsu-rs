@@ -1850,17 +1850,21 @@ Mode:0
     }
 
     #[test]
-    fn without_a_project_a_loose_placement_is_refused_by_name() {
-        let f = fixture("links-no-project-loose");
-        let mut app = app(&f);
-        let map = open(&mut app, &f.map);
-        app.seek(1500.0);
-        app.place_sound_set_file(&map, &f.set).unwrap();
-        app.doc_session.project = None;
-        app.save_with_backups(f.scratch.path("backups"));
-        wait(&mut app);
-        assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("Saved hit links need a writable editor project")), "{:?}", app.shell.error);
-        assert_eq!(std::fs::read(&f.map).unwrap(), MAP);
+    fn without_a_project_a_placement_is_refused_by_name() {
+        // On the circle, and beside every object.
+        for time in [1000.0, 1500.0] {
+            let f = fixture("links-no-project");
+            let mut app = app(&f);
+            let map = open(&mut app, &f.map);
+            app.seek(time);
+            app.place_sound_set_file(&map, &f.set).unwrap();
+            app.doc_session.project = None;
+            app.save_with_backups(f.scratch.path("backups"));
+            wait(&mut app);
+            let error = app.shell.error.as_deref();
+            assert!(error.is_some_and(|e| e.contains("Saved hit links need a writable editor project")), "at {time} ms: {error:?}");
+            assert_eq!(std::fs::read(&f.map).unwrap(), MAP, "at {time} ms");
+        }
     }
 
     /// A circle and a slider, with a green line 3 ms after the slider's tail: it sits inside the

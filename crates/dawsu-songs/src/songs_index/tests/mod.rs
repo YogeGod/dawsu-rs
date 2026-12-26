@@ -300,6 +300,11 @@ fn header_scanner_handles_section_order_and_non_utf8_legacy_bytes() {
     assert_eq!(set.diffs.len(), 1);
     assert_eq!(set.diffs[0].mode, 2);
 
+    // A second difficulty of the mapset has a mode of its own.
+    fs::write(map_folder.join("Another.osu"), "[General]\nMode: 1\n[Metadata]\nTitle:Freedom Dive\nArtist:xi\nVersion:Another\nBeatmapSetID:42000\n").unwrap();
+    let modes: Vec<_> = scan().mapsets[0].entry.diffs.iter().map(|d| (d.version.clone(), d.mode)).collect();
+    assert_eq!(modes, [("Another".to_string(), 1), ("Four Dimensions".to_string(), 2)]);
+
     // Also test parallel path (> PARALLEL_THRESHOLD folders).
     for i in 0..20 {
         let dir = songs_dir.join(format!("10{i:02} Parallel - Map {i}"));

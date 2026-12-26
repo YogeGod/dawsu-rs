@@ -41,6 +41,7 @@ pub(super) fn show_library(harness: &mut Harness<'_, Native>, scratch: &Scratch,
     });
     harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
     let cache = MediaPoolIndex::cache_file_path(lib, &scratch.path("data/media-pool"));
+    assert_eq!(cache.parent(), Some(scratch.path("data/media-pool").as_path()), "never in the mapper's own data folder");
     step_until(harness, Duration::from_secs(5), |_| cache.is_file());
     harness.run_steps(3);
 }

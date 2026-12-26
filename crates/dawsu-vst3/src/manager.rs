@@ -569,7 +569,7 @@ mod tests {
             assert_eq!(out.sample_rate, sample_rate);
             assert!((out.peak - 0.5).abs() < 1e-6);
             assert!(!out.truncated);
-            assert!(path.is_file());
+            assert_eq!(fs::read(&path).unwrap()[24..28], sample_rate.to_le_bytes(), "the rate in the file");
         }
     }
 

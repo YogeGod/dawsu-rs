@@ -26,7 +26,7 @@ pub(crate) fn interrupted(folder: &Path) -> String {
 pub(crate) const INTERRUPTED: &str = "Interrupted mapset change";
 
 pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
-    let (file, marker) = acquire_for_save(data, folder, true)?;
+    let (file, marker) = acquire_for_save(data, folder)?;
     if marker.try_exists().map_err(err)? {
         return Err(interrupted(folder));
     }
@@ -34,16 +34,12 @@ pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> 
 }
 
 // Only Save can validate a previous Save journal. Other writers use lock.
-pub(crate) fn acquire_for_save(data: &Path, folder: &Path, wait: bool) -> Result<(std::fs::File, PathBuf), String> {
+pub(crate) fn acquire_for_save(data: &Path, folder: &Path) -> Result<(std::fs::File, PathBuf), String> {
     let dir = data.join("mapset-locks");
     std::fs::create_dir_all(&dir).map_err(err)?;
     let path = dir.join(mapset_key(&folder.canonicalize().map_err(err)?));
     let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).map_err(err)?;
-    if wait {
-        file.lock().map_err(err)?;
-    } else {
-        file.try_lock().map_err(err)?;
-    }
+    file.lock().map_err(err)?;
     Ok((file, path.with_extension("journal")))
 }
 

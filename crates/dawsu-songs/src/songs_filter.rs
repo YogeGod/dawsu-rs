@@ -715,9 +715,9 @@ pub(crate) mod filter_tests {
         let idx = fixture();
         let out = run(&idx, "stars>5", &opts());
         assert_eq!(cards(&out), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
-        // The mapset panel still gets every difficulty, the shown ones first.
-        let all: Vec<&str> = out.row(0).unwrap().difficulties().map(|d| d.entry.version.as_str()).collect();
-        assert_eq!(all, ["Expert", "Easy", "Oni"]);
+        // The mapset panel still gets every difficulty with its stars, the shown ones first.
+        let all: Vec<_> = out.row(0).unwrap().difficulties().map(|d| (d.entry.version.as_str(), d.shown, d.stars)).collect();
+        assert_eq!(all, [("Expert", true, 6.8), ("Easy", false, 2.1), ("Oni", false, 4.5)]);
         assert_eq!(cards(&run(&idx, "camellia expert", &opts())), ["Ghost: Expert"]);
         assert_eq!(cards(&run(&idx, "かめりあ", &opts())), ["Ghost: Easy, Expert, Oni"]);
         assert_eq!(cards(&run(&idx, "42000", &opts())), ["Freedom Dive: Four Dimensions, 7K Another"]);

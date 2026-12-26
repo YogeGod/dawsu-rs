@@ -8,20 +8,14 @@ use std::path::{Path, PathBuf};
 
 pub(super) const CORPUS_DIR: &str = r"E:\GitHub\dawsu-hitsounding-editor\corpus";
 
+/// Empty without a corpus. A corpus that cannot be read fails.
 pub(super) fn corpus_osu_files() -> Vec<PathBuf> {
-    let root = Path::new(CORPUS_DIR);
-    if !root.is_dir() {
-        return Vec::new();
-    }
-    let mut files = Vec::new();
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("osu") {
-                files.push(path);
-            }
-        }
-    }
+    let entries = match fs::read_dir(CORPUS_DIR) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        entries => entries.unwrap_or_else(|error| panic!("{CORPUS_DIR}: {error}")),
+    };
+    let mut files: Vec<PathBuf> = entries.map(|entry| entry.unwrap_or_else(|error| panic!("{CORPUS_DIR}: {error}")).path()).collect();
+    files.retain(|path| path.extension().is_some_and(|extension| extension == "osu"));
     files.sort();
     files
 }

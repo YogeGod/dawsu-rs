@@ -894,7 +894,7 @@ Version: Normal
     }
 
     #[test]
-    fn a_failed_explicit_drum_vst_load_keeps_the_saved_session_as_the_sync_load_does() {
+    fn a_drum_vst_that_never_loaded_does_not_become_the_sessions_one() {
         let scratch = Scratch::new("slice0-drum-vst-load-fail");
         let map = scratch.path("Normal.osu");
         std::fs::write(&map, MINIMAL_MAP).unwrap();

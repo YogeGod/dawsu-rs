@@ -244,6 +244,11 @@ fn an_export_reads_as_the_notes_its_mappings_page_shows() {
     ] {
         assert_eq!(kit[name], Some(note), "{name}");
     }
+    // They become rows too: "Edge Closed" is no choke.
+    let rows: Vec<_> = kit_rows(&ggd_kit(&p4_invasion()).unwrap(), false).into_iter().map(|r| (r.name, r.note)).collect();
+    for (name, note) in [("Kick", 24), ("Edge Closed", 44), ("Main Crash L", 52), ("Stack", 78)] {
+        assert!(rows.contains(&(name.to_string(), note)), "{name}: {rows:?}");
+    }
 }
 
 #[test]

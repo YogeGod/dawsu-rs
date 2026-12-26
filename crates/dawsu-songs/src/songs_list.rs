@@ -117,8 +117,12 @@ mod tests {
 
     #[test]
     fn a_row_has_length_and_bpm_from_osu_db_only() {
-        let list = SongsList::new(fixture(), "", &SongsFilterOptions::default(), &[], 0);
-        // Its other difficulty is 120,000 ms long.
+        let mut index = fixture();
+        // Its first difficulty is the shorter one (120,000 ms), and slower here.
+        let set = &mut Arc::make_mut(&mut index).mapsets[1];
+        assert_eq!(set.entry.diffs[0].version, "7K Another");
+        set.diff_stats[0].bpm = 111.11;
+        let list = SongsList::new(index, "", &SongsFilterOptions::default(), &[], 0);
         let dive = list.row(1).unwrap();
         assert_eq!((dive.entry().title.as_str(), dive.length_ms(), dive.bpm()), ("Freedom Dive", Some(260_000.0), Some(222.22)));
         assert_eq!(dive.folder_path(), PathBuf::from("Songs").join("42000 xi - Freedom Dive"));
