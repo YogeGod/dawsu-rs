@@ -671,7 +671,7 @@ mod tests {
             engine.set_fx_graph(graph(if name == "reference" { LONG } else { 0 }));
             engine.play(true);
             let mut out = vec![0.0; RATE * 8 * 2];
-            for (block, buf) in out.chunks_exact_mut(512 * 2).enumerate() {
+            for (block, buf) in out.as_chunks_mut::<{ 512 * 2 }>().0.iter_mut().enumerate() {
                 // Stand in for the application's poll and swap. The broken graph stays in use.
                 if block * 512 == 2 * RATE && name == "new" {
                     engine.set_fx_graph(graph(LONG));
