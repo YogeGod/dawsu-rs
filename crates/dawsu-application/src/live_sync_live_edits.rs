@@ -454,9 +454,9 @@ impl Application {
             let i = edit.body_idx;
             let body = &hits.bodies()[i];
             if edit.is_empty() {
+                doc.delivery.body_report(i, body.state(), &body.state());
                 if doc.delivery.protected_bodies.contains(&i) {
                     doc.delivery.observed_bodies.insert(i, body.state());
-                    doc.delivery.body_report(i, body.state(), &body.state());
                     observed = true;
                 }
                 return false;
@@ -796,6 +796,17 @@ SliderTickRate: 1
         assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
         app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
         assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
+    }
+
+    #[test]
+    fn a_slider_conflict_ends_when_both_agree_before_a_save() {
+        let scratch = Scratch::new("agreed-body");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        set_drum_body(&mut app);
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1, "Drum here, Normal in osu!");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! has Drum too now");
     }
 
     #[test]

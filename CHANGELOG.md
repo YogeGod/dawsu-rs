@@ -10,7 +10,7 @@
 - **A folded lane takes its layers along.** Select, Erase, **M** and **S** on the row reach the hits of the layers too. A click on its name selects the layers as well, so **−** then asks to remove them all.
 - **Edit range… works on the rows you marked** with the Range tool. Before, it counted the lanes in another order than the screen shows, so it copied, moved or deleted nothing, or the hits of other lanes.
 - **A box takes only the lanes it covers**, with Select and with Range. Before, a box that started on a folder such as **Soft** also took every lane above it. A box or a hit that you drag down into the volume lane stays on the last lane you see, also when some lanes are hidden.
-- **With Default hitsounding on, the skin hits keep their volume** when you copy, move or quantize a hit of your own samples onto them, or give it another sample set.
+- **With Default hitsounding on, the volume that is there stays** when you duplicate, repeat, copy, move or quantize hits onto other hits, as with Paste. Before, the hits there took over the volume of the new ones.
 - **Several hits or sliders change together.** Enter in the **Vol** field gives every selected hit the volume, also when the first one has it already. A double-click on one of several selected sliders changes all of them. A Shift-click on the tail of a slider no longer deselects it.
 - **Redo stays** after a click on a knob of the Sample Editor that changes nothing, after a paste where every hit is there already, and after **Keep dawsu!** in Live Sync.
 - **One notch of the mouse wheel is one step** on the knobs, the EQ and the waveform of the Sample Editor. Before, one notch was several steps, and the page scrolled away under the pointer.

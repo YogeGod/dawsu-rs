@@ -556,6 +556,7 @@ impl Composer {
             let mut touched: std::collections::BTreeMap<usize, (bool, i32)> = std::collections::BTreeMap::new();
             for (moment_idx, old_lane, new_lane, vol, color, strike) in &moves {
                 let id = MomentId(*moment_idx);
+                let was_skin = default_mode::is_default_skin_lane(hits, old_lane);
                 hits.remove_hit(id, old_lane);
                 if !hits.moment(id).has_hit(new_lane) {
                     hits.add_hit_with_volume_and_color(id, new_lane.clone(), *vol, color.as_deref());
@@ -563,7 +564,7 @@ impl Composer {
                         hits.set_strike(id, new_lane, strike.clone());
                     }
                 }
-                if !default_mode::is_default_skin_lane(hits, new_lane) {
+                if !was_skin && !default_mode::is_default_skin_lane(hits, new_lane) {
                     continue; // The skin hits there stay as they are.
                 }
                 let is_addition = matches!(new_lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. });

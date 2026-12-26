@@ -5,7 +5,7 @@ use dawsu_hitsounding::{Hitsounds, MomentId};
 /// Whether moment `id` already has the hit a paste of `lane` would place. In default mode a skin
 /// lane is the canonical index-0 lane, and an index-1 skin hit of the same set and sound is the
 /// same default hit.
-fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mode: bool) -> bool {
+pub(crate) fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mode: bool) -> bool {
     let moment = h.moment(id);
     match *lane {
         SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, lane) => {

@@ -1078,8 +1078,46 @@ mod tests {
         copy(&mut c, &normal);
         assert_eq!(at_1500(&c), there, "a hit that is there already keeps its volume");
 
-        c.selected.replace([crate::HitKey { moment: 1, lane: custom }]);
+        // A skin hit takes over the volume of the skin hits that are there, as with Paste.
+        let clap = canonical_default_lane(SampleSet::Normal, Hitsound::Clap);
+        c.apply("fixture", |hits| {
+            hits.add_hit_with_volume(MomentId(0), clap.clone(), 95);
+        });
+        copy(&mut c, &clap);
+        assert_eq!(at_1500(&c).iter().map(|(_, volume)| *volume).collect::<Vec<_>>(), [60, 60, 90]);
+
+        c.selected.replace([crate::HitKey { moment: 1, lane: custom.clone() }]);
         assert!(c.set_selection_sample_set(SampleSet::Drum));
-        assert_eq!(at_1500(&c).iter().map(|(_, volume)| *volume).collect::<Vec<_>>(), [60, 90], "another set for the custom hit only");
+        assert_eq!(at_1500(&c).iter().map(|(_, volume)| *volume).collect::<Vec<_>>(), [60, 60, 90], "another set for the custom hit only");
+
+        // Where nothing is yet, each hit keeps its own volume, whichever comes first.
+        for lanes in [[custom.clone(), normal.clone()], [normal.clone(), custom.clone()]] {
+            let mut c = test_composer();
+            c.apply("fixture", |hits| {
+                hits.add_hit_with_volume(MomentId(0), custom.clone(), 90);
+            });
+            c.selected.replace(lanes.map(|lane| crate::HitKey { moment: 0, lane }));
+            assert!(c.move_selection_start(5000.0));
+            let m = c.hitsounds().moments().iter().find(|m| m.time().ms() == 5000.0).unwrap();
+            assert_eq!([&normal, &custom].map(|lane| m.hit_volume(lane)), [60, 90]);
+        }
+    }
+
+    #[test]
+    fn a_skin_hit_that_becomes_a_file_leaves_the_other_skin_hits_a_hitnormal() {
+        // Index 1 without a file plays the skin. Only drum-hitnormal.wav is there.
+        let raw = "osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,1,1,60,1,0\r\n[HitObjects]\r\n256,192,1000,1,8,0:0:0:0:\r\n";
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let Decompiled::Done(hits) = decompile(&file, &["drum-hitnormal.wav".into()], &|| false, &mut |_, _| {}) else { panic!("decompile") };
+        let mut c = Composer::new(hits);
+        c.default_hitsound_mode = true;
+        let index_1 = |set, role| SampleIdentity::Standard { set, sound: Sound::Hit(role), index: dawsu_foundation::CustomIndex::new(1) };
+        let normal = index_1(SampleSet::Normal, Hitsound::Normal);
+        assert!(c.hitsounds().moments()[0].has_hit(&normal), "{:?}", c.hitsounds().moments()[0].hits().collect::<Vec<_>>());
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal }]);
+        assert!(c.set_selection_sample_set(SampleSet::Drum));
+        let hits = c.hitsounds();
+        let skin: Vec<_> = hits.moments()[0].hits().filter(|lane| is_default_skin_lane(hits, lane)).collect();
+        assert!(skin.iter().any(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })), "{skin:?}");
     }
 }

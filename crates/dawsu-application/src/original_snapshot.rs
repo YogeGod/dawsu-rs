@@ -830,6 +830,11 @@ mod tests {
             let osu = mapset.join("DiffA.osu");
             std::fs::write(&osu, text(first, old_hit)).unwrap();
             assert!(capture_once(&data, &mapset).unwrap());
+            // Its name has other capitals now, which Linux takes for another name.
+            let osu = {
+                std::fs::rename(&osu, mapset.join("diffa.osu")).unwrap();
+                mapset.join("diffa.osu")
+            };
             std::fs::write(&osu, text(before, new_hit)).unwrap();
             assert_eq!(restore(&data, &mapset), Ok(1));
             // As after an upload in osu! and a Save in dawsu!.

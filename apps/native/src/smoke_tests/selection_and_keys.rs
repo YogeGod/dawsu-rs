@@ -126,14 +126,25 @@ fn a_hit_dragged_into_the_volume_lane_lands_in_the_last_lane_on_the_screen() {
         ref other => panic!("no lane: {other:?}"),
     };
     let (from, to) = (lane(&h, last - 1), lane(&h, last));
-    assert_eq!(h.state_mut().app.paint_hits_on_lane(from, 3000.0, 3000.0), 1);
     h.state_mut().app.set_tool(ToolKind::Select);
-    h.run_steps(2);
-    let (start, end) = (place(&h, last - 1, 3000.0), place(&h, last + 1, 3500.0));
-    super::drag(&mut h, eframe::egui::PointerButton::Primary, start, end);
-    let composer = &h.state().app.document().unwrap().composer;
-    let moved = composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3500.0).abs() < 1.0).expect("the hit moved in time");
-    assert_eq!([from, to].map(|row| moved.has_hit(&composer.lanes[row])), [false, true]);
+    for (fast, ms) in [(false, 3000.0), (true, 3250.0)] {
+        assert_eq!(h.state_mut().app.paint_hits_on_lane(from, ms, ms), 1);
+        h.run_steps(2);
+        let (start, end) = (place(&h, last - 1, ms), place(&h, last + 1, ms + 500.0));
+        if fast {
+            // The last way of the mouse and the release come in one frame.
+            h.input_mut().events.push(Event::PointerMoved(start));
+            press(&mut h, start, true);
+            h.input_mut().events.push(Event::PointerMoved(end));
+            press(&mut h, end, false);
+            h.run_steps(2);
+        } else {
+            super::drag(&mut h, eframe::egui::PointerButton::Primary, start, end);
+        }
+        let composer = &h.state().app.document().unwrap().composer;
+        let moved = composer.hitsounds().moments().iter().find(|m| (m.time().ms() - ms - 500.0).abs() < 1.0);
+        assert_eq!(moved.map(|m| [from, to].map(|row| m.has_hit(&composer.lanes[row]))), Some([false, true]), "in one frame: {fast}");
+    }
 }
 
 #[test]
@@ -154,17 +165,22 @@ fn a_box_takes_the_lanes_it_covers_and_no_others() {
         HeaderRow::Lane(i) => h.state().app.document().unwrap().composer.lanes[h.state().lanes.rows[i].scene_row].clone(),
         ref other => panic!("no lane: {other:?}"),
     };
-    // From the folder down and up, down and back up over it, and from the last lane but one into the volume lane.
-    let boxes: [(&[usize], &[usize]); 4] = [
+    // From the folder down and up, down and back to it or up over it, and from the last lane but one into the volume lane.
+    let boxes: [(&[usize], &[usize]); 5] = [
         (&[folder, folder + 2], &[folder + 1, folder + 2]),
         (&[folder, folder - 2], &[folder - 2, folder - 1]),
+        (&[folder, folder + 1, folder], &[]),
         (&[folder, folder + 1, folder - 1], &[folder - 1]),
         (&[last - 1, last + 1], &[last - 1, last]),
     ];
-    for tool in [ToolKind::Select, ToolKind::Range] {
+    // Ramp works as Select on the lanes, but no box of it starts on a folder.
+    for tool in [ToolKind::Select, ToolKind::Range, ToolKind::Ramp] {
         h.state_mut().app.set_tool(tool);
         h.run_steps(2);
         for (way, covered) in boxes {
+            if tool == ToolKind::Ramp && way[0] == folder {
+                continue;
+            }
             let mut at = place(&h, way[0], 2800.0);
             h.input_mut().events.push(Event::PointerMoved(at));
             press(&mut h, at, true);
@@ -184,6 +200,26 @@ fn a_box_takes_the_lanes_it_covers_and_no_others() {
             assert_eq!(taken, expected, "{tool:?} over the rows {way:?}");
         }
     }
+
+    // The lanes scroll while the box is open: it still starts on its folder.
+    h.state_mut().app.set_tool(ToolKind::Range);
+    let (from, to) = (place(&h, folder, 2800.0), place(&h, folder + 3, 3200.0));
+    h.input_mut().events.push(Event::PointerMoved(from));
+    press(&mut h, from, true);
+    h.input_mut().events.push(Event::PointerMoved(to));
+    h.step();
+    h.state_mut().view.row_scroll = h.state().view.drop_geom.row_h;
+    h.run_steps(2);
+    let folder_y = place(&h, folder, 2800.0).y;
+    let boxed = |shape: &Shape| matches!(shape, Shape::Rect(r) if (r.rect.left() - from.x).abs() < 1.0 && (r.rect.right() - to.x).abs() < 1.0 && (r.rect.top() - folder_y).abs() < 1.0);
+    assert!(shapes(&h).any(boxed), "no box from the folder at {folder_y}");
+    press(&mut h, to, false);
+
+    // Then a filter hides every lane.
+    h.state_mut().lane_options.used = Some(Default::default());
+    h.input_mut().events.push(Event::PointerMoved(from));
+    h.run_steps(3);
+    assert!(h.state().lanes.header.len() < folder);
 }
 
 #[test]
