@@ -1205,4 +1205,54 @@ mod tests {
         fx_muted.render(&mut fx_out, 2);
         assert_eq!(fx_muted.stretcher.prime_count(), 0, "FX graph path must skip stretcher when song_gain == 0.0");
     }
+
+    #[test]
+    fn one_output_channel_plays_the_average_of_both_sides() {
+        struct Nothing;
+        impl AudioEffectProcessor for Nothing {
+            fn process_block(&mut self, _: &mut [f32], _: &mut [f32], _: u32, _: bool, _: f64, _: f64, _: bool) {}
+        }
+        type Start<'a> = &'a dyn Fn(&mut Mixer, Arc<AudioClip>);
+        let hit = |mixer: &mut Mixer, clip, sides| {
+            mixer.cues = vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: STRIP_DRY, shape: Shape { sides, cut_ms: None } }];
+        };
+        let play = |start: Start, frame: &[f32], with_effect: bool| {
+            let mut mixer = Mixer::new(1000);
+            mixer.limiter_enabled = false;
+            mixer.playing = true;
+            if with_effect {
+                let strips = vec![
+                    FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                    FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                    FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                    FxStripSpec { id: STRIP_MASTER, inserts: vec![FxInsertSpec::new(Box::new(Nothing))], outputs: vec![] },
+                ];
+                mixer.set_fx_graph(Some(Box::new(MixerFxGraph::new(1000, strips).unwrap())));
+            }
+            start(&mut mixer, Arc::new(AudioClip { samples: frame.repeat(8), channels: frame.len(), sample_rate: 1000 }));
+            let mut out = [0.0_f32; 4];
+            mixer.render(&mut out, 1);
+            (out[1] * 1000.0).round() / 1000.0
+        };
+        let song = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.song = Some(clip);
+        let audition = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.audition(clip, 1.0);
+        let listen = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.listen(Some(clip));
+        let plain_hit = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 1.0]);
+        let quieter_right = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 0.5]);
+        let (right, mono): (&[f32], &[f32]) = (&[0.0, 0.8], &[0.8]);
+        let cases: [(&str, Start, &[f32], f32); 9] = [
+            ("song", &song, right, 0.4),
+            ("hit", &plain_hit, right, 0.4),
+            ("hit with a quieter right side", &quieter_right, right, 0.2),
+            ("audition", &audition, right, 0.4),
+            ("Listen", &listen, right, 0.4),
+            ("mono song", &song, mono, 0.8),
+            ("mono hit", &plain_hit, mono, 0.8),
+            ("mono audition", &audition, mono, 0.8),
+            ("mono Listen", &listen, mono, 0.8),
+        ];
+        let heard: Vec<_> = cases.iter().map(|(name, start, frame, _)| (*name, play(*start, frame, false), play(*start, frame, true))).collect();
+        let expected: Vec<_> = cases.iter().map(|(name, _, _, loud)| (*name, *loud, *loud)).collect();
+        assert_eq!(heard, expected, "without and with an effect");
+    }
 }
