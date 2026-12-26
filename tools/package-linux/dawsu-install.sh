@@ -5,12 +5,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 local_dir=~/.local
 share_dir=${local_dir}/share
 
-if [ ! -d "$share_dir" ]; then
-  mkdir -pv "$share_dir"
-fi
-
 create_desktop() {
-    desktop_dir=${share_dir}/applications
+    # The desktop looks for start menu entries where XDG_DATA_HOME points, when that is set.
+    desktop_dir=${XDG_DATA_HOME:-$share_dir}/applications
     dawsu_desktop_script=dawsu-create-desktop.sh
     dawsu_desktop_file=dawsu.desktop
 
@@ -29,35 +26,26 @@ create_desktop() {
         update-desktop-database "$desktop_dir"
     else
         echo "Copying desktop entry (desktop-file-utils is not installed)"
-        mkdir -p "$desktop_dir"
-        cp -f "$dawsu_desktop_file" "${desktop_dir}/"
+        install -Dm644 "$dawsu_desktop_file" "${desktop_dir}/${dawsu_desktop_file}"
     fi
 
     echo "Created desktop entry successfully in ${desktop_dir}/${dawsu_desktop_file}"
 }
 
+# `install` makes the folders and replaces a link instead of the file behind it.
 install_icon() {
     icon_dir=${share_dir}/icons
     icon_file=dawsu.png
 
-    if [ ! -d "$icon_dir" ]; then
-        mkdir -v "$icon_dir"
-    fi
-
-    cp -f $icon_file "${icon_dir}/${icon_file}"
+    install -Dm644 $icon_file "${icon_dir}/${icon_file}"
 
     echo "Installed icon successfully in ${icon_dir}/${icon_file}"
 }
 
 copy_binary() {
     dawsu_dir=${share_dir}/dawsu
-    dawsu_file_dir=bin/
 
-    if [ ! -d "$dawsu_dir" ]; then
-        mkdir -v "$dawsu_dir"
-    fi
-
-    cp -rf "${dawsu_file_dir}/." "${dawsu_dir}/"
+    install -Dm755 bin/dawsu.bin "${dawsu_dir}/dawsu.bin"
 
     echo "Installed binary successfully in $dawsu_dir"
 }
@@ -66,11 +54,7 @@ install_dawsu() {
     binary_dir=${local_dir}/bin
     script_file=dawsu
 
-    if [ ! -d "$binary_dir" ]; then
-        mkdir -pv "$binary_dir"
-    fi
-
-    cp -f $script_file "${binary_dir}/${script_file}"
+    install -Dm755 $script_file "${binary_dir}/${script_file}"
 
     echo "Installed dawsu successfully in ${binary_dir}/${script_file}"
 }
