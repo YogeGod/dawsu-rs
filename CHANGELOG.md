@@ -4,9 +4,13 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.4 (2026-12-27)
+
 - **Revert mapset to original… works after you uploaded the map.** The old hits come back, and the map keeps the ids that osu! gave it. Before, dawsu! said that the mapset looks like a different download.
 - **The number pad has its own keys on Windows**, with Num Lock on. Numpad 0 stops playback, Numpad 1 and 2 jump to the left and right locator, and with Ctrl they set them, as the list of shortcuts says. Before, they counted as the 0, 1 and 2 above the letters. Numpad 3 to 9 still count as these digits, until you give them a command in **Preferences**. In Keysounds, 1 and 2 do too.
-- **Clear curve works for one difficulty of a Shared Base.** Click the difficulty, then **Clear curve**: it keeps its volumes, and the others follow the curve for all. A line above the curve says whose curve you see.
+- **Clear curve works for one difficulty of a Shared Base.** Click the difficulty, then **Clear curve**: it keeps its volumes, and the others follow the curve for all. A line above the curve says whose curve you see. If you go back to beta 3, an Export there adds one green line at −1 ms to such a difficulty.
 - **A folded lane takes its layers along.** Select, Erase, **M** and **S** on the row reach the hits of the layers too. A click on its name selects the layers as well, so **−** then asks to remove them all.
 - **Edit range… works on the rows you marked** with the Range tool. Before, it counted the lanes in another order than the screen shows, so it copied, moved or deleted nothing, or the hits of other lanes.
 - **A box takes only the lanes it covers**, with Select and with Range. Before, a box that started on a folder such as **Soft** also took every lane above it. A box or a hit that you drag down into the volume lane stays on the last lane you see, also when some lanes are hidden.
