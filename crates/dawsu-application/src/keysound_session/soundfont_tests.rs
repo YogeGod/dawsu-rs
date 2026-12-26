@@ -30,6 +30,22 @@ fn loading_an_sfz_names_its_missing_samples() {
     }
 }
 
+/// What the window says about `Piano.sfz` after an export.
+fn warnings_of_an_export(app: &mut Application, kind: &str) -> Vec<String> {
+    app.spawn_keysounds_bounce(json!({ "kind": kind }), false).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        app.poll();
+        if let Some(result) = app.take_keysounds_bounce_result() {
+            result.unwrap();
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{kind} did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    app.shell.warnings.iter().filter(|warning| warning.contains("Piano.sfz")).cloned().collect()
+}
+
 #[test]
 fn an_export_warns_once_about_an_sfz_with_missing_samples() {
     let cases: [(&[&str], Option<&str>); 4] = [
@@ -56,19 +72,21 @@ fn an_export_warns_once_about_an_sfz_with_missing_samples() {
                 track.instrument.soundfont_path = Some(path.to_string_lossy().into_owned());
             }
 
-            app.spawn_keysounds_bounce(json!({ "kind": kind }), false).unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-            loop {
-                app.poll();
-                if let Some(result) = app.take_keysounds_bounce_result() {
-                    result.unwrap();
-                    break;
-                }
-                assert!(std::time::Instant::now() < deadline, "{kind} did not finish");
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            let found: Vec<&str> = app.shell.warnings.iter().map(String::as_str).filter(|w| w.contains("Piano.sfz")).collect();
-            assert_eq!(found, Vec::from_iter(warning), "{kind}");
+            let found = warnings_of_an_export(&mut app, kind);
+            assert_eq!(found, Vec::from_iter(warning.map(str::to_owned)), "{kind}");
         }
     }
+}
+
+#[test]
+fn an_export_finds_samples_that_were_added_after_loading_the_sfz() {
+    let objects = "256,192,1000,1,0,0:0:0:0:\r\n";
+    let (scratch, _folder, mut app) = super::tests::setup_fixture("soundfont-added", "0,500,4,1,0,100,1,0", objects, Application::headless_with_projects);
+    let path = piano(&scratch, &["a.wav"]);
+    let track = app.keysounds_add_track("Piano", None);
+    handle(&mut app, &json!({ "kind": "load_soundfont", "trackId": track, "path": path.to_string_lossy() })).unwrap();
+    assert!(app.shell.status.ends_with("1 sample is missing: a.wav."), "{}", app.shell.status);
+    handle(&mut app, &json!({ "kind": "add_note", "trackId": track, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 })).unwrap();
+    fs::copy(scratch.path("tone.wav"), scratch.path("a.wav")).unwrap();
+    assert!(warnings_of_an_export(&mut app, "generate_keysounds").is_empty());
 }

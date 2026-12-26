@@ -65,6 +65,8 @@ pub(crate) struct PreparedKeysoundRenderJob {
 }
 
 pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[SampleManifestEntry]) -> Result<PreparedKeysoundRenderJob, String> {
+    // The mapper may have added the missing samples since: read those instruments again.
+    app.keysound.keysound_history.soundfont_cache.retain(|_, instrument| instrument.missing_samples().is_empty());
     let mut by_track: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (idx, entry) in manifest.iter().enumerate() {
         by_track.entry(entry.track_id).or_default().push(idx);
