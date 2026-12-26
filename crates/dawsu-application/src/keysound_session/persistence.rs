@@ -10,11 +10,13 @@ use dawsu_audio_instruments::{SampleInstrument, SamplerClip, SamplerNote};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome, replace};
 use dawsu_keysounding::KeysoundProject;
+use dawsu_keysounding::generate::SampleManifestEntry;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const MAX_DAWSUKS_BYTES: u64 = 16 * 1024 * 1024;
+/// For a file the mapper picks: as much as a session or a `.dawsuhs` project may hold.
+const MAX_DAWSUKS_BYTES: u64 = 192 * 1024 * 1024;
 
 /// Another window saved the keysounds of this difficulty since they were read here.
 const CHANGED: &str = "These keysounds changed on disk since you opened them. Use Save keysounds as… to keep yours, then open the difficulty again.";
@@ -62,6 +64,44 @@ pub(super) fn load_cached_soundfont(app: &mut Application, path: &Path) -> Resul
     app.keysound.keysound_history.soundfont_cache.insert(path.to_path_buf(), loaded.clone());
     app.warm_keysound_live_clips(path, &loaded);
     Ok(loaded)
+}
+
+/// The first two names, and `…` when there are more.
+fn first_names(missing: &[String]) -> String {
+    let more = if missing.len() > 2 { ", …" } else { "" };
+    format!("{}{more}", missing[..missing.len().min(2)].join(", "))
+}
+
+/// What the status line adds about samples that are not there.
+pub(super) fn missing_samples_status(missing: &[String]) -> String {
+    let names = first_names(missing);
+    match missing.len() {
+        0 => String::new(),
+        1 => format!(" 1 sample is missing: {names}."),
+        2 => format!(" 2 samples are missing: {names}."),
+        n => format!(" {n} samples are missing: {names}"),
+    }
+}
+
+/// Warns once about each instrument file that an export used and that lacks samples.
+pub(crate) fn warn_about_missing_samples(app: &mut Application, manifest: &[SampleManifestEntry]) {
+    for track in &app.keysound.keysounds.document.tracks {
+        let Some(path) = track.instrument.soundfont_path.as_deref().map(Path::new) else { continue };
+        let Some(instrument) = app.keysound.keysound_history.soundfont_cache.get(path) else { continue };
+        let missing = instrument.missing_samples();
+        if missing.is_empty() || !manifest.iter().any(|entry| entry.track_id == track.id) {
+            continue;
+        }
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let names = first_names(missing);
+        let warning = match missing.len() {
+            1 => format!("{file} lacks {names}. Notes that need it sound thinner or play the built-in synth."),
+            n => format!("{file} lacks {n} of its samples ({names}). Notes that need them sound thinner or play the built-in synth."),
+        };
+        if !app.shell.warnings.contains(&warning) {
+            app.shell.warnings.push(warning);
+        }
+    }
 }
 
 /// The SFZ samples one job has decoded, so notes that share a sample read its file once. A job keeps
@@ -163,9 +203,8 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
 
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);
+        // Save writes any size, so any size is read again.
         if bound.is_file()
-            && let Ok(meta) = std::fs::metadata(&bound)
-            && meta.len() <= MAX_DAWSUKS_BYTES
             && let Ok(raw_bytes) = std::fs::read(&bound)
             && let Ok(text) = std::str::from_utf8(&raw_bytes)
             && let Ok(loaded) = KeysoundProject::from_json(text)
@@ -340,4 +379,61 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         message.push_str(" Scan VST3 in the instrument menu looks for plug-ins again.");
     }
     Ok(message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keysound_session::handle;
+    use crate::keysound_session::tests::{poll_until_idle, setup_fixture};
+    use dawsu_test_support::Scratch;
+    use serde_json::json;
+
+    fn open_map(name: &str) -> (Scratch, Application) {
+        let (scratch, _, app) = setup_fixture(name, "0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:\r\n", Application::headless_with_projects);
+        (scratch, app)
+    }
+
+    /// What a sampler with a big library stores: 17 MB of base64 text.
+    fn big_settings() -> String {
+        "QUJD".repeat(17 * 1024 * 1024 / 4)
+    }
+
+    /// Without the settings in the message: they are 17 MB.
+    fn assert_track_has(app: &Application, settings: &str) {
+        let tracks = &app.keysound.keysounds.document.tracks;
+        assert_eq!(tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Lead"], "the tracks on the screen");
+        assert!(tracks[0].instrument.vst3_state_b64.as_deref() == Some(settings), "the plug-in settings of the track");
+    }
+
+    #[test]
+    fn a_track_with_big_plug_in_settings_is_there_after_save_and_reopen() {
+        let (scratch, mut app) = open_map("keysound-big-own");
+        let settings = big_settings();
+        handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        app.keysound.keysounds.document.tracks[0].instrument.vst3_state_b64 = Some(settings.clone());
+        handle(&mut app, &json!({ "kind": "save_dawsuks" })).unwrap();
+        let map = app.document().unwrap().path.clone();
+        drop(app);
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        poll_until_idle(&mut app);
+        assert_track_has(&app, &settings);
+    }
+
+    #[test]
+    fn a_keysound_file_with_big_plug_in_settings_is_copied_in() {
+        let (scratch, mut app) = open_map("keysound-big-picked");
+        let settings = big_settings();
+        let mut project = KeysoundProject::new("", "Mine");
+        project.document.add_track("Lead", 0, false);
+        project.document.tracks[0].instrument.vst3_state_b64 = Some(settings.clone());
+        let file = scratch.path("mine.dawsuks");
+        std::fs::write(&file, project.to_json().unwrap()).unwrap();
+
+        let opened = handle(&mut app, &json!({ "kind": "load_dawsuks", "path": file.to_string_lossy() }));
+        assert_eq!(opened.err(), None);
+        assert_track_has(&app, &settings);
+    }
 }

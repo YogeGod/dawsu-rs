@@ -197,6 +197,8 @@ impl PackDialog {
         self.commit();
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(state) = from.pop() else { return };
+        let shown = self.selected_row.and_then(|i| self.rows.get(i)).cloned();
+        let count_before = self.rows.len();
         to.push(std::mem::replace(&mut self.last, state));
         self.rows = self.last.rows.clone();
         self.edits = self.last.edits.clone();
@@ -204,6 +206,10 @@ impl PackDialog {
         self.selected.retain(|&i| i < count);
         self.selected_row = self.selected_row.filter(|&i| i < count).or(self.selected.first().copied()).or((count > 0).then_some(0));
         self.selected.extend(self.selected_row);
+        // A lane that came or went can put another sound in the editor.
+        if count != count_before && self.selected_row.and_then(|i| self.rows.get(i)) != shown.as_ref() {
+            self.play_when_ready = false;
+        }
         self.show_lanes(self.selected.clone());
     }
 
@@ -841,6 +847,18 @@ mod tests {
         assert_eq!(files(&dialog)[1], "soft-hitnormal2.wav");
         dialog.skip_selected();
         assert_eq!(dialog.live_plan().len(), 4);
+    }
+
+    #[test]
+    fn add_take_ends_a_play_that_waits_for_its_sound() {
+        let mut dialog = kit();
+        dialog.click(1, Modifiers::NONE);
+        dialog.edits.insert("drum-hitclap.wav".into(), SampleEditRecipe { reverse: true, ..Default::default() });
+        vst3_pack_editor::audition(&mut Application::headless(), &mut dialog);
+        assert!(dialog.play_when_ready, "Play waits for the edited snare");
+        dialog.add_take();
+        assert_eq!(dialog.selected_row, Some(2), "the copy is in the editor");
+        assert!(!dialog.play_when_ready, "nobody pressed Play for the copy");
     }
 
     #[test]

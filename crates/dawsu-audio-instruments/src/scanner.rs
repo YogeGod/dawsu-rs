@@ -9,10 +9,13 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const MAX_PIPE_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MODULEINFO_BYTES: u64 = 4 * 1024 * 1024;
+/// How long the output of a scanner that has ended may still take to arrive.
+const PIPE_GRACE: Duration = Duration::from_secs(1);
 
 /// Metadata for a single VST3 plug-in class reported by `dawsu_vst3_host --scan`
 /// or verified `moduleinfo.json`.
@@ -644,13 +647,41 @@ pub fn parse_scan_output(plugin_path: &Path, stdout: &str) -> Result<Vec<Vst3Plu
     Ok(plugins)
 }
 
-fn read_capped_pipe<R: Read>(mut reader: R) -> Vec<u8> {
-    let mut out = Vec::new();
+/// The output of a scanner, read on its own thread. A helper that the plug-in started can keep the
+/// pipe open after the scanner ended, so nobody joins that thread: it ends with the helper.
+struct PipeCapture {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl PipeCapture {
+    fn start<R: Read + Send + 'static>(pipe: Option<R>) -> Self {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let (sender, done) = mpsc::channel();
+        let out = Arc::clone(&bytes);
+        std::thread::spawn(move || {
+            if let Some(pipe) = pipe {
+                read_capped_pipe(pipe, &out);
+            }
+            let _ = sender.send(());
+        });
+        Self { bytes, done }
+    }
+
+    /// Everything when the pipe closes before `deadline`, otherwise what has arrived by then.
+    fn take(self, deadline: Instant) -> Vec<u8> {
+        let _ = self.done.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        std::mem::take(&mut *self.bytes.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+fn read_capped_pipe<R: Read>(mut reader: R, out: &Mutex<Vec<u8>>) {
     let mut buf = [0u8; 8192];
     loop {
         match reader.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
+                let mut out = out.lock().unwrap_or_else(PoisonError::into_inner);
                 if out.len() < MAX_PIPE_CAPTURE_BYTES {
                     let take = n.min(MAX_PIPE_CAPTURE_BYTES - out.len());
                     out.extend_from_slice(&buf[..take]);
@@ -658,7 +689,6 @@ fn read_capped_pipe<R: Read>(mut reader: R) -> Vec<u8> {
             }
         }
     }
-    out
 }
 
 /// Invokes `host_executable --scan <plugin_path>` and parses the reported classes,
@@ -672,7 +702,6 @@ pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst
 /// (large sample players load slowly the first time).
 pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, timeout: std::time::Duration) -> Result<Vec<Vst3PluginInfo>, ScanError> {
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
 
     let mut child = Command::new(host_executable)
         .arg("--scan")
@@ -683,10 +712,8 @@ pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, time
         .spawn()
         .map_err(|err| ScanError::SpawnFailed(err.to_string()))?;
 
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let stdout_thread = std::thread::spawn(move || stdout_pipe.map(read_capped_pipe).unwrap_or_default());
-    let stderr_thread = std::thread::spawn(move || stderr_pipe.map(read_capped_pipe).unwrap_or_default());
+    let stdout_capture = PipeCapture::start(child.stdout.take());
+    let stderr_capture = PipeCapture::start(child.stderr.take());
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -696,8 +723,6 @@ pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, time
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = stdout_thread.join();
-                    let _ = stderr_thread.join();
                     return Err(ScanError::HostReported(format!("Plugin scan timed out after {} seconds.", timeout.as_secs())));
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -705,15 +730,14 @@ pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, time
             Err(err) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = stdout_thread.join();
-                let _ = stderr_thread.join();
                 return Err(ScanError::SpawnFailed(err.to_string()));
             }
         }
     };
 
-    let stdout_bytes = stdout_thread.join().unwrap_or_default();
-    let stderr_bytes = stderr_thread.join().unwrap_or_default();
+    let grace = Instant::now() + PIPE_GRACE;
+    let stdout_bytes = stdout_capture.take(grace);
+    let stderr_bytes = stderr_capture.take(grace);
 
     let stdout = String::from_utf8_lossy(&stdout_bytes);
     let parsed = parse_scan_output(plugin_path, &stdout)?;
@@ -1071,5 +1095,29 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
         assert_eq!(source, SingleScanSource::Cache);
         assert_eq!(cache.entries.len(), 1);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The helper writes nothing, but it has the output of the scanner open for five seconds.
+    #[cfg(windows)]
+    #[test]
+    fn a_helper_that_outlives_the_scanner_does_not_hold_up_the_scan() {
+        use std::time::{Duration, Instant};
+        let scratch = dawsu_test_support::Scratch::new("scan-helper");
+        let scan = |name: &str, then: &str, limit: Duration| {
+            let script = scratch.path(name);
+            fs::write(&script, format!("@echo off\r\nstart \"\" /b cmd /c \"ping -n 6 127.0.0.1 >nul\"\r\n{then}\r\n")).unwrap();
+            let start = Instant::now();
+            (scan_plugin_with_timeout(&script, Path::new("Synth.vst3"), limit), start.elapsed())
+        };
+        let (hung, hung_for) = scan("hangs.cmd", "ping -n 6 127.0.0.1 >nul", Duration::from_secs(1));
+        let class = "echo CLASS\t0123456789ABCDEF0123456789ABCDEF\tSynth\tAcme\tInstrument^|Synth";
+        let (done, done_for) = scan("ends.cmd", class, Duration::from_secs(10));
+
+        assert!(matches!(&hung, Err(ScanError::HostReported(why)) if why.contains("timed out")), "{hung:?}");
+        let names: Vec<String> = done.unwrap().into_iter().map(|plugin| plugin.name).collect();
+        assert_eq!(names, ["Synth"]);
+        // The helper lives for five seconds, so the bound leaves room for a busy computer.
+        let bound = Duration::from_millis(3500);
+        assert!(hung_for < bound && done_for < bound, "the scan that hangs took {hung_for:?}, the one that ends {done_for:?}");
     }
 }

@@ -15,8 +15,10 @@ use std::time::Instant;
 pub(crate) type Retired = Arc<OnceLock<Schedule>>;
 
 pub(crate) const CMD_RING_CAPACITY: usize = 256;
-pub(crate) const RETIRE_LIVE_CAPACITY: usize = 64;
-pub(crate) const RETIRE_FX_CAPACITY: usize = 256;
+/// Between two collections come at most a full command ring, one command that is being applied and
+/// the one that is being sent. The next size that a ring can have holds them all.
+pub(crate) const RETIRE_LIVE_CAPACITY: usize = CMD_RING_CAPACITY * 2;
+pub(crate) const RETIRE_FX_CAPACITY: usize = CMD_RING_CAPACITY * 2;
 const MAX_COMMANDS_PER_BUFFER: usize = 64;
 const SPECTRUM_TAP_CAP: usize = 16_384;
 
@@ -782,5 +784,31 @@ mod tests {
         let resumed_delta = engine.position_ms() - stopped_pos;
         assert!((resumed_delta - 10.0).abs() < 1e-6, "stop must reset sync_rate_ratio to 1.0, got delta {resumed_delta}");
         assert!((engine.clock_snapshot().unwrap().speed - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn many_quick_instrument_changes_end_no_instrument_on_the_audio_thread() {
+        struct Noted(Arc<AtomicU32>);
+        impl LiveAudioSource for Noted {
+            fn process_block(&mut self, _left: &mut [f32], _right: &mut [f32], _rate: u32, _playing: bool) {}
+        }
+        impl Drop for Noted {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let ended = Arc::new(AtomicU32::new(0));
+        let mut engine = RtBenchHarness::new(48_000, 2);
+        for _ in 0..200 {
+            engine.set_live_source(Some(Box::new(Noted(Arc::clone(&ended)))));
+        }
+        engine.set_live_source(None);
+        // Each buffer takes 64 commands at most.
+        for _ in 0..4 {
+            engine.fill(&mut [0.0; 32]);
+        }
+        assert_eq!(ended.load(Ordering::Relaxed), 0, "instruments that ended on the audio thread");
+        engine.drain_retired();
+        assert_eq!(ended.load(Ordering::Relaxed), 200, "all are collected");
     }
 }

@@ -9,6 +9,9 @@ use dawsu_test_support::Scratch;
 use std::fs;
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+mod held;
+
 fn sample_osu(version: &str, objects: &[&str]) -> String {
     let mut out = format!(
         "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: Artist\nCreator: Mapper\nVersion: {version}\n\n[Difficulty]\nHPDrainRate:5\nCircleSize:4\nOverallDifficulty:5\nApproachRate:5\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n"

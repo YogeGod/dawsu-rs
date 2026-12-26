@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
+use dawsu_audio_instruments::sfz::next_sample_frame;
 use dawsu_audio_instruments::{SampleInstrument, SamplerClip};
 use serde_json::Value;
 
@@ -108,7 +109,7 @@ impl LiveVoice {
                 }
 
                 let i0 = (pos.floor() as usize).min(src_frames - 1);
-                let i1 = (i0 + 1).min(src_frames - 1);
+                let i1 = next_sample_frame(i0, src_frames, *loop_bounds);
                 let frac = (*pos - i0 as f64) as f32;
                 let (l, r) = if src_channels == 1 {
                     let s0 = c.samples[i0];
@@ -376,6 +377,8 @@ pub(crate) struct KeysoundLiveHandle {
     loading_sfz_clips: Mutex<HashSet<PathBuf>>,
     asset_tx: Option<mpsc::Sender<LoadedLiveAsset>>,
     asset_rx: Option<mpsc::Receiver<LoadedLiveAsset>>,
+    /// The track each held key of a MIDI keyboard started on.
+    key_tracks: HashMap<u8, u64>,
     #[cfg(test)]
     headless_source: Option<Mutex<SamplerSynthLiveSource>>,
 }
@@ -636,10 +639,16 @@ impl Application {
     /// SoundFont/SFZ assets warm in a background worker while falling back to the built-in synth.
     pub(crate) fn live_keysound_note_on(&mut self, track_id: Option<u64>, pitch: u8, velocity: u8) {
         let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
+        let pitch = pitch.min(127);
+        if track_id.is_none()
+            && let Some(old) = self.keysound.keysound_live.key_tracks.insert(pitch, tid)
+            && old != tid
+        {
+            self.live_keysound_note_off(Some(old), pitch);
+        }
         if !crate::keysound_ops::is_track_audible(&self.keysound.keysounds.document, tid) {
             return;
         }
-        let pitch = pitch.min(127);
         let velocity = velocity.clamp(1, 127);
         self.ensure_keysounds_live_source_attached();
 
@@ -729,13 +738,15 @@ impl Application {
     }
 
     pub(crate) fn live_keysound_note_off(&mut self, track_id: Option<u64>, pitch: u8) {
-        let Some(tid) = track_id.or(self.keysound.keysound_history.active_track_id) else { return };
         let pitch = pitch.min(127);
+        let started_on = if track_id.is_none() { self.keysound.keysound_live.key_tracks.remove(&pitch) } else { None };
+        let Some(tid) = track_id.or(started_on).or(self.keysound.keysound_history.active_track_id) else { return };
         self.live_keysound_vst_note_off(tid, pitch);
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::NoteOff { track_id: tid, pitch });
     }
 
     pub(crate) fn live_keysound_all_notes_off(&mut self) {
+        self.keysound.keysound_live.key_tracks.clear();
         self.live_keysound_vst_all_notes_off();
         self.keysound.keysound_live.push_cmd(LiveNoteCmd::AllNotesOff);
     }
@@ -857,5 +868,72 @@ mod tests {
         app.poll_keysound_live_assets();
         assert!(app.keysound.keysound_live.sfz_clip_cache.lock().unwrap().is_empty());
         assert!(app.keysound.keysound_live.sf2_clips_cache.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_held_midi_key_ends_on_its_own_track_after_a_click_on_another() {
+        let scratch = Scratch::new("keysound-live-key-other-track");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        let second = app.keysounds_action(&json!({ "kind": "add_track", "name": "Second" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.keysounds_action(&json!({ "kind": "select_track", "trackId": first })).unwrap();
+
+        // A MIDI keyboard names no track.
+        app.live_keysound_note_on(None, 60, 100);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.keysounds_action(&json!({ "kind": "select_track", "trackId": second })).unwrap();
+        app.live_keysound_note_off(None, 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note on the first track ends when the key comes up");
+    }
+
+    #[test]
+    fn a_held_midi_key_ends_when_the_hitsounds_tab_opens() {
+        let scratch = Scratch::new("keysound-live-key-other-tab");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.keysounds_action(&json!({ "kind": "add_track", "name": "Synth" })).unwrap();
+        app.set_keysounds_playback(true);
+
+        app.live_keysound_note_on(None, 60, 100);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.set_keysounds_playback(false);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "no note sounds on in the Hitsounds tab");
+    }
+
+    #[test]
+    fn after_all_notes_off_a_late_key_up_goes_to_the_active_track() {
+        let scratch = Scratch::new("keysound-live-key-forgotten");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.live_keysound_note_on(None, 60, 100);
+        app.live_keysound_all_notes_off();
+
+        let second = app.keysounds_action(&json!({ "kind": "add_track", "name": "Second" })).unwrap()["activeTrackId"].as_u64().unwrap();
+        app.live_keysound_note_on(Some(first), 60, 100);
+        app.live_keysound_note_on(Some(second), 60, 100);
+        app.live_keysound_note_off(None, 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.live_keysound_note_off(Some(first), 60);
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the late key up ended the note on the active track");
+    }
+
+    #[test]
+    fn a_held_loop_leads_from_its_last_frame_into_its_first() {
+        let mut live = KeysoundLiveHandle::default();
+        live.ensure_headless_source();
+        live.push_cmd(LiveNoteCmd::SamplerNoteOn {
+            track_id: 1,
+            pitch: 60,
+            clip: Arc::new(SamplerClip { samples: vec![0.0, 0.0, 0.2, 0.0, 0.0, 0.6, -1.0, -1.0], channels: 1, sample_rate: 48_000 }),
+            pitch_ratio: 0.5,
+            gain: 1.0,
+            pan: 0.0,
+            attack_sec: 0.0,
+            release_sec: 0.1,
+            loop_range: Some((2, 6)),
+            clear_prior: true,
+        });
+        // Half a sample per frame: frame 11 is at 5.5, between 0.6 and 0.2.
+        let (left, _, _) = live.render_headless_block(16);
+        assert!((left[11] - 0.4).abs() < 1e-4, "{}", left[11]);
     }
 }

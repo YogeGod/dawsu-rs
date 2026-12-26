@@ -6,6 +6,7 @@ use crate::Application;
 use crate::project_file::to_osu::{self, Choices, Plan, Request, State, hits_that_stay};
 use crate::project_file::{Origin, links};
 use dawsu_foundation::display_path;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -19,6 +20,8 @@ pub struct ToOsu {
     checked: Option<Key>,
     check: Option<Check>,
     plan: Option<Plan>,
+    /// The difficulties that the last finished check of this folder had on by themselves.
+    by_itself: BTreeSet<String>,
     write: Option<mpsc::Receiver<Result<(), String>>>,
     /// What the write that runs will have done.
     writes: String,
@@ -131,6 +134,7 @@ impl Application {
         self.change_to_osu(|window| match checked {
             Ok(folder) => {
                 window.choices = Choices::default();
+                window.by_itself.clear();
                 window.folder = Some(folder);
             }
             Err(error) => window.error = Some(error),
@@ -142,10 +146,7 @@ impl Application {
         self.change_to_osu(|window| {
             // One that is on by itself needs no choice. As a choice it would also count for hitsounds
             // that come to osu! later, and that dawsu! cannot judge.
-            let by_itself = window.plan.as_ref().is_some_and(|plan| {
-                !plan.unknown_map && plan.difficulties.iter().any(|row| row.file == difficulty && row.state != State::Missing && !row.unsure)
-            });
-            if on && by_itself {
+            if on && window.by_itself.contains(difficulty) {
                 window.choices.difficulties.remove(difficulty);
             } else {
                 window.choices.difficulties.insert(difficulty.to_owned(), on);
@@ -261,7 +262,11 @@ impl Application {
         };
         window.check = None;
         match result {
-            Ok(plan) => window.plan = Some(plan),
+            Ok(plan) => {
+                let on = plan.difficulties.iter().filter(|row| !plan.unknown_map && row.state != State::Missing && !row.unsure);
+                window.by_itself = on.map(|row| row.file.clone()).collect();
+                window.plan = Some(plan);
+            }
             Err(error) => {
                 window.error = Some(error.clone());
                 let folder = window.folder.clone();

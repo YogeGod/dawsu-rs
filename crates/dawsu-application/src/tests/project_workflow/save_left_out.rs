@@ -242,6 +242,64 @@ fn ctrl_s_with_left_out_moments_shows_the_summary_and_its_save_writes_the_rest()
     assert!(!app.save_problem_review());
 }
 
+/// Ctrl+S with a mix of `a.wav` and `b.wav` on the circle and a tail that is left out: the summary waits.
+fn summary_with_a_mix(scratch: &Scratch) -> (Application, PathBuf) {
+    let folder = scratch.path("mapset");
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("a.osu");
+    std::fs::write(&map, LEFT_OUT_MAP).unwrap();
+    wav(&folder.join("a.wav"), 8192);
+    wav(&folder.join("b.wav"), 4096);
+    let mut app = Application::headless();
+    app.doc_session.project_root = Some(scratch.path("projects"));
+    open(&mut app, map.clone());
+    app.set_hs_mode(true);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Draw a mix", |hits| {
+        let sounds = [(SampleIdentity::File("a.wav".into()), 80), (SampleIdentity::File("b.wav".into()), 40)];
+        hits.set_moment_state(dawsu_hitsounding::MomentId(0), 80, sounds);
+        let tail = tail_id(hits);
+        hits.add_hit(tail, skin(SampleSet::Soft, Hitsound::Clap));
+        hits.add_hit(tail, skin(SampleSet::Drum, Hitsound::Clap));
+    });
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert!(app.save_problem_review());
+    let files = app.save_review_files().unwrap();
+    assert_eq!(files.iter().filter(|(what, _)| *what == "Create WAV").count(), 1, "{files:?}");
+    (app, map)
+}
+
+#[test]
+fn a_sound_replaced_while_the_summary_waits_refuses_the_save() {
+    let scratch = Scratch::new("summary-old-mix");
+    let (mut app, map) = summary_with_a_mix(&scratch);
+    let folder = map.parent().unwrap();
+    let before = mapset(folder);
+    wav(&folder.join("b.wav"), 2048);
+    app.answer_save_review(true);
+    wait(&mut app);
+    let error = app.shell.error.clone().unwrap_or_default();
+    assert!(error.contains("b.wav changed since the Save review. Review Save again."), "the Save wrote the mix of the old sound: {error:?}");
+    assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
+    assert_eq!(mapset(folder), before, "no mix is written");
+    assert!(app.is_dirty());
+}
+
+#[test]
+fn a_summary_with_a_mix_saves_when_its_sounds_are_the_same() {
+    let scratch = Scratch::new("summary-same-mix");
+    let (mut app, map) = summary_with_a_mix(&scratch);
+    let folder = map.parent().unwrap();
+    let before = mapset(folder);
+    app.answer_save_review(true);
+    wait(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert_ne!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
+    assert_eq!(mapset(folder).len(), before.len() + 1, "the mix is written");
+    assert!(!app.is_dirty());
+}
+
 #[test]
 fn written_follows_a_save_even_with_newer_edits_open_and_reproduces_the_file() {
     let scratch = Scratch::new("written-newer-revision");

@@ -8,6 +8,7 @@ use crate::bounce_plan::{BounceAudioFormat, BounceCancelToken, calculate_osz_bud
 use crate::keysound_session::{
     KEYSOUND_RENDER_RATE, PreparedKeysoundRenderJob, candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name,
     prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
+    warn_about_missing_samples,
 };
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::SampleInstrument;
@@ -352,7 +353,16 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
         .iter()
         .map(|p| BatchHit { time: p.time_ms.round().max(0.0), lane: SampleIdentity::File(p.filename.clone()), strength: f64::from(p.velocity), grid: None })
         .collect();
-    let volumes: Vec<Option<i32>> = plan.placements.iter().map(|p| Some(((f64::from(p.velocity) / 127.0) * 100.0).round() as i32)).collect();
+    // The file already sounds as loud as the velocity it was rendered at. The hit only makes up the difference.
+    let rendered_at: BTreeMap<&str, u8> = plan.manifest.iter().map(|entry| (entry.filename.as_str(), entry.velocity)).collect();
+    let volumes: Vec<Option<i32>> = plan
+        .placements
+        .iter()
+        .map(|p| {
+            let rendered = rendered_at.get(p.filename.as_str()).copied().unwrap_or(127).max(1);
+            Some((f64::from(p.velocity) / f64::from(rendered) * 100.0).round().clamp(1.0, 100.0) as i32)
+        })
+        .collect();
     let target_lanes: BTreeSet<SampleIdentity> = batch_hits.iter().map(|h| h.lane.clone()).collect();
 
     let added_hits = {
@@ -389,6 +399,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 
     app.refresh_recovery_edit();
     app.sync_audio();
+    warn_about_missing_samples(app, &plan.manifest);
     app.shell.status = format!(
         "Exported {} singular {} ({} {} added to Hitsounds).",
         plan.manifest.len(),
@@ -540,5 +551,40 @@ mod tests {
         };
         assert!(placed.moments().iter().any(|m| (m.time().ms() - 1000.0).abs() <= 1.0));
         assert!(placed.moments().iter().any(|m| (m.time().ms() - 2250.0).abs() <= 1.0));
+    }
+
+    #[test]
+    fn a_quiet_note_is_as_quiet_in_the_hitsounds_as_in_the_roll() {
+        // 64 is a step of its own with 16 buckets, the most that the export takes. With one bucket both notes share a file.
+        for (buckets, files, volumes) in [(16, 2, [100, 100]), (1, 1, [100, 50])] {
+            let scratch = Scratch::new("ks-export-quiet");
+            let map_dir = scratch.path("mapset");
+            fs::create_dir_all(&map_dir).unwrap();
+            let map_path = map_dir.join("Map.osu");
+            let osu = "osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2250,1,0,0:0:0:0:\r\n";
+            fs::write(&map_path, osu).unwrap();
+            let mut app = Application::with_data_root(scratch.path("data"));
+            app.request_open(map_path);
+            poll_until_idle(&mut app);
+            let tid = app.keysounds_add_track("Lead", None);
+            for (start, velocity) in [(1000.0, 127), (2250.0, 64)] {
+                let note = json!({ "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + 250.0, "pitch": 60, "velocity": velocity });
+                app.keysounds_action(&note).unwrap();
+            }
+
+            let out = handle_export_action(&mut app, "export_keysounds_to_hitsounds", &json!({ "format": "wav16", "velocityBuckets": buckets })).unwrap();
+            assert_eq!(out["exportedHitsounds"]["fileCount"], files);
+            let moments = app.document().unwrap().composer.hitsounds().moments();
+            let [loud, quiet] = [1000.0, 2250.0].map(|time: f64| {
+                let mut hits = moments.iter().filter(|m| (m.time().ms() - time).abs() < 1.0).flat_map(|m| m.hits().map(move |lane| (m, lane)));
+                let (moment, lane) = hits.find(|(_, lane)| matches!(lane, SampleIdentity::File(_))).expect("the exported hit");
+                let peak = app.playback.samples[lane].samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+                (moment.hit_volume(lane), peak)
+            });
+            assert_eq!([loud.0, quiet.0], volumes, "volumes of the hits with {buckets} buckets");
+            let heard = |(volume, peak): (i32, f32)| volume as f32 * peak;
+            let ratio = heard(quiet) / heard(loud);
+            assert!((ratio - 0.5).abs() < 0.02, "the quiet note plays at {ratio} of the loud one with {buckets} buckets");
+        }
     }
 }

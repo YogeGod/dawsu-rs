@@ -231,6 +231,32 @@ fn a_switch_from_before_does_not_replace_hitsounds_that_dawsu_cannot_judge() {
     assert!(hard(&app).unsure && !hard(&app).chosen);
 }
 
+/// Nor is switching it off and on while the check still runs.
+#[test]
+fn a_switch_during_the_check_does_not_replace_hitsounds_that_dawsu_cannot_judge() {
+    let desk = Desk::new("open-project-to-osu-quick-switch");
+    let mut app = desk.project();
+    app.open_to_osu();
+    check(&mut app);
+    app.choose_for_osu("hard.osu", false);
+    app.poll();
+    let window = app.to_osu().unwrap();
+    assert!(window.is_checking() && window.plan().is_none(), "the check of the first click still runs");
+    app.choose_for_osu("hard.osu", true);
+    app.poll();
+    check(&mut app);
+    assert!(hard(&app).chosen);
+    add_clap(&mut app);
+    save(&mut app);
+    // Other circles, near enough for the project's hits.
+    let ours = std::fs::read_to_string(&desk.map).unwrap();
+    let (head, _) = ours.split_once("[HitObjects]").unwrap();
+    let circles: String = [1000, 1500, 1800].map(|time| format!("{},40,{},1,8,0:0:0:0:\n", time / 50, time + 3)).concat();
+    std::fs::write(&desk.map, format!("{head}[HitObjects]\n{circles}")).unwrap();
+    check_again(&mut app);
+    assert!(hard(&app).unsure && !hard(&app).chosen, "the Export would replace the hitsounds of the other circles");
+}
+
 #[test]
 fn agreeing_to_replace_a_sound_counts_for_one_export() {
     let desk = Desk::new("open-project-to-osu-agree");

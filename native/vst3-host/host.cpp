@@ -114,6 +114,8 @@ static_assert(
     "shared memory layout");
 
 constexpr size_t MaxStateBytes = 64u * 1024 * 1024;
+// In front of the two parts of a state: the version and the length of each part.
+constexpr size_t StateHeaderBytes = 1 + 2 * 4;
 std::mutex outLock;
 HANDLE protocolOut = INVALID_HANDLE_VALUE;
 void Reply(const std::string& line)
@@ -178,7 +180,7 @@ bool FromBase64(const std::string& in, size_t from, std::vector<uint8_t>& out)
     const char* text = in.data() + from;
     DWORD length = (DWORD)(in.size() - from);
     if (length == 0) { out.clear(); return true; }
-    if (!CryptStringToBinaryA(text, length, CRYPT_STRING_BASE64, nullptr, &n, nullptr, nullptr) || n > MaxStateBytes) return false;
+    if (!CryptStringToBinaryA(text, length, CRYPT_STRING_BASE64, nullptr, &n, nullptr, nullptr) || n > MaxStateBytes + StateHeaderBytes) return false;
     out.resize(n);
     return CryptStringToBinaryA(text, length, CRYPT_STRING_BASE64, out.data(), &n, nullptr, nullptr) && (out.resize(n), true);
 }
@@ -448,7 +450,7 @@ std::string GetState()
             return "ERROR\tThe plug-in's editor state couldn't be read.";
     }
     if (a.size() + b.size() > MaxStateBytes) return "ERROR\tThe plug-in's state is larger than 64 MB.";
-    all.reserve(1 + 8 + a.size() + b.size());
+    all.reserve(StateHeaderBytes + a.size() + b.size());
     all.push_back(1);
     for (auto* part : {&a, &b})
     {

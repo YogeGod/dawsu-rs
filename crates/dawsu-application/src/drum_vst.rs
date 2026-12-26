@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
 pub use dawsu_audio_instruments::ShmEvent;
@@ -64,6 +64,8 @@ pub struct DrumVstLiveHandle {
     routed_notes: HashMap<SampleIdentity, u8>,
     muted_vst_lanes: HashSet<SampleIdentity>,
     cached_note_names: Vec<(u8, String)>,
+    /// Holds the source from the end of one audio output to the start of the next.
+    returned: Arc<Mutex<Option<DrumVstLiveSource>>>,
 }
 
 impl DrumVstLiveHandle {
@@ -79,6 +81,8 @@ impl DrumVstLiveHandle {
         let schedule = Arc::new(RwLock::new(Vec::new()));
         let choke_groups: Arc<[AtomicU8; 128]> = Arc::new(std::array::from_fn(|_| AtomicU8::new(0)));
         let (preview_tx, preview_rx) = spsc_ring::<(u8, u8), PREVIEW_RING_CAPACITY>();
+        let returned = Arc::new(Mutex::new(None));
+        let source_returns_to = Arc::downgrade(&returned);
         let handle = Self {
             instance_id,
             plugin_name,
@@ -91,6 +95,7 @@ impl DrumVstLiveHandle {
             routed_notes: HashMap::new(),
             muted_vst_lanes: HashSet::new(),
             cached_note_names: Vec::new(),
+            returned,
         };
         let source = DrumVstLiveSource {
             processor,
@@ -105,6 +110,7 @@ impl DrumVstLiveHandle {
             needs_reset: false,
             last_block_end_ms: None,
             fired_until: None,
+            returns_to: source_returns_to,
         };
         (handle, source)
     }
@@ -192,6 +198,14 @@ impl DrumVstLiveHandle {
         self.routed_notes.get(lane).copied()
     }
 
+    /// The source of an audio output that ended, for the next output. Hits that were auditioned
+    /// without an output are not played later.
+    pub fn reclaim_source(&self) -> Option<DrumVstLiveSource> {
+        let mut source = self.returned.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        while source.preview_rx.try_pop().is_some() {}
+        Some(source)
+    }
+
     pub fn preview(&self, note: u8, velocity: u8) {
         if self.is_enabled() {
             let mut tx = self.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -217,6 +231,50 @@ pub struct DrumVstLiveSource {
     /// `(play position at the end of the last block, timeline ms fired up to)`. Kept across
     /// `reset()` so a forward jump shorter than the plug-in latency does not fire cues twice.
     fired_until: Option<(f64, f64)>,
+    /// Where the source goes when its audio output ends. Gone when the kit was unloaded.
+    returns_to: Weak<Mutex<Option<DrumVstLiveSource>>>,
+}
+
+impl std::fmt::Debug for DrumVstLiveSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrumVstLiveSource").finish_non_exhaustive()
+    }
+}
+
+/// Stands in for the instrument in a source that was handed back.
+struct NoInstrument;
+
+impl DrumBlockProcessor for NoInstrument {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[ShmEvent], _left: &mut [f32], _right: &mut [f32]) -> bool {
+        false
+    }
+}
+
+impl Drop for DrumVstLiveSource {
+    /// Hands the source back while the kit is loaded. No source is dropped while an output plays.
+    fn drop(&mut self) {
+        let Some(returned) = self.returns_to.upgrade() else {
+            return;
+        };
+        self.reset();
+        let emptied = Self {
+            processor: Box::new(NoInstrument),
+            enabled: Arc::clone(&self.enabled),
+            schedule: Arc::clone(&self.schedule),
+            choke_groups: Arc::clone(&self.choke_groups),
+            preview_rx: spsc_ring().1,
+            events: Vec::new(),
+            active_releases: Vec::new(),
+            midi_state: MidiStateTracker::new(),
+            was_enabled: false,
+            needs_reset: false,
+            last_block_end_ms: None,
+            fired_until: None,
+            returns_to: Weak::new(),
+        };
+        let source = std::mem::replace(self, emptied);
+        *returned.lock().unwrap_or_else(|e| e.into_inner()) = Some(source);
+    }
 }
 
 impl DrumVstLiveSource {
@@ -859,5 +917,62 @@ mod tests {
             recorded[2..].iter().any(|blk| blk.iter().any(|e| e.status == NOTE_OFF_CH10 && e.data1 == 38)),
             "preview note 38 must retain its active_releases entry and release after ~100 ms"
         );
+    }
+
+    #[test]
+    fn the_drum_instrument_plays_on_after_another_audio_output_was_picked() {
+        let (proc, calls) = RecordingProcessor::new(0.25);
+        let (handle, source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
+        handle.set_schedule(vec![DrumMidiCue { at_ms: 1.0, note: 42, velocity: 100 }]);
+        // Plays one block on an output of its own, which ends with its source.
+        let play = |source: DrumVstLiveSource| {
+            let mut mixer = dawsu_audio::Mixer::new(48_000);
+            mixer.playing = true;
+            mixer.set_live_source(Some(Box::new(source)));
+            let mut out = [0.0f32; 128 * 2];
+            mixer.render(&mut out, 2);
+            out[0]
+        };
+        handle.preview(38, 90);
+        assert_eq!(play(source), 0.25);
+
+        let source = handle.reclaim_source().expect("the old output hands the drum instrument back");
+        assert!(handle.reclaim_source().is_none(), "there is only one to take");
+        handle.preview(36, 90);
+        assert_eq!(play(source), 0.25);
+        let calls = calls.lock().unwrap();
+        let notes: Vec<u8> = calls[1].iter().filter(|e| e.status == NOTE_ON_CH10).map(|e| e.data1).collect();
+        assert_eq!(notes, [36, 42], "the preview hit and the hit of the map");
+        let first_note = calls[1].iter().position(|e| e.status == NOTE_ON_CH10);
+        let flush = calls[1].iter().position(|e| e.status == CC_CH10 && e.data1 == CC_ALL_NOTES_OFF);
+        assert!(flush.is_some() && flush < first_note, "no note of the old output rings on: {:?}", calls[1]);
+    }
+
+    #[test]
+    fn an_unloaded_drum_instrument_ends_for_good() {
+        struct Ending(Arc<AtomicBool>);
+        impl DrumBlockProcessor for Ending {
+            fn process_block(&mut self, _rate: f64, _events: &[ShmEvent], _left: &mut [f32], _right: &mut [f32]) -> bool {
+                true
+            }
+        }
+        impl Drop for Ending {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        for unloaded_first in [true, false] {
+            let ended = Arc::new(AtomicBool::new(false));
+            let (handle, source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(Ending(Arc::clone(&ended))));
+            if unloaded_first {
+                drop(handle);
+                assert!(!ended.load(Ordering::Relaxed), "the output still has the source");
+                drop(source);
+            } else {
+                drop(source);
+                drop(handle);
+            }
+            assert!(ended.load(Ordering::Relaxed), "unloaded before the output ended: {unloaded_first}");
+        }
     }
 }

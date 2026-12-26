@@ -1,6 +1,6 @@
 use super::rules::{capture_moments, check_rule};
 use super::scan::{build_status, compute_diff_projections};
-use super::{BaseRule, DiffProjectionTab, SHARED_BASE_VERSION, SharedBaseLayer, SharedBaseStatus, diff_key, diff_label};
+use super::{BaseRule, DiffProjectionTab, Owed, SHARED_BASE_VERSION, SharedBaseLayer, SharedBaseStatus, diff_key, diff_label};
 use crate::Application;
 use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
 
@@ -20,6 +20,7 @@ impl Application {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
         }
+        self.note_shared_base_overrides(Owed::Wait)?;
         let (mapset_root, path, existing) = self.load_base_for_write()?;
         let mut layer = existing.unwrap_or_default();
         layer.enabled = enabled;

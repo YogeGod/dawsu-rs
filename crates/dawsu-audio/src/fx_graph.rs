@@ -9,7 +9,7 @@ pub const STRIP_HITSOUNDS: u32 = 2;
 pub const STRIP_MASTER: u32 = 3;
 pub const STRIP_LANE_BASE: u32 = 16;
 
-const MAX_DYNAMIC_PDC_DELAY: usize = 8192;
+const MAX_DYNAMIC_PDC_DELAY: u32 = 8192;
 
 /// Real-time stereo audio effect processor inserted on a mixer strip or bus.
 ///
@@ -69,11 +69,10 @@ struct FxInsertSlot {
 }
 
 impl FxInsertSlot {
-    fn new(mut spec: FxInsertSpec, sample_rate: u32) -> Self {
+    fn new(mut spec: FxInsertSpec, sample_rate: u32, delay_room: u32) -> Self {
         let initial_lat = spec.processor.latency_samples();
         let _ = spec.processor.take_latency_changed();
-        let cap = (initial_lat as usize).max(MAX_DYNAMIC_PDC_DELAY);
-        let mut dry_delay = pdc::DelayLine::new(cap, sample_rate);
+        let mut dry_delay = pdc::DelayLine::new(initial_lat.max(delay_room) as usize, sample_rate);
         dry_delay.set_delay_immediate(initial_lat as usize);
         Self {
             processor: spec.processor,
@@ -168,6 +167,7 @@ pub struct MixerFxGraph {
     song_idx: usize,
     master_idx: usize,
     total_latency: u32,
+    delay_room: u32,
 }
 
 impl MixerFxGraph {
@@ -183,6 +183,7 @@ impl MixerFxGraph {
             })
             .collect();
         let plan = pdc::compute_pdc(&pdc_nodes)?;
+        let delay_room = plan.total_latency.max(MAX_DYNAMIC_PDC_DELAY);
 
         let find_req = |id: u32, label: &str| -> Result<usize, String> {
             strips.iter().position(|strip| strip.id == id).ok_or_else(|| format!("MixerFxGraph requires {label} strip ({id})"))
@@ -208,8 +209,7 @@ impl MixerFxGraph {
             for (target_id, gain) in strip.outputs {
                 let to_idx = index_of(target_id);
                 let delay_samples = plan.delay_for_edge(strip.id, target_id);
-                let cap = (delay_samples as usize).max(MAX_DYNAMIC_PDC_DELAY);
-                let mut delay = pdc::DelayLine::new(cap, sample_rate);
+                let mut delay = pdc::DelayLine::new(delay_room as usize, sample_rate);
                 delay.set_delay_immediate(delay_samples as usize);
                 edges.push(FxEdge { to_idx, gain: if gain.is_finite() { gain } else { 1.0 }, delay });
                 let from_idx = nodes.len();
@@ -218,7 +218,7 @@ impl MixerFxGraph {
             let mut own_lat = 0u32;
             let mut inserts = Vec::with_capacity(strip.inserts.len());
             for ins in strip.inserts {
-                let slot = FxInsertSlot::new(ins, sample_rate);
+                let slot = FxInsertSlot::new(ins, sample_rate, delay_room);
                 own_lat = own_lat.saturating_add(slot.latency);
                 inserts.push(slot);
             }
@@ -254,11 +254,17 @@ impl MixerFxGraph {
             song_idx,
             master_idx,
             total_latency: plan.total_latency,
+            delay_room,
         })
     }
 
     pub fn total_latency_samples(&self) -> u32 {
         self.total_latency
+    }
+
+    /// The longest delay of the whole graph that every strip can still make up for.
+    pub fn delay_room(&self) -> u32 {
+        self.delay_room
     }
 
     fn strip_index(&self, strip_id: u32) -> usize {

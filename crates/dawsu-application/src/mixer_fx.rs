@@ -71,7 +71,20 @@ impl Application {
         self.plugins.mixer_fx.revision()
     }
 
-    pub(crate) fn push_mixer_fx_graph(&self) {
+    /// Builds the graph again when an effect got a longer delay than it can hold.
+    pub(crate) fn poll_mixer_fx_delay(&mut self) {
+        if self.plugins.mixer_fx.needs_more_delay_room() {
+            self.push_mixer_fx_graph();
+        }
+    }
+
+    pub(crate) fn push_mixer_fx_graph(&mut self) {
+        #[cfg(test)]
+        if self.playback.audio.is_none()
+            && let Some(graph) = self.plugins.mixer_fx.build_fx_graph(self.live_sample_rate())
+        {
+            tests::GRAPHS.with_borrow_mut(|graphs| graphs.push(*graph));
+        }
         if let Some(a) = &self.playback.audio {
             match self.plugins.mixer_fx.build_fx_graph(a.sample_rate()) {
                 Some(graph) => a.set_fx_graph(Some(graph)),
@@ -282,11 +295,18 @@ impl Application {
 pub(crate) mod tests {
     use super::*;
     use crate::project::lane_key;
-    use dawsu_audio::{AudioEffectProcessor, STRIP_DRY, STRIP_LANE_BASE};
+    use dawsu_audio::{AudioClip, AudioEffectProcessor, Mixer, MixerFxGraph, STRIP_DRY, STRIP_LANE_BASE, ScheduledSound};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
+
+    thread_local! {
+        /// The graphs that an app without an audio output would have sent to it.
+        pub(super) static GRAPHS: RefCell<Vec<MixerFxGraph>> = const { RefCell::new(Vec::new()) };
+    }
 
     struct MockPluginData {
         state: String,
@@ -297,7 +317,8 @@ pub(crate) mod tests {
     pub(crate) struct MockHostState {
         next_id: u64,
         plugins: HashMap<String, MockPluginData>,
-        fixed_latency: u32,
+        /// What every plug-in reports, also while it runs.
+        latency: Arc<AtomicU32>,
         events: Vec<String>,
         /// Plug-ins with this in their path no longer load.
         pub(crate) gone: Option<&'static str>,
@@ -305,12 +326,12 @@ pub(crate) mod tests {
 
     impl MockHostState {
         pub(crate) fn new(latency: u32) -> Self {
-            Self { next_id: 0, plugins: HashMap::new(), fixed_latency: latency, events: Vec::new(), gone: None }
+            Self { next_id: 0, plugins: HashMap::new(), latency: Arc::new(AtomicU32::new(latency)), events: Vec::new(), gone: None }
         }
     }
 
     struct MockProc {
-        latency: u32,
+        latency: Arc<AtomicU32>,
     }
 
     impl AudioEffectProcessor for MockProc {
@@ -327,7 +348,7 @@ pub(crate) mod tests {
         }
 
         fn latency_samples(&self) -> u32 {
-            self.latency
+            self.latency.load(Ordering::Relaxed)
         }
     }
 
@@ -349,10 +370,10 @@ pub(crate) mod tests {
             st.next_id += 1;
             let id = format!("mock-{}", st.next_id);
             let initial_state = format!("init:{plugin_path}:{}", st.next_id);
-            let lat = st.fixed_latency;
+            let latency = Arc::clone(&st.latency);
             st.plugins.insert(id.clone(), MockPluginData { state: initial_state.clone(), bypassed: false, editor_open: false });
             st.events.push(format!("spawn:{id}:{plugin_path}"));
-            Ok((id, Box::new(MockProc { latency: lat }), initial_state))
+            Ok((id, Box::new(MockProc { latency }), initial_state))
         }
 
         fn set_state(&mut self, id: &str, state_b64: &str) -> Result<(), String> {
@@ -741,5 +762,39 @@ Version: Diff
         assert_eq!(mock.lock().unwrap().plugins.len(), 1);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_plug_in_that_gets_a_long_delay_while_it_runs_stays_in_time_with_the_hits() {
+        let (root, osu) = make_temp_mapset("long-delay");
+        let mock = Arc::new(Mutex::new(MockHostState::new(0)));
+        let mut app = open_test_app(&root, &osu, Arc::clone(&mock));
+        app.mixer_fx_add_insert("song", "C:/Plugins/Linear.vst3".into(), None, None).unwrap();
+        let rate = app.live_sample_rate();
+        let mut mixer = Mixer::new(rate);
+        mixer.set_fx_graph(GRAPHS.take().pop().map(Box::new));
+        for _ in 0..3 {
+            app.poll();
+        }
+        assert_eq!(GRAPHS.take().len(), 0, "nothing changed");
+
+        mock.lock().unwrap().latency.store(12_288, Ordering::Relaxed);
+        mixer.render(&mut [0.0; 256], 2);
+        assert_eq!(app.mixer_fx_snapshot().total_pdc_samples, 12_288);
+        for _ in 0..3 {
+            app.poll();
+        }
+        let mut graphs = GRAPHS.take();
+        assert_eq!(graphs.len(), 1, "new graphs for the longer delay");
+
+        // The hits wait for the song, which comes out of the plug-in 12288 samples later.
+        mixer.set_fx_graph(graphs.pop().map(Box::new));
+        let hit = Arc::new(AudioClip { samples: vec![0.5], channels: 1, sample_rate: rate });
+        mixer.cues = vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: hit, gain: 1.0, strip_id: STRIP_DRY, shape: Default::default() }];
+        mixer.playing = true;
+        let mut out = vec![0.0_f32; 13_000 * 2];
+        mixer.render(&mut out, 2);
+        assert_eq!(out.iter().step_by(2).position(|sample| *sample > 0.1), Some(12_288));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

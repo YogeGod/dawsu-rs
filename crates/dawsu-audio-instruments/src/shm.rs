@@ -50,6 +50,27 @@ mod imp {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
+    /// Waits until `is_done` or the deadline. `wait` gets the whole milliseconds that are left. It
+    /// cannot wait for less than one, so the rest goes by with looking again and again.
+    pub(super) fn wait_until_done(deadline: Instant, mut is_done: impl FnMut() -> bool, mut wait: impl FnMut(u32)) -> bool {
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return is_done();
+            }
+            let whole_ms = remaining.as_millis().min(u128::from(u32::MAX)) as u32;
+            if whole_ms > 0 {
+                wait(whole_ms);
+            }
+            if is_done() {
+                return true;
+            }
+            if whole_ms == 0 {
+                std::thread::yield_now();
+            }
+        }
+    }
+
     pub struct ShmChannel {
         mapping: Handle,
         req_event: Handle,
@@ -263,18 +284,14 @@ mod imp {
                 let buffer_ms = (frames as f64 / effective_sr) * 1000.0;
                 let max_wait_ms = self.timeout_override_ms.unwrap_or_else(|| (buffer_ms * 0.85).floor().clamp(1.0, 12.0) as u32);
                 let deadline = Instant::now() + Duration::from_millis(u64::from(max_wait_ms));
-                loop {
-                    let remaining_ms = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX)) as u32;
-                    if remaining_ms == 0 {
-                        completed = load_done_seq() == target_seq;
-                        break;
-                    }
-                    let _ = unsafe { WaitForSingleObject(self.done_event, remaining_ms) };
-                    if load_done_seq() == target_seq {
-                        completed = true;
-                        break;
-                    }
-                }
+                let done_event = self.done_event;
+                completed = wait_until_done(
+                    deadline,
+                    || load_done_seq() == target_seq,
+                    |ms| {
+                        let _ = unsafe { WaitForSingleObject(done_event, ms) };
+                    },
+                );
             }
 
             if !completed {
@@ -573,5 +590,25 @@ mod tests {
         let second = ShmChannel::create(&name, 48_000.0);
         assert!(second.is_err(), "colliding SHM name must be refused via ERROR_ALREADY_EXISTS");
         drop(first);
+    }
+
+    #[test]
+    fn a_block_that_is_done_within_the_last_millisecond_still_counts() {
+        use super::imp::wait_until_done;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let done_at = start + Duration::from_micros(500);
+        assert!(wait_until_done(start + Duration::from_millis(1), || Instant::now() >= done_at, |_| {}), "the block was done after half a millisecond");
+
+        let deadline = Instant::now() + Duration::from_millis(1);
+        let mut late_looks = 0;
+        let never = || {
+            late_looks += u32::from(Instant::now() >= deadline);
+            false
+        };
+        assert!(!wait_until_done(deadline, never, |_| {}));
+        assert!(Instant::now() >= deadline, "it gave up before the deadline");
+        // Counted in looks and not in time, so a busy computer changes nothing.
+        assert!(late_looks <= 2, "it looked {late_looks} times after the deadline");
     }
 }

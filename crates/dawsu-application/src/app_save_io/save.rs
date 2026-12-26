@@ -159,6 +159,7 @@ impl Application {
         if self.is_busy() {
             return;
         }
+        let _ = self.note_shared_base_overrides(crate::base_layer::Owed::Now);
         let done = self.start_save(backups, review, by_hand);
         self.project_save_started(done);
     }
