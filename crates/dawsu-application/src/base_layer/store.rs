@@ -75,7 +75,7 @@ pub(crate) fn folder_storage_path(projects_root: &Path, folder: &Path) -> PathBu
     projects_root.join(format!("base-{}.json", mapset_base_digest(folder)))
 }
 
-/// Where the layer waits while another program holds its file. While it is there, it is the newer one.
+/// Where the layer waits while another program holds its file.
 fn waiting_file(path: &Path) -> PathBuf {
     path.with_extension("waiting")
 }
@@ -83,10 +83,36 @@ fn waiting_file(path: &Path) -> PathBuf {
 /// The file with the newest layer. One that waits goes to its place as soon as nothing holds that.
 pub(crate) fn settle(path: &Path) -> PathBuf {
     let waiting = waiting_file(path);
+    let date = |file: &Path| fs::metadata(file).and_then(|meta| meta.modified()).ok();
+    // An older dawsu! knows nothing of a layer that waits. What it saved or cleared since counts.
+    let goes_there = match (date(path), date(&waiting)) {
+        (Some(saved), Some(waits)) => saved <= waits || join_waiting(path, &waiting),
+        _ => false,
+    };
+    if !goes_there {
+        return path.to_path_buf();
+    }
     match fs::rename(&waiting, path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound && waiting.exists() => waiting,
         _ => path.to_path_buf(),
     }
+}
+
+/// Of a layer that waits only the hits changed by hand are new. Puts them together with those of the
+/// layer that was saved since. False when that is in its place then, or when one cannot be read.
+fn join_waiting(path: &Path, waiting: &Path) -> bool {
+    let read = |file: &Path| parse_base(&fs::read(file).ok()?).ok();
+    let (Some(mut layer), Some(waits)) = (read(path), read(waiting)) else { return false };
+    for (difficulty, times) in waits.overrides_by_diff {
+        layer.overrides_by_diff.entry(difficulty).or_default().extend(times);
+    }
+    let Ok(bytes) = serde_json::to_vec_pretty(&layer) else { return false };
+    if safe_write::write_new_at_once(waiting, &bytes).is_ok() {
+        return true;
+    }
+    // Something holds the one that waits.
+    let _ = safe_write::write_new_at_once(path, &bytes);
+    false
 }
 
 /// Reads the newest layer, also when it goes to its place meanwhile.
@@ -184,8 +210,9 @@ pub(super) fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), Stri
 /// Never waits for a program that holds the file: the layer then waits beside it.
 pub(super) fn keep_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
     let bytes = encode(path, layer)?;
-    safe_write::write_new_at_once(&waiting_file(path), &bytes).map_err(could_not_save)?;
-    settle(path);
+    let waiting = waiting_file(path);
+    safe_write::write_new_at_once(&waiting, &bytes).map_err(could_not_save)?;
+    let _ = fs::rename(waiting, path);
     Ok(())
 }
 

@@ -14,7 +14,7 @@ osu! mappers editing hitsounds across difficulties, authoring custom drum kits, 
 
 Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar dark DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
 
-Shipped in `v2.5.0-beta.2` (and current `main`):
+Shipped in `v2.5.0-beta.3` (and current `main`):
 
 - **Hitsounds:** a timeline with one lane per sound, slider body and tick sounds, a volume lane, live recording from keys or MIDI, a sample editor (trim, pitch and stretch, 4-band EQ, compressor, two layers), the map preview and the read-only Mapset Overview.
 - **Mapset work:** Shared Base across difficulties, reusable sound sets, Ranking Criteria and sample checks, and an Export window that shows the result of each difficulty before it writes.

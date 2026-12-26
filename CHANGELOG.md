@@ -4,16 +4,21 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.3 (2026-12-26)
+
 - **The start screen shows your newest songs first.** The list is sorted by **Date added** instead of by artist. **Sort by** still has the other orders.
-- **The Master fader in the Mixer goes down to silence.** Before, it stopped at −13.98 dB. A new install still starts there.
+- **The Master fader in the Mixer goes down to silence.** Before, it stopped at −13.98 dB. A new install still starts there. The arrow keys and Alt+wheel bring any fader up from silence again.
+- **Less work for your PC:** dragging the Song, Hitsounds or Master fader no longer redraws the whole timeline at every step, the notes of an SFZ instrument no longer read the same sample from disk again and again, and the samples of SF2 and SFZ files leave the memory when you open another map.
 - **Drum Map Setup understands names like `Kick2`, `SD1` and `Tom3`.** A drum without a note of its own shows the note that fits its name. Before, a number right behind the name gave every such drum the same note.
 - **Auto-detect in Drums gets more drums right.** It looks at the name dawsu! saved inside a sound first, then at the file name, and listens to the sound only when neither says which drum it is. China, Splash, Pedal Hat and Side Stick get their own row when your map has one. A drum map you already have stays as it is: click **Auto-detect now** in **Drum Map Setup** to build a new one.
 - **Media sorts `hitclap` files by their sound.** A kick saved as `soft-hitclap.wav` stands under Kick, not under Clap.
 - **On Linux, install dawsu! before you start it.** Extract the download and run `dawsu-install.sh`. It replaces `install-desktop.sh`, and dawsu! no longer starts straight from the extracted folder.
 - **The upload limit is the one of osu!lazer.** It counts to the end of the last object in your longest difficulty, not to the end of the song, and long maps can go up to 200 MB instead of 100 MB. dawsu! shows that as 190.7 MB, because it counts 1024 KB as 1 MB, like osu!. osu!stable may still refuse more than 100 MB.
-- **Shift+Up, Shift+Down and Q in Keysounds change only the notes you selected.** Before, they changed every note of the track. Q also puts notes on the snap lines of your map now, also when the timing does not start at 0.
+- **Shift+Up, Shift+Down and Q in Keysounds change only the notes you selected.** Before, they changed every note of the track. With nothing selected, Q still moves every note of the track. Q also puts notes on the snap lines of your map now, also when the timing does not start at 0.
 - **Alternate selected hits with next lane** no longer loses a hit. When the next lane already has a hit at that time, yours stays where it is, and a notice tells how many stayed.
-- **A second Export with "Also use slider ticks" keeps your own green lines.** Before, one right after a slider tick could go missing, or dawsu! refused the export.
+- **A second Export with "Also use slider ticks" keeps your own green lines.** Before, one right after a slider tick could go missing, or dawsu! refused the export. One 5 or 6 ms after a tick can still go missing in rare cases.
 - **A volume step in a curve sounds right after a green line of your own.** Before, the part after the step could stay too quiet.
 - **Remove unused sounds** and deleting in Media take exactly the file you picked, also when its name starts with a space.
 - **One wrong value no longer resets all your settings.** Only that value goes back to its default, for example when an older dawsu! does not know it. When dawsu! cannot read the settings file at all, it says so and keeps the file.
@@ -51,6 +56,7 @@
 - **Apply Shared Base leaves the hits alone that you changed by hand**, also when you undid and redid the change, and when another program held the file of the Shared Base. An edit no longer freezes dawsu! for a moment while that file is held.
 - **Export to osu!** forgets a quick off and on. When dawsu! cannot tell later which hitsounds are newer, that difficulty stays as it is until you switch it on.
 - When several tosu folders lie next to each other, for example in Downloads, dawsu! starts the one with the highest version.
+- **If you go back to beta 2:** a Master fader at silence jumps to 20 % there, and keysounds with a plug-in that has very large settings look empty. They are back when you open the map in this version again.
 
 ## 2.5.0-beta.2 (2026-12-24)
 
