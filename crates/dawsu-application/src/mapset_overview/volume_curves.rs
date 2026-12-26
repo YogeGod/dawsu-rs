@@ -590,25 +590,25 @@ impl Application {
     }
 
     /// Before the window closes: waits for a write that runs, then writes what is still not on disk
-    /// on this thread, also after a failed write.
+    /// on this thread, also after an earlier write failed.
     pub fn save_volume_curves_now(&mut self) -> Result<(), String> {
         let vc = &mut self.jobs.async_jobs.mapset_overview.volume_curves;
         for earlier in vc.pending.drain(..) {
             let _ = earlier.join();
         }
-        let running = vc.write.take();
-        let unsaved = vc.loaded == Some(false) && vc.is_dirty();
-        if running.is_none() && !unsaved {
-            return Ok(());
-        }
-        if let Some(write) = running {
-            // A writer that died sends nothing, and then `recv` ends with an error.
-            let result = write.recv.recv().unwrap_or_else(|_| Err("Could not save volume curves.".to_string()));
-            // A failure is tried again below.
-            let _ = vc.finish_write(write.revision, result);
-        }
         let mut result = Ok(());
-        if let Some(path) = vc.path.clone().filter(|_| vc.loaded == Some(false) && vc.is_dirty()) {
+        let mut tried = vc.persisted;
+        if let Some(write) = vc.write.take() {
+            // A writer that died sends nothing, and then `recv` ends with an error.
+            let written = write.recv.recv().unwrap_or_else(|_| Err("Could not save volume curves.".to_string()));
+            result = vc.finish_write(write.revision, written);
+            tried = write.revision;
+        }
+        // One that failed only just now has waited for the file already.
+        if tried != vc.revision
+            && vc.loaded == Some(false)
+            && let Some(path) = vc.path.clone()
+        {
             let written = write_curves(&path, &vc.curves);
             result = vc.finish_write(vc.revision, written);
         }

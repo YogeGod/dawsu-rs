@@ -21,7 +21,7 @@
 - **A drum kit you changed stays when you switch Auto-detect on open off**, also when you changed only a choke group or a velocity.
 - **In Default hitsounding, hits keep their color and their recorded strength** when another sound at the same time gets a new sample set.
 - **Back to my colors** brings your own colors back, also after you loaded several themes.
-- **Closing dawsu! saves your last change to a volume curve first.** When that fails, dawsu! stays open once and says why.
+- **Closing dawsu! saves your last change to a volume curve first.** When that fails, dawsu! says why and asks before it closes.
 - **Media tells you when a star or tag could not be saved.** Before, it was gone at the next start.
 - A Save that fails no longer pushes out an older backup. When something deleted the file with your lane names and faders, the next Save makes it again, also when you changed nothing.
 

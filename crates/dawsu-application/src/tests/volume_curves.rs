@@ -380,6 +380,28 @@ fn closing_waits_for_the_curves_of_the_mapset_before() {
     disk.join().unwrap();
 }
 
+/// Closing dawsu! during a write saves what changed since that write began.
+#[test]
+fn closing_saves_a_point_that_is_newer_than_the_running_write() {
+    let mut s = set("vc-close-during-write", THREE);
+    let gates = s.app.volume_curve_gates();
+    gates.write_permits.store(0, SeqCst);
+    let hard = s.path("Hard");
+    assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
+    s.app.poll();
+    assert!(s.app.volume_curves().is_writing());
+    assert!(s.app.volume_curve_edit(&hard, add(2000, 40)));
+    let permits = gates.write_permits.clone();
+    let disk = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        permits.store(usize::MAX, SeqCst);
+    });
+    s.app.save_volume_curves_now().unwrap();
+    assert!(!s.app.volume_curves().is_dirty());
+    assert_eq!(file_curves(&s.curves_path()).values().map(|curve| curve.points.len()).sum::<usize>(), 2);
+    disk.join().unwrap();
+}
+
 #[test]
 fn folder_change_drops_state_and_history() {
     let mut s = set("vc-drop", THREE);
