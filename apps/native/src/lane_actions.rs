@@ -38,6 +38,19 @@ impl Native {
         }
     }
 
+    /// A browser sample dropped on a drum row becomes a new lane, and the row plays it.
+    pub(crate) fn drop_on_drum_row(&mut self, row_index: usize, drag: &browser::SampleDrag) {
+        use dawsu_application::drum_view::DrumMapAction;
+        let Some(map) = self.app.document().map(|d| d.path.clone()) else { return };
+        let result = browser::drag_source(&self.app, drag).and_then(|source| self.app.add_lane_from_file(&map, &source.path)).and_then(|identity| {
+            let key = dawsu_application::presentation::scene_lane_key(&identity);
+            self.drums.apply_action_and_sync(&mut self.app, &map, DrumMapAction::AssignRow { row_index, lane_key: Some(key) })
+        });
+        if let Err(error) = result {
+            self.app.set_error(Some(error));
+        }
+    }
+
     /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
     pub(crate) fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
         use lane_menu::Item;

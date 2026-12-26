@@ -305,3 +305,88 @@ fn alternate_shows_a_notice_only_when_a_hit_stayed() {
     assert!(h.query_by_label("Some hits stayed").is_some());
     assert!(h.query_all_by_label_contains(" 1 stayed: ").next().is_some());
 }
+
+/// Lanes A, B and C of one folder, shown in that order, then C moved right under A: the scene rows
+/// of A and C.
+fn move_a_lane_under_another(h: &mut H) -> (usize, usize) {
+    use crate::timeline::Row;
+    fn shown(h: &H) -> Vec<Row> {
+        let lanes = &h.state().lanes;
+        let row = |r: &crate::lanes::HeaderRow| if let crate::lanes::HeaderRow::Lane(i) = r { Some(lanes.rows[*i].clone()) } else { None };
+        lanes.header.iter().filter_map(row).collect()
+    }
+    fn plain(row: &Row) -> bool {
+        !row.layer && row.members.len() == 1 && !row.colour_key.is_empty()
+    }
+    let rows = shown(h);
+    let (a, c) = (0..rows.len().saturating_sub(2))
+        .find_map(|i| {
+            let (a, b) = (&rows[i], &rows[i + 1]);
+            let c = rows[i + 2..].iter().find(|c| plain(c) && c.group == a.group && c.scene_row != a.scene_row + 1)?;
+            (plain(a) && plain(b) && a.group == b.group).then(|| (a.clone(), c.clone()))
+        })
+        .expect("three lanes of one folder");
+    let native = h.state_mut();
+    crate::timeline_dnd::commit_lane_reorder(&mut native.app, native.scene.as_ref(), &c.colour_key, &a.colour_key, true);
+    h.run_steps(3);
+    let now: Vec<usize> = shown(h).iter().map(|r| r.scene_row).collect();
+    let at = now.iter().position(|&row| row == a.scene_row).unwrap();
+    assert_eq!(now.get(at + 1), Some(&c.scene_row), "C is shown right under A: {now:?}");
+    (a.scene_row, c.scene_row)
+}
+
+/// The scene rows with a hit at `ms`.
+fn rows_hit_at(h: &H, ms: f64) -> Vec<usize> {
+    let composer = &h.state().app.document().unwrap().composer;
+    let moments = composer.hitsounds().moments();
+    let hit = |lane: &SampleIdentity| moments.iter().any(|m| (m.time().ms() - ms).abs() < 1.0 && m.has_hit(lane));
+    (0..composer.lanes.len()).filter(|&row| hit(&composer.lanes[row])).collect()
+}
+
+#[test]
+fn alternate_uses_the_lane_shown_below_after_a_reorder() {
+    let (_s, mut h) = setup("kittest-alternate-reordered");
+    let (a, c) = move_a_lane_under_another(&mut h);
+    let row = h.state().lanes.rows.iter().position(|r| r.scene_row == a).unwrap();
+    let native = h.state_mut();
+    for ms in [3000.0, 3500.0] {
+        assert_eq!(native.app.paint_hits_on_lane(a, ms, ms), 1, "{ms}");
+    }
+    native.app.select_box(2900.0, 3600.0, &[a], false, None);
+    native.lane_item(crate::lane_menu::Item::Alternate, row);
+    h.run_steps(2);
+    assert_eq!(rows_hit_at(&h, 3000.0), [a], "the first hit stays");
+    assert_eq!(rows_hit_at(&h, 3500.0), [c], "the second hit is on the lane shown below");
+}
+
+#[test]
+fn the_down_key_moves_a_hit_to_the_lane_shown_below_after_a_reorder() {
+    let (_s, mut h) = setup("kittest-down-reordered");
+    let (a, c) = move_a_lane_under_another(&mut h);
+    let native = h.state_mut();
+    assert_eq!(native.app.paint_hits_on_lane(a, 3000.0, 3000.0), 1);
+    native.app.select_box(2900.0, 3100.0, &[a], false, None);
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    assert_eq!(rows_hit_at(&h, 3000.0), [c], "the hit is on the lane shown below");
+}
+
+#[test]
+fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
+    let (_s, mut h) = setup("kittest-shift-down-reordered");
+    let (a, c) = move_a_lane_under_another(&mut h);
+    let native = h.state_mut();
+    assert_eq!(native.app.paint_hits_on_lane(a, 3000.0, 3000.0), 1);
+    assert_eq!(native.app.paint_hits_on_lane(c, 3500.0, 3500.0), 1);
+    native.app.select_box(2900.0, 3100.0, &[a], false, None);
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowDown);
+    h.run_steps(2);
+    let composer = &h.state().app.document().unwrap().composer;
+    let mut selected: Vec<usize> = composer.selected.items().iter().filter_map(|k| composer.lanes.iter().position(|l| *l == k.lane)).collect();
+    selected.sort_unstable();
+    let mut want = vec![a, c];
+    want.sort_unstable();
+    assert_eq!(selected, want, "both hits are selected");
+}

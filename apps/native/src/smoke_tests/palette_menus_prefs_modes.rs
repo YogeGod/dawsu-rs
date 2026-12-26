@@ -414,3 +414,26 @@ fn volume_and_mixer_drawer_toggle_hides_drawer_and_remembers_active_tab() {
     assert!(harness.state().mixer.open && harness.state().view.mixer && harness.state().mixer_rect.is_some(), "Mixer tab is restored");
     assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::True));
 }
+
+#[test]
+fn ctrl_k_stays_closed_while_the_start_screen_covers_the_editor() {
+    let scratch = Scratch::new("kittest-palette-start");
+    let (source, _target) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.key_press_modifiers(CTRL, egui::Key::A);
+    harness.run_steps(2);
+    assert!(selection_count(harness.state()) > 0);
+
+    harness.state_mut().start.home = true;
+    harness.run_steps(2);
+    harness.key_press_modifiers(CTRL, egui::Key::K);
+    harness.run_steps(2);
+    assert!(!harness.state().palette.is_open(), "the palette does not open over the song list");
+
+    harness.state_mut().start.home = false;
+    harness.run_steps(2);
+    harness.key_press_modifiers(CTRL, egui::Key::K);
+    harness.run_steps(2);
+    assert!(harness.state().palette.is_open(), "back in the editor it opens");
+}

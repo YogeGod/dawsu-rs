@@ -241,6 +241,26 @@ fn right_click_removes_point() {
 }
 
 #[test]
+fn a_right_drag_leaves_the_point() {
+    let scratch = Scratch::new("vol-lane-right-drag");
+    let (mut harness, hard) = open(&scratch, 4);
+    unfold(&mut harness, "Hard");
+    let added = add_point(&mut harness, &hard);
+    let from = point_pos(&harness, "Hard", added);
+    let to = lane_at(&harness, "Hard", 0.7, 80.0);
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.step();
+    press(&mut harness, from, egui::PointerButton::Secondary, true);
+    for at in [from + (to - from) * 0.5, to] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(at));
+        harness.step();
+    }
+    press(&mut harness, to, egui::PointerButton::Secondary, false);
+    harness.run_steps(2);
+    assert_eq!(curve(&harness, &hard), vec![added], "a right-drag moves nothing");
+}
+
+#[test]
 fn double_click_toggles_ramp_step() {
     let scratch = Scratch::new("vol-lane-toggle-kind");
     let (mut harness, hard) = open(&scratch, 4);

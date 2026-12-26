@@ -858,3 +858,24 @@ fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
     assert_eq!(c.alternate_lane_hits(&whistle, &clap()), 1);
     assert_eq!(c.hitsounds().moments()[1].strike(&clap()), Some(&DrumStrike { velocity: 68, row_id: None }));
 }
+
+#[test]
+fn two_copied_hits_that_land_on_one_moment_count_as_one() {
+    use dawsu_editor_composer::PasteReport;
+
+    let mut c = composer();
+    c.add(2000.0, clap(), 80, 0.0);
+    let first = c.selected.primary().unwrap().clone();
+    c.add(2003.0, clap(), 80, 0.0);
+    let second = c.selected.primary().unwrap().clone();
+    assert_ne!(first.moment, second.moment, "two hits 3 ms apart");
+    c.selected.replace([first, second]);
+    c.copy();
+
+    let report = c.paste(3000.0);
+
+    let pasted = c.hitsounds().moments().iter().filter(|moment| moment.time().ms() >= 2900.0 && moment.has_hit(&clap())).count();
+    assert_eq!(pasted, 1, "hits within 5 ms share a moment");
+    assert_eq!(report, PasteReport { added: 1, skipped: 1 });
+    assert_eq!(c.selected.items().len(), 1, "the one pasted hit is selected");
+}

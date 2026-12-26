@@ -229,6 +229,22 @@ impl DrumView {
         Ok(())
     }
 
+    fn set_rows_muted(&mut self, app: &mut Application, expected_map: &Path, rows: &[usize], muted: bool) -> Result<(), String> {
+        current_mapset(app, expected_map)?;
+        let lanes = visible_lanes(app);
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
+        let members = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
+        let shows_muted = |row: usize| match members.get(row) {
+            Some(lane_rows) if !lane_rows.is_empty() => lane_rows.iter().all(|&i| app.is_muted(&lanes[i].identity)),
+            _ => kit.preset.rows.get(row).is_some_and(|r| r.muted),
+        };
+        let differ: Vec<usize> = rows.iter().copied().filter(|&row| shows_muted(row) != muted).collect();
+        for row_index in differ {
+            self.toggle_row_mute(app, expected_map, row_index)?;
+        }
+        Ok(())
+    }
+
     pub fn apply_action_and_sync(&mut self, app: &mut Application, expected_map: &Path, action: DrumMapAction) -> Result<(), String> {
         self.library.ensure_loaded(app.data_root());
         // A row edit is also saved into the library.
@@ -244,6 +260,7 @@ impl DrumView {
             | DrumMapAction::SetMidiChannel { .. }
             | DrumMapAction::SetSnapDivisor { .. }
             | DrumMapAction::ToggleRowMute { .. }
+            | DrumMapAction::SetRowsMuted { .. }
             | DrumMapAction::SetRowColor { .. }
             | DrumMapAction::MoveRows { .. }
             | DrumMapAction::GroupRows { .. }
@@ -370,6 +387,7 @@ impl DrumView {
                 Ok(())
             }
             DrumMapAction::ToggleRowMute { row_index } => self.toggle_row_mute(app, expected_map, row_index),
+            DrumMapAction::SetRowsMuted { rows, muted } => self.set_rows_muted(app, expected_map, &rows, muted),
             action @ (DrumMapAction::MoveRows { .. }
             | DrumMapAction::GroupRows { .. }
             | DrumMapAction::UngroupRow { .. }

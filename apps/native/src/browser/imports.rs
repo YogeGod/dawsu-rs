@@ -113,3 +113,46 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
         app.set_error(Some(format!("Skipped {skipped} of {count} samples. {err}")));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_lane_keeps_its_sound_when_the_first_of_two_samples_cannot_be_read() {
+        let scratch = dawsu_test_support::Scratch::new("import-first-unreadable");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40".to_vec();
+        std::fs::write(folder.join("kick.wav"), &wav).unwrap();
+        *wav.last_mut().unwrap() = 0x20;
+        let snare = scratch.path("snare.wav");
+        std::fs::write(&snare, &wav).unwrap();
+        let map = folder.join("Test - Import (Me) [Hard].osu");
+        let text = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Import\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:kick.wav\n";
+        std::fs::write(&map, text).unwrap();
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while app.document().is_none() || app.is_busy() || app.is_shared_base_scanning() {
+            app.poll();
+            assert!(Instant::now() < deadline, "the map did not open: {:?}", app.error());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let kick = SampleIdentity::File("kick.wav".into());
+        let lanes = app.document().unwrap().composer.lanes.clone();
+        app.set_active_lane(lanes.iter().position(|l| *l == kick).unwrap());
+
+        let map = app.document().unwrap().path.clone();
+        let job = StageJob::done(vec![Err("broken.wav could not be read".into()), Ok(snare)]);
+        let mut browser = Browser::default();
+        browser.pending_imports.push(PendingImport { map, then: ImportThen::AddLanes { replace: Some(kick.clone()) }, job });
+        poll(&egui::Context::default(), &mut app, &mut browser);
+
+        let composer = &app.document().unwrap().composer;
+        assert!(composer.hitsounds().moments()[0].has_hit(&kick), "the lane keeps its sound");
+        assert_eq!(composer.lanes.len(), lanes.len() + 1, "the second sample is a new lane");
+    }
+}

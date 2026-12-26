@@ -603,4 +603,25 @@ mod tests {
         save_kit_as_preset(&other, Path::new(""), "Mine", sources, Vec::new()).unwrap();
         assert_eq!(read_preset(&other, &list(&other)[0].id).unwrap().audio.len(), 2);
     }
+
+    #[test]
+    fn k_a_kit_is_found_again_after_the_one_with_the_same_sounds_was_deleted() {
+        let scratch = Scratch::new("presets-same-sounds");
+        let root = data_root("same-sounds");
+        let import = |name: &str, note: u8| {
+            let mut kick = row(1, "Kick", "Skin|drum-hitnormal");
+            kick.midi_note = Some(note);
+            let map = DrumMap { id: guid(100), name: name.into(), rows: vec![kick, row(2, "Snare", "Skin|normal-hitclap")], audio: two_audio(1) };
+            let file = scratch.path(&format!("{name}.dawsudrum"));
+            fs::write(&file, write_dawsudrum(&map).unwrap()).unwrap();
+            import_drum_file(&root, &file).unwrap();
+        };
+        import("Kit A", 36);
+        import("Kit B", 38);
+        let presets = list(&root);
+        assert_eq!(presets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Kit A", "Kit B"]);
+        assert!(delete_preset(&root, &presets[0].id).unwrap());
+        import("Kit B", 38);
+        assert_eq!(list(&root).iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Kit B"], "Kit B is there once");
+    }
 }

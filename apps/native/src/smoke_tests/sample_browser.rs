@@ -435,6 +435,37 @@ fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
 }
 
 #[test]
+fn a_sample_dropped_on_a_drum_row_starts_at_its_hit() {
+    use dawsu_application::drum_view::DrumMapAction;
+    let scratch = Scratch::new("smoke-sample-browser-drop-drum-row");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let custom = scratch.path("custom");
+    // 100 ms of silence, then 200 ms of sound.
+    write_hit(&custom.join("late_tom.wav"), 44_100, 4_410, 8_820);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    let native = harness.state_mut();
+    native.app.update_preferences(|p| p.custom_media_folders = vec![custom.clone()]);
+    assert!(native.app.preferences().media_trim_to_attack, "Start at hit is on");
+    let map = native.app.document().unwrap().path.clone();
+    for action in [DrumMapAction::NewMap, DrumMapAction::AddRow] {
+        native.drums.apply_action_and_sync(&mut native.app, &map, action).unwrap();
+    }
+    let row_index = native.drums.active_map(&native.app).unwrap().rows.len() - 1;
+    assert!(native.drums.active_map(&native.app).unwrap().rows[row_index].lane.is_none(), "the new row has no lane");
+
+    native.drop_on_drum_row(row_index, &crate::browser::SampleDrag { path: "late_tom.wav".into(), library: true, root: Some(custom) });
+    wait_imports(&mut harness);
+    let native = harness.state();
+    assert!(native.app.error().is_none(), "{:?}", native.app.error());
+    let key = native.drums.active_map(&native.app).unwrap().rows[row_index].lane.clone().expect("the row has a lane");
+    let lanes = native.app.document().unwrap().composer.hitsounds().lanes();
+    let lane = lanes.iter().find(|l| dawsu_hitsounding::drums::lane_key(l) == key).expect("the lane is in the map");
+    let ms = native.app.lane_clip(&lane.identity).expect("the lane has its sound").duration_ms();
+    assert!(ms < 250.0, "the 100 ms of silence are cut from the 300 ms file: {ms} ms");
+}
+
+#[test]
 fn the_sidebar_shows_the_way_into_the_browser_a_breadcrumb_a_one_time_hint_f3_and_a_view_menu_entry() {
     let scratch = Scratch::new("smoke-sample-browser-entry");
     let (source, _) = copy_synthetic_multi_diff(&scratch);

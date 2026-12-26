@@ -110,3 +110,68 @@ fn volume_controller_lane_toggles_between_per_note_and_line_and_edits_uniformly(
     assert!(!harness.state().app.preferences().volume_lane_line_mode);
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Canvas, "Volume line editor").is_none());
 }
+
+/// The map in Line mode, with the place of 1500 ms and 50 % in the volume line: an empty spot.
+fn open_line(scratch: &Scratch) -> (egui_kittest::Harness<'static, crate::Native>, egui::Pos2) {
+    let map = three_hit_map(scratch);
+    let mut harness = build_harness(scratch);
+    open_copied_map(&mut harness, map);
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Line").click();
+    harness.run_steps(3);
+    let lane = harness.get_by_role_and_label(egui::accesskit::Role::Canvas, "Volume line editor").rect();
+    let view = &harness.state().view;
+    let at = egui::pos2(view.header_rects[0].1.right() + view.x_of(1500.0), lane.bottom() - 1.0 - 0.5 * (lane.height() - 3.0));
+    assert!(lane.contains(at), "{at:?} is in {lane:?}");
+    (harness, at)
+}
+
+fn press(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2, button: egui::PointerButton, pressed: bool) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+    harness.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE });
+    harness.step();
+}
+
+/// A double click some time after the last click: egui counts three clicks when that one was anywhere on the screen just before.
+fn double_click(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2) {
+    harness.run_steps(30);
+    for pressed in [true, false, true, false] {
+        press(harness, pos, egui::PointerButton::Primary, pressed);
+    }
+    harness.run_steps(2);
+}
+
+#[test]
+fn a_right_drag_leaves_the_point_of_the_volume_line() {
+    let scratch = Scratch::new("kittest-volume-line-right-drag");
+    let (mut harness, at) = open_line(&scratch);
+    press(&mut harness, at, egui::PointerButton::Primary, true);
+    press(&mut harness, at, egui::PointerButton::Primary, false);
+    harness.run_steps(2);
+    let points = harness.state().app.editor_volume_line().points;
+    assert!(points.iter().any(|p| p.time_ms == 1500), "the click adds a point: {points:?}");
+
+    press(&mut harness, at, egui::PointerButton::Secondary, true);
+    let to = at + egui::vec2(60.0, -20.0);
+    for pos in [at + egui::vec2(30.0, -10.0), to] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        harness.step();
+    }
+    press(&mut harness, to, egui::PointerButton::Secondary, false);
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.editor_volume_line().points, points, "a right-drag moves nothing");
+}
+
+#[test]
+fn a_double_click_on_an_empty_spot_adds_one_step_point() {
+    let scratch = Scratch::new("kittest-volume-line-double-click");
+    let (mut harness, at) = open_line(&scratch);
+    let before = harness.state().app.editor_volume_line().points.len();
+    let point = |harness: &egui_kittest::Harness<'_, crate::Native>| harness.state().app.editor_volume_line().points.into_iter().find(|p| p.time_ms == 1500);
+
+    double_click(&mut harness, at);
+    assert_eq!(harness.state().app.editor_volume_line().points.len(), before + 1, "one new point");
+    assert_eq!(point(&harness).map(|p| p.curve), Some(CurveKind::Step), "the new point is a Step");
+
+    double_click(&mut harness, at);
+    assert_eq!(point(&harness).map(|p| p.curve), Some(CurveKind::Linear), "two more clicks make it a Ramp");
+}

@@ -1125,6 +1125,48 @@ mod tests {
         assert_eq!(app.slider_body_info(0).unwrap().set, set_before, "Undo restores the slider's own set");
     }
 
+    #[test]
+    fn another_slide_set_for_several_sliders_keeps_automatic_whistles_automatic() {
+        let map = format!("{TICK_MAP}100,100,3000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n100,100,5000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n");
+        let (_fixture, _path, mut app) = open_tick_map("slide-batch-whistles", &map);
+        app.set_slider_bodies_whistle_batch(&[0, 1], true, None).unwrap();
+        // The third slider's whistle is set to Soft by hand.
+        app.edit_slider_body_at(2, None, Some(Some(SampleSet::Soft)), true, 60).unwrap();
+        let whistle_sets = |app: &Application| [0, 1, 2].map(|i| app.slider_body_info(i).unwrap().whistle_set);
+        assert_eq!(whistle_sets(&app), [None, None, Some(SampleSet::Soft)]);
+
+        app.set_slider_bodies_slide_batch(&[0, 1, 2], SampleSet::Drum).unwrap();
+
+        assert!([0, 1, 2].iter().all(|&i| app.slider_body_info(i).unwrap().set == Some(SampleSet::Drum)));
+        assert_eq!(whistle_sets(&app), [None, None, Some(SampleSet::Soft)], "Auto stays Auto, and a whistle set by hand stays");
+        let played = [0, 1, 2].map(|i| app.slider_body_info(i).unwrap().whistle_label);
+        assert!(played[0].starts_with("drum-") && played[1].starts_with("drum-") && played[2].starts_with("soft-"), "{played:?}");
+    }
+
+    #[test]
+    fn switching_a_tick_to_another_slider_set_plays_and_shows_the_new_slide() {
+        let (fixture, _path, mut app) = open_tick_map("tick-native-set-slide", TICK_MAP);
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        let lanes_before = app.document().unwrap().composer.lanes.clone();
+        let mut wave = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
+        wave.extend(8192i16.to_le_bytes());
+        fs::create_dir_all(fixture.path("defaults")).unwrap();
+        fs::write(fixture.path("defaults").join("normal-sliderslide.wav"), wave).unwrap();
+
+        app.set_slider_tick_native_set(0, tick_ms, SampleSet::Normal).unwrap();
+
+        let doc = app.document().unwrap();
+        let slide = doc.composer.hitsounds().bodies()[0].slide().clone();
+        assert!(doc.composer.lanes.contains(&slide), "the Normal slide has a lane: {:?}", doc.composer.lanes);
+        let cues = app.scheduled_sounds(doc);
+        assert!(cues.iter().any(|cue| cue.at_ms == 1000.0 && cue.end_ms.is_some() && cue.clip.samples == [0.25]), "the Normal slide plays");
+
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_before, "Undo takes the lane away");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Undo brings the tick sample back");
+    }
+
     fn timing_lines(text: &str) -> Vec<String> {
         let section = text.split("[TimingPoints]").nth(1).unwrap().split("[HitObjects]").next().unwrap();
         section.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()

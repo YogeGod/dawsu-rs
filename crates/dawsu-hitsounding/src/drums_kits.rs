@@ -833,4 +833,17 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn hi_hats_and_cross_sticks_get_the_sounds_of_their_family() {
+        let alone = |name: &str| default_osu_lanes(&[name], &HashSet::new()).remove(0);
+        let got = ["Tight Tip", "Closed Edge", "Cross Stick", "Reverse Crash"].map(|name| (name, drum_family(name), alone(name)));
+        let want = [
+            ("Tight Tip", DrumFamily::HiHat, lane(SampleSet::Drum, Hitsound::Whistle, 0)),
+            ("Closed Edge", DrumFamily::HiHat, lane(SampleSet::Drum, Hitsound::Whistle, 0)),
+            ("Cross Stick", DrumFamily::Snare, lane(SampleSet::Soft, Hitsound::Clap, 0)),
+            ("Reverse Crash", DrumFamily::Cymbal, lane(SampleSet::Soft, Hitsound::Finish, 0)),
+        ];
+        assert_eq!(got, want);
+    }
 }

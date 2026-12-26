@@ -817,4 +817,15 @@ mod tests {
         assert!(local.bodies()[0].whistle());
         assert!(local.bodies()[0].is_changed());
     }
+
+    #[test]
+    fn a_hit_put_where_osu_deleted_one_has_no_old_strength() {
+        let mut hits = dec(&make_file("256,192,1000,1,0,0:0:0:0:\r\n"));
+        let clap = hit(SampleSet::Normal, Hitsound::Clap);
+        hits.add_hit(MomentId(0), clap.clone());
+        assert!(hits.set_strike(MomentId(0), &clap, crate::model::DrumStrike { velocity: 68, row_id: None }));
+        hits.clear_moment_hits(MomentId(0));
+        hits.add_hit(MomentId(0), clap.clone());
+        assert_eq!(hits.moment(MomentId(0)).strike(&clap), None);
+    }
 }
