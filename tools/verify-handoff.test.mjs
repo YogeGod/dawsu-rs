@@ -351,6 +351,21 @@ test("affectedPackages tests everything when a change is not clearly inside one 
   assert.equal(affectedPackages(["docs/README.md"], samplePackages), null);
 });
 
+test("a change to the files that make a release runs the structure tests, which read them", () => {
+  for (const path of [
+    "tools/package-release.ps1",
+    "tools/package-linux.sh",
+    "installer/approved-packs.sha256",
+    ".github/workflows/release.yml",
+    ".github/workflows/checks.yml",
+  ]) {
+    assert.equal(isRustAffectingPath(path), true, path);
+    assert.deepEqual(affectedPackages([path], samplePackages), ["dawsu-test-support"], path);
+  }
+  assert.equal(affectedPackages(["installer/dawsu.iss"], samplePackages), null, "the updater's tests read it too");
+  assert.equal(isRustAffectingPath(".github/workflows/application-size.yml"), false);
+});
+
 test("isTestOnlyPath accepts only Rust test files", () => {
   for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/native/src/smoke_tests/x.rs"]) {
     assert.equal(isTestOnlyPath(path), true, path);

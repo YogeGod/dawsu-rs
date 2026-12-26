@@ -217,6 +217,9 @@ class PlayRules(unittest.TestCase):
         self.refuses('Something else was playing', music)
         self.refuses('no start or end tone', np.zeros_like)
         self.refuses('times as long', lambda sound: np.concatenate([sound[:OUT_RATE * 20], sound[OUT_RATE * 21:]]))
+        no_clap = Game()
+        no_clap.loud['hitclap'] = 0.0
+        self.refuses('The clap of the map does not play', lambda sound: sound, no_clap)
 
     def test_reads_what_the_recorder_writes(self):
         import record
@@ -227,6 +230,17 @@ class PlayRules(unittest.TestCase):
             back, rate = measure.read_sound(f'{folder}/a.wav')
         self.assertEqual(rate, 48000)
         self.assertTrue(np.array_equal(back, sound.astype(float)))
+
+    def test_reads_whole_numbers_of_32_bits(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        body = np.array([[0x40000000, -0x80000000]], '<i4').tobytes()
+        shape = b'\1\0\2\0' + (48000).to_bytes(4, 'little') + (48000 * 8).to_bytes(4, 'little') + b'\x08\0\x20\0'
+        data = b'WAVEfmt ' + len(shape).to_bytes(4, 'little') + shape + b'data' + len(body).to_bytes(4, 'little') + body
+        with TemporaryDirectory() as folder:
+            Path(f'{folder}/a.wav').write_bytes(b'RIFF' + len(data).to_bytes(4, 'little') + data)
+            sound, _ = measure.read_sound(f'{folder}/a.wav')
+        self.assertEqual(sound.tolist(), [[0.5, -1.0]])
 
     def test_reads_a_video_of_another_recorder(self):
         from pathlib import Path
