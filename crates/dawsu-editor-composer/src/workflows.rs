@@ -496,13 +496,19 @@ struct Destinations {
     exact: BTreeMap<EditTime, MomentId>,
     objects: BTreeMap<EditTime, MomentId>,
     default_mode: bool,
+    /// In Default mode, the volume at each moment that has a hit already.
+    volumes: BTreeMap<usize, i32>,
 }
 
 impl Destinations {
     fn new(hits: &Hitsounds, default_mode: bool) -> Self {
         let mut exact = BTreeMap::new();
         let mut objects = BTreeMap::new();
+        let mut volumes = BTreeMap::new();
         for (index, moment) in hits.moments().iter().enumerate() {
+            if default_mode && moment.hits().next().is_some() {
+                volumes.insert(index, moment.reference_volume());
+            }
             let key = EditTime(moment.time().ms());
             let id = MomentId(index);
             if moment.place() != Place::NoObject {
@@ -512,12 +518,12 @@ impl Destinations {
                 exact.entry(key).or_insert(id);
             }
         }
-        Self { exact, objects, default_mode }
+        Self { exact, objects, default_mode, volumes }
     }
 
     /// In Default mode a hit with a sound of the skin takes over the volume of the skin hits that are
-    /// there, as with Paste. Returns the moment, and that volume when it got a new one of them: only
-    /// then the caller puts the skin hits there in order.
+    /// there, or of the other hits, as with Paste. Returns the moment, and that volume when it got a
+    /// new one of them: only then the caller puts the skin hits there in order.
     fn place(
         &mut self,
         hits: &mut Hitsounds,
@@ -545,7 +551,8 @@ impl Destinations {
             });
         let skin = |lane: &SampleIdentity| self.default_mode && crate::default_mode::is_default_skin_lane(hits, lane);
         let moment = hits.moment(id);
-        let skin_volume = skin(&lane).then(|| moment.hits().find(|lane| skin(lane)).map_or(volume, |lane| moment.hit_volume(lane)));
+        let there = || moment.hits().find(|lane| skin(lane)).map(|lane| moment.hit_volume(lane)).or_else(|| self.volumes.get(&id.0).copied());
+        let skin_volume = skin(&lane).then(|| there().unwrap_or(volume));
         let volume = skin_volume.unwrap_or(volume);
         let new = !crate::paste::already_there(hits, id, &lane, self.default_mode);
         if new {

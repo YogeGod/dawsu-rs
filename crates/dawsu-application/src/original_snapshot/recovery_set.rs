@@ -340,11 +340,15 @@ impl Restore<'_> {
             }
             changes.extend(last_exports.into_iter().map(|(path, (old, new))| (path, old, new)));
             let count = plan.len();
-            let first = osu_entries(&snapshot_dir(data, folder)).unwrap_or_default();
+            let first = snapshot_dir(data, folder);
+            let notes: Option<SnapshotMeta> = fs::read(first.join(META_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
+            let copies = osu_entries(&first).unwrap_or_default();
             for (name, mut b, old) in plan {
                 if let Some(current) = &old {
-                    let at_first = first.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).and_then(|(_, path)| fs::read(path).ok());
-                    let ids = at_first.map(|b| read_beatmap_ids(&b)).unwrap_or_default();
+                    // The ids at the first opening: noted then, and in the copy made then.
+                    let noted = notes.as_ref().and_then(|meta| find_entry(&meta.files, &name)).cloned();
+                    let copy = || copies.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).and_then(|(_, path)| fs::read(path).ok());
+                    let ids = noted.or_else(|| copy().map(|b| read_beatmap_ids(&b))).unwrap_or_default();
                     b = with_uploaded_ids(b, current, &ids)?;
                 }
                 state.maps.insert(name.clone(), Some(sha256_hex(&b)));

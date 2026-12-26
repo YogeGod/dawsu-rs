@@ -28,7 +28,7 @@ Pick **File → Save project as…**. It makes one `.dawsuhs` file with the maps
 
 ### Can I undo a mistake across the whole mapset?
 
-Yes. Beyond normal <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo/Redo (which survives Save), **File → Revert mapset to original…** restores every `.osu` file in the mapset back to the snapshot captured when dawsu! first opened it — and saves a pre-revert backup first so **File → Undo revert** can restore your work if needed.
+Yes. Beyond normal <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo/Redo (which survives Save), **File → Backups & Revert → Revert mapset to original…** brings the difficulties back as they were when dawsu! first opened the mapset. You choose which deleted ones come back, and a map that you uploaded since then keeps its ids. dawsu! saves a backup first, so **Undo revert** in the same menu can restore your work.
 
 ### What if I move or rename a mapset folder in my Songs folder?
 

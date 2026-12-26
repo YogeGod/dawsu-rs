@@ -121,7 +121,7 @@ To export at every save, turn on **Also export to my difficulties** in the menu 
 - **File type** of the samples dawsu! makes: WAV 16-bit, WAV 32-bit float or OGG. **Convert single sounds too** does the same for sounds that need no mixing.
 - **Trim and fix samples:** takes the silence before a sound away, so it plays on time, and makes samples shorter than `25 ms` long enough for the Ranking Criteria.
 - **Also use slider ticks:** a hit without an object that falls on a slider tick becomes the sound of that tick.
-- **Use the Shared Base volume curve:** writes the curve as green lines. Each export lowers the volumes that are in the map, so export with a curve once. Export at every save waits until the curve is cleared.
+- **Use the Shared Base volume curve:** writes the curve as green lines. Each export lowers the volumes that are in the map, so export with a curve once. Export at every save waits until none of the chosen difficulties has a curve.
 - **Move old dawsu! files out** and **Move unused samples out:** moves files nothing plays any more to dawsu!'s own folder. They are never deleted. A file that any difficulty, storyboard, other game mode or Undo still needs stays.
 - **Allow new sample numbers:** off, Export stops when it needs a sample number the mapset does not have yet.
 

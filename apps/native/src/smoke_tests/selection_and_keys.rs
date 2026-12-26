@@ -223,6 +223,65 @@ fn a_box_takes_the_lanes_it_covers_and_no_others() {
 }
 
 #[test]
+fn a_box_ends_at_the_mouse_also_on_a_folder_or_under_the_lanes() {
+    use crate::lanes::HeaderRow;
+    use dawsu_foundation::SampleIdentity;
+    let scratch = Scratch::new("kittest-box-ends");
+    let mut h = open_with_two_lanes_hidden(&scratch);
+    for row in h.state().lanes.shown() {
+        assert_eq!(h.state_mut().app.paint_hits_on_lane(row, 3000.0, 3000.0), 1);
+    }
+    h.run_steps(2);
+    let lane = |h: &Harness<'_, Native>, slot: usize| match h.state().lanes.header[slot] {
+        HeaderRow::Lane(i) => h.state().app.document().unwrap().composer.lanes[h.state().lanes.rows[i].scene_row].clone(),
+        ref other => panic!("no lane: {other:?}"),
+    };
+    // The lanes that a box of `tool` over the slots of `way` takes.
+    let taken = |h: &mut Harness<'_, Native>, tool: ToolKind, way: &[usize]| -> BTreeSet<SampleIdentity> {
+        h.state_mut().app.set_tool(tool);
+        h.run_steps(2);
+        let mut at = place(h, way[0], 2800.0);
+        h.input_mut().events.push(Event::PointerMoved(at));
+        press(h, at, true);
+        for &slot in &way[1..] {
+            at = place(h, slot, 3200.0);
+            h.input_mut().events.push(Event::PointerMoved(at));
+            h.step();
+        }
+        press(h, at, false);
+        h.run_steps(2);
+        let composer = &h.state().app.document().unwrap().composer;
+        match tool {
+            ToolKind::Range => composer.range_lanes.iter().cloned().collect(),
+            _ => composer.selected.items().iter().map(|hit| hit.lane.clone()).collect(),
+        }
+    };
+
+    let is_folder = |h: &Harness<'_, Native>, slot: usize| matches!(h.state().lanes.header[slot], HeaderRow::Folder { .. });
+    let folder = (1..h.state().lanes.header.len()).find(|&slot| is_folder(&h, slot)).unwrap();
+    for tool in [ToolKind::Select, ToolKind::Range, ToolKind::Ramp] {
+        // Past the folder and back onto it.
+        for (start, past) in [(folder - 1, folder + 1), (folder + 1, folder - 1)] {
+            assert_eq!(taken(&mut h, tool, &[start, past, folder]), [lane(&h, start)].into(), "{tool:?} from {start} over {past}");
+        }
+    }
+
+    // A short list with free space under it.
+    let few = h.state().lanes.rows.iter().skip(2).take(2).flat_map(|row| row.keys.clone()).collect();
+    h.state_mut().lane_options.used = Some(few);
+    h.state_mut().token = None;
+    h.run_steps(2);
+    let below = h.state().lanes.header.len() + 1;
+    assert!(below + 1 < h.state().view.drop_geom.last_slot, "{:?}", h.state().lanes.header);
+    let last = (0..below - 1).rev().find(|&slot| !is_folder(&h, slot)).unwrap();
+    for tool in [ToolKind::Select, ToolKind::Range] {
+        assert_eq!(taken(&mut h, tool, &[below, below + 1]), BTreeSet::new(), "{tool:?} under the lanes only");
+        assert_eq!(taken(&mut h, tool, &[below, last]), [lane(&h, last)].into(), "{tool:?} from there up to the last lane");
+        assert_eq!(taken(&mut h, tool, &[last, below]), [lane(&h, last)].into(), "{tool:?} from the last lane down");
+    }
+}
+
+#[test]
 fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
     let scratch = Scratch::new("kittest-number-pad");
     let mut h = open_three_sliders(&scratch);

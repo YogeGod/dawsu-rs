@@ -848,6 +848,21 @@ mod tests {
     }
 
     #[test]
+    fn undo_gives_a_file_without_ids_back_when_the_first_copy_is_gone() {
+        let scratch = Scratch::new("orig-snap-undo-no-copy");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        let osu = mapset.join("A.osu");
+        std::fs::write(&osu, "osu file format v14\n\n[Metadata]\nTitle:No ids\n").unwrap();
+        assert_eq!(restore(&data, &mapset), Ok(1));
+        std::fs::remove_file(snapshot_dir(&data, &mapset).join("A.osu")).unwrap();
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+        assert_eq!(std::fs::read_to_string(&osu).unwrap(), "osu file format v14\n\n[Metadata]\nTitle:No ids\n");
+    }
+
+    #[test]
     fn undo_revert_restores_from_newest_pre_revert_backup() {
         let scratch = Scratch::new("orig-snap-undo-revert");
         let data_root = scratch.path("data");

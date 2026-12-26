@@ -29,10 +29,10 @@ pub struct View {
     pub last_pointer: Option<Pos2>,
     /// Where a press on the lanes started (its time, and how far below the first row), for the box-select rectangle.
     pub press_at: Option<(f64, f32)>,
-    /// The last lane the held press passed over (the row the editor's tools get on a folder row).
+    /// The last lane the held press passed over: the row that Draw and Erase get on a folder.
     pub last_row: Option<i32>,
-    /// The slot of the folder that the held press started on.
-    pub press_folder: Option<usize>,
+    /// The slot where the held press of Select, Range or Ramp started: a box counts its lanes from there.
+    pub press_slot: Option<usize>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
     pub mixer_expanded: bool,
@@ -121,7 +121,7 @@ impl Default for View {
             last_pointer: None,
             press_at: None,
             last_row: None,
-            press_folder: None,
+            press_slot: None,
             mixer: false,
             mixer_expanded: false,
             mixer_rect: None,
@@ -1252,24 +1252,25 @@ pub fn show(
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
-        // The rows for the editor's tools, and the row at `y`. A box that starts on a folder gets only the
-        // lanes between the two, the nearest first: row -1 is the folder, and the last one is at `y`.
+        // The lane in a slot: a folder has none, and the free space under a short list neither.
+        let lane_in = |slot: usize| match lanes_data.header.get(slot) {
+            Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row),
+            _ => None,
+        };
+        // The rows for the editor's tools, and the row at `y`: for a box the last lane on the way from the
+        // press to `y`. From a lane the press can also move a hit, which needs every lane. Else the box gets
+        // only the lanes it covers, the nearest first, and starts in row -1.
         let rows_at = |view: &View, y: f32| -> (Vec<usize>, i32) {
-            let Some(folder) = view.press_folder.filter(|_| view.pressing) else {
+            let Some(from) = view.press_slot.filter(|_| view.pressing) else {
                 return (lanes_data.shown(), view.last_row.unwrap_or(-1));
             };
-            let slot = (((y - rows_top) / ROW_H).max(0.0) as usize).clamp(first_slot, last_slot.max(first_slot));
-            let covered = slot.min(folder)..=slot.max(folder);
-            let lane = |(at, row): (usize, &HeaderRow)| match row {
-                HeaderRow::Lane(i) if covered.contains(&at) => Some(lanes_data.rows[*i].scene_row),
-                _ => None,
-            };
-            let mut rows: Vec<usize> = lanes_data.header.iter().enumerate().filter_map(lane).collect();
-            if slot < folder {
+            let to = (((y - rows_top) / ROW_H).max(0.0) as usize).clamp(first_slot, last_slot.max(first_slot));
+            let mut rows: Vec<usize> = (to.min(from)..=to.max(from)).filter_map(lane_in).collect();
+            if to < from {
                 rows.reverse();
             }
             let row = rows.last().map_or(-1, |&row| row as i32);
-            (rows, row)
+            (if lane_in(from).is_some() { lanes_data.shown() } else { rows }, row)
         };
         // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
         // when it leaves the lanes; a folder row has no lane.
@@ -1283,10 +1284,7 @@ pub fn show(
             } else {
                 slot as usize
             };
-            match lanes_data.header.get(slot) {
-                Some(HeaderRow::Lane(i)) => Some(lanes_data.rows[*i].scene_row as i32),
-                _ => None,
-            }
+            lane_in(slot).map(|row| row as i32)
         };
         let (pos, pressed_left, pressed_right, released_left, released_right, any_down) = ui.input(|i| {
             (
@@ -1333,10 +1331,10 @@ pub fn show(
             // A press starts a new gesture; its row is the last lane it passed over (-1 until one).
             if !view.pressing && (pressed_left || pressed_right) {
                 view.last_row = None;
-                view.press_folder = None;
+                view.press_slot = None;
                 view.press_right = pressed_right;
             }
-            if let Some(row) = lane_at(pos.y, true) {
+            if let Some(row) = lane_at(pos.y, view.pressing) {
                 view.last_row = Some(row);
             }
             let (visible_rows, row) = rows_at(view, pos.y);
@@ -1440,7 +1438,9 @@ pub fn show(
                 };
                 view.pressing = true;
                 view.press_at = Some((ms, pos.y - rows_top));
-                view.press_folder = view.last_row.is_none().then_some(((pos.y - rows_top) / ROW_H).max(0.0) as usize);
+                // Ramp works as Select on the lanes.
+                let box_tool = boxes || !right && tool == dawsu_editor::tools::ToolKind::Ramp;
+                view.press_slot = box_tool.then_some(((pos.y - rows_top) / ROW_H).max(0.0) as usize);
                 actions.push(pointer(dawsu_application::PointerPhase::Down, clicks, right));
                 // A click whose press and release land in one frame (a quick tap) still ends its stroke;
                 // otherwise the editor waits for an Up that never comes and ignores the next press.

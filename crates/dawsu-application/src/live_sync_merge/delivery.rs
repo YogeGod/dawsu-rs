@@ -1,9 +1,9 @@
 use crate::Application;
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{SampleIdentity, Sound};
 use dawsu_hitsounding::reanchor::match_moments;
 use dawsu_hitsounding::{BodyState, Hitsounds, MomentId};
 use dawsu_live_sync::{MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Document-scoped evidence only. A disk write is never proof of a stable reload.
 #[derive(Default)]
@@ -52,6 +52,25 @@ impl Delivery {
             self.protected_bodies.extend(&bodies);
             self.protected.extend(&moments);
         }
+    }
+
+    /// As `body_report`, for a hit that osu! reports as `theirs`: the volumes, the numbers of the samples
+    /// and the files stay as in the open question, `asked`.
+    pub(crate) fn hit_report(theirs: MomentHitsSnapshot, asked: &MomentHitsSnapshot) -> MomentHitsSnapshot {
+        let hit = |lane: &SampleIdentity| match lane {
+            SampleIdentity::Standard { sound: Sound::Hit(role), .. } => Some(*role),
+            _ => None,
+        };
+        let mut hits: BTreeMap<_, _> = asked.hits.iter().filter(|(lane, _)| hit(lane).is_none()).map(|(lane, volume)| (lane.clone(), *volume)).collect();
+        for (mut lane, mut volume) in theirs.hits.into_iter().filter(|(lane, _)| hit(lane).is_some()) {
+            if let Some((SampleIdentity::Standard { index: in_file, .. }, asked)) = asked.hits.iter().find(|(old, _)| hit(old) == hit(&lane))
+                && let SampleIdentity::Standard { index, .. } = &mut lane
+            {
+                (*index, volume) = (*in_file, *asked);
+            }
+            hits.insert(lane, volume);
+        }
+        MomentHitsSnapshot { default_volume: asked.default_volume, hits }
     }
 
     /// osu! reports this slider as `theirs`, and here it is `now`. It reports neither the volume nor the

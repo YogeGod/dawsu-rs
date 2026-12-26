@@ -6,6 +6,7 @@
 //! object selections cleanly.
 
 use crate::Application;
+use crate::live_sync_merge::Delivery;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
 use dawsu_hitsounding::{Hitsounds, Moment, MomentId, ObjectId, Place};
@@ -469,11 +470,19 @@ impl Application {
             doc.delivery.body_report(i, shadow.bodies()[i].state(), &body.state());
             false
         });
+        let conflicts = &mut self.plugins.live_sync.pending_conflicts;
         moment_edits.retain(|edit| {
             let id = edit.moment_id;
             let moment = hits.moment(id);
             let local = dawsu_live_sync::MomentHitsSnapshot::from_moment(moment);
+            let asked = conflicts.iter().position(|c| c.moment_id == id);
             if edit.removals.is_empty() && edit.additions.is_empty() {
+                if let Some(asked) = asked {
+                    conflicts[asked].incoming_hits = Delivery::hit_report(local.clone(), &conflicts[asked].incoming_hits);
+                    if conflicts[asked].incoming_hits == local {
+                        conflicts.remove(asked);
+                    }
+                }
                 // A fresh object reading only proves the standard sound flags/banks.
                 if doc.delivery.protected.contains(&id) {
                     doc.delivery.observed.insert(id, local);
@@ -491,10 +500,10 @@ impl Application {
                 incoming.hits.remove(lane);
             }
             incoming.hits.extend(edit.additions.iter().cloned());
-            if let Some(old) = self.plugins.live_sync.pending_conflicts.iter_mut().find(|c| c.moment_id == id) {
-                old.incoming_hits = incoming;
+            if let Some(asked) = asked {
+                conflicts[asked].incoming_hits = Delivery::hit_report(incoming, &conflicts[asked].incoming_hits);
             } else {
-                self.plugins.live_sync.pending_conflicts.push(dawsu_live_sync::SyncConflict {
+                conflicts.push(dawsu_live_sync::SyncConflict {
                     moment_id: id,
                     time_ms: moment.time().ms(),
                     place_kind: dawsu_hitsounding::reanchor::place_kind(moment.place()),
@@ -826,6 +835,36 @@ SliderTickRate: 1
         assert_eq!((theirs.set, theirs.volume), (Some(SampleSet::Normal), 35), "osu! reports the set only");
         app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
         assert_eq!(asked(&app), Some(in_file), "the set is the same now, the volume and the number are not");
+    }
+
+    #[test]
+    fn a_question_about_the_end_of_a_slider_ends_when_both_agree() {
+        let scratch = Scratch::new("agreed-tail");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        let clap = hit(SampleSet::Soft, Hitsound::Clap);
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let tail = composer.hitsounds().moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 1, .. })).map(MomentId).unwrap();
+        composer.apply("Clap", |hits| {
+            hits.add_hit_with_volume(tail, clap.clone(), 80);
+        });
+        // osu! reports the slider with these sounds at its end.
+        let report = |app: &mut Application, sound_type: i32| {
+            let edge = |sound_type| LiveEdgeSound { sound_type, sample_set: 0, addition_set: 0 };
+            app.apply_live_osu_hitsound_deltas(&[LiveObjectHitsoundDelta { edge_sounds: vec![edge(0), edge(sound_type)], ..body_delta(0, 0) }]);
+            app.live_sync_view().pending_conflict_count
+        };
+        assert_eq!(report(&mut app, 4), 1, "a clap here, a finish in osu!");
+        assert_eq!(report(&mut app, 8), 0, "osu! has the clap too now");
+
+        // osu! reports neither the volume nor the number of the sample. The question keeps those of the file.
+        assert_eq!(report(&mut app, 4), 1);
+        let clap_3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) };
+        let asked = &mut app.plugins.live_sync.pending_conflicts[0].incoming_hits;
+        asked.hits.retain(|lane, _| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+        asked.hits.insert(clap_3.clone(), 35);
+        let in_file = asked.clone();
+        assert_eq!(report(&mut app, 8), 1, "the sound is the same now, its volume and its number are not");
+        assert_eq!(app.plugins.live_sync.pending_conflicts[0].incoming_hits, in_file);
     }
 
     #[test]
