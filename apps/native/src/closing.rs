@@ -84,12 +84,11 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             update_state.clear();
             *update_armed = false;
             app.set_error(Some("Wait for the current job to finish.".into()));
-        } else if state.finds_unsaved_work(app) {
+        } else if state.asking || state.finds_unsaved_work(app) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.asking = true;
         } else {
             tidy(app);
-            state.asking = false;
             state.allowed = true;
         }
     }
@@ -111,7 +110,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
                 ui.label(what);
             }
             if let Some(error) = &state.curves_not_saved {
-                ui.label(format!("{error} Save tries again."));
+                ui.label(error);
             }
         });
         m.footer(|ui| {
@@ -449,6 +448,9 @@ mod tests {
                 }
                 if asks {
                     assert_eq!(names_the_curves(&state), curves == Curves::Blocked, "{at}");
+                    // A second, impatient click on the X is no answer.
+                    request_close(&ctx, &mut app, &mut state);
+                    assert!(state.asking && !state.allowed, "{at}");
                 }
             }
         }
