@@ -496,56 +496,19 @@ impl Mixer {
                 continue;
             }
             for (frame_idx, frame) in block.chunks_mut(out_channels).enumerate() {
-                let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(nominal_speed, effective_speed);
+                let song_frame = self.begin_frame(nominal_speed, effective_speed);
                 for (channel, value) in frame.iter_mut().enumerate() {
-                    if out_channels > 2 && channel >= 2 {
+                    if channel >= 2 {
                         *value = 0.0;
                         continue;
                     }
-                    let mut song_mix = 0.0;
-                    let mut hs_mix = 0.0;
-                    if self.playing {
-                        if render_song {
-                            if let Some([l, r]) = stretched_song_frame {
-                                let sample = if out_channels == 1 {
-                                    (l + r) * 0.5
-                                } else if channel == 0 {
-                                    l
-                                } else {
-                                    r
-                                };
-                                song_mix += sample * self.song_gain * song_fade;
-                            } else if let Some(song) = &self.song {
-                                song_mix +=
-                                    song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
-                            }
-                        }
-                        // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
-                        for active in &self.active_cues {
-                            let cue = &self.cues[active.index];
-                            if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
-                                continue;
-                            }
-                            let [left, right] = cue.shape.sides;
-                            let side = if out_channels == 1 { (left + right) * 0.5 } else { cue.shape.sides[channel] };
-                            hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * side * self.hitsound_gain;
-                        }
-                    }
-                    for voice in self.voices.iter().chain(&self.listen) {
-                        hs_mix += voice.clip.sample(voice.frame, channel) * voice.gain * self.hitsound_gain;
-                    }
-                    if has_live && frame_idx < block_frames {
-                        let live_l = sanitize_live_sample(self.live_left[frame_idx]);
-                        let live_r = sanitize_live_sample(self.live_right[frame_idx]);
-                        let live_sample = if out_channels == 1 {
-                            (live_l + live_r) * 0.5
-                        } else if channel == 0 {
-                            live_l
-                        } else {
-                            live_r
-                        };
-                        hs_mix += live_sample * self.hitsound_gain;
-                    }
+                    let [song_mix, hs_mix] = if out_channels == 1 {
+                        let left = self.mix_side(0, frame_idx, has_live, &song_frame);
+                        let right = self.mix_side(1, frame_idx, has_live, &song_frame);
+                        [(left[0] + right[0]) * 0.5, (left[1] + right[1]) * 0.5]
+                    } else {
+                        self.mix_side(channel, frame_idx, has_live, &song_frame)
+                    };
                     self.song_peak = self.song_peak.max(song_mix.abs());
                     self.hitsound_peak = self.hitsound_peak.max(hs_mix.abs());
                     let mix = song_mix + hs_mix;
@@ -562,6 +525,39 @@ impl Mixer {
             }
             offset_frames += sub_frames;
         }
+    }
+
+    /// The song and the hits of one side (0 is left, 1 is right) in this frame.
+    #[inline]
+    fn mix_side(&self, side: usize, frame_idx: usize, has_live: bool, song_frame: &SongFrame) -> [f32; 2] {
+        let mut song_mix = 0.0;
+        let mut hs_mix = 0.0;
+        if self.playing {
+            if song_frame.render_song {
+                if let Some(stretched) = song_frame.stretched_song_frame {
+                    song_mix += stretched[side] * self.song_gain * song_frame.song_fade;
+                } else if let Some(song) = &self.song {
+                    let at = (self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0;
+                    song_mix += song.sample(at, side) * self.song_gain * song_frame.song_fade;
+                }
+            }
+            // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
+            for active in &self.active_cues {
+                let cue = &self.cues[active.index];
+                if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
+                    continue;
+                }
+                hs_mix += cue.clip.sample(active.source_frame, side) * cue.gain * cue.shape.sides[side] * self.hitsound_gain;
+            }
+        }
+        for voice in self.voices.iter().chain(&self.listen) {
+            hs_mix += voice.clip.sample(voice.frame, side) * voice.gain * self.hitsound_gain;
+        }
+        if has_live {
+            let live = if side == 0 { self.live_left[frame_idx] } else { self.live_right[frame_idx] };
+            hs_mix += sanitize_live_sample(live) * self.hitsound_gain;
+        }
+        [song_mix, hs_mix]
     }
 
     /// Brings the running sounds up to the position of this frame and picks what the song plays in it.
@@ -1204,5 +1200,55 @@ mod tests {
         let mut fx_out = vec![0.0_f32; 512 * 2];
         fx_muted.render(&mut fx_out, 2);
         assert_eq!(fx_muted.stretcher.prime_count(), 0, "FX graph path must skip stretcher when song_gain == 0.0");
+    }
+
+    #[test]
+    fn one_output_channel_plays_the_average_of_both_sides() {
+        struct Nothing;
+        impl AudioEffectProcessor for Nothing {
+            fn process_block(&mut self, _: &mut [f32], _: &mut [f32], _: u32, _: bool, _: f64, _: f64, _: bool) {}
+        }
+        type Start<'a> = &'a dyn Fn(&mut Mixer, Arc<AudioClip>);
+        let hit = |mixer: &mut Mixer, clip, sides| {
+            mixer.cues = vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: STRIP_DRY, shape: Shape { sides, cut_ms: None } }];
+        };
+        let play = |start: Start, frame: &[f32], with_effect: bool| {
+            let mut mixer = Mixer::new(1000);
+            mixer.limiter_enabled = false;
+            mixer.playing = true;
+            if with_effect {
+                let strips = vec![
+                    FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                    FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                    FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                    FxStripSpec { id: STRIP_MASTER, inserts: vec![FxInsertSpec::new(Box::new(Nothing))], outputs: vec![] },
+                ];
+                mixer.set_fx_graph(Some(Box::new(MixerFxGraph::new(1000, strips).unwrap())));
+            }
+            start(&mut mixer, Arc::new(AudioClip { samples: frame.repeat(8), channels: frame.len(), sample_rate: 1000 }));
+            let mut out = [0.0_f32; 4];
+            mixer.render(&mut out, 1);
+            (out[1] * 1000.0).round() / 1000.0
+        };
+        let song = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.song = Some(clip);
+        let audition = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.audition(clip, 1.0);
+        let listen = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.listen(Some(clip));
+        let plain_hit = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 1.0]);
+        let quieter_right = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 0.5]);
+        let (right, mono): (&[f32], &[f32]) = (&[0.0, 0.8], &[0.8]);
+        let cases: [(&str, Start, &[f32], f32); 9] = [
+            ("song", &song, right, 0.4),
+            ("hit", &plain_hit, right, 0.4),
+            ("hit with a quieter right side", &quieter_right, right, 0.2),
+            ("audition", &audition, right, 0.4),
+            ("Listen", &listen, right, 0.4),
+            ("mono song", &song, mono, 0.8),
+            ("mono hit", &plain_hit, mono, 0.8),
+            ("mono audition", &audition, mono, 0.8),
+            ("mono Listen", &listen, mono, 0.8),
+        ];
+        let heard: Vec<_> = cases.iter().map(|(name, start, frame, _)| (*name, play(*start, frame, false), play(*start, frame, true))).collect();
+        let expected: Vec<_> = cases.iter().map(|(name, _, _, loud)| (*name, *loud, *loud)).collect();
+        assert_eq!(heard, expected, "without and with an effect");
     }
 }

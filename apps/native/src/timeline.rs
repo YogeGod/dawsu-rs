@@ -1263,14 +1263,7 @@ pub fn show(
     let was_pressing = view.pressing;
     // The lanes: presses, moves and releases go to the editor's tools as the Tauri canvas sends them.
     if keys.is_none() {
-        let visible_rows: Vec<usize> = lanes_data
-            .header
-            .iter()
-            .filter_map(|h| match h {
-                HeaderRow::Lane(i) => Some(lanes_data.rows[*i].scene_row),
-                _ => None,
-            })
-            .collect();
+        let visible_rows = lanes_data.shown();
         // The lane at `y`, as the Tauri pointer finds it: `clamp` keeps a drag on the first or last row
         // when it leaves the lanes; a folder row has no lane.
         let lane_at = |y: f32, clamp: bool| -> Option<i32> {

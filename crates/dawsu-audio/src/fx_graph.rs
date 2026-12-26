@@ -9,7 +9,7 @@ pub const STRIP_HITSOUNDS: u32 = 2;
 pub const STRIP_MASTER: u32 = 3;
 pub const STRIP_LANE_BASE: u32 = 16;
 
-const MAX_DYNAMIC_PDC_DELAY: usize = 8192;
+const MAX_DYNAMIC_PDC_DELAY: u32 = 8192;
 
 /// Real-time stereo audio effect processor inserted on a mixer strip or bus.
 ///
@@ -69,11 +69,9 @@ struct FxInsertSlot {
 }
 
 impl FxInsertSlot {
-    fn new(mut spec: FxInsertSpec, sample_rate: u32) -> Self {
-        let initial_lat = spec.processor.latency_samples();
+    fn new(mut spec: FxInsertSpec, initial_lat: u32, sample_rate: u32, delay_room: u32) -> Self {
         let _ = spec.processor.take_latency_changed();
-        let cap = (initial_lat as usize).max(MAX_DYNAMIC_PDC_DELAY);
-        let mut dry_delay = pdc::DelayLine::new(cap, sample_rate);
+        let mut dry_delay = pdc::DelayLine::new(initial_lat.max(delay_room) as usize, sample_rate);
         dry_delay.set_delay_immediate(initial_lat as usize);
         Self {
             processor: spec.processor,
@@ -123,15 +121,15 @@ impl FxInsertSlot {
             }
         }
 
-        if self.processor.take_latency_changed() {
-            let new_lat = self.processor.latency_samples();
-            if new_lat != self.latency {
-                self.latency = new_lat;
-                self.dry_delay.set_delay_crossfade(new_lat as usize);
-                return true;
-            }
+        // Another graph with the same effect may have taken the message, so the delay itself decides.
+        let _ = self.processor.take_latency_changed();
+        let new_lat = self.processor.latency_samples();
+        if new_lat == self.latency {
+            return false;
         }
-        false
+        self.latency = new_lat;
+        self.dry_delay.set_delay_crossfade(new_lat as usize);
+        true
     }
 }
 
@@ -168,21 +166,26 @@ pub struct MixerFxGraph {
     song_idx: usize,
     master_idx: usize,
     total_latency: u32,
+    delay_room: u32,
 }
 
 impl MixerFxGraph {
     /// Builds a validated, acyclic multi-strip FX graph with pre-allocated delay lines and
     /// scratch buffers so RT callbacks perform zero allocations (even on dynamic PDC changes).
     pub fn new(sample_rate: u32, strips: Vec<FxStripSpec>) -> Result<Self, String> {
+        // Read once: an effect can change its delay while the graph is built.
+        let latencies: Vec<Vec<u32>> = strips.iter().map(|strip| strip.inserts.iter().map(|ins| ins.processor.latency_samples()).collect()).collect();
         let pdc_nodes: Vec<pdc::PdcNode> = strips
             .iter()
-            .map(|strip| pdc::PdcNode {
+            .zip(&latencies)
+            .map(|(strip, latencies)| pdc::PdcNode {
                 id: strip.id,
-                own_latency: strip.inserts.iter().fold(0u32, |acc, ins| acc.saturating_add(ins.processor.latency_samples())),
+                own_latency: latencies.iter().fold(0u32, |acc, &latency| acc.saturating_add(latency)),
                 outputs: strip.outputs.iter().map(|&(target, _)| target).collect(),
             })
             .collect();
         let plan = pdc::compute_pdc(&pdc_nodes)?;
+        let delay_room = plan.total_latency.max(MAX_DYNAMIC_PDC_DELAY);
 
         let find_req = |id: u32, label: &str| -> Result<usize, String> {
             strips.iter().position(|strip| strip.id == id).ok_or_else(|| format!("MixerFxGraph requires {label} strip ({id})"))
@@ -202,14 +205,13 @@ impl MixerFxGraph {
         let mut edges = Vec::new();
         let mut edge_pairs = Vec::new();
 
-        for strip in strips {
+        for (strip, latencies) in strips.into_iter().zip(latencies) {
             let first_edge = edges.len();
             let edge_count = strip.outputs.len();
             for (target_id, gain) in strip.outputs {
                 let to_idx = index_of(target_id);
                 let delay_samples = plan.delay_for_edge(strip.id, target_id);
-                let cap = (delay_samples as usize).max(MAX_DYNAMIC_PDC_DELAY);
-                let mut delay = pdc::DelayLine::new(cap, sample_rate);
+                let mut delay = pdc::DelayLine::new(delay_room as usize, sample_rate);
                 delay.set_delay_immediate(delay_samples as usize);
                 edges.push(FxEdge { to_idx, gain: if gain.is_finite() { gain } else { 1.0 }, delay });
                 let from_idx = nodes.len();
@@ -217,8 +219,8 @@ impl MixerFxGraph {
             }
             let mut own_lat = 0u32;
             let mut inserts = Vec::with_capacity(strip.inserts.len());
-            for ins in strip.inserts {
-                let slot = FxInsertSlot::new(ins, sample_rate);
+            for (ins, latency) in strip.inserts.into_iter().zip(latencies) {
+                let slot = FxInsertSlot::new(ins, latency, sample_rate, delay_room);
                 own_lat = own_lat.saturating_add(slot.latency);
                 inserts.push(slot);
             }
@@ -254,11 +256,17 @@ impl MixerFxGraph {
             song_idx,
             master_idx,
             total_latency: plan.total_latency,
+            delay_room,
         })
     }
 
     pub fn total_latency_samples(&self) -> u32 {
         self.total_latency
+    }
+
+    /// The longest delay of the whole graph that every strip can still make up for.
+    pub fn delay_room(&self) -> u32 {
+        self.delay_room
     }
 
     fn strip_index(&self, strip_id: u32) -> usize {
@@ -543,5 +551,151 @@ mod tests {
         out.fill(0.0);
         mixer.render(&mut out, 2);
         assert!((out[256 * 2] - 0.6).abs() < 1e-5, "relocated got {}", out[256 * 2]);
+    }
+
+    #[test]
+    fn a_waiting_graph_drops_a_delay_that_ended_before_its_first_block() {
+        struct SharedDelay {
+            latency: Arc<AtomicU32>,
+            changed: Arc<AtomicBool>,
+        }
+        impl AudioEffectProcessor for SharedDelay {
+            fn process_block(&mut self, _: &mut [f32], _: &mut [f32], _: u32, _: bool, _: f64, _: f64, _: bool) {
+                if self.latency.swap(0, Ordering::AcqRel) != 0 {
+                    self.changed.store(true, Ordering::Release);
+                }
+            }
+            fn latency_samples(&self) -> u32 {
+                self.latency.load(Ordering::Acquire)
+            }
+            fn take_latency_changed(&mut self) -> bool {
+                self.changed.swap(false, Ordering::AcqRel)
+            }
+        }
+        let (latency, changed) = (Arc::new(AtomicU32::new(12_288)), Arc::new(AtomicBool::new(false)));
+        let graph = || {
+            let effect = SharedDelay { latency: latency.clone(), changed: changed.clone() };
+            let strips = vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![FxInsertSpec::new(Box::new(effect))], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ];
+            MixerFxGraph::new(48_000, strips).unwrap()
+        };
+        let (mut old, mut new) = (graph(), graph());
+        assert_eq!((old.total_latency_samples(), new.total_latency_samples()), (12_288, 12_288));
+
+        old.process_block(64, true, 0.0, 1.0, 1.0, &mut 0.0, &mut 0.0);
+        assert_eq!(old.total_latency_samples(), 0);
+        new.process_block(64, true, 0.0, 1.0, 1.0, &mut 0.0, &mut 0.0);
+        assert_eq!(new.total_latency_samples(), 0, "the hits are on time after the change of graph");
+    }
+
+    /// Do you hear the drums twice after the effect gets its longer delay at 2.0 s?
+    #[test]
+    #[ignore = "listening test: makes sound files, checks nothing"]
+    fn listen_longer_fx_delay() {
+        use crate::RtBenchHarness;
+        use std::io::Write;
+
+        const RATE: usize = 32_000; // Exactly 125 callbacks to the change.
+        const LONG: usize = 12_288;
+        struct SongDelay {
+            line: pdc::DelayLine,
+            latency: usize,
+            changed: bool,
+        }
+        impl AudioEffectProcessor for SongDelay {
+            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _: u32, _: bool, position_ms: f64, _: f64, _: bool) {
+                if self.latency == 0 && position_ms >= 2000.0 {
+                    self.latency = LONG;
+                    self.line.reset();
+                    self.line.set_delay_immediate(LONG);
+                    self.changed = true;
+                }
+                self.line.process_block(left, right);
+            }
+            fn latency_samples(&self) -> u32 {
+                self.latency as u32
+            }
+            fn take_latency_changed(&mut self) -> bool {
+                std::mem::take(&mut self.changed)
+            }
+        }
+        let graph = |latency| {
+            let mut line = pdc::DelayLine::new(LONG, RATE as u32);
+            line.set_delay_immediate(latency);
+            let effect = SongDelay { line, latency, changed: false };
+            let insert = FxInsertSpec::new(Box::new(effect));
+            let strips = vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![insert], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ];
+            Some(Box::new(MixerFxGraph::new(RATE as u32, strips).unwrap()))
+        };
+        let dir = std::path::PathBuf::from(std::env::var_os("DAWSU_LISTEN").unwrap()).join("delay");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mono = |samples| Arc::new(AudioClip { samples, channels: 1, sample_rate: RATE as u32 });
+        let drum = mono(
+            (0..RATE / 10)
+                .map(|i| {
+                    let t = i as f32 / RATE as f32;
+                    0.34 * (-55.0 * t).exp() * (std::f32::consts::TAU * (210.0 - 750.0 * t) * t).sin()
+                })
+                .collect(),
+        );
+        let mut song = vec![0.0; RATE * 8];
+        let mut cues = Vec::new();
+        for beat in 0..15 {
+            let start = RATE / 4 + beat * RATE / 2;
+            song[start..start + drum.samples.len()].copy_from_slice(&drum.samples);
+            cues.push(ScheduledSound {
+                at_ms: (250 + beat * 500) as f64,
+                end_ms: None,
+                clip: drum.clone(),
+                gain: 1.0,
+                strip_id: STRIP_DRY,
+                shape: Default::default(),
+            });
+        }
+        let song = mono(song);
+        let mut reference = Vec::new();
+        for name in ["reference", "new", "broken"] {
+            let mut engine = RtBenchHarness::new(RATE as u32, 2);
+            let load = engine.prepare_load(Some(song.clone()), cues.clone(), 1.0);
+            engine.push_prepared_load(load);
+            engine.gains(1.0, 1.0);
+            engine.set_fx_graph(graph(if name == "reference" { LONG } else { 0 }));
+            engine.play(true);
+            let mut out = vec![0.0; RATE * 8 * 2];
+            for (block, buf) in out.as_chunks_mut::<{ 512 * 2 }>().0.iter_mut().enumerate() {
+                // Stand in for the application's poll and swap. The broken graph stays in use.
+                if block * 512 == 2 * RATE && name == "new" {
+                    engine.set_fx_graph(graph(LONG));
+                }
+                engine.fill(buf);
+            }
+            if name == "reference" {
+                reference = out.clone();
+            } else if name == "broken" {
+                // The cue at 3.25 s arrives 4096 frames before its matching drum.
+                let early = (3 * RATE + RATE / 4 + 8192) * 2;
+                assert!(reference[early + 8192..early + 8192 + 640].iter().any(|s| s.abs() > 0.1));
+                assert!((early..early + 640).any(|i| out[i].abs() > 0.1 && reference[i].abs() < 0.001));
+            }
+            let size = (out.len() * 2) as u32;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + size).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+            wav.extend((RATE as u32).to_le_bytes());
+            wav.extend((RATE as u32 * 4).to_le_bytes());
+            wav.extend(b"\x04\0\x10\0data");
+            wav.extend(size.to_le_bytes());
+            wav.extend(out.iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()));
+            std::fs::File::create_new(dir.join(format!("{name}.wav"))).unwrap().write_all(&wav).unwrap();
+        }
     }
 }

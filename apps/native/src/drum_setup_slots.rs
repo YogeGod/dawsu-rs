@@ -335,13 +335,7 @@ pub(crate) fn group_edit_bar(
 
                 let mute_label = if any_unmuted { "Mute all" } else { "Unmute all" };
                 if ui.small_button(mute_label).clicked() {
-                    for &idx in &targets {
-                        if let Some(row) = view.rows.get(idx)
-                            && row.muted != any_unmuted
-                        {
-                            act(app, drums, DrumMapAction::ToggleRowMute { row_index: idx });
-                        }
-                    }
+                    act(app, drums, DrumMapAction::SetRowsMuted { rows: targets.clone(), muted: any_unmuted });
                 }
 
                 crate::controls::combo("drum-group-snap").selected_text("Snap").width(64.0).show_ui(ui, |ui| {

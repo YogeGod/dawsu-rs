@@ -503,7 +503,9 @@ impl Application {
         let instance_id = self.plugins.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         let (plugin_path, plugin_uid) =
             self.plugins.vst3.instance_info(&instance_id).ok_or_else(|| format!("VST3 plug-in instance '{instance_id}' is not loaded."))?;
-        let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
+        // Without its settings the instrument would render its default kit.
+        let state = self.plugins.vst3.get_plugin_state(&instance_id).map_err(|_| "Could not read the drum instrument settings.")?;
+        let state_b64 = Some(state).filter(|s| !s.is_empty());
         let choke = self.plugins.drum_vst.as_ref().unwrap().choke_snapshot();
         let takes = self.jobs.async_jobs.vst3_pack_preview.takes_for_request(&instance_id, state_b64.as_deref(), choke)?;
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;

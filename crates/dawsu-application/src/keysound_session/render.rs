@@ -1,6 +1,7 @@
 //! The MIDI events for one keysound sample, and the SoundFont, VST3 and built-in synth renders of
 //! the sample manifest.
 
+use super::persistence::forget_instruments_that_lack_samples;
 use super::{DecodedSamples, KEYSOUND_RENDER_RATE, load_cached_soundfont, render_soundfont_chord};
 use crate::Application;
 use crate::async_jobs::vst3_remember::is_vst3_path;
@@ -8,7 +9,7 @@ use crate::bounce_plan::BounceCancelToken;
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::{MidiEvent, SampleInstrument};
 use dawsu_keysounding::generate::SampleManifestEntry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -64,7 +65,15 @@ pub(crate) struct PreparedKeysoundRenderJob {
     pub(crate) track_targets: BTreeMap<u64, (Vec<usize>, PreparedKeysoundTrack)>,
 }
 
+impl PreparedKeysoundRenderJob {
+    /// The tracks that play an SF2 or SFZ file.
+    pub(crate) fn soundfont_tracks(&self) -> BTreeSet<u64> {
+        self.track_targets.iter().filter(|(_, (_, target))| matches!(target, PreparedKeysoundTrack::SoundFont { .. })).map(|(&id, _)| id).collect()
+    }
+}
+
 pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[SampleManifestEntry]) -> Result<PreparedKeysoundRenderJob, String> {
+    forget_instruments_that_lack_samples(app, None);
     let mut by_track: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (idx, entry) in manifest.iter().enumerate() {
         by_track.entry(entry.track_id).or_default().push(idx);
@@ -101,9 +110,10 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                 && let Ok(host_exe) = app.plugins.vst3.host_executable()
             {
                 let channel = track_meta.as_ref().map_or(0, |m| m.0);
+                let warnings = app.plugins.vst3.warnings().clone();
                 let live_state = live_id
                     .as_deref()
-                    .and_then(|id| app.plugins.vst3.get_plugin_state(id).ok())
+                    .and_then(|id| warnings.state_or_warn(app.plugins.vst3.get_plugin_state(id), &plugin_path))
                     .filter(|s| !s.is_empty())
                     .or_else(|| track_meta.as_ref().and_then(|m| m.3.as_deref()).filter(|s| !s.is_empty()).map(str::to_owned));
                 PreparedKeysoundTrack::Vst3 {
@@ -113,7 +123,7 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                     plugin_uid,
                     saved_state: live_state,
                     channel,
-                    warnings: app.plugins.vst3.warnings().clone(),
+                    warnings,
                 }
             } else {
                 PreparedKeysoundTrack::Synth

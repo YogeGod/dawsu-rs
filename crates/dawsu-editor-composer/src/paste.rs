@@ -17,7 +17,7 @@ fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mod
 }
 
 /// What a paste did: the hits it placed, and the hits it skipped because their lane already had a
-/// hit at that moment (the existing hit keeps its volume and color).
+/// hit at that moment, from before or from this paste (that hit keeps its volume and color).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PasteReport {
     pub added: usize,
@@ -48,13 +48,13 @@ impl Composer {
         let mut added: Vec<HitKey> = Vec::new();
         let mut skipped = 0;
         self.apply("Paste hits", |h| {
-            let mut items = Vec::new();
+            let mut items: Vec<(MomentId, SampleIdentity, i32, Option<String>)> = Vec::new();
             let mut strikes = Vec::new();
             for (time, (lane, v, color, strike)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
                 // Decide the skip before placing: in default mode the smart-swap would otherwise
                 // rewrite the existing hit's color and volume.
-                if already_there(h, moment, &lane, default_mode) {
+                if already_there(h, moment, &lane, default_mode) || items.iter().any(|(id, placed, ..)| *id == moment && *placed == lane) {
                     skipped += 1;
                     continue;
                 }

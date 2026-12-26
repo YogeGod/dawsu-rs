@@ -156,7 +156,7 @@ impl Application {
             self.invalidate_shared_base();
             return;
         }
-        if self.refresh_base_layer_cache_from_disk().is_err() {
+        if self.load_base_for_write().is_err() {
             self.doc_session.base_layer.track = None;
             return;
         }
@@ -180,7 +180,7 @@ impl Application {
         });
     }
 
-    /// Resyncs the tracked Shared Base snapshot after Undo, Redo, or History jump without
+    /// Resyncs the tracked Shared Base snapshot after Undo or a jump back in the History without
     /// recording new overrides, and prunes any overrides on the current difficulty whose
     /// restored hits now match the effective Shared Base output.
     pub(crate) fn resync_shared_base_track_snapshot(&mut self) {
@@ -210,7 +210,7 @@ impl Application {
                 };
                 prune_matching_overrides(&mut layer, &key, doc.composer.hitsounds())
             };
-            if pruned && self.save_base_and_update_cache(mapset_root, path, layer).is_ok() {
+            if pruned && self.keep_base_and_update_cache(mapset_root, path, layer).is_ok() {
                 self.bump_view_revision();
             }
         }
@@ -218,32 +218,36 @@ impl Application {
         self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
     }
 
+    /// Notes the moments that were changed by hand since the last call: Apply leaves them alone.
     pub(crate) fn record_shared_base_overrides_if_needed(&mut self) {
+        // What can't be noted now is noted at the next call.
+        let _ = self.record_shared_base_overrides();
+    }
+
+    /// The same, but fails when a change can't be noted.
+    pub(super) fn record_shared_base_overrides(&mut self) -> Result<(), String> {
         let Some(document) = self.doc_session.document.as_ref() else {
             self.invalidate_shared_base();
-            return;
+            return Ok(());
         };
         let version = document.composer.history.version();
         if let Some(track) = self.doc_session.base_layer.track.as_ref()
             && track.path == document.path
             && track.version == version
         {
-            return;
+            return Ok(());
         }
         let doc_path = document.path.clone();
         let key = diff_key(document);
 
         // Without an enabled Base there is nothing to record: check that before the full-map
         // snapshot, which this runs from every poll while no Base is tracked (perf/hit-placement).
-        let Ok((mapset_root, path, Some(mut layer))) = self.load_base_for_write() else {
+        let (mapset_root, path, layer) = self.load_base_for_write()?;
+        let Some(mut layer) = layer.filter(|layer| layer.enabled) else {
             self.doc_session.base_layer.track = None;
-            return;
+            return Ok(());
         };
-        if !layer.enabled {
-            self.doc_session.base_layer.track = None;
-            return;
-        }
-        let Some(document) = self.doc_session.document.as_ref() else { return };
+        let Some(document) = self.doc_session.document.as_ref() else { return Ok(()) };
         let current_snapshot = snapshot_moments(document.composer.hitsounds());
         let changed = match self.doc_session.base_layer.track.as_ref() {
             Some(track) if track.path == doc_path => diff_changed_times(&track.snapshot, &current_snapshot),
@@ -252,7 +256,7 @@ impl Application {
         if !changed.is_empty() {
             let dirty = {
                 let Some(doc) = self.doc_session.document.as_ref() else {
-                    return;
+                    return Ok(());
                 };
                 let hitsounds = doc.composer.hitsounds();
                 let matches = EffectiveBaseMatches::build(hitsounds, &layer, &key);
@@ -279,10 +283,12 @@ impl Application {
                 }
                 inserted_or_removed
             };
-            if dirty && self.save_base_and_update_cache(mapset_root, path, layer).is_ok() {
+            if dirty {
+                self.keep_base_and_update_cache(mapset_root, path, layer)?;
                 self.bump_view_revision();
             }
         }
         self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
+        Ok(())
     }
 }

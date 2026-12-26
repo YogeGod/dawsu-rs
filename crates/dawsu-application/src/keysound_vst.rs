@@ -61,6 +61,11 @@ struct SlotPlaybackState {
     fired_until: Option<(f64, f64)>,
 }
 
+/// Length of a timed live note, 20 ms at least.
+fn timed_frames(dur_ms: u32, rate: f64) -> usize {
+    ((f64::from(dur_ms.clamp(20, 4000)) * rate / 1000.0).round() as usize).max(1)
+}
+
 impl SlotPlaybackState {
     fn new(audible: bool) -> Self {
         Self {
@@ -92,8 +97,9 @@ impl SlotPlaybackState {
         let note_on = 0x90 | ch;
         self.held_notes[usize::from(pitch)] = false;
         if let Some(existing) = self.active_releases.iter_mut().find(|(p, _)| *p == pitch) {
+            let deadline = existing.1;
             existing.1 = offset + release_frames;
-            self.push_event(offset, note_off, pitch, 0);
+            self.push_event(offset.min(deadline), note_off, pitch, 0);
         } else {
             if self.midi_state.is_note_active(ch, pitch) {
                 self.push_event(offset, note_off, pitch, 0);
@@ -105,16 +111,26 @@ impl SlotPlaybackState {
         self.push_event(offset, note_on, pitch, velocity);
     }
 
+    /// The note-on of `pitch` that is already in this block.
+    fn note_on_in_block(&mut self, ch: u8, pitch: u8) -> Option<&mut ShmEvent> {
+        self.events.iter_mut().find(|e| e.status == 0x90 | ch && e.data1 == pitch)
+    }
+
     fn handle_live_cmd(&mut self, ch: u8, cmd: LivePreviewCmd, rate: f64) {
         match cmd {
             LivePreviewCmd::NoteOn { pitch, velocity } => {
                 let p = pitch & 0x7F;
                 let vel = velocity.clamp(1, 127);
                 self.active_releases.retain(|(rp, _)| *rp != p);
-                if self.held_notes[usize::from(p)] || self.midi_state.is_note_active(ch, p) {
+                let was_held = std::mem::replace(&mut self.held_notes[usize::from(p)], true);
+                // Pressed again in the same block: one note, held until the last release.
+                if let Some(note_on) = self.note_on_in_block(ch, p) {
+                    note_on.data2 = vel;
+                    return;
+                }
+                if was_held || self.midi_state.is_note_active(ch, p) {
                     self.push_event(0, 0x80 | ch, p, 0);
                 }
-                self.held_notes[usize::from(p)] = true;
                 self.push_event(0, 0x90 | ch, p, vel);
             }
             LivePreviewCmd::NoteOff { pitch } => {
@@ -122,17 +138,21 @@ impl SlotPlaybackState {
                 let active = self.held_notes[usize::from(p)] || self.active_releases.iter().any(|(rp, _)| *rp == p) || self.midi_state.is_note_active(ch, p);
                 self.held_notes[usize::from(p)] = false;
                 self.active_releases.retain(|(rp, _)| *rp != p);
-                if active {
+                if self.note_on_in_block(ch, p).is_some() {
+                    // Note-offs sort first in a block, so one at frame 0 would come before its note-on.
+                    self.active_releases.push((p, timed_frames(20, rate)));
+                } else if active {
                     self.push_event(0, 0x80 | ch, p, 0);
                 }
             }
             LivePreviewCmd::Timed { pitch, velocity, dur_ms } => {
-                let release_frames = ((f64::from(dur_ms.clamp(20, 4000)) * rate / 1000.0).round() as usize).max(1);
-                self.trigger_note(0, ch, pitch, velocity, release_frames);
+                self.trigger_note(0, ch, pitch, velocity, timed_frames(dur_ms, rate));
             }
             LivePreviewCmd::AllNotesOff => {
                 self.held_notes.fill(false);
                 self.active_releases.clear();
+                // The note-offs of the flush sort before a note-on of this block, so that note never starts.
+                self.events.retain(|e| e.status != 0x90 | ch);
                 self.midi_state.flush_channel(ch, 0, &mut self.events, MAX_EVENTS);
             }
         }
@@ -217,20 +237,6 @@ impl KeysoundVstTrackSlot {
         }
         self.state.was_playback_active = is_playing && playback_active;
 
-        // Advance pending Note Offs due inside this block.
-        let note_off = 0x80 | ch;
-        let mut i = 0;
-        while i < self.state.active_releases.len() {
-            let (pitch, rem) = self.state.active_releases[i];
-            if rem < frames {
-                self.state.push_event(rem, note_off, pitch, 0);
-                self.state.active_releases.swap_remove(i);
-            } else {
-                self.state.active_releases[i].1 = rem - frames;
-                i += 1;
-            }
-        }
-
         // Live preview / sustained audition notes (work both while playing and while stopped).
         while let Some(cmd) = self.preview_rx.try_pop() {
             self.state.handle_live_cmd(ch, cmd, rate);
@@ -273,6 +279,20 @@ impl KeysoundVstTrackSlot {
         } else {
             self.state.last_block_end_ms = None;
             self.state.fired_until = None;
+        }
+
+        // Deadlines are relative to this block's start, including new triggers.
+        let note_off = 0x80 | ch;
+        let mut i = 0;
+        while i < self.state.active_releases.len() {
+            let (pitch, rem) = self.state.active_releases[i];
+            if rem < frames {
+                self.state.push_event(rem, note_off, pitch, 0);
+                self.state.active_releases.swap_remove(i);
+            } else {
+                self.state.active_releases[i].1 = rem - frames;
+                i += 1;
+            }
         }
 
         dawsu_audio_instruments::enforce_same_pitch_note_off_gap(&mut self.state.events, sample_rate, frames);
@@ -835,5 +855,81 @@ mod tests {
         // Detach removes live track so synth scheduler picks it up again.
         app.detach_keysound_vst_track(t1);
         assert!(!app.keysound.keysound_vst.has_live_track(t1));
+    }
+
+    type BlockOffsets = Vec<(u64, i32)>;
+
+    /// The block and offset of each note-on and note-off when `cues` play from the start, 512 frames at 48 kHz per block.
+    fn played(cues: Vec<KeysoundMidiCue>, blocks: usize) -> (BlockOffsets, BlockOffsets) {
+        let events = RecordedEventBlocks::default();
+        let mut handle = KeysoundVstRackHandle::default();
+        let mut source = handle.build_rack_source(Vec::new());
+        handle.playback_active.store(true, Ordering::Relaxed);
+        handle.attach_track_processor(1, 0, true, Box::new(RecordingProcessor { events: events.clone(), ..Default::default() }));
+        *handle.tracks.get(&1).unwrap().schedule.write().unwrap() = cues;
+        for block in 0..blocks {
+            source.process_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, true, block as f64 * 512.0 / 48.0, 1.0);
+        }
+        let recorded = events.lock().unwrap();
+        let of = |status: u8| -> BlockOffsets {
+            recorded.iter().flat_map(|(block, evs)| evs.iter().filter(move |e| e.status == status).map(move |e| (*block, e.offset))).collect()
+        };
+        (of(0x90), of(0x80))
+    }
+
+    #[test]
+    fn a_plug_in_note_ends_after_its_own_length() {
+        let (ons, offs) = played(vec![KeysoundMidiCue { start_ms: 0.0, end_ms: 20.0, pitch: 60, velocity: 100 }], 4);
+        assert_eq!(ons, [(0, 0)]);
+        assert_eq!(offs, [(1, 448)], "20 ms are 960 frames");
+    }
+
+    #[test]
+    fn a_plug_in_note_ends_before_the_same_pitch_starts_again_in_the_block() {
+        let cues = vec![
+            KeysoundMidiCue { start_ms: 0.0, end_ms: 22.0, pitch: 60, velocity: 100 },
+            KeysoundMidiCue { start_ms: 28.0, end_ms: 60.0, pitch: 60, velocity: 100 },
+        ];
+        let (ons, offs) = played(cues, 3);
+        assert_eq!(ons, [(0, 0), (2, 320)]);
+        assert_eq!(offs, [(2, 32)], "22 ms are 1056 frames");
+    }
+
+    /// The block and offset of each note-on and note-off when each block starts with these live commands.
+    fn played_live(blocks: &[&[LivePreviewCmd]]) -> (BlockOffsets, BlockOffsets) {
+        let events = RecordedEventBlocks::default();
+        let mut handle = KeysoundVstRackHandle::default();
+        let mut source = handle.build_rack_source(Vec::new());
+        handle.attach_track_processor(1, 0, true, Box::new(RecordingProcessor { events: events.clone(), ..Default::default() }));
+        for cmds in blocks {
+            for cmd in *cmds {
+                handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap().try_push(*cmd).unwrap();
+            }
+            source.process_timeline_block(&mut [0.0; 512], &mut [0.0; 512], 48_000, false, 0.0, 1.0);
+        }
+        let recorded = events.lock().unwrap();
+        let of = |status: u8| -> BlockOffsets {
+            recorded.iter().flat_map(|(block, evs)| evs.iter().filter(move |e| e.status == status).map(move |e| (*block, e.offset))).collect()
+        };
+        (of(0x90), of(0x80))
+    }
+
+    #[test]
+    fn a_key_tapped_within_one_block_ends_after_it_starts() {
+        let tap = [LivePreviewCmd::NoteOn { pitch: 60, velocity: 100 }, LivePreviewCmd::NoteOff { pitch: 60 }];
+        assert_eq!(played_live(&[&tap, &[], &[], &[]]), (vec![(0, 0)], vec![(1, 448)]), "20 ms are 960 frames");
+    }
+
+    #[test]
+    fn a_key_pressed_again_within_one_block_is_held_until_its_own_release() {
+        let press = LivePreviewCmd::NoteOn { pitch: 60, velocity: 100 };
+        let release = LivePreviewCmd::NoteOff { pitch: 60 };
+        assert_eq!(played_live(&[&[press, release, press], &[], &[release], &[]]), (vec![(0, 0)], vec![(2, 0)]));
+    }
+
+    #[test]
+    fn a_key_pressed_just_before_all_notes_off_does_not_sound_on() {
+        let (ons, _) = played_live(&[&[LivePreviewCmd::NoteOn { pitch: 60, velocity: 100 }, LivePreviewCmd::AllNotesOff], &[]]);
+        assert!(ons.is_empty(), "{ons:?}");
     }
 }

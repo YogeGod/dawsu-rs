@@ -75,6 +75,71 @@ fn undo_and_redo_after_apply_do_not_poison_overrides() {
 }
 
 #[test]
+fn apply_leaves_a_change_by_hand_alone_that_redo_brought_back() {
+    for by_history in [false, true] {
+        let scratch = Scratch::new("m3-redo-change-by-hand");
+        let mapset = scratch.path("mapset");
+        fs::create_dir_all(&mapset).unwrap();
+        let (insane, hard) = (mapset.join("Map [Insane].osu"), mapset.join("Map [Hard].osu"));
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:"])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
+        let mut app = app_with_temp_data(&scratch);
+        open_map(&mut app, &insane);
+        app.shared_base_capture_current().unwrap();
+        open_map(&mut app, &hard);
+        app.shared_base_apply_to_current(5.0, false).unwrap();
+
+        let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
+        app.refresh_recovery_edit();
+        let changed = app.document().unwrap().composer.history.position();
+        if by_history {
+            app.go_to_history(changed - 1);
+            app.go_to_history(changed);
+        } else {
+            app.command("undo");
+            app.command("redo");
+        }
+        let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+        let hits = app.document().unwrap().composer.hitsounds();
+        assert!(hits.moments()[0].has_hit(&whistle), "Apply took the whistle back, history jump {by_history}: {result:?}");
+    }
+}
+
+#[test]
+fn redo_of_an_apply_is_no_change_by_hand_whatever_its_distance() {
+    redo_a_far_apply(false);
+}
+
+#[test]
+fn a_jump_forward_over_an_apply_is_no_change_by_hand_whatever_its_distance() {
+    redo_a_far_apply(true);
+}
+
+fn redo_a_far_apply(by_history: bool) {
+    let scratch = Scratch::new("m3-redo-far-apply");
+    let mapset = scratch.path("mapset");
+    fs::create_dir_all(&mapset).unwrap();
+    let (insane, hard) = (mapset.join("Map [Insane].osu"), mapset.join("Map [Hard].osu"));
+    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:"])).unwrap();
+    fs::write(&hard, sample_osu("Hard", &["256,192,1020,1,0,0:0:0:100:"])).unwrap();
+    let mut app = app_with_temp_data(&scratch);
+    open_map(&mut app, &insane);
+    app.shared_base_capture_current().unwrap();
+    open_map(&mut app, &hard);
+    assert_eq!(app.shared_base_apply_to_current(30.0, false).unwrap().applied_moments, 1);
+    if by_history {
+        let applied = app.document().unwrap().composer.history.position();
+        app.go_to_history(applied - 1);
+        app.go_to_history(applied);
+    } else {
+        app.command("undo");
+        app.command("redo");
+    }
+    assert_eq!(app.shared_base_status().current_diff_overrides, 0);
+}
+
+#[test]
 fn go_to_history_does_not_poison_overrides_and_prunes_restored_matches() {
     let scratch = Scratch::new("m3-go-to-history");
     let mapset = scratch.path("mapset");

@@ -257,6 +257,7 @@ impl Application {
         self.recovery.checkpoint =
             self.doc_session.document.as_ref().filter(|d| !crate::practice::is_practice_mapset_path(&d.path)).map(crate::recovery::Checkpoint::new);
         self.doc_session.document_generation += 1;
+        self.editor_view.sample_editors_follow(parsed.generation, self.doc_session.document_generation);
         self.save_export.export.clear();
         self.doc_session.osu_watch.reset_for(&path);
         self.doc_session.external_osu_changed = false;

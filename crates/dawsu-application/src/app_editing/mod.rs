@@ -106,6 +106,12 @@ impl Application {
         self.editor_view.key_lane_view = None;
     }
 
+    /// The open map, its lanes on the screen from top to bottom and the time span on the screen in
+    /// ms, for a command that goes to the lane above or below.
+    pub fn set_lane_view(&mut self, view: Option<(PathBuf, Vec<usize>, f64)>) {
+        self.editor_view.key_lane_view = view;
+    }
+
     pub fn help(&self) -> Vec<HelpGroup> {
         self.shell.catalogue.help(&self.shell.keymap)
     }
@@ -344,17 +350,22 @@ impl Application {
         composer.apply(tx_label, |hits| {
             hits.replace_lane(&primary_lane, replacement.clone());
             for sec in &secondaries {
-                let moves: Vec<(dawsu_hitsounding::MomentId, i32, Option<String>)> = hits
+                let moves: Vec<_> = hits
                     .moments()
                     .iter()
                     .enumerate()
                     .filter(|(_, moment)| moment.has_hit(sec))
-                    .map(|(i, moment)| (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec), moment.hit_color(sec).map(str::to_owned)))
+                    .map(|(i, moment)| {
+                        (dawsu_hitsounding::MomentId(i), moment.hit_volume(sec), moment.hit_color(sec).map(str::to_owned), moment.strike(sec).cloned())
+                    })
                     .collect();
-                for (moment_id, vol, color) in moves {
+                for (moment_id, vol, color, strike) in moves {
                     hits.remove_hit(moment_id, sec);
                     if !hits.moments()[moment_id.0].has_hit(replacement) {
                         hits.add_hit_with_volume_and_color(moment_id, replacement.clone(), vol, color.as_deref());
+                        if let Some(strike) = strike {
+                            hits.set_strike(moment_id, replacement, strike);
+                        }
                     }
                 }
                 hits.set_lane_hidden(sec, true);

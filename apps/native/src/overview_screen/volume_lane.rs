@@ -313,7 +313,7 @@ pub(crate) fn show(
     let (shift, exact, escape) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.key_pressed(egui::Key::Escape)));
     let points = curves.curve(&diff.path).map_or(&[][..], |e| &e.points[..]);
     let in_area = |at: &Pos2| area.contains(*at);
-    if response.drag_started()
+    if response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = ui.input(|i| i.pointer.press_origin()).filter(in_area)
         && let Some(from) = point_near(points, origin, &m, &axis)
     {
@@ -324,7 +324,7 @@ pub(crate) fn show(
             d.cancelled = true;
         }
         if !d.cancelled
-            && response.dragged()
+            && response.dragged_by(egui::PointerButton::Primary)
             && let Some(at) = response.interact_pointer_pos()
         {
             d.to_ms = if shift { d.from.time_ms } else { snap(m.ms_at(at.x), exact).round() as i64 };

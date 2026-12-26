@@ -98,7 +98,9 @@ impl Application {
             let start = history.evicted().saturating_add(from.min(to) as u64);
             let end = history.evicted().saturating_add(from.max(to) as u64);
             let crosses = |key: &u64| *key > start && *key <= end;
-            if doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
+            // Nor does it tell what Apply did from what was changed by hand.
+            let redoes_apply = history.steps()[from.min(to)..to].contains(&crate::base_layer::APPLY_STEP);
+            if redoes_apply || doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
                 for _ in 0..from.abs_diff(to) {
                     let result = if from > to { self.undo_with_layout() } else { self.redo_with_layout() };
                     if let Err(err) = result {
@@ -133,7 +135,11 @@ impl Application {
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
         self.sync_document_volume_line();
-        self.resync_shared_base_track_snapshot();
+        if jump.is_some_and(|(from, to)| to > from) {
+            self.record_shared_base_overrides_if_needed();
+        } else {
+            self.resync_shared_base_track_snapshot();
+        }
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }

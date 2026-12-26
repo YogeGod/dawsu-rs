@@ -1,6 +1,6 @@
 //! Track management, MIDI import, instrument loading, and note preview action handlers.
 
-use super::persistence::{load_cached_soundfont, render_soundfont_chord};
+use super::persistence::{forget_instruments_that_lack_samples, load_cached_soundfont, missing_samples_status, render_soundfont_chord};
 use super::render::{chord_midi_events, synth_note_clip};
 use super::{KEYSOUND_RENDER_RATE, is_track_audible};
 use crate::async_jobs::vst3_remember::is_vst3_path;
@@ -77,6 +77,7 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
             let id = track_id.ok_or("Missing trackId")?;
             let path_str = payload.get("path").and_then(|v| v.as_str()).ok_or("Missing SoundFont path")?;
             let preset_index = payload.get("presetIndex").and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
+            forget_instruments_that_lack_samples(app, Some(Path::new(path_str)));
             let inst = load_cached_soundfont(app, Path::new(path_str))?;
             let info = inst.summary();
             app.detach_keysound_vst_track(id);
@@ -91,7 +92,7 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
                 track.instrument.vst3_state_b64 = None;
             }
             app.keysound.keysound_history.active_track_id = Some(id);
-            app.shell.status = format!("Loaded SoundFont {} ({} regions).", info.name, info.region_count);
+            app.shell.status = format!("Loaded SoundFont {} ({} regions).{}", info.name, info.region_count, missing_samples_status(inst.missing_samples()));
         }
         "set_soundfont_preset" => {
             let id = track_id.ok_or("Missing trackId")?;
@@ -169,7 +170,7 @@ fn preview_note(app: &mut Application, track_id: Option<u64>, payload: &Value) -
         let state_b64 = live_id.as_deref().and_then(|id| app.plugins.vst3.get_plugin_state(id).ok()).or_else(|| track_meta.as_ref().and_then(|m| m.3.clone()));
         let shm_name = app.plugins.vst3.next_shm_name();
         let warnings = app.plugins.vst3.warnings().clone();
-        let tmp_dir = app.shell.data_root.join("renders").join("preview-note");
+        let tmp_dir = std::env::temp_dir().join(format!("dawsu-ks-vst3-{}-{}", std::process::id(), shm_name));
         let fallback_synth = live_id.is_none();
         let (tx, rx) = std::sync::mpsc::channel();
         app.jobs.async_jobs.keysounds_preview_rx = Some(rx);

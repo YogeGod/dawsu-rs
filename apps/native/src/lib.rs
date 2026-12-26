@@ -506,6 +506,7 @@ impl Native {
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
+            self.app.set_folded_lanes(&self.scene.as_ref().map_or_else(Vec::new, |scene| self.lanes.folded(scene)));
             self.view.clear_cache();
         }
         perf_probe::probe!(view_sync = "view_sync");
@@ -633,7 +634,7 @@ impl Native {
         }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
         // except while the time readout holds typed text or a modal dialog is open.
-        if !other_modal && editor && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
+        if !other_modal && editor && !self.start.home && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::K)) {
             self.lane_menu.open = None;
             self.tool_picker = None;
             self.palette.open();
@@ -891,15 +892,7 @@ impl Native {
                         })
                         .collect()
                 });
-                let visible: Vec<usize> = self
-                    .lanes
-                    .header
-                    .iter()
-                    .filter_map(|h| match h {
-                        lanes::HeaderRow::Lane(i) => Some(self.lanes.rows[*i].scene_row),
-                        _ => None,
-                    })
-                    .collect();
+                let visible = self.lanes.shown();
                 for slot in taps {
                     if let Some(&row) = visible.get(slot) {
                         self.app.tap_lane(row);
@@ -927,10 +920,13 @@ impl Native {
                 let copies = !self.app.is_busy()
                     && self.scene.as_ref().and_then(|s| s.selection.as_ref()).is_some_and(|s| s.count > 0)
                     && presses.iter().any(|chord| self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "copy" | "cut")));
-                let timeline_w = (self.view.drop_geom.timeline.right() - self.view.drop_geom.time_left).max(200.0);
+                let timeline_w = self.timeline_width();
                 let presses = song_objects_ui::handle_song_object_keys(&mut self.app, &mut self.view, timeline_w, presses);
                 for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
-                    self.app.key(chord);
+                    match self.lane_view() {
+                        Some((map, rows, span)) => self.app.key_with_lane_view(chord, map, rows, span),
+                        None => self.app.key(chord),
+                    }
                 }
                 if copies {
                     ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
@@ -1379,6 +1375,7 @@ impl Native {
             }
         }
         browser::window::show_viewport(&ctx, &mut self.app, self.scene.as_ref(), &mut self.browser);
+        self.assign_dropped_drum_lanes();
         if !self.shared_base.modal()
             && let Some(result) = self.app.take_shared_base_apply_all_result()
         {
@@ -1468,7 +1465,12 @@ impl Native {
             &mut self.color_popover,
             showing_start || other_modal || self.palette.is_open() || self.keys_mode,
         );
-        palette::show(&ctx, &mut self.app, &mut self.palette);
+        if self.palette.is_open() {
+            let lane_view = self.lane_view();
+            self.app.set_lane_view(lane_view);
+            palette::show(&ctx, &mut self.app, &mut self.palette);
+            self.app.set_lane_view(None);
+        }
         self.debug_drawer.show(&ctx);
         perf_probe::probe_end!(overlays);
         perf_probe::probe!("finish");

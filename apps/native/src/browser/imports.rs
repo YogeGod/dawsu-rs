@@ -17,6 +17,8 @@ pub(crate) enum ImportThen {
     Assign { lane: String },
     /// One new lane (Import of one sample, a drop on the empty timeline).
     AddLane,
+    /// One new lane for a row of the drum map (a drop on a drum row).
+    DrumRow { row_id: String },
     /// New lanes, or the `replace` lane's sample plus new lanes (a multi-sample drop or Import).
     AddLanes { replace: Option<SampleIdentity> },
     /// Matches samples by osu! hitsound slot to replace existing lanes in place, adding unmatched
@@ -38,7 +40,7 @@ pub(crate) fn queue(app: &mut Application, browser: &mut Browser, map: PathBuf, 
     let ready: Option<Vec<PathBuf>> = sources.iter().map(|s| staged_now(app.data_root(), s)).collect();
     match ready {
         // Behind an import still staging, a ready one waits its turn.
-        Some(paths) if browser.pending_imports.is_empty() => finish(app, &map, then, paths.into_iter().map(Ok).collect()),
+        Some(paths) if browser.pending_imports.is_empty() => finish(app, browser, &map, then, paths.into_iter().map(Ok).collect()),
         Some(paths) => browser.pending_imports.push(PendingImport { job: StageJob::done(paths.into_iter().map(Ok).collect()), map, then }),
         None => browser.pending_imports.push(PendingImport { job: StageJob::start(app.data_root().to_path_buf(), sources), map, then }),
     }
@@ -52,7 +54,7 @@ pub(crate) fn poll(ctx: &egui::Context, app: &mut Application, browser: &mut Bro
     // In queue order, so two imports land in the order the user made them.
     for p in std::mem::take(&mut browser.pending_imports) {
         match p.job.try_take() {
-            Some(staged) if browser.pending_imports.is_empty() => finish(app, &p.map, p.then, staged),
+            Some(staged) if browser.pending_imports.is_empty() => finish(app, browser, &p.map, p.then, staged),
             Some(staged) => browser.pending_imports.push(PendingImport { job: StageJob::done(staged), ..p }),
             None => browser.pending_imports.push(p),
         }
@@ -62,7 +64,7 @@ pub(crate) fn poll(ctx: &egui::Context, app: &mut Application, browser: &mut Bro
     }
 }
 
-fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Result<PathBuf, String>>) {
+fn finish(app: &mut Application, browser: &mut Browser, map: &Path, then: ImportThen, staged: Vec<Result<PathBuf, String>>) {
     // The user opened another map while the worker ran: the samples were for the old one.
     if app.document().map(|d| d.path.as_path()) != Some(map) {
         app.set_error(Some("Difficulty changed. Select the file again.".into()));
@@ -78,6 +80,7 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
         return;
     }
     let count = staged.len();
+    let first_ok = staged.first().is_some_and(Result::is_ok);
     let mut paths = Vec::new();
     let mut first_err = None;
     for result in staged {
@@ -98,7 +101,11 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
     let result = match then {
         ImportThen::Assign { lane } => dawsu_application::presentation::assign_sample(app, map, &lane, paths.swap_remove(0), false),
         ImportThen::AddLane => app.add_lane_from_file(map, &paths[0]).map(|_| ()),
-        ImportThen::AddLanes { replace } => app.drop_samples(map, replace, &paths).map(|()| {
+        ImportThen::DrumRow { row_id } => app.add_lane_from_file(map, &paths[0]).map(|lane| {
+            browser.new_drum_lanes.push((map.to_path_buf(), row_id, dawsu_application::presentation::scene_lane_key(&lane)));
+        }),
+        // The lane keeps its sound when the sample meant for it could not be read.
+        ImportThen::AddLanes { replace } => app.drop_samples(map, replace.filter(|_| first_ok), &paths).map(|()| {
             let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
             crate::timeline_dnd::warn_mp3_drops(app, &paths, &failed_tail);
         }),
@@ -111,5 +118,48 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
         app.set_error(Some(err));
     } else if let Some(err) = first_err {
         app.set_error(Some(format!("Skipped {skipped} of {count} samples. {err}")));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn a_lane_keeps_its_sound_when_the_first_of_two_samples_cannot_be_read() {
+        let scratch = dawsu_test_support::Scratch::new("import-first-unreadable");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40".to_vec();
+        std::fs::write(folder.join("kick.wav"), &wav).unwrap();
+        *wav.last_mut().unwrap() = 0x20;
+        let snare = scratch.path("snare.wav");
+        std::fs::write(&snare, &wav).unwrap();
+        let map = folder.join("Test - Import (Me) [Hard].osu");
+        let text = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Import\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:kick.wav\n";
+        std::fs::write(&map, text).unwrap();
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while app.document().is_none() || app.is_busy() || app.is_shared_base_scanning() {
+            app.poll();
+            assert!(Instant::now() < deadline, "the map did not open: {:?}", app.error());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let kick = SampleIdentity::File("kick.wav".into());
+        let lanes = app.document().unwrap().composer.lanes.clone();
+        app.set_active_lane(lanes.iter().position(|l| *l == kick).unwrap());
+
+        let map = app.document().unwrap().path.clone();
+        let job = StageJob::done(vec![Err("broken.wav could not be read".into()), Ok(snare)]);
+        let mut browser = Browser::default();
+        browser.pending_imports.push(PendingImport { map, then: ImportThen::AddLanes { replace: Some(kick.clone()) }, job });
+        poll(&egui::Context::default(), &mut app, &mut browser);
+
+        let composer = &app.document().unwrap().composer;
+        assert!(composer.hitsounds().moments()[0].has_hit(&kick), "the lane keeps its sound");
+        assert_eq!(composer.lanes.len(), lanes.len() + 1, "the second sample is a new lane");
     }
 }

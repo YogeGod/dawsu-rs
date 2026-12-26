@@ -328,9 +328,10 @@ impl Application {
     }
     pub fn cancel_job(&mut self) {
         self.jobs.cancel.store(true, Ordering::Relaxed);
-        self.jobs.song_cancel.store(true, Ordering::Relaxed);
-        self.jobs.pending_play_on_song = false;
+        // The song is not part of the job that runs.
         if !self.jobs.busy {
+            self.jobs.song_cancel.store(true, Ordering::Relaxed);
+            self.jobs.pending_play_on_song = false;
             self.jobs.song_loading = false;
             self.jobs.song_job = None;
             self.editor_view.pending_locators = None;

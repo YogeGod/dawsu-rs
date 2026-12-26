@@ -6,7 +6,7 @@ use crate::layer::blend_layers;
 use crate::pitch_time::apply_pitch_and_time;
 use crate::recipe::{FadeCurve, NormalizeMode, SampleEditRecipe};
 use crate::resample::{SampleEditError, sanitize_and_prepare};
-use dawsu_audio::{AudioClip, true_peak_4x_interleaved};
+use dawsu_audio::{AudioClip, true_peak_4x_full};
 
 /// Leading silence detection threshold: -60 dBFS.
 const LEADING_SILENCE_LINEAR: f32 = 0.001;
@@ -186,19 +186,11 @@ pub fn finalize_post_fx(pre: PreFxSample, processed_clip: Option<AudioClip>, rec
         NormalizeMode::TruePeakOsuSafe => {
             let target_db = recipe.normalize_target_db.min(OSU_SAFE_TRUE_PEAK_DB);
             let target = db_to_linear(target_db);
-            let tp = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
+            let tp = true_peak_4x_full(&samples, ch, 0, out_frames);
             if tp > SILENT_OUTPUT_LINEAR {
                 let scale = target / tp;
                 for s in &mut samples {
                     *s *= scale;
-                }
-                // Second refinement pass in case scaling pushed sample peak across the 0.65 FIR gate.
-                let tp2 = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
-                if tp2 > target && tp2 > SILENT_OUTPUT_LINEAR {
-                    let refine = target / tp2;
-                    for s in &mut samples {
-                        *s *= refine;
-                    }
                 }
             }
         }
@@ -217,7 +209,7 @@ pub fn finalize_post_fx(pre: PreFxSample, processed_clip: Option<AudioClip>, rec
     }
 
     let sp = sample_peak(&samples);
-    let tp = true_peak_4x_interleaved(&samples, ch, 0, out_frames);
+    let tp = true_peak_4x_full(&samples, ch, 0, out_frames);
     let rms = compute_rms(&samples);
     let clip = AudioClip { samples, channels: ch, sample_rate: sr };
     let metrics = SampleMetrics {
@@ -375,7 +367,7 @@ fn apply_safety_limiter(samples: &mut [f32], channels: usize, frames: usize, cei
             *s = shaped.copysign(*s);
         }
     }
-    let tp = true_peak_4x_interleaved(samples, channels, 0, frames);
+    let tp = true_peak_4x_full(samples, channels, 0, frames);
     if tp > ceiling && tp.is_finite() {
         let scale = (ceiling * 0.999) / tp;
         for s in samples.iter_mut() {
@@ -402,4 +394,19 @@ pub fn db_to_linear(db: f32) -> f32 {
 
 pub fn linear_to_db(linear: f32) -> f32 {
     if !linear.is_finite() || linear <= 1e-6 { -120.0 } else { 20.0 * linear.log10() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shown_true_peak_counts_what_lies_between_the_samples_of_a_quiet_sound() {
+        // A sine of 0.8 whose samples all lie at 0.57, between its peaks.
+        let samples = (0..128).map(|i| ((f64::from(i) * std::f64::consts::FRAC_PI_2) + std::f64::consts::FRAC_PI_4).sin() as f32 * 0.8).collect();
+        let clip = AudioClip { samples, channels: 1, sample_rate: 48_000 };
+        let shown = render_sample(&clip, &SampleEditRecipe { safety_limiter: false, ..Default::default() }).unwrap().metrics;
+        assert!((shown.sample_peak_db + 4.95).abs() < 0.05, "sample peak {}", shown.sample_peak_db);
+        assert!((shown.true_peak_dbtp + 1.9).abs() < 0.15, "true peak {} dBTP", shown.true_peak_dbtp);
+    }
 }

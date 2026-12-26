@@ -91,7 +91,7 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
                 Item::Clone => lane.can_replace && !ctx.drum_view,
                 Item::Colour => !lane.colour_key.is_empty(),
                 Item::AddLayer => lane.can_add_layer,
-                Item::Alternate => lane.scene_row + 1 < ctx.lane_count && ctx.selection >= 2,
+                Item::Alternate => ctx.selection >= 2 && lanes.below(row).is_some_and(|below| below < ctx.lane_count),
                 Item::AddLane => true,
                 Item::Delete => lane.remove == Some(true),
                 Item::OneLane => ctx.picked_drums > 1,

@@ -67,6 +67,13 @@ pub(crate) fn same_file_name(a: &std::path::Path, b: &std::path::Path) -> bool {
     a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
+/// How loud a note plays, 0 to 1. An SF2 or SFZ file answers the velocity with a curve, the built-in
+/// synth and plug-ins answer it evenly.
+pub(crate) fn note_loudness(velocity: u8, soundfont: bool) -> f32 {
+    let even = f32::from(velocity.clamp(1, 127)) / 127.0;
+    if soundfont { even.powf(1.5) } else { even.max(0.05) }
+}
+
 /// Longest live cue, as the bounce's clamp (`keysound_session/render.rs`), so a long pedal
 /// hold rings as long in playback as in the bounce.
 const CUE_MAX_MS: f64 = 10_000.0;
@@ -162,6 +169,18 @@ impl CueClipCache {
         self.misses.clear();
         self.batches.clear();
         self.unsynced = false;
+    }
+
+    /// Whether there are clips of the SF2 or SFZ file at `path`.
+    pub(crate) fn plays(&self, path: &std::path::Path) -> bool {
+        let mut keys = self.clips.keys().chain(self.pending.keys());
+        keys.any(|key| matches!(&key.source, ClipSource::SoundFont { path: own, .. } if own == path))
+    }
+
+    /// Drops every clip, and the next poll asks for them again.
+    pub(crate) fn make_again(&mut self) {
+        self.clear();
+        self.unsynced = true;
     }
 
     /// Starts a cue build: takes in finished clips first (this build uses every clip that has
@@ -330,7 +349,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let dur_ms = (end_ms - start_ms).clamp(40.0, CUE_MAX_MS);
             let dur_bucket = cue_bucket_ms(dur_ms);
             let Some(clip) = cache.get(source.clone(), note.pitch, dur_bucket) else { continue };
-            let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
+            let gain = note_loudness(note.velocity, matches!(source, ClipSource::SoundFont { .. })) * 0.8;
             cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS, shape: Default::default() });
         }
     }
@@ -371,6 +390,7 @@ impl Application {
             self.clear_overview_solo(None); // m11: Keysounds mode ends an overview solo
         } else {
             self.jobs.async_jobs.keysounds_preview_rx = None;
+            self.live_keysound_all_notes_off();
             if let Some(audio) = self.playback.audio.as_ref() {
                 audio.stop_auditions();
             }

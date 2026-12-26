@@ -99,6 +99,7 @@ impl Application {
             engine.set_spectrum_tap_enabled(self.playback.spectrum_enabled);
         }
         self.reattach_keysound_vst_rack_for_new_audio();
+        self.reattach_drum_vst_for_new_audio();
         self.shell.preferences = preferences;
         self.shell.error = None;
         self.sync_audio();

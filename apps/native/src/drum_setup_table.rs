@@ -561,9 +561,7 @@ fn mute_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
     );
     ui.painter().text(mr.center(), Align2::CENTER_CENTER, "M", crate::theme::semibold(11.0), m_ink);
     if m_resp.on_hover_text(format!("Mute {}", row.name)).clicked() {
-        for &idx in targets {
-            act(app, drums, DrumMapAction::ToggleRowMute { row_index: idx });
-        }
+        act(app, drums, DrumMapAction::SetRowsMuted { rows: targets.to_vec(), muted: !row.muted });
     }
 }
 

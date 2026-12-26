@@ -24,6 +24,33 @@
 - **Closing dawsu! saves your last change to a volume curve first.** When that fails, dawsu! says why and asks before it closes.
 - **Media tells you when a star or tag could not be saved.** Before, it was gone at the next start.
 - A Save that fails no longer pushes out an older backup. When something deleted the file with your lane names and faders, the next Save makes it again, also when you changed nothing.
+- **Up, Down and "Alternate selected hits with next lane" follow the lanes as you see them**, also after you moved lanes, and also from the command list (Ctrl+K). Before, a hit could land on a lane that stood somewhere else or was hidden. Hits in lanes that do not show stay where they are, and the hits of a folded layer move from the row that shows them. **Shift+Up** and **Shift+Down** now add the hit in the lane above or below to your selection.
+- **A sample you drag from Media onto a drum without a sound starts at its hit** when **Start at hit** is on. Before, it could play late.
+- When you drop two samples on a lane and dawsu! cannot read the first one, the lane keeps its sound. Before, the second one took its place.
+- **Mute all** in Drum Map Setup works for drums that share a lane. The **M** of one selected drum gives all selected drums the same state.
+- **Volume lines** are drawn only with the left mouse button, and a double click on an empty spot adds one step. A right click still takes a point away. Before, a right-drag moved a point, and the double click could make a ramp.
+- **Recorded hits keep their strength** when a drum with several lanes gets a new sound, and when **Fix** moves a hit to its object.
+- **Another set for several sliders** takes a whistle on **Auto** along, as it does for one slider. A slider tick that takes the set of its slider no longer makes the slide silent.
+- Drums called `Closed Edge`, `Tight Tip` or `Cross Stick` get a hi-hat or snare sound instead of a percussion sound.
+- **Ctrl+K** does nothing on the start screen. Before, a command from its list could change the map behind it.
+- **Dragging notes in Keysounds keeps your melody.** Notes below the piano roll, or outside a folded scale, keep their pitch when you drag sideways, and several notes stop together at the edge. Before, a chord could fall together into one note.
+- **A MIDI key you hold in Keysounds ends on the track where it started**, also after you click another track or open Hitsounds, and when you let go during a Save. Before, the note could go on forever.
+- **A key you still hold when you stop playback is recorded in its full length.** Before, the note was only 200 ms long.
+- **Quiet notes stay as loud as in the piano roll** in **Export to Hitsounds**. Before, they came out much too quiet. For an older export, delete its hits first and then export again. Quiet notes of an SF2 or SFZ file are now as quiet in the roll as on the keyboard and in the exported files.
+- **Notes of a plug-in end on time** while you play. Before, they ended a moment late, and a very short tap could leave a note hanging.
+- **Keysound tracks whose plug-in has very large settings come back** after Save and opening again. When a plug-in does not hand over its settings, dawsu! says so and makes no drum pack with the wrong sounds.
+- **SFZ instruments tell you which samples they lack**, after loading and after an export. Copy them in and load the file again, and you hear them. Looped samples no longer click at each turn of the loop.
+- **A plug-in scan ends in time**, also when a plug-in leaves a helper program running.
+- **The drum instrument plays on after you pick another audio output.** Before, its lanes were silent until you loaded it again.
+- **Outputs with one channel**, such as a Bluetooth headset with its microphone on, play both sides of every sound. Before, the right side was missing.
+- **An effect in the Mixer that gets a long delay while it runs** stays in time with the song and the hits.
+- **The Sample Editor shows the true peak of quiet sounds right**, and normalizing uses it. Before, it could be up to 3 dB too low. A 5.1 sound no longer leans to the left.
+- **The Sample Editor still puts its sound into the lane** after a Save and after a change from osu!. Before, it said that the difficulty had changed.
+- **Cancel** stops only the job that runs. Before, a song that was still loading was gone too.
+- **Save** asks you to review again when a sound was replaced while its summary was open. Before, it wrote a mix with the old sound.
+- **Apply Shared Base leaves the hits alone that you changed by hand**, also when you undid and redid the change, and when another program held the file of the Shared Base. An edit no longer freezes dawsu! for a moment while that file is held.
+- **Export to osu!** forgets a quick off and on. When dawsu! cannot tell later which hitsounds are newer, that difficulty stays as it is until you switch it on.
+- When several tosu folders lie next to each other, for example in Downloads, dawsu! starts the one with the highest version.
 
 ## 2.5.0-beta.2 (2026-12-24)
 

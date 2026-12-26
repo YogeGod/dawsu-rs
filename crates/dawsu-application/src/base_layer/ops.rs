@@ -20,6 +20,7 @@ impl Application {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
         }
+        self.record_shared_base_overrides()?;
         let (mapset_root, path, existing) = self.load_base_for_write()?;
         let mut layer = existing.unwrap_or_default();
         layer.enabled = enabled;

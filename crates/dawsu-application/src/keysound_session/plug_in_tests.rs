@@ -2,7 +2,10 @@
 #![cfg(windows)]
 
 use super::*;
+use crate::bounce_plan::vst3_pack::{PackExportSettings, PackRequest, PackRow, plan_pack};
+use crate::drum_vst::DrumVstLiveHandle;
 use crate::vst3::{Vst3Manager, Vst3PluginInfo, Vst3ScanReport};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_keysounding::KeysoundProject;
 use dawsu_keysounding::generate::SampleManifestEntry;
 use dawsu_test_support::Scratch;
@@ -73,6 +76,19 @@ impl Desk {
     /// The plug-ins may answer from now on.
     fn go(&self) {
         std::fs::write(self.scratch.path("go"), b"").unwrap();
+    }
+
+    /// Changes a line of the pretend host for this test.
+    fn teach(&self, line: &str, new: &str) {
+        let host = self.scratch.path("host.cmd");
+        let script = std::fs::read_to_string(&host).unwrap();
+        assert!(script.contains(line), "{line}");
+        std::fs::write(&host, script.replace(line, new)).unwrap();
+    }
+
+    /// The plug-in does not hand over its settings.
+    fn keep_settings_back(&self) {
+        self.teach("echo %%i\tSTATE\t!sound!", "echo %%i\tERROR\tbusy");
     }
 
     fn started(&self) -> usize {
@@ -399,4 +415,75 @@ fn a_track_that_comes_back_leaves_the_sound_of_one_that_still_loads() {
     desk.until("both tracks again", |app| running(app) == 2);
     desk.app.remember_vst3_instruments();
     assert_eq!(desk.sounds(), [SOUND, KNOB]);
+}
+
+/// Two quick clicks on the piano: each one needs its own file until it is read.
+#[test]
+fn two_previews_of_a_plug_in_never_share_a_folder() {
+    let mut desk = Desk::new("plug-in-two-previews");
+    let line = "if \"%%j\"==\"SETSTATE\"";
+    desk.teach(line, &format!("if \"%%j\"==\"RENDER\" echo %%k>>\"%~dp0render.log\"\r\n{line}"));
+    desk.go();
+    handle(&mut desk.app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    let path = desk.plug_in();
+    desk.app.keysound.keysounds.document.tracks[0].instrument.soundfont_path = Some(path.to_string_lossy().into_owned());
+
+    let log = desk.scratch.path("render.log");
+    let rendered = || std::fs::read_to_string(&log).unwrap_or_default();
+    for (clicks, pitch) in [(1, 60), (2, 64)] {
+        handle(&mut desk.app, &json!({ "kind": "preview_note", "trackId": 1, "pitch": pitch })).unwrap();
+        desk.until("the preview", |_| rendered().matches('\n').count() == clicks);
+    }
+    let files = rendered();
+    let folders: Vec<_> = files.lines().map(|file| Path::new(file).parent().unwrap()).collect();
+    assert_ne!(folders[0], folders[1], "the folders of the two previews");
+}
+
+#[test]
+fn a_pack_is_not_made_when_the_instrument_keeps_its_settings_back() {
+    let mut desk = Desk::new("plug-in-pack-settings");
+    desk.keep_settings_back();
+    desk.go();
+    let path = desk.plug_in();
+    let vst3 = &mut desk.app.plugins.vst3;
+    let id = vst3.load_instrument(path.clone(), Some(ID.into())).unwrap().id;
+    let sound = vst3.take_shm(&id).unwrap().unwrap();
+    let (kit, _source) = DrumVstLiveHandle::new(id, "Vital".into(), path.to_string_lossy().into_owned(), Some(ID.into()), false, Box::new(sound));
+    desk.app.plugins.drum_vst = Some(kit);
+
+    let target = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(1) };
+    let kick = PackRow { name: "Kick".into(), note: Some(36), channel: 9, target: Some(target), velocity: 100, gain_db: 0.0, extra: false, piece: None };
+    let folder = desk.scratch.path("pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    let files = plan_pack(&[kick]);
+    let request = PackRequest { preset_name: "My Kit".into(), folder: folder.clone(), files, replace: false, export_settings: PackExportSettings::default() };
+    assert_eq!(desk.app.start_vst3_pack(request), Err("Could not read the drum instrument settings.".to_string()));
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "no file is written");
+}
+
+#[test]
+fn a_keysound_export_says_when_the_plug_in_keeps_its_settings_back() {
+    let mut desk = Desk::new("plug-in-export-settings");
+    desk.keep_settings_back();
+    desk.go();
+    desk.list_plug_in();
+    desk.open_file(1);
+    desk.until("the plug-in", |app| running(app) == 1);
+    let app = &mut desk.app;
+    app.plugins.vst3.warnings().take_all();
+    let entry = SampleManifestEntry {
+        filename: "ks.wav".into(),
+        track_id: 1,
+        instrument: app.keysound.keysounds.document.tracks[0].instrument.clone(),
+        pitch: 60,
+        chord_pitches: vec![60],
+        velocity: 100,
+        duration_ms: 100.0,
+        usage_count: 1,
+    };
+    let job = prepare_keysound_render_job(app, &[entry]).unwrap();
+    let render::PreparedKeysoundTrack::Vst3 { saved_state, .. } = &job.track_targets[&1].1 else { panic!("the plug-in renders") };
+    assert_eq!(saved_state.as_deref(), Some(SOUND), "the settings saved in the track");
+    let said = app.plugins.vst3.warnings().take_all();
+    assert!(said.iter().any(|warning| warning.starts_with("Vital did not hand over its settings")), "{said:?}");
 }

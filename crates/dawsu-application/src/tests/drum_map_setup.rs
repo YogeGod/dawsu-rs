@@ -771,3 +771,78 @@ fn a_detected_kit_with_a_choke_group_and_a_strength_stays_when_auto_detect_goes_
     }
     assert_eq!(lost, [""; 0], "the kit with these edits was replaced");
 }
+
+#[test]
+fn a_new_sound_for_a_merged_drum_lane_keeps_how_hard_its_hits_were_played() {
+    use dawsu_hitsounding::{MomentId, model::DrumStrike};
+
+    let scratch = Scratch::new("drum-merged-strike");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    wav(&folder.join("kick_a.wav"), 1200);
+    wav(&folder.join("kick_b.wav"), 1200);
+    let new_kick = scratch.path("new_kick.wav");
+    wav(&new_kick, 12_000);
+    let map_path = folder.join("Test - DrumStrike (Me) [Hard].osu");
+    let objects = "256,192,1000,1,0,0:0:0:0:kick_a.wav\n256,192,2000,1,0,0:0:0:0:kick_b.wav\n";
+    std::fs::write(&map_path, format!("{}[HitObjects]\n{objects}", DRUM_TEST_MAP.split("[HitObjects]").next().unwrap())).unwrap();
+
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map_path);
+    let canonical = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap).unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 1, lane_key: Some("BeatmapFile|kick_a.wav".into()) }).unwrap();
+
+    // Only the hit on the second lane was recorded.
+    let kick_b = SampleIdentity::File("kick_b.wav".into());
+    let strike = DrumStrike { velocity: 68, row_id: Some(drums.active_map(&app).unwrap().rows[1].id.clone()) };
+    app.doc_session.document.as_mut().unwrap().composer.apply("Strike", |hits| {
+        assert!(hits.set_strike(MomentId(1), &kick_b, strike.clone()));
+    });
+    let kick_b_row = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &kick_b).unwrap();
+    app.set_active_lane(kick_b_row);
+    app.replace_lane_sample(&canonical, &kick_b, &new_kick).unwrap();
+
+    let composer = &app.document().unwrap().composer;
+    let new_lane = &composer.lanes[app.active_lane()];
+    let moments = composer.hitsounds().moments();
+    assert!(moments[0].has_hit(new_lane) && moments[1].has_hit(new_lane), "both lanes are on the new sound");
+    assert_eq!(moments[1].strike(new_lane), Some(&strike), "the recorded hit keeps its strength");
+}
+
+/// A new drum map whose first two rows both play the drum hitnormal lane.
+fn two_rows_on_one_lane(name: &str) -> (Scratch, PathBuf, Application, DrumView, SampleIdentity) {
+    let (scratch, map, mut app) = open_drum_fixture(name);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+    for row_index in [0, 1] {
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::AssignRow { row_index, lane_key: Some("Skin|drum-hitnormal".into()) }).unwrap();
+    }
+    (scratch, map, app, drums, skin(SampleSet::Drum, Hitsound::Normal))
+}
+
+#[test]
+fn muting_two_rows_of_one_lane_mutes_the_lane() {
+    let (_scratch, map, mut app, mut drums, lane) = two_rows_on_one_lane("drum-setup-mute-two-rows");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowsMuted { rows: vec![0, 1], muted: true }).unwrap();
+    assert!(app.is_muted(&lane), "Mute all on both rows mutes their lane");
+    let rows = drums.build_view(&app, true).unwrap().drum_view.rows;
+    assert!(rows[0].muted && rows[1].muted, "both rows show it");
+}
+
+#[test]
+fn a_lane_unmuted_on_its_other_row_still_plays_after_reopening() {
+    let (scratch, map, mut app, mut drums, lane) = two_rows_on_one_lane("drum-setup-unmute-other-row");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::ToggleRowMute { row_index: 0 }).unwrap();
+    assert!(app.is_muted(&lane));
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::ToggleRowMute { row_index: 1 }).unwrap();
+    assert!(!app.is_muted(&lane), "the other row unmutes the lane");
+
+    let mut reopened = Application::headless_with_projects(scratch.path("data"));
+    open(&mut reopened, map);
+    DrumView::for_editor().sync_on_document_open(&mut reopened);
+    assert!(!reopened.is_muted(&lane), "the lane still plays after the map is opened again");
+}

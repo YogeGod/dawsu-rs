@@ -1,7 +1,7 @@
 //! Bundled drum instrument kit articulation tables (GGD P5, Matt Garstka, Invasion, GM)
 //! and `.nka` export parser for [`crate::drums`].
 
-use crate::drums::{Articulation, DrumFileRefusal};
+use crate::drums::{Articulation, DrumFileRefusal, DrumKind};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 
 fn invalid(why: impl Into<String>) -> DrumFileRefusal {
@@ -324,21 +324,24 @@ pub const DRUM_FAMILY_SOUNDS: [(DrumFamily, &[(SampleSet, Hitsound)]); 6] = [
 
 /// The drum family of a kit row's name ("Kick", "Tip Tight", "Tom 3", "Main Crash L", …).
 pub fn drum_family(name: &str) -> DrumFamily {
-    let lower = name.to_ascii_lowercase();
-    let has = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-    let word = |w: &str| lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|x| x == w);
-    if has(&["kick", "bass drum"]) || word("bd") {
-        DrumFamily::Kick
-    } else if has(&["crash", "ride", "china", "splash", "stack", "cymbal"]) || word("bell") {
-        DrumFamily::Cymbal
-    } else if has(&["hat", "pedal", "tip tight", "edge tight", "tip closed", "edge closed"]) || lower.starts_with("open") || word("hh") || word("cc") {
-        DrumFamily::HiHat
-    } else if word("tom") || word("toms") {
-        DrumFamily::Tom
-    } else if has(&["snare", "sidestick", "side stick", "rim", "flam", "ruff", "wires", "stick click"]) {
-        DrumFamily::Snare
-    } else {
-        DrumFamily::Other
+    match DrumKind::from_name(name) {
+        DrumKind::Kick => DrumFamily::Kick,
+        DrumKind::Snare | DrumKind::Rim => DrumFamily::Snare,
+        DrumKind::HighTom | DrumKind::MidTom | DrumKind::FloorTom => DrumFamily::Tom,
+        DrumKind::ClosedHat | DrumKind::OpenHat | DrumKind::PedalHat => DrumFamily::HiHat,
+        DrumKind::Ride | DrumKind::Crash | DrumKind::China | DrumKind::Splash => DrumFamily::Cymbal,
+        DrumKind::Clap | DrumKind::Perc | DrumKind::Fx | DrumKind::Other => {
+            let lower = name.to_ascii_lowercase();
+            // "Reverse Crash" is an effect as a kind and still sounds like a cymbal.
+            if ["crash", "stack", "cymbal"].iter().any(|word| lower.contains(word)) {
+                DrumFamily::Cymbal
+            } else if lower.contains("rim") {
+                // "Rims" and "Rim2" are no kind of their own.
+                DrumFamily::Snare
+            } else {
+                DrumFamily::Other
+            }
+        }
     }
 }
 
@@ -832,5 +835,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hi_hats_and_cross_sticks_get_the_sounds_of_their_family() {
+        let alone = |name: &str| default_osu_lanes(&[name], &HashSet::new()).remove(0);
+        let got = ["Tight Tip", "Closed Edge", "Cross Stick", "Reverse Crash"].map(|name| (name, drum_family(name), alone(name)));
+        let want = [
+            ("Tight Tip", DrumFamily::HiHat, lane(SampleSet::Drum, Hitsound::Whistle, 0)),
+            ("Closed Edge", DrumFamily::HiHat, lane(SampleSet::Drum, Hitsound::Whistle, 0)),
+            ("Cross Stick", DrumFamily::Snare, lane(SampleSet::Soft, Hitsound::Clap, 0)),
+            ("Reverse Crash", DrumFamily::Cymbal, lane(SampleSet::Soft, Hitsound::Finish, 0)),
+        ];
+        assert_eq!(got, want);
     }
 }

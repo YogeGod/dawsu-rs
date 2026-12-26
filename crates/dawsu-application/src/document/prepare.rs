@@ -131,6 +131,28 @@ fn gain_recovery_without_project(hits: &Hitsounds, pending: &pending::Pending) -
     "Editable hit gains need a writable editor project to save safely.".into()
 }
 
+/// The sounds that `hits` play, each with the digest of its file.
+fn sound_digests(
+    hits: &Hitsounds,
+    root: &Path,
+    pending: &pending::Pending,
+    defaults: &Path,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<(PathBuf, String)>, String> {
+    let defaults_list = crate::pending::sample_folder(defaults);
+    let samples: BTreeSet<_> = hits.moments().iter().flat_map(|moment| moment.hits()).collect();
+    let paths: BTreeSet<_> = samples.into_iter().filter_map(|sample| sample_path(hits.lane(sample)?, root, pending, defaults, &defaults_list).ok()).collect();
+    let mut digests = Vec::new();
+    for path in paths {
+        if cancel() {
+            return Err("Save cancelled".into());
+        }
+        let digest = sample_digest(&path)?;
+        digests.push((path, digest));
+    }
+    Ok(digests)
+}
+
 pub(crate) fn prepare_save(
     input: PrepareSaveInput<'_>,
     cancel: &dyn Fn() -> bool,
@@ -161,23 +183,7 @@ pub(crate) fn prepare_save(
     }
     let followed = crate::silent_switch::follow(hits, &file, root, pending, silent_hitnormals, cancel)?;
     let hits = followed.as_ref().unwrap_or(hits);
-    let inputs = if review {
-        let defaults_list = crate::pending::sample_folder(defaults);
-        let samples: BTreeSet<_> = hits.moments().iter().flat_map(|moment| moment.hits()).collect();
-        let paths: BTreeSet<_> =
-            samples.into_iter().filter_map(|sample| sample_path(hits.lane(sample)?, root, pending, defaults, &defaults_list).ok()).collect();
-        let mut inputs = Vec::new();
-        for path in paths {
-            if cancel() {
-                return Err("Save review cancelled".into());
-            }
-            let digest = sample_digest(&path)?;
-            inputs.push((path, digest));
-        }
-        inputs
-    } else {
-        Vec::new()
-    };
+    let mut inputs = if review { sound_digests(hits, root, pending, defaults, cancel)? } else { Vec::new() };
     if !hs && project.and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.split_for(&expected)) {
         return Err("Keep Hitsounds mode on to save separate hits within the same millisecond.".into());
     }
@@ -252,6 +258,10 @@ pub(crate) fn prepare_save(
     }
     let (mut out, owned, effective, left_out, circles, removed_circles) =
         (rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles);
+    // This Save waits for an answer, and a sound can change meanwhile.
+    if !review && !left_out.is_empty() {
+        inputs = sound_digests(hits, root, pending, defaults, cancel)?;
+    }
     // Drop earlier green lines at the exact same millisecond superseded by green lines this Save added.
     let before_save = OsuFile::read(expected.clone()).file;
     let dedup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&before_save, &out);

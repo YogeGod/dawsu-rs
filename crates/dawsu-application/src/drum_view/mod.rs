@@ -115,6 +115,11 @@ pub enum DrumMapAction {
     ToggleRowMute {
         row_index: usize,
     },
+    /// Mutes or unmutes several rows at once.
+    SetRowsMuted {
+        rows: Vec<usize>,
+        muted: bool,
+    },
     SetRowColor {
         row_index: usize,
         color: Option<String>,

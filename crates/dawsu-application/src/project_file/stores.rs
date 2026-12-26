@@ -61,12 +61,19 @@ impl MapsetStore {
     /// Its place in the data folder for the canonical mapset folder `folder`.
     pub(super) fn path(self, roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
         match self {
-            Self::SharedBase => base_layer::folder_storage_path(roots.projects, folder),
+            Self::SharedBase => base_layer::settle(&base_layer::folder_storage_path(roots.projects, folder)),
             Self::VolumeCurves => volume_curves::storage_path(roots.projects, folder),
             Self::CreatedSamples => pending::ledger_path(roots.data, folder),
             Self::ExportManifest => export_manifest::manifest_path(roots.data, folder),
             Self::SavedHits => dawsu_sound_sets::snapshot::record_path(roots.data, folder),
         }
+    }
+
+    /// The record's bytes, or `None` when there is none.
+    pub(super) fn read(self, roots: &DataRoots<'_>, folder: &Path) -> Result<Option<Vec<u8>>, String> {
+        let bytes = read(&self.path(roots, folder))?;
+        // A Shared Base that waits beside its file can go to its place between the two steps.
+        if bytes.is_none() { read(&self.path(roots, folder)) } else { Ok(bytes) }
     }
 
     /// As [`Self::path`], for a folder that is gone: nothing can tell its spelling any more.
@@ -217,12 +224,11 @@ pub(super) fn rename_rows(roots: &DataRoots<'_>, folder: &Path, old: &Path, new:
         (MapsetStore::ExportManifest, export_manifest::rename_difficulty),
     ];
     for (store, rename) in stores {
-        let path = store.path(roots, folder);
         // A damaged or newer record stays as it is.
-        if let Some(renamed) = read(&path)?.and_then(|bytes| rename(&bytes, &old, &new)) {
+        if let Some(renamed) = store.read(roots, folder)?.and_then(|bytes| rename(&bytes, &old, &new)) {
             // After a Revert, the sample names are only trusted while this file is as it was.
             let is_trusted = store == MapsetStore::ExportManifest && pending::ownership::Ownership::read(roots.data, folder).is_ok();
-            safe_write::write_new(&path, &renamed).map_err(|e| e.to_string())?;
+            safe_write::write_new(&store.path(roots, folder), &renamed).map_err(|e| e.to_string())?;
             if is_trusted {
                 original_snapshot::recovery_set::update_records(roots.data, folder)?;
             }
@@ -241,9 +247,12 @@ pub(crate) fn rename_row<T>(rows: &mut BTreeMap<String, T>, old: &str, new: &str
     true
 }
 
-/// The records about the whole mapset, by their name in the project file.
-pub(crate) fn records_of_mapset(roots: &DataRoots<'_>, folder: &Path) -> Vec<(&'static str, PathBuf)> {
-    MapsetStore::ALL.iter().map(|store| (store.entry(), store.path(roots, folder))).collect()
+/// A record by its name in the project file, with its bytes when there is one.
+type Record = (&'static str, Result<Option<Vec<u8>>, String>);
+
+/// The records about the whole mapset.
+pub(crate) fn records_of_mapset(roots: &DataRoots<'_>, folder: &Path) -> [Record; 5] {
+    MapsetStore::ALL.map(|store| (store.entry(), store.read(roots, folder)))
 }
 
 /// The keysound project and the Generate record of one difficulty.

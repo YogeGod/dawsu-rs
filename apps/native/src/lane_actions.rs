@@ -38,6 +38,85 @@ impl Native {
         }
     }
 
+    pub(crate) fn timeline_width(&self) -> f32 {
+        (self.view.drop_geom.timeline.right() - self.view.drop_geom.time_left).max(200.0)
+    }
+
+    /// What the keys and commands for the lane above or below need: the open map, its lanes on the
+    /// screen from top to bottom and the time span on the screen in ms.
+    pub(crate) fn lane_view(&self) -> Option<(PathBuf, Vec<usize>, f64)> {
+        let map = self.app.document()?.path.clone();
+        Some((map, self.lanes.shown(), f64::from(self.timeline_width()) * self.view.ms_per_px))
+    }
+
+    /// Several browser samples dropped on a lane or on the empty timeline. The first one goes to the
+    /// lane; the others become new lanes.
+    pub(crate) fn drop_samples(&mut self, replace_row: Option<usize>, drags: &[browser::SampleDrag]) {
+        let Some(map) = self.app.document().map(|d| d.path.clone()) else { return };
+        let mut replace = replace_row.and_then(|row| {
+            let can_replace = self.scene.as_ref().and_then(|s| s.lanes.get(row)).is_some_and(|l| l.can_replace);
+            if can_replace {
+                self.app.set_active_lane(row);
+                self.app.document().and_then(|d| d.composer.lanes.get(row).cloned())
+            } else {
+                None
+            }
+        });
+        let mut sources = Vec::new();
+        let mut first_err: Option<String> = None;
+        for drag in drags {
+            match browser::drag_source(&self.app, drag) {
+                Ok(source) => sources.push(source),
+                Err(err) => {
+                    // The lane keeps its sound when the sample meant for it is refused.
+                    if sources.is_empty() {
+                        replace = None;
+                    }
+                    first_err.get_or_insert(err);
+                }
+            }
+        }
+        if sources.is_empty() {
+            if let Some(err) = first_err {
+                self.app.set_error(Some(err));
+            }
+        } else {
+            // "Start at hit" cuts on a worker; the lanes change when it is done.
+            let then = browser::imports::ImportThen::AddLanes { replace };
+            browser::imports::queue(&mut self.app, &mut self.browser, map, sources, then);
+        }
+    }
+
+    /// A browser sample dropped on a drum row becomes a new lane, and the row plays it.
+    pub(crate) fn drop_on_drum_row(&mut self, row_index: usize, drag: &browser::SampleDrag) {
+        let Some(map) = self.app.document().map(|d| d.path.clone()) else { return };
+        // "Start at hit" cuts on a worker, and the rows can change places meanwhile: the id stays.
+        let row_id = self.drums.active_map(&self.app).and_then(|kit| kit.rows.get(row_index)).map(|row| row.id.clone());
+        let row_id = row_id.ok_or_else(|| "That drum row does not exist.".to_string());
+        match row_id.and_then(|row_id| Ok((row_id, browser::drag_source(&self.app, drag)?))) {
+            Ok((row_id, source)) => {
+                let then = browser::imports::ImportThen::DrumRow { row_id };
+                browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], then);
+            }
+            Err(error) => self.app.set_error(Some(error)),
+        }
+    }
+
+    /// Gives the drum rows the lanes that `drop_on_drum_row` made for them.
+    pub(crate) fn assign_dropped_drum_lanes(&mut self) {
+        use dawsu_application::drum_view::DrumMapAction;
+        for (map, row_id, key) in std::mem::take(&mut self.browser.new_drum_lanes) {
+            let row_index = self.drums.active_map(&self.app).and_then(|kit| kit.rows.iter().position(|row| row.id == row_id));
+            let result = row_index.ok_or_else(|| "That drum row does not exist.".to_string()).and_then(|row_index| {
+                let action = DrumMapAction::AssignRow { row_index, lane_key: Some(key) };
+                self.drums.apply_action_and_sync(&mut self.app, &map, action)
+            });
+            if let Err(error) = result {
+                self.app.set_error(Some(error));
+            }
+        }
+    }
+
     /// Runs a lane menu item on `self.lanes.rows[row]` (Tauri `runMenuEntry`'s lane and onLane rows).
     pub(crate) fn lane_item(&mut self, item: lane_menu::Item, row: usize) {
         use lane_menu::Item;
@@ -84,12 +163,19 @@ impl Native {
                 Ok(())
             }
             Item::Clone => self.app.clone_sample_variant(lane.scene_row).map(|_| ()),
-            Item::Alternate => self.app.alternate_variants(lane.scene_row, lane.scene_row + 1).map(|(_, stayed)| {
-                // The mouse hints cover the status line while the pointer is over the window.
-                if stayed > 0 {
-                    crate::toasts::show(crate::toasts::Input { title: "Some hits stayed".into(), body: self.app.status().to_owned(), ..Default::default() });
-                }
-            }),
+            Item::Alternate => match self.lanes.below(row) {
+                Some(below) => self.app.alternate_variants(lane.scene_row, below).map(|(_, stayed)| {
+                    // The mouse hints cover the status line while the pointer is over the window.
+                    if stayed > 0 {
+                        crate::toasts::show(crate::toasts::Input {
+                            title: "Some hits stayed".into(),
+                            body: self.app.status().to_owned(),
+                            ..Default::default()
+                        });
+                    }
+                }),
+                None => Ok(()),
+            },
             Item::AddLane => {
                 self.add_lane.open(&mut self.app);
                 Ok(())

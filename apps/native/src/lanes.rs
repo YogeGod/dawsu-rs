@@ -167,6 +167,34 @@ pub enum HeaderRow {
     Divider,
 }
 
+impl crate::timeline::Lanes {
+    /// The scene rows of the lanes on the screen, from top to bottom.
+    pub(crate) fn shown(&self) -> Vec<usize> {
+        self.shown_at().map(|i| self.rows[i].scene_row).collect()
+    }
+
+    /// The layers of the folded families, each with the main lane that shows its hits, as scene rows.
+    pub(crate) fn folded(&self, scene: &SceneSnapshot) -> Vec<(usize, usize)> {
+        let mut folded = Vec::new();
+        for main in self.rows.iter().filter(|row| row.family_head) {
+            let layers = scene.lanes.iter().enumerate().filter(|(row, lane)| *row != main.scene_row && main.member_colour_keys.contains(&lane.colour_key));
+            folded.extend(layers.map(|(row, _)| (row, main.scene_row)));
+        }
+        folded
+    }
+
+    /// The scene row of the next other lane shown under `rows[row]`: two drums can share a lane.
+    pub(crate) fn below(&self, row: usize) -> Option<usize> {
+        let mut shown = self.shown_at().skip_while(|&i| i != row).map(|i| self.rows[i].scene_row);
+        let own = shown.next()?;
+        shown.find(|&other| other != own)
+    }
+
+    fn shown_at(&self) -> impl Iterator<Item = usize> + '_ {
+        self.header.iter().filter_map(|h| if let HeaderRow::Lane(i) = h { Some(*i) } else { None })
+    }
+}
+
 /// Slider-body lanes (`sliderslide`, `sliderwhistle`, `slidertick`) belong to the dedicated
 /// `Slider sounds` drawer below `Song · objects`, not the main Hitsounds editing lane list.
 pub fn is_slider_body_lane(lane: &SceneLane) -> bool {

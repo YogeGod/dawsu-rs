@@ -379,6 +379,31 @@ fn export_to_hitsounds_cta_stages_singular_lanes_and_hits_in_hitsounds_tab() {
     assert!(moments.iter().any(|m| (m.time().ms() - 2000.0).abs() <= 1.0 && ks_lanes.iter().filter(|l| m.has_hit(l)).count() == 1));
 }
 
+/// The mouse hints cover the status line, so the messages in the corner have to say it.
+#[test]
+fn an_sfz_that_lacks_a_sample_says_so_in_the_corner_messages() {
+    let scratch = Scratch::new("keysounds-sfz-lacks-sample");
+    let (mut harness, tid) = open_keysounds_with_track(&scratch);
+    roll_send(&mut harness, serde_json::json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1250.0, "pitch": 60, "velocity": 100 }));
+    let piano = scratch.path("Piano.sfz");
+    fs::write(scratch.path("near.wav"), b"RIFF").unwrap();
+    fs::write(&piano, "<region> key=60 sample=near.wav\n<region> key=60 sample=gone.wav\n").unwrap();
+    harness.run_steps(2);
+    let note = note_screen_pos(&harness, 0);
+    harness.input_mut().events.push(Event::PointerMoved(note));
+    let load = serde_json::json!({ "kind": "load_soundfont", "trackId": tid, "path": piano.to_string_lossy() });
+    roll_run(&mut harness, crate::roll::Ask::Send(load));
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("1 sample is missing: gone.wav.").is_some(), "after loading");
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export to Hitsounds").click();
+    harness.run_steps(2);
+    step_until(&mut harness, std::time::Duration::from_secs(20), |n| !n.roll.has_background_bounce());
+    harness.input_mut().events.push(Event::PointerMoved(note));
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Piano.sfz lacks gone.wav.").is_some(), "after the export");
+}
+
 /// The roll shows a cached copy, so a recording has to tell it to read again. The selected note
 /// keeps its place although the new notes change its number.
 #[test]

@@ -60,9 +60,18 @@ pub fn flush_to_disk(file: &File) -> std::io::Result<()> {
 
 /// Writes a file that is new or that only dawsu! writes: temporary file first, then rename.
 pub fn write_new(target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    write_new_within(target, bytes, &REPLACE_WAITS)
+}
+
+/// As [`write_new`], but fails at once while another program holds the file.
+pub fn write_new_at_once(target: &Path, bytes: &[u8]) -> Result<(), Error> {
+    write_new_within(target, bytes, &[])
+}
+
+fn write_new_within(target: &Path, bytes: &[u8], waits: &[Duration]) -> Result<(), Error> {
     refuse_read_only(target)?;
     let temp = write_temporary(target, bytes)?;
-    let mut waits = REPLACE_WAITS.iter();
+    let mut waits = waits.iter();
     loop {
         match fs::rename(&temp, target) {
             Ok(()) => return Ok(()),

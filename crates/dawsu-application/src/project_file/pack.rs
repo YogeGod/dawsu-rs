@@ -157,7 +157,7 @@ fn write_entries(
     for store in MapsetStore::ALL {
         let path = store.path(&request.roots, folder);
         let reading = |error: String| format!("{} could not be read, so nothing was saved: {error}", path.display());
-        if let Some(bytes) = stores::read(&path).map_err(reading)? {
+        if let Some(bytes) = store.read(&request.roots, folder).map_err(reading)? {
             writer.add_bytes(store.entry(), &store.checked(&bytes).map_err(reading)?).map_err(text)?;
         }
     }

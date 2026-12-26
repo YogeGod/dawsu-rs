@@ -160,8 +160,8 @@ impl Reading {
             let last_export = last_export_path(&roots, &map).and_then(|path| read(&path));
             add(format!("last export {name}"), last_export.map(|bytes| bytes.map(|b| sha256_hex(&b))));
         }
-        for record in records_of_mapset(&roots, &self.folder) {
-            add(format!("record {}", record.0), read(&record.1).map(|bytes| bytes.map(|b| sha256_hex(&b))));
+        for (name, record) in records_of_mapset(&roots, &self.folder) {
+            add(format!("record {name}"), record.map(|bytes| bytes.map(|b| sha256_hex(&b))));
         }
         content
     }

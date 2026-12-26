@@ -504,13 +504,11 @@ impl Hitsounds {
         self.moments[id.0].baseline = saved.baseline.clone();
     }
 
-    /// Clears all hits, per-hit volumes/colors, and baseline on `id` (used when an unmodified
+    /// Clears all hits, per-hit volumes/colors/strikes, and baseline on `id` (used when an unmodified
     /// object was deleted externally, keeping its [`MomentId`] slot inert and clean).
     pub fn clear_moment_hits(&mut self, id: MomentId) {
         let moment = &mut self.moments[id.0];
-        moment.hits.clear();
-        moment.hit_volumes.clear();
-        moment.hit_colors.clear();
+        clear(moment);
         moment.baseline = None;
     }
 
@@ -816,5 +814,16 @@ mod tests {
         assert_eq!(local.bodies()[0].set(), Some(SampleSet::Drum));
         assert!(local.bodies()[0].whistle());
         assert!(local.bodies()[0].is_changed());
+    }
+
+    #[test]
+    fn a_hit_put_where_osu_deleted_one_has_no_old_strength() {
+        let mut hits = dec(&make_file("256,192,1000,1,0,0:0:0:0:\r\n"));
+        let clap = hit(SampleSet::Normal, Hitsound::Clap);
+        hits.add_hit(MomentId(0), clap.clone());
+        assert!(hits.set_strike(MomentId(0), &clap, crate::model::DrumStrike { velocity: 68, row_id: None }));
+        hits.clear_moment_hits(MomentId(0));
+        hits.add_hit(MomentId(0), clap.clone());
+        assert_eq!(hits.moment(MomentId(0)).strike(&clap), None);
     }
 }

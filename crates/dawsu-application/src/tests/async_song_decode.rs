@@ -176,6 +176,55 @@ fn play_from_while_song_loading_waits_and_stop_clears_pending_play() {
 }
 
 #[test]
+fn cancelling_a_job_leaves_the_song_that_still_loads_alone() {
+    let scratch = Scratch::new("async-song-cancel-job");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("Map.osu");
+    std::fs::write(&map, ONE_HIT_MAP).unwrap();
+    std::fs::write(folder.join("song.wav"), test_wav(48_000 * 2)).unwrap();
+    let hold = Arc::new(AtomicBool::new(true));
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open_map(&mut app, &map, Some(hold.clone()));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    app.play_pause_from(Some(250.0));
+
+    // The Save cannot write before it is cancelled.
+    let guard = original_snapshot::lock(&app.shell.data_root, &folder).unwrap();
+    app.save();
+    assert!(app.jobs.busy && app.jobs.song_loading);
+    app.cancel_job();
+    drop(guard);
+    super::wait(&mut app);
+    assert!(app.shell.error.as_deref().is_some_and(|error| error.contains("cancelled")), "{:?}", app.shell.error);
+    assert_eq!(std::fs::read(&map).unwrap(), ONE_HIT_MAP, "the Save is cancelled");
+
+    hold.store(false, Ordering::Relaxed);
+    wait_song(&mut app);
+    assert!(app.playback.song.is_some(), "the song still arrives");
+    assert_eq!(app.playback.started_play_count, 1, "and plays, because Play waited for it");
+}
+
+#[test]
+fn cancel_ends_the_loading_of_the_song_when_no_job_runs() {
+    let scratch = Scratch::new("async-song-cancel-song");
+    let map = scratch.path("Map.osu");
+    std::fs::write(&map, ONE_HIT_MAP).unwrap();
+    std::fs::write(scratch.path("song.wav"), test_wav(48_000)).unwrap();
+    let mut app = Application::headless();
+    open_map(&mut app, &map, Some(Arc::new(AtomicBool::new(true))));
+    app.play_from(400.0);
+    let loading = app.jobs.song_cancel.clone();
+    assert!(app.jobs.song_loading && !app.jobs.busy);
+    app.cancel_job();
+    assert!(loading.load(Ordering::Relaxed), "the decoding stops");
+    assert!(!app.jobs.song_loading && !app.jobs.pending_play_on_song);
+    app.poll();
+    assert!(app.playback.song.is_none());
+    assert_eq!(app.playback.started_play_count, 0);
+}
+
+#[test]
 fn failed_drum_vst_load_and_restore_preserve_saved_session_and_preset() {
     let scratch = Scratch::new("vst-session-safety");
     let map = scratch.path("Map.osu");

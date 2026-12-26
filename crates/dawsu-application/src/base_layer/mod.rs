@@ -23,7 +23,7 @@ pub(crate) use scan::SharedBaseScanJobs;
 pub(crate) use store::BaseLayerCache;
 #[cfg(test)]
 pub(crate) use store::storage_path;
-pub(crate) use store::{folder_storage_path, parse_base, rename_difficulty};
+pub(crate) use store::{folder_storage_path, parse_base, rename_difficulty, settle};
 
 use crate::Document;
 use crate::project::path_digest;
@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 pub const SHARED_BASE_VERSION: u32 = 1;
 pub const DEFAULT_LENIENCY_MS: f64 = 5.0;
 pub const MAX_LENIENCY_MS: f64 = 50.0;
+/// The name of Apply in the History.
+pub(crate) const APPLY_STEP: &str = "Apply Shared Base";
 
 pub(super) type ResolvedBaseHit = (dawsu_foundation::SampleIdentity, i32);
 pub(super) type BestBaseMomentMatch = (dawsu_hitsounding::MomentId, f64, i64, i64, Vec<ResolvedBaseHit>);

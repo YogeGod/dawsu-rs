@@ -127,7 +127,8 @@ fn find_tosu_in_root(root: &Path, bin_name: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .collect();
     // Prefer higher version folders first (e.g. `tosu-windows-v4.26.2` over older copies).
-    dirs.sort_by(|a, b| b.cmp(a));
+    let name = |dir: &Path| dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    dirs.sort_by(|a, b| dawsu_foundation::natural_cmp(&name(b), &name(a)));
     for dir in dirs {
         let cand = dir.join(bin_name);
         if is_tosu_binary(&cand) {
@@ -270,5 +271,16 @@ mod tests {
         assert!(!is_tosu_binary(&wrong));
         assert!(!is_tosu_binary(&dir));
         assert!(!is_tosu_binary(&scratch.path("missing.exe")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_newest_tosu_folder_is_found_first() {
+        let scratch = dawsu_test_support::Scratch::new("tosu-launch-newest");
+        for folder in ["tosu-windows-v4.9.0", "tosu-windows-v4.26.2"] {
+            std::fs::create_dir(scratch.path(folder)).unwrap();
+            std::fs::write(scratch.path(folder).join("tosu.exe"), b"").unwrap();
+        }
+        assert_eq!(find_tosu_in_root(scratch.dir(), "tosu.exe"), Some(scratch.path("tosu-windows-v4.26.2").join("tosu.exe")));
     }
 }

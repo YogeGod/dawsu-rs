@@ -858,3 +858,74 @@ fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
     assert_eq!(c.alternate_lane_hits(&whistle, &clap()), 1);
     assert_eq!(c.hitsounds().moments()[1].strike(&clap()), Some(&DrumStrike { velocity: 68, row_id: None }));
 }
+
+#[test]
+fn a_hit_of_a_folded_layer_moves_from_the_row_that_shows_it() {
+    use dawsu_editor::tools::ToolTarget;
+    // Row 1 shows the hits of layer 2 too. Past the last row, and when it moves in time only, a hit stays in its layer.
+    let cases: [(&[usize], i32, f64, usize); 5] =
+        [(&[3, 1, 0], 1, 0.0, 0), (&[3, 1, 0], -1, 0.0, 3), (&[3, 1, 0], 5, 0.0, 0), (&[3, 1], 1, 0.0, 2), (&[3, 1, 0], 0, 500.0, 2)];
+    for (shown, rows, ms, lane) in cases {
+        let mut c = composer();
+        c.folded.insert(c.lanes[2].clone(), c.lanes[1].clone());
+        c.add(1250.0, c.lanes[2].clone(), 80, 0.0);
+        let hit = c.selected.primary().unwrap().clone();
+        ToolTarget::begin(&mut c, "Move hits");
+        c.move_by_in_view(&[hit], ms, rows, Some(shown));
+        ToolTarget::commit(&mut c);
+        assert_eq!(c.selected.primary().map(|hit| &hit.lane), Some(&c.lanes[lane]), "{rows} rows and {ms} ms over {shown:?}");
+    }
+}
+
+#[test]
+fn shift_down_reaches_hits_of_folded_layers_on_the_row_that_shows_them() {
+    // Row 1 shows the hits of layer 2 too.
+    for (from, to) in [(2, 0), (3, 2)] {
+        let mut c = composer();
+        c.folded.insert(c.lanes[2].clone(), c.lanes[1].clone());
+        c.add(1250.0, c.lanes[to].clone(), 80, 0.0);
+        c.add(1200.0, c.lanes[from].clone(), 80, 0.0);
+        c.select_across_lanes(&[3, 1, 0], 1, 100.0);
+        assert_eq!(c.selected.items().len(), 2, "from lane {from} to lane {to}");
+    }
+}
+
+#[test]
+fn fix_moves_a_hit_to_its_object_with_the_recorded_strike() {
+    use dawsu_hitsounding::{MomentId, Place, model::DrumStrike};
+
+    let mut c = composer();
+    // 30 ms before the object at 1500 ms.
+    c.add(1470.0, clap(), 80, 0.0);
+    let loose = c.selected.primary().unwrap().moment;
+    assert_eq!(c.hitsounds().moments()[loose].place(), Place::NoObject);
+    let strike = DrumStrike { velocity: 68, row_id: Some("kick".into()) };
+    c.apply("Strike", |hits| assert!(hits.set_strike(MomentId(loose), &clap(), strike.clone())));
+
+    assert!(c.auto_fix_at(1470.0).is_some());
+
+    let moved: Vec<_> = c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&clap())).collect();
+    assert_eq!(moved.iter().map(|moment| moment.time().ms()).collect::<Vec<_>>(), [1500.0]);
+    assert_eq!(moved[0].strike(&clap()), Some(&strike));
+}
+
+#[test]
+fn two_copied_hits_that_land_on_one_moment_count_as_one() {
+    use dawsu_editor_composer::PasteReport;
+
+    let mut c = composer();
+    c.add(2000.0, clap(), 80, 0.0);
+    let first = c.selected.primary().unwrap().clone();
+    c.add(2003.0, clap(), 80, 0.0);
+    let second = c.selected.primary().unwrap().clone();
+    assert_ne!(first.moment, second.moment, "two hits 3 ms apart");
+    c.selected.replace([first, second]);
+    c.copy();
+
+    let report = c.paste(3000.0);
+
+    let pasted = c.hitsounds().moments().iter().filter(|moment| moment.time().ms() >= 2900.0 && moment.has_hit(&clap())).count();
+    assert_eq!(pasted, 1, "hits within 5 ms share a moment");
+    assert_eq!(report, PasteReport { added: 1, skipped: 1 });
+    assert_eq!(c.selected.items().len(), 1, "the one pasted hit is selected");
+}

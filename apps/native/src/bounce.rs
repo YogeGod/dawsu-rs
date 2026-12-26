@@ -278,6 +278,15 @@ impl KeyBounce {
     }
 }
 
+/// The corner message after an export, with the warnings of the export: the mouse hints cover the
+/// status line.
+fn tell_with_warnings(title: &str, body: &str, exported: &Value) {
+    let warnings: Vec<&str> = exported["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let tone = if warnings.is_empty() { "success" } else { "warning" };
+    let body = std::iter::once(body).chain(warnings).collect::<Vec<_>>().join(" ");
+    crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+}
+
 /// Toast + status summary after exporting Keysounds directly to the Hitsounds tab.
 pub fn tell_exported_hitsounds(app: &mut Application, exported: &Value) {
     let files = exported["fileCount"].as_u64().unwrap_or(0);
@@ -287,7 +296,7 @@ pub fn tell_exported_hitsounds(app: &mut Application, exported: &Value) {
         if files == 1 { "file" } else { "files" },
         if hits == 1 { "hit" } else { "hits" }
     );
-    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Exported to Hitsounds".into(), body: body.clone(), ..Default::default() });
+    tell_with_warnings("Exported to Hitsounds", &body, exported);
     app.set_status(body);
 }
 
@@ -298,7 +307,7 @@ pub fn tell_generated(app: &mut Application, generated: &Value) {
     let unsynced = generated["unsyncedCount"].as_u64().unwrap_or(0);
     let notes = if synced == 1 { "1 synced note".to_string() } else { format!("{synced} synced notes") };
     let body = format!("Wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() });
-    crate::toasts::show(crate::toasts::Input { tone: "success", title: "[Keysounds] generated".into(), body, ..Default::default() });
+    tell_with_warnings("[Keysounds] generated", &body, generated);
     app.set_status(text);
 }
 

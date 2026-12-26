@@ -497,16 +497,13 @@ impl ToolTarget for DrumRowTarget<'_> {
             let mut items: Vec<(MomentId, SampleIdentity, i32, Option<String>)> = Vec::new();
             for (k, t, v, color) in snapshot_values {
                 let orig_g = self.ctx.group_of_identity.get(&k.lane).copied();
-                let dest_members: &[SampleIdentity] = if let Some(g) = orig_g
-                    && let Some(&old_c) = self.ctx.coord_of_group.get(&g)
-                {
+                let old_c = orig_g.and_then(|g| self.ctx.coord_of_group.get(&g).copied());
+                // A drum that is not shown: its hits move in time only.
+                let hidden = orig_g.is_some() && old_c.is_none();
+                let dest_members: &[SampleIdentity] = if let Some(old_c) = old_c {
                     let new_c = (old_c as i32 + applied_rows).clamp(0, max_c) as usize;
                     &self.ctx.coord_lanes[new_c]
-                } else if applied_rows == 0
-                    && let Some(g) = orig_g
-                {
-                    &self.ctx.all_group_lanes[g]
-                } else if applied_rows != 0 {
+                } else if applied_rows != 0 && !hidden {
                     let new_c = applied_rows.clamp(0, max_c) as usize;
                     &self.ctx.coord_lanes[new_c]
                 } else {
@@ -514,7 +511,7 @@ impl ToolTarget for DrumRowTarget<'_> {
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
                 // Past the first or last lane the hit stays on its row, and so on its sound.
-                let dest_members = self.ctx.landing(dest_members, Some(&k.lane));
+                let dest_members = if hidden { dest_members } else { self.ctx.landing(dest_members, Some(&k.lane)) };
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
                     && let Some(existing_lane) =
                         dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l))

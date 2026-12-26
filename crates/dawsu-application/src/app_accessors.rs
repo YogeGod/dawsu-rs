@@ -164,6 +164,13 @@ impl Application {
             self.bump_view_revision();
         }
     }
+    /// The folded layers as lane rows, each with the row of the lane that shows its hits.
+    pub fn set_folded_lanes(&mut self, folded: &[(usize, usize)]) {
+        let Some(document) = self.doc_session.document.as_mut() else { return };
+        let composer = &mut document.composer;
+        let lane = |row: usize| composer.lanes.get(row).cloned();
+        composer.folded = folded.iter().filter_map(|&(layer, shown)| Some((lane(layer)?, lane(shown)?))).collect();
+    }
     pub fn is_drum_vst_loading(&self) -> bool {
         self.plugins.drum_vst_loading
     }

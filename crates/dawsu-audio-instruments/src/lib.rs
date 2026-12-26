@@ -76,6 +76,14 @@ impl SampleInstrument {
         }
     }
 
+    /// The samples an `.sfz` names that are not there. An `.sf2` holds its own.
+    pub fn missing_samples(&self) -> &[String] {
+        match self {
+            Self::Sfz(sfz) => &sfz.missing_samples,
+            Self::Sf2(_) => &[],
+        }
+    }
+
     pub fn render_notes_with<F>(&self, preset_index: usize, notes: &[SamplerNote], sample_rate: u32, load_sample: F) -> Result<SamplerAudio, String>
     where
         F: FnMut(&Path) -> Result<Arc<SamplerClip>, String>,

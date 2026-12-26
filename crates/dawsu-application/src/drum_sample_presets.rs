@@ -155,18 +155,18 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
     // Keep existing audio-only identities when possible. An older preset
     // missing the requested routing must not silently win a new export.
     let mut id = guid_from_hex(&hash);
-    if preset_rows.iter().any(|r| r.midi_note.is_some() || r.input_note.is_some())
-        && let Ok(previous) = read_preset(data_root, &id)
-    {
+    if preset_rows.iter().any(|r| r.midi_note.is_some() || r.input_note.is_some()) {
         let routes = |rows: &[DrumRow]| {
             let mut keys: Vec<_> = rows.iter().map(|r| (r.slot.clone(), r.midi_note, r.input_note, r.midi_channel, r.choke_group)).collect();
             keys.sort();
             keys
         };
         let wanted = routes(&preset_rows);
-        if routes(&previous.rows) != wanted {
-            let key = serde_json::to_vec(&(&hash, wanted)).map_err(|e| e.to_string())?;
-            id = guid_from_hex(&sha256_hex(&key));
+        let key = serde_json::to_vec(&(&hash, &wanted)).map_err(|e| e.to_string())?;
+        let routed = guid_from_hex(&sha256_hex(&key));
+        // The preset that `id` stood for may be deleted while the one with these notes is still there.
+        if read_preset(data_root, &routed).is_ok() || read_preset(data_root, &id).is_ok_and(|previous| routes(&previous.rows) != wanted) {
+            id = routed;
         }
     }
     let path = preset_file(data_root, &id)?;
@@ -602,5 +602,26 @@ mod tests {
         let other = data_root("defaults-folder-off");
         save_kit_as_preset(&other, Path::new(""), "Mine", sources, Vec::new()).unwrap();
         assert_eq!(read_preset(&other, &list(&other)[0].id).unwrap().audio.len(), 2);
+    }
+
+    #[test]
+    fn k_a_kit_is_found_again_after_the_one_with_the_same_sounds_was_deleted() {
+        let scratch = Scratch::new("presets-same-sounds");
+        let root = data_root("same-sounds");
+        let import = |name: &str, note: u8| {
+            let mut kick = row(1, "Kick", "Skin|drum-hitnormal");
+            kick.midi_note = Some(note);
+            let map = DrumMap { id: guid(100), name: name.into(), rows: vec![kick, row(2, "Snare", "Skin|normal-hitclap")], audio: two_audio(1) };
+            let file = scratch.path(&format!("{name}.dawsudrum"));
+            fs::write(&file, write_dawsudrum(&map).unwrap()).unwrap();
+            import_drum_file(&root, &file).unwrap();
+        };
+        import("Kit A", 36);
+        import("Kit B", 38);
+        let presets = list(&root);
+        assert_eq!(presets.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Kit A", "Kit B"]);
+        assert!(delete_preset(&root, &presets[0].id).unwrap());
+        import("Kit B", 38);
+        assert_eq!(list(&root).iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Kit B"], "Kit B is there once");
     }
 }

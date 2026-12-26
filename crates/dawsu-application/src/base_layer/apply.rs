@@ -2,8 +2,10 @@ use super::rules::{
     ObjectTimeIndex, apply_base_rules_for_apply, apply_moment_hits, apply_slider_body_rules, check_rule, plan_slider_body_rules, resolve_sample,
 };
 use super::scan::{MAX_SIBLING_OSU_BYTES, build_status};
-use super::store::{load_base, read_mtime, save_base};
-use super::{BaseRule, BestBaseMomentMatch, PlannedBaseMoment, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, clamp_leniency, diff_key};
+use super::store::{keep_base, load_base, read_mtime};
+use super::{
+    APPLY_STEP, BaseRule, BestBaseMomentMatch, PlannedBaseMoment, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, clamp_leniency, diff_key,
+};
 use crate::{Application, sample_path};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::volume_envelope::apply_envelope_to_osu;
@@ -247,6 +249,7 @@ impl Application {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
         }
+        self.record_shared_base_overrides()?;
         let (mapset_root, path, existing) = self.load_base_for_write()?;
         let mut layer = existing.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
         let leniency = clamp_leniency(leniency_ms);
@@ -317,7 +320,7 @@ impl Application {
         let mut touched_bodies = Vec::new();
         if !planned.is_empty() || !planned_bodies.is_empty() {
             let document = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
-            document.composer.apply("Apply Shared Base", |h| {
+            document.composer.apply(APPLY_STEP, |h| {
                 touched_bodies = apply_slider_body_rules(h, &diff_rules, leniency);
                 for (moment_id, _, _, hits) in &planned {
                     if let Some(preserved_normal) = apply_moment_hits(h, *moment_id, hits) {
@@ -344,7 +347,7 @@ impl Application {
                     layer.overrides_by_diff.remove(&key);
                 }
             }
-            self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
+            self.keep_base_and_update_cache(mapset_root, path, layer.clone())?;
         }
 
         self.sync_shared_base_track_from_cache();
@@ -432,7 +435,7 @@ impl Application {
             crate::original_snapshot::record_map(&self.shell.data_root, path, false)?;
         }
         if apply_pending_overrides(&mut layer, &batch.pending_overrides_to_merge) {
-            self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
+            self.keep_base_and_update_cache(mapset_root, path, layer.clone())?;
         }
         if !batch.updated_sibling_stamps.is_empty() {
             self.jobs.async_jobs.shared_base_scan.sibling_cache.invalidate_paths(&batch.updated_sibling_stamps);
@@ -548,7 +551,7 @@ impl Application {
                     if let Some(mut layer) = loaded
                         && apply_pending_overrides(&mut layer, &output.pending_overrides_to_merge)
                     {
-                        match save_base(&output.base_path, &layer) {
+                        match keep_base(&output.base_path, &layer) {
                             Ok(()) => {
                                 if self.doc_session.base_layer.cache.base_path.as_ref() == Some(&output.base_path) {
                                     let mtime = read_mtime(&output.base_path).unwrap_or(None);

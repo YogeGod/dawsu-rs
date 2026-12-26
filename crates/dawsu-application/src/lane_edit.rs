@@ -406,6 +406,7 @@ impl Application {
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         let mut redo_key = None;
+        let mut is_apply = false;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
@@ -426,7 +427,9 @@ impl Application {
             if after_pos > before_pos {
                 let after_key = doc.composer.history.evicted().saturating_add(after_pos as u64);
                 redo_key = Some(after_key);
-                let is_reorder = after_pos > 0 && doc.composer.history.steps().get(after_pos - 1).copied().is_some_and(is_layout_step);
+                let step = doc.composer.history.steps()[after_pos - 1].to_owned();
+                is_apply = step == crate::base_layer::APPLY_STEP;
+                let is_reorder = is_layout_step(&step);
                 if is_reorder && let Some((_, next_order)) = doc.lane_order_history.get(&after_key).cloned() {
                     let mut layout = doc.lane_layout.clone().unwrap_or_default();
                     set_orders(&mut layout, next_order);
@@ -450,7 +453,12 @@ impl Application {
             let _ = self.save_session();
         }
         self.sync_document_volume_line();
-        self.resync_shared_base_track_snapshot();
+        if is_apply {
+            self.resync_shared_base_track_snapshot();
+        } else {
+            // What comes back was changed by hand.
+            self.record_shared_base_overrides_if_needed();
+        }
         Ok(())
     }
 
