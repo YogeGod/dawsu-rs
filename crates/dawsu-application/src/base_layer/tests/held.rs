@@ -237,6 +237,23 @@ fn a_change_by_hand_stays_when_the_base_file_only_got_a_new_date() {
 }
 
 #[test]
+fn a_change_by_hand_stays_when_the_waiting_file_is_held_too() {
+    let scratch = Scratch::new("shared-base-held-both");
+    let path = closed_with_a_waiting_change(&scratch);
+    fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    let _holder = fs::OpenOptions::new().read(true).share_mode(1).open(path.with_extension("waiting")).unwrap();
+    assert_eq!(written_overrides(&scratch), [1000]);
+}
+
+#[test]
+fn a_base_that_an_older_dawsu_cleared_does_not_come_back() {
+    let scratch = Scratch::new("shared-base-held-cleared");
+    let path = closed_with_a_waiting_change(&scratch);
+    fs::remove_file(&path).unwrap();
+    assert_eq!(load_base(&path).unwrap(), None);
+}
+
+#[test]
 fn a_newer_base_file_that_cannot_be_read_is_left_alone() {
     let scratch = Scratch::new("shared-base-held-unknown");
     let path = closed_with_a_waiting_change(&scratch);

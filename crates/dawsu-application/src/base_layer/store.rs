@@ -80,33 +80,39 @@ fn waiting_file(path: &Path) -> PathBuf {
     path.with_extension("waiting")
 }
 
-/// Whether the file at `path` was saved after the layer that waits, as an older dawsu! does that
-/// knows nothing of it.
-fn was_saved_since(path: &Path, waiting: &Path) -> bool {
-    let date = |file: &Path| fs::metadata(file).and_then(|meta| meta.modified()).ok();
-    date(waiting).is_some_and(|waits| date(path).is_some_and(|saved| saved > waits))
-}
-
-/// Then the file counts. Of the layer that waits only the hits changed by hand are new, and they stay.
-fn join_waiting(path: &Path, waiting: &Path) -> Option<()> {
-    let read = |file: &Path| parse_base(&fs::read(file).ok()?).ok();
-    let (mut layer, waits) = (read(path)?, read(waiting)?);
-    for (difficulty, times) in waits.overrides_by_diff {
-        layer.overrides_by_diff.entry(difficulty).or_default().extend(times);
-    }
-    safe_write::write_new_at_once(waiting, &serde_json::to_vec_pretty(&layer).ok()?).ok()
-}
-
 /// The file with the newest layer. One that waits goes to its place as soon as nothing holds that.
 pub(crate) fn settle(path: &Path) -> PathBuf {
     let waiting = waiting_file(path);
-    if was_saved_since(path, &waiting) && join_waiting(path, &waiting).is_none() {
+    let date = |file: &Path| fs::metadata(file).and_then(|meta| meta.modified()).ok();
+    // An older dawsu! knows nothing of a layer that waits. What it saved or cleared since counts.
+    let goes_there = match (date(path), date(&waiting)) {
+        (Some(saved), Some(waits)) => saved <= waits || join_waiting(path, &waiting),
+        _ => false,
+    };
+    if !goes_there {
         return path.to_path_buf();
     }
     match fs::rename(&waiting, path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound && waiting.exists() => waiting,
         _ => path.to_path_buf(),
     }
+}
+
+/// Of a layer that waits only the hits changed by hand are new. Puts them together with those of the
+/// layer that was saved since. False when that is in its place then, or when one cannot be read.
+fn join_waiting(path: &Path, waiting: &Path) -> bool {
+    let read = |file: &Path| parse_base(&fs::read(file).ok()?).ok();
+    let (Some(mut layer), Some(waits)) = (read(path), read(waiting)) else { return false };
+    for (difficulty, times) in waits.overrides_by_diff {
+        layer.overrides_by_diff.entry(difficulty).or_default().extend(times);
+    }
+    let Ok(bytes) = serde_json::to_vec_pretty(&layer) else { return false };
+    if safe_write::write_new_at_once(waiting, &bytes).is_ok() {
+        return true;
+    }
+    // Something holds the one that waits.
+    let _ = safe_write::write_new_at_once(path, &bytes);
+    false
 }
 
 /// Reads the newest layer, also when it goes to its place meanwhile.
