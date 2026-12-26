@@ -60,7 +60,8 @@ fn song_list(h: &mut Harness<'static, Native>, unfold: Option<&str>) {
     let ready = |n: &Native| n.start.is_settled(&n.app);
     step_until(h, Duration::from_secs(60), ready);
     if let Some(label) = unfold {
-        h.get_by_label(label).click();
+        // The song is under Recent and in the list.
+        h.get_all_by_label(label).next().expect("the song").click();
         h.run_steps(5);
         step_until(h, Duration::from_secs(60), ready);
     }
