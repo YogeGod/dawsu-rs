@@ -3,7 +3,9 @@ use super::rules::{
 };
 use super::scan::{MAX_SIBLING_OSU_BYTES, build_status};
 use super::store::{load_base, read_mtime, save_base};
-use super::{BaseRule, BestBaseMomentMatch, PlannedBaseMoment, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, clamp_leniency, diff_key};
+use super::{
+    BaseRule, BestBaseMomentMatch, Owed, PlannedBaseMoment, SharedBaseApplyAllResult, SharedBaseApplyResult, SharedBaseLayer, clamp_leniency, diff_key,
+};
 use crate::{Application, sample_path};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::volume_envelope::apply_envelope_to_osu;
@@ -247,6 +249,7 @@ impl Application {
         if self.is_busy() {
             return Err("Wait for the current job to finish first.".into());
         }
+        self.note_shared_base_overrides(Owed::Wait)?;
         let (mapset_root, path, existing) = self.load_base_for_write()?;
         let mut layer = existing.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
         let leniency = clamp_leniency(leniency_ms);

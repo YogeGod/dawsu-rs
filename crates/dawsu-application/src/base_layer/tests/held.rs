@@ -53,3 +53,20 @@ fn apply_changes_no_hit_while_the_base_file_is_held() {
     let error = result.unwrap_err();
     assert!(error.contains("Could not save Shared Base file"), "{error}");
 }
+
+#[test]
+fn later_edits_and_undo_neither_wait_for_a_held_base_nor_forget_the_change() {
+    let scratch = Scratch::new("shared-base-held-undo");
+    let (mut app, holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app);
+    app.refresh_recovery_edit();
+    let started = Instant::now();
+    app.doc_session.document.as_mut().unwrap().composer.add(1500.0, whistle(), 90, 5.0);
+    app.refresh_recovery_edit();
+    app.command("undo");
+    assert!(started.elapsed() < Duration::from_millis(1500), "waited for the file again: {:?}", started.elapsed());
+    drop(holder);
+    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+    let hits = app.document().unwrap().composer.hitsounds();
+    assert!(hits.moment(MomentId(0)).has_hit(&whistle()), "Apply took the whistle back: {result:?}");
+}

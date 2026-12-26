@@ -127,7 +127,8 @@ fn find_tosu_in_root(root: &Path, bin_name: &str) -> Option<PathBuf> {
         .map(|e| e.path())
         .collect();
     // Prefer higher version folders first (e.g. `tosu-windows-v4.26.2` over older copies).
-    dirs.sort_by(|a, b| b.cmp(a));
+    let name = |dir: &Path| dir.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    dirs.sort_by(|a, b| dawsu_foundation::natural_cmp(&name(b), &name(a)));
     for dir in dirs {
         let cand = dir.join(bin_name);
         if is_tosu_binary(&cand) {

@@ -2,9 +2,21 @@
 //! open lane or file session aside until the pack maker closes.
 
 use crate::Application;
+use crate::app_state::EditorViewState;
 use crate::sample_editor::{SampleEditRecipe, SampleEditTarget};
 use dawsu_audio::AudioClip;
 use std::sync::Arc;
+
+impl EditorViewState {
+    /// The open difficulty got its next generation and is still the same map: the open session and
+    /// the one set aside go on with it.
+    pub(crate) fn sample_editors_follow(&mut self, prev_gen: u64, next_gen: u64) {
+        let aside = self.sample_editor_aside.as_deref_mut();
+        for target in std::iter::once(&mut self.sample_editor).chain(aside).filter_map(|session| session.target.as_mut()) {
+            target.on_save_generation_bump(prev_gen, next_gen);
+        }
+    }
+}
 
 impl Application {
     /// Opens `clip` as the pack maker's current sound with the edits it already has.

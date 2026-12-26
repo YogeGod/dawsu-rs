@@ -59,9 +59,7 @@ impl Application {
                     let prev_gen = self.doc_session.document_generation;
                     self.doc_session.document_generation += 1;
                     self.editor_view.editor_volume_line.on_save_generation_bump(prev_gen, self.doc_session.document_generation);
-                    if let Some(target) = &mut self.editor_view.sample_editor.target {
-                        target.on_save_generation_bump(prev_gen, self.doc_session.document_generation);
-                    }
+                    self.editor_view.sample_editors_follow(prev_gen, self.doc_session.document_generation);
                     self.save_export.export.clear();
                     let before = std::mem::replace(&mut d.written, last_written(&compiled, hs_mode));
                     let live = self.shell.preferences.live_sync_enabled
