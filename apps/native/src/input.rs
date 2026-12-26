@@ -97,7 +97,9 @@ pub fn key(key: egui::Key) -> Option<Key> {
         E::OpenBracket => Key::OpenBracket,
         E::CloseBracket => Key::CloseBracket,
         E::Backtick => Key::Grave,
-        other => NUMBER_PAD.iter().find(|(_, pad, _)| *pad == other)?.2,
+        // Only Windows has the stand-ins; elsewhere these are real keys.
+        other if cfg!(any(windows, test)) => NUMBER_PAD.iter().find(|(_, pad, _)| *pad == other)?.2,
+        _ => return None,
     })
 }
 
@@ -176,23 +178,26 @@ pub fn pressed_chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<K
 }
 
 /// Gives this frame's presses of number pad digits that have a command their own key, so nothing
-/// reads them as digits. Keysounds has only some of the commands.
+/// reads them as digits. Keysounds has only some of the commands. A key held down stops only once: a
+/// second Stop would go to the start.
 pub fn name_number_pad(ctx: &egui::Context, app: &Application, keysounds: bool) {
-    let has_command = |key, modifiers| {
+    let command = |key, modifiers| {
         if keysounds {
-            return crate::keysound_keys::shared_command(app, key, modifiers).is_some();
+            return crate::keysound_keys::shared_command(app, key, modifiers);
         }
-        chord(key, modifiers).is_some_and(|chord| app.keymap().commands_for(chord.combination()).next().is_some())
+        app.keymap().commands_for(chord(key, modifiers)?.combination()).next()
     };
     ctx.input_mut(|i| {
-        for event in &mut i.events {
-            if let egui::Event::Key { key, pressed: true, modifiers, .. } = event
+        i.events.retain_mut(|event| {
+            if let egui::Event::Key { key, pressed: true, repeat, modifiers, .. } = event
                 && let Some(pad) = number_pad_key(*key, key_is_down)
-                && has_command(pad, *modifiers)
+                && let Some(id) = command(pad, *modifiers)
             {
                 *key = pad;
+                return !(*repeat && id == "stop");
             }
-        }
+            true
+        });
     });
 }
 

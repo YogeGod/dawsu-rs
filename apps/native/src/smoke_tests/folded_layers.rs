@@ -78,6 +78,23 @@ fn m_on_a_folded_row_mutes_its_layers_too() {
 }
 
 #[test]
+fn the_inspector_names_the_folded_layer_that_its_buttons_change() {
+    let (_s, mut h, _, layer) = folded_layer("folded-layer-inspector");
+    h.state_mut().app.set_active_lane(layer);
+    h.run_steps(3);
+    let presets = h.get_by_role_and_label(egui::accesskit::Role::Button, "Track presets").rect().center();
+    let name = h.state().scene.as_ref().unwrap().lanes[layer].name.clone();
+    assert!(h.query_all_by_label(&name).any(|title| (title.rect().center().y - presets.y).abs() < 12.0), "the title is not {name}");
+    click_at(&mut h, presets, 1);
+    h.run_steps(3);
+    let edit = h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit sample…").rect().center();
+    click_at(&mut h, edit, 1);
+    let app = &h.state().app;
+    let lane = |row: usize| app.document().unwrap().composer.lanes[row].clone();
+    assert_eq!(app.sample_editor_target_lane(), Some(&lane(layer)), "{:?}", app.error());
+}
+
+#[test]
 fn enter_in_the_volume_field_sets_every_selected_hit() {
     let scratch = Scratch::new("volume-field-enter");
     let (source, _) = copy_synthetic_multi_diff(&scratch);

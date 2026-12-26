@@ -49,21 +49,17 @@ impl Background {
     /// difficulties of one folder share the picture. `None` lets go of it.
     pub(crate) fn show(&mut self, ctx: &egui::Context, osu: Option<&Path>, still: bool) -> Picture {
         if self.of.as_deref().and_then(Path::parent) != osu.and_then(Path::parent) {
-            *self = Self { of: osu.map(Path::to_path_buf), ..Self::default() };
-            if let Some(osu) = osu.map(Path::to_path_buf) {
-                let (send, receive) = mpsc::channel();
-                std::thread::spawn(move || send.send(decode(&osu)));
-                self.job = Some(receive);
+            *self = Self::default();
+            if let Some(osu) = osu {
+                self.read(osu);
             }
         }
         if let Some(job) = &self.job {
             match job.try_recv() {
                 Ok(decoded) => {
                     self.job = None;
-                    if let Some(d) = decoded {
-                        self.texture = Some(ctx.load_texture("mapset-background", d.image, egui::TextureOptions::LINEAR));
-                        self.tint = d.tint;
-                    }
+                    self.tint = decoded.as_ref().and_then(|d| d.tint);
+                    self.texture = decoded.map(|d| ctx.load_texture("mapset-background", d.image, egui::TextureOptions::LINEAR));
                 }
                 Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(POLL),
                 Err(mpsc::TryRecvError::Disconnected) => self.job = None,
@@ -78,6 +74,15 @@ impl Background {
 }
 
 impl Background {
+    /// Starts the worker on the picture of `osu`. What is there shows until it answers.
+    pub(crate) fn read(&mut self, osu: &Path) {
+        let (send, receive) = mpsc::channel();
+        let osu = osu.to_path_buf();
+        self.of = Some(osu.clone());
+        std::thread::spawn(move || send.send(decode(&osu)));
+        self.job = Some(receive);
+    }
+
     /// The picture itself, to keep it when this lets go of it.
     pub(crate) fn texture(&self) -> Option<TextureHandle> {
         self.texture.clone()

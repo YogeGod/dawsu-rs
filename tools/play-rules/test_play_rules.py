@@ -217,6 +217,8 @@ class PlayRules(unittest.TestCase):
         self.refuses('Something else was playing', music)
         self.refuses('no start or end tone', np.zeros_like)
         self.refuses('times as long', lambda sound: np.concatenate([sound[:OUT_RATE * 20], sound[OUT_RATE * 21:]]))
+
+    def test_refuses_a_recording_without_the_clap(self):
         no_clap = Game()
         no_clap.loud['hitclap'] = 0.0
         self.refuses('The clap of the map does not play', lambda sound: sound, no_clap)

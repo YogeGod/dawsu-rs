@@ -67,7 +67,7 @@ impl SampleFingerprintIndex {
     /// Walks `root`, reuses cached fingerprints whose `(rel_path, size, mtime_ms)` match live
     /// `std::fs::metadata(&path)`, analyzes only new/changed files up to `MAX_FINGERPRINT_FRAMES`,
     /// and persists updated cache under `cache_dir`. A `root` that cannot be opened (an unplugged
-    /// drive) gives back the saved analysis.
+    /// drive) gives back the saved analysis. So do the folders in it that cannot be listed.
     pub fn load_or_update(root: &Path, cache_dir: &Path, max_files: usize) -> Self {
         let mut existing: HashMap<String, SampleFingerprint> = HashMap::new();
         let cache_file = Self::cache_file_path(root, cache_dir);
@@ -85,14 +85,20 @@ impl SampleFingerprintIndex {
         }
 
         let mut next_entries = Vec::new();
+        let mut unread: Vec<String> = Vec::new();
         let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
         while let Some((dir, rel_dir)) = stack.pop() {
             let Ok(read_dir) = std::fs::read_dir(&dir) else {
+                unread.push(rel_dir);
                 continue;
             };
             let mut subdirs = Vec::new();
             let mut files = Vec::new();
-            for item in read_dir.flatten() {
+            for item in read_dir {
+                let Ok(item) = item else {
+                    unread.push(rel_dir.clone());
+                    break;
+                };
                 // Never use `DirEntry::metadata()` on Windows NTFS ($I30 cache can be stale).
                 let Ok(ft) = item.file_type() else { continue };
                 let name = item.file_name().to_string_lossy().into_owned();
@@ -115,6 +121,8 @@ impl SampleFingerprintIndex {
                     break;
                 }
                 let Ok(meta) = std::fs::metadata(&path) else {
+                    // It was listed a moment ago: more likely the drive is gone than the file.
+                    next_entries.extend(existing.remove(&rel_path));
                     continue;
                 };
                 if !meta.is_file() {
@@ -122,11 +130,11 @@ impl SampleFingerprintIndex {
                 }
                 let size = meta.len();
                 let mtime_ms = meta.modified().ok().map_or(0, system_time_to_ms);
-                if let Some(cached) = existing.get(&rel_path)
+                if let Some(cached) = existing.remove(&rel_path)
                     && cached.size == size
                     && cached.mtime_ms == mtime_ms
                 {
-                    next_entries.push(cached.clone());
+                    next_entries.push(cached);
                     continue;
                 }
                 let fp = fingerprint_file(&path, rel_path, size, mtime_ms);
@@ -137,6 +145,8 @@ impl SampleFingerprintIndex {
             }
         }
 
+        let is_in = |rel: &str, dir: &String| dir.is_empty() || rel.strip_prefix(dir.as_str()).is_some_and(|rest| rest.starts_with('/'));
+        next_entries.extend(existing.into_values().filter(|entry| unread.iter().any(|dir| is_in(&entry.rel_path, dir))));
         let index = Self::from_entries(next_entries);
         if let Some(parent) = cache_file.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -291,5 +301,29 @@ mod tests {
         assert_eq!(saved(), file, "nothing is written without the drive");
         std::fs::rename(&away, &lib).unwrap();
         assert_eq!(entries(), analysed);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_cannot_be_listed_keeps_its_saved_analysis() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let scratch = dawsu_test_support::Scratch::new("fp-unreadable");
+        let (drums, cache_dir) = (scratch.path("library/drums"), scratch.path("cache"));
+        std::fs::create_dir_all(&drums).unwrap();
+        for path in [scratch.path("library/kick.wav"), drums.join("snare.wav"), scratch.path("library/drums2.wav")] {
+            encode_test_wav(&path, 44_100, |i| if i % 2 == 0 { 0.5 } else { -0.5 }, 441);
+        }
+        let entries = || SampleFingerprintIndex::load_or_update(&scratch.path("library"), &cache_dir, 200).entries;
+        let analysed = entries();
+        assert_eq!(analysed.len(), 3);
+
+        let held = std::fs::File::options().read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&drums).unwrap();
+        std::fs::remove_file(scratch.path("library/drums2.wav")).unwrap();
+        let names = |entries: Vec<SampleFingerprint>| entries.into_iter().map(|e| e.rel_path).collect::<Vec<_>>();
+        assert_eq!(names(entries()), ["drums/snare.wav", "kick.wav"], "only the deleted file is gone");
+        drop(held);
+        std::fs::remove_file(drums.join("snare.wav")).unwrap();
+        assert_eq!(names(entries()), ["kick.wav"]);
     }
 }

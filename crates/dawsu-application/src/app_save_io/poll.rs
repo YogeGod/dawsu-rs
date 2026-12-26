@@ -398,7 +398,7 @@ impl Application {
                         let imported = loaded.extra_imported.len() + 1;
                         let kept = 1 + loaded.extra_imported.iter().filter(|path| recent.contains(&crate::preferences::recent_key(path))).count();
                         if kept < imported {
-                            format!("Imported {imported} maps. Recent keeps the last {kept} of them.")
+                            format!("Imported {imported} maps. Recent keeps {kept} of them.")
                         } else {
                             format!("Imported {imported} maps (others added to Recent)")
                         }

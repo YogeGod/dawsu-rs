@@ -30,7 +30,7 @@ pub(crate) const NO_LEVEL_WRITTEN: &str = "No Level curve was written.";
 /// the Level curves (read on the Export worker by [`read_levels`]).
 pub(super) struct Envelopes {
     shared: VolumeEnvelope,
-    /// The curve of each target, by its lower-case file name. An empty one wins over `shared`.
+    /// The curves of single difficulties, by their lower-case file names. An empty one wins over `shared`.
     by_diff: BTreeMap<String, VolumeEnvelope>,
     /// `(projects root, mapset folder)` of the curves file; `None` with the checkbox off.
     levels_from: Option<(PathBuf, PathBuf)>,
@@ -45,25 +45,12 @@ impl Application {
     /// The shared and per-difficulty Scale envelopes, when "Apply volume envelope" is on, and
     /// where the worker finds the Level curves. Reads no curves file.
     pub(super) fn export_envelopes(&self, options: &ExportOptions) -> Envelopes {
-        let shared_envelope = if options.apply_volume_envelope { self.shared_base_volume_envelope(None) } else { VolumeEnvelope::default() };
-        let diff_envelopes: BTreeMap<String, VolumeEnvelope> = if options.apply_volume_envelope {
-            options
-                .targets
-                .iter()
-                .filter_map(|t| {
-                    let name = t.file_name()?.to_string_lossy().to_ascii_lowercase();
-                    let env = self.shared_base_volume_envelope(Some(&name));
-                    (!env.is_empty() || !shared_envelope.is_empty()).then_some((name, env))
-                })
-                .collect()
-        } else {
-            BTreeMap::new()
-        };
+        let (shared, by_diff) = if options.apply_volume_envelope { self.shared_base_volume_envelopes() } else { Default::default() };
         let root = self.doc_session.project_root.clone().unwrap_or_else(|| self.shell.data_root.join("projects"));
         let folder = self.doc_session.document.as_ref().and_then(|d| d.path.parent()).map(PathBuf::from);
         Envelopes {
-            shared: shared_envelope,
-            by_diff: diff_envelopes,
+            shared,
+            by_diff,
             levels_from: folder.filter(|_| options.apply_volume_envelope).map(|f| (root, f)),
             levels: Curves::new(),
             level_targets: false,
@@ -104,8 +91,8 @@ impl Envelopes {
     }
 
     /// Whether a Shared Base curve scales the volumes of a target.
-    pub(super) fn scale(&self) -> bool {
-        self.by_diff.values().any(|curve| !curve.is_empty())
+    pub(super) fn scale(&self, options: &ExportOptions) -> bool {
+        options.targets.iter().any(|target| !self.scale_of(target).is_empty())
     }
 
     /// `own` without the volumes of the targets whose volumes a curve sets.

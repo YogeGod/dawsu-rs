@@ -41,20 +41,38 @@ pub struct SampleEditorUiState {
     pub(crate) keysounds: bool,
 }
 
-/// The notches the wheel turned in this frame. Call it in every frame the pointer is over a control
-/// that uses the wheel: egui spreads one notch over several frames, and the page must get none of it.
+/// Whether a control took the wheel's last notch.
+fn notch_taken() -> egui::Id {
+    egui::Id::unique("sample-editor-notch-taken")
+}
+
+/// The notches the wheel turned in this frame, for the control under the pointer. The page gets none
+/// of them.
 fn wheel_notches(ui: &egui::Ui) -> f32 {
-    ui.input_mut(|i| {
-        i.smooth_scroll_delta = egui::Vec2::ZERO;
-        i.events
-            .iter()
-            .map(|event| match event {
-                egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 40.0,
-                egui::Event::MouseWheel { delta, .. } => delta.y,
-                _ => 0.0,
-            })
-            .sum()
-    })
+    let notches = ui.input(|i| {
+        let turned = |event: &egui::Event| match event {
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => delta.y / 40.0,
+            egui::Event::MouseWheel { delta, .. } => delta.y,
+            _ => 0.0,
+        };
+        i.events.iter().map(turned).sum()
+    });
+    if notches != 0.0 {
+        ui.data_mut(|d| d.insert_temp(notch_taken(), true));
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
+    notches
+}
+
+/// Call it before the controls. egui spreads one notch over several frames: the page gets none of the
+/// rest either, wherever the pointer is by then.
+fn hold_page(ui: &egui::Ui) {
+    let rest = ui.input(|i| i.is_scrolling() && !i.events.iter().any(|e| matches!(e, egui::Event::MouseWheel { .. })));
+    if !rest {
+        ui.data_mut(|d| d.remove::<bool>(notch_taken()));
+    } else if ui.data(|d| d.get_temp::<bool>(notch_taken())).is_some() {
+        ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+    }
 }
 
 /// The drum map's name for the lane the Sample Editor edits.
@@ -131,6 +149,7 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
     let max_w = (screen.x - 24.0).max(620.0);
     let max_h = (screen.y - 24.0).max(420.0);
     let mut content = |ui: &mut egui::Ui, height: f32, state: &mut SampleEditorUiState| {
+        hold_page(ui);
         show_toolbar(ui, app, &snap, state);
         // Toolbar Undo, Redo or Reset changed the recipe: the controls below show it in this
         // frame, and the next frame repaints the toolbar from the new state too.
@@ -253,6 +272,7 @@ pub fn show(parent: &mut egui::Ui, app: &mut Application, state: &mut SampleEdit
 /// was clicked; the pack maker owns Undo and resets every selected sound.
 pub(crate) fn show_kit_sound(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState, can_reset: bool) -> bool {
     let Some(snap) = app.sample_editor_snapshot() else { return false };
+    hold_page(ui);
     let mut reset = false;
     ui.horizontal(|ui| {
         let play = if snap.is_playing { "Stop" } else { "Play" };

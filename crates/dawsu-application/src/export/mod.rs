@@ -705,6 +705,21 @@ mod tests {
     }
 
     #[test]
+    fn the_new_hitsound_difficulty_follows_its_own_volume_curve() {
+        use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+        let (_scratch, source, _, _) = mixed_mapset("export-base-own-curve");
+        let mut app = opened(&source);
+        run_preview(&mut app, with_base(&[], false));
+        let generated = crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), &source).unwrap();
+        let plain = std::fs::read(&generated).unwrap();
+        let name = generated.file_name().unwrap().to_string_lossy().into_owned();
+        app.shared_base_set_volume_envelope(None, VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }])).unwrap();
+        app.shared_base_set_volume_envelope(Some(&name), VolumeEnvelope::default()).unwrap();
+        run_preview(&mut app, ExportOptions { apply_volume_envelope: true, ..with_base(&[], false) });
+        assert!(std::fs::read(&generated).unwrap() == plain, "its curve is cleared, so the curve for all does not reach it");
+    }
+
+    #[test]
     fn base_and_targets_write_as_generate_then_copy_and_leave_out_the_rest() {
         let (_export_set, source, target, other) = mixed_mapset("export-base-copy");
         let other_bytes = std::fs::read(&other).unwrap();

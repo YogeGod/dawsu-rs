@@ -53,6 +53,16 @@ impl Delivery {
         }
     }
 
+    /// osu! has this slider as it is here now, but for its volume, which osu! does not report. Only
+    /// that can be left to ask about.
+    pub(crate) fn settle_body(&mut self, body: usize, now: dawsu_hitsounding::BodyState) {
+        if let Some(theirs) = self.body_conflicts.remove(&body)
+            && theirs.volume != now.volume
+        {
+            self.body_conflicts.insert(body, dawsu_hitsounding::BodyState { volume: theirs.volume, ..now });
+        }
+    }
+
     /// The numbers of the sliders after a merge: `partners` has the old one of each. `kept` are the
     /// sliders to ask about after "Keep my edits".
     pub(super) fn move_bodies(&mut self, partners: &[Option<usize>], kept: Option<HashMap<usize, dawsu_hitsounding::BodyState>>) {

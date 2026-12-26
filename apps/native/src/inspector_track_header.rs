@@ -37,7 +37,7 @@ struct ActiveLaneInfo {
 fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: &Lanes) -> Option<ActiveLaneInfo> {
     let active = app.active_lane();
     let scene_lane = scene.and_then(|s| s.lanes.get(active));
-    if let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) {
+    if let Some(row) = lanes.rows.iter().find(|r| r.names(active)) {
         let set_short = row.set.split(" · ").next().unwrap_or(&row.set);
         let gain = scene.and_then(|s| s.lanes.get(row.scene_row)).or(scene_lane).map_or(1.0, |l| l.gain as f32);
         return Some(ActiveLaneInfo {

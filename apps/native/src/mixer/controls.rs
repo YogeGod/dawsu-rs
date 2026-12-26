@@ -150,7 +150,7 @@ pub(super) fn mini_mixer(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, app: &Ap
         .find(|row| mixer.selected_rows.contains(&row.scene_row))
         .or_else(|| lanes.rows.iter().find(|row| row.members.contains(&app.active_lane())));
     let (_, song, hits) = app.audio_peaks();
-    let any_solo = lanes.rows.iter().any(|row| row.solo);
+    let any_solo = any_lane_solo(scene);
     let peak = chosen.filter(|row| app.is_playing() && !row.muted && (row.solo || !any_solo)).map_or(0., |row| {
         let gain = scene.and_then(|s| s.lanes.get(row.scene_row)).map_or(1., |l| l.gain);
         estimate_lane_peak(&row.hits_ms, &row.gains, app.visual_position_ms(), gain, f64::from(app.heard_hitsound_gain()))

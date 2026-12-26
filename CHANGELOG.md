@@ -5,7 +5,7 @@
 ## Unreleased
 
 - **Revert mapset to original… works after you uploaded the map.** The old hits come back, and the map keeps the ids that osu! gave it. Before, dawsu! said that the mapset looks like a different download.
-- **The number pad has its own keys on Windows.** Numpad 0 stops playback, Numpad 1 and 2 jump to the left and right locator, and with Ctrl they set them, as the list of shortcuts says. Before, they counted as the 0, 1 and 2 above the letters. Numpad 3 to 9 still count as these digits, until you give them a command in **Preferences**.
+- **The number pad has its own keys on Windows**, with Num Lock on. Numpad 0 stops playback, Numpad 1 and 2 jump to the left and right locator, and with Ctrl they set them, as the list of shortcuts says. Before, they counted as the 0, 1 and 2 above the letters. Numpad 3 to 9 still count as these digits, until you give them a command in **Preferences**. In Keysounds, 1 and 2 do too.
 - **Clear curve works for one difficulty of a Shared Base.** Click the difficulty, then **Clear curve**: it keeps its volumes, and the others follow the curve for all. A line above the curve says whose curve you see.
 - **A folded lane takes its layers along.** Select, Erase, **M** and **S** on the row reach the hits of the layers too. A click on its name selects the layers as well, so **−** then asks to remove them all.
 - **Edit range… works on the rows you marked** with the Range tool. Before, it counted the lanes in another order than the screen shows, so it copied, moved or deleted nothing, or the hits of other lanes.
@@ -16,17 +16,17 @@
 - **Difficulties with brackets in their own name**, such as `[4K] Hard`, show their whole name on the tabs, in Export, in the **Difficulty** menu and on the start screen, and **Reload in osu!** finds them.
 - **The song list finds a difficulty that you just made.** Before, its search did not know it until you clicked **Refresh** or started dawsu! again.
 - **Open from osu!** works when your songs lie on the root of a drive, such as `E:\`. **Generate hitsound difficulty…** also works for a file such as `map.osu` that names no artist and title.
-- **A new background shows at once.** Before, the old one stayed until the next start. Backgrounds of old maps and colors of old skins show too when their files have letters like `é` in an old encoding.
-- **Live Sync no longer reports a conflict** when you save the sound of a slider in dawsu! and change the same slider in osu! afterwards.
+- **A new background shows when dawsu! reads the map again**, and on the start screen when you go back there. Before, the old one stayed until the next start. Backgrounds of old maps and colors of old skins show too when their files have letters like `é` in an old encoding.
+- **Live Sync no longer reports a conflict** when you save the sound of a slider in dawsu!, load the map again in osu! and then change the same slider there.
 - **Media** also finds samples that you copy in while it reads the folder, and **Similar** finds new samples. An unplugged drive no longer deletes the analysis of its sounds. Media reads drum names such as `14.5" Snare` in the sounds that dawsu! made.
 - **A VST3 plug-in that you uninstalled stays away** after the next scan. **Load VST3 file…** in Drum Map Setup finishes when you close the window first, and **Preferences** still shows a running scan when you open it again.
 - **Lane meters in the Mixer stay empty while you hear no hits**, for example with **S** on the song or **M** on Hitsounds.
 - **A check for updates by hand** puts away an update that waited to be installed. It installs only after you click it again. Before, it installed itself when you closed dawsu!, although the page no longer showed it.
-- **The volume lane goes back to Per note** when you turn Default hitsounding off, also after a restart. With Default hitsounding on, dawsu! always starts with **Line**.
+- **The volume lane goes back to your own choice**, Line or Per note, when you turn Default hitsounding off, also after a restart. With Default hitsounding on, dawsu! always starts with **Line**.
 - **Problems** counts hits that Live Sync added at their place in the song when it looks for long parts without an accent. **N** jumps only to the places that Coverage lists.
 - Drum guides stay under their markers to the end of the song. A section of the Inspector stays where you drop it, also the second time. The sustain band shows the setting of the track you clicked. A drum map that could not be deleted stays in the list.
 - On the start screen, **From** in the star filter cannot go over **To** any more, one mapset is called "1 mapset", and the mapper shows also when the first difficulty names none.
-- **Messages say what happened.** Save tells which files it writes. Notes that you catch in Keysounds are called notes. A saved hit that is there already says so. An import of more than 20 maps says how many stay in Recent. A warning about a new mix shows once, and so does the message after you save a project.
+- **Messages say what happened.** Save tells which files it writes. Notes that you catch in Keysounds are called notes. A saved hit that is there already says so. An import of more than 20 maps says how many of them are in Recent. A warning about a new mix shows once, and so does the message after you save a project.
 - Sounds that you played more than once no longer stay in the memory.
 - **In the test build:** switching the helper off and on again no longer leaves it at "Saving…", the mascot speaks when a report is saved, your text stays when the browser does not open, and a report without its picture says so.
 

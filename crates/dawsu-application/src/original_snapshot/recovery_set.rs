@@ -277,10 +277,8 @@ impl Restore<'_> {
                     if saved.maps.len() != plan.len() {
                         return Err("Incomplete map backup".into());
                     }
-                    // The files of the backup, not the plan: that one can have the ids of a later upload.
-                    for (name, hash) in &saved.maps {
-                        let intact = optional(&child(source, name)?)?.is_some_and(|b| sha256_hex(&b) == *hash);
-                        if !intact || !plan.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name)) {
+                    for (name, b, _) in &plan {
+                        if find_entry(&saved.maps, name) != Some(&sha256_hex(b)) {
                             return Err(format!("Damaged map backup: {name}"));
                         }
                     }
@@ -342,7 +340,14 @@ impl Restore<'_> {
             }
             changes.extend(last_exports.into_iter().map(|(path, (old, new))| (path, old, new)));
             let count = plan.len();
-            for (name, b, old) in plan {
+            // A first snapshot that cannot be read must not stop Undo.
+            let first = fs::read(snapshot_dir(data, folder).join(META_FILE)).ok();
+            let first: Option<SnapshotMeta> = first.and_then(|b| serde_json::from_slice(&b).ok());
+            for (name, mut b, old) in plan {
+                if let Some(current) = &old {
+                    let ids = first.as_ref().and_then(|meta| find_entry(&meta.files, &name)).cloned().unwrap_or_default();
+                    b = with_uploaded_ids(b, current, &ids)?;
+                }
                 state.maps.insert(name.clone(), Some(sha256_hex(&b)));
                 changes.push((child(folder, &name)?, old, Some(b)));
             }

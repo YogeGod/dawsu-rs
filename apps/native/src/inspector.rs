@@ -499,7 +499,7 @@ fn section(
                 dock,
                 |ui| {
                     let active = app.active_lane();
-                    let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) else {
+                    let Some(row) = lanes.rows.iter().find(|r| r.names(active)) else {
                         summary(ui, RichText::new("Click a lane's name to pick it").weak());
                         return;
                     };

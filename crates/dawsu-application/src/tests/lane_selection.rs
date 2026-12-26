@@ -63,6 +63,15 @@ fn ctrl_click_toggles_and_keeps_others() {
 }
 
 #[test]
+fn shift_click_takes_the_layers_of_the_folded_row_it_starts_from() {
+    let mut fx = fixture("lane-sel-range-folded");
+    let shown = fx.lanes.clone();
+    fx.app.select_lane(&shown[2..=3], LaneClick::Plain, &shown);
+    fx.app.select_lane(std::slice::from_ref(&shown[0]), LaneClick::Range, &shown);
+    assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[0..=3].to_vec()));
+}
+
+#[test]
 fn shift_click_selects_the_shown_range_from_the_anchor() {
     let mut fx = fixture("lane-sel-range");
     let shown = fx.lanes.clone();

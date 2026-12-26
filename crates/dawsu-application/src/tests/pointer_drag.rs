@@ -141,6 +141,28 @@ fn paused_edits_coalesce_until_play_and_live_edits_refresh() {
 }
 
 #[test]
+fn the_eraser_takes_the_nearest_hit_of_a_folded_lane() {
+    use dawsu_editor::tools::{PointerInput, ToolKind};
+    let scratch = Scratch::new("nearest-folded-hit");
+    let (mut app, _) = open_text(&scratch, "map.osu", &sample_osu("Hard", &["256,192,1000,1,0,0:0:0:0:"]));
+    app.set_tool(ToolKind::Erase);
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    let (main, layer) = (composer.lanes[0].clone(), composer.lanes[1].clone());
+    composer.add(2000.0, main.clone(), 80, 1.0);
+    composer.add(2008.0, layer.clone(), 80, 1.0);
+    composer.folded = [(layer, main)].into();
+    let times = |app: &Application| {
+        let moments = app.document().unwrap().composer.hitsounds().moments();
+        moments.iter().filter(|m| m.time().ms() > 1500.0 && m.hits().next().is_some()).map(|m| m.time().ms()).collect::<Vec<_>>()
+    };
+    assert_eq!(times(&app), [2000.0, 2008.0]);
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        app.pointer_in_view(phase, PointerInput::at(2008.0, 0), None, Some(&[0]));
+    }
+    assert_eq!(times(&app), [2000.0], "the click was right on the hit of the layer");
+}
+
+#[test]
 fn edit_range_takes_the_lanes_as_they_stand_on_the_screen() {
     use crate::{RangeOperation, TimelineEdit};
     use dawsu_editor::tools::{PointerInput, ToolKind};

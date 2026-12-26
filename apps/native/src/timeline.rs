@@ -240,6 +240,14 @@ pub struct Row {
     pub piece: Option<PieceHits>,
 }
 
+impl Row {
+    /// Whether the name of the row is that of the lane at scene row `lane`: its own, or that of the
+    /// drum it is a part of. The row of a folded family has the name of its main lane.
+    pub fn names(&self, lane: usize) -> bool {
+        self.scene_row == lane || self.members.contains(&lane) && (!self.family_head || self.piece.is_some())
+    }
+}
+
 /// The lanes that have hits and the header rows that lay them out in sample-set folders.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Lanes {

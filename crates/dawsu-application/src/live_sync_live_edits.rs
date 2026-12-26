@@ -456,6 +456,7 @@ impl Application {
             if edit.is_empty() {
                 if doc.delivery.protected_bodies.contains(&i) {
                     doc.delivery.observed_bodies.insert(i, body.state());
+                    doc.delivery.settle_body(i, body.state());
                     observed = true;
                 }
                 return false;
@@ -546,7 +547,9 @@ impl Application {
                 }
             }
             for edit in &body_edits {
-                doc.delivery.observed_bodies.insert(edit.body_idx, doc.composer.hitsounds().bodies()[edit.body_idx].state());
+                let now = doc.composer.hitsounds().bodies()[edit.body_idx].state();
+                doc.delivery.observed_bodies.insert(edit.body_idx, now.clone());
+                doc.delivery.settle_body(edit.body_idx, now);
             }
             for edit in &moment_edits {
                 let snapshot = dawsu_live_sync::MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
@@ -755,10 +758,9 @@ SliderTickRate: 1
         app.doc_session.document.as_mut().unwrap().composer.apply("Set Drum", |hits| hits.set_body_set(0, SampleSet::Drum));
     }
 
-    #[test]
-    fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
-        let scratch = Scratch::new("confirmed-body");
-        let (mut app, map) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+    /// The map of [`LIVE_EDIT_MAP`] with Live Sync on and its slider saved as Drum.
+    fn with_a_saved_drum_body(scratch: &Scratch) -> Application {
+        let (mut app, map) = open_map(scratch, "Slider.osu", LIVE_EDIT_MAP);
         app.shell.preferences.live_sync_enabled = true;
         app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
         app.plugins.live_sync.set_test_synced(false);
@@ -766,14 +768,34 @@ SliderTickRate: 1
         app.save();
         crate::tests::wait(&mut app);
         assert!(app.document().unwrap().delivery.protected_bodies.contains(&0), "{:?}", app.error());
-
-        // The slide is Drum now, a whistle would still be Soft: osu! reads both from the saved line.
+        // The slide is Drum now, a whistle would still be Soft.
         assert!(std::fs::read_to_string(&map).unwrap().contains(",3:2:0:0:"));
-        let osu_has = |sound_type| LiveObjectHitsoundDelta { addition_set: 2, ..body_delta(sound_type, 3) };
-        app.apply_live_osu_hitsound_deltas(&[osu_has(0)]);
-        app.apply_live_osu_hitsound_deltas(&[osu_has(2)]);
+        app
+    }
+
+    /// The saved slider of [`with_a_saved_drum_body`] as osu! reads it from its line.
+    fn saved_body_delta(sound_type: i32) -> LiveObjectHitsoundDelta {
+        LiveObjectHitsoundDelta { addition_set: 2, ..body_delta(sound_type, 3) }
+    }
+
+    #[test]
+    fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
+        let scratch = Scratch::new("confirmed-body");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(2)]);
         assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! had the saved slider before its change");
         assert!(app.document().unwrap().composer.hitsounds().bodies()[0].whistle());
+    }
+
+    #[test]
+    fn a_slider_conflict_ends_when_osu_has_the_saved_slider() {
+        let scratch = Scratch::new("settled-body");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
+        app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
     }
 
     #[test]

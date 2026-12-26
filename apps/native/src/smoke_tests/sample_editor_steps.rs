@@ -82,6 +82,46 @@ fn one_notch_over_an_eq_handle_changes_its_width_one_step() {
 }
 
 #[test]
+fn a_notch_on_a_knob_does_not_scroll_the_page_after_the_pointer_left_the_knob() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-notch-leave");
+    let mut harness = opened(&scratch, 560.0);
+    let before = gain_knob(&harness);
+    let turned = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -1.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    };
+    harness.input_mut().events.push(egui::Event::PointerMoved(before.center()));
+    harness.step();
+    harness.input_mut().events.push(turned);
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerMoved(before.center_top() - egui::vec2(0.0, 24.0)));
+    harness.run_steps(10);
+    assert!(gain_db(&harness) < 0.0, "the wheel turned the knob");
+    let moved = gain_knob(&harness).top() - before.top();
+    assert!(moved.abs() < 1.0, "the knob keeps its place, it moved {moved} px");
+}
+
+#[test]
+fn the_wheel_sideways_over_a_knob_still_scrolls_the_docked_editor() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-sideways");
+    let mut harness = opened(&scratch, 900.0);
+    harness.set_size(egui::vec2(760.0, 900.0));
+    harness.state_mut().sample_editor_ui.docked = true;
+    harness.run_steps(6);
+    let before = gain_knob(&harness);
+    wheel(&mut harness, before.center(), egui::MouseWheelUnit::Line, egui::vec2(-1.0, 0.0), egui::Modifiers::NONE);
+    harness.run_steps(10);
+    assert_eq!(gain_db(&harness), 0.0);
+    let moved = gain_knob(&harness).left() - before.left();
+    assert!(moved < -10.0, "the page goes sideways, it moved {moved} px");
+}
+
+#[test]
 fn the_wheel_over_a_knob_does_not_scroll_the_page() {
     let _g = palette_lock();
     let scratch = Scratch::new("smoke-sample-editor-notch-page");

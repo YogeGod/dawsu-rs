@@ -99,7 +99,7 @@ impl Vst3Manager {
     /// one that cannot be opened. The cache learns the scan's answers on a worker (it reads file
     /// times) and forgets the plug-ins that are gone.
     pub(crate) fn merge_full_scan(&mut self, report: &Vst3ScanReport) {
-        let opened: Vec<PathBuf> = self.search_dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
+        let opened: Vec<PathBuf> = self.search_dirs.iter().filter(|dir| std::fs::read_dir(dir).is_ok()).cloned().collect();
         // A plug-in the scan skipped or blocked (a slow first scan past its 10 s, say) keeps
         // the classes a hand pick read for it.
         let not_read = |path: &PathBuf| report.skipped.iter().chain(&report.blocked).any(|s| &s.path == path);
@@ -273,6 +273,19 @@ mod tests {
         assert_eq!(manager.scanned_plugins().len(), 1);
         std::fs::rename(&away, &library).unwrap();
         assert_eq!(listed_after_restart(&manager), ["Stays"]);
+
+        // Nor one in a folder that is there but cannot be listed.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            let held = std::fs::File::options().read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&library).unwrap();
+            assert!(library.is_dir() && std::fs::read_dir(&library).is_err());
+            manager.scan_plugins().unwrap();
+            assert_eq!(manager.scanned_plugins().len(), 1);
+            drop(held);
+            assert_eq!(listed_after_restart(&manager), ["Stays"]);
+        }
 
         // The last one goes too, although the scan finds nothing at all.
         std::fs::remove_dir_all(&stays).unwrap();

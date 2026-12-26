@@ -337,6 +337,8 @@ pub(crate) struct PluginsState {
     pub(crate) drum_vst_job: Option<mpsc::Receiver<JobResult>>,
     pub(crate) drum_vst_cancel: Arc<AtomicBool>,
     pub(crate) drum_vst_generation: u64,
+    /// `drum_vst_generation` when the last pick of a plug-in started.
+    pub(crate) drum_pick_generation: u64,
     pub(crate) drum_vst_state_b64: Option<String>,
     pub(crate) drum_vst_saved: Option<project::DrumVstSession>,
     #[cfg(test)]

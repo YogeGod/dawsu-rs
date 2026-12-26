@@ -3,6 +3,7 @@ use super::scan::{build_status, compute_diff_projections};
 use super::{BaseRule, DiffProjectionTab, SHARED_BASE_VERSION, SharedBaseLayer, SharedBaseStatus, diff_key, diff_label};
 use crate::Application;
 use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
+use std::collections::BTreeMap;
 
 impl Application {
     pub fn shared_base_enabled(&self) -> bool {
@@ -170,6 +171,12 @@ impl Application {
             }
         }
         layer.volume_envelope.clone()
+    }
+
+    /// The volume curve for all difficulties, and those of single ones by their lower-case file names.
+    pub(crate) fn shared_base_volume_envelopes(&self) -> (VolumeEnvelope, BTreeMap<String, VolumeEnvelope>) {
+        let layer = self.doc_session.base_layer.cache.cached_layer.as_ref().filter(|_| self.doc_session.document.is_some());
+        layer.map(|layer| (layer.volume_envelope.clone(), layer.volume_envelopes_by_diff.clone())).unwrap_or_default()
     }
 
     /// Whether the difficulty has a volume curve of its own, also a cleared one.

@@ -140,16 +140,20 @@ fn real_id(id: &Option<String>) -> Option<&str> {
     id.as_deref().filter(|id| !matches!(*id, "0" | "-1"))
 }
 
-/// `original`, with the ids of `current` where it has none of its own: osu! would take the map for a
-/// new one and upload it a second time.
-fn with_uploaded_ids(original: Vec<u8>, current: &[u8]) -> Result<Vec<u8>, String> {
-    let (old, now) = (read_beatmap_ids(&original), read_beatmap_ids(current));
-    let ids = [("BeatmapID", &old.beatmap_id, &now.beatmap_id), ("BeatmapSetID", &old.beatmap_set_id, &now.beatmap_set_id)];
-    let missing: Vec<_> = ids.into_iter().filter(|(_, old, _)| real_id(old).is_none()).filter_map(|(key, _, now)| Some((key, real_id(now)?))).collect();
+/// `bytes`, with the ids of `current` that osu! gave the map after the snapshot, which had `first`:
+/// without them osu! would take the map for a new one and upload it a second time.
+fn with_uploaded_ids(bytes: Vec<u8>, current: &[u8], first: &BeatmapIds) -> Result<Vec<u8>, String> {
+    let (old, now) = (read_beatmap_ids(&bytes), read_beatmap_ids(current));
+    let ids = [
+        ("BeatmapID", [&first.beatmap_id, &old.beatmap_id], &now.beatmap_id),
+        ("BeatmapSetID", [&first.beatmap_set_id, &old.beatmap_set_id], &now.beatmap_set_id),
+    ];
+    let missing = ids.into_iter().filter(|(_, had, _)| had.iter().all(|id| real_id(id).is_none()));
+    let missing: Vec<_> = missing.filter_map(|(key, _, now)| Some((key, real_id(now)?))).collect();
     if missing.is_empty() {
-        return Ok(original);
+        return Ok(bytes);
     }
-    let mut file = OsuFile::read(original).file;
+    let mut file = OsuFile::read(bytes).file;
     for (key, id) in missing {
         file.set_value("Metadata", key, id).map_err(|e| format!("Keeping {key}: {e:?}"))?;
     }
@@ -224,15 +228,15 @@ fn verified_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<Snapshot
 
 fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>)]) -> Result<(), String> {
     let mismatch = || format!("This mapset looks like a different download than the one dawsu! saved on {}.", meta.snapshot_date);
-    let snap_set_ids: BTreeSet<&str> = meta.files.values().filter_map(|ids| ids.beatmap_set_id.as_deref()).collect();
-    let was_uploaded = meta.files.values().any(|ids| real_id(&ids.beatmap_set_id).is_some());
+    let uploads: BTreeSet<&str> = meta.files.values().filter_map(|ids| real_id(&ids.beatmap_set_id)).collect();
     for (cur_name, cur_bytes) in current_files {
         let cur_ids = read_beatmap_ids(cur_bytes);
         let snap_entry = find_entry(&meta.files, cur_name);
         if let Some(cur_set_id) = cur_ids.beatmap_set_id.as_deref() {
-            let matches = match snap_entry {
-                Some(snap) => real_id(&snap.beatmap_set_id).is_none_or(|id| id == cur_set_id),
-                None => !was_uploaded || snap_set_ids.contains(cur_set_id),
+            let matches = match snap_entry.and_then(|snap| real_id(&snap.beatmap_set_id)) {
+                Some(id) => id == cur_set_id,
+                // It was not uploaded then: now it can be in the mapset of the others, or in a first one.
+                None => real_id(&cur_ids.beatmap_set_id).is_none_or(|id| uploads.is_empty() || uploads.contains(id)),
             };
             if !matches {
                 return Err(mismatch());
@@ -459,10 +463,7 @@ fn restore_from_dir(
         } else {
             continue;
         };
-        let mut orig_bytes = std::fs::read(&src_path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
-        if let Some(current) = &prev_bytes {
-            orig_bytes = with_uploaded_ids(orig_bytes, current)?;
-        }
+        let orig_bytes = std::fs::read(&src_path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
         plan.push((target_name, orig_bytes, prev_bytes));
     }
 
@@ -769,6 +770,75 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&osu).unwrap(), text("1001", "4200", old_hit), "the old hits with the ids of the upload");
         assert_eq!(undo_revert(&data, &mapset), Ok(1));
         assert_eq!(std::fs::read_to_string(&osu).unwrap(), edited);
+    }
+
+    /// Writes difficulties that have nothing but a set id.
+    fn with_set_ids(mapset: &Path, files: &[(&str, &str)]) {
+        for (name, set_id) in files {
+            std::fs::write(mapset.join(name), format!("osu file format v14\n\n[Metadata]\nBeatmapSetID:{set_id}\n")).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_difficulty_of_another_upload_is_not_reverted() {
+        let scratch = Scratch::new("orig-snap-other-upload");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200"), ("B.osu", "-1")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        with_set_ids(&mapset, &[("B.osu", "9999")]);
+        assert!(restore(&data, &mapset).unwrap_err().contains("different download"));
+        with_set_ids(&mapset, &[("B.osu", "4200")]);
+        assert_eq!(restore(&data, &mapset), Ok(2), "B was uploaded to the same mapset later");
+    }
+
+    #[test]
+    fn undo_takes_out_a_difficulty_that_revert_brought_back_without_ids() {
+        let scratch = Scratch::new("orig-snap-undo-brought-back");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "-1"), ("B.osu", "-1")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        std::fs::remove_file(mapset.join("B.osu")).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200")]);
+        assert_eq!(restore_with_options(&data, &mapset, &["B.osu".into()]), Ok(2));
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+        assert!(!mapset.join("B.osu").exists());
+    }
+
+    #[test]
+    fn a_damaged_first_snapshot_does_not_stop_undo() {
+        let scratch = Scratch::new("orig-snap-undo-damaged");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        assert_eq!(restore(&data, &mapset), Ok(1));
+        std::fs::write(snapshot_dir(&data, &mapset).join(META_FILE), "{").unwrap();
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+    }
+
+    #[test]
+    fn undo_gives_the_file_back_as_it_was_but_for_the_ids_of_a_later_upload() {
+        let (uploaded, not_yet) = ("BeatmapID:1001\nBeatmapSetID:4200\n", "BeatmapID:0\nBeatmapSetID:-1\n");
+        let text = |ids: &str, hit: &str| format!("osu file format v14\n\n[Metadata]\nTitle:Song\n{ids}\n[HitObjects]\n{hit}\n");
+        let (old_hit, new_hit) = ("100,100,1000,1,0,0:0:0:0:", "100,100,1000,1,8,0:0:0:0:");
+        // The ids at the first opening, before Revert, after it, and after Undo.
+        for (name, first, before, after, undone) in [("without-ids", uploaded, "", uploaded, ""), ("uploaded-since", not_yet, not_yet, uploaded, uploaded)] {
+            let scratch = Scratch::new(&format!("orig-snap-undo-{name}"));
+            let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+            std::fs::create_dir_all(&mapset).unwrap();
+            let osu = mapset.join("DiffA.osu");
+            std::fs::write(&osu, text(first, old_hit)).unwrap();
+            assert!(capture_once(&data, &mapset).unwrap());
+            std::fs::write(&osu, text(before, new_hit)).unwrap();
+            assert_eq!(restore(&data, &mapset), Ok(1));
+            // As after an upload in osu! and a Save in dawsu!.
+            std::fs::write(&osu, text(after, old_hit)).unwrap();
+            record_map(&data, &osu, false).unwrap();
+            assert_eq!(undo_revert(&data, &mapset), Ok(1));
+            assert_eq!(std::fs::read_to_string(&osu).unwrap(), text(undone, new_hit), "{name}");
+        }
     }
 
     #[test]

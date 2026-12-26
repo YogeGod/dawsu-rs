@@ -47,9 +47,11 @@ impl ToolTarget for SamplesRowTarget<'_> {
         let raw = *self.vis.get(coord)?;
         let composer = &*self.composer;
         let main = composer.lanes.get(raw)?;
-        // The row also shows the hits of its folded layers.
+        // The row also shows the hits of its folded layers. Of two that are equally near, the main lane's counts.
         let layers = (0..composer.lanes.len()).filter(|&row| composer.folded.get(&composer.lanes[row]) == Some(main));
-        std::iter::once(raw).chain(layers).find_map(|row| ToolTarget::hit_test(composer, &PointerInput { row: row as i32, ..*at }))
+        let hits = std::iter::once(raw).chain(layers).filter_map(|row| ToolTarget::hit_test(composer, &PointerInput { row: row as i32, ..*at }));
+        let distance = |hit: &HitKey| (composer.item_time(hit).ms() - at.time.ms()).abs();
+        hits.min_by(|a, b| distance(a).total_cmp(&distance(b)))
     }
 
     fn in_range(&self, from: SongTime, to: SongTime, first: i32, last: i32) -> Vec<HitKey> {

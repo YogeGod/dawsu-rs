@@ -113,6 +113,22 @@ fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
 }
 
 #[test]
+fn numpad_0_held_down_stops_only_once() {
+    let scratch = Scratch::new("kittest-number-pad-held");
+    let mut h = open_three_sliders(&scratch);
+    crate::input::KEYS_DOWN_FOR_TEST.set(vec![0x60]);
+    // Without the key up between them, egui takes the second press for the first one held down.
+    let after_press = |h: &mut Harness<'_, Native>| {
+        h.state_mut().app.seek(2000.0);
+        h.input_mut().events.push(Event::Key { key: Key::Num0, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        h.run_steps(2);
+        h.state().app.position_ms()
+    };
+    assert_eq!([after_press(&mut h), after_press(&mut h)], [0.0, 2000.0], "stopped, a press goes to the start, and holding it does no more");
+    crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
+}
+
+#[test]
 fn in_keysounds_a_number_pad_key_runs_the_command_you_gave_it() {
     use dawsu_editor::keys::{Key as EditorKey, KeyCombination};
     let scratch = Scratch::new("kittest-number-pad-keysounds");

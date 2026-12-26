@@ -907,8 +907,10 @@ fn a_paste_that_places_nothing_adds_no_undo_step_and_leaves_redo() {
     c.add(1500.0, clap(), 80, 5.0);
     c.undo();
 
+    let version = c.history.version();
     assert_eq!(c.paste(1000.0), PasteReport { added: 0, skipped: 1 });
     assert_eq!((c.history.position(), c.history.can_redo()), (1, true));
+    assert_eq!(c.history.version(), version, "Live Sync must not take it for a change to save");
     c.redo();
     assert!(c.hitsounds().moments()[1].has_hit(&clap()), "Redo brings the later hit back");
 }

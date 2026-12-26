@@ -44,6 +44,12 @@ impl ListenSlot {
         clip
     }
 
+    /// Whether the slot keeps `clip` already.
+    fn holds(&self, clip: &Arc<AudioClip>) -> bool {
+        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.0.iter().chain(&slot.1).any(|held| Arc::ptr_eq(held, clip))
+    }
+
     /// Whether the audio thread still holds (or is about to receive) the current clip.
     fn is_listening(&self) -> bool {
         let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -67,11 +73,36 @@ fn collect_retired<T>(slots: &mut Vec<Arc<T>>) -> bool {
     !slots.is_empty()
 }
 
-/// Keeps `clip` until the audio thread has let go of it. One handle for each clip: two would count each other.
-fn hold(held: &mut Vec<Arc<AudioClip>>, clip: &Arc<AudioClip>) {
-    collect_retired(held);
-    if !held.iter().any(|old| Arc::ptr_eq(old, clip)) {
-        held.push(clip.clone());
+/// Keeps each clip of Audition and Listen until the audio thread has let go of it. One handle for each
+/// clip in both together: a second one would look like that of the audio thread.
+#[derive(Default)]
+struct Heard {
+    listen: ListenSlot,
+    auditions: Mutex<Vec<Arc<AudioClip>>>,
+}
+
+impl Heard {
+    fn audition(&self, clip: &Arc<AudioClip>) {
+        let mut auditions = self.auditions.lock().unwrap_or_else(|e| e.into_inner());
+        collect_retired(&mut auditions);
+        if !self.listen.holds(clip) && !auditions.iter().any(|held| Arc::ptr_eq(held, clip)) {
+            auditions.push(clip.clone());
+        }
+    }
+
+    /// Makes `clip` the one that Listen plays and returns the handle to send to the audio thread.
+    fn listen(&self, clip: Option<Arc<AudioClip>>) -> Option<Arc<AudioClip>> {
+        let clip = self.listen.start(clip);
+        if let Some(new) = &clip {
+            self.auditions.lock().unwrap_or_else(|e| e.into_inner()).retain(|held| !Arc::ptr_eq(held, new));
+        }
+        clip
+    }
+
+    /// Frees the clips the audio thread let go of; true while one is still held there.
+    fn collect(&self) -> bool {
+        let listening = self.listen.collect();
+        collect_retired(&mut self.auditions.lock().unwrap_or_else(|e| e.into_inner())) || listening
     }
 }
 
@@ -84,8 +115,7 @@ pub struct AudioEngine {
     retirements: Mutex<Vec<Retired>>,
     retired_live_sources: Mutex<SpscConsumer<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>>,
     retired_fx_graphs: Mutex<SpscConsumer<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>>,
-    auditions: Mutex<Vec<Arc<AudioClip>>>,
-    listen: ListenSlot,
+    heard: Heard,
     telemetry: Arc<AudioTelemetry>,
     spectrum_tap: Arc<SpectrumTap>,
     clock_slot: Arc<ClockSnapshotSlot>,
@@ -146,8 +176,7 @@ impl AudioEngine {
                 retirements: Mutex::new(Vec::new()),
                 retired_live_sources: Mutex::new(handles.retire_live_rx),
                 retired_fx_graphs: Mutex::new(handles.retire_fx_rx),
-                auditions: Mutex::new(Vec::new()),
-                listen: ListenSlot::default(),
+                heard: Heard::default(),
                 telemetry: handles.telemetry,
                 spectrum_tap: handles.spectrum_tap,
                 clock_slot: handles.clock_slot,
@@ -188,8 +217,7 @@ impl AudioEngine {
             retirements: Mutex::new(Vec::new()),
             retired_live_sources: Mutex::new(opened.payload.retire_live_rx),
             retired_fx_graphs: Mutex::new(opened.payload.retire_fx_rx),
-            auditions: Mutex::new(Vec::new()),
-            listen: ListenSlot::default(),
+            heard: Heard::default(),
             telemetry,
             spectrum_tap: opened.payload.spectrum_tap,
             clock_slot: opened.payload.clock_slot,
@@ -298,8 +326,7 @@ impl AudioEngine {
             retirements: Mutex::new(Vec::new()),
             retired_live_sources: Mutex::new(handles.retire_live_rx),
             retired_fx_graphs: Mutex::new(handles.retire_fx_rx),
-            auditions: Mutex::new(Vec::new()),
-            listen: ListenSlot::default(),
+            heard: Heard::default(),
             cmd_tx: Mutex::new(handles.cmd_tx),
             telemetry: handles.telemetry,
             spectrum_tap: handles.spectrum_tap,
@@ -356,9 +383,8 @@ impl AudioEngine {
     pub fn collect_retired(&self) -> bool {
         let mut slots = self.retirements.lock().unwrap_or_else(|e| e.into_inner());
         self.drain_retired_live_sources();
-        let listening = self.listen.collect();
-        let auditioning = collect_retired(&mut self.auditions.lock().unwrap_or_else(|e| e.into_inner()));
-        collect_retired(&mut slots) || listening || auditioning
+        let heard = self.heard.collect();
+        collect_retired(&mut slots) || heard
     }
 
     /// Installs or replaces the live audio source mixed ahead of the master limiter.
@@ -415,7 +441,7 @@ impl AudioEngine {
             }
             None => (0.0, LISTEN_PROGRESS_IDLE),
         };
-        let clip = self.listen.start(clip);
+        let clip = self.heard.listen(clip);
         let _ = send_sequenced_command_with_retry(
             &self.cmd_tx,
             &self.retired_live_sources,
@@ -428,7 +454,7 @@ impl AudioEngine {
 
     /// Whether a Listen clip is still playing.
     pub fn is_listening(&self) -> bool {
-        self.listen.is_listening()
+        self.heard.listen.is_listening()
     }
 
     /// Sample-accurate `(position_ms, duration_ms)` of the active Listen clip, or `None` when idle.
@@ -446,7 +472,7 @@ impl AudioEngine {
     }
 
     pub fn audition(&self, clip: Arc<AudioClip>, gain: f32) {
-        hold(&mut self.auditions.lock().unwrap_or_else(|e| e.into_inner()), &clip);
+        self.heard.audition(&clip);
         self.send_command(Command::Audition(clip, gain), false);
     }
 
@@ -754,19 +780,19 @@ mod tests {
 
     #[test]
     fn sounds_heard_more_than_once_are_let_go() {
-        let sound = clip(0.1, 1000);
-        let mut held = Vec::new();
-        hold(&mut held, &sound);
-        hold(&mut held, &sound);
-        drop(sound);
-
-        let slot = ListenSlot::default();
-        let (song, other) = (clip(0.2, 1000), clip(0.3, 1000));
-        for next in [&song, &other, &song, &song] {
-            slot.start(Some(next.clone()));
+        let heard = Heard::default();
+        let (one, two) = (clip(0.2, 1000), clip(0.3, 1000));
+        for sound in [&one, &one, &two] {
+            heard.audition(sound);
         }
-        drop((song, other));
-        assert_eq!((collect_retired(&mut held), slot.collect()), (false, false), "still held: (Audition, Listen)");
+        for sound in [&one, &two, &one, &one] {
+            heard.listen(Some(sound.clone()));
+        }
+        for sound in [&one, &two] {
+            heard.audition(sound);
+        }
+        drop((one, two));
+        assert!(!heard.collect(), "nothing plays, but a sound is still held");
     }
 
     /// Looks every `poll_ms` whether the worker of `output` has done what it was told.

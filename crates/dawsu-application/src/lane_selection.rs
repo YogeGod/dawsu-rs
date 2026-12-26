@@ -23,7 +23,8 @@ pub enum LaneClick {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LaneSelection {
     slots: Vec<SampleIdentity>,
-    anchor: Option<SampleIdentity>,
+    /// The lanes of the row that was clicked last without Shift.
+    anchor: Vec<SampleIdentity>,
 }
 
 impl Application {
@@ -53,30 +54,29 @@ impl Application {
     pub fn select_lane(&mut self, members: &[SampleIdentity], click: LaneClick, shown: &[SampleIdentity]) {
         let slots: Vec<SampleIdentity> = members.iter().filter_map(|lane| self.slot_of(lane)).collect();
         let Some(first) = members.first() else { return };
-        let anchor_lane = self.editor_view.lane_selection.anchor.as_ref().and_then(|slot| self.shown_lane(slot));
+        let anchor: Vec<_> = self.editor_view.lane_selection.anchor.iter().filter_map(|slot| self.shown_lane(slot)).collect();
         let mut selection = std::mem::take(&mut self.editor_view.lane_selection);
-        match (click, anchor_lane) {
-            (LaneClick::Range, Some(anchor)) => {
-                let at = |lane: &SampleIdentity| shown.iter().position(|l| l == lane);
-                let ends = members.iter().filter_map(at).chain(at(&anchor));
+        match click {
+            LaneClick::Range if !anchor.is_empty() => {
+                let ends = members.iter().chain(&anchor).filter_map(|lane| shown.iter().position(|l| l == lane));
                 if let (Some(lo), Some(hi)) = (ends.clone().min(), ends.max()) {
                     selection.slots = shown[lo..=hi].iter().filter_map(|lane| self.slot_of(lane)).collect();
                 }
             }
-            (LaneClick::Toggle, _) if slots.iter().all(|slot| selection.slots.contains(slot)) => {
+            LaneClick::Toggle if slots.iter().all(|slot| selection.slots.contains(slot)) => {
                 selection.slots.retain(|slot| !slots.contains(slot));
                 self.editor_view.lane_selection = selection;
                 self.bump_view_revision();
                 return;
             }
-            (LaneClick::Toggle, _) => {
+            LaneClick::Toggle => {
                 selection.slots.extend(slots.iter().filter(|slot| !selection.slots.contains(slot)).cloned().collect::<Vec<_>>());
-                selection.anchor = slots.first().cloned();
+                selection.anchor = slots;
             }
             // Plain, or Shift with no anchor yet.
             _ => {
                 selection.slots = slots.clone();
-                selection.anchor = slots.first().cloned();
+                selection.anchor = slots;
             }
         }
         self.editor_view.lane_selection = selection;
@@ -106,8 +106,9 @@ impl Application {
     pub(crate) fn reconcile_selection_after_reload(&mut self) {
         let mut selection = std::mem::take(&mut self.editor_view.lane_selection);
         selection.slots.retain(|slot| self.shown_lane(slot).is_some());
-        if selection.anchor.as_ref().is_some_and(|slot| self.shown_lane(slot).is_none()) {
-            selection.anchor = selection.slots.first().cloned();
+        selection.anchor.retain(|slot| self.shown_lane(slot).is_some());
+        if selection.anchor.is_empty() {
+            selection.anchor.extend(selection.slots.first().cloned());
         }
         self.editor_view.lane_selection = selection;
         if matches!(self.editor_view.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)) {

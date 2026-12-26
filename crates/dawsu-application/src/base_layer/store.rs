@@ -161,6 +161,30 @@ pub(super) fn normalize_layer_keys(layer: &mut SharedBaseLayer) {
     layer.volume_envelopes_by_diff = normalized_envelopes;
 }
 
+/// The curves of single difficulties in the file. A cleared one is 100 % there, from a time that no
+/// curve of a mapper has: dawsu! up to 2.5.0-beta.3 takes an empty one out, and the difficulty would
+/// follow the curve for all again.
+pub(super) mod own_curves {
+    use super::{BTreeMap, VolumeEnvelope};
+    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumePoint};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    fn cleared() -> VolumeEnvelope {
+        VolumeEnvelope::new(vec![VolumePoint { time_ms: -1, volume: 100, curve: CurveKind::Step }])
+    }
+
+    pub fn serialize<S: Serializer>(curves: &BTreeMap<String, VolumeEnvelope>, out: S) -> Result<S::Ok, S::Error> {
+        let cleared = cleared();
+        out.collect_map(curves.iter().map(|(name, curve)| (name, if curve.is_empty() { &cleared } else { curve })))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<BTreeMap<String, VolumeEnvelope>, D::Error> {
+        let (mut curves, cleared) = (BTreeMap::<String, VolumeEnvelope>::deserialize(from)?, cleared());
+        curves.values_mut().filter(|curve| **curve == cleared).for_each(|curve| *curve = VolumeEnvelope::default());
+        Ok(curves)
+    }
+}
+
 pub(super) fn load_base(path: &Path) -> Result<Option<SharedBaseLayer>, String> {
     let bytes = match read_newest(path, |file| fs::read(file)) {
         Ok(bytes) => bytes,

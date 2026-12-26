@@ -29,7 +29,7 @@ fn an_import_of_21_maps_says_that_recent_keeps_20() {
     wait(&mut app);
     assert!(app.error().is_none(), "{:?}", app.error());
     assert_eq!(app.preferences().recent.len(), 20);
-    assert_eq!(app.status(), "Imported 21 maps. Recent keeps the last 20 of them.");
+    assert_eq!(app.status(), "Imported 21 maps. Recent keeps 20 of them.");
 }
 
 #[test]

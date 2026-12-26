@@ -253,6 +253,7 @@ impl Application {
                 drum_vst_job: None,
                 drum_vst_cancel: Arc::new(AtomicBool::new(false)),
                 drum_vst_generation: 0,
+                drum_pick_generation: 0,
                 drum_vst_state_b64: None,
                 drum_vst_saved: None,
                 #[cfg(test)]
