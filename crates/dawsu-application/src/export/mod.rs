@@ -1893,11 +1893,8 @@ mod tests {
         app.save_export.export.cleanup_holds_busy = true;
         app.jobs.busy = true;
         app.save_export.export.clear(); // the window closed during the clean-up
-        send.send(export_manifest::StaleCleanupReport {
-            moved_to_removed: vec!["dawsu-mix-old.wav".into()],
-            error: Some(export_manifest::MAP_CHANGED.into()),
-        })
-        .unwrap();
+        send.send(export_manifest::StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], error: Some(export_manifest::MAP_CHANGED.into()) })
+            .unwrap();
         app.poll_export();
         assert!(app.shell.status.contains("dawsu-mix-old.wav"), "{}", app.shell.status);
         assert!(app.shell.error.as_deref().is_some_and(|e| e.contains(export_manifest::MAP_CHANGED)), "{:?}", app.shell.error);
