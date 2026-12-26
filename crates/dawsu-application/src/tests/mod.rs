@@ -11,6 +11,7 @@ mod drum_rebuild;
 mod drum_row_colors;
 mod drum_velocity;
 mod drum_vst_routing;
+mod export_lanes;
 mod export_unsaved;
 mod greenline_cleanup;
 mod keysound_recovery;

@@ -253,8 +253,13 @@ impl Application {
                             d.composer.snap_mode = keep_view.snap_mode;
                             d.composer.snap_enabled = keep_view.snap_enabled;
                             d.composer.spacing = keep_view.spacing;
+                            // A lane that only this load found and put in Add lane stays there.
+                            let hits = d.composer.hitsounds();
+                            let new =
+                                hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| hits.is_lane_hidden(lane) && !keep_view.lanes.contains(lane));
+                            let hidden: Vec<_> = keep_view.hidden_lanes.iter().chain(new).cloned().collect();
                             d.composer.history.update_external(|hits| {
-                                hits.restore_hidden_lanes(keep_view.hidden_lanes.iter().cloned());
+                                hits.restore_hidden_lanes(hidden.iter().cloned());
                             });
                         }
                     }
@@ -557,6 +562,7 @@ impl Application {
                         self.save_export.export.cleanup_work = cleanup;
                         self.save_export.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
+                        self.note_exported_lanes(&published);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
                         self.load_published_clips(&published);
                         match self.save_export.export.exported.take() {

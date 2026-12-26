@@ -139,6 +139,7 @@ impl Application {
             snap_enabled: d.composer.snap_enabled,
             spacing: d.composer.spacing,
             hidden_lanes: d.composer.hitsounds().hidden_lanes().cloned().collect(),
+            lanes: d.composer.hitsounds().lanes().iter().map(|lane| lane.identity.clone()).collect(),
         };
         self.doc_session.external_osu_changed = false;
         self.doc_session.keep_edits = None;

@@ -92,6 +92,9 @@ pub struct Document {
     /// Verified compiled voices replaced by authored hits on this open, and the mixes of every
     /// Save since that no drawn hit plays.
     pub(crate) recovered_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
+    /// Lanes whose file an export wrote, as checked on open. Apart from `recovered_outputs`, which
+    /// Save carries into the project: these only tell which rows wait in Add lane.
+    pub(crate) export_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
     pub(crate) slot_overwrite_history: SlotOverwriteHistory,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
@@ -216,6 +219,7 @@ impl Document {
             drum_history: Default::default(),
             project_save_block: None,
             recovered_outputs: Default::default(),
+            export_outputs: Default::default(),
             slot_overwrite_history: std::collections::BTreeMap::new(),
             volume_line_envelope: None,
             time_signatures: Vec::new(),

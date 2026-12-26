@@ -331,7 +331,7 @@ impl Application {
         // Until a Save the map on disk plays the old version of a sound. The project then keeps the
         // fader and effects of that one, also when an unsaved edit has a new version.
         let on_disk = if saved_slots.is_some() { document.composer.hitsounds() } else { &document.written };
-        Some(project::SessionSettings {
+        let mut settings = project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
             song_offset_v2: Some(true),
@@ -408,7 +408,12 @@ impl Application {
                 .map(|(lane, gain)| (project::lane_key(lane), gain.clamp(0.0, 2.0)))
                 .collect(),
             pending_overwrites: document.pending.files().filter(|f| f.overwrite).map(|f| f.name.to_ascii_lowercase()).collect(),
-        })
+        };
+        let project = self.doc_session.project.as_ref();
+        let saved_hidden = project.and_then(|p| p.settings.hidden_lanes.as_ref());
+        let always_list = project.is_some_and(|p| p.has_saved_file) || saved_hidden.is_some();
+        super::export_lanes::record_choices(document, saved_hidden, always_list, on_disk, &mut settings);
+        Some(settings)
     }
 
     pub(crate) fn write_session(

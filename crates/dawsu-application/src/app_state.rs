@@ -83,6 +83,7 @@ pub(crate) struct ReloadPreserve {
     pub(crate) snap_enabled: bool,
     pub(crate) spacing: dawsu_editor::tempo::SnapSpacing,
     pub(crate) hidden_lanes: BTreeSet<SampleIdentity>,
+    pub(crate) lanes: BTreeSet<SampleIdentity>,
 }
 
 pub(crate) type DrumVstSource = (usize, SampleIdentity, i32);

@@ -2,6 +2,7 @@
 //! mapset folder watch, and MIDI and instrument loading.
 
 pub(crate) mod cut_off;
+mod export_lanes;
 mod folder_watch;
 mod follow;
 mod hs_diff;

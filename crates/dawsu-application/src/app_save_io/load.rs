@@ -1,4 +1,4 @@
-use super::follow::follow;
+use super::{export_lanes, follow::follow};
 use crate::export::transaction::settle;
 use crate::{
     Document, Loaded, OutputProblem, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path, sound_sets, sweep,
@@ -185,23 +185,26 @@ pub(crate) fn load(
     }
     document.lane_layout = project.as_ref().and_then(|p| p.settings.lane_layout.clone());
     let hidden = project.as_ref().and_then(|p| p.settings.hidden_lanes.as_ref());
-    if hidden.is_some() || !document.recovered_outputs.is_empty() {
+    // What Export wrote for the other difficulties, checked here on the open worker.
+    document.export_outputs = export_lanes::verified(data_root, &mapset, &document.files, &document.pending, document.composer.hitsounds().lanes(), &|| {
+        cancel.load(Ordering::Relaxed)
+    });
+    if hidden.is_some() || !document.recovered_outputs.is_empty() || !document.export_outputs.is_empty() {
         // Keep verified output-only files in Add Lane. Preserve explicit layout
         // choices and bindings. restore_hidden_lanes also protects every occupied slot.
         let mut hide: Vec<_> = hidden.into_iter().flatten().filter_map(|key| project::lane_identity(key)).collect();
         let hits = document.composer.hitsounds();
-        let bound: BTreeSet<_> = hits.lane_slots().flat_map(|(source, slot)| [source, slot]).collect();
+        let bound = export_lanes::bound(hits);
+        let by_layout = export_lanes::Kept::by_layout(document.lane_layout.as_ref());
         for lane in &document.recovered_outputs {
-            let key = project::lane_key(lane);
-            if !bound.contains(lane)
-                && !key.starts_with("Skin|")
-                && !document
-                    .lane_layout
-                    .as_ref()
-                    .is_some_and(|layout| layout.lane_names.contains_key(&key) || layout.lane_colours.contains_key(&key) || layout.lane_order.contains(&key))
-            {
+            if !bound.contains(lane) && !project::lane_key(lane).starts_with("Skin|") && !by_layout.has(lane) {
                 hide.push(lane.clone());
             }
+        }
+        // Without its project nothing tells which rows this difficulty keeps.
+        if let Some(project) = &project {
+            let kept = export_lanes::Kept::by(&project.settings, hits.lanes());
+            hide.extend(document.export_outputs.iter().filter(|lane| !bound.contains(lane) && !kept.has(lane)).cloned());
         }
         document.composer.history.update_external(|hits| hits.restore_hidden_lanes(hide.iter().cloned()));
     }
