@@ -8,6 +8,7 @@ use crate::bounce_plan::{BounceAudioFormat, BounceCancelToken, calculate_osz_bud
 use crate::keysound_session::{
     KEYSOUND_RENDER_RATE, PreparedKeysoundRenderJob, candidate_stem_taken_elsewhere, encode_clip_wav, export_settings_from_payload, numbered_sample_name,
     prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, resolve_apply_batch_norm, summary as keysounds_summary_json,
+    warn_about_missing_samples,
 };
 use dawsu_audio::AudioClip;
 use dawsu_audio_instruments::SampleInstrument;
@@ -398,6 +399,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 
     app.refresh_recovery_edit();
     app.sync_audio();
+    warn_about_missing_samples(app, &plan.manifest);
     app.shell.status = format!(
         "Exported {} singular {} ({} {} added to Hitsounds).",
         plan.manifest.len(),

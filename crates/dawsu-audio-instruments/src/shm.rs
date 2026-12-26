@@ -50,16 +50,23 @@ mod imp {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// Waits until `is_done` or the deadline. `wait` gets the whole milliseconds that are left.
+    /// Waits until `is_done` or the deadline. `wait` gets the whole milliseconds that are left. It
+    /// cannot wait for less than one, so the rest goes by with looking again and again.
     pub(super) fn wait_until_done(deadline: Instant, mut is_done: impl FnMut() -> bool, mut wait: impl FnMut(u32)) -> bool {
         loop {
-            let remaining_ms = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX)) as u32;
-            if remaining_ms == 0 {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return is_done();
             }
-            wait(remaining_ms);
+            let whole_ms = remaining.as_millis().min(u128::from(u32::MAX)) as u32;
+            if whole_ms > 0 {
+                wait(whole_ms);
+            }
             if is_done() {
                 return true;
+            }
+            if whole_ms == 0 {
+                std::thread::yield_now();
             }
         }
     }

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
 use dawsu_audio::{LiveAudioSource, SpscConsumer, SpscProducer, spsc_ring};
+use dawsu_audio_instruments::sfz::next_sample_frame;
 use dawsu_audio_instruments::{SampleInstrument, SamplerClip};
 use serde_json::Value;
 
@@ -108,7 +109,7 @@ impl LiveVoice {
                 }
 
                 let i0 = (pos.floor() as usize).min(src_frames - 1);
-                let i1 = (i0 + 1).min(src_frames - 1);
+                let i1 = next_sample_frame(i0, src_frames, *loop_bounds);
                 let frac = (*pos - i0 as f64) as f32;
                 let (l, r) = if src_channels == 1 {
                     let s0 = c.samples[i0];

@@ -40,7 +40,7 @@ pub use history::KeysoundUndoHistory;
 use persistence::load_cached_soundfont;
 pub(crate) use persistence::{
     DecodedSamples, audition_soundfont_note, default_dawsuks_path_for, inspect_soundfont, load_dawsuks_from, render_soundfont_chord, reset_for_map,
-    save_dawsuks_copy, save_dawsuks_to,
+    save_dawsuks_copy, save_dawsuks_to, warn_about_missing_samples,
 };
 pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
 pub(crate) use replace::restore_unsaved_keysounds;

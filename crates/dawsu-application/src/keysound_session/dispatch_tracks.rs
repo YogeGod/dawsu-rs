@@ -1,6 +1,6 @@
 //! Track management, MIDI import, instrument loading, and note preview action handlers.
 
-use super::persistence::{load_cached_soundfont, render_soundfont_chord};
+use super::persistence::{load_cached_soundfont, missing_samples_status, render_soundfont_chord};
 use super::render::{chord_midi_events, synth_note_clip};
 use super::{KEYSOUND_RENDER_RATE, is_track_audible};
 use crate::async_jobs::vst3_remember::is_vst3_path;
@@ -77,6 +77,8 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
             let id = track_id.ok_or("Missing trackId")?;
             let path_str = payload.get("path").and_then(|v| v.as_str()).ok_or("Missing SoundFont path")?;
             let preset_index = payload.get("presetIndex").and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
+            // The mapper may have added the missing samples since.
+            app.keysound.keysound_history.soundfont_cache.retain(|path, inst| path != Path::new(path_str) || inst.missing_samples().is_empty());
             let inst = load_cached_soundfont(app, Path::new(path_str))?;
             let info = inst.summary();
             app.detach_keysound_vst_track(id);
@@ -91,7 +93,7 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
                 track.instrument.vst3_state_b64 = None;
             }
             app.keysound.keysound_history.active_track_id = Some(id);
-            app.shell.status = format!("Loaded SoundFont {} ({} regions).", info.name, info.region_count);
+            app.shell.status = format!("Loaded SoundFont {} ({} regions).{}", info.name, info.region_count, missing_samples_status(inst.missing_samples()));
         }
         "set_soundfont_preset" => {
             let id = track_id.ok_or("Missing trackId")?;

@@ -6,7 +6,7 @@
 //! `loop_mode`/`loop_start`/`loop_end`. Zero external dependencies.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -248,7 +248,8 @@ impl OpcodeScope {
         }
     }
 
-    fn finish_region(&self, base_dir: &Path, default_path: &str) -> Option<SfzRegion> {
+    /// A sample that is not there goes into `missing`, with the name the file gives it.
+    fn finish_region(&self, base_dir: &Path, default_path: &str, missing: &mut Vec<(PathBuf, String)>) -> Option<SfzRegion> {
         let raw_sample = self.sample.as_deref().filter(|_| !self.later_in_turn && !self.later_at_random)?;
         let normalized_default = default_path.replace('\\', "/");
         let normalized_sample = raw_sample.replace('\\', "/");
@@ -259,7 +260,10 @@ impl OpcodeScope {
         } else {
             format!("{normalized_default}/{normalized_sample}")
         };
-        let sample_path = resolve_sfz_sample_path(base_dir, &combined);
+        let (sample_path, there) = resolve_sfz_sample_path(base_dir, &combined);
+        if !there && !raw_sample.eq_ignore_ascii_case("*silence") {
+            missing.push((sample_path.clone(), raw_sample.to_string()));
+        }
         let pitch_keycenter = self.pitch_keycenter.unwrap_or(self.lokey);
         Some(SfzRegion {
             sample_path,
@@ -283,21 +287,24 @@ impl OpcodeScope {
     }
 }
 
-fn resolve_sfz_sample_path(base_dir: &Path, relative: &str) -> PathBuf {
+/// The way to a sample, and whether the file is there.
+fn resolve_sfz_sample_path(base_dir: &Path, relative: &str) -> (PathBuf, bool) {
     let candidate = base_dir.join(relative);
     // Anyone can have made this file, and Windows signs in to the computer that a network path names.
     if !relative.starts_with("//") && candidate.is_file() {
-        return candidate;
+        return (candidate, true);
     }
     // Case-insensitive lookup for cross-platform SFZ banks authored on Windows.
     let mut current = base_dir.to_path_buf();
+    let mut there = false;
     for segment in relative.split('/').filter(|s| !s.is_empty() && *s != ".") {
         if segment == ".." {
             current.pop();
             continue;
         }
         let direct = current.join(segment);
-        if direct.exists() {
+        there = direct.exists();
+        if there {
             current = direct;
             continue;
         }
@@ -305,11 +312,13 @@ fn resolve_sfz_sample_path(base_dir: &Path, relative: &str) -> PathBuf {
             && let Some(found) = entries.flatten().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(segment))
         {
             current = found.path();
+            there = true;
         } else {
             current = direct;
         }
     }
-    current
+    let there = there && current.is_file();
+    (current, there)
 }
 
 /// Parses either a MIDI number (`0..=127`) or a note name (`c4`, `F#3`, `Bb-1`).
@@ -338,7 +347,7 @@ pub fn parse_sfz_note(raw: &str) -> Option<u8> {
         _ => (0, &trimmed[1..]),
     };
     let octave: i32 = oct_str.parse().ok()?;
-    let midi = (octave + 1) * 12 + base + accidental;
+    let midi = octave.checked_add(1)?.checked_mul(12)?.checked_add(base + accidental)?;
     (0..=127).contains(&midi).then_some(midi as u8)
 }
 
@@ -406,6 +415,7 @@ impl SfzInstrument {
         let mut group = OpcodeScope::default();
         let mut region: Option<OpcodeScope> = None;
         let mut regions = Vec::new();
+        let mut missing = Vec::new();
 
         for raw_line in source.lines() {
             // Strip inline comments first so headers inside comments are ignored.
@@ -426,7 +436,7 @@ impl SfzInstrument {
                     };
                     let tag = after_open[..close].trim().to_ascii_lowercase();
                     if let Some(finished) = region.take()
-                        && let Some(r) = finished.finish_region(base_dir, &default_path)
+                        && let Some(r) = finished.finish_region(base_dir, &default_path, &mut missing)
                     {
                         regions.push(r);
                     }
@@ -455,14 +465,16 @@ impl SfzInstrument {
             }
         }
         if let Some(finished) = region.take()
-            && let Some(r) = finished.finish_region(base_dir, &default_path)
+            && let Some(r) = finished.finish_region(base_dir, &default_path, &mut missing)
         {
             regions.push(r);
         }
         if regions.is_empty() {
             return Err("No playable <region> entries found in SFZ file.".into());
         }
-        Ok(Self { name: name.into(), source_path: base_dir.to_path_buf(), regions, missing_samples: Vec::new() })
+        let mut seen = HashSet::new();
+        let missing_samples = missing.into_iter().filter_map(|(path, name)| seen.insert(path).then_some(name)).collect();
+        Ok(Self { name: name.into(), source_path: base_dir.to_path_buf(), regions, missing_samples })
     }
 
     pub fn summary(&self) -> SamplerSummary {
@@ -641,6 +653,14 @@ pub(crate) struct VoiceParams {
     pub loop_range: Option<(usize, usize)>,
 }
 
+/// The frame after `frame`: the last one of a loop leads into its first.
+pub fn next_sample_frame(frame: usize, frames: usize, loop_bounds: Option<(f64, f64)>) -> usize {
+    match loop_bounds {
+        Some((start, end)) if frame + 1 >= end as usize => start as usize,
+        _ => (frame + 1).min(frames - 1),
+    }
+}
+
 /// Shared click-free polyphonic voice mixer used by both SFZ and SF2 engines.
 pub(crate) fn mix_voice_into_stereo(out_stereo: &mut [f32], out_rate: u32, clip: &SamplerClip, params: VoiceParams) {
     let src_channels = usize::from(clip.channels.max(1));
@@ -677,7 +697,7 @@ pub(crate) fn mix_voice_into_stereo(out_stereo: &mut [f32], out_rate: u32, clip:
         }
 
         let i0 = (pos.floor() as usize).min(src_frames - 1);
-        let i1 = (i0 + 1).min(src_frames - 1);
+        let i1 = next_sample_frame(i0, src_frames, loop_bounds);
         let frac = (pos - i0 as f64) as f32;
 
         let (l, r) = if src_channels == 1 {
@@ -944,7 +964,7 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         let text = "<region> key=60 sample=here.wav\n<region> key=61 sample=soft\\a.wav\n<region> key=62 sample=soft\\a.wav\n<region> key=63 sample=b.wav\n";
         let missing = |text: &str| SfzInstrument::parse(text, scratch.dir(), "Piano").unwrap().missing_samples;
         assert_eq!(missing(text), ["soft\\a.wav", "b.wav"]);
-        assert!(missing("<region> key=60 sample=here.wav\n").is_empty());
+        assert!(missing("<region> key=60 sample=here.wav\n<region> key=61 sample=*silence\n").is_empty());
     }
 
     #[test]

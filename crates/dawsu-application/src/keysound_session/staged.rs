@@ -26,6 +26,7 @@ pub(crate) fn commit_staged_keysounds(app: &mut Application, stage: StagedKeysou
             doc.files.dedup();
         }
     }
+    warn_about_missing_samples(app, &plan.manifest);
     let synced_count = plan.sync.synced.len();
     let unsynced_count = plan.sync.unsynced.len();
     app.shell.status = format!("Generated {} ({} synced notes, {} manifest samples).", plan.file_name, synced_count, plan.manifest.len());

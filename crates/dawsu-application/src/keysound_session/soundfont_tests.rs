@@ -14,9 +14,10 @@ fn piano(scratch: &Scratch, missing: &[&str]) -> PathBuf {
 
 #[test]
 fn loading_an_sfz_names_its_missing_samples() {
-    let cases: [(&[&str], &str); 3] = [
+    let cases: [(&[&str], &str); 4] = [
         (&[], "Loaded SoundFont Piano (1 regions)."),
         (&["a.wav"], "Loaded SoundFont Piano (2 regions). 1 sample is missing: a.wav."),
+        (&["a.wav", "b.wav"], "Loaded SoundFont Piano (3 regions). 2 samples are missing: a.wav, b.wav."),
         (&["a.wav", "b.wav", "c.wav"], "Loaded SoundFont Piano (4 regions). 3 samples are missing: a.wav, b.wav, …"),
     ];
     for (missing, status) in cases {
@@ -31,9 +32,10 @@ fn loading_an_sfz_names_its_missing_samples() {
 
 #[test]
 fn an_export_warns_once_about_an_sfz_with_missing_samples() {
-    let cases: [(&[&str], Option<&str>); 3] = [
+    let cases: [(&[&str], Option<&str>); 4] = [
         (&[], None),
         (&["a.wav"], Some("Piano.sfz lacks a.wav. Notes that need it sound thinner or play the built-in synth.")),
+        (&["a.wav", "b.wav"], Some("Piano.sfz lacks 2 of its samples (a.wav, b.wav). Notes that need them sound thinner or play the built-in synth.")),
         (
             &["a.wav", "b.wav", "c.wav"],
             Some("Piano.sfz lacks 3 of its samples (a.wav, b.wav, …). Notes that need them sound thinner or play the built-in synth."),

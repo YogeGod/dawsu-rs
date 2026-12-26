@@ -10,6 +10,7 @@ use dawsu_audio_instruments::{SampleInstrument, SamplerClip, SamplerNote};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome, replace};
 use dawsu_keysounding::KeysoundProject;
+use dawsu_keysounding::generate::SampleManifestEntry;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,6 +64,44 @@ pub(super) fn load_cached_soundfont(app: &mut Application, path: &Path) -> Resul
     app.keysound.keysound_history.soundfont_cache.insert(path.to_path_buf(), loaded.clone());
     app.warm_keysound_live_clips(path, &loaded);
     Ok(loaded)
+}
+
+/// The first two names, and `…` when there are more.
+fn first_names(missing: &[String]) -> String {
+    let more = if missing.len() > 2 { ", …" } else { "" };
+    format!("{}{more}", missing[..missing.len().min(2)].join(", "))
+}
+
+/// What the status line adds about samples that are not there.
+pub(super) fn missing_samples_status(missing: &[String]) -> String {
+    let names = first_names(missing);
+    match missing.len() {
+        0 => String::new(),
+        1 => format!(" 1 sample is missing: {names}."),
+        2 => format!(" 2 samples are missing: {names}."),
+        n => format!(" {n} samples are missing: {names}"),
+    }
+}
+
+/// Warns once about each instrument file that an export used and that lacks samples.
+pub(crate) fn warn_about_missing_samples(app: &mut Application, manifest: &[SampleManifestEntry]) {
+    for track in &app.keysound.keysounds.document.tracks {
+        let Some(path) = track.instrument.soundfont_path.as_deref().map(Path::new) else { continue };
+        let Some(instrument) = app.keysound.keysound_history.soundfont_cache.get(path) else { continue };
+        let missing = instrument.missing_samples();
+        if missing.is_empty() || !manifest.iter().any(|entry| entry.track_id == track.id) {
+            continue;
+        }
+        let file = path.file_name().unwrap_or_default().to_string_lossy();
+        let names = first_names(missing);
+        let warning = match missing.len() {
+            1 => format!("{file} lacks {names}. Notes that need it sound thinner or play the built-in synth."),
+            n => format!("{file} lacks {n} of its samples ({names}). Notes that need them sound thinner or play the built-in synth."),
+        };
+        if !app.shell.warnings.contains(&warning) {
+            app.shell.warnings.push(warning);
+        }
+    }
 }
 
 /// The SFZ samples one job has decoded, so notes that share a sample read its file once. A job keeps
