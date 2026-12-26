@@ -435,6 +435,30 @@ fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
 }
 
 #[test]
+fn a_lane_keeps_its_sound_when_the_first_of_two_dropped_samples_is_refused() {
+    let scratch = Scratch::new("smoke-sample-browser-drop-first-refused");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let custom = scratch.path("custom");
+    write_hit(&custom.join("tom.wav"), 44_100, 0, 8_820);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    let native = harness.state_mut();
+    native.app.update_preferences(|p| p.custom_media_folders = vec![custom.clone()]);
+    let row = native.scene.as_ref().unwrap().lanes.iter().position(|l| l.can_replace && l.hit_count > 0).unwrap();
+    let hits = |native: &Native| -> Vec<Vec<dawsu_foundation::SampleIdentity>> {
+        native.app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.hits().cloned().collect()).collect()
+    };
+    let (before, lanes) = (hits(native), native.app.document().unwrap().composer.lanes.len());
+
+    let drag = |path: &str| crate::browser::SampleDrag { path: path.into(), library: true, root: Some(custom.clone()) };
+    native.drop_samples(Some(row), &[drag("gone.wav"), drag("tom.wav")]);
+    wait_imports(&mut harness);
+    let native = harness.state();
+    assert_eq!(hits(native), before, "the hits of the lane keep their sound");
+    assert_eq!(native.app.document().unwrap().composer.lanes.len(), lanes + 1, "the second sample is a new lane");
+}
+
+#[test]
 fn a_sample_dropped_on_a_drum_row_starts_at_its_hit() {
     use dawsu_application::drum_view::DrumMapAction;
     let scratch = Scratch::new("smoke-sample-browser-drop-drum-row");

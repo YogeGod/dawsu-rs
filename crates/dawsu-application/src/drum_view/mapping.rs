@@ -209,39 +209,33 @@ impl DrumView {
     fn toggle_row_mute(&mut self, app: &mut Application, expected_map: &Path, row_index: usize) -> Result<(), String> {
         current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
-        let member_ids: Vec<SampleIdentity> = {
-            let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
-            if row_index >= kit.preset.rows.len() {
-                return Err("That drum row does not exist.".into());
-            }
-            let members_by_row = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
-            members_by_row[row_index].iter().map(|&idx| lanes[idx].identity.clone()).collect()
-        };
         let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
-        let row = kit.preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
-        let currently_muted = if member_ids.is_empty() { row.muted } else { member_ids.iter().all(|id| app.is_muted(id)) };
-        let next = !currently_muted;
-        row.muted = next;
-        for id in &member_ids {
-            app.set_lane_muted(id, next);
-        }
-        self.bump_revision();
-        Ok(())
+        let row = kit.preset.rows.get(row_index).ok_or("That drum row does not exist.")?;
+        let members = &drum_library::row_member_lane_indices(app, &kit.preset, &lanes)[row_index];
+        let muted = if members.is_empty() { row.muted } else { members.iter().all(|&i| app.is_muted(&lanes[i].identity)) };
+        self.set_rows_muted(app, expected_map, &[row_index], !muted)
     }
 
+    /// Mutes or unmutes the lanes of `rows`. Every row that plays one of these lanes keeps the same
+    /// answer, so the map opens again as it was.
     fn set_rows_muted(&mut self, app: &mut Application, expected_map: &Path, rows: &[usize], muted: bool) -> Result<(), String> {
         current_mapset(app, expected_map)?;
         let lanes = visible_lanes(app);
         let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
         let members = drum_library::row_member_lane_indices(app, &kit.preset, &lanes);
-        let shows_muted = |row: usize| match members.get(row) {
-            Some(lane_rows) if !lane_rows.is_empty() => lane_rows.iter().all(|&i| app.is_muted(&lanes[i].identity)),
-            _ => kit.preset.rows.get(row).is_some_and(|r| r.muted),
-        };
-        let differ: Vec<usize> = rows.iter().copied().filter(|&row| shows_muted(row) != muted).collect();
-        for row_index in differ {
-            self.toggle_row_mute(app, expected_map, row_index)?;
+        if rows.iter().any(|&row| row >= members.len()) {
+            return Err("That drum row does not exist.".into());
         }
+        let changed: HashSet<usize> = rows.iter().flat_map(|&row| members[row].iter().copied()).collect();
+        for (i, row) in kit.preset.rows.iter_mut().enumerate() {
+            if rows.contains(&i) || members[i].iter().any(|lane| changed.contains(lane)) {
+                row.muted = muted;
+            }
+        }
+        for lane in changed {
+            app.set_lane_muted(&lanes[lane].identity, muted);
+        }
+        self.bump_revision();
         Ok(())
     }
 

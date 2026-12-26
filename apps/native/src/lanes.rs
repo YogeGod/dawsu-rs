@@ -167,6 +167,22 @@ pub enum HeaderRow {
     Divider,
 }
 
+impl crate::timeline::Lanes {
+    /// The scene rows of the lanes on the screen, from top to bottom.
+    pub(crate) fn shown(&self) -> Vec<usize> {
+        self.shown_at().map(|i| self.rows[i].scene_row).collect()
+    }
+
+    /// The scene row of the lane shown right under `rows[row]`.
+    pub(crate) fn below(&self, row: usize) -> Option<usize> {
+        self.shown_at().skip_while(|&i| i != row).nth(1).map(|i| self.rows[i].scene_row)
+    }
+
+    fn shown_at(&self) -> impl Iterator<Item = usize> + '_ {
+        self.header.iter().filter_map(|h| if let HeaderRow::Lane(i) = h { Some(*i) } else { None })
+    }
+}
+
 /// Slider-body lanes (`sliderslide`, `sliderwhistle`, `slidertick`) belong to the dedicated
 /// `Slider sounds` drawer below `Song · objects`, not the main Hitsounds editing lane list.
 pub fn is_slider_body_lane(lane: &SceneLane) -> bool {

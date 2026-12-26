@@ -106,6 +106,12 @@ impl Application {
         self.editor_view.key_lane_view = None;
     }
 
+    /// The open map, its lanes on the screen from top to bottom and the time span on the screen in
+    /// ms, for a command that goes to the lane above or below.
+    pub fn set_lane_view(&mut self, view: Option<(PathBuf, Vec<usize>, f64)>) {
+        self.editor_view.key_lane_view = view;
+    }
+
     pub fn help(&self) -> Vec<HelpGroup> {
         self.shell.catalogue.help(&self.shell.keymap)
     }

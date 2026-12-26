@@ -584,37 +584,7 @@ impl Native {
                             }
                         }
                     }
-                    timeline::Action::DropSamples { replace_row, drags } => {
-                        if let Some(map) = self.app.document().map(|d| d.path.clone()) {
-                            let replace = replace_row.and_then(|row| {
-                                let can_replace = self.scene.as_ref().and_then(|s| s.lanes.get(row)).is_some_and(|l| l.can_replace);
-                                if can_replace {
-                                    self.app.set_active_lane(row);
-                                    self.app.document().and_then(|d| d.composer.lanes.get(row).cloned())
-                                } else {
-                                    None
-                                }
-                            });
-                            let mut sources = Vec::new();
-                            let mut first_err: Option<String> = None;
-                            for drag in &drags {
-                                match browser::drag_source(&self.app, drag) {
-                                    Ok(source) => sources.push(source),
-                                    Err(err) if first_err.is_none() => first_err = Some(err),
-                                    Err(_) => {}
-                                }
-                            }
-                            if sources.is_empty() {
-                                if let Some(err) = first_err {
-                                    self.app.set_error(Some(err));
-                                }
-                            } else {
-                                // "Start at hit" cuts on a worker; the lanes change when it is done.
-                                let then = browser::imports::ImportThen::AddLanes { replace };
-                                browser::imports::queue(&mut self.app, &mut self.browser, map, sources, then);
-                            }
-                        }
-                    }
+                    timeline::Action::DropSamples { replace_row, drags } => self.drop_samples(replace_row, &drags),
                     timeline::Action::ReorderLanes { moving_keys, target_key, after } => {
                         let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_deref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
                         if let Some(rows) = drum_rows {

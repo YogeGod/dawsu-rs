@@ -390,3 +390,20 @@ fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
     want.sort_unstable();
     assert_eq!(selected, want, "both hits are selected");
 }
+
+#[test]
+fn the_palette_moves_a_hit_to_the_lane_shown_below_after_a_reorder() {
+    let (_s, mut h) = setup("kittest-palette-down-reordered");
+    let (a, c) = move_a_lane_under_another(&mut h);
+    let native = h.state_mut();
+    assert_eq!(native.app.paint_hits_on_lane(a, 3000.0, 3000.0), 1);
+    native.app.select_box(2900.0, 3100.0, &[a], false, None);
+    h.key_press_modifiers(CTRL, egui::Key::K);
+    h.run_steps(3);
+    super::replace_focused_text(&mut h, "move selected hits to the lane below");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(!h.state().palette.is_open());
+    assert_eq!(rows_hit_at(&h, 3000.0), [c], "the hit is on the lane shown below");
+}

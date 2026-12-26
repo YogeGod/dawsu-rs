@@ -224,7 +224,7 @@ pub(super) fn paint_and_interact_line(
 
     let (shift, exact, escape, press_origin) =
         ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.key_pressed(egui::Key::Escape), i.pointer.press_origin()));
-    if resp.drag_started()
+    if resp.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = press_origin.filter(|pos| volume_lane.contains(*pos))
         && let Some(from) = point_near(&base_env.points, origin, &x_of, y_of)
     {
@@ -235,7 +235,7 @@ pub(super) fn paint_and_interact_line(
             d.cancelled = true;
         }
         if !d.cancelled
-            && resp.dragged()
+            && resp.dragged_by(egui::PointerButton::Primary)
             && let Some(at) = resp.interact_pointer_pos()
         {
             d.to_ms = if shift { d.from.time_ms } else { app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact) }.max(0);
@@ -247,8 +247,9 @@ pub(super) fn paint_and_interact_line(
             if !d.cancelled && (d.to_ms, d.volume) != (d.from.time_ms, d.from.volume) {
                 actions.push(Action::ApplyVolumeLine(previewed(&d.envelope, Some(&d))));
             }
-        } else if let (Some(origin), Some(at)) =
-            (press_origin.filter(|p| volume_lane.contains(*p)), resp.interact_pointer_pos().filter(|p| volume_lane.contains(*p)))
+        } else if resp.drag_stopped_by(egui::PointerButton::Primary)
+            && let (Some(origin), Some(at)) =
+                (press_origin.filter(|p| volume_lane.contains(*p)), resp.interact_pointer_pos().filter(|p| volume_lane.contains(*p)))
             && origin.distance(at) <= 6.0
             && point_near(&base_env.points, at, &x_of, y_of).is_none()
         {
@@ -265,8 +266,9 @@ pub(super) fn paint_and_interact_line(
         {
             let now = ui.input(|i| i.time);
             if let Some(pt) = point_near(&base_env.points, at, &x_of, y_of) {
+                // Two clicks on the same point (egui's count would include the click that added it).
                 let again = state.last_click.take().is_some_and(|(ms, t)| ms == pt.time_ms && now - t <= DOUBLE_CLICK_S);
-                if again || resp.double_clicked() {
+                if again {
                     let mut next = base_env;
                     next.toggle_curve_at(pt.time_ms);
                     actions.push(Action::ApplyVolumeLine(next));
