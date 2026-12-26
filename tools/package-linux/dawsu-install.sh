@@ -6,7 +6,7 @@ local_dir=~/.local
 share_dir=${local_dir}/share
 
 if [ ! -d "$share_dir" ]; then
-  mkdir -v $share_dir
+  mkdir -pv "$share_dir"
 fi
 
 create_desktop() {
@@ -18,14 +18,20 @@ create_desktop() {
     chmod +x $dawsu_desktop_script
     bash ./$dawsu_desktop_script
 
-    echo "Validating desktop entry"
-    desktop-file-validate "$dawsu_desktop_file"
+    if command -v desktop-file-install > /dev/null; then
+        echo "Validating desktop entry"
+        desktop-file-validate "$dawsu_desktop_file"
 
-    echo "Installing desktop entry"
-    desktop-file-install --dir="$desktop_dir" "$dawsu_desktop_file"
+        echo "Installing desktop entry"
+        desktop-file-install --dir="$desktop_dir" "$dawsu_desktop_file"
 
-    echo "Updating desktop database"
-    update-desktop-database "$desktop_dir"
+        echo "Updating desktop database"
+        update-desktop-database "$desktop_dir"
+    else
+        echo "Copying desktop entry (desktop-file-utils is not installed)"
+        mkdir -p "$desktop_dir"
+        cp -f "$dawsu_desktop_file" "${desktop_dir}/"
+    fi
 
     echo "Created desktop entry successfully in ${desktop_dir}/${dawsu_desktop_file}"
 }
@@ -61,7 +67,7 @@ install_dawsu() {
     script_file=dawsu
 
     if [ ! -d "$binary_dir" ]; then
-        mkdir -v $binary_dir
+        mkdir -pv "$binary_dir"
     fi
 
     cp -f $script_file "${binary_dir}/${script_file}"
