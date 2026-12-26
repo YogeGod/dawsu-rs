@@ -550,4 +550,111 @@ mod tests {
         mixer.render(&mut out, 2);
         assert!((out[256 * 2] - 0.6).abs() < 1e-5, "relocated got {}", out[256 * 2]);
     }
+
+    /// Do you hear the drums twice after the effect gets its longer delay at 2.0 s?
+    #[test]
+    #[ignore = "listening test: makes sound files, checks nothing"]
+    fn listen_longer_fx_delay() {
+        use crate::RtBenchHarness;
+        use std::io::Write;
+
+        const RATE: usize = 32_000; // Exactly 125 callbacks to the change.
+        const LONG: usize = 12_288;
+        struct SongDelay {
+            line: pdc::DelayLine,
+            latency: usize,
+            changed: bool,
+        }
+        impl AudioEffectProcessor for SongDelay {
+            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _: u32, _: bool, position_ms: f64, _: f64, _: bool) {
+                if self.latency == 0 && position_ms >= 2000.0 {
+                    self.latency = LONG;
+                    self.line.reset();
+                    self.line.set_delay_immediate(LONG);
+                    self.changed = true;
+                }
+                self.line.process_block(left, right);
+            }
+            fn latency_samples(&self) -> u32 {
+                self.latency as u32
+            }
+            fn take_latency_changed(&mut self) -> bool {
+                std::mem::take(&mut self.changed)
+            }
+        }
+        let graph = |latency| {
+            let mut line = pdc::DelayLine::new(LONG, RATE as u32);
+            line.set_delay_immediate(latency);
+            let effect = SongDelay { line, latency, changed: false };
+            let insert = FxInsertSpec::new(Box::new(effect));
+            let strips = vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![insert], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ];
+            Some(Box::new(MixerFxGraph::new(RATE as u32, strips).unwrap()))
+        };
+        let dir = std::path::PathBuf::from(std::env::var_os("DAWSU_LISTEN").unwrap()).join("delay");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mono = |samples| Arc::new(AudioClip { samples, channels: 1, sample_rate: RATE as u32 });
+        let drum = mono(
+            (0..RATE / 10)
+                .map(|i| {
+                    let t = i as f32 / RATE as f32;
+                    0.34 * (-55.0 * t).exp() * (std::f32::consts::TAU * (210.0 - 750.0 * t) * t).sin()
+                })
+                .collect(),
+        );
+        let mut song = vec![0.0; RATE * 8];
+        let mut cues = Vec::new();
+        for beat in 0..15 {
+            let start = RATE / 4 + beat * RATE / 2;
+            song[start..start + drum.samples.len()].copy_from_slice(&drum.samples);
+            cues.push(ScheduledSound {
+                at_ms: (250 + beat * 500) as f64,
+                end_ms: None,
+                clip: drum.clone(),
+                gain: 1.0,
+                strip_id: STRIP_DRY,
+                shape: Default::default(),
+            });
+        }
+        let song = mono(song);
+        let mut reference = Vec::new();
+        for name in ["reference", "new", "broken"] {
+            let mut engine = RtBenchHarness::new(RATE as u32, 2);
+            let load = engine.prepare_load(Some(song.clone()), cues.clone(), 1.0);
+            engine.push_prepared_load(load);
+            engine.gains(1.0, 1.0);
+            engine.set_fx_graph(graph(if name == "reference" { LONG } else { 0 }));
+            engine.play(true);
+            let mut out = vec![0.0; RATE * 8 * 2];
+            for (block, buf) in out.chunks_exact_mut(512 * 2).enumerate() {
+                // Stand in for the application's poll and swap. The broken graph stays in use.
+                if block * 512 == 2 * RATE && name == "new" {
+                    engine.set_fx_graph(graph(LONG));
+                }
+                engine.fill(buf);
+            }
+            if name == "reference" {
+                reference = out.clone();
+            } else if name == "broken" {
+                // The cue at 3.25 s arrives 4096 frames before its matching drum.
+                let early = (3 * RATE + RATE / 4 + 8192) * 2;
+                assert!(reference[early + 8192..early + 8192 + 640].iter().any(|s| s.abs() > 0.1));
+                assert!((early..early + 640).any(|i| out[i].abs() > 0.1 && reference[i].abs() < 0.001));
+            }
+            let size = (out.len() * 2) as u32;
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36 + size).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+            wav.extend((RATE as u32).to_le_bytes());
+            wav.extend((RATE as u32 * 4).to_le_bytes());
+            wav.extend(b"\x04\0\x10\0data");
+            wav.extend(size.to_le_bytes());
+            wav.extend(out.iter().flat_map(|s| ((s * 32767.0) as i16).to_le_bytes()));
+            std::fs::File::create_new(dir.join(format!("{name}.wav"))).unwrap().write_all(&wav).unwrap();
+        }
+    }
 }

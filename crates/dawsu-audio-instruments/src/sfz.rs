@@ -977,4 +977,47 @@ lokey=c4 hikey=c5 pitch_keycenter=a4
         // Half a sample per frame: frame 11 is at 5.5, between 0.6 and 0.2.
         assert!((out[11 * 2] - 0.4).abs() < 1e-4, "{}", out[11 * 2]);
     }
+
+    /// Does the held tone click where its loop starts again, at each whole second?
+    #[test]
+    #[ignore = "listening test: makes sound files, checks nothing"]
+    fn listen_sfz_loop() {
+        let dir = PathBuf::from(std::env::var_os("DAWSU_LISTEN").unwrap()).join("loop");
+        fs::create_dir_all(&dir).unwrap();
+        let rate = 48_000;
+        let frames = 8 * rate;
+        // Half-speed playback puts one interpolated frame across each loop boundary.
+        let period = sine_stereo(440.0, rate as u32, rate / 2, 0.18);
+        let mut reference = Vec::new();
+        for name in ["reference", "new", "broken"] {
+            let mut samples = if name == "reference" { period.repeat(9) } else { period.clone() };
+            samples.extend([0.95, 0.95]);
+            let clip = SamplerClip { samples, channels: 2, sample_rate: rate as u32 };
+            let params = VoiceParams {
+                start_frame: 0,
+                end_frame: frames - 2400,
+                pitch_ratio: 0.5,
+                gain: 1.0,
+                pan: 0.0,
+                attack_frames: 480,
+                release_frames: 2400,
+                loop_range: (name != "reference").then_some((0, rate / 2)),
+            };
+            let mut out = vec![0.0; frames * 2];
+            mix_voice_into_stereo(&mut out, rate as u32, &clip, params);
+            if name == "reference" {
+                reference = out.clone();
+            } else if name == "broken" {
+                // Old interpolation at n - 0.5 reads the loud frame past the loop.
+                let old = (period[period.len() - 2] + clip.samples[period.len()]) * 0.5;
+                for second in 1..8 {
+                    let i = (second * rate - 1) * 2;
+                    out[i..i + 2].fill(old);
+                }
+                let seam = (4 * rate - 1) * 2;
+                assert!((out[seam] - reference[seam]).abs() > 0.4);
+            }
+            write_wav_i16(&dir.join(format!("{name}.wav")), &out, rate as u32, None).unwrap();
+        }
+    }
 }
