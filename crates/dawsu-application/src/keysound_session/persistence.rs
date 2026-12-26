@@ -83,8 +83,17 @@ pub(super) fn missing_samples_status(missing: &[String]) -> String {
     }
 }
 
-/// Warns once about each instrument file that an export used and that lacks samples.
-pub(crate) fn warn_about_missing_samples(app: &mut Application, manifest: &[SampleManifestEntry]) {
+impl Application {
+    /// Whether samples of a loaded SF2 or SFZ file are not there.
+    pub fn soundfont_lacks_samples(&self, path: &str) -> bool {
+        self.keysound.keysound_history.soundfont_cache.get(Path::new(path)).is_some_and(|instrument| !instrument.missing_samples().is_empty())
+    }
+}
+
+/// One sentence for each instrument file that an export used and that lacks samples. They also stay
+/// with the audio warnings.
+pub(crate) fn warn_about_missing_samples(app: &mut Application, manifest: &[SampleManifestEntry]) -> Vec<String> {
+    let mut told = Vec::new();
     for track in &app.keysound.keysounds.document.tracks {
         let Some(path) = track.instrument.soundfont_path.as_deref().map(Path::new) else { continue };
         let Some(instrument) = app.keysound.keysound_history.soundfont_cache.get(path) else { continue };
@@ -99,9 +108,13 @@ pub(crate) fn warn_about_missing_samples(app: &mut Application, manifest: &[Samp
             n => format!("{file} lacks {n} of its samples ({names}). Notes that need them sound thinner or play the built-in synth."),
         };
         if !app.shell.warnings.contains(&warning) {
-            app.shell.warnings.push(warning);
+            app.shell.warnings.push(warning.clone());
+        }
+        if !told.contains(&warning) {
+            told.push(warning);
         }
     }
+    told
 }
 
 /// The SFZ samples one job has decoded, so notes that share a sample read its file once. A job keeps

@@ -399,7 +399,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 
     app.refresh_recovery_edit();
     app.sync_audio();
-    warn_about_missing_samples(app, &plan.manifest);
+    let warnings = warn_about_missing_samples(app, &plan.manifest);
     app.shell.status = format!(
         "Exported {} singular {} ({} {} added to Hitsounds).",
         plan.manifest.len(),
@@ -417,6 +417,7 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
         "hitCount": added_hits,
         "laneCount": target_lanes.len(),
         "fileNames": file_names,
+        "warnings": warnings,
     });
     Ok(out)
 }

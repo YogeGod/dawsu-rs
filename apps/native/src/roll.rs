@@ -471,9 +471,8 @@ impl Roll {
         match ask {
             Ask::Send(payload) => {
                 if self.send(app, payload.clone()) {
-                    let path = || payload["path"].as_str().unwrap_or_default().to_string();
                     let told = match payload["kind"].as_str() {
-                        Some("load_soundfont") => Some(("SoundFont loaded", path())),
+                        Some("load_soundfont") => Some(("SoundFont loaded", app.status().to_string())),
                         Some("load_dawsuks") => Some(("Keysound tracks opened", app.status().to_string())),
                         Some("sync_to_objects") => {
                             self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r)))
@@ -481,7 +480,9 @@ impl Roll {
                         _ => None,
                     };
                     if let Some((title, body)) = told {
-                        crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), body, ..Default::default() });
+                        let lacks_samples = payload["path"].as_str().is_some_and(|path| app.soundfont_lacks_samples(path));
+                        let tone = if lacks_samples { "warning" } else { "success" };
+                        crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
                     }
                 }
             }
