@@ -90,3 +90,37 @@ fn an_export_finds_samples_that_were_added_after_loading_the_sfz() {
     fs::copy(scratch.path("tone.wav"), scratch.path("a.wav")).unwrap();
     assert!(warnings_of_an_export(&mut app, "generate_keysounds").is_empty());
 }
+
+#[test]
+fn samples_added_to_an_sfz_are_heard_after_loading_it_again() {
+    let scratch = Scratch::new("soundfont-heard");
+    let path = piano(&scratch, &[]);
+    fs::write(&path, "<region> key=60 sample=a.wav\n").unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.set_keysounds_playback(true);
+    let track = app.keysounds_add_track("Piano", None);
+    handle(&mut app, &json!({ "kind": "add_note", "trackId": track, "startMs": 0.0, "endMs": 200.0, "pitch": 60, "velocity": 127 })).unwrap();
+    // How loud the note is in the roll and on a key. The sample peaks at 0.7, the synth stays below 0.3.
+    let load_and_play = |app: &mut Application| {
+        handle(app, &json!({ "kind": "load_soundfont", "trackId": track, "path": path.to_string_lossy() })).unwrap();
+        crate::keysound_ops::settle_cue_clips(app);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while app.keysound.keysound_live.is_loading() {
+            app.poll_keysound_live_assets();
+            assert!(std::time::Instant::now() < deadline, "the samples never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        let roll = peak(&crate::keysound_ops::scheduled_keysound_cues(app)[0].clip.samples);
+        app.live_keysound_note_on(Some(track), 60, 127);
+        let key = peak(&app.keysound.keysound_live.render_headless_block(2048).0);
+        app.live_keysound_note_off(Some(track), 60);
+        app.keysound.keysound_live.render_headless_block(9600);
+        (roll, key)
+    };
+    let (roll, key) = load_and_play(&mut app);
+    assert!(roll < 0.3 && key < 0.3, "without the sample both play the synth: {roll} in the roll, {key} on a key");
+    fs::copy(scratch.path("tone.wav"), scratch.path("a.wav")).unwrap();
+    let (roll, key) = load_and_play(&mut app);
+    assert!(roll > 0.5 && key > 0.5, "with the sample both play it: {roll} in the roll, {key} on a key");
+}

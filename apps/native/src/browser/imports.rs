@@ -18,7 +18,7 @@ pub(crate) enum ImportThen {
     /// One new lane (Import of one sample, a drop on the empty timeline).
     AddLane,
     /// One new lane for a row of the drum map (a drop on a drum row).
-    DrumRow { row_index: usize },
+    DrumRow { row_id: String },
     /// New lanes, or the `replace` lane's sample plus new lanes (a multi-sample drop or Import).
     AddLanes { replace: Option<SampleIdentity> },
     /// Matches samples by osu! hitsound slot to replace existing lanes in place, adding unmatched
@@ -101,8 +101,8 @@ fn finish(app: &mut Application, browser: &mut Browser, map: &Path, then: Import
     let result = match then {
         ImportThen::Assign { lane } => dawsu_application::presentation::assign_sample(app, map, &lane, paths.swap_remove(0), false),
         ImportThen::AddLane => app.add_lane_from_file(map, &paths[0]).map(|_| ()),
-        ImportThen::DrumRow { row_index } => app.add_lane_from_file(map, &paths[0]).map(|lane| {
-            browser.new_drum_lanes.push((map.to_path_buf(), row_index, dawsu_application::presentation::scene_lane_key(&lane)));
+        ImportThen::DrumRow { row_id } => app.add_lane_from_file(map, &paths[0]).map(|lane| {
+            browser.new_drum_lanes.push((map.to_path_buf(), row_id, dawsu_application::presentation::scene_lane_key(&lane)));
         }),
         // The lane keeps its sound when the sample meant for it could not be read.
         ImportThen::AddLanes { replace } => app.drop_samples(map, replace.filter(|_| first_ok), &paths).map(|()| {

@@ -205,25 +205,14 @@ pub(crate) struct BaseLayerTrack {
     pub path: PathBuf,
     pub version: u64,
     pub snapshot: MomentSnapshot,
-    /// The Shared Base file lacks a change by hand, and `snapshot` is from before it.
-    pub owed: bool,
-}
-
-/// When a change that the Shared Base file lacks is written again.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Owed {
-    /// With the next edit, unless another program still holds the file.
-    NextEdit,
-    /// Now, unless another program still holds the file.
-    Now,
-    /// Now, and it waits for the file.
-    Wait,
 }
 
 #[derive(Default)]
 pub(crate) struct SharedBaseRuntime {
     pub track: Option<BaseLayerTrack>,
     pub cache: BaseLayerCache,
+    /// The layers that their files lack, by file, each with its mapset folder.
+    pub unwritten: BTreeMap<PathBuf, (PathBuf, SharedBaseLayer)>,
     pub guide: crate::guide::GuideState,
     pub merges_cache: std::sync::Mutex<Option<(u64, u64, Vec<dawsu_hitsounding::SetMergeInfo>)>>,
 }

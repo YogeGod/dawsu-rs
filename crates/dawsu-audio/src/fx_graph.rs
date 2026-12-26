@@ -69,8 +69,7 @@ struct FxInsertSlot {
 }
 
 impl FxInsertSlot {
-    fn new(mut spec: FxInsertSpec, sample_rate: u32, delay_room: u32) -> Self {
-        let initial_lat = spec.processor.latency_samples();
+    fn new(mut spec: FxInsertSpec, initial_lat: u32, sample_rate: u32, delay_room: u32) -> Self {
         let _ = spec.processor.take_latency_changed();
         let mut dry_delay = pdc::DelayLine::new(initial_lat.max(delay_room) as usize, sample_rate);
         dry_delay.set_delay_immediate(initial_lat as usize);
@@ -122,15 +121,15 @@ impl FxInsertSlot {
             }
         }
 
-        if self.processor.take_latency_changed() {
-            let new_lat = self.processor.latency_samples();
-            if new_lat != self.latency {
-                self.latency = new_lat;
-                self.dry_delay.set_delay_crossfade(new_lat as usize);
-                return true;
-            }
+        // Another graph with the same effect may have taken the message, so the delay itself decides.
+        let _ = self.processor.take_latency_changed();
+        let new_lat = self.processor.latency_samples();
+        if new_lat == self.latency {
+            return false;
         }
-        false
+        self.latency = new_lat;
+        self.dry_delay.set_delay_crossfade(new_lat as usize);
+        true
     }
 }
 
@@ -174,11 +173,14 @@ impl MixerFxGraph {
     /// Builds a validated, acyclic multi-strip FX graph with pre-allocated delay lines and
     /// scratch buffers so RT callbacks perform zero allocations (even on dynamic PDC changes).
     pub fn new(sample_rate: u32, strips: Vec<FxStripSpec>) -> Result<Self, String> {
+        // Read once: an effect can change its delay while the graph is built.
+        let latencies: Vec<Vec<u32>> = strips.iter().map(|strip| strip.inserts.iter().map(|ins| ins.processor.latency_samples()).collect()).collect();
         let pdc_nodes: Vec<pdc::PdcNode> = strips
             .iter()
-            .map(|strip| pdc::PdcNode {
+            .zip(&latencies)
+            .map(|(strip, latencies)| pdc::PdcNode {
                 id: strip.id,
-                own_latency: strip.inserts.iter().fold(0u32, |acc, ins| acc.saturating_add(ins.processor.latency_samples())),
+                own_latency: latencies.iter().fold(0u32, |acc, &latency| acc.saturating_add(latency)),
                 outputs: strip.outputs.iter().map(|&(target, _)| target).collect(),
             })
             .collect();
@@ -203,7 +205,7 @@ impl MixerFxGraph {
         let mut edges = Vec::new();
         let mut edge_pairs = Vec::new();
 
-        for strip in strips {
+        for (strip, latencies) in strips.into_iter().zip(latencies) {
             let first_edge = edges.len();
             let edge_count = strip.outputs.len();
             for (target_id, gain) in strip.outputs {
@@ -217,8 +219,8 @@ impl MixerFxGraph {
             }
             let mut own_lat = 0u32;
             let mut inserts = Vec::with_capacity(strip.inserts.len());
-            for ins in strip.inserts {
-                let slot = FxInsertSlot::new(ins, sample_rate, delay_room);
+            for (ins, latency) in strip.inserts.into_iter().zip(latencies) {
+                let slot = FxInsertSlot::new(ins, latency, sample_rate, delay_room);
                 own_lat = own_lat.saturating_add(slot.latency);
                 inserts.push(slot);
             }
@@ -549,6 +551,45 @@ mod tests {
         out.fill(0.0);
         mixer.render(&mut out, 2);
         assert!((out[256 * 2] - 0.6).abs() < 1e-5, "relocated got {}", out[256 * 2]);
+    }
+
+    #[test]
+    fn a_waiting_graph_drops_a_delay_that_ended_before_its_first_block() {
+        struct SharedDelay {
+            latency: Arc<AtomicU32>,
+            changed: Arc<AtomicBool>,
+        }
+        impl AudioEffectProcessor for SharedDelay {
+            fn process_block(&mut self, _: &mut [f32], _: &mut [f32], _: u32, _: bool, _: f64, _: f64, _: bool) {
+                if self.latency.swap(0, Ordering::AcqRel) != 0 {
+                    self.changed.store(true, Ordering::Release);
+                }
+            }
+            fn latency_samples(&self) -> u32 {
+                self.latency.load(Ordering::Acquire)
+            }
+            fn take_latency_changed(&mut self) -> bool {
+                self.changed.swap(false, Ordering::AcqRel)
+            }
+        }
+        let (latency, changed) = (Arc::new(AtomicU32::new(12_288)), Arc::new(AtomicBool::new(false)));
+        let graph = || {
+            let effect = SharedDelay { latency: latency.clone(), changed: changed.clone() };
+            let strips = vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![FxInsertSpec::new(Box::new(effect))], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ];
+            MixerFxGraph::new(48_000, strips).unwrap()
+        };
+        let (mut old, mut new) = (graph(), graph());
+        assert_eq!((old.total_latency_samples(), new.total_latency_samples()), (12_288, 12_288));
+
+        old.process_block(64, true, 0.0, 1.0, 1.0, &mut 0.0, &mut 0.0);
+        assert_eq!(old.total_latency_samples(), 0);
+        new.process_block(64, true, 0.0, 1.0, 1.0, &mut 0.0, &mut 0.0);
+        assert_eq!(new.total_latency_samples(), 0, "the hits are on time after the change of graph");
     }
 
     /// Do you hear the drums twice after the effect gets its longer delay at 2.0 s?

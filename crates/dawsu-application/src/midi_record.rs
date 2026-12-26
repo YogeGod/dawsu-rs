@@ -229,6 +229,8 @@ pub struct MidiRecorder {
     /// So many of the first notes were played over the lanes, which could not take them yet.
     for_lanes: usize,
     last_clock: Option<(Instant, f64, bool, f64)>,
+    /// Events that came in as recording stopped. The next poll hands them on to the live sound.
+    unheard: Vec<MidiInputEvent>,
 }
 
 impl Default for MidiRecorder {
@@ -249,6 +251,7 @@ impl MidiRecorder {
             lanes: Vec::new(),
             for_lanes: 0,
             last_clock: None,
+            unheard: Vec::new(),
         }
     }
 
@@ -328,7 +331,7 @@ impl MidiRecorder {
 
     /// Disarms MIDI recording using an optional audio-callback DLL [`ClockSnapshot`].
     pub fn disarm_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
-        let _ = self.poll_with_snapshot(snapshot, position_ms, playing, speed, Instant::now());
+        self.unheard = self.poll_with_snapshot(snapshot, position_ms, playing, speed, Instant::now());
         if playing {
             self.close_held_notes(position_ms);
         }
@@ -364,7 +367,7 @@ impl MidiRecorder {
         self.port_index = self.listener.port_index;
         self.port_name = self.listener.port_name.clone();
 
-        let mut events = Vec::with_capacity(stamped_events.len());
+        let mut events = std::mem::take(&mut self.unheard);
         for stamped in stamped_events {
             events.push(stamped.event);
             let mut event_ms = if let Some(snap) = snapshot.filter(|s| s.playing) {

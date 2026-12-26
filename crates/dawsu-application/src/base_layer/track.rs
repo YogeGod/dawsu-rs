@@ -1,10 +1,9 @@
 use super::rules::{ObjectTimeIndex, apply_base_rules_for_apply, is_hitnormal, resolve_sample, snapshot_moments};
-use super::{BaseLayerTrack, DEFAULT_LENIENCY_MS, MomentSnapshot, Owed, SharedBaseLayer, diff_key};
+use super::{BaseLayerTrack, DEFAULT_LENIENCY_MS, MomentSnapshot, SharedBaseLayer, diff_key};
 use crate::Application;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, MomentId, Place};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 fn diff_changed_times(before: &MomentSnapshot, after: &MomentSnapshot) -> Vec<i64> {
     let mut changed = Vec::new();
@@ -145,21 +144,6 @@ fn prune_matching_overrides(layer: &mut SharedBaseLayer, key: &str, hitsounds: &
     changed
 }
 
-/// Whether another program keeps the file from being replaced. A write would wait for it.
-fn is_held(path: &Path) -> bool {
-    let mut options = std::fs::OpenOptions::new();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // Replacing a file also needs the right to delete it.
-        const GENERIC_WRITE_AND_DELETE: u32 = 0x4001_0000;
-        options.access_mode(GENERIC_WRITE_AND_DELETE);
-    }
-    #[cfg(not(windows))]
-    options.write(true);
-    options.open(path).is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound)
-}
-
 impl Application {
     pub(crate) fn invalidate_shared_base(&mut self) {
         self.doc_session.base_layer.track = None;
@@ -172,6 +156,7 @@ impl Application {
             self.invalidate_shared_base();
             return;
         }
+        self.write_shared_bases(false);
         if self.refresh_base_layer_cache_from_disk().is_err() {
             self.doc_session.base_layer.track = None;
             return;
@@ -193,22 +178,17 @@ impl Application {
             path: document.path.clone(),
             version: document.composer.history.version(),
             snapshot: snapshot_moments(document.composer.hitsounds()),
-            owed: false,
         });
     }
 
     /// Resyncs the tracked Shared Base snapshot after Undo, Redo, or History jump without
     /// recording new overrides, and prunes any overrides on the current difficulty whose
-    /// restored hits now match the effective Shared Base output. While a change is owed, this is
-    /// an edit like any other: a new snapshot would forget that change.
+    /// restored hits now match the effective Shared Base output.
     pub(crate) fn resync_shared_base_track_snapshot(&mut self) {
         let Some(document) = self.doc_session.document.as_ref() else {
             self.invalidate_shared_base();
             return;
         };
-        if self.doc_session.base_layer.track.as_ref().is_some_and(|track| track.owed) {
-            return self.record_shared_base_overrides_if_needed();
-        }
         let enabled = matches!(self.doc_session.base_layer.cache.cached_layer.as_ref(), Some(layer) if layer.enabled);
         if !enabled {
             self.doc_session.base_layer.track = None;
@@ -231,58 +211,41 @@ impl Application {
                 };
                 prune_matching_overrides(&mut layer, &key, doc.composer.hitsounds())
             };
-            if pruned && self.save_base_and_update_cache(mapset_root, path, layer).is_ok() {
+            if pruned {
+                self.keep_base(mapset_root, path, layer);
                 self.bump_view_revision();
             }
         }
 
-        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot, owed: false });
+        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
     }
 
     pub(crate) fn record_shared_base_overrides_if_needed(&mut self) {
-        let _ = self.note_shared_base_overrides(Owed::NextEdit);
-    }
-
-    /// Keeps the old snapshot, so the change is still seen as new.
-    fn owe_shared_base_change(&mut self, path: &Path, version: u64) {
-        if let Some(track) = self.doc_session.base_layer.track.as_mut().filter(|track| track.path == path) {
-            (track.version, track.owed) = (version, true);
-        }
-    }
-
-    /// Notes in the Shared Base file which hits were changed by hand since the last time.
-    pub(crate) fn note_shared_base_overrides(&mut self, when: Owed) -> Result<(), String> {
         let Some(document) = self.doc_session.document.as_ref() else {
             self.invalidate_shared_base();
-            return Ok(());
+            return;
         };
         let version = document.composer.history.version();
-        let track = self.doc_session.base_layer.track.as_ref().filter(|track| track.path == document.path);
-        let owed = track.is_some_and(|track| track.owed);
-        if track.is_some_and(|track| track.version == version) && (!owed || when == Owed::NextEdit) {
-            return Ok(());
+        if let Some(track) = self.doc_session.base_layer.track.as_ref()
+            && track.path == document.path
+            && track.version == version
+        {
+            return;
         }
         let doc_path = document.path.clone();
         let key = diff_key(document);
 
-        if owed && when != Owed::Wait && self.shared_base_location().is_ok_and(|(_, path)| is_held(&path)) {
-            self.owe_shared_base_change(&doc_path, version);
-            return Ok(());
-        }
         // Without an enabled Base there is nothing to record: check that before the full-map
         // snapshot, which this runs from every poll while no Base is tracked (perf/hit-placement).
-        let (mapset_root, path, mut layer) = match self.load_base_for_write() {
-            Ok((mapset_root, path, Some(layer))) if layer.enabled => (mapset_root, path, layer),
-            Ok(_) => {
-                self.doc_session.base_layer.track = None;
-                return Ok(());
-            }
-            Err(error) => {
-                self.owe_shared_base_change(&doc_path, version);
-                return Err(error);
-            }
+        let Ok((mapset_root, path, Some(mut layer))) = self.load_base_for_write() else {
+            self.doc_session.base_layer.track = None;
+            return;
         };
-        let Some(document) = self.doc_session.document.as_ref() else { return Ok(()) };
+        if !layer.enabled {
+            self.doc_session.base_layer.track = None;
+            return;
+        }
+        let Some(document) = self.doc_session.document.as_ref() else { return };
         let current_snapshot = snapshot_moments(document.composer.hitsounds());
         let changed = match self.doc_session.base_layer.track.as_ref() {
             Some(track) if track.path == doc_path => diff_changed_times(&track.snapshot, &current_snapshot),
@@ -291,7 +254,7 @@ impl Application {
         if !changed.is_empty() {
             let dirty = {
                 let Some(doc) = self.doc_session.document.as_ref() else {
-                    return Ok(());
+                    return;
                 };
                 let hitsounds = doc.composer.hitsounds();
                 let matches = EffectiveBaseMatches::build(hitsounds, &layer, &key);
@@ -319,14 +282,11 @@ impl Application {
                 inserted_or_removed
             };
             if dirty {
-                if let Err(error) = self.save_base_and_update_cache(mapset_root, path, layer) {
-                    self.owe_shared_base_change(&doc_path, version);
-                    return Err(error);
-                }
+                self.keep_base(mapset_root, path, layer);
                 self.bump_view_revision();
             }
         }
-        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot, owed: false });
-        Ok(())
+        self.write_shared_bases(false);
+        self.doc_session.base_layer.track = Some(BaseLayerTrack { path: doc_path, version, snapshot: current_snapshot });
     }
 }

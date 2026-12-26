@@ -409,6 +409,11 @@ impl KeysoundLiveHandle {
         self.loading_sfz_clips = Mutex::default();
     }
 
+    /// The next key looks again for the SFZ samples that were not there.
+    pub(crate) fn forget_missing_samples(&mut self) {
+        self.sfz_clip_cache.get_mut().unwrap_or_else(|e| e.into_inner()).retain(|_, clip| clip.is_some());
+    }
+
     pub(crate) fn drain_retired(&self) {
         let Some(rx_lock) = &self.retire_rx else { return };
         let mut rx = rx_lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -421,6 +426,11 @@ impl KeysoundLiveHandle {
             let mut tx = tx_lock.lock().unwrap_or_else(|e| e.into_inner());
             let _ = tx.try_push(cmd);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_loading(&self) -> bool {
+        [&self.loading_instruments, &self.loading_sf2_clips, &self.loading_sfz_clips].iter().any(|loading| !loading.lock().unwrap().is_empty())
     }
 
     #[cfg(test)]
@@ -775,6 +785,7 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_audio_instruments::{MidiInputEvent, TimestampedMidiEvent};
     use dawsu_test_support::Scratch;
     use serde_json::json;
 
@@ -935,5 +946,45 @@ mod tests {
         // Half a sample per frame: frame 11 is at 5.5, between 0.6 and 0.2.
         let (left, _, _) = live.render_headless_block(16);
         assert!((left[11] - 0.4).abs() < 1e-4, "{}", left[11]);
+    }
+
+    /// Keysounds with the built-in synth on one track, and the cable of a MIDI keyboard.
+    fn midi_keyboard(name: &str) -> (Scratch, Application, mpsc::Sender<TimestampedMidiEvent>) {
+        let scratch = Scratch::new(name);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.keysounds_action(&json!({ "kind": "add_track", "name": "Synth" })).unwrap();
+        app.set_keysounds_playback(true);
+        let (cable, rx) = mpsc::channel();
+        app.keysound.midi_recorder.listener.attach_test_receiver(rx);
+        (scratch, app, cable)
+    }
+
+    fn send(cable: &mpsc::Sender<TimestampedMidiEvent>, event: MidiInputEvent) {
+        cable.send(TimestampedMidiEvent { received_at: std::time::Instant::now(), event }).unwrap();
+    }
+
+    #[test]
+    fn a_midi_key_let_go_during_a_save_ends_its_note() {
+        let (_scratch, mut app, cable) = midi_keyboard("keysound-live-key-up-in-save");
+        send(&cable, MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 });
+        app.poll();
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        app.jobs.busy = true;
+        send(&cable, MidiInputEvent::NoteOff { channel: 0, pitch: 60 });
+        app.poll();
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note sounds on after the key came up");
+    }
+
+    #[test]
+    fn a_midi_key_let_go_as_recording_stops_ends_its_note() {
+        let (_scratch, mut app, cable) = midi_keyboard("keysound-live-key-up-at-record-stop");
+        app.toggle_midi_recording(None, None, None).unwrap();
+        send(&cable, MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 });
+        app.poll();
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
+        send(&cable, MidiInputEvent::NoteOff { channel: 0, pitch: 60 });
+        app.toggle_midi_recording(None, None, None).unwrap();
+        app.poll();
+        assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note sounds on after the key came up");
     }
 }

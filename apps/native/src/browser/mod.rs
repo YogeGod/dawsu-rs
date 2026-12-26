@@ -227,8 +227,8 @@ pub struct Browser {
     pub(crate) docked_filter: facets_ui::DockedFilter,
     /// Imports waiting for "Start at hit" to stage their samples on a worker, in order.
     pub(crate) pending_imports: Vec<imports::PendingImport>,
-    /// New lanes of samples dropped on a drum row, for the row to take: map, row and lane key.
-    pub(crate) new_drum_lanes: Vec<(PathBuf, usize, String)>,
+    /// New lanes of samples dropped on a drum row, for the row to take: map, row id and lane key.
+    pub(crate) new_drum_lanes: Vec<(PathBuf, String, String)>,
     /// Facets, folder tree and query being rebuilt on workers.
     pub(crate) jobs: state::Jobs,
     /// Mapset-only pending delete confirmation (relative sample paths inside the open mapset).

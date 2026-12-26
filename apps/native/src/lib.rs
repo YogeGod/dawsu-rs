@@ -453,6 +453,7 @@ impl eframe::App for Native {
     }
 
     fn on_exit(&mut self) {
+        self.app.write_shared_bases(true);
         self.update_state.launch_if_staged(&dawsu_application::data_folder());
     }
 }

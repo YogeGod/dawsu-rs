@@ -1,6 +1,7 @@
 use crate::async_jobs::try_take_channel;
 use crate::project_file::moved::is_same_path;
 use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, keysound_session, recovery, sample_watch, sweep};
+use dawsu_audio_instruments::MidiInputEvent;
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -38,8 +39,9 @@ impl Application {
             self.shell.status = err;
             self.bump_view_revision();
         }
-        if !self.jobs.busy {
-            for ev in midi_events {
+        for ev in midi_events {
+            // A key let go during a job still ends its note.
+            if !self.jobs.busy || !matches!(ev, MidiInputEvent::NoteOn { velocity: 1.., .. }) {
                 self.monitor_live_midi_event(&ev);
             }
         }

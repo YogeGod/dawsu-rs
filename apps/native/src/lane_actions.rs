@@ -90,9 +90,12 @@ impl Native {
     /// A browser sample dropped on a drum row becomes a new lane, and the row plays it.
     pub(crate) fn drop_on_drum_row(&mut self, row_index: usize, drag: &browser::SampleDrag) {
         let Some(map) = self.app.document().map(|d| d.path.clone()) else { return };
-        match browser::drag_source(&self.app, drag) {
-            Ok(source) => {
-                let then = browser::imports::ImportThen::DrumRow { row_index };
+        // "Start at hit" cuts on a worker, and the rows can change places meanwhile: the id stays.
+        let row_id = self.drums.active_map(&self.app).and_then(|kit| kit.rows.get(row_index)).map(|row| row.id.clone());
+        let row_id = row_id.ok_or_else(|| "That drum row does not exist.".to_string());
+        match row_id.and_then(|row_id| Ok((row_id, browser::drag_source(&self.app, drag)?))) {
+            Ok((row_id, source)) => {
+                let then = browser::imports::ImportThen::DrumRow { row_id };
                 browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], then);
             }
             Err(error) => self.app.set_error(Some(error)),
@@ -102,9 +105,13 @@ impl Native {
     /// Gives the drum rows the lanes that `drop_on_drum_row` made for them.
     pub(crate) fn assign_dropped_drum_lanes(&mut self) {
         use dawsu_application::drum_view::DrumMapAction;
-        for (map, row_index, key) in std::mem::take(&mut self.browser.new_drum_lanes) {
-            let action = DrumMapAction::AssignRow { row_index, lane_key: Some(key) };
-            if let Err(error) = self.drums.apply_action_and_sync(&mut self.app, &map, action) {
+        for (map, row_id, key) in std::mem::take(&mut self.browser.new_drum_lanes) {
+            let row_index = self.drums.active_map(&self.app).and_then(|kit| kit.rows.iter().position(|row| row.id == row_id));
+            let result = row_index.ok_or_else(|| "That drum row does not exist.".to_string()).and_then(|row_index| {
+                let action = DrumMapAction::AssignRow { row_index, lane_key: Some(key) };
+                self.drums.apply_action_and_sync(&mut self.app, &map, action)
+            });
+            if let Err(error) = result {
                 self.app.set_error(Some(error));
             }
         }

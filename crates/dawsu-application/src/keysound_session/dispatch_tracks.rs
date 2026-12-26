@@ -1,6 +1,6 @@
 //! Track management, MIDI import, instrument loading, and note preview action handlers.
 
-use super::persistence::{load_cached_soundfont, missing_samples_status, render_soundfont_chord};
+use super::persistence::{forget_instruments_that_lack_samples, load_cached_soundfont, missing_samples_status, render_soundfont_chord};
 use super::render::{chord_midi_events, synth_note_clip};
 use super::{KEYSOUND_RENDER_RATE, is_track_audible};
 use crate::async_jobs::vst3_remember::is_vst3_path;
@@ -77,8 +77,7 @@ pub(super) fn handle_track_action(app: &mut Application, kind: &str, track_id: O
             let id = track_id.ok_or("Missing trackId")?;
             let path_str = payload.get("path").and_then(|v| v.as_str()).ok_or("Missing SoundFont path")?;
             let preset_index = payload.get("presetIndex").and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
-            // The mapper may have added the missing samples since.
-            app.keysound.keysound_history.soundfont_cache.retain(|path, inst| path != Path::new(path_str) || inst.missing_samples().is_empty());
+            forget_instruments_that_lack_samples(app, Some(Path::new(path_str)));
             let inst = load_cached_soundfont(app, Path::new(path_str))?;
             let info = inst.summary();
             app.detach_keysound_vst_track(id);
