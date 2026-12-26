@@ -75,17 +75,34 @@ pub(crate) fn folder_storage_path(projects_root: &Path, folder: &Path) -> PathBu
     projects_root.join(format!("base-{}.json", mapset_base_digest(folder)))
 }
 
-/// Where the layer waits while another program holds its file. The name has the date of that file:
-/// the layer replaces it as it is now, and never one that an older dawsu! saves there meanwhile.
+/// Where the layer waits while another program holds its file.
 fn waiting_file(path: &Path) -> PathBuf {
-    let saved = fs::metadata(path).and_then(|meta| meta.modified()).ok();
-    let date = saved.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok()).unwrap_or_default();
-    path.with_extension(format!("{}.waiting", date.as_nanos()))
+    path.with_extension("waiting")
+}
+
+/// Whether the file at `path` was saved after the layer that waits, as an older dawsu! does that
+/// knows nothing of it.
+fn was_saved_since(path: &Path, waiting: &Path) -> bool {
+    let date = |file: &Path| fs::metadata(file).and_then(|meta| meta.modified()).ok();
+    date(waiting).is_some_and(|waits| date(path).is_some_and(|saved| saved > waits))
+}
+
+/// Then the file counts. Of the layer that waits only the hits changed by hand are new, and they stay.
+fn join_waiting(path: &Path, waiting: &Path) -> Option<()> {
+    let read = |file: &Path| parse_base(&fs::read(file).ok()?).ok();
+    let (mut layer, waits) = (read(path)?, read(waiting)?);
+    for (difficulty, times) in waits.overrides_by_diff {
+        layer.overrides_by_diff.entry(difficulty).or_default().extend(times);
+    }
+    safe_write::write_new_at_once(waiting, &serde_json::to_vec_pretty(&layer).ok()?).ok()
 }
 
 /// The file with the newest layer. One that waits goes to its place as soon as nothing holds that.
 pub(crate) fn settle(path: &Path) -> PathBuf {
     let waiting = waiting_file(path);
+    if was_saved_since(path, &waiting) && join_waiting(path, &waiting).is_none() {
+        return path.to_path_buf();
+    }
     match fs::rename(&waiting, path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound && waiting.exists() => waiting,
         _ => path.to_path_buf(),

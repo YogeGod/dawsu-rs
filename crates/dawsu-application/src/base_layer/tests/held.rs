@@ -197,23 +197,52 @@ fn a_change_by_hand_keeps_what_another_window_wrote_since() {
     assert_eq!(changed, [("song [hard].osu", vec![1000, 1500]), ("song [insane].osu", vec![2000])]);
 }
 
-#[test]
-fn a_layer_that_waited_never_replaces_what_an_older_dawsu_saved_since() {
-    let scratch = Scratch::new("shared-base-held-older");
-    let (mut app, holder) = hard_with_a_held_base(&scratch);
+/// Hard has a whistle at 1000 that waits beside the held file, and dawsu! is closed.
+fn closed_with_a_waiting_change(scratch: &Scratch) -> PathBuf {
+    let (mut app, holder) = hard_with_a_held_base(scratch);
     add_whistle(&mut app, 1000.0);
     app.refresh_recovery_edit();
+    save_map(&mut app);
     drop((app, holder));
-    // An older dawsu! does not know that a layer waits, and saves its own.
-    let path = base_file(&scratch);
-    let mut layer = parse_base(&fs::read(&path).unwrap()).unwrap();
-    layer.overrides_by_diff.insert("song [hard].osu".into(), [2000].into());
     std::thread::sleep(Duration::from_millis(30));
-    fs::write(&path, serde_json::to_vec(&layer).unwrap()).unwrap();
+    base_file(scratch)
+}
 
-    assert_eq!(written_overrides(&scratch), [2000], "the newer Shared Base was replaced");
-    let waiting = folder_entries(path.parent().unwrap()).into_iter().filter(|name| name.ends_with(".waiting"));
-    assert_eq!(waiting.count(), 1, "the older one is still there");
+#[test]
+fn what_an_older_dawsu_saved_meanwhile_counts_and_every_change_by_hand_stays() {
+    let scratch = Scratch::new("shared-base-held-older");
+    // An older dawsu! does not know that a layer waits, and saves its own.
+    let path = closed_with_a_waiting_change(&scratch);
+    let mut newer = parse_base(&fs::read(&path).unwrap()).unwrap();
+    newer.moments.pop();
+    newer.overrides_by_diff.insert("song [hard].osu".into(), [2000].into());
+    fs::write(&path, serde_json::to_vec(&newer).unwrap()).unwrap();
+
+    let layer = load_base(&path).unwrap().unwrap();
+    assert_eq!(layer.moments, newer.moments, "the older Shared Base came back");
+    assert_eq!(written_overrides(&scratch), [1000, 2000]);
+    assert!(!folder_entries(path.parent().unwrap()).iter().any(|name| name.ends_with(".waiting")), "nothing waits any more");
+}
+
+#[test]
+fn a_change_by_hand_stays_when_the_base_file_only_got_a_new_date() {
+    let scratch = Scratch::new("shared-base-held-date");
+    let path = closed_with_a_waiting_change(&scratch);
+    fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+
+    let mut app = app_with_temp_data(&scratch);
+    open_map(&mut app, &map_file(&scratch, "Hard"));
+    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+    assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
+}
+
+#[test]
+fn a_newer_base_file_that_cannot_be_read_is_left_alone() {
+    let scratch = Scratch::new("shared-base-held-unknown");
+    let path = closed_with_a_waiting_change(&scratch);
+    fs::write(&path, b"{\"version\":99}").unwrap();
+    assert!(load_base(&path).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{\"version\":99}", "it was replaced");
 }
 
 #[test]
