@@ -151,17 +151,20 @@ pub struct Diagnostics {
     pub points: Vec<Point>,
 }
 
-/// `consolidateDiagnostics`: every Save problem, hit with no object and empty object, by time.
+/// The timeline can only navigate timed issues. The Save bar also counts untimed warnings.
 pub fn consolidate(problems: &[Problem], orphaned: &[f64], empty: &[f64]) -> Diagnostics {
-    let mut points: Vec<Point> = problems
-        .iter()
-        .filter(|p| p.time.is_finite())
-        .map(|p| Point { time: p.time, kind: "problem", label: if p.message.is_empty() { "Save conflict".into() } else { p.message.clone() }, fixable: false })
-        .chain(orphaned.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "orphaned", label: "Hit with no object".into(), fixable: true }))
-        .chain(empty.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "empty", label: "Empty object".into(), fixable: true }))
-        .collect();
+    let mut points = Vec::with_capacity(problems.len() + orphaned.len() + empty.len());
+    for p in problems.iter().filter(|p| p.time.is_finite()) {
+        let label = if p.message.is_empty() { "Save conflict".into() } else { p.message.clone() };
+        points.push(Point { time: p.time, kind: "problem", label, fixable: false });
+    }
+    let problem_count = points.len();
+    points.extend(orphaned.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "orphaned", label: "Hit with no object".into(), fixable: true }));
+    let orphaned_count = points.len() - problem_count;
+    points.extend(empty.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "empty", label: "Empty object".into(), fixable: true }));
+    let empty_count = points.len() - problem_count - orphaned_count;
     points.sort_by(|a, b| a.time.total_cmp(&b.time));
-    Diagnostics { problem_count: problems.len(), orphaned_count: orphaned.len(), empty_count: empty.len(), points }
+    Diagnostics { problem_count, orphaned_count, empty_count, points }
 }
 
 /// `stepDiagnostic`: the next issue after the playhead (or the one before), wrapping round.

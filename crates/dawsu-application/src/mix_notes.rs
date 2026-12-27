@@ -30,7 +30,7 @@ pub(crate) fn note_lines(notes: &MixNotes, name: &str, with_trim: bool) -> Vec<S
         lines.push(format!("{name}: very quiet (peak under 1%). It is kept; check that it is not meant to be silent."));
     }
     if notes.quieter_db >= QUIETER_DB {
-        lines.push(format!("{name}: turned down {:.1} dB so it does not clip; this hit plays that much quieter than drawn.", notes.quieter_db));
+        lines.push(format!("{name}: turned down {:.1} dB to prevent clipping.", notes.quieter_db));
     }
     lines
 }

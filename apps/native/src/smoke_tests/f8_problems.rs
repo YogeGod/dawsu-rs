@@ -60,6 +60,31 @@ fn timeline_arrows_and_f8_share_the_problem_on_screen() {
 }
 
 #[test]
+fn timeline_explains_which_issues_are_from_save_without_hovering() {
+    let scratch = Scratch::new("kittest-timeline-counts");
+    let (_, source) = copy_synthetic_multi_diff(&scratch);
+    let mut h = super::build_harness_with_size(&scratch, egui::vec2(1280.0, 720.0));
+    open_copied_map(&mut h, source);
+    assert!(h.query_by_label("No timeline issues").is_some());
+    let lanes = h.state().scene.as_ref().unwrap().lanes.len();
+    assert!((0..lanes).any(|row| h.state_mut().app.toggle_step_hit(row, 1250.)));
+    h.run_steps(3);
+    assert!(h.query_by_label("1 hit with no object").is_some());
+    h.state_mut().app.set_output_problems_for_test(&[700., 1100., 1600., 1900.]);
+    h.run_steps(3);
+    let badge = h.get_by_label("5 issues").rect();
+    let split = h.get_by_label("4 from Save · 1 hit with no object").rect();
+    assert!(split.top() >= badge.bottom() && h.ctx.content_rect().contains_rect(split));
+    assert!(h.query_by_label_contains("4 issues to review").is_some());
+    // The bottom bar also includes the problem with no time in the song.
+    h.state_mut().app.set_output_problems_for_test(&[700., f64::NAN]);
+    h.run_steps(3);
+    assert!(h.query_by_label("2 issues").is_some());
+    assert!(h.query_by_label("1 from Save · 1 hit with no object").is_some());
+    assert!(h.query_by_label_contains("2 issues to review").is_some());
+}
+
+#[test]
 fn a_timeline_only_issue_clears_the_previous_save_explanation() {
     let scratch = Scratch::new("kittest-timeline-without-object");
     let (_, source) = copy_synthetic_multi_diff(&scratch);

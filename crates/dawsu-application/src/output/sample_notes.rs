@@ -45,7 +45,7 @@ impl SampleNote {
             };
             let peak = peak_words(true_peak_dbtp);
             let what = match &turned_down {
-                Some(done) => format!("{subject}: {done}, so it plays that much quieter than drawn. It still peaks {peak}"),
+                Some(done) => format!("{subject}: {done}. It still peaks {peak}"),
                 None => format!("{subject} peaks {peak}"),
             };
             lines.push(format!("{what} and may clip during playback. Listen to it. If it crackles, lower its volume."));
@@ -53,7 +53,7 @@ impl SampleNote {
         }
         lines.extend(mix_notes::note_lines(&MixNotes { quieter_db: 0.0, ..self.notes.clone() }, subject, true));
         if let Some(done) = turned_down.filter(|_| !peak_said) {
-            lines.push(format!("{subject}: {done} to prevent clipping, so it plays that much quieter than drawn. Check that it is still loud enough."));
+            lines.push(format!("{subject}: {done} to prevent clipping. Check that it is still loud enough."));
         }
         lines
     }
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(
             both.lines("a.wav"),
             [
-                "a.wav: dawsu! already turned it down 0.7 dB, so it plays that much quieter than drawn. It still peaks just above -0.3 dBTP and may clip during playback. Listen to it. If it crackles, lower its volume."
+                "a.wav: dawsu! already turned it down 0.7 dB. It still peaks just above -0.3 dBTP and may clip during playback. Listen to it. If it crackles, lower its volume."
             ]
         );
         assert!(!both.only_adjusted());
@@ -159,10 +159,7 @@ mod tests {
             ["a.wav peaks at +0.50 dBTP (above -0.3 dBTP) and may clip during playback. Listen to it. If it crackles, lower its volume."]
         );
         let done = note(None, MixNotes { quieter_db: 1.6, ..MixNotes::default() });
-        assert_eq!(
-            done.lines("a.wav"),
-            ["a.wav: dawsu! already turned it down 1.6 dB to prevent clipping, so it plays that much quieter than drawn. Check that it is still loud enough."]
-        );
+        assert_eq!(done.lines("a.wav"), ["a.wav: dawsu! already turned it down 1.6 dB to prevent clipping. Check that it is still loud enough."]);
         assert!(done.only_adjusted() && !peak.only_adjusted());
     }
 

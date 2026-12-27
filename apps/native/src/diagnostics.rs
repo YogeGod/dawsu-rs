@@ -81,18 +81,41 @@ struct BarOutcome {
     widget_rects: Vec<(&'static str, egui::Rect)>,
 }
 
-/// Paints the Objects overview header cell (`cell`): `"Objects overview"` + `"All clear"` when
-/// there are 0 issues, or the full-width compact diagnostics bar (`N issues ◀ ▶ Fix [Diffs]`) when
-/// issues exist, clipped strictly inside `cell` so nothing ever overflows onto the overview strip.
+/// The timeline can include issues outside the Save check. Show what adds up to the badge.
+fn issue_sources(diag: &crate::problems::Diagnostics) -> String {
+    let mut parts = Vec::new();
+    if diag.problem_count > 0 {
+        parts.push(format!("{} from Save", diag.problem_count));
+    }
+    if diag.orphaned_count > 0 {
+        let hits = if diag.orphaned_count == 1 { "hit" } else { "hits" };
+        parts.push(format!("{} {hits} with no object", diag.orphaned_count));
+    }
+    if diag.empty_count > 0 {
+        let objects = if diag.empty_count == 1 { "object" } else { "objects" };
+        parts.push(format!("{} {objects} with no hit", diag.empty_count));
+    }
+    parts.join(" · ")
+}
+
+/// Keep the diagnostics and their controls inside the overview header cell.
 fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::problems::Diagnostics, state: BarState) -> BarOutcome {
     let p = crate::theme::palette();
-    let inner =
+    let mut inner =
         egui::Rect::from_min_max(egui::pos2(cell.left() + 4.0, cell.top() + 1.0), egui::pos2((cell.right() - 4.0).max(cell.left() + 4.0), cell.bottom()));
     if inner.width() <= 1.0 || inner.height() <= 1.0 {
         return BarOutcome::default();
     }
     let total = diag.points.len();
     let mut outcome = BarOutcome::default();
+    if total > 0 && inner.height() >= 38.0 {
+        let caption = egui::Rect::from_min_max(egui::pos2(inner.left() + 2.0, inner.bottom() - 19.0), inner.max);
+        inner.max.y = caption.top();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(caption).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.shrink_clip_rect(caption);
+            ui.add(egui::Label::new(RichText::new(issue_sources(diag)).size(11.0).color(p.secondary)).truncate());
+        });
+    }
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(inner));
         let spacing = ui.spacing_mut();
@@ -109,8 +132,9 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
         let diffs_full_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_full, 0.0) } else { 0.0 };
         let diffs_short_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_short, 0.0) } else { 0.0 };
 
+        const CLEAR: &str = "No timeline issues";
         if total == 0 {
-            let clear_w = ui.painter().layout_no_wrap("All clear".to_owned(), crate::theme::semibold(10.0), p.play).size().x + 12.0;
+            let clear_w = ui.painter().layout_no_wrap(CLEAR.to_owned(), crate::theme::semibold(10.0), p.play).size().x + 12.0;
             let reserve = clear_w + if state.siblings > 0 { diffs_full_w + 4.0 } else { 2.0 };
             let budget = (inner.width() - reserve).max(0.0);
             for title in ["Objects overview", "Overview"] {
@@ -128,7 +152,7 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
 
         let colour = if total == 0 { p.play } else { p.warning };
         let full_badge = match total {
-            0 => "All clear".to_owned(),
+            0 => CLEAR.to_owned(),
             1 => "1 issue".to_owned(),
             n => format!("{n} issues"),
         };
@@ -154,17 +178,15 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                 if response.clicked() {
                     outcome.step = Some(true);
                 }
+            } else {
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, CLEAR));
             }
             ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
-            let hits = if diag.orphaned_count == 1 { "hit" } else { "hits" };
-            let objects = if diag.empty_count == 1 { "object" } else { "objects" };
-            response.on_hover_text(format!(
-                "{} from the Save check, {} {hits} with no object and {} {objects} with no hit. The bottom bar counts only the Save check.{}",
-                diag.problem_count,
-                diag.orphaned_count,
-                diag.empty_count,
-                if total > 0 { " Click to go to the next one." } else { "" }
-            ));
+            response.on_hover_text(if total > 0 {
+                "Click for the next issue on the timeline. The bottom bar counts all Save warnings, including those without a time."
+            } else {
+                "No issues on this timeline. Export checks the files it writes separately."
+            });
             #[cfg(test)]
             outcome.widget_rects.push(("badge", pill));
         }
