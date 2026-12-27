@@ -1,0 +1,138 @@
+//! The strip above the timeline: its name and volume belong to the selected hits, whatever else
+//! plays at that time.
+
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, replace_focused_text, settle_jobs};
+use crate::Native;
+use dawsu_application::SelectionVolumeScope;
+use dawsu_test_support::Scratch;
+use eframe::egui::{self, accesskit::Role};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+
+type H = Harness<'static, Native>;
+
+/// A clap at 1000 ms (40%) over osu!'s normal sound at 70%, and that normal sound at 1500 ms (75%).
+fn setup(name: &str) -> (Scratch, H, usize, usize) {
+    let scratch = Scratch::new(name);
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+    let scene = h.state().scene.as_ref().unwrap();
+    let row = |family: &str| scene.lanes.iter().position(|l| l.family.as_deref() == Some(family) && l.hit_count > 0).unwrap();
+    let (normal, clap) = (row("soft-hitnormal"), row("soft-hitclap"));
+    assert!(h.state_mut().app.set_moment_volume_at_scoped(1000., 40, Some(&[clap])));
+    h.run_steps(2);
+    (scratch, h, normal, clap)
+}
+
+fn select(h: &mut H, from: f64, to: f64, row: usize) {
+    h.state_mut().app.select_box(from, to, &[row], false, None);
+    h.run_steps(3);
+}
+
+fn shown(h: &H) -> String {
+    h.get_by_role_and_label(Role::SpinButton, "Hit volume").accesskit_node().value().expect("a value")
+}
+
+fn volume(h: &H, ms: f64, row: usize) -> i32 {
+    let document = h.state().app.document().unwrap();
+    let lane = &document.composer.lanes[row];
+    document.composer.hitsounds().moments().iter().find(|m| m.time().ms() == ms).unwrap().hit_volume(lane)
+}
+
+fn type_volume(h: &mut H, text: &str) {
+    h.get_by_role_and_label(Role::SpinButton, "Hit volume").click();
+    h.run_steps(3);
+    replace_focused_text(h, text);
+    h.run_steps(1);
+}
+
+fn enter(h: &mut H) {
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+}
+
+#[test]
+fn the_strip_shows_and_changes_the_selected_hit_not_the_first_layer() {
+    let (_s, mut h, normal, clap) = setup("strip-selected-hit");
+    select(&mut h, 900., 1100., clap);
+    assert_eq!(shown(&h), "40%");
+    select(&mut h, 900., 1100., normal);
+    assert_eq!(shown(&h), "70%");
+    select(&mut h, 900., 1100., clap);
+    // The Inspector works on all lanes. The strip does not.
+    h.state_mut().app.set_selection_volume_scope(SelectionVolumeScope::AllLanes).unwrap();
+    h.run_steps(2);
+    type_volume(&mut h, "55");
+    enter(&mut h);
+    assert_eq!((volume(&h, 1000., clap), volume(&h, 1000., normal)), (55, 70));
+    assert_eq!(shown(&h), "55%");
+}
+
+#[test]
+fn different_volumes_read_mixed_until_one_is_entered() {
+    let (_s, mut h, normal, _) = setup("strip-mixed");
+    select(&mut h, 900., 1600., normal);
+    assert_eq!(shown(&h), "Mixed");
+    let both = |h: &H| (volume(h, 1000., normal), volume(h, 1500., normal));
+    let before = both(&h);
+    assert_eq!(before, (70, 75));
+    h.get_by_role_and_label(Role::SpinButton, "Hit volume").click();
+    h.run_steps(3);
+    enter(&mut h);
+    assert_eq!(both(&h), before, "Enter without a number changes nothing");
+    // The lowest volume, typed on purpose, counts too.
+    type_volume(&mut h, "70");
+    enter(&mut h);
+    assert_eq!(both(&h), (70, 70));
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(both(&h), before, "one step");
+}
+
+#[test]
+fn a_number_typed_for_one_hit_never_reaches_another() {
+    let (_s, mut h, normal, clap) = setup("strip-stale");
+    let now = |h: &H| (volume(h, 1000., clap), volume(h, 1000., normal));
+    select(&mut h, 900., 1100., clap);
+    type_volume(&mut h, "90");
+    // One hit at the same time, as before.
+    select(&mut h, 900., 1100., normal);
+    assert_eq!(shown(&h), "70%");
+    enter(&mut h);
+    assert_eq!(now(&h), (40, 70));
+
+    // The Inspector's field, between two hits that also have the same volume.
+    assert!(h.state_mut().app.set_moment_volume_at_scoped(1000., 70, Some(&[clap])));
+    select(&mut h, 900., 1100., clap);
+    h.get_by_role_and_label(Role::TextInput, "Hit volume").click();
+    h.run_steps(2);
+    replace_focused_text(&mut h, "90");
+    h.run_steps(1);
+    select(&mut h, 900., 1100., normal);
+    enter(&mut h);
+    assert_eq!(now(&h), (70, 70));
+
+    // Leaving the field with Escape drops the number.
+    type_volume(&mut h, "20");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(now(&h), (70, 70));
+}
+
+#[test]
+fn a_drum_name_does_not_hide_the_osu_sound() {
+    let (_s, mut h, normal, _) = setup("strip-drum-name");
+    h.get_by_label("Drums").click();
+    h.run_steps(3);
+    settle_jobs(&mut h, "Drums");
+    h.run_steps(3);
+    select(&mut h, 900., 1100., normal);
+    let n = h.state();
+    let row = n.lanes.rows.iter().find(|r| r.names(normal)).expect("the row of the normal sound");
+    let tip = row.caption.clone().unwrap_or_default();
+    assert!(tip.starts_with("Soft") && tip.contains("Normal"), "{:?}: {tip}", row.name);
+    assert!(h.query_by_label("Skin · Normal").is_some(), "the strip names the osu! sound under {:?}", row.name);
+}

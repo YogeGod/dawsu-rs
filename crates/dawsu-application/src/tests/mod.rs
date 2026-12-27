@@ -2,6 +2,7 @@ use crate::*;
 use dawsu_test_support::Scratch;
 use std::time::{Duration, Instant};
 
+mod assigned_names;
 mod async_song_decode;
 mod autosave;
 pub(crate) mod cut_off;

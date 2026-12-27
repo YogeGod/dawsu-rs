@@ -598,6 +598,24 @@ pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentit
     (lane_order, backing_slots)
 }
 
+/// The name a row gets by itself: its sound, or for a row that is named after a file, the file it
+/// plays now. `slot` is what the row stands for and stays the same when another sample goes on it.
+pub(crate) fn automatic_lane_name(hits: &dawsu_hitsounding::Hitsounds, lane: &SampleIdentity, slot: &SampleIdentity) -> String {
+    match (slot, hits.lane(lane).map(|lane| &lane.source)) {
+        (SampleIdentity::File(_), Some(LaneSource::File(file))) if lane != slot => file.clone(),
+        _ => lane_name(slot),
+    }
+}
+
+/// Whether `file` has the name dawsu! gives a sample it has no better name for
+/// (`dawsu-sample-<12 hex digits>-<n>.wav`): the name it came from is not kept anywhere.
+pub fn original_name_unknown(file: &str) -> bool {
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_ascii_lowercase();
+    stem.strip_prefix("dawsu-sample-").and_then(|rest| rest.split_once('-')).is_some_and(|(hash, number)| {
+        hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    })
+}
+
 pub fn assign_sample(app: &mut Application, expected_map: &Path, expected_lane_key: &str, path: PathBuf, mapset: bool) -> Result<(), String> {
     let document = app.document().ok_or("Open a difficulty first.")?;
     let lane = document.composer.lanes.get(app.active_lane()).ok_or("Choose an active lane.")?;
@@ -628,7 +646,7 @@ pub fn lane_add_candidate_list(app: &Application, map: &Path) -> Result<Vec<(Sam
     Ok(candidates
         .into_iter()
         .map(|lane| {
-            let name = lane_name(model.lane_slot(&lane).unwrap_or(&lane));
+            let name = automatic_lane_name(model, &lane, model.lane_slot(&lane).unwrap_or(&lane));
             let key = scene_lane_key(&lane);
             (lane, key, name)
         })

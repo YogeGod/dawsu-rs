@@ -74,6 +74,7 @@ mod sample_editor_d2_d3;
 mod sample_editor_steps;
 mod save_options;
 mod selection_and_keys;
+mod selection_strip;
 pub(crate) mod shared_base_sound_sets;
 mod slider_samples_lanes;
 mod snap_objects_mode;

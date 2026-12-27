@@ -224,7 +224,7 @@ impl Application {
                 let replacement = if req.effects {
                     self.replace_lane_with_new_version(lane_row, sample, groups.as_ref())?
                 } else {
-                    self.replace_lane_with_staged(lane_row, sample, groups.as_ref())?
+                    self.replace_lane_with_edited(lane_row, sample, groups.as_ref())?
                 };
                 // Fader and effects belong to a sound: the new one gets those that are not in it.
                 let new = self.lane_plays(&replacement);

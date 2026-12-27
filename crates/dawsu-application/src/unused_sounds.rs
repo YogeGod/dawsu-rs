@@ -221,7 +221,7 @@ impl Application {
             .filter(|lane| document.composer.deletable(lane) == Ok(0) && !hits.bodies().iter().any(|body| body.playable_lanes().any(|played| played == **lane)))
             .map(|lane| {
                 let slot = hits.lane_slot(lane).unwrap_or(lane);
-                UnusedLane { lane: lane.clone(), label: crate::lane_edit::lane_label(document, slot), needed_to_start: empty && default_mode_skin_lane(slot) }
+                UnusedLane { lane: lane.clone(), label: crate::lane_edit::lane_label(document, lane), needed_to_start: empty && default_mode_skin_lane(slot) }
             })
             .collect();
         Ok(UnusedSoundsRequest {

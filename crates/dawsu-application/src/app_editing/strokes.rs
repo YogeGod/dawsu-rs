@@ -312,6 +312,18 @@ impl Application {
         }
     }
 
+    /// Gives the selected hits `volume`, whatever lanes the Inspector's volume controls work on.
+    pub fn set_selected_hits_volume(&mut self, volume: i32) {
+        if self.jobs.busy || self.is_stroke_open() {
+            return;
+        }
+        if self.doc_session.document.as_mut().is_some_and(|d| d.composer.volume_for_selected_hits(volume, false)) {
+            self.sync_audio();
+            self.bump_view_revision();
+            self.refresh_recovery_edit();
+        }
+    }
+
     pub fn set_moment_volume_at_scoped(&mut self, ms: f64, value: i32, volume_lanes: Option<&[usize]>) -> bool {
         if self.jobs.busy || self.is_stroke_open() {
             return false;

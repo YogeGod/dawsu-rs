@@ -73,6 +73,25 @@ pub struct SelectionSummary {
     #[serde(rename = "playbackSummary", skip_serializing_if = "Option::is_none")]
     pub playback_summary: Option<MomentPlaybackSummary>,
     pub start: f64,
+    /// The lowest and highest volume of the selected hits themselves, muted ones too.
+    #[serde(skip)]
+    pub volumes: (i32, i32),
+    /// The volume of the earliest selected hit, the lowest one when several start together.
+    #[serde(skip)]
+    pub first_volume: i32,
+    /// The scene rows of the selected hits, from top to bottom.
+    #[serde(skip)]
+    pub rows: Vec<usize>,
+    /// Changes with the selection and the open map, so text typed for other hits can be dropped.
+    #[serde(skip)]
+    pub id: (u64, u64),
+    /// A volume edit also reaches hits that are not selected: osu!'s own sounds at one time share
+    /// one volume in the default hitsound mode.
+    #[serde(skip)]
+    pub shares_volume: bool,
+    /// A selected hit plays a file dawsu! made on a Save or an Export.
+    #[serde(skip)]
+    pub rendered: bool,
 }
 
 pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a SampleIdentity)>) -> Option<SelectionSummary> {
@@ -82,12 +101,18 @@ pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a
     let mut selected_moments = HashSet::new();
     let mut sets = HashSet::new();
     let mut has_custom_file = false;
+    let mut volumes = (i32::MAX, i32::MIN);
+    let mut first_volume = i32::MAX;
     for (index, lane) in selection {
         let Some(moment) = hits.moments().get(index).filter(|moment| moment.has_hit(lane)) else {
             continue;
         };
         count += 1;
-        start = start.min(moment.time().ms());
+        let (time, volume) = (moment.time().ms(), moment.hit_volume(lane));
+        if time < start || (time == start && volume < first_volume) {
+            (start, first_volume) = (time, volume);
+        }
+        volumes = (volumes.0.min(volume), volumes.1.max(volume));
         selected_moments.insert(index);
         if moment.place() != Place::NoObject {
             anchored.insert(index);
@@ -155,7 +180,22 @@ pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a
         }
         count => format!("{count} object moments"),
     };
-    Some(SelectionSummary { count, object, slider_body: None, playback_summary: None, start, sample_set, additions, has_custom_file })
+    Some(SelectionSummary {
+        count,
+        object,
+        slider_body: None,
+        playback_summary: None,
+        start,
+        sample_set,
+        additions,
+        has_custom_file,
+        volumes,
+        first_volume,
+        rows: Vec::new(),
+        id: (0, 0),
+        shares_volume: false,
+        rendered: false,
+    })
 }
 
 fn standard_skin_name(set: SampleSet, sound: Sound) -> String {
@@ -174,7 +214,28 @@ pub(crate) fn build_view_selection<'a>(
     let mut selection = summary(hits, selected.iter().copied())?;
     selection.playback_summary = moment_playback_for_app(app, hits, selected.iter().copied(), listen_muted);
     selection.slider_body = doc.selected_slider_body_index();
+    let composer = &doc.composer;
+    let lanes: HashSet<_> =
+        selected.iter().filter(|(index, lane)| hits.moments().get(*index).is_some_and(|m| m.has_hit(lane))).map(|(_, lane)| *lane).collect();
+    selection.rows = composer.lanes.iter().enumerate().filter(|(_, lane)| lanes.contains(lane)).map(|(row, _)| row).collect();
+    selection.id = (app.document_generation(), composer.selected.version());
+    selection.rendered = lanes.iter().any(|lane| doc.is_rendered_lane(lane));
+    let skin = |lane: &SampleIdentity| dawsu_editor_composer::default_mode::is_default_skin_lane(hits, lane);
+    selection.shares_volume = composer.default_hitsound_mode
+        && selected.iter().any(|&(index, lane)| {
+            skin(lane) && hits.moments().get(index).is_some_and(|m| m.has_hit(lane) && m.hits().any(|other| skin(other) && !selected.contains(&(index, other))))
+        });
     Some(selection)
+}
+
+impl crate::Document {
+    /// Whether `lane` plays a file dawsu! made on a Save or an Export. No longer once the mapper put
+    /// another sample in its place.
+    pub(crate) fn is_rendered_lane(&self, lane: &SampleIdentity) -> bool {
+        (self.export_outputs.contains(lane) || self.recovered_outputs.contains(lane))
+            && !self.slot_overwrite_history.values().any(|(_, after)| after.lane == *lane)
+            && matches!(self.composer.hitsounds().lane(lane).map(|lane| &lane.source), Some(LaneSource::File(file)) if self.pending.get(file).is_none())
+    }
 }
 
 /// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest

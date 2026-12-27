@@ -121,14 +121,17 @@ impl Default for ChangeVolumeState {
 pub(crate) struct SliderKey {
     pub count: usize,
     pub start_bits: u64,
+    /// Which selection it is: other hits can have the same count, start and volumes.
+    pub selection: (u64, u64),
     pub range: (i32, i32),
+    pub first: i32,
 }
 
 /// Draft state kept across frames for the Selection Inspector.
 #[derive(Default)]
 pub struct SelectionState {
     pub(crate) start: Option<String>,
-    pub(crate) start_key: Option<(Option<PathBuf>, u64)>,
+    pub(crate) start_key: Option<(Option<PathBuf>, u64, (u64, u64))>,
     pub(crate) slider_draft: Option<i32>,
     pub(crate) slider_key: Option<SliderKey>,
     /// The Volume field's text while it is being typed, and the selection it belongs to.
@@ -204,7 +207,7 @@ fn volume_entry(
     busy: bool,
     label: egui::Id,
 ) {
-    let Some(shown) = earliest_selected_volume(lanes) else { return };
+    let shown = earliest_selected_volume(lanes).unwrap_or(key.first);
     if state.vol_key != Some(key) {
         state.vol_key = Some(key);
         state.vol_text = None;
@@ -238,6 +241,7 @@ fn volume_entry(
 }
 
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
+#[cfg(test)]
 pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
     let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
     volumes.fold(None, |range, v| Some(range.map_or((v, v), |(lo, hi): (i32, i32)| (lo.min(v), hi.max(v)))))
@@ -373,7 +377,7 @@ pub fn show(
                 ui.add_space(if spacious { 17. } else { 12. });
             }
             // Start timestamp + Move.
-            let start_key = (path.clone(), selection.start.to_bits());
+            let start_key = (path.clone(), selection.start.to_bits(), selection.id);
             if state.start_key.as_ref() != Some(&start_key) {
                 state.start_key = Some(start_key);
                 state.start = Some(clock(selection.start));
@@ -441,49 +445,52 @@ pub fn show(
                 });
             };
             // Volume row: readout (+ MIDI velocity in Drums), inline Audition, −5 / +5, and volume slider.
-            let volume_range = selected_volume_range(lanes);
-            if let Some((lo, hi)) = volume_range {
-                let key = SliderKey { count: selection.count, start_bits: selection.start.to_bits(), range: (lo, hi) };
-                if state.slider_key != Some(key) {
-                    state.slider_key = Some(key);
-                    state.slider_draft = None;
-                }
-                let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
-                let shown = format_volume_readout(lo, hi, state.slider_draft);
-                let inline = spacious && !slim && !drums && ui.available_width() >= 208.;
-                let label = ui
-                    .horizontal(|ui| {
-                        let title = RichText::new("Hit volume").size(12.0).color(p.secondary);
-                        let label = if inline { ui.add_sized(vec2(60., 24.), egui::Label::new(title).halign(egui::Align::Min)) } else { ui.label(title) };
-                        if inline {
-                            volume_controls(ui, app, state, key, label.id);
-                        } else {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if drums {
-                                    let velocity = osu_volume_to_midi_velocity(slider_val);
-                                    ui.monospace(format!("{shown} · V{velocity}"))
-                                        .on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
-                                } else {
-                                    ui.label(RichText::new(&shown).font(egui::FontId::monospace(12.)).color(p.text));
-                                }
-                            });
-                        }
-                        label.id
-                    })
-                    .inner;
-                if inline && lo != hi {
-                    ui.monospace(shown);
-                } else if !inline && !slim {
-                    ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
-                }
-                let ev = hit_volume_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
-                if ev.dragging {
-                    state.slider_draft = Some(ev.value);
-                }
-                if ev.committed {
-                    state.slider_draft = None;
-                    commit_volume_slider(app, lanes, scope_mode, lo, hi, ev.value);
-                }
+            let (lo, hi) = selection.volumes;
+            let key = SliderKey {
+                count: selection.count,
+                start_bits: selection.start.to_bits(),
+                selection: selection.id,
+                range: (lo, hi),
+                first: selection.first_volume,
+            };
+            if state.slider_key != Some(key) {
+                state.slider_key = Some(key);
+                state.slider_draft = None;
+            }
+            let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
+            let shown = format_volume_readout(lo, hi, state.slider_draft);
+            let inline = spacious && !slim && !drums && ui.available_width() >= 208.;
+            let label = ui
+                .horizontal(|ui| {
+                    let title = RichText::new("Hit volume").size(12.0).color(p.secondary);
+                    let label = if inline { ui.add_sized(vec2(60., 24.), egui::Label::new(title).halign(egui::Align::Min)) } else { ui.label(title) };
+                    if inline {
+                        volume_controls(ui, app, state, key, label.id);
+                    } else {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if drums {
+                                let velocity = osu_volume_to_midi_velocity(slider_val);
+                                ui.monospace(format!("{shown} · V{velocity}")).on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
+                            } else {
+                                ui.label(RichText::new(&shown).font(egui::FontId::monospace(12.)).color(p.text));
+                            }
+                        });
+                    }
+                    label.id
+                })
+                .inner;
+            if inline && lo != hi {
+                ui.monospace(shown);
+            } else if !inline && !slim {
+                ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
+            }
+            let ev = hit_volume_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
+            if ev.dragging {
+                state.slider_draft = Some(ev.value);
+            }
+            if ev.committed {
+                state.slider_draft = None;
+                commit_volume_slider(app, lanes, scope_mode, lo, hi, ev.value);
             }
 
             // Separate, aligned rows for the sample set and the three additions.
@@ -526,6 +533,10 @@ pub fn show(
             if let Some(playback) = selection.playback_summary.as_ref() {
                 crate::inspector_playback_summary::show_playback_summary(ui, playback);
             }
+            if selection.rendered {
+                ui.label(RichText::new("File made by dawsu!. Hit volume changes the whole file.").size(10.5).color(p.secondary))
+                    .on_hover_text(crate::timeline_info_line::RENDERED_TIP);
+            }
 
             // Subtle divider + core selection actions: Quantize… | Repeat… | Dup | Delete.
             let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -545,7 +556,7 @@ pub fn show(
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
                             ui.set_width(178.);
-                            if let Some(key) = state.slider_key.filter(|_| volume_range.is_some()) {
+                            if let Some(key) = state.slider_key {
                                 let label = ui.label("Hit volume").id;
                                 ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
                             }

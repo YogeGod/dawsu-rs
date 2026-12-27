@@ -117,7 +117,12 @@ fn drum_row(all: &[Row], drum: &DrumRowSnapshot) -> Option<Row> {
     // lanes" keep their osu! lane color, so Ctrl+Alt+wheel stays visible on them too.
     let colour = if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() };
     let lanes: Vec<&Row> = members.iter().map(|&m| &all[m]).collect();
-    Some(Row { name: drum.name.clone().unwrap_or_else(|| lane.name.clone()), colour, ..joined(lane, &lanes).0 })
+    // A drum's name says nothing about the osu! sound under it, so the name's tip does.
+    let caption = drum.name.as_ref().map(|_| match &lane.caption {
+        Some(sample) => format!("{} · {} · {sample}", lane.set, lane.name),
+        None => format!("{} · {}", lane.set, lane.name),
+    });
+    Some(Row { name: drum.name.clone().unwrap_or_else(|| lane.name.clone()), colour, caption, ..joined(lane, &lanes).0 })
 }
 
 /// `lane` with the hits of `lanes` on it in time order, and which of `lanes` each hit came from.
