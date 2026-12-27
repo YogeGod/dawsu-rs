@@ -397,7 +397,7 @@ impl Application {
                         }
                     }
                 }
-                hits.set_lane_hidden(sec, true);
+                hits.hide_lane_by_hand(sec);
             }
         });
         composer.selected.replace(selected);

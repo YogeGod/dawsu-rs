@@ -193,6 +193,7 @@ pub(crate) fn load(
         // Keep verified output-only files in Add Lane. Preserve explicit layout
         // choices and bindings. restore_hidden_lanes also protects every occupied slot.
         let mut hide: Vec<_> = hidden.into_iter().flatten().filter_map(|key| project::lane_identity(key)).collect();
+        let saved_count = hide.len();
         let hits = document.composer.hitsounds();
         let bound = export_lanes::bound(hits);
         let by_layout = export_lanes::Kept::by_layout(document.lane_layout.as_ref());
@@ -206,7 +207,16 @@ pub(crate) fn load(
             let kept = export_lanes::Kept::by(&project.settings, hits.lanes());
             hide.extend(document.export_outputs.iter().filter(|lane| !bound.contains(lane) && !kept.has(lane)).cloned());
         }
-        document.composer.history.update_external(|hits| hits.restore_hidden_lanes(hide.iter().cloned()));
+        document.composer.history.update_external(|hits| {
+            hits.restore_hidden_lanes(hide.iter().cloned());
+            // Undo of Show must still know the original choice after a session write omits it.
+            // Leave occupied and remapped slots under restore_hidden_lanes' protection.
+            for lane in &hide[..saved_count] {
+                if hits.lane_slot(lane).is_none() && hits.is_lane_hidden(lane) && document.export_outputs.contains(lane) {
+                    hits.hide_lane_by_hand(lane);
+                }
+            }
+        });
     }
     crate::colors::restore_colors_on_open(&mut document, project.as_ref().map(|p| &p.settings));
     // With no saved choice, a diff named as Generate names it ("Hitsounds", "Hitsounds 2") is a

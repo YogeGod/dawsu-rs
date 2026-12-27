@@ -35,6 +35,7 @@ pub(super) fn verified<'a>(
     for stem in files.iter().filter_map(|name| audio_stem(name)) {
         *stems.entry(stem).or_default() += 1;
     }
+    let owned = owned_hashes(&record);
     let mut found = BTreeSet::new();
     for lane in lanes {
         if cancel() {
@@ -44,7 +45,7 @@ pub(super) fn verified<'a>(
         if !is_slider_identity(&lane.identity)
             && pending.get(name).is_none()
             && audio_stem(name).is_some_and(|stem| stems.get(&stem) == Some(&1))
-            && let Some(expected) = owned_hash(&record, name)
+            && let Some(expected) = owned.get(&name.to_ascii_lowercase()).copied().flatten()
             && is_unchanged(&root, name, expected)
         {
             found.insert(lane.identity.clone());
@@ -67,10 +68,13 @@ fn audio_stem(name: &str) -> Option<String> {
     [".wav", ".mp3", ".ogg"].iter().find_map(|ext| lower.strip_suffix(ext)).map(str::to_owned)
 }
 
-/// The recorded hash of `name`, when the record names it once.
-fn owned_hash<'a>(record: &'a ExportOwnershipManifest, name: &str) -> Option<&'a str> {
-    let mut named = record.owned_samples.iter().filter(|(owned, _)| owned.eq_ignore_ascii_case(name));
-    named.next().filter(|_| named.next().is_none()).map(|(_, hash)| hash.as_str())
+/// The recorded hashes by name in small letters. A name recorded twice has none.
+fn owned_hashes(record: &ExportOwnershipManifest) -> BTreeMap<String, Option<&str>> {
+    let mut hashes = BTreeMap::new();
+    for (name, hash) in &record.owned_samples {
+        hashes.entry(name.to_ascii_lowercase()).and_modify(|known| *known = None).or_insert(Some(hash.as_str()));
+    }
+    hashes
 }
 
 fn is_unchanged(root: &Path, name: &str, expected: &str) -> bool {
@@ -149,24 +153,17 @@ pub(super) fn record_choices(
     if outputs.is_empty() {
         return;
     }
-    let history = &document.composer.history;
     let hits = document.composer.hitsounds();
     let kept = Kept::by(settings, hits.lanes());
 
     if let Some(hidden) = &mut settings.hidden_lanes {
-        let mut inferred: Vec<_> = document.export_outputs.iter().filter(|lane| hits.is_lane_hidden(lane) && !kept.has(lane)).collect();
-        // One that was on the timeline before a step still done was hidden by the mapper. An undone
-        // step does not count. With so many edits since that Undo forgot the step and no session
-        // saved between, only the inferred reason is left: the row is in Add lane all the same.
-        for past in history.states().skip(1).take(history.position()) {
-            if inferred.is_empty() {
-                break;
-            }
-            if !past.hidden_lanes().eq(hits.hidden_lanes()) {
-                inferred.retain(|lane| past.is_lane_hidden(lane));
-            }
-        }
-        let inferred: BTreeSet<_> = inferred.into_iter().map(|lane| lane_key(lane).to_lowercase()).collect();
+        // A row that the mapper hid carries that mark, however many edits came after it.
+        let inferred: BTreeSet<_> = document
+            .export_outputs
+            .iter()
+            .filter(|lane| hits.is_lane_hidden(lane) && !hits.is_lane_hidden_by_hand(lane) && !kept.has(lane))
+            .map(|lane| lane_key(lane).to_lowercase())
+            .collect();
         hidden.retain(|key| !inferred.contains(&key.to_lowercase()) || saved_hidden.is_some_and(|saved| saved.contains(key)));
         if hidden.is_empty() && !always_list {
             settings.hidden_lanes = None;

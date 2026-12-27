@@ -263,6 +263,94 @@ fn shown_and_hidden_again_in_one_session_is_the_mappers_own_choice() {
 }
 
 #[test]
+fn rows_hidden_again_by_hand_stay_hidden_when_undo_has_forgotten_it() {
+    let (set, app, made) = exported("export-lanes-forgotten");
+    drop(app);
+    let mut app = set.start();
+    let plain = rows(&app);
+    let (by_hand, inferred) = (&made[..3], &made[3]);
+    app.show_lanes(&set.source, by_hand).unwrap();
+    assert_eq!(rows(&app).len(), 17);
+    // One by itself, the others together.
+    app.doc_session.document.as_mut().unwrap().composer.delete_lane(&by_hand[0]).unwrap();
+    assert_eq!(app.doc_session.document.as_mut().unwrap().composer.delete_lanes(&by_hand[1..]), []);
+    for step in ["undo", "undo", "redo", "redo"] {
+        app.command(step);
+    }
+    assert_eq!(rows(&app), plain);
+    // More edits than Undo keeps, and no session saved before them.
+    for _ in 0..300 {
+        let _ = app.doc_session.document.as_mut().unwrap().composer.history.apply::<(), ()>("Edit", false, |_| Ok(()));
+    }
+    app.save_session().unwrap();
+    let hidden = stored(&app).hidden_lanes.unwrap();
+    assert!(by_hand.iter().all(|lane| hidden.contains(&project::lane_key(lane))), "{hidden:?}");
+    assert!(!hidden.contains(&project::lane_key(inferred)), "only the open hid this one");
+    app.start_reload_from_disk("Reloaded", false);
+    wait(&mut app);
+    app.save_session().unwrap();
+    assert_eq!(rows(&app), plain, "after a reload");
+    drop(app);
+
+    // Nothing tells any more who made the files, so only the mapper's own choice hides a row.
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    let app = set.start();
+    assert!(by_hand.iter().all(|lane| !is_shown(&app, lane)));
+    assert!(is_shown(&app, inferred));
+}
+
+#[test]
+fn undoing_show_restores_an_earlier_sessions_hide_even_after_saving_the_shown_layout() {
+    let (set, app, made) = exported("export-lanes-undo-show");
+    drop(app);
+    let mut app = set.start();
+    let lane = &made[0];
+    let key = project::lane_key(lane);
+    app.show_lane(&set.source, lane).unwrap();
+    let version = app.document().unwrap().composer.history.version();
+    app.delete_lane(&set.source, lane, version).unwrap();
+    app.save_session().unwrap();
+    assert!(stored(&app).hidden_lanes.unwrap().contains(&key));
+    drop(app);
+
+    let mut app = set.start();
+    app.show_lane(&set.source, lane).unwrap();
+    app.save_session().unwrap();
+    assert!(stored(&app).hidden_lanes.is_none_or(|hidden| !hidden.contains(&key)));
+    app.command("undo");
+    assert!(!is_shown(&app, lane));
+    app.save_session().unwrap();
+    assert!(stored(&app).hidden_lanes.unwrap().contains(&key), "Undo restores the deliberate hide from the earlier session");
+    drop(app);
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    assert!(!is_shown(&set.start(), lane));
+}
+
+#[test]
+fn merging_generated_lanes_keeps_the_secondary_hidden_after_ownership_expires() {
+    let (set, app, made) = exported("export-lanes-merge");
+    drop(app);
+    let mut app = set.start();
+    app.show_lanes(&set.source, &made[..2]).unwrap();
+    let row = |lane: &SampleIdentity| app.document().unwrap().composer.lanes.iter().position(|l| l == lane).unwrap();
+    let (primary, secondary) = (row(&made[0]), row(&made[1]));
+    let mut groups = crate::drum_view::DrumRowGroups::default();
+    groups.sounds.insert(primary, vec![primary, secondary]);
+    let sound = crate::lane_edit::stage_sample_bytes("wav", wave(1800)).unwrap();
+    app.replace_lane_with_staged(primary, sound, Some(&groups)).unwrap();
+    assert!(!is_shown(&app, &made[1]));
+    app.command("undo");
+    assert!(is_shown(&app, &made[1]));
+    app.command("redo");
+    app.save_session().unwrap();
+    let key = project::lane_key(&made[1]);
+    assert!(stored(&app).hidden_lanes.unwrap().contains(&key), "merging rows was a deliberate choice");
+    drop(app);
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    assert!(!is_shown(&set.start(), &made[1]));
+}
+
+#[test]
 fn a_sample_added_right_after_its_export_stays_a_row() {
     let (set, mut app, made) = exported("export-lanes-just-made");
     let plain = rows(&app);
