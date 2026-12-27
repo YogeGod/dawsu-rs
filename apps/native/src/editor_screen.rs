@@ -101,6 +101,7 @@ impl Native {
         crate::perf_probe::probe_end!(zones_probe);
         match zone_outcome.inspector_ask {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
+            Some(inspector::Ask::SwitchDifficulty(path)) => self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip()),
             Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
             Some(inspector::Ask::Copy) => {
                 if !self.app.is_busy()
@@ -147,7 +148,7 @@ impl Native {
                 let ask = if panel_row { compact_ask } else { strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) };
                 match ask {
                     Some(strip::Ask::NewHs) => self.inspector.open_hs_starter(&self.app),
-                    Some(strip::Ask::Open(path)) => self.app.request_open(path),
+                    Some(strip::Ask::Open(path)) => self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip()),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
                     Some(strip::Ask::Capture) if self.app.shared_base_status().has_base => self.shared_base.confirm(shared_base::Ask::Capture),
                     Some(strip::Ask::Capture) => toasts::show(match self.app.shared_base_capture_current() {
@@ -259,6 +260,8 @@ impl Native {
             if zoomed || (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
                 self.app.set_viewport(self.view.start_ms, self.view.ms_per_px.recip(), self.app.row_height());
             }
+            // A switch that waits for a question or for its file takes the view of its last frame here.
+            self.app.note_switch_view(self.view.start_ms, self.view.ms_per_px.recip());
             self.mixer_rect = self.view.mixer_rect;
             crate::perf_probe::probe!(diag_probe = "editor.mixer+diagnostics");
             if let Some(mr) = self.mixer_rect {

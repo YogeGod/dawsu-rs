@@ -229,7 +229,7 @@ impl Application {
         self.record_output_save(parts.join(" "));
         if let Some(path) = self.shell.pending_open.take() {
             // Edits made while it saved get the question again.
-            self.request_open(path);
+            self.resume_open(path);
         }
     }
 

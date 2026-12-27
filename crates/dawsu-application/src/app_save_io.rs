@@ -18,6 +18,7 @@ mod save;
 pub(crate) use save::loose_rows;
 mod save_done;
 mod session;
+pub(crate) mod switch;
 
 pub use load::problem_description;
 #[cfg(test)]

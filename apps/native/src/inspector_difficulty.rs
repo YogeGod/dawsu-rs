@@ -46,7 +46,7 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
             let short = crate::strip::label(difficulty);
             let current = path.as_deref() == Some(difficulty.as_path());
             if ui.selectable_label(current, short).on_hover_text(full).clicked() && !current {
-                app.request_open(difficulty.clone());
+                asked = Some(Ask::SwitchDifficulty(difficulty.clone()));
             }
         }
     });

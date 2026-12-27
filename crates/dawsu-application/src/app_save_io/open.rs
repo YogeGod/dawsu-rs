@@ -1,4 +1,4 @@
-use super::{load, recorded_pending};
+use super::{load, recorded_pending, switch::Switch};
 use crate::app_state::Loaded;
 use crate::export::transaction::settle::Look;
 use crate::open_project::{Belongs, Choice, Found, OpenFailed};
@@ -11,9 +11,18 @@ use std::sync::{Arc, Mutex, mpsc};
 
 impl Application {
     pub fn request_open(&mut self, path: PathBuf) {
-        if self.open_after_export(path.clone()) || self.is_mapset_busy() {
+        self.begin_open(path, None);
+    }
+
+    pub(super) fn begin_open(&mut self, path: PathBuf, switch: Option<Switch>) {
+        if self.open_after_export(path.clone()) {
+            self.doc_session.switch = switch;
             return;
         }
+        if self.is_mapset_busy() {
+            return;
+        }
+        self.doc_session.switch = switch;
         self.remember_vst3_instruments();
         if self.asks_before_opening(&path) {
             self.shell.pending_open = Some(path);
@@ -162,8 +171,9 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        let is_live_reload = preserve.is_some();
-        if !is_live_reload {
+        // Both can leave the open difficulty where it is, so what it still loads goes on.
+        let keeps_loading = preserve.is_some() || self.start_switch(&source);
+        if !keeps_loading {
             self.stop();
         }
         self.cancel_controller_stroke();
@@ -172,7 +182,7 @@ impl Application {
         }
         self.jobs.cancel.store(true, Ordering::Relaxed);
         self.jobs.cancel = Arc::new(AtomicBool::new(false));
-        if !is_live_reload {
+        if !keeps_loading {
             self.jobs.song_cancel.store(true, Ordering::Relaxed);
             self.jobs.song_cancel = Arc::new(AtomicBool::new(false));
             self.jobs.song_job = None;
@@ -341,6 +351,7 @@ impl Application {
             self.jobs.song_loading = false;
             self.jobs.song_job = None;
             self.editor_view.pending_locators = None;
+            self.switched_song_settled();
         }
         self.shell.status = "Cancelling…".into();
         self.bump_view_revision();

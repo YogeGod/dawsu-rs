@@ -74,6 +74,7 @@ impl Application {
                 self.jobs.song_loading = false;
                 self.jobs.pending_play_on_song = false;
                 self.editor_view.pending_locators = None;
+                self.switched_song_settled();
                 self.bump_view_revision();
             }
             None => {}
@@ -119,6 +120,7 @@ impl Application {
                 self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
                 self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
                 self.project_open_stopped();
+                self.doc_session.switch = None;
                 self.bump_view_revision();
                 None
             }
@@ -222,6 +224,7 @@ impl Application {
                     // An external edit can reorder the sample lanes. Preserve the
                     // logical slot, not the outgoing document's row number.
                     let reload_slot = preserve.as_ref().and_then(|_| self.active_lane_slot());
+                    let passage = if preserve.is_none() && !same { self.take_passage(&path, loaded.song_path.as_deref()) } else { None };
                     self.doc_session.document = Some(loaded.document);
                     if let Some(document) = &mut self.doc_session.document {
                         document.silent_hitnormals = self.shell.preferences.silent_hitnormals;
@@ -271,6 +274,7 @@ impl Application {
                         self.jobs.song_cancel.store(true, Ordering::Relaxed);
                         self.jobs.song_job = None;
                         self.jobs.song_loading = false;
+                        self.jobs.switched_song_ms = None;
                         self.jobs.pending_play_on_song = false;
                         self.editor_view.pending_locators = None;
                         self.playback.song = None;
@@ -441,6 +445,9 @@ impl Application {
                         }
                         self.spawn_song_decode(song_path);
                     }
+                    if let Some(passage) = passage {
+                        self.land_on(passage);
+                    }
                     if let Some(stem_path) = loaded.stem_path
                         && self.playback.drum_stem_path.as_ref() != Some(&stem_path)
                     {
@@ -490,6 +497,7 @@ impl Application {
                 }
                 JobResult::Open(_, _, _, Err(failed)) => {
                     let Some(e) = self.project_open_failed(failed) else { return };
+                    self.doc_session.switch = None;
                     if self.doc_session.restore.reopening {
                         self.restore_failed_open(e);
                         return;

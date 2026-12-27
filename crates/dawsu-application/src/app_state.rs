@@ -187,6 +187,7 @@ pub(crate) struct DocSessionState {
     pub(crate) revert_requested: bool,
     pub(crate) external_osu_changed: bool,
     pub(crate) keep_edits: Option<crate::app_save_io::KeepEdits>,
+    pub(crate) switch: Option<crate::app_save_io::switch::Switch>,
     pub(crate) lost_sliders: Option<crate::app_save_io::LostSliders>,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
@@ -356,6 +357,8 @@ pub(crate) struct JobsState {
     pub(crate) song_job: Option<mpsc::Receiver<JobResult>>,
     pub(crate) song_cancel: Arc<AtomicBool>,
     pub(crate) song_generation: u64,
+    /// The song's length after a switch to another difficulty with it, while it loads again.
+    pub(crate) switched_song_ms: Option<f64>,
     pub(crate) jobs: Option<mpsc::Receiver<JobResult>>,
     /// The running cleanup of unused sample files, which keeps `busy` set until close or open
     /// stops waiting for it.

@@ -82,6 +82,7 @@ mod snap_objects_mode;
 mod song_object_wer;
 mod start_prefs;
 pub(crate) mod start_songs_height;
+mod switch_difficulty;
 #[cfg(feature = "beta-helper")]
 pub(crate) mod test_helper;
 #[cfg(feature = "test-helper")]
