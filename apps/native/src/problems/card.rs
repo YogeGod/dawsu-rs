@@ -52,7 +52,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application) {
         ui.spacing_mut().item_spacing.y = 2.0;
         let busy = app.is_busy();
         ui.horizontal(|ui| {
-            let title = format!("Save check · {} of {count}", index + 1);
+            let check = if app.problems_are_from_last_save() { "Last Save" } else { "Save check" };
+            let title = format!("{check} · {} of {count}", index + 1);
             ui.label(RichText::new(title).size(12.5).family(crate::theme::semi_family()).color(p.warning));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Close").clicked() {

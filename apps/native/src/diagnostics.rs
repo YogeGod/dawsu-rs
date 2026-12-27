@@ -138,19 +138,30 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
         } else {
             0.0
         };
-        let mut galley = ui.painter().layout_no_wrap(full_badge, crate::theme::semibold(10.0), colour);
+        let mut galley = ui.painter().layout_no_wrap(full_badge.clone(), crate::theme::semibold(10.0), colour);
         if total > 0 && galley.size().x + 10.0 + nav_reserve > ui.available_width() {
             galley = ui.painter().layout_no_wrap(format!("{total}"), crate::theme::semibold(10.0), colour);
         }
         let pill_w = (galley.size().x + 10.0).min(ui.available_width().max(0.0));
         if pill_w > 4.0 {
             let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
-            let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), egui::Sense::hover());
+            let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), if total > 0 { egui::Sense::click() } else { egui::Sense::hover() });
             ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
+            if total > 0 {
+                crate::controls::focus_ring(ui, pill, &response);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full_badge));
+                // The same step as Next issue.
+                if response.clicked() {
+                    outcome.step = Some(true);
+                }
+            }
             ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
             response.on_hover_text(format!(
-                "On this timeline: {} from the Save check, {} hits with no object, {} objects with no hit. The bottom bar counts only the Save check.",
-                diag.problem_count, diag.orphaned_count, diag.empty_count
+                "On this timeline: {} from the Save check, {} hits with no object, {} objects with no hit. The bottom bar counts only the Save check.{}",
+                diag.problem_count,
+                diag.orphaned_count,
+                diag.empty_count,
+                if total > 0 { " Click to go to the next one." } else { "" }
             ));
             #[cfg(test)]
             outcome.widget_rects.push(("badge", pill));

@@ -15,7 +15,7 @@ use eframe::egui::{self, RichText, Stroke};
 use std::cell::Cell;
 
 /// What the volume of a hit means when dawsu! made its file.
-pub(crate) const RENDERED_TIP: &str = "dawsu! made this file on a Save or an Export. It can hold several sounds, each with a volume of its own already in it.\nHit volume is how loud the whole file plays: 100% does not mean its sounds were at 100%.\nThe file does not say which sounds are in it. The difficulty you exported from has them.";
+pub(crate) const RENDERED_TIP: &str = "dawsu! made this file during Save or Export. It can hold several sounds, each with its own volume.\n100% plays the file at its saved level. To adjust the individual sounds, return to the source difficulty.";
 
 fn format_clock(ms: f64) -> String {
     let clamped = ms.max(0.0).round() as u64;
@@ -55,14 +55,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             ui.separator();
 
             // Painted: the field itself has this name for a screen reader.
-            let title = ui.painter().layout_no_wrap("Hit volume".into(), egui::FontId::proportional(10.5), p.muted);
+            let file = sel.is_some_and(|s| s.rendered && s.rows.len() == 1);
+            let label = if file { "File playback" } else { "Hit volume" };
+            let title = ui.painter().layout_no_wrap(label.into(), egui::FontId::proportional(10.5), p.muted);
             let (at, _) = ui.allocate_exact_size(title.size(), egui::Sense::hover());
             ui.painter().galley(at.min, title, p.muted);
             match sel {
-                Some(sel) => volume_field(ui, app, sel, busy),
+                Some(sel) => volume_field(ui, app, sel, busy, label),
                 None => {
                     ui.label(RichText::new("—").size(11.0).color(p.muted));
                 }
+            }
+            if file {
+                ui.label(RichText::new("Source volumes are already mixed in").size(10.5).color(p.secondary)).on_hover_text(RENDERED_TIP);
             }
             ui.separator();
 
@@ -81,33 +86,36 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 
 /// The volume of the selected hits. A drag or Enter gives them all one volume, in one Undo step;
 /// anything else drops what was typed.
-fn volume_field(ui: &mut egui::Ui, app: &mut Application, sel: &SelectionSummary, busy: bool) {
+fn volume_field(ui: &mut egui::Ui, app: &mut Application, sel: &SelectionSummary, busy: bool, label: &'static str) {
     let (lo, hi) = sel.volumes;
     // Another selection gets another field, so nothing typed for the old one reaches it.
     ui.push_id(("info-line-volume", sel.id), |ui| {
         let draft_id = ui.make_persistent_id("draft");
         let draft = ui.data(|d| d.get_temp::<i32>(draft_id));
         let mut volume = draft.unwrap_or(sel.first_volume);
-        let typed = Cell::new(false);
+        let valid = Cell::new(false);
         let field = egui::DragValue::new(&mut volume)
             .range(0..=100)
             .speed(0.5)
+            // Parse the final text only. Clearing a digit must not keep that digit as a draft.
+            .update_while_editing(false)
             .custom_formatter(|value, _| if draft.is_none() && lo != hi { "Mixed".into() } else { format!("{value:.0}%") })
             .custom_parser(|text| {
-                let value = text.trim().trim_end_matches('%').trim_end().parse::<f64>().ok().filter(|v| v.is_finite());
-                typed.set(typed.get() || value.is_some());
+                let text = text.trim();
+                let value = text.strip_suffix('%').unwrap_or(text).trim_end().parse::<f64>().ok().filter(|v| v.is_finite());
+                valid.set(value.is_some());
                 value
             });
         let field = crate::controls::add_enabled(ui, !busy, field).on_hover_text(volume_tip(app, sel));
-        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label("Hit volume"));
+        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(label));
         let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let changed = draft.is_some() || typed.get() || field.changed();
-        if (entered || field.drag_stopped()) && changed {
+        let changed = draft.is_some() || field.changed();
+        if (entered && valid.get()) || (field.drag_stopped() && changed) {
             app.set_selected_hits_volume(volume);
         }
-        if changed && (field.dragged() || field.has_focus()) && !field.drag_stopped() {
+        if changed && field.dragged() {
             ui.data_mut(|d| d.insert_temp(draft_id, volume));
-        } else if !field.dragged() && !field.has_focus() {
+        } else if draft.is_some() {
             ui.data_mut(|d| d.remove::<i32>(draft_id));
         }
     });

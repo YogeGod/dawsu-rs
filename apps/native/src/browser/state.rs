@@ -14,6 +14,7 @@ use dawsu_application::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_application::sample_tags::SampleTagStore;
 use dawsu_application::{Application, view::SceneSnapshot};
 use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::LaneSource;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -263,10 +264,12 @@ pub(crate) fn rows_current(app: &Application, state: &Browser) -> bool {
         && source.key.active_root == resolve_location_root(app, &state.location).ok()
 }
 
-/// The lane row that has `file` now.
+/// The lane row that plays `file` now.
 pub(crate) fn lane_row(app: &Application, state: &Browser, file: &str) -> Option<usize> {
     let id = state.source.as_ref()?.lane_ids.get(file)?;
-    app.document()?.composer.lanes.iter().position(|lane| lane == id)
+    let composer = &app.document()?.composer;
+    let plays = &composer.hitsounds().lane(id)?.source;
+    matches!(plays, LaneSource::File(sample) if sample == file).then(|| composer.lanes.iter().position(|lane| lane == id))?
 }
 
 /// Scans the place, rebuilds what changed and returns the frame's view of the place. Never blocks:

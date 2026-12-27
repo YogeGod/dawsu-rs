@@ -234,3 +234,183 @@ fn a_file_dawsu_made_is_marked_until_another_sample_takes_its_place() {
     fx.app.doc_session.document.as_mut().unwrap().pending.replace_in_place("made.wav", &wave(3)).unwrap();
     assert!(!row(&fx.app, &made).rendered && !summary(&fx.app).rendered);
 }
+
+/// Saves, closes the only session on the mapset and opens the map again.
+fn save_and_restart(fx: &mut Fx) {
+    save_through_summary(&mut fx.app, fx.scratch.path("backups"));
+    let (data, projects) = (fx.app.shell.data_root.clone(), fx.app.doc_session.project_root.clone());
+    fx.app = Application::headless();
+    fx.app.shell.data_root = data;
+    fx.app.doc_session.project_root = projects;
+    open(&mut fx.app, fx.map.clone());
+}
+
+/// The one row of `slot` can be seen, plays `file` with the sound `value`, and has `hits` hits.
+#[track_caller]
+fn assert_plays(fx: &Fx, slot: &SampleIdentity, file: &str, value: i16, hits: usize) {
+    assert_eq!(row(&fx.app, slot).sample.as_deref(), Some(file));
+    let doc = fx.app.document().unwrap();
+    let model = doc.composer.hitsounds();
+    let lane = playing(&fx.app, slot);
+    assert!(!model.is_lane_hidden(&lane), "{lane:?} can be seen");
+    assert_eq!(model.moments().iter().filter(|m| m.has_hit(&lane)).count(), hits, "hits on {lane:?}");
+    let path = doc.pending.get(file).map_or_else(|| fx.map.with_file_name(file), |kept| kept.path.clone());
+    assert_eq!(std::fs::read(path).unwrap(), wave(value), "the sound of {file}");
+}
+
+/// The lane whose sound the row of `slot` plays now.
+fn playing(app: &Application, slot: &SampleIdentity) -> SampleIdentity {
+    let hits = app.document().unwrap().composer.hitsounds();
+    hits.lane_slots().find(|(_, to)| *to == slot).map_or_else(|| slot.clone(), |(from, _)| from.clone())
+}
+
+/// `snare_a.wav` got another sample before it was ever saved, so after the restart only the row
+/// still has its name: there is no file and no claim.
+fn fixture_with_a_name_only_the_row_has(name: &str) -> Fx {
+    let mut fx = fixture(name);
+    let snare = fx.snare.clone();
+    assign(&mut fx, &snare, "snare_electronic_b.wav");
+    save_and_restart(&mut fx);
+    let doc = fx.app.document().unwrap();
+    assert!(!fx.map.with_file_name("snare_a.wav").exists() && !doc.pending.taken_names().contains("snare_a.wav"));
+    assert_plays(&fx, &snare, "snare_electronic_b.wav", 9000, 2);
+    fx
+}
+
+#[test]
+fn the_first_sample_goes_back_on_its_row_after_a_restart() {
+    let mut fx = fixture_with_a_name_only_the_row_has("assigned-back");
+    let slot = fx.snare.clone();
+    let before = volumes(&fx.app);
+    let lane = playing(&fx.app, &slot);
+    assign(&mut fx, &lane, "snare_a.wav");
+    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+    fx.app.command("undo");
+    assert_plays(&fx, &slot, "snare_electronic_b.wav", 9000, 2);
+    fx.app.command("redo");
+    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+    save_and_restart(&mut fx);
+    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+    assert_eq!(volumes(&fx.app), before);
+}
+
+#[test]
+fn a_sample_named_after_another_row_leaves_that_row_alone() {
+    let mut fx = fixture_with_a_name_only_the_row_has("assigned-elsewhere");
+    let slot = fx.snare.clone();
+    std::fs::write(fx.scratch.path("kick.wav"), wave(3000)).unwrap();
+    let kick = fx.app.add_lane_from_file(&fx.map, &fx.scratch.path("kick.wav")).unwrap();
+    fx.app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| hits.add_hit_with_volume(MomentId(1), kick.clone(), 80));
+    assign(&mut fx, &kick, "snare_a.wav");
+    let check = |fx: &Fx, file: &str, value: i16| {
+        assert_plays(fx, &kick, file, value, 1);
+        assert_plays(fx, &slot, "snare_electronic_b.wav", 9000, 2);
+    };
+    check(&fx, "snare_a-2.wav", 5000);
+    fx.app.command("undo");
+    check(&fx, "kick.wav", 3000);
+    fx.app.command("redo");
+    check(&fx, "snare_a-2.wav", 5000);
+    save_and_restart(&mut fx);
+    check(&fx, "snare_a-2.wav", 5000);
+    // A new row of that name is another row too.
+    let third = fx.app.add_lane_from_file(&fx.map, &fx.scratch.path("snare_a.wav")).unwrap();
+    assert_eq!(third, SampleIdentity::File("snare_a-3.wav".into()));
+    check(&fx, "snare_a-2.wav", 5000);
+}
+
+#[test]
+fn a_made_up_name_a_row_still_has_is_not_given_away() {
+    let mut fx = fixture("assigned-made-up-name");
+    let slot = fx.snare.clone();
+    let sound = |value| crate::lane_edit::stage_sample_bytes("wav", wave(value)).unwrap();
+    let index = |app: &Application, lane: &SampleIdentity| app.document().unwrap().composer.lanes.iter().position(|l| l == lane).unwrap();
+    let at = index(&fx.app, &slot);
+    let made_up = fx.app.replace_lane_with_staged(at, sound(1234), None).unwrap();
+    let SampleIdentity::File(first) = &made_up else { panic!("{made_up:?}") };
+    // As a map from an earlier version has it: the row itself stands for the made-up name.
+    let mut hits = fx.app.document().unwrap().composer.hitsounds().clone();
+    hits.restore_lane_slots([(SampleIdentity::File("snare_electronic_b.wav".into()), made_up.clone())]);
+    hits.bind_lane_slot(slot.clone(), made_up.clone());
+    let document = fx.app.doc_session.document.as_mut().unwrap();
+    document.composer.history.update_external(|h| *h = hits.clone());
+    document.pending.release(first);
+    let next = crate::layers::create_backing(document, &made_up, "wav", &wave(1234), false, false).unwrap();
+    assert_ne!(&next, first);
+    assert!(next.ends_with("-2.wav"), "{next}");
+}
+
+/// The difficulty of another mapper: a soft clap with index 2, whose file nobody made.
+fn sibling_with_index_2(fx: &Fx) -> PathBuf {
+    let sibling = fx.map.with_file_name("sibling.osu");
+    std::fs::write(&sibling, sample_osu("Sibling", &["256,192,1000,1,8,2:2:2:70:"])).unwrap();
+    sibling
+}
+
+fn plays(map: &Path) -> String {
+    let file = dawsu_osu_format::OsuFile::read(std::fs::read(map).unwrap()).file;
+    let files = crate::pending::listing(map.parent().unwrap(), &Default::default()).unwrap();
+    format!("{:?}", dawsu_hitsounding::rules::answer(&file, &files))
+}
+
+#[test]
+fn a_missing_sample_in_a_sibling_keeps_its_fallback_across_extensions() {
+    let fx = fixture("assigned-missing-extension");
+    let sibling = fx.map.with_file_name("sibling.osu");
+    std::fs::write(&sibling, sample_osu("Sibling", &["256,192,1000,1,0,0:0:0:70:Ghost.ogg"])).unwrap();
+    let before = plays(&sibling);
+    for stem in ["ghost", "ghost.ogg"] {
+        let (name, _) = crate::layers::create_custom_file_name(fx.app.document().unwrap(), stem, "wav", &wave(1234)).unwrap();
+        std::fs::write(fx.map.with_file_name(&name), wave(1234)).unwrap();
+        assert_eq!(plays(&sibling), before, "the other difficulty must not start playing {name}");
+    }
+}
+
+#[test]
+fn a_standard_row_keeps_its_number_when_it_is_only_a_logical_slot() {
+    let mut fx = fixture("assigned-standard-slot");
+    let clap = |index| standard(SampleSet::Soft, Hitsound::Clap, index);
+    let doc = fx.app.doc_session.document.as_mut().unwrap();
+    let allocate = |doc: &Document| crate::layers::create_backing(doc, &clap(0), "wav", &wave(42), true, false).unwrap();
+    assert_eq!(allocate(doc), "soft-hitclap.wav");
+    doc.composer.history.update_external(|hits| hits.bind_lane_slot(fx.snare.clone(), clap(1)));
+    assert_ne!(allocate(doc), "soft-hitclap.wav");
+}
+
+#[test]
+fn an_assigned_hitclap_file_does_not_play_in_other_difficulties() {
+    let mut fx = fixture("assigned-bare-name");
+    let slot = fx.snare.clone();
+    // The file is written as it is only where it is the one sound of a hit.
+    fx.app.doc_session.document.as_mut().unwrap().composer.apply("Only the snare", |hits| {
+        for n in [0, 1] {
+            let others: Vec<_> = hits.moments()[n].hits().filter(|lane| **lane != slot).cloned().collect();
+            others.iter().for_each(|lane| hits.remove_hit(MomentId(n), lane));
+        }
+    });
+    let sibling = sibling_with_index_2(&fx);
+    let (bytes, before) = (std::fs::read(&sibling).unwrap(), plays(&sibling));
+    std::fs::write(fx.scratch.path("HitClap.wav"), wave(9000)).unwrap();
+    assign(&mut fx, &slot, "HitClap.wav");
+    save_and_restart(&mut fx);
+    assert_eq!(std::fs::read(&sibling).unwrap(), bytes);
+    assert_eq!(plays(&sibling), before, "the other difficulty sounds as it did");
+    assert_eq!(std::fs::read(fx.map.with_file_name("HitClap-2.wav")).unwrap(), wave(9000), "written into the mapset");
+    assert_plays(&fx, &slot, "HitClap-2.wav", 9000, 2);
+}
+
+#[test]
+fn no_new_file_gets_a_name_osu_falls_back_to() {
+    let fx = fixture("assigned-bare-names");
+    let doc = fx.app.document().unwrap();
+    for stem in ["hitnormal", "HitWhistle", "hitfinish", "HITCLAP", "sliderslide", "SliderWhistle", "slidertick"] {
+        for ext in ["wav", "ogg", "mp3"] {
+            let (name, hashed) = crate::layers::create_custom_file_name(doc, stem, ext, b"sound").unwrap();
+            assert_eq!((name, hashed), (format!("{stem}-2.{ext}"), false));
+        }
+    }
+    // osu! never looks for these.
+    for free in ["hitclap2", "my hitclap", "clap"] {
+        assert_eq!(crate::layers::create_custom_file_name(doc, free, "wav", b"sound").unwrap().0, format!("{free}.wav"));
+    }
+}

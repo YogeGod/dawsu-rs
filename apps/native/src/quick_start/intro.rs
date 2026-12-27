@@ -22,7 +22,7 @@ pub(crate) fn steps() -> Vec<TourStep> {
             TourTarget::OverviewSelected,
             CardSide::Right,
             "This is the difficulty you opened",
-            "Each row shows one difficulty and its hitsounds. The highlighted row is the difficulty you chose.",
+            "Each row shows one difficulty and its hitsounds. Choose Next or press Enter to continue.",
             "picked-difficulty",
         ),
         step(

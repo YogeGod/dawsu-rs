@@ -8,6 +8,8 @@ mod follow;
 mod hs_diff;
 mod keep_edits;
 pub(crate) use keep_edits::{KeepEdits, LostSliders, Merged};
+mod last_save;
+pub(crate) use last_save::{CheckedSave, LastSaves};
 mod load;
 mod midi_and_instruments;
 mod moved;

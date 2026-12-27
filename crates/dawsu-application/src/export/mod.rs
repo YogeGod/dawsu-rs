@@ -76,6 +76,7 @@ mod tests {
     mod last_export_tests;
     mod left_out_tests;
     mod osz_tests;
+    mod sample_notes_tests;
     mod slider_start_tests;
     mod transaction_tests;
     mod unsaved_source_tests;

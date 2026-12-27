@@ -398,6 +398,7 @@ pub(crate) fn load(
         };
     let undo_legacy = crate::original_snapshot::undo_legacy(data_root, &mapset);
     Ok(Loaded {
+        checked_save: None,
         snapshot_ready,
         undo_legacy,
         document,

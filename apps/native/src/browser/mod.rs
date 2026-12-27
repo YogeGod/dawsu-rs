@@ -19,7 +19,7 @@ use crate::browser_preview::PreviewFooterState;
 use crate::browser_table::{DragContext, RowData, TableEvent, TableState};
 use dawsu_application::browser_query::BrowserFilters;
 use dawsu_application::media_facets::{Role, RoleSource};
-use dawsu_application::media_pool::{AudioCodec, MediaLocation, resolve_importable_sample};
+use dawsu_application::media_pool::{AudioCodec, MediaLocation};
 use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection};
 use dawsu_application::media_pool_wave::MAX_MEDIA_POOL_FILES;
 use dawsu_application::sample_tags::TagsState;
@@ -108,8 +108,8 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
 pub fn apply_drop(app: &mut Application, browser: &mut Browser, map: &Path, drop: SampleDrop) -> Result<(), String> {
     match drop {
         SampleDrop::Mapset { lane, path } => {
-            let canonical = resolve_importable_sample(app, &MediaLocation::Mapset, &path)?;
-            dawsu_application::presentation::assign_sample(app, map, &lane, canonical, false)
+            let source = actions::import_source(app, &MediaLocation::Mapset, &path)?;
+            dawsu_application::presentation::assign_sample(app, map, &lane, source.path, false)
         }
         SampleDrop::Library { lane, root, path } => {
             let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, &root)?;
@@ -234,6 +234,8 @@ pub struct Browser {
     pub(crate) name_order: bool,
     /// Puts the cursor in the docked search field on the next frame.
     pub(crate) focus_search: bool,
+    /// Add lane opened this library for this document. Changing places or reopening ends the visit.
+    pub(crate) adding: Option<u64>,
     pub(crate) source_gen: u64,
     pub(crate) query_cache: Option<state::QueryCache>,
     #[cfg(test)]
@@ -265,8 +267,13 @@ pub struct Browser {
 }
 
 impl Browser {
+    fn adding_lanes(&self, app: &Application) -> bool {
+        self.adding == Some(app.document_generation()) && matches!(self.location, MediaLocation::HitsoundLibrary)
+    }
+
     pub(crate) fn switch_location(&mut self, next: MediaLocation) {
         self.location = next;
+        self.adding = None;
         self.selected_key = None;
         self.selected_keys.clear();
         self.visible_picks = 0;
@@ -516,6 +523,7 @@ pub(crate) fn list(
     let truncated = source.truncated;
     let budget = if truncated { budget - 18.0 } else { budget };
     let display_names = &source.names;
+    let adding = state.adding_lanes(app);
     let view = if wide { &mut state.wide } else { &mut state.docked };
     let focused = if wide { &mut state.window_row_focused } else { &mut state.row_focused };
     let event = crate::browser_table::show(
@@ -540,6 +548,7 @@ pub(crate) fn list(
             row_focused: focused,
             wide,
             data: RowData {
+                adding,
                 facets: &source.facets,
                 tags: &cache.tags,
                 roles: &cache.result.roles,
@@ -650,7 +659,8 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
 
         notes,
     };
-    if let Some(action) = crate::browser_preview::show(ui, preview_snap.as_ref(), footer) {
+    let card = if state.adding_lanes(app) { crate::browser_preview::show_add_first } else { crate::browser_preview::show };
+    if let Some(action) = card(ui, preview_snap.as_ref(), footer) {
         actions::handle_preview_action(app, scene, state, action);
     }
 }

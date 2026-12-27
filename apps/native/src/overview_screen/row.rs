@@ -129,7 +129,8 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
     if place.open > 0.5 {
         let area = Rect::from_min_max(pos2(names.left(), places.names_bottom), pos2(places.lanes_left, names.bottom()));
         if st.selected.as_ref() == Some(&diff.path) {
-            let shown = Rect::from_min_max(names.min, area.max).intersect(ui.clip_rect());
+            // The first step points at the name. Keep the buttons below it dim until their own step.
+            let shown = Rect::from_min_max(names.min, pos2(area.right(), area.top() - 4.0)).intersect(ui.clip_rect());
             crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::OverviewSelected, shown);
         }
         ask = buttons(ui, cx, st, diff, &integrity, area).or(ask);

@@ -522,7 +522,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
 }
 
 /// Where Export saves, what it does not save and the first warning, right above the button.
-fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[String], has_fold: bool) {
+fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) {
     let source = export.for_map.clone().unwrap_or_default();
     let folder = written::hitsound_only_folder(app.data_root(), &source, export.choices.hitsound_only_dir.as_deref());
     let folder = crate::prompts::display_path(&folder.to_string_lossy());

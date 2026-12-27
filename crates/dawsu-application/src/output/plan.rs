@@ -206,6 +206,7 @@ pub(crate) fn generate_report_for_version(
         starter: None,
         hs_mode_targets: vec![target],
         sample_warnings: Vec::new(),
+        sample_notes: Vec::new(),
         export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
         tick_writes: Default::default(),
         verification: Default::default(),
@@ -245,6 +246,7 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
                 starter: None,
                 hs_mode_targets: vec![target_path],
                 sample_warnings: Vec::new(),
+                sample_notes: Vec::new(),
                 export_index_schema: Default::default(),
                 tick_writes: Default::default(),
                 verification: Default::default(),
@@ -359,6 +361,7 @@ pub(crate) fn export_report(
         starter: None,
         hs_mode_targets: base.hs_mode_targets,
         sample_warnings: Vec::new(),
+        sample_notes: Vec::new(),
         export_index_schema: merged_schema,
         tick_writes: Default::default(),
         verification: Default::default(),

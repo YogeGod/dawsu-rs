@@ -43,32 +43,77 @@ pub(super) fn create_backing(
 ) -> Result<String, String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
-    let (mut indexes, mut references) = reservations(root, &files)?;
+    let (mut indexes, references) = reservations(root, &files)?;
+    let references = backing_names(document, references, extension);
     if !drum {
         indexes.extend(document.pending.taken_indexes());
     }
-    references.extend(document.pending.taken_names());
     let name = match *lane {
-        SampleIdentity::Standard { set, sound, .. } => next_numbered(document, &files, &indexes, &references, set, sound, extension, allow_index_one, drum)?,
+        SampleIdentity::Standard { set, sound, .. } => {
+            for name in &references {
+                if let Some(SampleIdentity::Standard { set: s, sound: h, index }) = named_sample(name)
+                    && s == set
+                    && h == sound
+                {
+                    indexes.insert(index.get());
+                }
+            }
+            next_numbered(document, &files, &indexes, set, sound, extension, allow_index_one, drum)?
+        }
         SampleIdentity::File(_) => {
             let hash = dawsu_foundation::digest::sha256_hex(bytes);
             (1..=u32::MAX)
                 .map(|i| format!("dawsu-sample-{}-{i}.{extension}", &hash[..12]))
-                .find(|name| !references.contains(name) && find_case_insensitive(&files, name).is_none())
+                .find(|name| !references.contains(&name.to_lowercase()) && find_case_insensitive(&files, name).is_none())
                 .ok_or("No safe sample name is available in this mapset.")?
         }
     };
     Ok(name)
 }
 
+/// A row retains its original slot after replacement, even if its file is gone. Protect that slot
+/// and its backing throughout Undo and Redo. These extra names are for allocation only, never cleanup.
+fn backing_names(document: &Document, mut names: BTreeSet<String>, extension: &str) -> BTreeSet<String> {
+    names.extend(document.pending.taken_names());
+    let mut rows = std::collections::HashSet::new();
+    for hits in document.composer.history.states() {
+        let shown = hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| !hits.is_lane_hidden(lane));
+        rows.extend(shown.chain(hits.lane_slots().flat_map(|(source, slot)| [source, slot])));
+    }
+    names.extend(rows.into_iter().filter_map(|row| match row {
+        SampleIdentity::File(name) => Some(name.replace('\\', "/")),
+        SampleIdentity::Standard { set, sound, index } => dawsu_hitsounding::rules::sample_file_name(*set, *sound, *index),
+    }));
+    // Legacy lookup tries the given name and its stem, both directly and with a sound extension.
+    // A missing "kick.ogg" can therefore start playing "kick.wav" or even "kick.ogg.wav".
+    let mut reserved = BTreeSet::new();
+    for name in names {
+        let name = name.rsplit('/').next().unwrap_or(&name).to_lowercase();
+        if let Some((stem, _)) = name.rsplit_once('.') {
+            reserved.insert(stem.to_owned());
+            reserved.insert(format!("{stem}.{extension}"));
+        }
+        reserved.insert(format!("{name}.{extension}"));
+        reserved.insert(name);
+    }
+    reserved
+}
+
+/// Whether `name` is a bare osu! sound such as `hitclap.wav` or `slidertick.ogg`. osu! falls back to
+/// it from every custom index without a file of its own, so it would play in other difficulties.
+fn bare_osu_name(name: &str) -> bool {
+    matches!(read_sample_file_name(&format!("normal-{name}")), Some(SampleIdentity::Standard { index, .. }) if index.get() == 1)
+}
+
 /// Computes a collision-safe, non-standard custom sample filename for an external sample added as
-/// a new lane. Never collides with osu! standard `<set>-<sound>` names, `,`, `|`, `:`, existing
-/// disk/pending files, or `.osu`/`.osb` references. Returns `(file_name, used_hash_fallback)`.
+/// a new lane. Never collides with osu! standard `<set>-<sound>` names, the bare names osu! falls
+/// back to, `,`, `|`, `:`, existing disk/pending files, names rows have, or `.osu`/`.osb`
+/// references. Returns `(file_name, used_hash_fallback)`.
 pub(super) fn create_custom_file_name(document: &Document, source_stem: &str, extension: &str, bytes: &[u8]) -> Result<(String, bool), String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
-    let (_, mut references) = reservations(root, &files)?;
-    references.extend(document.pending.taken_names());
+    let (_, references) = reservations(root, &files)?;
+    let references = backing_names(document, references, extension);
 
     let sanitized: String = source_stem
         .trim()
@@ -81,7 +126,8 @@ pub(super) fn create_custom_file_name(document: &Document, source_stem: &str, ex
     let is_free_custom = |candidate: &str| {
         !candidate.is_empty()
             && !matches!(read_sample_file_name(candidate), Some(SampleIdentity::Standard { .. }))
-            && !references.contains(&candidate.to_ascii_lowercase())
+            && !bare_osu_name(candidate)
+            && !references.contains(&candidate.to_lowercase())
             && find_case_insensitive(&files, candidate).is_none()
     };
 
@@ -116,7 +162,6 @@ fn next_numbered(
     document: &Document,
     files: &[String],
     reserved: &BTreeSet<u32>,
-    references: &BTreeSet<String>,
     set: dawsu_foundation::SampleSet,
     sound: dawsu_foundation::Sound,
     extension: &str,
@@ -125,10 +170,7 @@ fn next_numbered(
 ) -> Result<String, String> {
     let stem = lane_name(&SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) });
     if allow_index_one && !reserved.contains(&1) {
-        let index_one_taken = ["wav", "ogg", "mp3"].iter().any(|ext| {
-            let candidate = format!("{stem}.{ext}");
-            references.contains(&candidate.to_ascii_lowercase()) || find_case_insensitive(files, &candidate).is_some()
-        });
+        let index_one_taken = ["wav", "ogg", "mp3"].iter().any(|ext| find_case_insensitive(files, &format!("{stem}.{ext}")).is_some());
         if !index_one_taken {
             return Ok(format!("{stem}.{extension}"));
         }
@@ -138,7 +180,7 @@ fn next_numbered(
     if drum {
         // Other families may use the same number. Sibling maps reserve the whole index.
         let mut taken = reserved.clone();
-        for identity in lanes.chain(references.iter().filter_map(|name| named_sample(name))) {
+        for identity in lanes {
             if let SampleIdentity::Standard { set: s, sound: h, index } = identity
                 && s == set
                 && h == sound

@@ -247,6 +247,8 @@ impl Application {
         self.save_export.save_problem_review = false;
         self.save_export.output_problems.clear();
         self.save_export.output_problem_revision = Some((version, hs));
+        self.save_export.old_output_problems = false;
+        let last_saves = self.save_export.last_saves.clone();
         let label = if review { "Preparing Save review…" } else { "Compiling and saving…" };
         let progress = self.track_progress(label);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -280,7 +282,7 @@ impl Application {
             )
             .map(|mut plan| {
                 // The Save check lists what mastering could not fix; Save still goes through.
-                diagnostics.extend(crate::mix_notes::problems(&plan.mix_files.staged, &plan.out, &path));
+                diagnostics.extend(crate::mix_notes::problems(&plan.mix_files.staged, &plan.verify_expected, &path));
                 let settings = settings.map(|mut settings| {
                     settings.hs_circle_ownership = plan.ownership.clone();
                     // A sibling may still reserve a retired mix. Carry its hidden
@@ -309,7 +311,7 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound }
+                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound, last_saves }
             });
             let job = if review {
                 JobResult::SaveCheck { document_generation, version, path, hs, result: result.map(Box::new), diagnostics }
@@ -331,6 +333,7 @@ impl Application {
                             project: project.map(Box::new),
                             settings: None,
                             diagnostics,
+                            checked_save: None,
                         },
                         result: Err(error),
                     },
@@ -501,8 +504,11 @@ impl Application {
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.save_export.export.publishing = published.clone();
         let data = self.shell.data_root.clone();
+        let is_direct = direct.is_some();
         std::thread::spawn(move || {
             let result = crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), direct).map(|(count, cleanup)| {
+                let made = if is_direct { super::export_lanes::made_by(&data, &plan) } else { Default::default() };
+                let published = crate::export::published::Published::list(published, &made);
                 if let Some(root) = project_root.as_deref() {
                     for path in &plan.hs_mode_targets {
                         if let Ok(mut proj) = project::Project::load(root, None, path)

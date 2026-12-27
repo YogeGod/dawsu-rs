@@ -1,4 +1,4 @@
-use super::{load, recorded_pending, switch::Switch};
+use super::{export_lanes, load, recorded_pending, switch::Switch};
 use crate::app_state::Loaded;
 use crate::export::transaction::settle::Look;
 use crate::open_project::{Belongs, Choice, Found, OpenFailed};
@@ -132,6 +132,7 @@ impl Application {
             return;
         };
         let path = d.path.clone();
+        let rows = export_lanes::kept_on_reload(d);
         let song_path = d.file.general("AudioFilename").and_then(|name| d.path.parent().and_then(|folder| safe_child(folder, &name).ok()));
         let preserve = ReloadPreserve {
             position_ms: self.position_ms(),
@@ -147,8 +148,9 @@ impl Application {
             snap_mode: d.composer.snap_mode,
             snap_enabled: d.composer.snap_enabled,
             spacing: d.composer.spacing,
-            hidden_lanes: d.composer.hitsounds().hidden_lanes().cloned().collect(),
-            lanes: d.composer.hitsounds().lanes().iter().map(|lane| lane.identity.clone()).collect(),
+            hidden_lanes: rows.hidden,
+            hidden_by_hand: rows.hidden_by_hand,
+            lanes: rows.lanes,
         };
         self.doc_session.external_osu_changed = false;
         self.doc_session.keep_edits = None;
@@ -207,6 +209,7 @@ impl Application {
         let data_root = self.shell.data_root.clone();
         let imports = self.shell.data_root.join("imports");
         let here = self.project_place();
+        let last_saves = self.save_export.last_saves.clone();
         let search = self.search_for_earlier_work(&source, preserve.as_ref());
         let legacy_root = here.roots.as_ref().and_then(|roots| roots.legacy.clone());
         let progress = JobProgress { label: "Opening the project…", unit: "files", current: Arc::new(Mutex::new(None)) };
@@ -317,6 +320,8 @@ impl Application {
                         return Err(error.into());
                     }
                 };
+                let doc = &loaded.document;
+                loaded.checked_save = last_saves.check(&doc.path, &doc.last_synced_sha256, doc.hs_mode, doc.composer.hitsounds(), &cancelled);
                 loaded.warnings.extend(found.warning);
                 loaded.belongs = found.belongs;
                 if let (Some(text), Ok(Look::Nothing)) = (&moved.marker, &loaded.cut_off) {
@@ -333,7 +338,10 @@ impl Application {
                 });
                 Ok(loaded)
             })();
-            let _ = send.send(JobResult::Open(outgoing, keep_settings, preserve, result.map(Box::new)));
+            let opened = result.is_ok();
+            if send.send(JobResult::Open(outgoing, keep_settings, preserve, result.map(Box::new))).is_err() || !opened || cancelled() {
+                return;
+            }
             // Housekeeping of dawsu!'s data folder, after the open so it never delays it.
             pending::prune_kept_copies(&data_root, project_root.as_deref(), pending::PRUNE_MIN_AGE);
             pending::cap_removed_samples(&data_root, std::time::Duration::from_secs(pending::REMOVED_SAMPLES_DAYS * 24 * 3600), pending::REMOVED_SAMPLES_BYTES);

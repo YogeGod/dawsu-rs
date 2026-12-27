@@ -27,6 +27,7 @@ pub(crate) fn browse_library(ctx: &egui::Context, app: &mut Application, state: 
     state.query.reset_filters();
     state.filters.clear();
     state.focus_search = true;
+    state.adding = app.document().map(|_| app.document_generation());
     app.update_preferences(|p| {
         p.show_browser = true;
         p.right_zone_tab = "media".into();

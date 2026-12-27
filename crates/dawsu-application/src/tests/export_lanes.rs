@@ -527,6 +527,137 @@ fn without_certain_proof_a_row_stays_visible() {
     assert_eq!(std::fs::read(&file).unwrap(), sample);
 }
 
+#[test]
+fn a_name_written_twice_in_the_record_proves_nothing() {
+    let (set, app, made) = exported("export-lanes-duplicate-key");
+    drop(app);
+    let record = manifest_path(&set.data(), set.folder());
+    let good = std::fs::read_to_string(&record).unwrap();
+    let owned = load_manifest(&set.data(), set.folder()).owned_samples;
+    let name = file_of(&made[0]);
+    // The wrong hash first and the right one last, which is the one a plain map keeps.
+    let start = good.find("\"ownedSamples\"").unwrap();
+    let start = start + good[start..].find('{').unwrap() + 1;
+    let twice = format!("{}\"{name}\":\"{}\",{}", &good[..start], "0".repeat(64), &good[start..]);
+    std::fs::write(&record, &twice).unwrap();
+    assert_eq!(load_manifest(&set.data(), set.folder()).owned_samples, owned, "Export itself reads it as before");
+
+    let app = set.start();
+    assert!(is_shown(&app, &made[0]));
+    assert!(made[1..].iter().all(|lane| !is_shown(&app, lane)), "the other names are certain");
+    drop(app);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), twice, "a look changes no record");
+}
+
+#[test]
+fn a_reload_keeps_the_mappers_choices_and_checks_the_other_rows_again() {
+    for forced in [false, true] {
+        let (set, app, made) = exported(if forced { "export-lanes-expired-forced" } else { "export-lanes-expired" });
+        drop(app);
+        let mut app = set.start();
+        let [hidden, shown, replaced, certain] = [&made[0], &made[1], &made[2], &made[3]];
+        app.show_lanes(&set.source, &made[..2]).unwrap();
+        let version = app.document().unwrap().composer.history.version();
+        app.delete_lane(&set.source, hidden, version).unwrap();
+        let reload = |app: &mut Application| {
+            app.start_reload_from_disk("Reloaded", forced);
+            wait(app);
+        };
+        let check = |app: &Application, visible: [bool; 4], when: &str| {
+            assert_eq!([hidden, shown, replaced, certain].map(|lane| is_shown(app, lane)), visible, "forced {forced}, {when}");
+        };
+        check(&app, [false, true, false, false], "before");
+
+        // One file is no longer what Export wrote.
+        std::fs::write(set.folder().join(file_of(replaced)), wave(123)).unwrap();
+        reload(&mut app);
+        check(&app, [false, true, true, false], "a replaced file");
+
+        // Now nothing tells who made any of them.
+        std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+        reload(&mut app);
+        check(&app, [false, true, true, true], "no record");
+        reload(&mut app);
+        app.save_session().unwrap();
+        let stored = stored(&app).hidden_lanes.unwrap_or_default();
+        let stored: Vec<_> = made.iter().filter(|lane| stored.contains(&project::lane_key(lane))).collect();
+        assert_eq!(stored, [hidden], "forced {forced}: only the mapper's own hide is saved");
+        drop(app);
+        check(&set.start(), [false, true, true, true], "after a restart");
+    }
+}
+
+#[test]
+fn a_forced_reload_carries_who_hid_a_row() {
+    let (set, app, made) = exported("export-lanes-forced-hand");
+    drop(app);
+    let mut app = set.start();
+    app.show_lane(&set.source, &made[0]).unwrap();
+    let version = app.document().unwrap().composer.history.version();
+    app.delete_lane(&set.source, &made[0], version).unwrap();
+    // Without a session saved before it, only the reload itself can carry the choice.
+    app.reload_from_disk();
+    wait(&mut app);
+    app.save_session().unwrap();
+    let hidden = stored(&app).hidden_lanes.unwrap_or_default();
+    assert_eq!(made.iter().filter(|lane| hidden.contains(&project::lane_key(lane))).collect::<Vec<_>>(), [&made[0]]);
+}
+
+#[test]
+fn only_samples_export_made_are_marked_as_made_by_it() {
+    let (set, mut app) = drawn("export-lanes-marked");
+    let [kick, snare] = ["Kick.wav", "snare_a.wav"].map(|name| SampleIdentity::File(name.into()));
+    // Alone on its circle, a sample plays as it is: Export copies the mapper's file.
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    composer.apply("Kick alone", |hits| {
+        let others: Vec<_> = hits.moments()[5].hits().cloned().collect();
+        others.iter().for_each(|lane| hits.remove_hit(MomentId(5), lane));
+        hits.add_hit_with_volume(MomentId(5), kick.clone(), 100);
+    });
+    export_to_all(&set, &mut app);
+    let marked = |app: &Application| app.document().unwrap().export_outputs.clone();
+    let raw = |app: &Application, when: &str| {
+        for lane in [&kick, &snare] {
+            assert!(!app.document().unwrap().is_rendered_lane(lane), "{lane:?} is the mapper's own, {when}");
+        }
+    };
+    assert!(set.folder().join("Kick.wav").is_file(), "{:?}", set.files().keys());
+    let document = app.document().unwrap();
+    assert!(document.files.contains(&"Kick.wav".to_owned()), "the folder watch skips it");
+    assert!(document.pending.get("Kick.wav").is_none(), "it no longer waits for a write");
+    raw(&app, "right after the write");
+    let made = marked(&app);
+    assert!(!made.is_empty(), "the new mixes are marked");
+    set.save(&mut app);
+
+    // A second Export uses the same files again, and they are still its own.
+    let files = set.files();
+    app.doc_session.document.as_mut().unwrap().export_outputs.clear();
+    export_to_all(&set, &mut app);
+    assert_eq!(marked(&app), made);
+    raw(&app, "after a second Export");
+    drop(app);
+    let app = set.start();
+    raw(&app, "after a restart");
+    assert!(made.is_subset(&marked(&app)), "the same check on the next open");
+    drop(app);
+
+    // Without the record they could be anyone's, although their sound fits.
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    let mut app = set.start();
+    app.request_export_preview(crate::ExportOptions { targets: app.export_targets(), ..crate::ExportOptions::default() }).unwrap();
+    until(&mut app, "the preview", |app| !app.export_status().running && !app.export_status().waiting);
+    assert!(app.export_status().preview.expect("a preview").plan.reused_mix_paths().next().is_some(), "Export uses files that are there");
+    export_to_all(&set, &mut app);
+    assert_eq!(marked(&app), BTreeSet::new());
+    raw(&app, "after using the files again");
+    // Nothing new was made: every sample was there before, with the same bytes.
+    let after = set.files();
+    let changed: Vec<_> = after.iter().filter(|(name, bytes)| name.ends_with(".wav") && files.get(*name) != Some(*bytes)).map(|(name, _)| name).collect();
+    let gone: Vec<_> = files.keys().filter(|name| !after.contains_key(*name)).collect();
+    assert_eq!((changed, gone), (Vec::<&String>::new(), Vec::<&String>::new()));
+}
+
 fn file_of(lane: &SampleIdentity) -> String {
     match lane {
         SampleIdentity::File(name) => name.clone(),

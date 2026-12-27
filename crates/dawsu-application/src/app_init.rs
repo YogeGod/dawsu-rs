@@ -214,6 +214,8 @@ impl Application {
                 pending_save_review: None,
                 output_problems: Vec::new(),
                 output_problem_revision: None,
+                old_output_problems: false,
+                last_saves: Default::default(),
                 problem_cursor: problems::ProblemCursor::default(),
                 save_problem_review: false,
                 sound_set_prompts: Vec::new(),

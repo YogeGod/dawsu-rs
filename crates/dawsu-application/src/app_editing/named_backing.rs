@@ -16,7 +16,8 @@ impl Application {
         let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
         self.add_new_sound(&name, &staged.bytes)?;
         self.register_samples(vec![(name, staged.clip)], false);
-        // As in `stage_backing`: the file itself is no row of its own.
+        // As in `stage_backing`: the file itself is no row of its own. The name is one no row has in
+        // any state Undo or Redo can reach, so this hides no row the mapper sees.
         let document = self.doc_session.document.as_mut().expect("open document");
         document.composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
         Ok(lane)

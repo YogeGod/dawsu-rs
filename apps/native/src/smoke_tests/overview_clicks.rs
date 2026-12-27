@@ -34,6 +34,38 @@ fn slow_double_click(harness: &mut Harness<'_, Native>, pos: egui::Pos2) {
 }
 
 #[test]
+fn a_menu_choice_in_overview_selects_the_difficulty_for_open_in_editor() {
+    let scratch = Scratch::new("ovc-menu");
+    let mut harness = open(&scratch, DEFAULT_SIZE, 0);
+    click_submenu_item(&mut harness, "Map", "Difficulty", "[Normal]");
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.mapset_overview_in_flight());
+    harness.run_steps(15);
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert_eq!(harness.state().overview.selected.as_deref().map(crate::strip::label).as_deref(), Some("Normal"));
+    harness.get_by_label(crate::overview_screen::row::OPEN).click();
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.overview.screen == Screen::Editor);
+    assert_eq!(crate::strip::label(&harness.state().app.document().unwrap().path), "Normal");
+}
+
+#[test]
+fn a_menu_choice_in_a_manually_opened_overview_selects_the_new_row() {
+    let scratch = Scratch::new("ovc-menu-manual");
+    let (_, hard) = overview_screen::four_diff_mapset(&scratch);
+    let mut h = build_harness(&scratch);
+    h.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
+    open_copied_map_to_overview(&mut h, hard);
+    assert_eq!(h.state().overview.screen, Screen::Editor);
+    h.get_by_label("Overview").click();
+    step_until(&mut h, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+    h.run_steps(15);
+    click_submenu_item(&mut h, "Map", "Difficulty", "[Normal]");
+    step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.mapset_overview_in_flight());
+    h.run_steps(15);
+    assert_eq!(h.state().overview.screen, Screen::Overview);
+    assert_eq!(h.state().overview.selected.as_deref().map(crate::strip::label).as_deref(), Some("Normal"));
+}
+
+#[test]
 fn a_double_click_opens_the_row_it_started_on() {
     // Over the names, where the buttons of the unfolded row come up, and at the foot of the lanes,
     // where the next row comes up.

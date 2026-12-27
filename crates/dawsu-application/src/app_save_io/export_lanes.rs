@@ -2,14 +2,16 @@
 //! filling the timeline, unless this difficulty uses or keeps them. Only the display changes: no
 //! file is touched, and what was only inferred here is never saved as the mapper's own choice.
 
-use crate::export::transaction::{settle, strict};
-use crate::export_manifest::{ExportOwnershipManifest, MANIFEST_VERSION};
+use crate::export::transaction::settle;
+use crate::export_manifest::{ExportOwnershipManifest, MANIFEST_VERSION, manifest_path};
+use crate::original_snapshot::recovery_set::optional;
 use crate::project::{self, LaneLayout, SessionSettings, lane_key};
 use crate::sample_watch::file_stamp;
-use crate::{Application, Document, pending::Pending, safe_child, sound_groups::is_slider_identity};
+use crate::{Application, Document, export::published::Published, output::WritePlan, pending::Pending, safe_child, sound_groups::is_slider_identity};
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
 use dawsu_hitsounding::drums::{lane_for_key, read_dawsudrum};
 use dawsu_hitsounding::{Hitsounds, Lane, LaneSource, rules::read_sample_file_name};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
@@ -27,7 +29,7 @@ pub(super) fn verified<'a>(
     let none = BTreeSet::new;
     let Ok(root) = mapset.canonicalize() else { return none() };
     let Some(record) = settled_record(data_root, &root) else { return none() };
-    if record.owned_samples.is_empty() {
+    if record.owned_samples.0.is_empty() {
         return none();
     }
     // The same name with other capitals or another ending: which file a row means is not certain.
@@ -55,12 +57,66 @@ pub(super) fn verified<'a>(
     if cancel() || settled_record(data_root, &root).as_ref() != Some(&record) { none() } else { found }
 }
 
-/// The export record, while no write to the mapset is running or was cut off.
-fn settled_record(data_root: &Path, root: &Path) -> Option<ExportOwnershipManifest> {
+/// The mixes of a finished Direct write that are Export's own, by the check that the next open makes.
+/// Reads and hashes files: only the write worker calls it.
+pub(super) fn made_by(data_root: &Path, plan: &WritePlan) -> BTreeSet<String> {
+    let Some(mapset) = plan.source.parent() else { return BTreeSet::new() };
+    let names: Vec<_> = plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect();
+    let lanes: Vec<_> = names.iter().map(|name| Lane { identity: identity_of(name), source: LaneSource::File(name.clone()) }).collect();
+    let own = verified(data_root, mapset, &plan.folder_listing_after_writes(), &Pending::default(), &lanes, &|| false);
+    names.into_iter().filter(|name| own.contains(&identity_of(name))).collect()
+}
+
+fn identity_of(name: &str) -> SampleIdentity {
+    read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.to_owned()))
+}
+
+/// The names and hashes as the export record lists them. A map would keep only the last hash of a
+/// name that is there twice.
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    #[serde(default)]
+    owned_samples: Listed,
+}
+
+#[derive(Default, PartialEq)]
+struct Listed(Vec<(String, String)>);
+
+impl<'de> Deserialize<'de> for Listed {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Names;
+        impl<'de> serde::de::Visitor<'de> for Names {
+            type Value = Listed;
+
+            fn expecting(&self, text: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                text.write_str("sample names with their hashes")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Listed, M::Error> {
+                let mut names = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    names.push(entry);
+                }
+                Ok(Listed(names))
+            }
+        }
+        from.deserialize_map(Names)
+    }
+}
+
+/// The export record, while no write to the mapset is running or was cut off. Only for what the
+/// timeline shows: Export reads its record itself.
+fn settled_record(data_root: &Path, root: &Path) -> Option<Record> {
     if settle::is_unsettled(data_root, root) {
         return None;
     }
-    strict(data_root, root).ok().filter(|record| record.version == MANIFEST_VERSION)
+    let bytes = optional(&manifest_path(data_root, root)).ok()??;
+    let whole: ExportOwnershipManifest = serde_json::from_slice(&bytes).ok()?;
+    if whole.version != MANIFEST_VERSION {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn audio_stem(name: &str) -> Option<String> {
@@ -69,15 +125,15 @@ fn audio_stem(name: &str) -> Option<String> {
 }
 
 /// The recorded hashes by name in small letters. A name recorded twice has none.
-fn owned_hashes(record: &ExportOwnershipManifest) -> BTreeMap<String, Option<&str>> {
+fn owned_hashes(record: &Record) -> BTreeMap<String, Option<&str>> {
     let mut hashes = BTreeMap::new();
-    for (name, hash) in &record.owned_samples {
+    for (name, hash) in &record.owned_samples.0 {
         hashes.entry(name.to_ascii_lowercase()).and_modify(|known| *known = None).or_insert(Some(hash.as_str()));
     }
     hashes
 }
 
-fn is_unchanged(root: &Path, name: &str, expected: &str) -> bool {
+pub(super) fn is_unchanged(root: &Path, name: &str, expected: &str) -> bool {
     let Ok(path) = safe_child(root, name) else { return false };
     // A link to another file in the folder is not the file Export wrote.
     let same_name = path.strip_prefix(root).is_ok_and(|own| own.to_string_lossy().replace('\\', "/").eq_ignore_ascii_case(&name.replace('\\', "/")));
@@ -137,6 +193,31 @@ impl Kept {
 /// The lanes that play in the place of another one, and those places.
 pub(super) fn bound(hits: &Hitsounds) -> BTreeSet<&SampleIdentity> {
     hits.lane_slots().flat_map(|(source, slot)| [source, slot]).collect()
+}
+
+/// The rows a reload leaves as they are.
+pub(super) struct KeptRows {
+    pub(super) hidden: BTreeSet<SampleIdentity>,
+    pub(super) hidden_by_hand: BTreeSet<SampleIdentity>,
+    pub(super) lanes: BTreeSet<SampleIdentity>,
+}
+
+/// Every row as it is now, without the generated ones that only a check of the export record hid.
+/// Their files or the record may have changed, so the open worker decides about them again.
+pub(super) fn kept_on_reload(document: &Document) -> KeptRows {
+    let hits = document.composer.hitsounds();
+    let inferred: BTreeSet<_> = document
+        .export_outputs
+        .iter()
+        .filter(|lane| hits.is_lane_hidden(lane) && !hits.is_lane_hidden_by_hand(lane))
+        .map(|lane| lane_key(lane).to_lowercase())
+        .collect();
+    let is_kept = |lane: &&SampleIdentity| !inferred.contains(&lane_key(lane).to_lowercase());
+    KeptRows {
+        hidden: hits.hidden_lanes().filter(is_kept).cloned().collect(),
+        hidden_by_hand: hits.hidden_lanes().filter(|lane| hits.is_lane_hidden_by_hand(lane)).cloned().collect(),
+        lanes: hits.lanes().iter().map(|lane| &lane.identity).filter(is_kept).cloned().collect(),
+    }
 }
 
 /// Makes `settings` say what the mapper chose about the generated rows: a row that only the open
@@ -202,17 +283,14 @@ pub(super) fn record_choices(
 }
 
 impl Application {
-    /// Export just put these files in the mapset. Most have no lane here until the mapper adds one or
-    /// the map opens again. A row that already shows one was there first. No file is read: the next
-    /// open checks them.
-    pub(super) fn note_exported_lanes(&mut self, names: &[String]) {
+    /// Export just put these files in the mapset. Only its own mixes count, not the mapper's samples
+    /// that it copied or used again. Most have no lane here until the mapper adds one or
+    /// the map opens again. A row that already shows one was there first. No file is read: the write
+    /// worker checked them.
+    pub(super) fn note_exported_lanes(&mut self, published: &[Published]) {
         let Some(document) = self.doc_session.document.as_mut() else { return };
         let hits = document.composer.hitsounds();
-        let shown: Vec<_> = names
-            .iter()
-            .map(|name| read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone())))
-            .filter(|lane| !hits.is_lane_hidden(lane))
-            .collect();
+        let shown: Vec<_> = published.iter().filter(|file| file.made).map(|file| identity_of(&file.name)).filter(|lane| !hits.is_lane_hidden(lane)).collect();
         document.export_outputs.extend(shown);
     }
 }

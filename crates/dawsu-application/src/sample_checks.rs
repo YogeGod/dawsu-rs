@@ -82,8 +82,7 @@ impl SampleHealthIssue {
             Self::TooSmallForStable { bytes } => format!("{name} is only {bytes} bytes (under 1024 bytes) — osu!stable may silently drop it."),
             Self::NonStandardSilence { bytes } => format!("{name} is silent audio ({bytes} bytes) — replace with a standard 44-byte blank WAV."),
             Self::TruePeakHot { true_peak_dbtp } => {
-                let peak = if true_peak_dbtp < -0.29 { "just above -0.3 dBTP".to_owned() } else { format!("at {true_peak_dbtp:+.2} dBTP (above -0.3 dBTP)") };
-                format!("{name} peaks {peak}. Lower the level slightly to reduce the risk of clipping during playback.")
+                format!("{name} peaks {}. Lower the level slightly to reduce the risk of clipping during playback.", peak_words(true_peak_dbtp))
             }
             Self::Mp3ActiveHitsound => {
                 format!("{name} is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG.")
@@ -97,6 +96,11 @@ impl SampleHealthIssue {
             }
         }
     }
+}
+
+/// How far a peak over the limit is over it.
+pub(crate) fn peak_words(true_peak_dbtp: f32) -> String {
+    if true_peak_dbtp < -0.29 { "just above -0.3 dBTP".to_owned() } else { format!("at {true_peak_dbtp:+.2} dBTP (above -0.3 dBTP)") }
 }
 
 /// Health check summary for a single hitsound sample file or staged WAV.

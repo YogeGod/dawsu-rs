@@ -117,6 +117,7 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 mod tick_sounds;
+mod unsaved_sample;
 pub mod verdict;
 pub mod view;
 mod view_token;

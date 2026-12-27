@@ -50,6 +50,7 @@ impl WritePlan {
             starter: None,
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
+            sample_notes: Vec::new(),
             export_index_schema: Default::default(),
             tick_writes: Default::default(),
             verification: Default::default(),

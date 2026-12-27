@@ -6,7 +6,7 @@ use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV;
 use dawsu_test_support::Scratch;
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 
 #[test]
@@ -128,4 +128,64 @@ fn written_hit_with_late_finish_is_not_reported_as_unsavable() {
     h.get_by_label("Next problem").click();
     h.run_steps(2);
     assert_eq!(position(&h), 2350.0);
+}
+
+fn is_enabled_button(h: &egui_kittest::Harness<'_, crate::Native>, label: &str) -> bool {
+    let node = h.get_by_label(label);
+    let node = node.accesskit_node();
+    node.role() == egui::accesskit::Role::Button && !node.is_disabled()
+}
+
+#[test]
+fn the_save_check_count_goes_to_the_next_problem() {
+    const COUNT: &str = "⚠ Save check · 2 issues to review";
+    let scratch = Scratch::new("kittest-count-next-problem");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.set_output_problems_for_test(&[1000.0, 2000.0]);
+    h.run_steps(2);
+    assert!(is_enabled_button(&h, COUNT));
+    for expected in [1000.0, 2000.0, 1000.0] {
+        h.get_by_label(COUNT).click();
+        h.run_steps(2);
+        assert_eq!(position(&h), expected);
+    }
+    // From the keyboard, too.
+    h.get_by_label(COUNT).focus();
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(position(&h), 2000.0);
+
+    h.state_mut().app.set_busy_for_test(true);
+    h.run_steps(1);
+    assert!(!is_enabled_button(&h, COUNT), "off with Next problem while a job runs");
+    h.get_by_label(COUNT).click();
+    h.run_steps(1);
+    assert_eq!(position(&h), 2000.0);
+    h.state_mut().app.set_busy_for_test(false);
+}
+
+#[test]
+fn the_objects_overview_count_goes_to_the_next_issue() {
+    let scratch = Scratch::new("kittest-badge-next-issue");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.set_output_problems_for_test(&[700.0]);
+    h.run_steps(3);
+    let app = &h.state().app;
+    assert_eq!(app.output_problems().len(), 1);
+    let badge = "1 issue";
+    assert!(is_enabled_button(&h, badge));
+    h.get_by_label("Next issue").click();
+    h.run_steps(2);
+    let next = position(&h);
+    assert_eq!(next, 700.0);
+    h.state_mut().app.seek(1500.0);
+    h.run_steps(2);
+    h.get_by_label(badge).click();
+    h.run_steps(2);
+    assert_eq!(position(&h), next, "the same step as Next issue, wrapping round");
 }

@@ -44,6 +44,7 @@ pub struct DragContext<'a> {
 /// What a row shows besides its file: facets, favorites, thumbnails, and optional drum-lane display names.
 #[derive(Clone, Copy)]
 pub struct RowData<'a> {
+    pub adding: bool,
     pub facets: &'a FacetIndex,
     pub tags: &'a HashMap<String, FileTags>,
     /// Each row's role, as the query filtered it (by entry index).
@@ -658,8 +659,11 @@ fn sample_table_row(
     if entry.duration_ms > (THUMB_MAX_SECONDS * 1000) as f64 {
         tip.push_str(&format!("\nThe waveform shows the first {THUMB_MAX_SECONDS} s."));
     }
-    tip.push_str(if entry.codec == AudioCodec::Flac {
-        "\nFLAC converts to WAV."
+    if entry.codec == AudioCodec::Flac {
+        tip.push_str("\nFLAC converts to WAV.");
+    }
+    tip.push_str(if data.adding {
+        "\nClick to preview. Double-click or Enter adds this sound as a new lane."
     } else {
         "\nClick to preview. Double-click or Enter puts it on the active lane."
     });

@@ -1117,14 +1117,20 @@ impl Native {
             editor
                 || match a {
                     menus::Ask::Window(id) => menus::overview_allows(id),
-                    menus::Ask::KeysHistory(_) | menus::Ask::SwitchDifficulty(_) => false,
+                    menus::Ask::KeysHistory(_) => false,
                     _ => true,
                 }
         });
         {
             match asked {
                 Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
-                Some(menus::Ask::SwitchDifficulty(path)) => self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip()),
+                Some(menus::Ask::SwitchDifficulty(path)) if editor && !showing_start => {
+                    self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip());
+                }
+                Some(menus::Ask::SwitchDifficulty(path)) => {
+                    self.overview.arm_origin();
+                    self.app.request_open(path);
+                }
                 Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
                 Some(menus::Ask::Window("exportOsz")) => self.export_osz.open(&mut self.app),
                 Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),

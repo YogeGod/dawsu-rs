@@ -164,6 +164,12 @@ impl Application {
     pub fn add_lane_from_file(&mut self, expected_map: &Path, source: &Path) -> Result<SampleIdentity, String> {
         let doc = self.lane_edit_document(expected_map)?;
         let root = doc.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| format!("Opening mapset folder: {e}"))?;
+        // An unsaved sound has its lane already: nothing to read.
+        if let Some(unsaved) = self.unsaved_from(source)? {
+            self.show_lane(expected_map, &unsaved.lane)?;
+            self.shell.status = format!("Added {}", source.file_name().unwrap_or_default().to_string_lossy());
+            return Ok(unsaved.lane);
+        }
         let canonical = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
         let raw_ext = canonical
             .extension()

@@ -296,7 +296,9 @@ impl Native {
                 // Another difficulty, or this one again: osu! can have given it another background.
                 st.background.read(&path);
             }
-            if !opened_row && in_overview && (new_folder || st.origin) {
+            // The startup preference does not change a choice made in an already open Overview.
+            let from_overview = st.origin && st.screen == Screen::Overview && !showing_start;
+            if !opened_row && (from_overview || in_overview && (new_folder || st.origin)) {
                 st.screen = Screen::Overview;
                 st.selected = Some(path.clone());
                 st.reveal = true;

@@ -368,12 +368,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     }
                 }
                 if review.count > 0 {
-                    let from = if compact { "" } else { "Save check · " };
-                    ui.label(RichText::new(format!("⚠ {from}{}", issue_label(review.count))).color(p.warning)).on_hover_ui(|ui| {
-                        ui.label("The last Save check found these issues. F8 goes to the next one.");
+                    let from = match (app.problems_are_from_last_save(), compact) {
+                        (true, _) => "Last Save · ",
+                        (_, true) => "",
+                        _ => "Save check · ",
+                    };
+                    let count = egui::Button::new(RichText::new(format!("⚠ {from}{}", issue_label(review.count))).color(p.warning)).frame(false);
+                    let count = crate::controls::add_enabled(ui, !busy, count);
+                    crate::controls::focus_ring(ui, count.rect, &count);
+                    let tip = |ui: &mut egui::Ui| {
+                        ui.label("The last Save check found these issues. Click or press F8 to go to the next one.");
                         ui.label(&review.tip);
-                    });
-                    if crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
+                    };
+                    let count = count.on_hover_ui(tip).on_disabled_hover_ui(tip);
+                    let next = crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back");
+                    if count.clicked() || next.clicked() {
                         // The same command F8 runs: the next one, wrapping, at its time.
                         app.command("nextProblem");
                     }

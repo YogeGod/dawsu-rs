@@ -4,6 +4,7 @@ mod execute;
 mod exported;
 mod left_out;
 mod plan;
+mod sample_notes;
 mod volume_plan;
 
 use crate::{Document, mixes};
@@ -23,6 +24,7 @@ pub use left_out::{HitCounts, SkippedTarget};
 pub(crate) use plan::difficulty_label;
 pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options_and_format};
 pub use plan::{generate, new_diff};
+pub use sample_notes::{FirstUse, SampleNote};
 
 pub struct Source {
     pub file: OsuFile,
@@ -128,6 +130,8 @@ pub struct WritePlan {
     pub(crate) hs_mode_targets: Vec<PathBuf>,
     /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
     pub sample_warnings: Vec<crate::sample_checks::SampleHealthReport>,
+    /// The same and what mastering did, for each new file, with the hit that plays it.
+    pub(crate) sample_notes: Vec<SampleNote>,
     /// The custom-index schema after this write, which replaces the mapset's; `None` without mixes.
     pub(crate) export_index_schema: Option<std::collections::BTreeMap<String, u32>>,
     /// Slider tick green lines injected by `TickPolicy::Render`, keyed by target filename.
@@ -219,14 +223,17 @@ impl WritePlan {
     /// Inspects newly staged mixes in this plan and records any RC health warnings.
     pub(crate) fn check_staged_mixes(&mut self) {
         self.sample_warnings.clear();
-        for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
+        let mut reports = HashMap::new();
+        for (index, mix) in self.mixes.iter().enumerate().filter(|(_, mix)| !mix.is_reused()) {
             let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
             if let Some(report) = crate::sample_checks::inspect_wav_bytes(name, mix.wav_bytes())
                 && !report.is_healthy()
             {
+                reports.insert(index, report.clone());
                 self.sample_warnings.push(report);
             }
         }
+        self.note_samples(reports);
     }
 
     pub(crate) fn mix_clip(&self, index: usize) -> Option<dawsu_audio::AudioClip> {
@@ -361,6 +368,7 @@ mod tests {
             starter: None,
             hs_mode_targets: Vec::new(),
             sample_warnings: Vec::new(),
+            sample_notes: Vec::new(),
             export_index_schema: Default::default(),
             tick_writes: Default::default(),
             verification: Default::default(),

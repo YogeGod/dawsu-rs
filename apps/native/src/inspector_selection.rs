@@ -534,7 +534,7 @@ pub fn show(
                 crate::inspector_playback_summary::show_playback_summary(ui, playback);
             }
             if selection.rendered {
-                ui.label(RichText::new("File made by dawsu!. Hit volume changes the whole file.").size(10.5).color(p.secondary))
+                ui.label(RichText::new("100% plays the saved mix as it is. Edit individual sounds in the source difficulty.").size(10.5).color(p.secondary))
                     .on_hover_text(crate::timeline_info_line::RENDERED_TIP);
             }
 

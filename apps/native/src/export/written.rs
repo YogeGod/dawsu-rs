@@ -4,8 +4,9 @@
 use super::Choices;
 use super::default_copies::{self, Asked};
 use dawsu_application::osz_budget::format_mb;
-use dawsu_application::{ExportPreview, ExportWriteMode, output::WritePlan};
+use dawsu_application::{DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The size of the map after Export, once it is known, and what osu!lazer takes.
@@ -69,23 +70,78 @@ pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: 
     }
 }
 
+/// One warning, the exact name of its file and whether it names a time.
+#[derive(Debug)]
+pub(super) struct Warning {
+    text: String,
+    file: Option<String>,
+    timed: bool,
+}
+
+impl From<String> for Warning {
+    fn from(text: String) -> Self {
+        Self { text, file: None, timed: false }
+    }
+}
+
+impl std::ops::Deref for Warning {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl Warning {
+    fn show(&self, ui: &mut egui::Ui) {
+        let line = small(ui, &self.text, crate::theme::palette().warning);
+        if let Some(file) = &self.file {
+            line.on_hover_text(file);
+        }
+    }
+}
+
+/// `normal-hitnormal101.wav at 00:28.211 in [Hard] (+14 more hits)`. A name made of digits is left
+/// out when the time says which sound it is.
+fn subject(note: &SampleNote) -> String {
+    let Some(first) = &note.first_use else { return note.file_name.clone() };
+    let name = if note.name_is_digits { "Sound" } else { note.file_name.as_str() };
+    let more = match first.others {
+        0 => String::new(),
+        1 => " (+1 more hit)".into(),
+        n => format!(" (+{} more hits)", crate::start::grouped(n)),
+    };
+    format!("{name} at {} in [{}]{more}", super::words::time(first.time), first.difficulty)
+}
+
+/// Whether the file is a default sound copy that this Export does not write.
+fn stays_out(file: &str, copies: &[DefaultCopy], write: &BTreeSet<String>) -> bool {
+    copies.iter().any(|copy| copy.file_name == file) && !write.contains(file)
+}
+
 /// What the mapper should know before the write: volume curves that are not used, sample files osu!
 /// or the rules would trip over, and a map that gets too big.
-pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<String> {
-    let mut lines = preview.map(|preview| [preview.plan.volume_notes.clone(), preview.plan.sample_warning_lines()].concat()).unwrap_or_default();
+pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<Warning> {
+    let mut lines: Vec<Warning> = Vec::new();
+    if let Some(preview) = preview {
+        lines.extend(preview.plan.volume_notes.iter().cloned().map(Warning::from));
+        for note in preview.plan.sample_notes().iter().filter(|note| !stays_out(&note.file_name, &preview.default_copies, &preview.write_copies)) {
+            let (file, timed) = (Some(note.file_name.clone()), note.first_use.is_some());
+            lines.extend(note.lines(&subject(note)).into_iter().map(|text| Warning { text, file: file.clone(), timed }));
+        }
+    }
     let near = |bytes: u64| size.limit == 0 || bytes as f64 >= size.limit as f64 * 0.85;
     if let Some(bytes) = size.bytes.filter(|bytes| near(*bytes)) {
         let (now, most) = (format_mb(bytes), format_mb(size.limit));
-        lines.push(format!("The map will be {now}. osu!lazer takes {most} at most."));
+        lines.push(format!("The map will be {now}. osu!lazer takes {most} at most.").into());
     }
     lines
 }
 
 /// The first warning in yellow, and a link to all of them in the fold. True when that was clicked.
-pub(super) fn warning_line(ui: &mut egui::Ui, warnings: &[String], has_fold: bool) -> bool {
+pub(super) fn warning_line(ui: &mut egui::Ui, warnings: &[Warning], has_fold: bool) -> bool {
     let p = crate::theme::palette();
     let Some(first) = warnings.first() else { return false };
-    small(ui, first, p.warning);
+    first.show(ui);
     warnings.len() > 1
         && has_fold
         && ui.link(RichText::new(format!("See all {} warnings", warnings.len())).size(12.0).color(p.accent_text_on(p.panel))).clicked()
@@ -113,7 +169,7 @@ fn names<'a>(ui: &mut egui::Ui, title: &str, names: impl Iterator<Item = &'a str
 
 /// Everything Export writes, reuses and moves out. Answers with a choice for a default sound copy or
 /// a time to go to. `reveal` opens it and brings it into view, and ends when it is open.
-pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[String], size: Size, backups: &str, reveal: &mut bool) -> Asked {
+pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[Warning], size: Size, backups: &str, reveal: &mut bool) -> Asked {
     let p = crate::theme::palette();
     let mut asked = Asked::default();
     let heading = RichText::new(title(preview)).size(12.5).color(p.secondary);
@@ -122,10 +178,15 @@ pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[Strin
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         let plan = &preview.plan;
         if !warnings.is_empty() {
-            small(ui, format!("Warnings ({}). They are about files or the whole map, so they have no time to go to.", warnings.len()), p.secondary);
+            let about = if warnings.iter().any(|warning| warning.timed) {
+                "A time is the first hit that plays the sound. Warnings without one are about a file or the whole map."
+            } else {
+                "They are about files or the whole map, so they have no time to go to."
+            };
+            small(ui, format!("Warnings ({}). {about}", warnings.len()), p.secondary);
         }
         for warning in warnings {
-            small(ui, warning, p.warning);
+            warning.show(ui);
         }
         names(ui, "New sample files", plan.created_mix_paths().filter_map(file_name));
         names(ui, "Files already there that are used again", plan.reused_mix_paths().filter_map(file_name));
@@ -210,6 +271,16 @@ mod tests {
         let near = at(Some(mb(90)));
         assert!(near.len() == 1 && near[0].starts_with("The map will be 90") && near[0].contains("osu!lazer takes 100"), "{near:?}");
         assert_eq!(at(Some(mb(120))).len(), 1);
+    }
+
+    #[test]
+    fn a_default_copy_warns_only_when_it_is_written() {
+        let copy =
+            DefaultCopy { file_name: "soft-hitclap3.wav".into(), sound: String::new(), reason: String::new(), left_out: String::new(), moments: Vec::new() };
+        let copies = [copy];
+        assert!(stays_out("soft-hitclap3.wav", &copies, &BTreeSet::new()));
+        assert!(!stays_out("soft-hitclap3.wav", &copies, &BTreeSet::from(["soft-hitclap3.wav".to_owned()])));
+        assert!(!stays_out("soft-hitclap4.wav", &copies, &BTreeSet::new()), "a file that is always written");
     }
 
     #[test]

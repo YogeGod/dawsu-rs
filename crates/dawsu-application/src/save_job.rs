@@ -1,3 +1,4 @@
+use crate::app_save_io::{CheckedSave, LastSaves};
 use crate::{Application, JobResult, OutputProblem, PreparedSave, mix_notes, project};
 use std::path::PathBuf;
 
@@ -11,6 +12,7 @@ pub(crate) struct SaveJob {
     pub(crate) settings: Option<Box<project::SessionSettings>>,
     pub(crate) project: Option<Box<project::Project>>,
     pub(crate) diagnostics: Vec<OutputProblem>,
+    pub(crate) checked_save: Option<CheckedSave>,
 }
 
 /// Whether the other difficulties may follow this Save (`export::OnSave`).
@@ -24,6 +26,7 @@ pub(crate) struct ThenExport {
 }
 
 pub(crate) struct PendingSave {
+    pub(crate) last_saves: LastSaves,
     pub(crate) data_root: PathBuf,
     pub(crate) document_generation: u64,
     pub(crate) keysound: Option<(PathBuf, u64)>,
@@ -37,7 +40,9 @@ pub(crate) struct PendingSave {
 
 impl PendingSave {
     pub(crate) fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
-        let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
+        let path = self.plan.path.clone();
+        let diagnostics = mix_notes::problems(&self.plan.mix_files.staged, &self.plan.verify_expected, &path);
+        let noted = mix_notes::noted_files(&self.plan.mix_files.staged);
         let result = path.parent().ok_or_else(|| "Missing mapset folder".to_string()).and_then(|folder| {
             if crate::practice::is_practice_mapset_path(folder) {
                 let root = crate::practice::practice_project_root_for(folder).ok_or("Missing practice session")?;
@@ -46,6 +51,7 @@ impl PendingSave {
             }
             crate::export::transaction::save(&self.data_root, self.plan, &mut self.project, cancel)
         });
+        let checked_save = result.as_ref().ok().and_then(|report| self.last_saves.after_write(&path, self.hs, report, noted, &diagnostics, cancel));
         JobResult::Save {
             job: SaveJob {
                 document_generation: self.document_generation,
@@ -57,6 +63,7 @@ impl PendingSave {
                 project: self.project.map(Box::new),
                 settings: self.settings.map(Box::new),
                 diagnostics,
+                checked_save,
             },
             result: result.map(Box::new),
         }

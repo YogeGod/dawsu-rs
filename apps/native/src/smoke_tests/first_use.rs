@@ -81,6 +81,20 @@ fn open_difficulty(harness: &Harness<'_, Native>) -> String {
 }
 
 #[test]
+fn the_first_spotlight_names_the_difficulty_without_lighting_up_a_blocked_button() {
+    for size in [LOW, DEFAULT_SIZE] {
+        let scratch = Scratch::new("first-use-spotlight");
+        let (_, hard) = overview_screen::four_diff_mapset(&scratch);
+        let mut harness = fresh(&scratch, size);
+        open(&mut harness, &hard);
+        assert!(is_at(&harness, 1));
+        let spot = crate::tour_targets::get(&harness.ctx, crate::tour_targets::TourTarget::OverviewSelected).unwrap();
+        let open = button(&harness, row::OPEN).rect();
+        assert!(spot.height() > 15.0 && !spot.expand(5.0).intersects(open), "{spot:?} vs {open:?}");
+    }
+}
+
+#[test]
 fn the_first_map_brings_three_steps_and_ends_at_the_picked_difficulty() {
     for size in [LOW, DEFAULT_SIZE] {
         let scratch = Scratch::new("first-use-intro");

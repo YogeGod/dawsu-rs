@@ -39,6 +39,7 @@ pub(crate) fn interrupt_save(point: &str) {
 }
 mod ruler_gesture;
 mod samples_and_stems;
+mod save_warnings;
 mod scene_snapshot_perf;
 mod switch_difficulty;
 mod tick_sound_saves;
