@@ -205,11 +205,8 @@ pub fn apply_conflict_resolution(target: &mut Hitsounds, conflicts: &[SyncConfli
         };
 
         if let Some(id) = resolved_id {
-            target.apply_external_moment_hits(
-                id,
-                conflict.incoming_hits.default_volume,
-                conflict.incoming_hits.hits.iter().map(|(lane, vol)| (lane.clone(), *vol)),
-            );
+            // osu! may not have saved this version. Where the file has another one, the next Save writes it.
+            target.set_moment_state(id, conflict.incoming_hits.default_volume, conflict.incoming_hits.hits.iter().map(|(lane, vol)| (lane.clone(), *vol)));
             updated += 1;
         }
     }

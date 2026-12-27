@@ -4,13 +4,17 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.4 (2026-12-27)
+
 - **Revert mapset to original… works after you uploaded the map.** The old hits come back, and the map keeps the ids that osu! gave it. Before, dawsu! said that the mapset looks like a different download.
 - **The number pad has its own keys on Windows**, with Num Lock on. Numpad 0 stops playback, Numpad 1 and 2 jump to the left and right locator, and with Ctrl they set them, as the list of shortcuts says. Before, they counted as the 0, 1 and 2 above the letters. Numpad 3 to 9 still count as these digits, until you give them a command in **Preferences**. In Keysounds, 1 and 2 do too.
-- **Clear curve works for one difficulty of a Shared Base.** Click the difficulty, then **Clear curve**: it keeps its volumes, and the others follow the curve for all. A line above the curve says whose curve you see.
+- **Clear curve works for one difficulty of a Shared Base.** Click the difficulty, then **Clear curve**: it keeps its volumes. Difficulties without a curve of their own still follow the curve for all. A line above the curve says whose curve you see. If you go back to beta 3, do not export such a map there: it can write over volumes that you changed by hand, and it can add a green line at −1 ms.
 - **A folded lane takes its layers along.** Select, Erase, **M** and **S** on the row reach the hits of the layers too. A click on its name selects the layers as well, so **−** then asks to remove them all.
 - **Edit range… works on the rows you marked** with the Range tool. Before, it counted the lanes in another order than the screen shows, so it copied, moved or deleted nothing, or the hits of other lanes.
-- **A box takes only the lanes it covers**, with Select and with Range. Before, a box that started on a folder such as **Soft** also took every lane above it. A box or a hit that you drag down into the volume lane stays on the last lane you see, also when some lanes are hidden.
-- **With Default hitsounding on, the volume that is there stays** when you duplicate, repeat, copy, move or quantize hits onto other hits, as with Paste. Before, the hits there took over the volume of the new ones.
+- **A box takes only the lanes it covers**, with Select and with Range. Before, a box that started on a folder such as **Soft** also took every lane above it, and one that ended there or began in the free space under the lanes could take a lane too many. A box or a hit that you drag down into the volume lane stays on the last lane you see, also when some lanes are hidden.
+- **With Default hitsounding on, the volume that is there stays** when you duplicate, repeat, copy, move or quantize hits onto other hits, as with Paste, and when you give one hit another sample set. Before, the hits there took over the volume of the new one.
 - **Several hits or sliders change together.** Enter in the **Vol** field gives every selected hit the volume, also when the first one has it already. A double-click on one of several selected sliders changes all of them. A Shift-click on the tail of a slider no longer deselects it.
 - **Redo stays** after a click on a knob of the Sample Editor that changes nothing, after a paste where every hit is there already, and after **Keep dawsu!** in Live Sync.
 - **One notch of the mouse wheel is one step** on the knobs, the EQ and the waveform of the Sample Editor. Before, one notch was several steps, and the page scrolled away under the pointer.
@@ -19,7 +23,7 @@
 - **The song list finds a difficulty that you just made.** Before, its search did not know it until you clicked **Refresh** or started dawsu! again.
 - **Open from osu!** works when your songs lie on the root of a drive, such as `E:\`. **Generate hitsound difficulty…** also works for a file such as `map.osu` that names no artist and title.
 - **A new background shows when dawsu! reads the map again**, and on the start screen when you go back there. Before, the old one stayed until the next start. A difficulty with a background of its own shows that one. Backgrounds of old maps and colors of old skins show too when their files have letters like `é` in an old encoding.
-- **Live Sync no longer reports a conflict** when you save the sound of a slider in dawsu!, load the map again in osu! and then change the same slider there.
+- **Live Sync asks less often.** You can save the sound of a slider in dawsu!, load the map again in osu! and then change the same slider there. A question about a hit or a slider ends when its sounds, sample sets and volumes are the same in both programs. After **Take osu!**, Save also writes a change that osu! has not saved yet. Before, the file kept the old sound.
 - **Media** also finds samples that you copy in while it reads the folder, and **Similar** finds new samples. An unplugged drive no longer deletes the analysis of its sounds. Media reads drum names such as `14.5" Snare` in the sounds that dawsu! made.
 - **A VST3 plug-in that you uninstalled stays away** after the next scan. **Load VST3 file…** in Drum Map Setup finishes when you close the window first, and **Preferences** still shows a running scan when you open it again.
 - **Lane meters in the Mixer stay empty while you hear no hits**, for example with **S** on the song or **M** on Hitsounds.

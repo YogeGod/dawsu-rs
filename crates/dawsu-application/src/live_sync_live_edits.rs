@@ -8,8 +8,8 @@
 use crate::Application;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
-use dawsu_hitsounding::{Hitsounds, Moment, MomentId, ObjectId, Place};
-use dawsu_live_sync::{LiveObjectHitsoundDelta, LiveObjectKind, LiveSelectionSnapshot, LiveSyncStatus, SyncDirection};
+use dawsu_hitsounding::{Hitsounds, MomentId, ObjectId, Place};
+use dawsu_live_sync::{LiveObjectHitsoundDelta, LiveObjectKind, LiveSelectionSnapshot, LiveSyncStatus, MomentHitsSnapshot, SyncDirection};
 use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::{BTreeSet, HashMap};
 
@@ -46,11 +46,41 @@ impl PlannedBodyEdit {
     }
 }
 
+/// The sounds of one hit in osu!'s editor. It reports no volume, no file and no sample number:
+/// `fallback_index` is the number for a hit that has no sound of osu! yet.
+#[derive(Debug, Clone, Copy)]
+struct HitReport {
+    sound_type: i32,
+    normal_set: SampleSet,
+    add_set: SampleSet,
+    fallback_index: CustomIndex,
+}
+
+impl HitReport {
+    /// `hits` after this change in osu!.
+    fn on(self, mut hits: MomentHitsSnapshot) -> MomentHitsSnapshot {
+        let (removals, additions) = plan_node_hits(&hits, self);
+        for lane in &removals {
+            hits.hits.remove(lane);
+        }
+        hits.hits.extend(additions);
+        hits
+    }
+}
+
 #[derive(Debug)]
 struct PlannedMomentEdit {
     moment_id: MomentId,
+    report: HitReport,
     removals: Vec<SampleIdentity>,
     additions: Vec<(SampleIdentity, i32)>,
+}
+
+impl PlannedMomentEdit {
+    fn new(hits: &Hitsounds, moment_id: MomentId, report: HitReport) -> Self {
+        let (removals, additions) = plan_node_hits(&MomentHitsSnapshot::from_moment(hits.moment(moment_id)), report);
+        Self { moment_id, report, removals, additions }
+    }
 }
 
 fn osu_sample_set(raw: i32) -> Option<SampleSet> {
@@ -107,27 +137,23 @@ fn collect_explicit_indices(file: &OsuFile) -> HashMap<LineId, CustomIndex> {
 }
 
 /// Plans minimal standard-hitsound removals and additions to make `moment` match `osu!stable`'s
-/// live `(sound_type, normal_set, add_set)` while preserving custom `File` hits and volumes.
-fn plan_node_hits(
-    moment: &Moment,
-    moment_id: MomentId,
-    sound_type: i32,
-    normal_set: SampleSet,
-    add_set: SampleSet,
-    fallback_index: CustomIndex,
-) -> PlannedMomentEdit {
-    let has_custom_file = moment.hits().any(|lane| matches!(lane, SampleIdentity::File(_)));
-    let has_any_standard_normal = moment.hits().any(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+/// live `report` while preserving custom `File` hits and volumes.
+fn plan_node_hits(moment: &MomentHitsSnapshot, report: HitReport) -> (Vec<SampleIdentity>, Vec<(SampleIdentity, i32)>) {
+    let HitReport { sound_type, normal_set, add_set, fallback_index } = report;
+    let has_custom_file = moment.hits.keys().any(|lane| matches!(lane, SampleIdentity::File(_)));
+    let has_any_standard_normal = moment.hits.keys().any(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
 
     let existing_normal_index = moment
-        .hits()
+        .hits
+        .keys()
         .find_map(|lane| match lane {
             SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), index, .. } => Some(*index),
             _ => None,
         })
         .unwrap_or(fallback_index);
     let existing_add_index = moment
-        .hits()
+        .hits
+        .keys()
         .find_map(|lane| match lane {
             SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), index, .. } => Some(*index),
             _ => None,
@@ -136,19 +162,22 @@ fn plan_node_hits(
 
     let mut removals: Vec<SampleIdentity> = Vec::new();
     let mut additions: Vec<(SampleIdentity, i32)> = Vec::new();
-    let default_vol = moment.volume();
+    // osu! plays all sounds of a hit at one volume. Here each can have its own, and then nothing plays at the default.
+    let mut volumes = moment.hits.values();
+    let common = volumes.next().filter(|first| volumes.all(|volume| volume == *first));
+    let default_vol = common.copied().unwrap_or(moment.default_volume);
 
     // 1. Base Normal hit: preserve custom `File`-backed circles/spinners (which replace Hit(Normal)
     //    in osu!) instead of synthesizing a duplicate `Standard { Hit(Normal) }`.
     if !(has_custom_file && !has_any_standard_normal) {
         let mut has_target_normal = false;
         let mut old_normal_vol: Option<i32> = None;
-        for lane in moment.hits() {
+        for (lane, volume) in &moment.hits {
             if let SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } = lane {
                 if *set == normal_set && !has_target_normal {
                     has_target_normal = true;
                 } else {
-                    old_normal_vol.get_or_insert_with(|| moment.hit_volume(lane));
+                    old_normal_vol.get_or_insert(*volume);
                     removals.push(lane.clone());
                 }
             }
@@ -165,14 +194,14 @@ fn plan_node_hits(
         if want {
             let mut has_target = false;
             let mut old_vol: Option<i32> = None;
-            for lane in moment.hits() {
+            for (lane, volume) in &moment.hits {
                 if let SampleIdentity::Standard { set, sound: Sound::Hit(h), .. } = lane
                     && *h == hs
                 {
                     if *set == add_set && !has_target {
                         has_target = true;
                     } else {
-                        old_vol.get_or_insert_with(|| moment.hit_volume(lane));
+                        old_vol.get_or_insert(*volume);
                         removals.push(lane.clone());
                     }
                 }
@@ -182,7 +211,7 @@ fn plan_node_hits(
                 additions.push((desired, old_vol.unwrap_or(default_vol)));
             }
         } else {
-            for lane in moment.hits() {
+            for lane in moment.hits.keys() {
                 if let SampleIdentity::Standard { sound: Sound::Hit(h), .. } = lane
                     && *h == hs
                 {
@@ -192,7 +221,7 @@ fn plan_node_hits(
         }
     }
 
-    PlannedMomentEdit { moment_id, removals, additions }
+    (removals, additions)
 }
 
 /// Indexed moment/body lookup built once per `plan_live_deltas` batch so even `Ctrl+A` bulk edits
@@ -279,7 +308,8 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     };
                     let normal_set = osu_sample_set(delta.sample_set).unwrap_or(tp_set);
                     let add_set = osu_sample_set(delta.addition_set).unwrap_or(normal_set);
-                    moment_edits.push(plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index));
+                    let report = HitReport { sound_type: delta.sound_type, normal_set, add_set, fallback_index };
+                    moment_edits.push(PlannedMomentEdit::new(hits, id, report));
                 }
             }
             LiveObjectKind::Spinner => {
@@ -292,7 +322,8 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     };
                     let normal_set = osu_sample_set(delta.sample_set).unwrap_or(tp_set);
                     let add_set = osu_sample_set(delta.addition_set).unwrap_or(normal_set);
-                    moment_edits.push(plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index));
+                    let report = HitReport { sound_type: delta.sound_type, normal_set, add_set, fallback_index };
+                    moment_edits.push(PlannedMomentEdit::new(hits, id, report));
                 }
             }
             LiveObjectKind::Slider => {
@@ -331,7 +362,8 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                         // and edge addition `0` inherits the edge's resolved normal set.
                         let normal_set = osu_sample_set(edge.sample_set).unwrap_or(tp_set);
                         let add_set = osu_sample_set(edge.addition_set).unwrap_or(normal_set);
-                        moment_edits.push(plan_node_hits(moment, id, edge.sound_type, normal_set, add_set, tp_index));
+                        let report = HitReport { sound_type: edge.sound_type, normal_set, add_set, fallback_index: tp_index };
+                        moment_edits.push(PlannedMomentEdit::new(hits, id, report));
                     }
                 }
             }
@@ -450,18 +482,22 @@ impl Application {
         // as a real edit so inherited whistle samples are resolved identically.
         let mut alternative = None;
         let mut observed = false;
+        // An open question takes every report of its slider or hit, so it always has osu!'s version.
+        // `had` is what osu! had until this report.
         body_edits.retain(|edit| {
             let i = edit.body_idx;
             let body = &hits.bodies()[i];
+            let had = doc.delivery.observed_bodies.remove(&i).is_some_and(|had| had == body.state());
+            let protected = doc.delivery.protected_bodies.contains(&i);
             if edit.is_empty() {
                 doc.delivery.body_report(i, body.state(), &body.state());
-                if doc.delivery.protected_bodies.contains(&i) {
+                if (protected || had) && !doc.delivery.body_conflicts.contains_key(&i) {
                     doc.delivery.observed_bodies.insert(i, body.state());
                     observed = true;
                 }
                 return false;
             }
-            if doc.delivery.observed_bodies.get(&i) == Some(&body.state()) || (!doc.delivery.protected_bodies.contains(&i) && !body.is_changed()) {
+            if !doc.delivery.body_conflicts.contains_key(&i) && (had || !protected && !body.is_changed()) {
                 return true;
             }
             let shadow = alternative.get_or_insert_with(|| hits.clone());
@@ -469,40 +505,40 @@ impl Application {
             doc.delivery.body_report(i, shadow.bodies()[i].state(), &body.state());
             false
         });
+        let conflicts = &mut self.plugins.live_sync.pending_conflicts;
         moment_edits.retain(|edit| {
             let id = edit.moment_id;
             let moment = hits.moment(id);
-            let local = dawsu_live_sync::MomentHitsSnapshot::from_moment(moment);
+            let local = MomentHitsSnapshot::from_moment(moment);
+            let had = doc.delivery.observed.remove(&id).is_some_and(|had| had == local);
+            let protected = doc.delivery.protected.contains(&id);
+            if let Some(asked) = conflicts.iter().position(|c| c.moment_id == id) {
+                let theirs = edit.report.on(conflicts[asked].incoming_hits.clone());
+                if theirs != local {
+                    conflicts[asked].incoming_hits = theirs;
+                    return false;
+                }
+                conflicts.remove(asked);
+            }
             if edit.removals.is_empty() && edit.additions.is_empty() {
                 // A fresh object reading only proves the standard sound flags/banks.
-                if doc.delivery.protected.contains(&id) {
+                if protected || had {
                     doc.delivery.observed.insert(id, local);
                     observed = true;
                 }
                 return false;
             }
-            if doc.delivery.observed.get(&id) == Some(&local)
-                || !(doc.delivery.protected.contains(&id) || moment.is_changed() && doc.composer.history.is_dirty())
-            {
+            if had || !(protected || moment.is_changed() && doc.composer.history.is_dirty()) {
                 return true;
             }
-            let mut incoming = local.clone();
-            for lane in &edit.removals {
-                incoming.hits.remove(lane);
-            }
-            incoming.hits.extend(edit.additions.iter().cloned());
-            if let Some(old) = self.plugins.live_sync.pending_conflicts.iter_mut().find(|c| c.moment_id == id) {
-                old.incoming_hits = incoming;
-            } else {
-                self.plugins.live_sync.pending_conflicts.push(dawsu_live_sync::SyncConflict {
-                    moment_id: id,
-                    time_ms: moment.time().ms(),
-                    place_kind: dawsu_hitsounding::reanchor::place_kind(moment.place()),
-                    summary: "Both editors changed this hit.".into(),
-                    local_hits: local,
-                    incoming_hits: incoming,
-                });
-            }
+            conflicts.push(dawsu_live_sync::SyncConflict {
+                moment_id: id,
+                time_ms: moment.time().ms(),
+                place_kind: dawsu_hitsounding::reanchor::place_kind(moment.place()),
+                summary: "Both editors changed this hit.".into(),
+                incoming_hits: edit.report.on(local.clone()),
+                local_hits: local,
+            });
             false
         });
         if observed || before != self.dispute_count() {
@@ -548,11 +584,10 @@ impl Application {
             }
             for edit in &body_edits {
                 let now = doc.composer.hitsounds().bodies()[edit.body_idx].state();
-                doc.delivery.body_report(edit.body_idx, now.clone(), &now);
                 doc.delivery.observed_bodies.insert(edit.body_idx, now);
             }
             for edit in &moment_edits {
-                let snapshot = dawsu_live_sync::MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
+                let snapshot = MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
                 doc.delivery.observed.insert(edit.moment_id, snapshot);
             }
             (doc.composer.history.version(), touched)
@@ -826,6 +861,103 @@ SliderTickRate: 1
         assert_eq!((theirs.set, theirs.volume), (Some(SampleSet::Normal), 35), "osu! reports the set only");
         app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
         assert_eq!(asked(&app), Some(in_file), "the set is the same now, the volume and the number are not");
+    }
+
+    #[test]
+    fn a_report_from_osu_changes_only_the_open_question_about_a_slider() {
+        let scratch = Scratch::new("body-question-first");
+        let mut app = with_a_saved_drum_body(&scratch);
+        let state = |app: &Application| app.document().unwrap().composer.hitsounds().bodies()[0].state();
+        let ours = state(&app);
+        let in_file = dawsu_hitsounding::BodyState { volume: 35, ..ours.clone() };
+        app.doc_session.document.as_mut().unwrap().delivery.body_conflicts.insert(0, in_file);
+        // First the slider that dawsu! has, at another volume, then a Normal one.
+        for report in [saved_body_delta(0), body_delta(0, 1)] {
+            app.apply_live_osu_hitsound_deltas(std::slice::from_ref(&report));
+            assert_eq!(state(&app), ours, "{report:?}");
+        }
+        app.resolve_live_sync_conflicts(true);
+        assert_eq!((state(&app).set, state(&app).volume), (Some(SampleSet::Normal), 35));
+    }
+
+    #[test]
+    fn a_sound_that_osu_adds_gets_the_volume_of_the_hit() {
+        let scratch = Scratch::new("added-volume");
+        let (mut app, _) = open_map(&scratch, "Volume.osu", LIVE_EDIT_MAP);
+        let (normal, whistle) = (hit(SampleSet::Soft, Hitsound::Normal), hit(SampleSet::Soft, Hitsound::Whistle));
+        // Each sound of the hit gets 35 % of its own. The 80 % of the hit itself stay, and nothing plays at them.
+        app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| {
+            hits.set_hit_volume(MomentId(0), &normal, 35);
+            hits.set_hit_volume(MomentId(0), &whistle, 35);
+        });
+        let volume = |app: &Application| app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hit_volume(&whistle);
+        // osu! takes the whistle away and puts it back.
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 0, 0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
+        assert_eq!((app.live_sync_view().pending_conflict_count, volume(&app)), (0, 35));
+    }
+
+    #[test]
+    fn after_take_osu_the_next_change_there_needs_no_answer() {
+        let scratch = Scratch::new("after-take");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
+        let report = |app: &mut Application, sample_set: i32| {
+            app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, sample_set), body_delta(0, sample_set)]);
+            app.live_sync_view().pending_conflict_count
+        };
+        assert_eq!(report(&mut app, 1), 2);
+        app.resolve_live_sync_conflicts(true);
+        assert_eq!(report(&mut app, 2), 0);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Soft));
+    }
+
+    #[test]
+    fn an_older_report_does_not_let_osu_change_a_newer_edit() {
+        let scratch = Scratch::new("stale-report");
+        let (mut app, _) = open_map(&scratch, "Stale.osu", LIVE_EDIT_MAP);
+        let report = |app: &mut Application, sample_set: i32| {
+            app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, sample_set), body_delta(0, sample_set)]);
+            app.live_sync_view().pending_conflict_count
+        };
+        // osu! makes a hit and a slider Normal and then Soft again, and dawsu! has both changes.
+        assert_eq!(report(&mut app, 1), 0);
+        app.command("undo");
+        assert_eq!(report(&mut app, 2), 0);
+        // Normal again, only in dawsu!.
+        app.command("redo");
+        assert_eq!(report(&mut app, 3), 2, "Drum in osu! asks, for the hit and the slider");
+    }
+
+    #[test]
+    fn a_question_about_the_end_of_a_slider_ends_when_both_agree() {
+        let scratch = Scratch::new("agreed-tail");
+        let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+        let clap = hit(SampleSet::Soft, Hitsound::Clap);
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let tail = composer.hitsounds().moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 1, .. })).map(MomentId).unwrap();
+        composer.apply("Clap", |hits| {
+            hits.add_hit_with_volume(tail, clap.clone(), 80);
+        });
+        // osu! reports the slider with these sounds at its end.
+        let report = |app: &mut Application, sound_type: i32| {
+            let edge = |sound_type| LiveEdgeSound { sound_type, sample_set: 0, addition_set: 0 };
+            app.apply_live_osu_hitsound_deltas(&[LiveObjectHitsoundDelta { edge_sounds: vec![edge(0), edge(sound_type)], ..body_delta(0, 0) }]);
+            app.live_sync_view().pending_conflict_count
+        };
+        assert_eq!(report(&mut app, 4), 1, "a clap here, a finish in osu!");
+        assert_eq!(report(&mut app, 8), 0, "osu! has the clap too now");
+
+        // osu! reports neither the volume nor the number of the sample. The question keeps those of the file.
+        assert_eq!(report(&mut app, 4), 1);
+        let clap_3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) };
+        let asked = &mut app.plugins.live_sync.pending_conflicts[0].incoming_hits;
+        asked.hits.retain(|lane, _| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+        asked.hits.insert(clap_3.clone(), 35);
+        let in_file = asked.clone();
+        assert_eq!(report(&mut app, 8), 1, "the sound is the same now, its volume and its number are not");
+        assert_eq!(app.plugins.live_sync.pending_conflicts[0].incoming_hits, in_file);
     }
 
     #[test]

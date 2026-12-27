@@ -1120,4 +1120,104 @@ mod tests {
         let skin: Vec<_> = hits.moments()[0].hits().filter(|lane| is_default_skin_lane(hits, lane)).collect();
         assert!(skin.iter().any(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })), "{skin:?}");
     }
+
+    fn index_1(set: SampleSet, role: Hitsound) -> SampleIdentity {
+        SampleIdentity::Standard { set, sound: Sound::Hit(role), index: dawsu_foundation::CustomIndex::new(1) }
+    }
+
+    /// One circle at 1000 ms with `sounds`, at 40 % and with the sample number 1. That number plays the
+    /// skin where the mapset, `files`, has no sound of its own.
+    fn circle_with_index_1(sounds: i32, files: &[&str]) -> Composer {
+        let raw = format!(
+            "osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,1,1,40,1,0\r\n[HitObjects]\r\n256,192,1000,1,{sounds},0:0:0:0:\r\n"
+        );
+        let files: Vec<String> = files.iter().map(ToString::to_string).collect();
+        let Decompiled::Done(hits) = decompile(&OsuFile::read(raw.into_bytes()).file, &files, &|| false, &mut |_, _| {}) else { panic!("decompile") };
+        let mut c = Composer::new(hits);
+        c.default_hitsound_mode = true;
+        c
+    }
+
+    fn volumes_at(c: &Composer, moment: usize) -> Vec<(SampleIdentity, i32)> {
+        let m = &c.hitsounds().moments()[moment];
+        m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect()
+    }
+
+    #[test]
+    fn a_new_set_for_one_addition_leaves_the_other_hits_as_they_are() {
+        use SampleSet::{Drum, Normal, Soft};
+        // The clap becomes a file of the mapset. The whistle stays Normal.
+        let mut c = circle_with_index_1(2 | 8, &["drum-hitclap.wav"]);
+        c.selected.replace([crate::HitKey { moment: 0, lane: index_1(Normal, Hitsound::Clap) }]);
+        assert!(c.set_selection_sample_set(Drum));
+        let skin = |set, role| canonical_default_lane(set, role);
+        assert_eq!(volumes_at(&c, 0), [(skin(Normal, Hitsound::Normal), 40), (skin(Normal, Hitsound::Whistle), 40), (index_1(Drum, Hitsound::Clap), 40)]);
+
+        // A clap of the mapset becomes one of the skin. It takes the volume of the hitnormal.
+        let clap = index_1(Normal, Hitsound::Clap);
+        let mut c = circle_with_index_1(8, &["normal-hitclap.wav"]);
+        c.apply("fixture", |hits| hits.set_hit_volume(MomentId(0), &clap, 80));
+        c.selected.replace([crate::HitKey { moment: 0, lane: clap }]);
+        assert!(c.set_selection_sample_set(Soft));
+        assert_eq!(volumes_at(&c, 0), [(skin(Normal, Hitsound::Normal), 40), (skin(Soft, Hitsound::Clap), 40)]);
+    }
+
+    #[test]
+    fn a_skin_hit_with_the_sample_number_1_stays_selected() {
+        // Default mode writes it with the number 0.
+        let (normal, soft) = (index_1(SampleSet::Normal, Hitsound::Normal), canonical_default_lane(SampleSet::Soft, Hitsound::Normal));
+        let mut c = circle_with_index_1(0, &[]);
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal.clone() }]);
+        assert!(c.set_selection_sample_set(SampleSet::Soft));
+        assert_eq!(c.selected.items().iter().collect::<Vec<_>>(), [&crate::HitKey { moment: 0, lane: soft }], "after another set");
+
+        let mut c = circle_with_index_1(0, &[]);
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal }]);
+        assert!(c.move_selection_start(5000.0));
+        let selected: Vec<f64> = c.selected.items().iter().map(|key| c.hitsounds().moments()[key.moment].time().ms()).collect();
+        assert_eq!(selected, [5000.0], "after a move");
+    }
+
+    #[test]
+    fn undo_of_a_pasted_file_does_not_select_the_skin_hit_there() {
+        let (file, skin) = (index_1(SampleSet::Normal, Hitsound::Clap), canonical_default_lane(SampleSet::Normal, Hitsound::Clap));
+        let mut c = circle_with_index_1(8, &["normal-hitclap.wav"]);
+        c.add(2000.0, skin.clone(), 40, 1.0);
+        c.selected.replace([crate::HitKey { moment: 0, lane: file.clone() }]);
+        c.copy();
+        assert_eq!(c.paste(2000.0).added, 1);
+        c.undo();
+        assert!(c.selected.is_empty(), "the skin clap was there before");
+        c.redo();
+        c.remove_selected();
+        let there: Vec<_> = volumes_at(&c, 1).into_iter().map(|(lane, _)| lane).collect();
+        assert_eq!(there, [skin, file]);
+    }
+
+    #[test]
+    fn a_skin_hit_copied_onto_a_custom_hit_takes_its_volume_as_with_paste() {
+        let (custom, clap) = (SampleIdentity::File("kick.wav".into()), canonical_default_lane(SampleSet::Normal, Hitsound::Clap));
+        let fixture = || {
+            let mut c = test_composer();
+            c.apply("fixture", |hits| {
+                hits.set_volume(MomentId(0), 80);
+                hits.add_hit_with_volume(MomentId(0), clap.clone(), 80);
+                let there: Vec<_> = hits.moments()[1].hits().cloned().collect();
+                for lane in there {
+                    hits.remove_hit(MomentId(1), &lane);
+                }
+                hits.add_hit_with_volume(MomentId(1), custom.clone(), 40);
+            });
+            c.selected.replace([crate::HitKey { moment: 0, lane: clap.clone() }]);
+            c
+        };
+        let clap_at_1500 = |c: &Composer| volumes_at(c, 1).into_iter().find(|(lane, _)| *lane == clap).map(|(_, volume)| volume);
+        let mut pasted = fixture();
+        pasted.copy();
+        pasted.paste(1500.0);
+        assert_eq!(clap_at_1500(&pasted), Some(40));
+        let mut moved = fixture();
+        assert!(moved.move_selection_start(1500.0));
+        assert_eq!(clap_at_1500(&moved), Some(40));
+    }
 }

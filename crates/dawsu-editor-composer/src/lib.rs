@@ -137,7 +137,19 @@ impl Composer {
     fn prune_selection(&mut self) {
         let kept: Vec<_> = {
             let moments = self.hitsounds().moments();
-            self.selected_keys_in_order().into_iter().filter(|key| moments.get(key.moment).is_some_and(|m| m.has_hit(&key.lane))).collect()
+            let there = |mut key: HitKey| {
+                let moment = moments.get(key.moment)?;
+                // Default mode writes a skin hit with the sample number 1 as number 0. A file with that number stays itself.
+                if let SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } = key.lane
+                    && self.default_hitsound_mode
+                    && !moment.has_hit(&key.lane)
+                    && default_mode::is_default_skin_lane(self.hitsounds(), &key.lane)
+                {
+                    key.lane = default_mode::canonical_default_lane(set, role);
+                }
+                moment.has_hit(&key.lane).then_some(key)
+            };
+            self.selected_keys_in_order().into_iter().filter_map(there).collect()
         };
         self.selected.replace(kept);
     }
@@ -558,18 +570,22 @@ impl Composer {
                 let id = MomentId(*moment_idx);
                 let was_skin = default_mode::is_default_skin_lane(hits, old_lane);
                 hits.remove_hit(id, old_lane);
-                if !hits.moment(id).has_hit(new_lane) {
+                // The other skin hits there keep their volume, and a new one takes it over.
+                let moment = hits.moment(id);
+                let skin_volume = moment.hits().find(|lane| default_mode::is_default_skin_lane(hits, lane)).map_or(*vol, |lane| moment.hit_volume(lane));
+                if !moment.has_hit(new_lane) {
                     hits.add_hit_with_volume_and_color(id, new_lane.clone(), *vol, color.as_deref());
                     if let Some(strike) = strike {
                         hits.set_strike(id, new_lane, strike.clone());
                     }
                 }
-                if !was_skin && !default_mode::is_default_skin_lane(hits, new_lane) {
+                let is_skin = default_mode::is_default_skin_lane(hits, new_lane);
+                if !was_skin && !is_skin {
                     continue; // The skin hits there stay as they are.
                 }
                 let is_addition = matches!(new_lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. });
-                let entry = touched.entry(id.0).or_insert((false, *vol));
-                entry.0 |= is_addition;
+                let entry = touched.entry(id.0).or_insert((false, skin_volume));
+                entry.0 |= is_skin && is_addition;
             }
             if default_mode {
                 for (m_idx, (moved_addition, vol)) in touched {

@@ -711,13 +711,15 @@ impl Application {
             for conflict in &conflicts {
                 doc.delivery.observed.remove(&conflict.moment_id);
                 if take_osu {
+                    doc.delivery.observed.insert(conflict.moment_id, conflict.incoming_hits.clone());
                     doc.delivery.protected.remove(&conflict.moment_id);
                     doc.delivery.noted.remove(&conflict.moment_id);
                 }
             }
-            for i in bodies.keys() {
+            for (i, state) in &bodies {
                 doc.delivery.observed_bodies.remove(i);
                 if take_osu {
+                    doc.delivery.observed_bodies.insert(*i, state.clone());
                     doc.delivery.protected_bodies.remove(i);
                     doc.delivery.noted_bodies.remove(i);
                 }
