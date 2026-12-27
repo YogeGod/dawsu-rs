@@ -139,11 +139,11 @@ impl Composer {
             let moments = self.hitsounds().moments();
             let there = |mut key: HitKey| {
                 let moment = moments.get(key.moment)?;
-                // Default mode writes a skin hit with the sample number 1 as number 0.
-                if let SampleIdentity::Standard { set, sound: Sound::Hit(role), index } = key.lane
+                // Default mode writes a skin hit with the sample number 1 as number 0. A file with that number stays itself.
+                if let SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } = key.lane
                     && self.default_hitsound_mode
-                    && index.get() == 1
                     && !moment.has_hit(&key.lane)
+                    && default_mode::is_default_skin_lane(self.hitsounds(), &key.lane)
                 {
                     key.lane = default_mode::canonical_default_lane(set, role);
                 }

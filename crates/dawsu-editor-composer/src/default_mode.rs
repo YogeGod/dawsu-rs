@@ -1179,6 +1179,22 @@ mod tests {
     }
 
     #[test]
+    fn undo_of_a_pasted_file_does_not_select_the_skin_hit_there() {
+        let (file, skin) = (index_1(SampleSet::Normal, Hitsound::Clap), canonical_default_lane(SampleSet::Normal, Hitsound::Clap));
+        let mut c = circle_with_index_1(8, &["normal-hitclap.wav"]);
+        c.add(2000.0, skin.clone(), 40, 1.0);
+        c.selected.replace([crate::HitKey { moment: 0, lane: file.clone() }]);
+        c.copy();
+        assert_eq!(c.paste(2000.0).added, 1);
+        c.undo();
+        assert!(c.selected.is_empty(), "the skin clap was there before");
+        c.redo();
+        c.remove_selected();
+        let there: Vec<_> = volumes_at(&c, 1).into_iter().map(|(lane, _)| lane).collect();
+        assert_eq!(there, [skin, file]);
+    }
+
+    #[test]
     fn a_skin_hit_copied_onto_a_custom_hit_takes_its_volume_as_with_paste() {
         let (custom, clap) = (SampleIdentity::File("kick.wav".into()), canonical_default_lane(SampleSet::Normal, Hitsound::Clap));
         let fixture = || {

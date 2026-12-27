@@ -596,7 +596,7 @@ mod tests {
     use crate::{Application, save_document};
     use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
     use dawsu_hitsounding::{Decompiled, MomentId, decompile};
-    use dawsu_live_sync::SyncAudioRouting;
+    use dawsu_live_sync::{MomentHitsSnapshot, SyncAudioRouting};
     use dawsu_osu_format::OsuFile;
     use dawsu_test_support::Scratch;
     use std::time::{Duration, Instant};
@@ -1052,6 +1052,49 @@ SliderTickRate: 1
         assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
         app.save();
         assert!(!app.is_busy());
+    }
+
+    /// [`pending_fixture`] after a Save, and the question about its first circle: osu! saved `circle` there.
+    fn question_from_disk(scratch: &Scratch, circle: &str) -> Application {
+        let mut app = pending_fixture(scratch);
+        app.save();
+        wait(&mut app);
+        std::fs::write(&app.document().unwrap().path, BASE_MAP.replace("256,192,1000,1,0,0:0:0:0:", circle)).unwrap();
+        merge_from_disk(&mut app);
+        assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
+        app
+    }
+
+    fn first_hit(app: &Application) -> MomentHitsSnapshot {
+        MomentHitsSnapshot::from_moment(app.document().unwrap().composer.hitsounds().moment(MomentId(0)))
+    }
+
+    #[test]
+    fn a_report_from_osu_changes_only_the_open_question() {
+        let scratch = Scratch::new("question-first");
+        let mut app = question_from_disk(&scratch, "256,192,1000,1,8,2:0:0:35:");
+        let ours = first_hit(&app);
+        // First the sounds that dawsu! has, at 35 % and not at 100 %, then others.
+        for sample_set in [1, 3] {
+            app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 8, sample_set)]);
+            assert_eq!(first_hit(&app), ours, "sample set {sample_set}");
+        }
+        app.resolve_live_sync_conflicts(true);
+        let drum = |sound| SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
+        let hits = [(drum(Hitsound::Normal), 35), (drum(Hitsound::Clap), 35)].into();
+        assert_eq!(first_hit(&app), MomentHitsSnapshot { default_volume: 35, hits });
+    }
+
+    #[test]
+    fn a_report_from_osu_starts_from_what_osu_saved() {
+        let scratch = Scratch::new("question-file");
+        let mut app = question_from_disk(&scratch, "256,192,1000,1,0,0:0:5:85:kick-layer.wav");
+        // The file plays instead of the hitnormal. The whistle gets the volume and the number of the circle.
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
+        app.resolve_live_sync_conflicts(true);
+        let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(5) };
+        let hits = [(SampleIdentity::File("kick-layer.wav".into()), 85), (whistle, 85)].into();
+        assert_eq!(first_hit(&app), MomentHitsSnapshot { default_volume: 85, hits });
     }
 
     #[test]
