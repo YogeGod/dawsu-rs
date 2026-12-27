@@ -170,14 +170,14 @@ pub enum HeaderRow {
 impl crate::timeline::Lanes {
     pub(crate) fn from_scene(scene: &SceneSnapshot) -> Self {
         let overview = scene.moments.hits_by_time().map(|(time, volume, hits)| (time, volume, hits.map(|h| h.row).collect())).collect();
-        let rendered = scene.lanes.iter().map(|lane| lane.rendered).collect();
+        let rendered = scene.lanes.iter().enumerate().filter_map(|(i, lane)| lane.rendered.then_some(i)).collect();
         Self { overview, rendered, ..Self::default() }
     }
 
     /// A folded row can include both original and rendered samples. Don't guess
     /// which one the pointer is over when they share the row.
     pub(crate) fn is_rendered(&self, row: &crate::timeline::Row) -> bool {
-        !row.members.is_empty() && row.members.iter().all(|&i| self.rendered.get(i) == Some(&true))
+        !row.members.is_empty() && row.members.iter().all(|i| self.rendered.contains(i))
     }
 
     pub(crate) fn name_tip(&self, ui: &mut eframe::egui::Ui, row: &crate::timeline::Row) {

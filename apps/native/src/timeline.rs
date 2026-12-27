@@ -265,7 +265,7 @@ pub struct Lanes {
     /// The lanes under the "Other lanes in this map" divider.
     pub others: crate::lanes::OtherLanes,
     /// File provenance, indexed by scene row, also for folded layers.
-    pub(crate) rendered: Vec<bool>,
+    pub(crate) rendered: std::collections::BTreeSet<usize>,
     /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
     pub overview: Vec<(f64, i32, Vec<usize>)>,
 }
