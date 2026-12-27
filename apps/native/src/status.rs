@@ -39,7 +39,7 @@ pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> 
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct SourceCounts {
-    sounds: usize,
+    pub(crate) sounds: usize,
     pub(crate) moments: usize,
 }
 

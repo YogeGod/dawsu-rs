@@ -55,6 +55,52 @@ fn enter(h: &mut H) {
 }
 
 #[test]
+fn inspector_exposes_lane_scope_and_can_return_to_every_selected_hit() {
+    let (_s, mut h, normal, clap) = setup("inspector-lane-scope");
+    let app = &mut h.state_mut().app;
+    let lanes = app.document().unwrap().composer.lanes.clone();
+    app.select_lane(&[lanes[clap].clone()], dawsu_application::lane_selection::LaneClick::Plain, &lanes);
+    app.set_selection_volume_scope(SelectionVolumeScope::SelectedLanes(app.selected_lane_slots())).unwrap();
+    app.select_box(900., 1100., &[normal, clap], false, None);
+    h.run_steps(4);
+    let name = &h.state().lanes.rows.iter().find(|r| r.scene_row == clap).unwrap().name;
+    let scope = h.get_by_label(&format!("Volume on {name}")).rect();
+    let field = h.get_by_role_and_label(Role::TextInput, "Hit volume").rect();
+    assert!(scope.bottom() <= field.top(), "show which lane changes before the first volume control");
+    // The explicit scope still works when Batch Volume is collapsed.
+    h.get_by_role_and_label(Role::Button, "+5").click();
+    h.run_steps(3);
+    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45));
+    h.get_by_label("Use selected hits").click();
+    h.run_steps(3);
+    assert_eq!(h.state().app.selection_volume_scope_str(), "hits");
+    assert!(h.query_by_label("Use selected hits").is_none());
+    h.get_by_role_and_label(Role::TextInput, "Hit volume").click();
+    h.run_steps(3);
+    replace_focused_text(&mut h, "40");
+    h.key_press_modifiers(CTRL, egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (40, 40));
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45));
+}
+
+#[test]
+fn inspector_shows_all_lanes_even_when_batch_volume_is_closed() {
+    let (_s, mut h, normal, clap) = setup("inspector-all-lanes");
+    select(&mut h, 900., 1100., clap);
+    h.state_mut().app.set_selection_volume_scope(SelectionVolumeScope::AllLanes).unwrap();
+    h.run_steps(3);
+    assert!(h.query_by_label("Volume on all lanes").is_some());
+    h.get_by_label("Use selected hits").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "+5").click();
+    h.run_steps(3);
+    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45));
+}
+
+#[test]
 fn the_strip_shows_and_changes_the_selected_hit_not_the_first_layer() {
     let (_s, mut h, normal, clap) = setup("strip-selected-hit");
     select(&mut h, 900., 1100., clap);

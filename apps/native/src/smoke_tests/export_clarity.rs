@@ -16,6 +16,20 @@ use std::path::{Path, PathBuf};
 const UNSAVED: &str = "[Hitsounds] still has unsaved edits.";
 const SAVE: &str = "Save [Hitsounds]";
 
+#[test]
+fn export_explains_how_layered_sounds_count_toward_the_total() {
+    let scratch = Scratch::new("export-sounds-and-moments");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1280., 720.));
+    open_copied_map(&mut h, source);
+    let sounds: usize = h.state().scene.as_ref().unwrap().moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+    assert!(sounds > 4);
+    open_export(&mut h);
+    let note = h.get_by_label(&format!("{sounds} sounds · one hit per moment")).rect();
+    assert_rect_in_viewport(note, h.ctx.content_rect(), "why there are fewer hits than sounds");
+    assert_rect_in_viewport(h.get_by_label(ONE).rect(), h.ctx.content_rect(), "the export button");
+}
+
 /// Makes the open difficulty quieter, which is an edit that Export writes and only Save keeps.
 fn edit(h: &mut Harness<'_, Native>, volume: i32) {
     let app = &mut h.state_mut().app;

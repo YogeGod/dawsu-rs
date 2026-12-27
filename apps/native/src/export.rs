@@ -407,8 +407,17 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.header(|ui| {
             let from = difficulty_name(&key.source);
-            let text = format!("from [{from}] · {}", words::hits(crate::status::source_counts(ctx, app).moments));
-            ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).truncate());
+            let counts = crate::status::source_counts(ctx, app);
+            let text = format!("from [{from}] · {}", words::hits(counts.moments));
+            let title = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).truncate());
+            if counts.sounds > counts.moments {
+                let note = format!("{} sounds · one hit per moment", counts.sounds);
+                if ui.available_width() > 265. {
+                    ui.label(RichText::new(note).size(12.).color(p.secondary));
+                } else {
+                    title.on_hover_text(note);
+                }
+            }
         });
         m.body(|ui| body(ui, app, export, targets, check, &mut asked));
         let mut close = false;

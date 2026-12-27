@@ -123,6 +123,7 @@ pub(crate) struct SliderKey {
     pub start_bits: u64,
     /// Which selection it is: other hits can have the same count, start and volumes.
     pub selection: (u64, u64),
+    pub scope: VolumeScopeMode,
     pub range: (i32, i32),
     pub first: i32,
 }
@@ -215,7 +216,11 @@ fn volume_entry(
     let text = state.vol_text.get_or_insert_with(|| shown.to_string());
     let edit = crate::controls::add_enabled(ui, !busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
         .labelled_by(label)
-        .on_hover_text("Volume of the first selected hit.\nEnter: shift all · Ctrl+Enter: set all");
+        .on_hover_text(if scope_mode == VolumeScopeMode::SelectedHits {
+            "Volume of the first selected hit.\nEnter shifts the selected hits. Ctrl+Enter sets them all."
+        } else {
+            "The first selected hit sets the starting value.\nEnter shifts the chosen lanes. Ctrl+Enter sets their volume at the selected times."
+        });
     let ctrl_enter = !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
     let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     if ctrl_enter {
@@ -288,6 +293,33 @@ fn apply_volume_scope(app: &mut Application, lanes: &Lanes, mode: VolumeScopeMod
     }
 }
 
+/// Batch Volume's choice also governs the Inspector when that section is closed.
+fn scope_notice(ui: &mut egui::Ui, app: &Application, lanes: &Lanes, mode: VolumeScopeMode, busy: bool) -> bool {
+    let id = ui.make_persistent_id("volume-scope-notice");
+    let key = app.view_state_token().without_transport();
+    let cached = ui.data(|d| d.get_temp::<(dawsu_application::ViewStateToken, String)>(id));
+    let label = cached.filter(|(k, _)| *k == key).map(|(_, label)| label).unwrap_or_else(|| {
+        let label = if mode == VolumeScopeMode::AllLanes {
+            "Volume on all lanes".to_owned()
+        } else {
+            match app.selected_lanes().as_slice() {
+                [] => "Volume on lanes with selected hits".to_owned(),
+                [lane] => {
+                    let index = app.document().and_then(|d| d.composer.lanes.iter().position(|l| l == lane));
+                    let shown = lanes.rows.iter().find(|row| row.members.len() == 1 && Some(row.scene_row) == index);
+                    shown.map_or_else(|| "Volume on one selected lane".to_owned(), |row| format!("Volume on {}", row.name))
+                }
+                picked => format!("Volume on {} selected lanes", picked.len()),
+            }
+        };
+        ui.data_mut(|d| d.insert_temp(id, (key, label.clone())));
+        label
+    });
+    ui.add(egui::Label::new(RichText::new(&label).size(11.5).color(theme::palette().warning)).truncate())
+        .on_hover_text(format!("{label} at the selected times. This also applies to Batch Volume."));
+    crate::controls::add_enabled(ui, !busy, egui::Button::new("Use selected hits").small()).clicked()
+}
+
 fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, lo: i32, hi: i32, target: i32) {
     if scope == VolumeScopeMode::SelectedLanes {
         apply_volume_scope(app, lanes, scope);
@@ -318,7 +350,7 @@ pub fn show(
     let p = theme::palette();
     let busy = app.is_busy() || app.is_stroke_open();
     let selection = scene.selection.as_ref().filter(|s| s.count > 0);
-    let scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
+    let mut scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
 
     let core_title = match (selection, selected_slider_bodies.len()) {
         (Some(sel), _) if sel.count == 1 => "Selection · 1 hit".to_string(),
@@ -418,6 +450,10 @@ pub fn show(
                 }
             });
 
+            if scope_mode != VolumeScopeMode::SelectedHits && scope_notice(ui, app, lanes, scope_mode, busy) {
+                scope_mode = VolumeScopeMode::SelectedHits;
+                apply_volume_scope(app, lanes, scope_mode);
+            }
             let volume_controls = |ui: &mut egui::Ui, app: &mut Application, state: &mut SelectionState, key: SliderKey, label: egui::Id| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -450,6 +486,7 @@ pub fn show(
                 count: selection.count,
                 start_bits: selection.start.to_bits(),
                 selection: selection.id,
+                scope: scope_mode,
                 range: (lo, hi),
                 first: selection.first_volume,
             };
@@ -639,6 +676,9 @@ pub fn show(
                     }
                 }
                 ui.label(RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
+                if scene.range.is_none() {
+                    ui.label(RichText::new("To edit a range, mark it with the Range tool first.").size(11.0).color(p.secondary));
+                }
 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
