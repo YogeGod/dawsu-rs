@@ -204,7 +204,9 @@ impl Application {
         let stamp = self.save_export.export.stamp.take().ok_or("The check is out of date. Try again.")?;
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
         self.save_export.export.exported = Some(exported);
-        Ok(self.save_export.export.begin_write())
+        let id = self.save_export.export.begin_write();
+        self.save_export.export.direct_from = self.exported_from(id);
+        Ok(id)
     }
 
     /// Takes the preview with this id for a write, with the default sound copies the mapper chose.

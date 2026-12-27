@@ -21,6 +21,7 @@ mod drum_velocity;
 mod drums_copy_paste;
 mod drums_inspector_replace;
 mod export_cleanup;
+mod export_clarity;
 mod export_copy;
 mod export_osz;
 mod export_review_list;

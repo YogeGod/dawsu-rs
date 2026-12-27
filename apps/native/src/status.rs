@@ -234,7 +234,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let bar = ui.max_rect();
     let compact = bar.width() < 1080.;
     let tight = bar.width() < 740.;
-    let needs_attention = app.external_osu_changed() || !app.output_problems().is_empty() || busy || app.error().is_some();
+    let review = crate::problems::card::review(ui.ctx(), app);
+    let needs_attention = app.external_osu_changed() || review.count > 0 || busy || app.error().is_some();
     let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 12.0, bar.top()), egui::pos2(bar.right() + 12.0, bar.bottom()));
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::OverviewAndStatus, full);
     ui.painter().rect_filled(full, 0.0, p.status_bar_bg());
@@ -366,10 +367,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.keep_my_edits();
                     }
                 }
-                let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
-                if !problems.is_empty() {
-                    let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
-                    ui.label(RichText::new(format!("⚠ {}", issue_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
+                if review.count > 0 {
+                    let from = if compact { "" } else { "Save check · " };
+                    ui.label(RichText::new(format!("⚠ {from}{}", issue_label(review.count))).color(p.warning)).on_hover_ui(|ui| {
+                        ui.label("The last Save check found these issues. F8 goes to the next one.");
+                        ui.label(&review.tip);
+                    });
                     if crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
                         // The same command F8 runs: the next one, wrapping, at its time.
                         app.command("nextProblem");
@@ -413,7 +416,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     };
                     ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(ink)).truncate()).on_hover_text(&status);
                 } else {
-                    if !warnings.is_empty() || !problems.is_empty() || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
+                    if !warnings.is_empty() || review.count > 0 || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
                         ui.label(RichText::new("·").small().color(p.muted));
                     }
                     for (i, (keys, action)) in hints.into_iter().enumerate() {

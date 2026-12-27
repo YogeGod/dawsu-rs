@@ -25,8 +25,10 @@ impl Application {
         let Some(doc) = self.doc_session.document.as_ref() else { return };
         let path = doc.path.clone();
         self.save_export.output_problem_revision = Some((doc.composer.history.version(), doc.hs_mode));
-        self.save_export.output_problems =
-            times.iter().map(|&time| OutputProblem { target: path.clone(), timeline: path.clone(), time, message: format!("Problem at {time} ms") }).collect();
+        self.save_export.output_problems = times
+            .iter()
+            .map(|&time| OutputProblem { target: path.clone(), timeline: path.clone(), time, message: format!("Problem at {time} ms"), next_step: "Fix it." })
+            .collect();
         self.bump_view_revision();
     }
     #[doc(hidden)]

@@ -229,7 +229,13 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
                 moments: moments.iter().map(|(difficulty, _, ms)| (difficulty.clone(), *ms)).collect(),
             };
             if let Some((_, target, ms)) = moments.first() {
-                problems.push(OutputProblem { target: target.to_path_buf(), timeline: timeline.into(), time: *ms, message: problem_words(&copy) });
+                problems.push(OutputProblem {
+                    target: target.to_path_buf(),
+                    timeline: timeline.into(),
+                    time: *ms,
+                    message: problem_words(&copy),
+                    next_step: "Open Export and choose whether this file is written.",
+                });
             }
             copy
         })

@@ -78,3 +78,24 @@ fn a_saved_f8_binding_beats_the_default_next_problem() {
     f8(&mut app, Mods::NONE);
     assert!(app.position_ms() < 1000.0, "F8 runs the saved Play binding, not a problem jump");
 }
+
+#[test]
+fn the_cursor_starts_over_when_the_reason_at_a_time_changes() {
+    let scratch = Scratch::new("problem-cursor-reason");
+    let mut app = app_with_problems(&scratch, &[1000.0, 2000.0]);
+    f8(&mut app, Mods::NONE);
+    app.save_export.output_problems[1].message = "Another reason".into();
+    f8(&mut app, Mods::NONE);
+    assert_eq!(app.position_ms(), 1000.0, "the list is a new one");
+}
+
+#[test]
+fn a_problem_without_a_time_does_not_move_the_playhead() {
+    let scratch = Scratch::new("problem-cursor-untimed");
+    let mut app = app_with_problems(&scratch, &[f64::NAN, 2000.0]);
+    app.seek(500.0);
+    f8(&mut app, Mods::NONE);
+    assert_eq!(app.position_ms(), 500.0);
+    f8(&mut app, Mods::NONE);
+    assert_eq!(app.position_ms(), 2000.0);
+}

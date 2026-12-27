@@ -148,7 +148,10 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
             let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), egui::Sense::hover());
             ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
             ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
-            response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+            response.on_hover_text(format!(
+                "On this timeline: {} from the Save check, {} hits with no object, {} objects with no hit. The bottom bar counts only the Save check.",
+                diag.problem_count, diag.orphaned_count, diag.empty_count
+            ));
             #[cfg(test)]
             outcome.widget_rects.push(("badge", pill));
         }
@@ -216,7 +219,7 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                     .stroke(egui::Stroke::new(1.0, p.border))
                     .corner_radius(crate::theme::RADIUS_SMALL)
                     .min_size(egui::vec2(0.0, 18.0));
-                let resp = ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties");
+                let resp = ui.add(diffs).on_hover_text("How many objects in up to 4 other difficulties have a hit of this one. Export counts hits instead.");
                 #[cfg(test)]
                 outcome.widget_rects.push(("diffs", resp.rect));
                 if resp.clicked() {
@@ -299,7 +302,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         .fixed_pos(egui::pos2(cell.left(), cell.top() - 4.0))
         .show(ui.ctx(), |ui| {
             crate::theme::popover().show(ui, |ui| {
-                ui.label(RichText::new("Sibling difficulty coverage").weak().small());
+                let (shown, others) = (ribbon.rows.len(), scene.difficulties.iter().filter(|path| **path != scene.path).count());
+                ui.label(RichText::new("Objects with a hit of this difficulty within 5 ms").weak().small());
+                let scope = format!("{shown} of {others} other difficulties. Export counts your hits instead, in every difficulty it writes.");
+                ui.label(RichText::new(scope).weak().small());
                 for (row, (_, height)) in ribbon.rows.iter().zip(&rects) {
                     let text = summary(row);
                     ui.horizontal(|ui| {

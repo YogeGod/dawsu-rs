@@ -101,6 +101,8 @@ pub struct Export {
     sections: Sections,
     results: Results,
     size: crate::budget_bar::MapsetBytesProbe,
+    /// The link to all warnings was clicked: the fold with them opens.
+    reveal_warnings: bool,
 }
 
 fn name_of(path: &Path) -> String {
@@ -457,8 +459,14 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     let error_ink = crate::schemes::text_on(p.error, p.panel.lerp_to_gamma(p.error, 0.12));
     let error = error.map(|error| ui.painter().layout(error.to_owned(), egui::FontId::proportional(12.5), error_ink, width - 2.0 * MARGIN));
     let error_h = error.as_ref().map_or(0.0, |error| error.size().y + 16.0);
+    let preview = status.preview.filter(|_| check == Check::Done);
+    let size = map_size(ui.ctx(), app, export, preview);
+    let warnings = written::warnings(preview, size);
+    // What stays in view under the list takes the height it had in the frame before.
+    let pinned_id = egui::Id::unique("export-stays-in-view");
+    let pinned_h = ui.data(|data| data.get_temp::<f32>(pinned_id)).unwrap_or(96.0);
     // The same height with and without an open row, so the window does not move under the pointer.
-    let height = ui.available_height().min(if export.settings { 560.0 } else { 480.0 }) - error_h;
+    let height = (ui.available_height().min(if export.settings { 640.0 } else { 580.0 }) - error_h - pinned_h).max(80.0);
     let settings_w = if export.settings { settings_panel::WIDTH } else { 0.0 };
     let list_w = ui.available_width() - settings_w;
     let scroll = |salt: &str| egui::ScrollArea::vertical().id_salt(salt).max_height(height).auto_shrink(false);
@@ -469,6 +477,10 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
                     ui.set_width(list_w - 2.0 * MARGIN);
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     list(ui, app, export, targets, check, asked);
+                    if let Some(preview) = preview {
+                        let backups = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
+                        asked.copies = written::fold(ui, preview, &warnings, size, &backups, &mut export.reveal_warnings);
+                    }
                 });
             });
         });
@@ -494,6 +506,31 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, error.text()));
         ui.painter().rect_filled(rect, 0.0, p.error.gamma_multiply(0.12));
         ui.painter().galley(rect.min + vec2(MARGIN, 8.0), error, error_ink);
+    }
+    let top = ui.cursor().top();
+    ui.painter().line_segment([egui::pos2(ui.cursor().left(), top), egui::pos2(ui.cursor().left() + width, top)], Stroke::new(1.0, p.border));
+    let pinned = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(MARGIN as i8, 8)).show(ui, |ui| {
+        ui.set_width(width - 2.0 * MARGIN);
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        stays_in_view(ui, app, export, &warnings, preview.is_some());
+    });
+    let drawn_h = pinned.response.rect.height();
+    if (drawn_h - pinned_h).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(pinned_id, drawn_h));
+        ui.ctx().request_discard("the part under the Export list changed its height");
+    }
+}
+
+/// Where Export saves, what it does not save and the first warning, right above the button.
+fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[String], has_fold: bool) {
+    let source = export.for_map.clone().unwrap_or_default();
+    let folder = written::hitsound_only_folder(app.data_root(), &source, export.choices.hitsound_only_dir.as_deref());
+    let folder = crate::prompts::display_path(&folder.to_string_lossy());
+    let mapset = source.parent().map(name_of).filter(|name| !name.is_empty()).unwrap_or_else(|| "this mapset".into());
+    let unsaved = app.document().filter(|_| app.has_dirty_beatmap()).map(|document| difficulty_name(&document.path));
+    written::save_as(ui, &mut export.choices, &mapset, &folder, unsaved.as_deref());
+    if written::warning_line(ui, warnings, has_fold) {
+        export.reveal_warnings = true;
     }
 }
 
@@ -529,18 +566,6 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));
         }
-    }
-    ui.add_space(4.0);
-    let folder = written::hitsound_only_folder(app.data_root(), &export.for_map.clone().unwrap_or_default(), export.choices.hitsound_only_dir.as_deref());
-    let folder = crate::prompts::display_path(&folder.to_string_lossy());
-    let unsaved = app.document().filter(|_| app.has_dirty_beatmap()).map(|document| difficulty_name(&document.path));
-    written::save_as(ui, &mut export.choices, &folder, unsaved.as_deref());
-    let size = map_size(ui.ctx(), app, export, preview);
-    let warnings = written::warnings(preview, size);
-    written::warning_line(ui, &warnings);
-    if let Some(preview) = preview {
-        let backups = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
-        asked.copies = written::fold(ui, preview, &warnings, size, &backups);
     }
 }
 

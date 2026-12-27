@@ -714,6 +714,7 @@ impl Native {
         // not the timeline behind it; Space still plays.
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| {
             layer.order != egui::Order::Background
+                && layer.id != toasts::area_id()
                 && !(self.keys_mode && layer.id == roll::piano_window_id())
                 && !(self.musical_typing && !self.keys_mode && layer.id == drum_typing_window::window_id())
         });

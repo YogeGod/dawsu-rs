@@ -19,6 +19,8 @@ pub struct Input {
     /// What it says is about the open map, and over when the next one opens.
     pub about_map: bool,
     pub duration_ms: Option<f64>,
+    /// The Export whose unsaved difficulty this can save. The offer itself comes from the application.
+    pub saves_after: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,6 +33,15 @@ pub struct Toast {
     pub about_map: bool,
     pub remaining_ms: Option<f64>,
     pub started_at: Option<f64>,
+    pub saves_after: Option<u64>,
+}
+
+/// What the application says about the difficulty an Export came from, read again every frame.
+struct Offer {
+    write_id: u64,
+    name: String,
+    also_exports: bool,
+    busy: bool,
 }
 
 /// "Load a Drum VST3 instrument first." is a step you skipped, so a hint: nothing broke.
@@ -41,7 +52,7 @@ pub(crate) fn error_tone(error: &str) -> &'static str {
 /// Errors stay until the user dismisses them.
 pub fn make_toast(input: &Input, id: u64) -> Toast {
     let tone = if input.tone.is_empty() { "info" } else { input.tone };
-    let sticky = input.sticky || tone == "error";
+    let sticky = input.sticky || tone == "error" || input.saves_after.is_some();
     Toast {
         id,
         tone,
@@ -51,6 +62,7 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
         about_map: input.about_map,
         remaining_ms: if sticky { None } else { Some(input.duration_ms.unwrap_or(DEFAULT_TOAST_MS)) },
         started_at: None,
+        saves_after: input.saves_after,
     }
 }
 
@@ -112,18 +124,46 @@ pub fn show(input: Input) {
     QUEUE.with(|q| q.borrow_mut().push(input));
 }
 
+/// The messages take no keys: with the pointer over one, the timeline keeps its shortcuts.
+pub fn area_id() -> egui::Id {
+    egui::Id::unique("toast-stack")
+}
+
 /// The stack between frames.
 #[derive(Default)]
 pub struct Stack {
     list: Vec<Toast>,
     next_id: u64,
     hovered: bool,
+    offer: Option<Offer>,
+    /// A click on Save: the write it belongs to, and whether the message said that it also exports.
+    save_clicked: Option<(u64, bool)>,
 }
 
 impl Stack {
     /// Takes away what was said about the map that was open until now.
     pub fn close_about_map(&mut self) {
         self.list.retain(|toast| !toast.about_map);
+    }
+
+    /// Runs the Save that was clicked, and asks what is still unsaved. A message whose Export is over
+    /// becomes an ordinary one and goes by itself.
+    pub fn follow_export(&mut self, app: &mut dawsu_application::Application) {
+        if let Some((write_id, also_exports)) = self.save_clicked.take()
+            && let Err(why) = app.save_after_export(write_id, also_exports)
+        {
+            show(Input { tone: "warning", title: "Not saved".into(), body: why.into(), about_map: true, ..Input::default() });
+        }
+        self.offer = app.unsaved_after_export().map(|unsaved| Offer {
+            write_id: unsaved.write_id,
+            name: crate::export::difficulty_name(&unsaved.source),
+            also_exports: unsaved.also_exports,
+            busy: unsaved.busy,
+        });
+        let offered = self.offer.as_ref().map(|offer| offer.write_id);
+        for toast in self.list.iter_mut().filter(|toast| toast.saves_after.is_some() && toast.saves_after != offered) {
+            (toast.saves_after, toast.sticky, toast.remaining_ms, toast.started_at) = (None, false, Some(DEFAULT_TOAST_MS), None);
+        }
     }
 
     /// Takes the queued toasts, drops the expired ones and draws the rest.
@@ -137,6 +177,11 @@ impl Stack {
             }
             self.list = push_toast(&self.list, item, 3);
         }
+        if !self.hovered {
+            for toast in self.list.iter_mut().filter(|toast| !toast.sticky && toast.started_at.is_none()) {
+                toast.started_at = Some(now);
+            }
+        }
         self.list.retain(|t| !matches!((t.started_at, t.remaining_ms), (Some(s), Some(left)) if now - s >= left));
         if self.list.is_empty() {
             self.hovered = false;
@@ -147,10 +192,11 @@ impl Stack {
         }
         let p = crate::theme::palette();
         let width = 380f32.min(ctx.content_rect().width() - 32.0);
-        let mut dismiss = None;
-        let area = egui::Area::new(egui::Id::unique("toast-stack")).order(egui::Order::Foreground).anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -46.0]).show(
-            ctx,
-            |ui| {
+        let (mut dismiss, mut save) = (None, None);
+        let area = egui::Area::new(area_id())
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -46.0 - crate::problems::card::height(ctx)])
+            .show(ctx, |ui| {
                 ui.set_width(width);
                 let errors = self.list.iter().filter(|t| t.tone == "error");
                 let others = self.list.iter().filter(|t| t.tone != "error");
@@ -174,6 +220,11 @@ impl Stack {
                                 if !t.body.is_empty() {
                                     ui.label(RichText::new(&t.body).small().color(p.secondary));
                                 }
+                                if let Some(offer) = self.offer.as_ref().filter(|offer| t.saves_after == Some(offer.write_id))
+                                    && save_offer(ui, offer)
+                                {
+                                    save = Some((offer.write_id, offer.also_exports));
+                                }
                             });
                         });
                         if crate::chrome::corner_close(ui, 12.0, "Dismiss", "Dismiss").clicked() {
@@ -182,8 +233,11 @@ impl Stack {
                     });
                     ui.add_space(10.0);
                 }
-            },
-        );
+            });
+        if save.is_some() {
+            self.save_clicked = save;
+            ctx.request_repaint();
+        }
         if let Some(id) = dismiss {
             self.list.retain(|t| t.id != id);
         }
@@ -194,6 +248,20 @@ impl Stack {
             self.list = self.list.iter().map(|t| if hovered { pause_toast(t, now) } else { resume_toast(t, now) }).collect();
         }
     }
+}
+
+/// What an Export left unsaved, with its Save button. True when that was clicked.
+fn save_offer(ui: &mut egui::Ui, offer: &Offer) -> bool {
+    let p = crate::theme::palette();
+    let small = |text: String, ink| egui::Label::new(RichText::new(text).small().color(ink)).wrap();
+    ui.add_space(4.0);
+    ui.add(small(format!("[{}] still has unsaved edits.", offer.name), p.warning));
+    if offer.also_exports {
+        ui.add(small("Save also exports to selected difficulties when possible. Up-to-date difficulties are skipped.".into(), p.secondary));
+    }
+    ui.add_space(4.0);
+    let button = egui::Button::new(RichText::new(format!("Save [{}]", offer.name)).size(12.0)).truncate();
+    crate::controls::add_enabled(ui, !offer.busy, button).on_disabled_hover_text("Wait for the current job to finish").clicked()
 }
 
 #[cfg(test)]

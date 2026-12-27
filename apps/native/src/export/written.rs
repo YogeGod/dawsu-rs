@@ -29,9 +29,9 @@ fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: egui::Color32) -> egui
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap_mode(egui::TextWrapMode::Wrap))
 }
 
-/// "Save as" with its three outputs. `folder` is the hitsound-only folder, as it is shown, and
+/// "Save as" with its three outputs. `mapset` is the name of the map's folder, `folder` is the hitsound-only folder, as it is shown, and
 /// `unsaved` the open difficulty when it has changes that are not in its file.
-pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, folder: &str, unsaved: Option<&str>) {
+pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: &str, unsaved: Option<&str>) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.set_min_height(32.0);
@@ -45,16 +45,19 @@ pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, folder: &str, unsaved:
         crate::chrome::segmented_tabs(ui, &mut c.write_mode, &outputs);
     });
     if c.write_mode == ExportWriteMode::Direct {
-        small(ui, "Writes into the difficulties of this mapset. Changed files are backed up first.", p.muted);
+        small(ui, format!("Writes into the difficulties in the folder “{mapset}”. Changed files are backed up first."), p.secondary);
+        if let Some(name) = unsaved {
+            small(ui, format!("[{name}] has unsaved edits. Export uses them, and does not save [{name}] itself."), p.secondary);
+        }
     }
     if c.write_mode == ExportWriteMode::Osz {
-        small(ui, "The whole mapset with the new hitsounds in one file. Your mapset stays as it is.", p.muted);
+        small(ui, "The whole mapset with the new hitsounds in one file. Your mapset stays as it is.", p.secondary);
         if let Some(name) = unsaved {
             small(ui, format!("[{name}] has unsaved changes. The .osz gets its last saved version, so save first."), p.warning);
         }
     }
     if c.write_mode == ExportWriteMode::HitsoundOnly {
-        small(ui, "A folder of its own with the song, the samples and the difficulties. Your mapset stays as it is.", p.muted);
+        small(ui, "A folder of its own with the song, the samples and the difficulties. Your mapset stays as it is.", p.secondary);
         ui.horizontal(|ui| {
             if super::rows::small_button(ui, "Choose folder…", false, 0.0).clicked()
                 && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
@@ -78,11 +81,14 @@ pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<Strin
     lines
 }
 
-/// The first warning in one yellow line. The fold below has them all.
-pub(super) fn warning_line(ui: &mut egui::Ui, warnings: &[String]) {
-    let Some(first) = warnings.first() else { return };
-    let more = if warnings.len() > 1 { format!(" And {} more below.", warnings.len() - 1) } else { String::new() };
-    small(ui, format!("{first}{more}"), crate::theme::palette().warning);
+/// The first warning in yellow, and a link to all of them in the fold. True when that was clicked.
+pub(super) fn warning_line(ui: &mut egui::Ui, warnings: &[String], has_fold: bool) -> bool {
+    let p = crate::theme::palette();
+    let Some(first) = warnings.first() else { return false };
+    small(ui, first, p.warning);
+    warnings.len() > 1
+        && has_fold
+        && ui.link(RichText::new(format!("See all {} warnings", warnings.len())).size(12.0).color(p.accent_text_on(p.panel))).clicked()
 }
 
 /// The fold's title, which says when it holds a choice.
@@ -106,14 +112,18 @@ fn names<'a>(ui: &mut egui::Ui, title: &str, names: impl Iterator<Item = &'a str
 }
 
 /// Everything Export writes, reuses and moves out. Answers with a choice for a default sound copy or
-/// a time to go to.
-pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[String], size: Size, backups: &str) -> Asked {
+/// a time to go to. `reveal` opens it and brings it into view, and ends when it is open.
+pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[String], size: Size, backups: &str, reveal: &mut bool) -> Asked {
     let p = crate::theme::palette();
     let mut asked = Asked::default();
     let heading = RichText::new(title(preview)).size(12.5).color(p.secondary);
-    egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").icon(crate::controls::fold_arrow).show(ui, |ui| {
+    let header = egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").icon(crate::controls::fold_arrow).open(reveal.then_some(true));
+    let shown = header.show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         let plan = &preview.plan;
+        if !warnings.is_empty() {
+            small(ui, format!("Warnings ({}). They are about files or the whole map, so they have no time to go to.", warnings.len()), p.secondary);
+        }
         for warning in warnings {
             small(ui, warning, p.warning);
         }
@@ -140,6 +150,10 @@ pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[Strin
         crate::budget_bar::show_bancho_budget_bar(ui, "Size of the map", size.bytes, size.limit, None);
         asked = default_copies::section(ui, &preview.default_copies, &preview.write_copies);
     });
+    if *reveal {
+        shown.header_response.scroll_to_me(Some(egui::Align::TOP));
+        *reveal = shown.openness < 1.0;
+    }
     asked
 }
 

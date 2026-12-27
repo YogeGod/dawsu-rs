@@ -61,6 +61,7 @@ impl Native {
         if let Some(status::Ask::Audio) = asked {
             self.prefs.show_tab("audio");
         }
+        crate::problems::card::show(ui, &mut self.app);
         crate::perf_probe::probe_end!(status_probe);
         crate::perf_probe::probe!(zones_probe = "editor.zones");
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).

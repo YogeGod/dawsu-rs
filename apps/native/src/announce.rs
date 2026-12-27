@@ -11,6 +11,8 @@ pub struct View {
     outcome: Option<BeatmapSaveOutcome>,
     lazer: bool,
     remind_reload: bool,
+    /// The Export that left the open difficulty unsaved.
+    unsaved_after: Option<u64>,
 }
 
 impl View {
@@ -25,6 +27,7 @@ impl View {
             outcome: app.beatmap_save_outcome().cloned(),
             lazer: app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path)),
             remind_reload: app.preferences().reload_osu_after_save,
+            unsaved_after: app.unsaved_after_export().map(|unsaved| unsaved.write_id),
         }
     }
 }
@@ -60,9 +63,11 @@ impl Seen {
     }
 
     pub fn frame(&mut self, now: View) {
+        // Only the message of the write that just finished can offer the Save.
+        let saves_after = now.unsaved_after.filter(|_| now.unsaved_after != self.before.unsaved_after);
         if let Some((title, body)) = self.observe(now) {
             let tone = toast_tone(title, &body);
-            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, saves_after, about_map: saves_after.is_some(), ..Default::default() });
         }
     }
 }
@@ -144,6 +149,7 @@ pub(crate) fn poll(app: &mut Application, start: &mut crate::start::Start, toast
             crate::toasts::show(crate::toasts::Input { tone: "warning", title, body, sticky: true, about_map: true, ..Default::default() });
         }
     }
+    toasts.follow_export(app);
     show_notices(app);
 }
 

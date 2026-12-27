@@ -40,12 +40,14 @@ pub(crate) fn problems(mixes: &[StagedMix], out: &OsuFile, path: &Path) -> Vec<O
     let mut problems = Vec::new();
     for mix in mixes.iter().filter(|mix| !mix.is_reused()) {
         let time = first_use(mix, out);
-        let warning = |message| OutputProblem { target: path.into(), timeline: path.into(), time, message };
+        let next_step = "Listen to this hit. If it is not right, change one of its sounds and save again.";
+        let warning = |message| OutputProblem { target: path.into(), timeline: path.into(), time, message, next_step };
         problems.extend(note_lines(mix, false).into_iter().map(warning));
     }
     problems
 }
 
+/// Not a number when no hit or green line plays it by itself: then the warning has no time.
 fn first_use(mix: &StagedMix, out: &OsuFile) -> f64 {
     let name = file_name(mix);
     let plays =
@@ -54,5 +56,5 @@ fn first_use(mix: &StagedMix, out: &OsuFile) -> f64 {
         out.hit_objects().into_iter().find(|object| object.hit_sample().is_some_and(|s| plays(s.index, s.filename.as_deref()))).map(|object| object.time());
     on_object
         .or_else(|| out.timing_points().iter().find(|point| point.sample_index().is_some_and(|index| plays(index, None))).map(|point| point.time()))
-        .unwrap_or(0.0)
+        .unwrap_or(f64::NAN)
 }

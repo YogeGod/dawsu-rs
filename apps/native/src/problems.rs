@@ -5,6 +5,8 @@
 use dawsu_application::Application;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
 
+pub(crate) mod card;
+
 /// A Save problem: the file it is for, its time and what is wrong.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -176,6 +178,7 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
         problems: app
             .output_problems()
             .iter()
+            .filter(|p| p.time.is_finite())
             .map(|p| Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() })
             .collect(),
         orphaned: scene.orphaned_hits.clone(),

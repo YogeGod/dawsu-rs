@@ -260,6 +260,9 @@ fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: 
         });
         legend(ui, found);
     }
+    if let Some(text) = words::no_object(&found.hits) {
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
+    }
     asked = own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset)
         .map(|asked| match asked {
             own::Ask::Show(ms) => Ask::Show(ms),

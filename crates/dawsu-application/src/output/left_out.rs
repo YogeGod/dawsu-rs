@@ -40,6 +40,14 @@ pub struct HitCounts {
     pub others_left_out: usize,
 }
 
+impl HitCounts {
+    /// Every hit of the open difficulty, whatever became of it. `others_left_out` are objects of this
+    /// difficulty, not hits, so they are not part of it.
+    pub fn total(&self) -> usize {
+        self.written + self.left_out + self.kept + self.replaced + self.no_object
+    }
+}
+
 /// The left-out places no hit with a sound is meant for.
 fn others<'a>(moments: &[MomentReport], left_out: &'a [SaveProblem]) -> impl Iterator<Item = &'a SaveProblem> {
     let meant: HashSet<_> = moments
