@@ -2,7 +2,7 @@
 //! lane that unfolds: folded, one row shows every sound's hits; unfolded, a row of its own stands
 //! above a lane for each sound.
 
-use super::{Action, Lanes, Row, header_layout, lane_rows, others_folded, overview_moments};
+use super::{Action, Lanes, Row, header_layout, lane_rows, others_folded};
 use crate::lanes::HeaderRow;
 use dawsu_application::{
     Application,
@@ -105,7 +105,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         }
         rows.push(row);
     }
-    Lanes { rows, header, pieces, hidden_skin: 0, folder_colours: Default::default(), others, overview: overview_moments(scene) }
+    Lanes { rows, header, pieces, others, ..Lanes::from_scene(scene) }
 }
 
 /// One drum's row with the hits of its lanes; `None` for a drum with no lane.

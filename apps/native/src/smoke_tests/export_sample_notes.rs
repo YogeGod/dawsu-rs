@@ -10,6 +10,36 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nMode: 0\n\n[Metadata]\nTitle:Loud\nArtist:dawsu!\nCreator:Tests\nVersion:DIFF\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n";
 
+#[test]
+fn identical_level_warnings_share_one_explanation_but_keep_each_mix_and_difficulty() {
+    let scratch = Scratch::new("export-sample-groups");
+    let map = |diff: &str| scratch.path(&format!("dawsu! - Loud (Tests) [{diff}].osu"));
+    let source = map("Hitsounds");
+    let layers = "256,192,2000,1,0,2:0:3:100:\n300,192,2000,1,0,3:0:4:100:\n";
+    write_new(&source, (HEAD.replace("DIFF", "Hitsounds") + layers).as_bytes()).unwrap();
+    for diff in ["Hard", "Easy", "Normal"] {
+        write_new(&map(diff), (HEAD.replace("DIFF", diff) + "384,192,2000,1,0,0:0:0:0:\n").as_bytes()).unwrap();
+    }
+    let tone: Vec<i16> = (0..4800).map(|n| ((f64::from(n) * 0.13).cos() * 32_000.0) as i16).collect();
+    for name in ["soft-hitnormal3.wav", "drum-hitnormal4.wav"] {
+        write_new(&scratch.path(name), &wav16(48_000, 1, &tone)).unwrap();
+    }
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1280.0, 720.0));
+    open_copied_map(&mut h, source);
+    super::settle_jobs(&mut h, "load the three target difficulties");
+    super::click_menu_item(&mut h, "File", "Export…");
+    crate::export::smoke::ready(&mut h, "Export to 3 difficulties");
+    h.run_steps(10);
+    h.get_by_label("See all 3 warnings").click();
+    h.run_steps(60);
+    assert_eq!(h.query_all_by_label_contains("already turned it down").count(), 2, "one pinned explanation and one in the list");
+    for diff in ["Hard", "Easy", "Normal"] {
+        let label = format!("00:02.000 in [{diff}]");
+        let mut lines = h.query_all_by_label_contains(&label);
+        assert!(lines.any(|line| line.accesskit_node().label().or_else(|| line.accesskit_node().value()).unwrap().contains("Mix ")), "{diff}");
+    }
+}
+
 /// Two loud hitnormals on one hit need a sound file of their own, named after its contents.
 #[test]
 fn a_loud_mix_names_its_hit_and_what_is_left_to_do() {

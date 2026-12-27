@@ -35,6 +35,54 @@ fn f8_and_shift_f8_step_forward_and_back_through_two_problems() {
 }
 
 #[test]
+fn timeline_arrows_and_f8_share_the_problem_on_screen() {
+    let scratch = Scratch::new("kittest-timeline-and-f8");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    // The list can have two warnings at one time and an untimed warning.
+    h.state_mut().app.set_output_problems_for_test(&[700., f64::NAN, 1900., 1900.]);
+    h.run_steps(3);
+    h.get_by_label("Next problem").click();
+    h.run_steps(3);
+    assert_eq!(position(&h), 700.);
+    h.get_by_label("Previous issue").click();
+    h.run_steps(3);
+    assert_eq!(position(&h), 1900.);
+    assert_eq!(h.state().app.shown_problem().unwrap().0, 3);
+    assert!(h.query_by_label_contains("4 of 4").is_some());
+    h.key_press(egui::Key::F8);
+    h.run_steps(3);
+    assert_eq!(position(&h), 700.);
+    h.get_by_label("Next issue").click();
+    h.run_steps(3);
+    assert_eq!(h.state().app.shown_problem().unwrap().0, 2);
+}
+
+#[test]
+fn a_timeline_only_issue_clears_the_previous_save_explanation() {
+    let scratch = Scratch::new("kittest-timeline-without-object");
+    let (_, source) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    let lanes = h.state().scene.as_ref().unwrap().lanes.len();
+    assert!((0..lanes).any(|row| h.state_mut().app.toggle_step_hit(row, 1250.)));
+    h.state_mut().app.set_output_problems_for_test(&[700.]);
+    h.run_steps(3);
+    assert_eq!(h.state().scene.as_ref().unwrap().orphaned_hits, [1250.]);
+    h.key_press(egui::Key::F8);
+    h.run_steps(3);
+    assert!(h.state().app.shown_problem().is_some());
+    h.get_by_label("Next issue").click();
+    h.run_steps(3);
+    assert_eq!(position(&h), 1250.);
+    assert!(h.state().app.shown_problem().is_none());
+    h.get_by_label("Next issue").click();
+    h.run_steps(3);
+    assert_eq!(h.state().app.shown_problem().unwrap().2.time, 700.);
+}
+
+#[test]
 fn f8_does_nothing_while_export_is_open() {
     let scratch = Scratch::new("kittest-f8-modal");
     let (source, _) = copy_synthetic_multi_diff(&scratch);

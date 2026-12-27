@@ -73,6 +73,7 @@ impl AddLane {
         let mut add = false;
         let mut browse_files = false;
         let mut browse_library = false;
+        let mut no_matches = false;
         let empty = self.candidates.is_empty();
         let selected_count = self.selected.len();
         let spec = crate::chrome::ModalSpec::new("add-lane", "Add lane", 460.0);
@@ -81,7 +82,7 @@ impl AddLane {
                 let p = crate::theme::palette();
                 browse_library = crate::chrome::secondary_button(ui, "Browse supplied sounds", self.library).clicked();
                 let about = if self.library {
-                    "Search and listen in Media, then add a sound from there."
+                    "Find kicks, snares and other samples in Media. Listen before you add one."
                 } else {
                     "No hitsound library folder yet. Use Browse files…, or choose a folder in Media › Hitsound Library."
                 };
@@ -91,9 +92,10 @@ impl AddLane {
                     ui.label("No new samples or hidden lanes in the map folder. Use Browse files… to add one or more audio files as lanes.");
                     return;
                 }
-                if self.candidates.len() > 6 {
+                let filterable = self.candidates.len() > 6;
+                if filterable {
                     let width = ui.available_width();
-                    crate::list_filter::field(ui, None, &mut self.filter, "Filter samples…", width);
+                    crate::list_filter::field(ui, None, &mut self.filter, "Filter map samples and hidden lanes…", width);
                     ui.add_space(4.0);
                 }
                 let matches = crate::list_filter::filter_indices(&self.candidates, &self.filter, |(_, name)| name.clone());
@@ -110,11 +112,15 @@ impl AddLane {
                         });
                     });
                 }
-                if matches.is_empty() {
-                    crate::list_filter::empty_notice(ui, &self.filter);
-                    return;
-                }
-                egui::ScrollArea::vertical().id_salt("add-lane-candidates").max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+                // A centred dialog would move both Browse buttons under the pointer as the list shrinks.
+                no_matches = matches.is_empty();
+                egui::ScrollArea::vertical().id_salt("add-lane-candidates").max_height(240.0).auto_shrink([false, !filterable]).show(ui, |ui| {
+                    if no_matches {
+                        crate::list_filter::empty_notice(ui, &self.filter);
+                        if self.library {
+                            ui.label(RichText::new("Use Browse supplied sounds to search the library for the same name.").small().color(p.secondary));
+                        }
+                    }
                     for i in matches {
                         let name = &self.candidates[i].1;
                         let mut checked = self.selected.contains(&i);
@@ -170,7 +176,8 @@ impl AddLane {
         });
         if browse_library {
             self.open = false;
-            entry_ui::browse_library(ctx, app, browser);
+            let search = if no_matches { self.filter.trim() } else { "" };
+            entry_ui::browse_library(ctx, app, browser, search);
         } else if (browse_files || add) && app.document_generation() != self.generation {
             self.open = false;
             app.set_error(Some("The difficulty was saved or opened again meanwhile. Open Add lane again.".into()));

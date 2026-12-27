@@ -264,13 +264,10 @@ pub struct Lanes {
     pub folder_colours: std::collections::BTreeMap<String, String>,
     /// The lanes under the "Other lanes in this map" divider.
     pub others: crate::lanes::OtherLanes,
+    /// File provenance, indexed by scene row, also for folded layers.
+    pub(crate) rendered: Vec<bool>,
     /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
     pub overview: Vec<(f64, i32, Vec<usize>)>,
-}
-
-/// The scene's moments as the overview reads them (Tauri `overviewLaneDots` reads `scene.moments`).
-fn overview_moments(scene: &SceneSnapshot) -> Vec<(f64, i32, Vec<usize>)> {
-    scene.moments.hits_by_time().map(|(time, volume, hits)| (time, volume, hits.map(|h| h.row).collect())).collect()
 }
 
 /// The overview's lane dots: the lanes with hits, in the order they first sound, spread over at most
@@ -372,7 +369,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
         ["normal", "soft", "drum"].into_iter().filter_map(|g| layout.and_then(|l| l.folder_colour(g)).map(|c| (g.to_owned(), c.to_owned()))).collect();
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header, pieces: Vec::new(), hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) };
+        return Lanes { rows, header, hidden_skin, folder_colours, ..Lanes::from_scene(scene) };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
@@ -380,7 +377,7 @@ fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let mut header = header_rows(&groups, &order);
     // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
     header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
-    Lanes { rows, header, pieces: Vec::new(), hidden_skin, folder_colours, others: Default::default(), overview: overview_moments(scene) }
+    Lanes { rows, header, hidden_skin, folder_colours, ..Lanes::from_scene(scene) }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -1868,13 +1865,7 @@ pub fn show(
         header_layout::paint_end_controls(ui, &painter, app, &end, &mut actions);
         let name_left = slots.name_left;
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(slots.name_right, top + ROW_H));
-        let name_tip = match &row.caption {
-            Some(sample) => format!("{}\n{sample}", row.name),
-            None => row.name.clone(),
-        };
-        let name_resp = ui
-            .interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click())
-            .on_hover_text(format!("{name_tip}\nDouble-click to hear the sample"));
+        let name_resp = ui.interact(name_rect, ui.scope_id().with(("lane-name", row.scene_row)), Sense::click()).on_hover_ui(|ui| lanes_data.name_tip(ui, row));
         if name_resp.double_clicked() {
             actions.push(Action::AuditionLane(row.scene_row));
         }
@@ -1991,14 +1982,10 @@ pub fn show(
             let (hit, time) = (lo..hi).map(|i| (i, &row.hits_ms[i])).min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
             let on_object = row.on_object.get(hit).copied().unwrap_or(false);
             let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
-            let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
             let at = Pos2::new(time_left + view.x_of(*time), rows_top + index as f32 * ROW_H + ROW_H / 2.0);
             let merge_note = merge_overlay.and_then(|ov| ov.note_for_row(row, *time));
-            Some((
-                (row.scene_row, *time),
-                crate::hit_card::Card::new(row.hit_name(hit), set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at)
-                    .with_merge_note(merge_note),
-            ))
+            let card = crate::hit_card::Card::for_hit(row, hit, *time, &object, on_object, at, lanes_data.is_rendered(row));
+            Some(((row.scene_row, *time), card.with_merge_note(merge_note)))
         });
     let (hit, card) = hovered_hit.unzip();
     crate::hit_card::show(ui.ctx(), &mut view.card, hit, card);

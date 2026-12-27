@@ -10,8 +10,9 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
     let path = app.document().map(|d| d.path.clone());
     let mut asked = None;
     egui::ScrollArea::vertical().id_salt("right-zone-difficulty").auto_shrink([false, false]).show(ui, |ui| {
-        if let Some(time) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
-            app.seek(time);
+        if let Some(mark) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
+            let index = if mark.orphaned { None } else { app.output_problems().iter().position(|p| p.target == scene.path && p.time == mark.time) };
+            crate::problems::go_to_issue(app, mark.time, index);
         }
         if !app.preferences().show_set_merges && state.coverage_filter == crate::coverage::Filter::SetsMerged {
             state.coverage_filter = crate::coverage::Filter::All;

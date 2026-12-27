@@ -6,7 +6,7 @@ use super::default_copies::{self, Asked};
 use dawsu_application::osz_budget::format_mb;
 use dawsu_application::{DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The size of the map after Export, once it is known, and what osu!lazer takes.
@@ -70,17 +70,17 @@ pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: 
     }
 }
 
-/// One warning, the exact name of its file and whether it names a time.
+/// One warning, its exact file and the description of the first hit, when known.
 #[derive(Debug)]
 pub(super) struct Warning {
     text: String,
     file: Option<String>,
-    timed: bool,
+    hit: Option<String>,
 }
 
 impl From<String> for Warning {
     fn from(text: String) -> Self {
-        Self { text, file: None, timed: false }
+        Self { text, file: None, hit: None }
     }
 }
 
@@ -98,13 +98,47 @@ impl Warning {
             line.on_hover_text(file);
         }
     }
+
+    fn explanation(&self) -> Option<&str> {
+        self.text.strip_prefix(self.hit.as_deref()?)?.strip_prefix(": ")
+    }
 }
 
-/// `normal-hitnormal101.wav at 00:28.211 in [Hard] (+14 more hits)`. A name made of digits is left
-/// out when the time says which sound it is.
+/// Preserve the first occurrence of each explanation and every affected file.
+/// Untimed notes and warnings with different wording or levels stay separate.
+fn show_warnings(ui: &mut egui::Ui, warnings: &[Warning]) {
+    let p = crate::theme::palette();
+    let mut groups = BTreeMap::new();
+    for warning in warnings {
+        if let Some(reason) = warning.explanation() {
+            groups.entry(reason).or_insert_with(Vec::new).push(warning);
+        }
+    }
+    for warning in warnings {
+        if let Some(reason) = warning.explanation() {
+            let Some(group) = groups.remove(reason) else { continue };
+            if group.len() > 1 {
+                small(ui, format!("{} sounds · {reason}", group.len()), p.warning);
+                for member in group {
+                    if let (Some(hit), Some(file)) = (&member.hit, &member.file) {
+                        small(ui, hit, p.text).on_hover_text(file);
+                    }
+                }
+                continue;
+            }
+        }
+        warning.show(ui);
+    }
+}
+
+/// Match the short name on the exported lane. Keep the full filename on hover.
 fn subject(note: &SampleNote) -> String {
     let Some(first) = &note.first_use else { return note.file_name.clone() };
-    let name = if note.name_is_digits { "Sound" } else { note.file_name.as_str() };
+    let name = if note.name_is_digits {
+        crate::lanes::mix_sample_name(&note.file_name).map_or_else(|| "Sound".into(), |mix| format!("{mix} · Sound"))
+    } else {
+        note.file_name.clone()
+    };
     let more = match first.others {
         0 => String::new(),
         1 => " (+1 more hit)".into(),
@@ -125,8 +159,12 @@ pub(super) fn warnings(preview: Option<&ExportPreview>, size: Size) -> Vec<Warni
     if let Some(preview) = preview {
         lines.extend(preview.plan.volume_notes.iter().cloned().map(Warning::from));
         for note in preview.plan.sample_notes().iter().filter(|note| !stays_out(&note.file_name, &preview.default_copies, &preview.write_copies)) {
-            let (file, timed) = (Some(note.file_name.clone()), note.first_use.is_some());
-            lines.extend(note.lines(&subject(note)).into_iter().map(|text| Warning { text, file: file.clone(), timed }));
+            let name = subject(note);
+            lines.extend(note.lines(&name).into_iter().map(|text| Warning {
+                text,
+                file: Some(note.file_name.clone()),
+                hit: note.first_use.as_ref().map(|_| name.clone()),
+            }));
         }
     }
     let near = |bytes: u64| size.limit == 0 || bytes as f64 >= size.limit as f64 * 0.85;
@@ -172,22 +210,23 @@ fn names<'a>(ui: &mut egui::Ui, title: &str, names: impl Iterator<Item = &'a str
 pub(super) fn fold(ui: &mut egui::Ui, preview: &ExportPreview, warnings: &[Warning], size: Size, backups: &str, reveal: &mut bool) -> Asked {
     let p = crate::theme::palette();
     let mut asked = Asked::default();
+    if preview.plan.mix_paths().next().is_some() {
+        small(ui, "Export can combine layers into a Mix or a numbered sound. Edit the individual sounds in the source difficulty.", p.secondary);
+    }
     let heading = RichText::new(title(preview)).size(12.5).color(p.secondary);
     let header = egui::CollapsingHeader::new(heading).id_salt("export-what-gets-written").icon(crate::controls::fold_arrow).open(reveal.then_some(true));
     let shown = header.show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
         let plan = &preview.plan;
         if !warnings.is_empty() {
-            let about = if warnings.iter().any(|warning| warning.timed) {
+            let about = if warnings.iter().any(|warning| warning.hit.is_some()) {
                 "A time is the first hit that plays the sound. Warnings without one are about a file or the whole map."
             } else {
                 "They are about files or the whole map, so they have no time to go to."
             };
             small(ui, format!("Warnings ({}). {about}", warnings.len()), p.secondary);
         }
-        for warning in warnings {
-            warning.show(ui);
-        }
+        show_warnings(ui, warnings);
         names(ui, "New sample files", plan.created_mix_paths().filter_map(file_name));
         names(ui, "Files already there that are used again", plan.reused_mix_paths().filter_map(file_name));
         moved_out(ui, preview);

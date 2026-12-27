@@ -156,8 +156,10 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                 }
             }
             ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
+            let hits = if diag.orphaned_count == 1 { "hit" } else { "hits" };
+            let objects = if diag.empty_count == 1 { "object" } else { "objects" };
             response.on_hover_text(format!(
-                "On this timeline: {} from the Save check, {} hits with no object, {} objects with no hit. The bottom bar counts only the Save check.{}",
+                "{} from the Save check, {} {hits} with no object and {} {objects} with no hit. The bottom bar counts only the Save check.{}",
                 diag.problem_count,
                 diag.orphaned_count,
                 diag.empty_count,
@@ -278,7 +280,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     if let Some(forward) = outcome.step
         && let Some(p) = crate::problems::step(&diag.points, now, forward)
     {
-        app.seek(p.time);
+        // The sort is stable. At a shared time the left arrow reaches the last
+        // warning, the right arrow the first. Keep untimed entries in the F8 index.
+        let is_here = |problem: &crate::problems::Problem| problem.time == p.time;
+        let index = match p.kind {
+            "problem" if forward => problems.iter().position(is_here),
+            "problem" => problems.iter().rposition(is_here),
+            _ => None,
+        };
+        crate::problems::go_to_issue(app, p.time, index);
     }
     if let Some((time, seek)) = outcome.fix {
         // An issue away from the playhead may be off screen: go there so the fix is seen.

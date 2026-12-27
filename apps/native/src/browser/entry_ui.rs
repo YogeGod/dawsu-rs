@@ -20,11 +20,11 @@ pub(crate) fn open_at(state: &mut Browser, folder: Option<String>) {
 }
 
 /// Add lane's "Browse supplied sounds": the Media tab on the whole Hitsound Library, ready to search.
-pub(crate) fn browse_library(ctx: &egui::Context, app: &mut Application, state: &mut Browser) {
+pub(crate) fn browse_library(ctx: &egui::Context, app: &mut Application, state: &mut Browser, search: &str) {
     state.switch_location(super::MediaLocation::HitsoundLibrary);
     app.cancel_media_preview();
-    state.query.search.clear();
     state.query.reset_filters();
+    state.query.search = search.to_owned();
     state.filters.clear();
     state.focus_search = true;
     state.adding = app.document().map(|_| app.document_generation());

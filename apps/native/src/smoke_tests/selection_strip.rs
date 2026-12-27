@@ -109,6 +109,24 @@ fn incomplete_volume_text_does_not_apply_the_last_parseable_digit() {
 }
 
 #[test]
+fn hover_distinguishes_file_playback_from_the_source_hit_volume() {
+    let (_s, mut h, normal, clap) = setup("hover-file-volume");
+    let n = h.state_mut();
+    let scene = n.scene.as_mut().unwrap();
+    scene.lanes[normal].rendered = true;
+    n.lanes = crate::timeline::lanes_of(scene);
+    h.run_steps(3);
+    for (row, label) in [(clap, "Volume 40%"), (normal, "File playback 70%")] {
+        let n = h.state();
+        let (_, header) = n.view.header_rects.iter().find(|(i, _)| n.lanes.rows[*i].scene_row == row).unwrap();
+        let at = egui::pos2(header.right() + n.view.x_of(1000.), header.center().y);
+        h.hover_at(at);
+        h.run_steps(40);
+        assert!(h.query_by_label_contains(label).is_some(), "{label} at {at:?}");
+    }
+}
+
+#[test]
 fn a_rendered_hit_explains_the_level_before_hovering() {
     let (_s, mut h, normal, _) = setup("strip-file-volume");
     select(&mut h, 900., 1100., normal);

@@ -254,11 +254,15 @@ pub fn show(
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
                     let (resp, star_clicked) =
                         sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected, state.selected_key == Some(entry.rel_path.as_str()));
-                    if *state.to_top && resp.has_focus() {
+                    // Route delivered keys by the same widget focus as egui buttons. Native
+                    // window activation can arrive after the focused row receives Enter.
+                    let mut has_focus = ui.memory(|m| m.has_focus(resp.id));
+                    if *state.to_top && has_focus {
                         resp.surrender_focus();
+                        has_focus = false;
                     }
                     if !state.live {
-                        if resp.has_focus() {
+                        if has_focus {
                             focused = Some(idx);
                         }
                         continue;
@@ -270,7 +274,7 @@ pub fn show(
                     if want_focus || primary_click {
                         resp.request_focus();
                     }
-                    if resp.has_focus() || want_focus || primary_click {
+                    if has_focus || want_focus || primary_click {
                         ui.memory_mut(|m| {
                             m.set_focus_lock_filter(resp.id, egui::EventFilter { vertical_arrows: true, ..Default::default() });
                         });

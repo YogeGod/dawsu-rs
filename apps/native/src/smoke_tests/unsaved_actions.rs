@@ -212,6 +212,60 @@ fn add_is_the_bright_button_only_after_add_lane_opened_the_supplied_sounds() {
 }
 
 #[test]
+fn filtering_add_lane_keeps_the_library_and_file_buttons_in_place() {
+    let scratch = Scratch::new("add-lane-filter-height");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.update_preferences(|p| p.hitsound_library = Some(lib));
+    let n = h.state_mut();
+    n.add_lane.open(&mut n.app);
+    h.run_steps(5);
+    let buttons = |h: &Harness<'_, Native>| ["Browse supplied sounds", "Browse files…"].map(|name| h.get_by_label(name).rect().center());
+    let before = buttons(&h);
+    h.get_by_label_contains("Filter ").click();
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Text("kick".into()));
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("No matches").is_some());
+    assert_eq!(buttons(&h), before);
+    super::click_at(&mut h, before[0], 1);
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 1);
+    assert_eq!(h.state().browser.query.search, "kick");
+    assert!(h.query_by_label("kick_punchy_02.wav").is_some());
+}
+
+#[test]
+fn delivered_enter_goes_to_the_focused_sample_even_before_window_activation() {
+    let scratch = Scratch::new("add-lane-delivered-enter");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib);
+        p.sample_browser_hint_seen = true;
+    });
+    let n = h.state_mut();
+    n.add_lane.open(&mut n.app);
+    h.run_steps(4);
+    h.get_by_label("Browse supplied sounds").click();
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
+    h.run_steps(30);
+    h.input_mut().focused = false;
+    let at = h.get_by_label("kick_punchy_02.wav").rect().center();
+    super::click_at(&mut h, at, 1);
+    h.run_steps(3);
+    let has_kick = |h: &Harness<'_, Native>| h.state().app.document().unwrap().composer.hitsounds().lane(&file("kick_punchy_02.wav")).is_some();
+    assert!(!has_kick(&h));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    wait_imports(&mut h);
+    assert!(has_kick(&h), "an Enter event delivered to the focused sample adds the same lane as its Add button");
+}
+
+#[test]
 fn activating_a_supplied_sound_from_add_lane_keeps_the_existing_hits() {
     for clicks in [1, 2] {
         let scratch = Scratch::new(&format!("add-supplied-{clicks}"));

@@ -49,6 +49,16 @@ pub struct Card {
 }
 
 impl Card {
+    pub(crate) fn for_hit(row: &crate::timeline::Row, hit: usize, time: f64, object: &str, on_object: bool, at: egui::Pos2, rendered: bool) -> Card {
+        let set = row.group.map(crate::lanes::folder_name).filter(|_| !row.set.is_empty());
+        let volume = row.gains.get(hit).copied().unwrap_or(0);
+        let mut card = Self::new(row.hit_name(hit), set, time, volume, object, on_object, at);
+        if rendered {
+            card.detail = format!("File playback {volume}% · source volumes already mixed in · {object}");
+        }
+        card
+    }
+
     pub fn new(name: &str, set: Option<&str>, time: f64, volume: i32, object: &str, on_object: bool, at: egui::Pos2) -> Card {
         Card {
             title: match set {

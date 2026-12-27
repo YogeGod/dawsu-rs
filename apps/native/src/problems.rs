@@ -234,7 +234,18 @@ pub fn mark_key(key: egui::Key, index: usize, count: usize) -> Option<usize> {
     Some(next.min(count - 1))
 }
 
-pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
+/// Only a Save problem owns a details card. An orphan or empty object must
+/// never leave the explanation for the previous hit on screen.
+pub(crate) fn go_to_issue(app: &mut Application, time: f64, save_index: Option<usize>) {
+    if let Some(index) = save_index {
+        app.show_problem(index);
+    } else {
+        app.close_problem();
+        app.seek(time);
+    }
+}
+
+pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<Mark> {
     let p = &crate::theme::palette();
     let width = ui.available_width();
     let strip = problem_strip(Some(data), f64::from(width));
@@ -273,7 +284,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
             painter.rect_stroke(square.expand(2.0), crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
         }
         if response.clicked() {
-            jump = Some(mark.time);
+            jump = Some(mark.clone());
         }
     }
     // The strip is one Tab stop; Left, Right, Home and End move between its marks.
