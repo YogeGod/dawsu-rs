@@ -803,7 +803,7 @@ fn main_row_shows_its_moment_count() {
     let app = &harness.state().app;
     let open_path = app.document().expect("a map is open").path.clone();
     let open_row = app.mapset_overview().rows.iter().find(|r| r.path == open_path).expect("the open difficulty's row");
-    assert_eq!(open_row.hits.len(), crate::status::moment_count(app), "Overview and the status bar count the same moments");
+    assert_eq!(open_row.hits.len(), crate::status::source_counts(&harness.ctx, app).moments, "Overview and the status bar count the same moments");
     // The count comes first and is drawn whole, in the names column.
     let names = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + names_w(&harness), rect.bottom()));
     let shown = harness.output().shapes.iter().find_map(|c| match &c.shape {

@@ -405,7 +405,7 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.header(|ui| {
             let from = difficulty_name(&key.source);
-            let text = format!("from [{from}] · {}", words::hits(crate::status::moment_count(app)));
+            let text = format!("from [{from}] · {}", words::hits(crate::status::source_counts(ctx, app).moments));
             ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).truncate());
         });
         m.body(|ui| body(ui, app, export, targets, check, &mut asked));
