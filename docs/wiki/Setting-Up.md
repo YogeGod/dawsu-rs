@@ -45,7 +45,7 @@ On the start screen, **Setup** at the bottom left lists four quick steps:
 3. **Shortcuts:** Confirm **osu! editor controls** (wheel scrolls time, <kbd>Alt</kbd>+wheel zooms, osu! editor shortcuts) or **DAW-like keys** (wheel scrolls lanes, <kbd>Ctrl</kbd>+wheel zooms in time, <kbd>1</kbd>–<kbd>4</kbd> pick tools).
    - View or rebind any shortcut in **Preferences → Shortcuts** (or **Help → Shortcuts**). Choose there too what the mouse wheel does over the timeline.
    - Press <kbd>Ctrl</kbd>+<kbd>K</kbd> anywhere in the editor to open the **Command palette** and search every menu command and shortcut.
-4. **First map:** Click **Practice mapset** at the top of the start screen for a safe, built-in two-difficulty sandbox, or open any mapset from the list.
+4. **First map:** Click **Open practice map** at the top of the start screen for a safe, built-in two-difficulty sandbox, or open any mapset from the list. The first map you open starts a three-step introduction in the Overview. You can't skip it, and it doesn't come back once you finish it.
 
 ---
 

@@ -70,7 +70,7 @@ If you've hitsounded a full spread in osu!, you know the drill: clicking objects
 <tr>
 <td width="50%" valign="top">
 <b>Opening a map never touches it</b><br>
-Nothing is written until you save or export.
+Your existing diffs stay as they are until you save or export.
 </td>
 <td width="50%" valign="top">
 <b>Only your edits change</b><br>
@@ -100,7 +100,7 @@ Rename a diff or move the mapset folder, and your lanes, faders and keysounds ar
 </table>
 
 > [!TIP]
-> Want to poke around without risking a real map? Click **Practice mapset** on the start screen for a built-in two-diff sandbox.
+> Want to poke around without risking a real map? Click **Open practice map** on the start screen for a built-in two-diff sandbox.
 
 ---
 
@@ -305,7 +305,7 @@ Grab the latest **Windows** or **Linux** build from the [**Releases page**](http
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`). If nothing opens on Linux, see [Setting Up](docs/wiki/Setting-Up.md).
 2. **Work through Setup.** Pick your audio output, osu! Songs folder, and shortcut style at the bottom of the start screen.
-3. **Open a map.** Click **Practice mapset** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff.
+3. **Open a map.** Click **Open practice map** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff. A new `[Hitsounds]` diff is saved in your mapset folder as soon as you choose how to start it.
 
 ---
 
