@@ -93,6 +93,11 @@ impl Application {
 
     pub fn show_lane(&mut self, expected_map: &Path, lane: &SampleIdentity) -> Result<(), String> {
         let doc = self.lane_edit_document(expected_map)?;
+        // A replaced sample can still be auditioned. Following its original slot would select
+        // the replacement instead, even if an earlier Show request was already queued.
+        if doc.composer.hitsounds().lane_slots().any(|(_, slot)| slot == lane) {
+            return Err(format!("{} no longer has a lane. Choose Assign to use it on the active lane.", crate::lane_name(lane)));
+        }
         if doc.composer.hitsounds().lane(lane).is_none() {
             let (_, name) = fresh_lane_files(doc)?.remove(lane).ok_or("This lane is no longer available")?;
             let root = doc.path.parent().ok_or("Missing mapset folder")?;
@@ -191,10 +196,7 @@ impl Application {
                 })
                 .map(|lane| lane.identity.clone());
             if let Some(identity) = existing {
-                let doc = self.doc_session.document.as_mut().expect("open map was just validated");
-                doc.composer.show_lane(&identity);
-                let slot = doc.composer.hitsounds().lane_slot(&identity).unwrap_or(&identity).clone();
-                self.restore_active_lane(Some(slot));
+                self.show_lane(expected_map, &identity)?;
                 self.shell.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
                 return Ok(identity);
             }

@@ -118,6 +118,28 @@ fn an_unsaved_sample_is_the_same_one_for_preview_show_lane_and_assign() {
 }
 
 #[test]
+fn an_old_sample_after_replacement_can_be_previewed_and_assigned_but_has_no_lane_to_show() {
+    let scratch = Scratch::new("smoke-superseded-show");
+    let (mut h, map) = opened(&scratch);
+    let kick = file("Kick.wav");
+    activate(&mut h, &kick);
+    let next = scratch.path("New.wav");
+    fs::write(&next, hit(145)).unwrap();
+    h.state_mut().app.replace_lane_sample(&map, &kick, &next).unwrap();
+    activate(&mut h, &file("Tom.wav"));
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.source.as_ref().is_some_and(|s| s.lane_rows.contains_key("New.wav")));
+    h.run_steps(3);
+    media_click(&mut h, "Kick.wav");
+    assert!((heard_ms(h.state(), "Kick.wav") - 200.0).abs() < 1.0);
+    assert!(h.get_by_label("Show lane").accesskit_node().is_disabled(), "this row now plays New.wav");
+    assert!((active_ms(h.state()) - 90.0).abs() < 1.0);
+    assign(&mut h);
+    assert!((active_ms(h.state()) - 200.0).abs() < 1.0);
+    activate(&mut h, &file("New.wav"));
+    assert!((active_ms(h.state()) - 145.0).abs() < 1.0, "Assign left the replacement alone");
+}
+
+#[test]
 fn several_unsaved_and_saved_samples_show_their_lanes_in_one_step() {
     let scratch = Scratch::new("smoke-unsaved-several");
     let (mut h, _) = opened(&scratch);

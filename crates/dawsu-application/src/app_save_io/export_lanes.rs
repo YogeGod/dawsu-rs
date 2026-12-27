@@ -289,9 +289,32 @@ impl Application {
     /// worker checked them.
     pub(super) fn note_exported_lanes(&mut self, published: &[Published]) {
         let Some(document) = self.doc_session.document.as_mut() else { return };
-        let hits = document.composer.hitsounds();
-        let shown: Vec<_> = published.iter().filter(|file| file.made).map(|file| identity_of(&file.name)).filter(|lane| !hits.is_lane_hidden(lane)).collect();
-        document.export_outputs.extend(shown);
+        let mut expired = BTreeSet::new();
+        for file in published {
+            let lane = identity_of(&file.name);
+            if file.made {
+                if !document.composer.hitsounds().is_lane_hidden(&lane) {
+                    document.export_outputs.insert(lane);
+                }
+            } else if document.export_outputs.remove(&lane) && !document.recovered_outputs.contains(&lane) {
+                expired.insert(lane);
+            }
+        }
+        // Remove only hides that depended on the expired proof. Undo must not bring one back
+        // as a deliberate choice on the next session save.
+        if !expired.is_empty() {
+            document.composer.history.update_external(|hits| {
+                for lane in &expired {
+                    if hits.is_lane_hidden(lane)
+                        && !hits.is_lane_hidden_by_hand(lane)
+                        && hits.lane_slot(lane).is_none()
+                        && !hits.lane_slots().any(|(_, slot)| slot == lane)
+                    {
+                        hits.set_lane_hidden(lane, false);
+                    }
+                }
+            });
+        }
     }
 }
 

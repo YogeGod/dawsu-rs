@@ -116,6 +116,34 @@ mod tests {
     }
 
     #[test]
+    fn showing_the_old_sample_after_replacement_never_selects_the_new_sound() {
+        let mut fx = fixture("superseded-show-lane");
+        let original = fx.app.unsaved_sample("Kick.wav").unwrap();
+        let next = fx.scratch.path("New.wav");
+        std::fs::write(&next, wave(9000)).unwrap();
+        activate(&mut fx.app, &fx.kick);
+        fx.app.replace_lane_sample(&fx.map, &fx.kick, &next).unwrap();
+        let replacement = fx.app.unsaved_sample("New.wav").unwrap();
+        activate(&mut fx.app, &fx.normal);
+        let before = fx.app.active_lane();
+        let version = fx.app.document().unwrap().composer.history.version();
+        // A stale Show request can arrive from the pending copy or the equivalent file on disk.
+        let disk = fx.map.with_file_name("Kick.wav");
+        std::fs::write(&disk, wave(5000)).unwrap();
+        for path in [&original, &disk] {
+            let error = fx.app.add_lane_from_file(&fx.map, path).expect_err("the original no longer has a row");
+            assert!(error.contains("Kick.wav") && error.contains("Assign"), "{error}");
+            assert_eq!(fx.app.active_lane(), before);
+            assert_eq!(fx.app.document().unwrap().composer.history.version(), version);
+        }
+        fx.app.add_lane_from_file(&fx.map, &replacement).unwrap();
+        assert_eq!(active_file(&fx.app).name, "New.wav");
+        fx.app.command("undo");
+        fx.app.add_lane_from_file(&fx.map, &original).unwrap();
+        assert_eq!(active_file(&fx.app).name, "Kick.wav");
+    }
+
+    #[test]
     fn its_own_lane_keeps_it_as_it_is() {
         let mut fx = fixture("unsaved-own-lane");
         let source = fx.app.unsaved_sample("Kick.wav").unwrap();

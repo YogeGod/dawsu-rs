@@ -658,6 +658,38 @@ fn only_samples_export_made_are_marked_as_made_by_it() {
     assert_eq!((changed, gone), (Vec::<&String>::new(), Vec::<&String>::new()));
 }
 
+#[test]
+fn reusing_a_mix_after_ownership_expires_removes_the_rendered_label_while_open() {
+    let (set, app, made) = exported("export-lanes-expired-reuse");
+    drop(app);
+    let mut app = set.start();
+    let (hidden, shown) = (&made[0], &made[1]);
+    app.show_lanes(&set.source, &made[..2]).unwrap();
+    let version = app.document().unwrap().composer.history.version();
+    app.delete_lane(&set.source, hidden, version).unwrap();
+    let before = hits(&app);
+    assert!(made.iter().all(|lane| app.document().unwrap().is_rendered_lane(lane)));
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    app.request_export_preview(crate::ExportOptions { targets: app.export_targets(), ..crate::ExportOptions::default() }).unwrap();
+    until(&mut app, "the preview", |app| !app.export_status().running && !app.export_status().waiting);
+    let reused: BTreeSet<_> =
+        app.export_status().preview.unwrap().plan.reused_mix_paths().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert!(made.iter().all(|lane| reused.contains(&file_of(lane))), "the write rechecks these same files");
+    export_to_all(&set, &mut app);
+    assert!(made.iter().all(|lane| !app.document().unwrap().export_outputs.contains(lane)), "no stale proof");
+    for lane in &made {
+        if !app.document().unwrap().recovered_outputs.contains(lane) {
+            assert!(!app.document().unwrap().is_rendered_lane(lane));
+            assert_eq!(is_shown(&app, lane), lane != hidden, "only deliberate choices survive");
+        }
+    }
+    assert!(!is_shown(&app, hidden) && is_shown(&app, shown));
+    assert_eq!(hits(&app), before);
+    app.save_session().unwrap();
+    let saved = stored(&app).hidden_lanes.unwrap_or_default();
+    assert_eq!(made.iter().filter(|lane| saved.contains(&project::lane_key(lane))).collect::<Vec<_>>(), [hidden]);
+}
+
 fn file_of(lane: &SampleIdentity) -> String {
     match lane {
         SampleIdentity::File(name) => name.clone(),

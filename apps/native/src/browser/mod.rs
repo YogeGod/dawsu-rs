@@ -659,7 +659,18 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
 
         notes,
     };
-    let card = if state.adding_lanes(app) { crate::browser_preview::show_add_first } else { crate::browser_preview::show };
+    let card = if selected_count == 1
+        && matches!(state.location, MediaLocation::Mapset)
+        && let Some(row) = key.and_then(|key| state::lane_row(app, state, key))
+        && let Some(doc) = app.document()
+        && doc.composer.hitsounds().lane_slots().any(|(_, slot)| slot == &doc.composer.lanes[row])
+    {
+        crate::browser_preview::show_replaced
+    } else if state.adding_lanes(app) {
+        crate::browser_preview::show_add_first
+    } else {
+        crate::browser_preview::show
+    };
     if let Some(action) = card(ui, preview_snap.as_ref(), footer) {
         actions::handle_preview_action(app, scene, state, action);
     }

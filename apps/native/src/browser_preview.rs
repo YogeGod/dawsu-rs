@@ -195,15 +195,25 @@ fn play_reason(snap: Option<&MediaPreviewSnapshot>) -> Option<&'static str> {
 }
 
 pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
-    card(ui, snapshot, footer, false)
+    card(ui, snapshot, footer, false, None)
 }
 
 /// `show` for a visit from Add lane: Add is the bright button, not Assign, which replaces a sound.
 pub fn show_add_first(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
-    card(ui, snapshot, footer, true)
+    card(ui, snapshot, footer, true, None)
 }
 
-fn card(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>, add_first: bool) -> Option<PreviewAction> {
+pub fn show_replaced(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
+    card(ui, snapshot, footer, false, Some("This lane now plays another sound. Choose Assign to use this sample on the active lane."))
+}
+
+fn card(
+    ui: &mut egui::Ui,
+    snapshot: Option<&MediaPreviewSnapshot>,
+    footer: PreviewFooterState<'_>,
+    add_first: bool,
+    show_block: Option<&str>,
+) -> Option<PreviewAction> {
     let p = crate::theme::palette();
     let mut action = None;
     let w = ui.available_width();
@@ -330,7 +340,10 @@ fn card(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: Prev
             (false, true) => (Style::Assign, Style::Group),
             (false, false) => (Style::Assign, Style::Other),
         };
-        let secondary = |ui: &mut egui::Ui, width| button(ui, &footer.secondary, egui::vec2(width, 32.), add_style, footer.blocked, secondary_tip).clicked();
+        let add_block = footer.blocked.or(show_block);
+        let secondary = |ui: &mut egui::Ui, width| {
+            button(ui, &footer.secondary, egui::vec2(width, 32.), add_style, add_block, secondary_tip).clicked() && add_block.is_none()
+        };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
             if button(ui, &assignment, egui::vec2(if inline { w - second_w - 8. } else { w }, assign_h), assign_style, lane_block, &tip).clicked()
@@ -338,11 +351,11 @@ fn card(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: Prev
             {
                 action = Some(PreviewAction::Select);
             }
-            if inline && secondary(ui, second_w) && footer.blocked.is_none() {
+            if inline && secondary(ui, second_w) {
                 action = Some(PreviewAction::Import);
             }
         });
-        if !inline && secondary(ui, w) && footer.blocked.is_none() {
+        if !inline && secondary(ui, w) {
             action = Some(PreviewAction::Import);
         }
         ui.add_space(2.);
