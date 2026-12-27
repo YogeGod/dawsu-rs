@@ -252,6 +252,24 @@ fn rows_of_the_last_search_do_nothing_until_the_new_ones_are_in() {
 }
 
 #[test]
+fn explicitly_sorting_by_name_takes_precedence_over_a_search_match() {
+    use dawsu_application::media_pool_query::SortColumn;
+    let (_scratch, mut app, mut browser) = browser_on_library("browser-sort-order", ["a_kick.wav", "kick.wav", "kick2.wav"]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app, &mut browser, 3);
+    browser.jobs.no_wait = false;
+    browser.query.search = "kick".into();
+    for (sort, first) in [(false, "kick.wav"), (true, "kick2.wav"), (true, "a_kick.wav")] {
+        if sort {
+            browser.query.toggle_sort(SortColumn::Name);
+        }
+        draw(&ctx, &mut app, &mut browser);
+        event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+        assert_eq!(browser.selected_key.as_deref(), Some(first));
+    }
+}
+
+#[test]
 fn a_new_search_drops_the_old_pick_and_its_sound_but_keeps_a_multi_selection() {
     let (_scratch, mut app, mut browser) = browser_on_library("browser-new-search", ["kick.wav", "kick_whistle.wav", "snare.wav"]);
     app.update_preferences(|p| p.media_auto_play = true);

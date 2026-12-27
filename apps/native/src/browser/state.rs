@@ -87,9 +87,31 @@ struct QueryKey {
     source_gen: u64,
     fp_ptr: usize,
     query: MediaQuery,
+    name_order: bool,
     filters: BrowserFilters,
     tags_rev: u64,
     date_bucket: i64,
+}
+
+impl QueryKey {
+    /// A deliberate click back to ascending Name overrides relevance, including on a rescan.
+    /// Keep the ordering work on the same worker as the search.
+    fn search(
+        &self,
+        entries: &[MediaSampleEntry],
+        facets: &FacetIndex,
+        tags: &HashMap<String, FileTags>,
+        fp: Option<&SampleFingerprintIndex>,
+        now_ms: i128,
+    ) -> BrowserResult {
+        let mut result = query_browser(entries, facets, &self.query, &self.filters, tags, fp, now_ms);
+        if self.name_order && self.query.similar_to.is_none() && !self.query.search.trim().is_empty() {
+            result
+                .rows
+                .sort_by(|a, b| dawsu_application::media_pool_query::compare_media_entries(&self.query, &entries[a.entry_index], &entries[b.entry_index]));
+        }
+        result
+    }
 }
 
 pub(crate) struct QueryCache {
@@ -234,6 +256,7 @@ pub(crate) fn rows_current(app: &Application, state: &Browser) -> bool {
     let (Some(source), Some(cache), Some(wanted)) = (&state.source, &state.query_cache, &state.wanted) else { return false };
     cache.key.source_gen == state.source_gen
         && cache.key.query == state.query
+        && cache.key.name_order == state.name_order
         && cache.key.filters == state.filters
         && source.key.same_place(wanted)
         && source.key.location == state.location
@@ -319,6 +342,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         source_gen: state.source_gen,
         fp_ptr: fp_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
         query: state.query.clone(),
+        name_order: state.name_order,
         filters: state.filters.clone(),
         tags_rev: tags.revision(),
         date_bucket: if state.query.date == DateFilter::Any { 0 } else { (now_ms / 60_000) as i64 },
@@ -408,15 +432,15 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let lane_ids = lane_rows.iter().filter_map(lane_id).collect();
         let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("").to_string();
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
-        let (work, job_tags, fp, mut query, filters) = (entries.clone(), tag_map.clone(), fp_index.clone(), state.query.clone(), state.filters.clone());
+        let (work, job_tags, fp, mut key) = (entries.clone(), tag_map.clone(), fp_index.clone(), query_key.clone());
         let search = searchable.clone();
         let rx = spawn_job("dawsu-browser-facets", move || {
             let (facets, tree) = (build_facets(work.as_slice(), &root_name), folder_tree(work.as_slice()));
             // A folder that is gone after a rescan sends the view back to the place's root.
-            if query.folder.as_deref().is_some_and(|f| tree.find(f).is_none()) {
-                query.folder = None;
+            if key.query.folder.as_deref().is_some_and(|f| tree.find(f).is_none()) {
+                key.query.folder = None;
             }
-            let result = query_browser(search.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms);
+            let result = key.search(search.as_slice(), &facets, &job_tags, fp.as_deref(), now_ms);
             (facets, tree, result)
         });
         let job = SourceJob {
@@ -442,7 +466,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let (facets, tree, mut result) = built.unwrap_or_else(|| {
             let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("");
             let (facets, tree) = (build_facets(job.entries.as_slice(), root_name), folder_tree(job.entries.as_slice()));
-            let result = query_browser(job.searchable.as_slice(), &facets, &job.query_key.query, &job.query_key.filters, &job.tags, job.fp.as_deref(), now_ms);
+            let result = job.query_key.search(job.searchable.as_slice(), &facets, &job.tags, job.fp.as_deref(), now_ms);
             (facets, tree, result)
         });
         if let Some(folder) = state.query.folder.as_deref()
@@ -485,9 +509,8 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         && state.jobs.query.as_ref().is_none_or(|j| j.key != query_key)
     {
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
-        let (entries, facets, query, filters, job_tags, fp) =
-            (source.searchable.clone(), source.facets.clone(), state.query.clone(), state.filters.clone(), tag_map.clone(), fp_index.clone());
-        let rx = spawn_job("dawsu-browser-query", move || query_browser(entries.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms));
+        let (entries, facets, key, job_tags, fp) = (source.searchable.clone(), source.facets.clone(), query_key.clone(), tag_map.clone(), fp_index.clone());
+        let rx = spawn_job("dawsu-browser-query", move || key.search(entries.as_slice(), &facets, &job_tags, fp.as_deref(), now_ms));
         state.jobs.query = Some(QueryJob { key: query_key.clone(), fp: fp_index, tags: tag_map, rx });
     }
     if let Some(job) = &state.jobs.query
@@ -498,7 +521,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         if job.key == query_key {
             let mut result = result.unwrap_or_else(|| {
                 let source = state.source.as_ref().expect("a query job needs a source");
-                query_browser(source.searchable.as_slice(), &source.facets, &state.query, &state.filters, &job.tags, job.fp.as_deref(), now_ms)
+                job.key.search(source.searchable.as_slice(), &source.facets, &job.tags, job.fp.as_deref(), now_ms)
             });
             kit_order(&mut result, &job.key.query, state.source.as_ref().is_some_and(|s| s.kit_only));
             state.query_cache = Some(QueryCache { key: job.key, _fp_hold: job.fp, result, tags: job.tags });

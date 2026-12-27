@@ -20,7 +20,7 @@ use crate::browser_table::{DragContext, RowData, TableEvent, TableState};
 use dawsu_application::browser_query::BrowserFilters;
 use dawsu_application::media_facets::{Role, RoleSource};
 use dawsu_application::media_pool::{AudioCodec, MediaLocation, resolve_importable_sample};
-use dawsu_application::media_pool_query::MediaQuery;
+use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection};
 use dawsu_application::media_pool_wave::MAX_MEDIA_POOL_FILES;
 use dawsu_application::sample_tags::TagsState;
 use dawsu_application::sample_trim::ImportSource;
@@ -181,6 +181,9 @@ pub(crate) fn note_new_query(app: &mut Application, state: &mut Browser) {
     }
     let new_text = query.search.trim() != state.query.search.trim();
     let same_order = MediaQuery { sort_column: state.query.sort_column, sort_direction: state.query.sort_direction, ..query.clone() };
+    if *query != same_order {
+        state.name_order = state.query.sort_column == SortColumn::Name && state.query.sort_direction == SortDirection::Asc;
+    }
     if same_order != state.query || *filters != state.filters {
         state.docked.scroll_to_top();
         state.wide.scroll_to_top();
@@ -227,6 +230,8 @@ pub struct Browser {
     pub(crate) wanted: Option<state::SourceKey>,
     /// The search and filters the lists were last reset for.
     pub(crate) seen: (MediaQuery, BrowserFilters),
+    /// Name ascending was chosen explicitly. The initial Name order puts exact search matches first.
+    pub(crate) name_order: bool,
     /// Puts the cursor in the docked search field on the next frame.
     pub(crate) focus_search: bool,
     pub(crate) source_gen: u64,

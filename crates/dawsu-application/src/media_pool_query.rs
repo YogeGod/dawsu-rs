@@ -3,10 +3,11 @@
 use crate::drum_classify::sample_tag;
 use crate::media_pool::MediaSampleEntry;
 use crate::sample_fingerprint::SampleFingerprintIndex;
-use dawsu_media_pool::query::{compare_media_entries, compare_names, matching_media_entries};
+use dawsu_media_pool::query::{compare_names, matching_media_entries};
 
 pub use dawsu_media_pool::query::{
-    BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter, SortColumn, SortDirection, top_folder, wildcard_match,
+    BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter, SortColumn, SortDirection, compare_media_entries, top_folder,
+    wildcard_match,
 };
 
 #[derive(Clone, Debug, PartialEq)]
