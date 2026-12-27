@@ -19,6 +19,25 @@ pub(crate) fn open_at(state: &mut Browser, folder: Option<String>) {
     state.row_focused = false;
 }
 
+/// Add lane's "Browse supplied sounds": the Media tab on the whole Hitsound Library, ready to search.
+pub(crate) fn browse_library(ctx: &egui::Context, app: &mut Application, state: &mut Browser) {
+    state.switch_location(super::MediaLocation::HitsoundLibrary);
+    app.cancel_media_preview();
+    state.query.search.clear();
+    state.query.reset_filters();
+    state.filters.clear();
+    state.focus_search = true;
+    app.update_preferences(|p| {
+        p.show_browser = true;
+        p.right_zone_tab = "media".into();
+    });
+    app.save_preferences();
+    // A narrow window keeps its side panels folded until asked.
+    if crate::panel_sizes::compact_visible(ctx, "browser") == Some(false) {
+        crate::panel_sizes::toggle_compact(ctx, "browser", None);
+    }
+}
+
 /// The window's shortcut, for the main window's frame. Not while typing or with no map open.
 pub(crate) fn handle_shortcut(ctx: &egui::Context, app: &Application, state: &mut Browser) {
     if app.document().is_none() || ctx.egui_wants_keyboard_input() {

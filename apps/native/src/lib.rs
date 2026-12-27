@@ -1336,7 +1336,7 @@ impl Native {
         // Dialogs that change the map stay closed on the Overview (§ 8.1 C1); they come back in the editor.
         let editing = self.overview.is_editor();
         if editing {
-            self.add_lane.show(&ctx, &mut self.app);
+            self.add_lane.show(&ctx, &mut self.app, &mut self.browser);
             self.time_sig.show(&ctx, &mut self.app);
         }
         if self.app.take_shortcut_open_request() {

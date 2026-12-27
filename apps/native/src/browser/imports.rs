@@ -26,8 +26,19 @@ pub(crate) enum ImportThen {
     AutoFitPack,
 }
 
+/// A file's size and time.
+type Stamp = Option<(u64, std::time::SystemTime)>;
+
+fn stamp(file: &Path) -> Stamp {
+    std::fs::metadata(file).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
 pub(crate) struct PendingImport {
     map: PathBuf,
+    /// `document_generation` when the mapper asked: a reopened difficulty has the same path.
+    generation: u64,
+    /// The picked files as they were then.
+    files: Vec<(PathBuf, Stamp)>,
     then: ImportThen,
     job: StageJob,
 }
@@ -38,12 +49,19 @@ pub(crate) fn queue(app: &mut Application, browser: &mut Browser, map: PathBuf, 
         return;
     }
     let ready: Option<Vec<PathBuf>> = sources.iter().map(|s| staged_now(app.data_root(), s)).collect();
-    match ready {
-        // Behind an import still staging, a ready one waits its turn.
-        Some(paths) if browser.pending_imports.is_empty() => finish(app, browser, &map, then, paths.into_iter().map(Ok).collect()),
-        Some(paths) => browser.pending_imports.push(PendingImport { job: StageJob::done(paths.into_iter().map(Ok).collect()), map, then }),
-        None => browser.pending_imports.push(PendingImport { job: StageJob::start(app.data_root().to_path_buf(), sources), map, then }),
+    if browser.pending_imports.is_empty()
+        && let Some(paths) = ready
+    {
+        return finish(app, browser, &map, then, paths.into_iter().map(Ok).collect());
     }
+    let generation = app.document_generation();
+    let files = sources.iter().map(|s| (s.path.clone(), stamp(&s.path))).collect();
+    let job = match ready {
+        // Behind an import still staging, a ready one waits its turn.
+        Some(paths) => StageJob::done(paths.into_iter().map(Ok).collect()),
+        None => StageJob::start(app.data_root().to_path_buf(), sources),
+    };
+    browser.pending_imports.push(PendingImport { map, generation, files, then, job });
 }
 
 /// Applies the imports whose staging is done. Runs every frame, whether or not the browser shows.
@@ -54,7 +72,19 @@ pub(crate) fn poll(ctx: &egui::Context, app: &mut Application, browser: &mut Bro
     // In queue order, so two imports land in the order the user made them.
     for p in std::mem::take(&mut browser.pending_imports) {
         match p.job.try_take() {
-            Some(staged) if browser.pending_imports.is_empty() => finish(app, browser, &p.map, p.then, staged),
+            Some(mut staged) if browser.pending_imports.is_empty() => {
+                if app.document_generation() != p.generation {
+                    app.set_error(Some("The difficulty was saved or reopened during import. Add the sample again.".into()));
+                    continue;
+                }
+                for (result, (file, before)) in staged.iter_mut().zip(&p.files) {
+                    if stamp(file) != *before {
+                        let name = file.file_name().unwrap_or_default().to_string_lossy();
+                        *result = Err(format!("{name} changed while it was being read. Add it again."));
+                    }
+                }
+                finish(app, browser, &p.map, p.then, staged);
+            }
             Some(staged) => browser.pending_imports.push(PendingImport { job: StageJob::done(staged), ..p }),
             None => browser.pending_imports.push(p),
         }
@@ -155,11 +185,87 @@ mod tests {
         let map = app.document().unwrap().path.clone();
         let job = StageJob::done(vec![Err("broken.wav could not be read".into()), Ok(snare)]);
         let mut browser = Browser::default();
-        browser.pending_imports.push(PendingImport { map, then: ImportThen::AddLanes { replace: Some(kick.clone()) }, job });
+        let generation = app.document_generation();
+        browser.pending_imports.push(PendingImport { map, generation, files: vec![], then: ImportThen::AddLanes { replace: Some(kick.clone()) }, job });
         poll(&egui::Context::default(), &mut app, &mut browser);
 
         let composer = &app.document().unwrap().composer;
         assert!(composer.hitsounds().moments()[0].has_hit(&kick), "the lane keeps its sound");
         assert_eq!(composer.lanes.len(), lanes.len() + 1, "the second sample is a new lane");
+    }
+
+    /// A 48 kHz mono file with `lead` silent frames, so "Start at hit" has a worker cut it.
+    fn late_wav(lead: usize) -> Vec<u8> {
+        let pcm: Vec<i16> = (0..lead).map(|_| 0).chain((0..2_000).map(|i| if i % 40 < 20 { 9_000 } else { -9_000 })).collect();
+        dawsu_test_support::wav16(48_000, 1, &pcm)
+    }
+
+    fn open_map(scratch: &dawsu_test_support::Scratch) -> (Application, PathBuf) {
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let map = folder.join("Test - Import (Me) [Hard].osu");
+        let text = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Import\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+        std::fs::write(&map, text).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        wait_open(&mut app, 0);
+        let map = app.document().unwrap().path.clone();
+        (app, map)
+    }
+
+    fn wait_open(app: &mut Application, before: u64) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while app.document().is_none() || app.document_generation() == before || app.is_busy() || app.is_shared_base_scanning() {
+            app.poll();
+            assert!(Instant::now() < deadline, "the map did not open: {:?}", app.error());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn land(app: &mut Application, browser: &mut Browser) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !browser.pending_imports.is_empty() {
+            poll(&egui::Context::default(), app, browser);
+            assert!(Instant::now() < deadline, "the import never landed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_sample_still_being_cut_does_not_land_in_a_reopened_difficulty() {
+        let scratch = dawsu_test_support::Scratch::new("import-reopened");
+        let (mut app, map) = open_map(&scratch);
+        let late = scratch.path("late.wav");
+        std::fs::write(&late, late_wav(4_800)).unwrap();
+        let lanes = app.document().unwrap().composer.lanes.len();
+        let mut browser = Browser::default();
+        queue(&mut app, &mut browser, map.clone(), vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
+        assert!(!browser.pending_imports.is_empty(), "a worker cuts it");
+        let before = app.document_generation();
+        app.request_open(map.clone());
+        wait_open(&mut app, before);
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes, "the sample was for the difficulty before the reopen");
+        assert!(app.error().is_some(), "the mapper is told");
+
+        app.set_error(None);
+        queue(&mut app, &mut browser, map, vec![ImportSource { path: late, trim: true }], ImportThen::AddLane);
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes + 1, "adding it again works");
+    }
+
+    #[test]
+    fn a_file_that_changed_while_it_was_cut_is_not_added() {
+        let scratch = dawsu_test_support::Scratch::new("import-file-changed");
+        let (mut app, map) = open_map(&scratch);
+        let late = scratch.path("late.wav");
+        std::fs::write(&late, late_wav(4_800)).unwrap();
+        let lanes = app.document().unwrap().composer.lanes.len();
+        let mut browser = Browser::default();
+        queue(&mut app, &mut browser, map, vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
+        std::fs::write(&late, late_wav(9_600)).unwrap();
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes);
+        assert!(app.error().is_some_and(|e| e.contains("late.wav")), "{:?}", app.error());
     }
 }

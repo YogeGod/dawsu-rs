@@ -350,7 +350,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     let lanes_before = harness.state().scene.as_ref().map_or(0, |s| s.lanes.len());
     harness.get_by_label("snare_late.wav").click();
     harness.run_steps(3);
-    harness.get_by_label("Add lane").click();
+    harness.get_by_label("Add snare_late.wav").click();
     step_until(&mut harness, Duration::from_secs(5), |n| n.scene.as_ref().is_some_and(|s| s.lanes.len() > lanes_before));
     let trimmed: Vec<PathBuf> = walk(&scratch.path("data/trimmed"));
     assert_eq!(trimmed.len(), 1, "one trimmed copy: {trimmed:?}");
@@ -365,7 +365,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert!(!harness.state().app.preferences().media_trim_to_attack);
     harness.get_by_label("hat_closed.wav").click();
     harness.run_steps(3);
-    harness.get_by_label("Add lane").click();
+    harness.get_by_label("Add hat_closed.wav").click();
     harness.run_steps(5);
     assert_eq!(walk(&scratch.path("data/trimmed")).len(), 1);
 }
@@ -767,4 +767,198 @@ fn docked_media_only_builds_a_filtered_batch_when_dragging_starts() {
     assert!(paths.contains(&key) && paths.contains(&other));
     assert!(batch.items.iter().all(|item| item.library && item.root.as_ref() == Some(&lib)));
     assert_eq!(BATCH_BUILDS.get(), 1, "the same payload survives later drag frames");
+}
+
+/// A long library: a kick folder full of whistles, long lists of snares and the plain `Kick.wav`.
+fn long_library(scratch: &Scratch) -> PathBuf {
+    let lib = scratch.path("library");
+    for i in 0..40 {
+        write_hit(&lib.join(format!("Kick kit/a_whistle_{i:02}.wav")), 44_100, 0, 2_000);
+        write_hit(&lib.join(format!("Snares/snare_{i:02}.wav")), 44_100, 0, 2_500);
+    }
+    write_hit(&lib.join("Loose/Kick.wav"), 44_100, 0, 9_000);
+    lib
+}
+
+fn lane_files(native: &Native) -> Vec<String> {
+    native.scene.as_ref().unwrap().lanes.iter().filter_map(|l| l.sample.clone()).collect()
+}
+
+#[test]
+fn add_lane_opens_the_supplied_sounds_and_the_typed_kick_is_what_goes_in() {
+    let scratch = Scratch::new("smoke-add-lane-supplied");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = long_library(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = false;
+        p.right_zone_tab = "history".into();
+        p.sample_browser_hint_seen = true;
+    });
+    h.state_mut().browser.query.search = "left over".into();
+    h.run_steps(2);
+    let native = h.state_mut();
+    native.add_lane.open(&mut native.app);
+    h.run_steps(3);
+    assert!(h.query_by_label("Browse files…").is_some(), "files from the PC stay");
+    assert!(h.query_by_label("Select all").is_some(), "hidden lanes stay");
+    h.get_by_label("Browse supplied sounds").click();
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 81);
+    h.run_steps(5);
+    assert!(!h.state().add_lane.open);
+    assert_eq!(h.state().browser.location, MediaLocation::HitsoundLibrary);
+    assert!(h.state().zones.right_zone.is_some(), "Media shows");
+    assert!(h.ctx.text_edit_focused(), "the search field is ready to type in");
+
+    // Search snare, go down the list, then search kick.
+    replace_focused_text(&mut h, "snare");
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 40);
+    h.run_steps(2);
+    let list = h.get_by_label("snare_00.wav").rect();
+    scroll_at(&mut h, list.center(), -700.0);
+    h.run_steps(30);
+    assert!(h.query_by_label("snare_00.wav").is_none(), "scrolled down");
+    // An ordinary refresh keeps the place in the list.
+    let offset = h.state().browser.docked_offset();
+    h.get_by_label("Refresh media folder").click();
+    h.run_steps(30);
+    assert_eq!(h.state().browser.docked_offset(), offset, "a refresh keeps the place");
+    let row = h.state().zones.right_zone.unwrap().center();
+    h.hover_at(egui::pos2(row.x, list.center().y));
+    h.run_steps(1);
+    h.get_by(|n| n.role() == egui::accesskit::Role::TextInput && n.value().as_deref() == Some("snare")).focus();
+    h.run_steps(2);
+    replace_focused_text(&mut h, "kick");
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 41);
+    h.run_steps(2);
+    let kick = h.get_by_label("Kick.wav").rect();
+    assert!((kick.top() - list.top()).abs() < 1.0, "Kick.wav is first and on show: {kick:?}, the first snare was at {list:?}");
+
+    // The click where the list was scrolled to picks the kick, and the button names it.
+    h.get_by_label("Kick.wav").click();
+    step_until(&mut h, Duration::from_secs(5), |n| n.app.media_preview_snapshot().is_some_and(|s| s.key == "Loose/Kick.wav" && !s.loading));
+    h.run_steps(2);
+    let heard = h.state().app.media_preview_snapshot().unwrap().duration_ms;
+    assert!(h.query_by_label_contains("Assign to ").is_some(), "Assign stays its own button");
+    let before = lane_files(h.state());
+    h.get_by_label("Add Kick.wav").focus();
+    h.run_steps(1);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    wait_imports(&mut h);
+    let added: Vec<_> = lane_files(h.state()).into_iter().filter(|f| !before.contains(f)).collect();
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert!(added[0].to_lowercase().contains("kick"), "{added:?}");
+    let n = h.state();
+    let row = n.scene.as_ref().unwrap().lanes.iter().position(|l| l.sample.as_ref() == Some(&added[0])).unwrap();
+    let id = &n.app.document().unwrap().composer.lanes[row];
+    assert!((n.app.lane_clip(id).unwrap().duration_ms() - heard).abs() < 1.0, "the lane plays the file that was heard");
+
+    // One Undo takes the lane off the list, Redo brings it back.
+    let visible = |n: &Native| n.lanes.rows.len();
+    let with = visible(h.state());
+    let native = h.state_mut();
+    native.app.command("undo");
+    h.run_steps(3);
+    assert_eq!(visible(h.state()), with - 1);
+    h.state_mut().app.command("redo");
+    h.run_steps(3);
+    assert_eq!(visible(h.state()), with);
+}
+
+#[test]
+fn a_new_search_takes_the_keyboard_and_the_scroll_back_to_the_top_in_both_views() {
+    let scratch = Scratch::new("smoke-browser-search-reset");
+    let lib = long_library(&scratch);
+    let mut h = wide_harness(&scratch, &lib);
+    wide_until(&mut h, "scan", |(_, b)| b.cached_row_count() == 81);
+    h.state_mut().1.query.search = "snare".into();
+    wide_until(&mut h, "snare", |(_, b)| b.cached_row_count() == 40);
+    let top = h.get_by_label("snare_00.wav").rect().top();
+    h.get_by_label("snare_00.wav").click();
+    h.run_steps(2);
+    for _ in 0..30 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(1);
+    }
+    assert!(h.state().1.window_row_focused);
+    assert_eq!(h.state().1.selected_key.as_deref(), Some("Snares/snare_30.wav"));
+    assert!(h.query_by_label("snare_00.wav").is_none(), "scrolled down");
+    // snare_30 is also in this result: neither the keyboard nor Add may stay on it.
+    h.state_mut().1.query.search = "snare_".into();
+    h.run_steps(3);
+    assert!(!h.state().1.window_row_focused, "no row has the keyboard");
+    assert_eq!(h.state().1.selected_key, None);
+    assert!((h.get_by_label("snare_00.wav").rect().top() - top).abs() < 1.0);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().1.selected_key, None, "Enter does not pick a leftover row");
+    // Nothing found, then back.
+    h.state_mut().1.query.search = "nothing here".into();
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("No samples match").is_some());
+    assert!(h.get_by_label("Add lane").accesskit_node().is_disabled());
+    h.state_mut().1.query.search = "kick".into();
+    h.run_steps(3);
+    assert!((h.get_by_label("Kick.wav").rect().top() - top).abs() < 1.0);
+}
+
+#[test]
+fn add_lane_says_how_to_go_on_without_a_library_and_names_its_pick() {
+    let scratch = Scratch::new("smoke-add-lane-no-library");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.update_preferences(|p| p.hitsound_library = None);
+    let native = h.state_mut();
+    native.add_lane.open(&mut native.app);
+    h.run_steps(3);
+    assert!(h.get_by_label("Browse supplied sounds").accesskit_node().is_disabled());
+    assert!(h.query_by_label_contains("No hitsound library folder yet").is_some());
+    assert!(!h.get_by_label("Browse files…").accesskit_node().is_disabled());
+    let first = dawsu_application::presentation::lane_add_candidate_list(&h.state().app, &h.state().app.document().unwrap().path).unwrap()[0].2.clone();
+    assert!(h.query_by_label(&format!("Add {first}")).is_some(), "Add names {first}");
+
+    // With one, the narrow window opens its Media panel over the lanes.
+    let lib = pack_library(&scratch);
+    h.state_mut().add_lane.open = false;
+    h.state_mut().app.update_preferences(|p| p.hitsound_library = Some(lib));
+    h.run_steps(2);
+    let native = h.state_mut();
+    native.add_lane.open(&mut native.app);
+    h.run_steps(3);
+    h.get_by_label("Browse supplied sounds").click();
+    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
+    h.run_steps(3);
+    assert!(h.state().zones.right_zone.is_some(), "Media shows in a narrow window");
+    assert!(h.query_by_label("Hide Side Panel").is_some());
+}
+
+#[test]
+fn a_row_previews_its_own_file_after_the_lanes_changed_places() {
+    let scratch = Scratch::new("smoke-browser-preview-identity");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let folder = source.parent().unwrap().to_path_buf();
+    write_hit(&folder.join("short_tom.wav"), 44_100, 0, 4_410);
+    write_hit(&folder.join("long_tom.wav"), 44_100, 0, 13_230);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    let native = h.state_mut();
+    let map = native.app.document().unwrap().path.clone();
+    native.app.drop_samples(&map, None, &[folder.join("short_tom.wav"), folder.join("long_tom.wav")]).unwrap();
+    native.app.update_preferences(|p| p.show_browser = true);
+    h.run_steps(5);
+    step_until(&mut h, Duration::from_secs(5), |n| n.browser.source.as_ref().is_some_and(|s| s.lane_rows.contains_key("long_tom.wav")));
+    let native = h.state_mut();
+    let rows = &mut native.browser.source.as_mut().unwrap().lane_rows;
+    let (short, long) = (rows["short_tom.wav"], rows["long_tom.wav"]);
+    rows.insert("short_tom.wav".into(), long);
+    rows.insert("long_tom.wav".into(), short);
+    let entry = native.browser.source.as_ref().unwrap().entries.as_slice().iter().find(|e| e.rel_path == "short_tom.wav").unwrap().clone();
+    crate::browser::actions::trigger_preview(&mut native.app, &mut native.browser, Some(&folder), &entry, false);
+    step_until(&mut h, Duration::from_secs(5), |n| n.app.media_preview_snapshot().is_some_and(|s| !s.loading));
+    let outline = h.state().app.media_preview_snapshot().unwrap().outline.unwrap();
+    assert!((outline.ms - 100.0).abs() < 2.0, "the 100 ms file, not the 300 ms one: {}", outline.ms);
 }

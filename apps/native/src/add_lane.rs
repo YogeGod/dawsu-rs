@@ -1,7 +1,9 @@
 //! Add lane (the lane column's Add lane row and Edit › Add lane…): pick mapset samples or hidden
-//! lanes, or browse for audio files, and add them in one undo step (`show_lanes` / `drop_samples`).
+//! lanes, browse the supplied sounds in Media, or browse for audio files, and add them in one undo step (`show_lanes` / `drop_samples`).
 
+use crate::browser::{Browser, entry_ui};
 use dawsu_application::Application;
+use dawsu_application::media_pool::{MediaLocation, resolve_location_root};
 use dawsu_foundation::SampleIdentity;
 use eframe::egui::{self, RichText};
 use std::collections::BTreeSet;
@@ -11,6 +13,10 @@ use std::path::PathBuf;
 pub struct AddLane {
     pub open: bool,
     map: PathBuf,
+    /// `document_generation` when the list was read.
+    generation: u64,
+    /// The hitsound library folder is there.
+    library: bool,
     /// Each candidate lane and its display name.
     candidates: Vec<(SampleIdentity, String)>,
     /// Selected candidate indices in `candidates`.
@@ -52,25 +58,35 @@ impl AddLane {
                 if !candidates.is_empty() {
                     selected.insert(0);
                 }
-                *self = AddLane { open: true, map, candidates, selected, filter: String::new() };
+                let library = resolve_location_root(app, &MediaLocation::HitsoundLibrary).is_ok_and(|root| root.is_dir());
+                *self = AddLane { open: true, map, generation: app.document_generation(), library, candidates, selected, filter: String::new() };
             }
             Err(error) => app.set_error(Some(error)),
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, app: &mut Application) {
+    pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, browser: &mut Browser) {
         if !self.open {
             return;
         }
         let mut open = true;
         let mut add = false;
         let mut browse_files = false;
+        let mut browse_library = false;
         let empty = self.candidates.is_empty();
         let selected_count = self.selected.len();
         let spec = crate::chrome::ModalSpec::new("add-lane", "Add lane", 460.0);
         crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 let p = crate::theme::palette();
+                browse_library = crate::chrome::secondary_button(ui, "Browse supplied sounds", self.library).clicked();
+                let about = if self.library {
+                    "Search and listen in Media, then add a sound from there."
+                } else {
+                    "No hitsound library folder yet. Use Browse files…, or choose a folder in Media › Hitsound Library."
+                };
+                ui.label(RichText::new(about).size(11.0).color(p.secondary));
+                ui.add_space(8.0);
                 if self.candidates.is_empty() {
                     ui.label("No new samples or hidden lanes in the map folder. Use Browse files… to add one or more audio files as lanes.");
                     return;
@@ -127,7 +143,13 @@ impl AddLane {
                                 close_now = true;
                             }
                         } else {
-                            let label = if selected_count > 1 { format!("Add ({selected_count})") } else { "Add".to_string() };
+                            // One pick is named: the filter above can hide it.
+                            let only = self.selected.first().filter(|_| selected_count == 1).and_then(|&i| self.candidates.get(i));
+                            let label = match only {
+                                Some((_, name)) => crate::browser_preview::fit(ui, &format!("Add {name}"), &crate::theme::semibold(12.0), 190.0),
+                                None if selected_count > 1 => format!("Add ({selected_count})"),
+                                None => "Add".to_string(),
+                            };
                             let add_disabled_tip = if app.is_busy() { "Wait for the current task to finish" } else { "Select at least one sample to add" };
                             if crate::chrome::primary_button(ui, &label, !app.is_busy() && selected_count > 0)
                                 .on_disabled_hover_text(add_disabled_tip)
@@ -146,7 +168,13 @@ impl AddLane {
                 m.close();
             }
         });
-        if browse_files {
+        if browse_library {
+            self.open = false;
+            entry_ui::browse_library(ctx, app, browser);
+        } else if (browse_files || add) && app.document_generation() != self.generation {
+            self.open = false;
+            app.set_error(Some("The difficulty was saved or opened again meanwhile. Open Add lane again.".into()));
+        } else if browse_files {
             let files = pick_add_lane_files();
             if !files.is_empty() {
                 match app.drop_samples(&self.map, None, &files) {

@@ -161,6 +161,43 @@ pub(crate) struct ListView {
     scroll_to_row: Option<usize>,
     scroll_offset_y: f32,
     viewport_h: f32,
+    /// A new search or filter: the next rows show from the top, and no row keeps the keyboard.
+    to_top: bool,
+}
+
+impl ListView {
+    fn scroll_to_top(&mut self) {
+        *self = Self { to_top: true, viewport_h: self.viewport_h, ..Self::default() };
+    }
+}
+
+/// After a change of the search or a filter: both lists start at the top again. A new search text
+/// also drops the picked file and its sound, so Add and Assign never mean a file of the search
+/// before. Files collected with Ctrl or Shift stay picked. A new sort order changes none of this.
+pub(crate) fn note_new_query(app: &mut Application, state: &mut Browser) {
+    let (query, filters) = &state.seen;
+    if *query == state.query && *filters == state.filters {
+        return;
+    }
+    let new_text = query.search.trim() != state.query.search.trim();
+    let same_order = MediaQuery { sort_column: state.query.sort_column, sort_direction: state.query.sort_direction, ..query.clone() };
+    if same_order != state.query || *filters != state.filters {
+        state.docked.scroll_to_top();
+        state.wide.scroll_to_top();
+        state.confirm_delete_mapset = None;
+    }
+    state.seen = (state.query.clone(), state.filters.clone());
+    if new_text {
+        state.selected_key = None;
+        state.primary_index = None;
+        state.selection_anchor = None;
+        if state.selected_keys.len() < 2 {
+            state.selected_keys.clear();
+            state.visible_picks = 0;
+            state.missing_pick = false;
+        }
+        app.cancel_media_preview();
+    }
 }
 
 #[derive(Default)]
@@ -186,6 +223,12 @@ pub struct Browser {
     pub(crate) watch: dawsu_application::media_pool::FolderWatch,
     pub(crate) last_mapset_stamp: Option<(PathBuf, u64)>,
     pub(crate) source: Option<state::SourceCache>,
+    /// The place the last frame asked for; `source` can still be the one before.
+    pub(crate) wanted: Option<state::SourceKey>,
+    /// The search and filters the lists were last reset for.
+    pub(crate) seen: (MediaQuery, BrowserFilters),
+    /// Puts the cursor in the docked search field on the next frame.
+    pub(crate) focus_search: bool,
     pub(crate) source_gen: u64,
     pub(crate) query_cache: Option<state::QueryCache>,
     #[cfg(test)]
@@ -238,6 +281,11 @@ impl Browser {
     }
 
     #[cfg(test)]
+    pub(crate) fn docked_offset(&self) -> f32 {
+        self.docked.scroll_offset_y
+    }
+
+    #[cfg(test)]
     pub(crate) fn cached_row_count(&self) -> usize {
         self.query_cache.as_ref().map_or(0, |c| c.result.rows.len())
     }
@@ -261,7 +309,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
         kit_switch(ui, state, scene);
         entry_ui::show(ui, app, state, place.root.as_deref());
-        search_row(ui, state, false);
+        let focus = std::mem::take(&mut state.focus_search);
+        search_row(ui, state, focus);
         if state.filters_open {
             crate::browser_filters::show(ui, &mut state.query);
         }
@@ -294,6 +343,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 /// Measure the footer from the bottom before allocating the virtual list. On very short
 /// screens the outer scroll area keeps the last row of actions reachable.
 fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, place: &state::Place, wide: bool) {
+    // The search field and filters above may have changed this frame.
+    note_new_query(app, state);
     let h = ui.available_height();
     // The largest stacked footer uses 274 points, plus a table and its 10-point gap.
     let min_height = if state.confirm_delete_mapset.is_some() { 470. } else { 364. };
@@ -456,6 +507,7 @@ pub(crate) fn list(
         }
         return None;
     }
+    let live = state::rows_current(app, state);
     let truncated = source.truncated;
     let budget = if truncated { budget - 18.0 } else { budget };
     let display_names = &source.names;
@@ -478,6 +530,8 @@ pub(crate) fn list(
             scroll_to_row: &mut view.scroll_to_row,
             scroll_offset_y: &mut view.scroll_offset_y,
             viewport_h: &mut view.viewport_h,
+            to_top: &mut view.to_top,
+            live,
             row_focused: focused,
             wide,
             data: RowData {
@@ -542,11 +596,11 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let secondary = if selected_count > 1 {
         facets_ui::group_label(selected_count, state.auto_fit_pack)
     } else if !matches!(state.location, MediaLocation::Mapset) || selected.as_ref().is_some_and(|s| s.flac) || key.is_none() {
-        "Add lane".into()
+        format!("Add {}", file.unwrap_or("lane"))
     } else if state.source.as_ref().is_some_and(|s| key.is_some_and(|k| s.lane_rows.contains_key(k))) {
         "Show lane".into()
     } else {
-        "Add or show lane".into()
+        format!("Add or show {}", file.unwrap_or("lane"))
     };
     let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
     let tags_ready = state.services.tags.as_ref().is_some_and(|t| t.state() == TagsState::Ready);

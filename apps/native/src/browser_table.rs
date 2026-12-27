@@ -88,6 +88,10 @@ pub struct TableState<'a> {
     pub scroll_to_row: &'a mut Option<usize>,
     pub scroll_offset_y: &'a mut f32,
     pub viewport_h: &'a mut f32,
+    /// Show the list from the top and take the keyboard off its rows; cleared once live rows show.
+    pub to_top: &'a mut bool,
+    /// False while newer rows are being built: these are only drawn.
+    pub live: bool,
     pub row_focused: &'a mut bool,
     /// The window's layout: taller rows, star, slot and date columns, no drag payload (a drag
     /// cannot leave its OS window).
@@ -230,6 +234,9 @@ pub fn show(
     if state.focus_next.is_some() {
         scroll = scroll.vertical_scroll_offset(*state.scroll_offset_y);
     }
+    if *state.to_top {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
     let layout = RowLayout { name_w, wave_w, wide: state.wide };
 
     let output = ui
@@ -246,6 +253,15 @@ pub fn show(
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
                     let (resp, star_clicked) =
                         sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected, state.selected_key == Some(entry.rel_path.as_str()));
+                    if *state.to_top && resp.has_focus() {
+                        resp.surrender_focus();
+                    }
+                    if !state.live {
+                        if resp.has_focus() {
+                            focused = Some(idx);
+                        }
+                        continue;
+                    }
                     if !state.wide {
                         set_drag_payload(ui, table_id, &resp, entry, entries, rows, &state);
                     }
@@ -267,7 +283,8 @@ pub fn show(
                         event = Some(TableEvent::DeleteMapset(idx));
                     } else if star_clicked {
                         event = Some(TableEvent::ToggleFavorite(idx));
-                    } else if resp.double_clicked() {
+                    } else if resp.double_clicked() && state.selected_key == Some(entry.rel_path.as_str()) {
+                        // Only on the row the first click picked: the list may have changed between them.
                         event = Some(TableEvent::Assign(idx));
                     } else if primary_click {
                         let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
@@ -281,6 +298,9 @@ pub fn show(
     *state.viewport_h = output.inner_rect.height();
     *state.row_focused = focused.is_some();
     *state.focus_next = None;
+    if state.live {
+        *state.to_top = false;
+    }
 
     if let Some(at) = focused {
         // Consume plain navigation/action keys so egui's built-in directional focus traversal
@@ -301,7 +321,7 @@ pub fn show(
         } else {
             None
         };
-        if event.is_none() {
+        if event.is_none() && state.live {
             if enter_hit {
                 event = Some(TableEvent::Assign(at));
             } else if space_hit {
