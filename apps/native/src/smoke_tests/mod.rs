@@ -25,6 +25,7 @@ mod export_copy;
 mod export_osz;
 mod export_review_list;
 mod f8_problems;
+mod first_use;
 mod fix04_follow_and_snap;
 mod fix05_scroll_zoom;
 mod fix06_drumstick_cursor;

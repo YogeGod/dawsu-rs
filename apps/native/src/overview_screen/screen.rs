@@ -55,7 +55,8 @@ pub(super) fn show(
         return (ask, Vec::new());
     }
     let still = is_still(ui, app);
-    let duration = song_length(&ctx, st, app, tex.duration(app, ov.revision), still);
+    let length = song_length(st, app, tex.duration(app, ov.revision));
+    let duration = eased_length(&ctx, app, length.ms, still);
     st.duration = duration;
     if st.progress.as_ref().is_none_or(|(revision, _)| *revision != ov.revision) {
         st.progress = Some((ov.revision, map_progress(&ov.rows)));
@@ -119,8 +120,8 @@ pub(super) fn show(
     let playhead = app.visual_position_ms();
     let progress = st.progress.as_ref().map(|(_, progress)| progress.clone()).unwrap_or_default();
     if let Some((key, mut song)) = st.song.take() {
-        song.length_ms = duration;
-        ask = picture::show(ui, app, l.picture, &song, background, &progress, (playhead, stale), &p).or(ask);
+        song.length = length;
+        ask = picture::show(ui, app, l.picture, &song, background, &progress, (playhead, stale, st.selected.as_deref()), &p).or(ask);
         st.song = Some((key, song));
     }
     let mut actions = Vec::new();
@@ -156,6 +157,7 @@ pub(super) fn show(
     let cx = Cx { app, p, names_w: l.names_w, duration, playhead, anchor, stars: &ov.stars, grid: &grid, progress: &progress, stale, still: !moving };
     let mut list = egui::ScrollArea::vertical().id_salt("overview-rows").auto_shrink(false);
     let is_pinned = |row: &DiffSummary, h: f32| is_main(row) && h < l.rows_view.height() * PINNED_SHARE;
+    let mut reveal_at = None;
     if st.reveal
         && let Some(i) = order.iter().position(|&i| st.selected.as_ref() == Some(&ov.rows[i].path))
     {
@@ -163,9 +165,11 @@ pub(super) fn show(
         let (top, bottom, height) = (l.rows[i].y - pinned, l.rows[i].y + l.rows[i].h, l.rows_view.height());
         // A row that does not fit under the main one shows its top.
         let offset = if top < st.scrolled { top } else { st.scrolled.max(bottom - height).min(top) };
-        list = list.vertical_scroll_offset(offset.clamp(0.0, (l.rows_h - height).max(0.0)));
+        let offset = offset.clamp(0.0, (l.rows_h - height).max(0.0));
+        reveal_at = Some(offset);
+        list = list.vertical_scroll_offset(offset);
     }
-    st.reveal &= order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
+    let unfolding = order.iter().zip(&unfolds).any(|(&i, r)| r.open != f32::from(u8::from(st.selected.as_ref() == Some(&ov.rows[i].path))));
     let second = FirstClick::second(ui, &mut st.first_click);
     let shown = (st.vol.on, st.differences.open, st.differences.chosen.clone(), st.selected.clone());
     let mut scrolled = 0.0;
@@ -188,6 +192,9 @@ pub(super) fn show(
         }
     });
     st.scrolled = scrolled;
+    // The rows can still move while the mapset is read. The wheel ends it.
+    let on_its_way = unfolding || app.mapset_overview_in_flight() || reveal_at.is_some_and(|at| (at - scrolled).abs() > 1.0);
+    st.reveal &= on_its_way && ui.input(|i| i.smooth_scroll_delta.y == 0.0);
     if !ui.input(|i| i.pointer.any_down()) {
         // A drag whose lane went away never saw the button come up.
         st.vol.drag = None;
@@ -219,12 +226,16 @@ pub(super) fn show(
     (sign.or(ask), actions)
 }
 
+/// How long the song is: what the song list had read while it loads, then the song itself. Without
+/// either it is a guess from the last hitsound.
+fn song_length(st: &mut State, app: &Application, known: f64) -> paint::Length {
+    st.length_hint = st.length_hint.filter(|_| app.is_song_loading());
+    st.length_hint.unwrap_or(paint::Length { ms: known, guessed: app.is_song_loading() || app.active_waveform().is_empty() })
+}
+
 /// The song length the rows are drawn against. A new one eases in, so the marks glide to their new
 /// places instead of jumping (the song is read after the difficulties).
-fn song_length(ctx: &egui::Context, st: &mut State, app: &Application, known: f64, still: bool) -> f64 {
-    let hint = st.length_hint.filter(|_| app.is_song_loading());
-    st.length_hint = hint;
-    let to = hint.unwrap_or(known);
+fn eased_length(ctx: &egui::Context, app: &Application, to: f64, still: bool) -> f64 {
     let id = egui::Id::unique(("overview-song-length", app.document().map(|d| &d.path)));
     let now = f64::from(ctx.animate_value_with_time(id, to as f32, if still { 0.0 } else { UNFOLD_S }));
     if (now - to).abs() < 1.0 { to } else { now }
@@ -406,7 +417,7 @@ impl State {
         self.song = key.zip(app.document()).map(|(key, d): ((PathBuf, u64), _)| {
             let value = |name: &str| d.file.value("Metadata", name).map(|v| v.trim().to_string()).unwrap_or_default();
             let (title, artist, creator) = (value("Title"), value("Artist"), value("Creator"));
-            (key, paint::Song { title, artist, creator, bpm: picture::bpm(app), length_ms: 0.0 })
+            (key, paint::Song { title, artist, creator, bpm: picture::bpm(app), length: paint::Length::default() })
         });
     }
 

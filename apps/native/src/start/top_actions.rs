@@ -55,4 +55,4 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, busy: bool, p: &Palette) -> Op
 
 pub(crate) const OPEN_FILE: &str = "Open file…";
 pub(crate) const OPEN_FROM_OSU: &str = "Open from osu!";
-pub(crate) const PRACTICE: &str = "Practice mapset";
+pub(crate) const PRACTICE: &str = "Open practice map";

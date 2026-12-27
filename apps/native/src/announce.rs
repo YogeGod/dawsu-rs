@@ -127,7 +127,7 @@ pub(crate) fn poll(app: &mut Application, start: &mut crate::start::Start, toast
     app.poll();
     if app.take_created_difficulty() {
         start.home = false;
-        start.difficulty_created();
+        start.difficulty_created(app);
     }
     if app.take_audio_disconnect() {
         crate::toasts::show(crate::toasts::Input {

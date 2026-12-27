@@ -46,18 +46,18 @@ pub(crate) fn stopped_note(progress: &MapProgress, diff: &DiffSummary, p: &Palet
     progress.last_hitsound_ms.filter(|_| stops).map(|ms| (format!("Up to {}", paint::minutes(ms)), p.secondary))
 }
 
-pub(crate) fn paint(painter: &Painter, tex: &mut rows::State, rect: Rect, names_w: f32, m: &Mapping, row: &Row<'_>, p: &Palette) {
+pub(crate) fn paint(painter: &Painter, tex: &mut rows::State, rect: Rect, names_w: f32, m: &Mapping, row: &Row<'_>, p: &Palette) -> paint::Places {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let lane = Rect::from_min_max(pos2(rect.left() + names_w, rect.top()), rect.max);
     let stars = rounded_stars(row.stars);
     let tier = sr_tier(stars);
     let names = Rect::from_min_max(rect.min, pos2(lane.left(), rect.bottom()));
     let look = Names { name: &row.diff.version, detail: row.detail, stars, tier, main: row.main, note: row.note.clone(), lanes: &[], open: row.open };
-    paint::names(&painter.with_clip_rect(names.intersect(painter.clip_rect())), names, &look, p);
+    let places = paint::names(&painter.with_clip_rect(names.intersect(painter.clip_rect())), names, &look, p);
     let lanes = painter.with_clip_rect(lane.intersect(painter.clip_rect()));
     if row.diff.status != RowStatus::Ready || !m.valid() {
         lanes.rect_filled(lane, 0.0, p.canvas);
-        return;
+        return places;
     }
     let (fill, rim) = if row.main { rows::master_region_colors(p) } else { region_colors(tier, p) };
     let stroke = if row.main { Stroke::new(1.0, rim) } else { Stroke::new(1.0, rim.gamma_multiply(row.open)) };
@@ -80,6 +80,7 @@ pub(crate) fn paint(painter: &Painter, tex: &mut rows::State, rect: Rect, names_
     if !mesh.is_empty() {
         lanes.add(egui::Shape::mesh(mesh));
     }
+    places
 }
 
 /// The Song row with its waveform.

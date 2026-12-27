@@ -8,6 +8,7 @@ use crate::theme::Palette;
 use dawsu_application::Application;
 use dawsu_application::mapset_peek::{MapProgress, MapState};
 use eframe::egui::{self, Rect, pos2, vec2};
+use std::path::Path;
 
 /// "174 BPM", or "120-180 BPM" for a song with several tempos; empty without a red line.
 pub(super) fn bpm(app: &Application) -> String {
@@ -23,15 +24,23 @@ pub(super) fn bpm(app: &Application) -> String {
 
 /// What the main button opens: the place the hitsounds stop when they are unfinished, else the
 /// main difficulty (or the open one) at the playhead.
-fn main_action(app: &Application, progress: &MapProgress, playhead: f64) -> Option<(String, Ask, &'static str)> {
+/// It names the difficulty when that is not the `selected` one, which Open in editor opens.
+fn main_action(app: &Application, progress: &MapProgress, playhead: f64, selected: Option<&Path>) -> Option<(String, Ask, &'static str)> {
+    let short = |name: &str| if name.chars().count() > 22 { name.chars().take(20).chain(['…']).collect() } else { name.to_owned() };
     if let (MapState::Unfinished, Some(from), Some(last)) = (progress.state, &progress.from, progress.last_hitsound_ms) {
-        let text = format!("Continue from {}", paint::minutes(last));
+        let other = app.mapset_overview().rows.iter().find(|r| &r.path == from).filter(|_| selected != Some(from.as_path()));
+        let name = other.map(|row| format!("[{}] ", short(&row.version))).unwrap_or_default();
+        let text = format!("Continue {name}from {}", paint::minutes(last));
         return Some((text, Ask::Open { path: from.clone(), ms: last }, "Opens the difficulty where your last hitsound is"));
     }
     let path = app.mapset_master().path().map(std::path::Path::to_path_buf).or_else(|| app.document().map(|d| d.path.clone()))?;
     let row = app.mapset_overview().rows.iter().find(|r| r.path == path).filter(|r| super::openable(r))?;
-    let name: String = if row.version.chars().count() > 22 { row.version.chars().take(20).chain(['…']).collect() } else { row.version.clone() };
-    Some((format!("Open [{name}]"), Ask::Open { path, ms: playhead }, "Opens the difficulty in the editor"))
+    Some((format!("Open [{}]", short(&row.version)), Ask::Open { path, ms: playhead }, "Opens the difficulty in the editor"))
+}
+
+/// The action goes to the `selected` difficulty.
+fn opens(action: &Ask, selected: Option<&Path>) -> bool {
+    selected.is_none_or(|selected| matches!(action, Ask::Open { path, .. } if path == selected))
 }
 
 #[expect(clippy::too_many_arguments, reason = "one frame's data for one part of the screen")]
@@ -42,7 +51,7 @@ pub(super) fn show(
     song: &Song,
     background: &Picture,
     progress: &MapProgress,
-    (playhead, stale): (f64, bool),
+    (playhead, stale, selected): (f64, bool, Option<&Path>),
     p: &Palette,
 ) -> Option<Ask> {
     let painter = ui.painter_at(rect);
@@ -56,8 +65,8 @@ pub(super) fn show(
         x = response.rect.right() + 8.0;
         response.on_hover_text(tip).clicked()
     };
-    if let Some((text, open, tip)) = main_action(app, progress, playhead)
-        && place(ui, "open", Button { style: Style::Primary, ..Button::new(&text) }, tip)
+    if let Some((text, open, tip)) = main_action(app, progress, playhead, selected)
+        && place(ui, "open", Button { style: if opens(&open, selected) { Style::Primary } else { Style::Plain }, ..Button::new(&text) }, tip)
     {
         ask = Some(open);
     }

@@ -55,8 +55,8 @@ pub fn setup_checklist(setup: &Setup<'_>, dismissed: bool) -> (bool, usize, Vec<
             id: "first-map",
             label: "First map",
             done: first,
-            state: (if first { "Ready" } else { "Try practice" }).into(),
-            detail: (if first { "Map opened" } else { "Open a map or try the bundled practice mapset" }).into(),
+            state: (if first { "Ready" } else { super::top_actions::PRACTICE }).into(),
+            detail: (if first { "Map opened" } else { "Open practice map: a small map to try things on" }).into(),
             action: "tryPractice",
         },
     ];

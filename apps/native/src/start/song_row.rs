@@ -3,7 +3,7 @@
 
 use super::song::Facts;
 use crate::map_scene::background::cover;
-use crate::map_scene::paint::minutes;
+use crate::map_scene::paint::Length;
 use crate::overview_screen::marks::Look;
 use crate::overview_screen::rows::{self, tier_colors};
 use crate::overview_screen::view::View;
@@ -208,5 +208,5 @@ fn strip(ui: &egui::Ui, painter: &egui::Painter, tex: &mut rows::State, lane: Re
             painter.with_clip_rect(clip.expand2(vec2(3.0, 0.0)).intersect(painter.clip_rect())).add(egui::Shape::mesh(mesh));
         }
     }
-    painter.text(pos2(clip.right() + 9.0, clip.center().y), Align2::LEFT_CENTER, minutes(length), FontId::monospace(12.0), p.muted);
+    painter.text(pos2(clip.right() + 9.0, clip.center().y), Align2::LEFT_CENTER, Length { ms: length, guessed: true }.text(), FontId::monospace(12.0), p.muted);
 }

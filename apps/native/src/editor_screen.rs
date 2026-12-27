@@ -644,6 +644,11 @@ impl Native {
     /// guided/extended tour spotlight points at a real live control, and restores the user's pre-tour
     /// layout cleanly when the tour finishes or is skipped.
     pub(crate) fn apply_tour_transition(&mut self, ctx: &egui::Context, transition: quick_start::TourTransition) {
+        if self.quick.kind == crate::tour_catalog::TourKind::Intro {
+            self.apply_intro_transition(transition);
+            ctx.request_repaint();
+            return;
+        }
         match transition {
             quick_start::TourTransition::Finished => {
                 if let Some(saved) = self.quick.saved_layout.take() {

@@ -140,7 +140,7 @@ pub(crate) struct State {
     scrolled: f32,
     /// The height of the song sections last frame.
     sections_h: f32,
-    /// Up/Down moved the selection: the selected row is scrolled into view until it is unfolded.
+    /// The selection moved without a click: the selected row is scrolled into view until it is unfolded.
     reveal: bool,
     /// The last click on a row. A second one at the same place opens that row, wherever the rows
     /// went in between.
@@ -155,7 +155,7 @@ pub(crate) struct State {
     slide: Slide,
     /// The song length of the picture that zoomed in, until the song itself is read: the length
     /// guessed from the last hit would move every mark twice.
-    pub(crate) length_hint: Option<f64>,
+    pub(crate) length_hint: Option<paint::Length>,
     /// The rows of the last frame with their lanes' area, the time across them and the screen.
     places: Vec<(PathBuf, egui::Rect)>,
     drawn_at: Option<(view::Mapping, egui::Rect)>,
@@ -205,6 +205,12 @@ impl State {
         self.idle = 0;
     }
 
+    /// Selects the open difficulty when none is, and scrolls to the selected one.
+    pub(crate) fn show_selected(&mut self, open: Option<PathBuf>) {
+        self.selected = self.selected.take().or(open);
+        self.reveal = true;
+    }
+
     pub(crate) fn is_editor(&self) -> bool {
         self.screen == Screen::Editor
     }
@@ -227,7 +233,7 @@ impl State {
         let shape = self.editor_view.cache.wave_mipmap.as_ref().map(|(.., shape)| Arc::new(shape.clone()));
         Some(Scene {
             folder: app.document()?.path.parent()?.to_path_buf(),
-            song: paint::Song { length_ms: self.duration, ..song.clone() },
+            song: song.clone(),
             picture: self.background.last(),
             texture: self.background.texture(),
             rows: Arc::new(first.into_iter().chain(others).cloned().collect()),
@@ -293,6 +299,7 @@ impl Native {
             if !opened_row && in_overview && (new_folder || st.origin) {
                 st.screen = Screen::Overview;
                 st.selected = Some(path.clone());
+                st.reveal = true;
             }
             st.origin = false;
             st.seen = Some((path, generation));

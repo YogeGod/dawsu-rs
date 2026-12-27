@@ -193,7 +193,7 @@ impl List {
             stars: self.sorted.stars.clone(),
             main: self.sorted.main.clone(),
             progress: peek.progress.clone(),
-            duration: self.title.length_ms,
+            duration: self.title.length.ms,
             kiai: app.listed_song().song.map(|song| song.kiai.clone()).unwrap_or_default(),
             wave: self.wave.as_ref().map(|(_, wave)| wave.clone()),
             unfolded: Some(unfolded),

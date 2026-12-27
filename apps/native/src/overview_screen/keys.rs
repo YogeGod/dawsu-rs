@@ -44,7 +44,10 @@ impl Native {
         }
         // S, A and L listen and cycle (P3-04 S5); taken before the keymap below sees them.
         let mut ask = listen::keys(ctx, &self.app, self.overview.selected.as_deref(), &mut self.overview.sections);
+        // A press that began on another screen, such as the last one of the introduction, opens nothing.
+        let held = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: true, .. })));
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+            && !held
             && let Some(row) = self.overview.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s)).filter(|r| openable(r))
         {
             ask = Some(Ask::Open { path: row.path.clone(), ms: self.app.visual_position_ms() });

@@ -542,3 +542,97 @@ fn a_tall_window_and_a_small_one_draw_without_an_error() {
         assert!(harness.state().app.error().is_none());
     }
 }
+
+fn osu_files(folder: &Path) -> usize {
+    std::fs::read_dir(folder).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "osu")).count()
+}
+
+/// The starters write a file at once, so the line over them says which and where.
+#[test]
+fn the_starters_say_which_file_they_make_and_where() {
+    for size in [vec2(1280.0, 720.0), vec2(1600.0, 900.0)] {
+        let scratch = Scratch::new("list-starter-words");
+        let songs = three(&scratch);
+        let mut harness = list(&scratch, songs, vec![]);
+        harness.set_size(size);
+        click(&mut harness, "Song: Bravo");
+        let line = harness.get_by_label_contains("creates [Hitsounds] in \"Bravo\"").rect();
+        let starter = harness.get_by_label(open_song::STARTERS[0].1).rect();
+        assert!(line.bottom() <= starter.top() && starter.top() - line.bottom() < 16.0, "{line:?} over {starter:?}");
+        assert!(line.right() <= size.x);
+    }
+}
+
+/// The dialog names the next free difficulty, makes nothing when it is closed, and after a click a
+/// message has the name the file got.
+#[test]
+fn another_hitsound_difficulty_is_named_before_and_after() {
+    let scratch = Scratch::new("list-starter-dialog");
+    let songs = three(&scratch);
+    let folder = songs.join("Alpha");
+    let mut harness = list(&scratch, songs, vec![]);
+    let dialog = |harness: &mut Harness<'_, Native>| {
+        click(harness, "Song: Alpha");
+        click(harness, open_song::CREATE);
+        click(harness, "Create another hitsound diff…");
+        harness.run_steps(20);
+    };
+    dialog(&mut harness);
+    assert!(harness.query_by_label_contains("creates [Hitsounds 2] in \"Alpha\"").is_some());
+    press(&mut harness, egui::Key::Escape);
+    assert_eq!(osu_files(&folder), 2, "closing makes nothing");
+    click(&mut harness, open_song::CREATE);
+    // The choices are still unfolded.
+    harness.run_steps(20);
+    // Someone else takes the name meanwhile.
+    difficulty(&folder, "Hitsounds 2", 3, 0);
+    harness.get_by_label_contains(open_song::STARTERS[0].1).click();
+    step_until(&mut harness, Duration::from_secs(30), |n| !n.app.is_busy() && n.app.document().is_some());
+    harness.run_steps(3);
+    assert!(harness.query_by_label_contains("Created [Hitsounds 3]").is_some());
+    assert_eq!(osu_files(&folder), 4);
+}
+
+#[test]
+fn a_starter_that_fails_says_so_and_stays_on_the_songs() {
+    let scratch = Scratch::new("list-starter-fails");
+    let songs = three(&scratch);
+    let folder = songs.join("Bravo");
+    let mut harness = list(&scratch, songs, vec![]);
+    click(&mut harness, "Song: Bravo");
+    std::fs::remove_dir_all(&folder).unwrap();
+    harness.get_by_label(open_song::STARTERS[1].1).click();
+    harness.run_steps(2);
+    step_until(&mut harness, WAIT, |n| !n.app.is_busy());
+    assert!(harness.state().app.error().is_some() && harness.state().app.document().is_none());
+    assert!(harness.query_by_label_contains("Created [").is_none());
+}
+
+#[test]
+fn the_setup_step_says_that_it_opens_the_practice_map() {
+    for size in [vec2(1280.0, 720.0), vec2(1600.0, 900.0)] {
+        let scratch = Scratch::new("list-practice-words");
+        let songs = three(&scratch);
+        let mut harness = list(&scratch, songs, vec![]);
+        harness.set_size(size);
+        harness.run_steps(3);
+        assert_eq!(top_actions::PRACTICE, "Open practice map");
+        assert!(has(&harness, top_actions::PRACTICE), "{size:?}");
+        harness.get_by_label_contains("Setup ").click();
+        harness.run_steps(3);
+        harness.get_by_label_contains("First map: Open practice map").click();
+        harness.run_steps(2);
+        assert!(harness.state().start.practice_tried, "{size:?}");
+    }
+}
+
+/// The index and the last object only tell about how long a song is.
+#[test]
+fn a_song_that_is_not_read_yet_has_a_guessed_length() {
+    let scratch = Scratch::new("list-length");
+    let songs = three(&scratch);
+    let harness = list(&scratch, songs, vec![]);
+    let texts: Vec<String> =
+        harness.output().shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
+    assert!(texts.iter().any(|t| t == "~0:22") && !texts.iter().any(|t| t == "0:22"), "{texts:?}");
+}
