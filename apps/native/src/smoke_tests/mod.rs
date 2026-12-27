@@ -65,6 +65,7 @@ mod perf_timeline;
 mod project_file;
 mod redesign;
 mod redesign_fixes;
+mod repeat_dialog;
 mod ruler_zoom;
 mod sample_browser;
 mod sample_editor_d1;

@@ -233,10 +233,6 @@ impl Composer {
         self.offset_hits(&keys, &[shift], false, "Duplicate hits");
     }
 
-    pub fn repeat_gap(&self) -> Option<u32> {
-        self.selection_gap().map(|(_, _, gap)| gap.min(1024))
-    }
-
     fn selection_gap(&self) -> Option<(SongTime, f64, u32)> {
         let times = self.selected.items().iter().filter_map(|key| self.hitsounds().moments().get(key.moment)).map(|moment| moment.time().ms());
         let first = times.clone().reduce(f64::min)?;
@@ -252,25 +248,6 @@ impl Composer {
             cursor = self.tempo.grid_step(cursor, 1, self.spacing);
         }
         cursor
-    }
-
-    pub fn repeat_selected(&mut self, copies: u32, gap_steps: u32) -> bool {
-        if !(1..=64).contains(&copies) || !(1..=1024).contains(&gap_steps) {
-            return false;
-        }
-        let originals = self.selected_keys_in_order();
-        let Some(first) = originals.iter().filter_map(|key| self.hitsounds().moments().get(key.moment)).map(|moment| moment.time().ms()).reduce(f64::min)
-        else {
-            return false;
-        };
-        let mut cursor = SongTime::from_ms(first);
-        let shifts: Vec<_> = (0..copies)
-            .map(|_| {
-                cursor = self.step_forward(cursor, gap_steps);
-                cursor.ms() - first
-            })
-            .collect();
-        self.offset_hits(&originals, &shifts, false, "Repeat hits")
     }
 
     pub fn edit_marked_range(&mut self, operation: RangeOperation, offset: f64) -> bool {
@@ -492,7 +469,7 @@ fn scaled_volume(volume: i32, percent: f64) -> i32 {
 }
 
 /// An ordered index lets large repeats reuse nearby objects without rescanning every moment for each hit.
-struct Destinations {
+pub(crate) struct Destinations {
     exact: BTreeMap<EditTime, MomentId>,
     objects: BTreeMap<EditTime, MomentId>,
     default_mode: bool,
@@ -501,7 +478,7 @@ struct Destinations {
 }
 
 impl Destinations {
-    fn new(hits: &Hitsounds, default_mode: bool) -> Self {
+    pub(crate) fn new(hits: &Hitsounds, default_mode: bool) -> Self {
         let mut exact = BTreeMap::new();
         let mut objects = BTreeMap::new();
         let mut volumes = BTreeMap::new();
@@ -521,6 +498,23 @@ impl Destinations {
         Self { exact, objects, default_mode, volumes }
     }
 
+    /// The moment a hit at `time` goes to: one at that time (`rounding` ms of play), else the closest
+    /// object within `tolerance` ms.
+    pub(crate) fn find(&self, time: f64, tolerance: f64, rounding: f64) -> Option<MomentId> {
+        let nearest = |moments: &BTreeMap<EditTime, MomentId>, reach: f64| {
+            moments
+                .range(EditTime(time - reach)..=EditTime(time + reach))
+                .min_by(|(a, ai), (b, bi)| (a.0 - time).abs().total_cmp(&(b.0 - time).abs()).then(ai.0.cmp(&bi.0)))
+                .map(|(_, &id)| id)
+        };
+        self.exact.get(&EditTime(time)).copied().or_else(|| nearest(&self.exact, rounding)).or_else(|| nearest(&self.objects, tolerance))
+    }
+
+    /// A new moment at `time`, so the next hit there finds it.
+    pub(crate) fn remember(&mut self, time: f64, id: MomentId) {
+        self.exact.insert(EditTime(time), id);
+    }
+
     /// In Default mode a hit with a sound of the skin takes over the volume of the skin hits that are
     /// there, or of the other hits, as with Paste. Returns the moment, and that volume when it got a
     /// new one of them: only then the caller puts the skin hits there in order.
@@ -533,22 +527,11 @@ impl Destinations {
         style: &(Option<String>, Option<dawsu_hitsounding::model::DrumStrike>),
         tolerance: f64,
     ) -> (MomentId, Option<i32>) {
-        let key = EditTime(time);
-        let id = self
-            .exact
-            .get(&key)
-            .copied()
-            .or_else(|| {
-                self.objects
-                    .range(EditTime(time - tolerance)..=EditTime(time + tolerance))
-                    .min_by(|(a, ai), (b, bi)| (a.0 - time).abs().total_cmp(&(b.0 - time).abs()).then(ai.0.cmp(&bi.0)))
-                    .map(|(_, &id)| id)
-            })
-            .unwrap_or_else(|| {
-                let id = hits.add_moment(SongTime::from_ms(time), volume);
-                self.exact.insert(key, id);
-                id
-            });
+        let id = self.find(time, tolerance, 0.0).unwrap_or_else(|| {
+            let id = hits.add_moment(SongTime::from_ms(time), volume);
+            self.remember(time, id);
+            id
+        });
         let skin = |lane: &SampleIdentity| self.default_mode && crate::default_mode::is_default_skin_lane(hits, lane);
         let moment = hits.moment(id);
         let there = || moment.hits().find(|lane| skin(lane)).map(|lane| moment.hit_volume(lane)).or_else(|| self.volumes.get(&id.0).copied());

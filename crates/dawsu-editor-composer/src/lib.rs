@@ -18,11 +18,13 @@ mod lane_edit;
 mod move_selection;
 mod paint;
 mod paste;
+mod repeat;
 mod sound_sets;
 mod workflows;
 pub use batch::{BatchCounts, BatchHit, BatchOptions, BatchPlan, BatchRefusal, BatchReport, BatchRow, Lands, Policy};
 pub use paint::MAX_PAINT_STROKE_STEPS;
 pub use paste::PasteReport;
+pub use repeat::{BarPosition, MAX_REPEAT_GAP, RepeatCounts, RepeatPreview, RepeatSuggestion};
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
 pub use workflows::{RangeOperation, VolumeScope};
 

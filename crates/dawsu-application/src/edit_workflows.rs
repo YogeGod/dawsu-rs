@@ -1,5 +1,7 @@
 use super::Application;
-pub use dawsu_editor_composer::{RangeOperation, VolumeScope};
+use dawsu_editor_composer::BarPosition;
+pub use dawsu_editor_composer::{MAX_REPEAT_GAP, RangeOperation, RepeatCounts, RepeatPreview, RepeatSuggestion, VolumeScope};
+use dawsu_foundation::SongTime;
 use std::path::Path;
 
 pub enum TimelineEdit {
@@ -23,7 +25,32 @@ pub enum TimelineEdit {
     },
 }
 
+/// Where Repeat would put the copies, with the bar the first one starts in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RepeatView {
+    pub preview: RepeatPreview,
+    pub first_bar: i64,
+}
+
 impl Application {
+    /// The gap Repeat… opens with, by the bars the editor shows (time signatures included).
+    pub fn repeat_suggestion(&self) -> Option<RepeatSuggestion> {
+        let document = self.document()?;
+        document.composer.suggest_repeat(|time| {
+            let (at, meter) = document.editor_bar_at(time);
+            BarPosition { bar: at.bar, beat: at.beat, beat_fraction: at.beat_fraction, meter }
+        })
+    }
+
+    /// What Repeat would do to the open map now. It changes nothing.
+    pub fn repeat_preview(&self, copies: u32, gap_steps: u32) -> Option<RepeatView> {
+        let document = self.document()?;
+        let preview = document.composer.repeat_preview(copies, gap_steps)?;
+        // An object stands on a whole millisecond, which can be just before the line of its bar.
+        let first_bar = document.editor_bar_at(SongTime::from_ms(preview.first_ms + 2.0)).0.bar;
+        Some(RepeatView { preview, first_bar })
+    }
+
     pub fn requested_edit(&self) -> Option<&'static str> {
         self.editor_view.edit_dialog
     }
@@ -67,7 +94,14 @@ impl Application {
                 refused = Some(why);
                 false
             }),
-            TimelineEdit::Repeat { copies, gap_steps } => composer.repeat_selected(copies, gap_steps),
+            TimelineEdit::Repeat { copies, gap_steps } => {
+                let counts = composer.repeat_with_report(copies, gap_steps).and_then(|preview| preview.counts);
+                let changed = counts.is_some_and(|counts| counts.added > 0);
+                if counts.is_some() && !changed {
+                    refused = Some("All copies overlap existing hits. Try another gap.");
+                }
+                changed
+            }
             TimelineEdit::Range { operation, offset } => composer.edit_marked_range(operation, offset),
             TimelineEdit::Scale { scope, low, high, percent } => composer.scale_by_volume(scope, low, high, percent),
         };
