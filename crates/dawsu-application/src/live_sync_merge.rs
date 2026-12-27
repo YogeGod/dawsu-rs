@@ -1069,6 +1069,17 @@ SliderTickRate: 1
         MomentHitsSnapshot::from_moment(app.document().unwrap().composer.hitsounds().moment(MomentId(0)))
     }
 
+    /// Takes osu!'s version, saves, and gives the first hit of the file.
+    fn first_hit_saved_after_take_osu(app: &mut Application) -> MomentHitsSnapshot {
+        app.resolve_live_sync_conflicts(true);
+        app.save();
+        wait(app);
+        assert!(!app.is_dirty(), "{:?}", app.error());
+        let file = OsuFile::read(std::fs::read(&app.document().unwrap().path).unwrap()).file;
+        let Decompiled::Done(hits) = decompile(&file, &[], &|| false, &mut |_, _| {}) else { panic!("decompile") };
+        MomentHitsSnapshot::from_moment(hits.moment(MomentId(0)))
+    }
+
     #[test]
     fn a_report_from_osu_changes_only_the_open_question() {
         let scratch = Scratch::new("question-first");
@@ -1079,10 +1090,11 @@ SliderTickRate: 1
             app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 8, sample_set)]);
             assert_eq!(first_hit(&app), ours, "sample set {sample_set}");
         }
-        app.resolve_live_sync_conflicts(true);
+        let saved = first_hit_saved_after_take_osu(&mut app);
         let drum = |sound| SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
         let hits = [(drum(Hitsound::Normal), 35), (drum(Hitsound::Clap), 35)].into();
         assert_eq!(first_hit(&app), MomentHitsSnapshot { default_volume: 35, hits });
+        assert_eq!(saved, first_hit(&app));
     }
 
     #[test]
@@ -1091,10 +1103,11 @@ SliderTickRate: 1
         let mut app = question_from_disk(&scratch, "256,192,1000,1,0,0:0:5:85:kick-layer.wav");
         // The file plays instead of the hitnormal. The whistle gets the volume and the number of the circle.
         app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
-        app.resolve_live_sync_conflicts(true);
+        let saved = first_hit_saved_after_take_osu(&mut app);
         let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(5) };
         let hits = [(SampleIdentity::File("kick-layer.wav".into()), 85), (whistle, 85)].into();
         assert_eq!(first_hit(&app), MomentHitsSnapshot { default_volume: 85, hits });
+        assert_eq!(saved, first_hit(&app));
     }
 
     #[test]

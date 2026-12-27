@@ -162,7 +162,10 @@ fn plan_node_hits(moment: &MomentHitsSnapshot, report: HitReport) -> (Vec<Sample
 
     let mut removals: Vec<SampleIdentity> = Vec::new();
     let mut additions: Vec<(SampleIdentity, i32)> = Vec::new();
-    let default_vol = moment.default_volume;
+    // osu! plays all sounds of a hit at one volume. Here each can have its own, and then nothing plays at the default.
+    let mut volumes = moment.hits.values();
+    let common = volumes.next().filter(|first| volumes.all(|volume| volume == *first));
+    let default_vol = common.copied().unwrap_or(moment.default_volume);
 
     // 1. Base Normal hit: preserve custom `File`-backed circles/spinners (which replace Hit(Normal)
     //    in osu!) instead of synthesizing a duplicate `Standard { Hit(Normal) }`.
@@ -875,6 +878,39 @@ SliderTickRate: 1
         }
         app.resolve_live_sync_conflicts(true);
         assert_eq!((state(&app).set, state(&app).volume), (Some(SampleSet::Normal), 35));
+    }
+
+    #[test]
+    fn a_sound_that_osu_adds_gets_the_volume_of_the_hit() {
+        let scratch = Scratch::new("added-volume");
+        let (mut app, _) = open_map(&scratch, "Volume.osu", LIVE_EDIT_MAP);
+        let (normal, whistle) = (hit(SampleSet::Soft, Hitsound::Normal), hit(SampleSet::Soft, Hitsound::Whistle));
+        // Each sound of the hit gets 35 % of its own. The 80 % of the hit itself stay, and nothing plays at them.
+        app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| {
+            hits.set_hit_volume(MomentId(0), &normal, 35);
+            hits.set_hit_volume(MomentId(0), &whistle, 35);
+        });
+        let volume = |app: &Application| app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hit_volume(&whistle);
+        // osu! takes the whistle away and puts it back.
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 0, 0)]);
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
+        assert_eq!((app.live_sync_view().pending_conflict_count, volume(&app)), (0, 35));
+    }
+
+    #[test]
+    fn after_take_osu_the_next_change_there_needs_no_answer() {
+        let scratch = Scratch::new("after-take");
+        let mut app = with_a_saved_drum_body(&scratch);
+        app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
+        let report = |app: &mut Application, sample_set: i32| {
+            app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, sample_set), body_delta(0, sample_set)]);
+            app.live_sync_view().pending_conflict_count
+        };
+        assert_eq!(report(&mut app, 1), 2);
+        app.resolve_live_sync_conflicts(true);
+        assert_eq!(report(&mut app, 2), 0);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Soft));
     }
 
     #[test]
