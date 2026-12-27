@@ -13,6 +13,7 @@ use eframe::egui;
 /// What a menu asks of the app beyond running a command.
 pub enum Ask {
     OpenMap,
+    SwitchDifficulty(std::path::PathBuf),
     Palette,
     PlaybackStart(dawsu_application::presentation::PlaybackStart),
     /// Undo (`true`) or Redo (`false`) routed to the Keysounds piano roll while in Keysounds mode.
@@ -594,7 +595,7 @@ fn render_rows(
                             let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                             let version = dawsu_foundation::path::difficulty_range(&name).map_or(name.clone(), |at| name[at.start - 1..].to_string());
                             if crate::chrome::radio(ui, open.as_ref() == Some(&map), version).clicked() {
-                                app.request_open(map);
+                                *ask = Some(Ask::SwitchDifficulty(map));
                                 ui.close();
                             }
                         }

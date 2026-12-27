@@ -1,5 +1,4 @@
-//! A click on another difficulty of the open song, in the strip or in the Difficulty panel, stays at
-//! the passage in view.
+//! Choosing another difficulty of the open song keeps the passage in view.
 
 use super::*;
 
@@ -79,6 +78,15 @@ fn the_strip_goes_there_and_back_at_the_same_passage_with_follow_on_and_off() {
             }
         }
     }
+}
+
+#[test]
+fn the_difficulty_menu_stays_at_the_passage() {
+    let scratch = Scratch::new("switch-menu");
+    let mut harness = at(&scratch, 30_000.0, VIEW.0, true);
+    click_submenu_item(&mut harness, "Map", "Difficulty", "[Takenite]");
+    settled(&mut harness, "Takenite");
+    stays(&harness, 30_000.0, VIEW.0);
 }
 
 #[test]
