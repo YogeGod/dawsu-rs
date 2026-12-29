@@ -5,27 +5,48 @@
 use crate::LineId;
 use crate::number::{MAX_COORDINATE_VALUE, MAX_PARSE_VALUE};
 use crate::records::{HitObject, HitSample, ObjectKind, SliderFields, TimingPoint, slider_nodes};
+use dawsu_foundation::digest::sha256_hex;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 const CIRCLE: i32 = 1;
 const SLIDER: i32 = 2;
 const SPINNER: i32 = 8;
 const HOLD: i32 = 128;
 
+static TEMP_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// The folder for the temp files that pamuso reads and writes. The first call counts. Without one it is
+/// the system's temp folder.
+pub fn set_temp_folder(folder: PathBuf) {
+    let _ = TEMP_FOLDER.set(folder);
+}
+
+/// The temp file for a map: `_<checksum of the map>.temp`.
+fn temp_file(map: &[u8]) -> PathBuf {
+    let folder = TEMP_FOLDER.get().cloned().unwrap_or_else(std::env::temp_dir);
+    let file = folder.join(format!("_{}.temp", sha256_hex(map)));
+    #[cfg(test)]
+    FILE.set(Some(file.clone()));
+    file
+}
+
 /// One entry per line given, `None` for a line that is not pamuso's.
 type PerLine<T> = Vec<Option<T>>;
 
-/// The timing lines and notes as pamuso reads them, in the order given.
-pub(crate) fn read(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<TimingPoint>, PerLine<HitObject>) {
-    each(timing_points, hit_objects, |values, _| values, |values, _| values)
+/// The timing lines and notes of `map` as pamuso reads them, in the order given.
+pub(crate) fn read(map: &[u8], timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<TimingPoint>, PerLine<HitObject>) {
+    each(map, timing_points, hit_objects, |values, _| values, |values, _| values)
 }
 
-/// The timing lines and notes as pamuso writes them, without the empty fields it adds at the end.
-pub(crate) fn write(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<Vec<u8>>, PerLine<Vec<u8>>) {
-    each(timing_points, hit_objects, |_, text| text.to_vec(), |_, text| text.to_vec())
+/// The timing lines and notes of `map` as pamuso writes them, without the empty fields it adds at the end.
+pub(crate) fn write(map: &[u8], timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<Vec<u8>>, PerLine<Vec<u8>>) {
+    each(map, timing_points, hit_objects, |_, text| text.to_vec(), |_, text| text.to_vec())
 }
 
 /// Asks pamuso once. For each line it holds, `timing` or `note` gets the values and pamuso's text for the line.
 fn each<T, N>(
+    map: &[u8],
     timing_points: &[(LineId, &str)],
     hit_objects: &[(LineId, &str)],
     timing: impl Fn(TimingPoint, &[u8]) -> T,
@@ -36,7 +57,7 @@ fn each<T, N>(
     }
     #[cfg(test)]
     CALLS.set(CALLS.get() + 1);
-    let Some(reading) = dawsu_pamuso::read(&texts(timing_points), &texts(hit_objects)) else {
+    let Some(reading) = dawsu_pamuso::read(&texts(timing_points), &texts(hit_objects), || temp_file(map)) else {
         return (timing_points.iter().map(|_| None).collect(), hit_objects.iter().map(|_| None).collect());
     };
     let timing_points = timing_points.iter().enumerate().map(|(i, (id, line))| {
@@ -159,6 +180,8 @@ fn sample(field: Option<&&str>, colons: usize, values: &dawsu_pamuso::HitObject)
 thread_local! {
     /// How often this thread asked pamuso, for the tests.
     pub(crate) static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The temp file of the last call that needed one, for the tests.
+    pub(crate) static FILE: std::cell::Cell<Option<PathBuf>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]

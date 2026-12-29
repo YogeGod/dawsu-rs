@@ -1,5 +1,6 @@
 // dawsu!'s side of pamuso: its two temp files, one read for Rust, and freeing everything that read
-// returned. Compiled without files.h, so `fread` and `fclose` are the real ones here.
+// returned. Compiled without files.h, so `fopen`, `fread` and `fclose` are the real ones here.
+#include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -22,31 +23,35 @@ static _Thread_local struct {
     int failed;
 } call;
 
-// A new file in the temp folder. It is gone as soon as it is closed, also when dawsu! crashes. It stays open
-// for the whole call: the antivirus scans a new file when it is opened again, which takes far longer than
-// everything else here.
+// Makes the file `path` (UTF-8), which must not be there yet; sets `taken` when it is. The file is gone as soon
+// as it is closed, also when dawsu! crashes. It stays open for the whole call: the antivirus scans a new file
+// when it is opened again, which takes far longer than everything else here.
 #ifdef _WIN32
 #include <share.h>
-#include <wchar.h>
 
-// Declared here because windows.h is large.
-__declspec(dllimport) unsigned long __stdcall GetTempPathW(unsigned long, wchar_t*);
-__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId(void);
+// Declared here because windows.h is large. 65001 is UTF-8, 8 refuses text that is not.
+__declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned long, const char*, int, wchar_t*, int);
 
-static FILE* temp_file(void) {
-    static long next;
-    wchar_t folder[261], path[320]; // GetTempPathW needs at most 261
-    const unsigned long length = GetTempPathW(261, folder);
-    if (length == 0 || length >= 261) return NULL;
-    const long number = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
-    if (swprintf(path, 320, L"%lsdawsu-%lu-%ld.osu", folder, GetCurrentProcessId(), number) < 0) return NULL;
-    // x: never a file that is there already. T: kept in the cache when possible. D: deleted when closed.
-    // N: not handed to programs that dawsu! starts. No other program may open it meanwhile.
-    return _wfsopen(path, L"w+bxTDN", _SH_DENYRW);
+static FILE* temp_file(const char* path, bool* taken) {
+    const int length = MultiByteToWideChar(65001, 8, path, -1, NULL, 0);
+    wchar_t* wide = length > 0 ? malloc((size_t)length * sizeof *wide) : NULL;
+    if (wide == NULL) return NULL;
+    FILE* file = NULL;
+    if (MultiByteToWideChar(65001, 8, path, -1, wide, length) > 0) {
+        // x: never a file that is there already. T: kept in the cache when possible. D: deleted when closed.
+        // N: not handed to programs that dawsu! starts. No other program may open it meanwhile.
+        file = _wfsopen(wide, L"w+bxTDN", _SH_DENYRW);
+        if (file == NULL && errno == EEXIST) *taken = true;
+    }
+    free(wide);
+    return file;
 }
 #else
-static FILE* temp_file(void) {
-    return tmpfile();
+static FILE* temp_file(const char* path, bool* taken) {
+    FILE* file = fopen(path, "w+x");
+    if (file == NULL && errno == EEXIST) *taken = true;
+    if (file != NULL) remove(path); // the open file stays usable
+    return file;
 }
 #endif
 
@@ -137,14 +142,15 @@ static bool read_and_write_back(whole_reading* whole, const char* content, size_
 }
 
 // `dawsu_pamuso_read` with `content` in the file instead of `text`. Only the test in lib.rs passes something else.
-dawsu_pamuso_reading* dawsu_pamuso_read_content(const char* content, size_t content_length, const char* text, size_t length) {
+dawsu_pamuso_reading* dawsu_pamuso_read_content(const char* content, size_t content_length, const char* text, size_t length,
+                                                const char* input, const char* output, bool* taken) {
     whole_reading* whole = calloc(1, sizeof *whole);
     if (whole == NULL) return NULL;
     call.text = text;
     call.length = length;
     call.failed = 0;
-    call.input = temp_file();
-    call.output = temp_file();
+    call.input = temp_file(input, taken);
+    call.output = call.input == NULL ? NULL : temp_file(output, taken);
     const bool done = read_and_write_back(whole, content, content_length);
     if (call.input != NULL) fclose(call.input);
     if (call.output != NULL) fclose(call.output);
@@ -153,10 +159,11 @@ dawsu_pamuso_reading* dawsu_pamuso_read_content(const char* content, size_t cont
     return NULL;
 }
 
-// Puts `text` into a temp file and lets pamuso read it and write it back into another one. NULL when a file
-// could not be made, written or read whole, or when pamuso gave up.
-dawsu_pamuso_reading* dawsu_pamuso_read(const char* text, size_t length) {
-    return dawsu_pamuso_read_content(text, length, text, length);
+// Puts `text` into the new file `input` and lets pamuso read it and write it back into the new file `output`.
+// NULL when a file could not be made, written or read whole, or when pamuso gave up. Sets `taken` when one of
+// the files is there already.
+dawsu_pamuso_reading* dawsu_pamuso_read(const char* text, size_t length, const char* input, const char* output, bool* taken) {
+    return dawsu_pamuso_read_content(text, length, text, length, input, output, taken);
 }
 
 // For the test in lib.rs: where each field is and how big, in the order of its list. SIZE_MAX after the end.

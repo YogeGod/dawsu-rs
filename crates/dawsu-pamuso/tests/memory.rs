@@ -31,7 +31,9 @@ fn memory() -> Option<usize> {
 fn a_thousand_reads_leave_nothing_behind() {
     let slider = "100,120,2000,2,4,B|200:100|300:50,1,100.5,2|8,1:2|3:1,1:2:3:40:kick.wav";
     let hit_objects = vec![slider; 5000];
-    let read = || assert!(dawsu_pamuso::read(&["0,500,4,1,0,60,1,0"], &hit_objects).unwrap().hit_object(4999).is_some());
+    let scratch = dawsu_test_support::Scratch::new("pamuso-memory");
+    let file = || scratch.path("_map.temp");
+    let read = || assert!(dawsu_pamuso::read(&["0,500,4,1,0,60,1,0"], &hit_objects, file).unwrap().hit_object(4999).is_some());
     for _ in 0..20 {
         read();
     }
@@ -40,9 +42,7 @@ fn a_thousand_reads_leave_nothing_behind() {
         read();
     }
     let after = memory();
-    let own = format!("dawsu-{}-", std::process::id());
-    let left = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&own));
-    assert_eq!(left.count(), 0);
+    assert!(dawsu_test_support::file_names(scratch.dir()).is_empty());
 
     let (Some(before), Some(after)) = (before, after) else {
         eprintln!("skipped: this system does not say how much memory is used");

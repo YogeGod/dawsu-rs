@@ -222,7 +222,7 @@ fn every_edit_is_written_as_the_file_holds_it() {
 fn pamuso_gives_the_text_of_its_lines_without_what_it_adds() {
     let file = OsuFile::from_bytes(MAP.as_bytes().to_vec());
     let (timing_lines, note_lines) = (file.records_in("TimingPoints"), file.records_in("HitObjects"));
-    let (timing_points, notes) = crate::pamuso::write(&super::with_ids(&timing_lines), &super::with_ids(&note_lines));
+    let (timing_points, notes) = crate::pamuso::write(MAP.as_bytes(), &super::with_ids(&timing_lines), &super::with_ids(&note_lines));
     assert_eq!(timing_points[0].as_deref(), Some(&b"0,500,4,1,0,100,1,0"[..]), "without the comment");
     assert_eq!(notes[2].as_deref(), Some(&b"100,100,3000,2,0,B|200:100,1,100"[..]), "without empty fields");
     assert_eq!(notes[3], None, "a sound name on a slider end is not pamuso's");

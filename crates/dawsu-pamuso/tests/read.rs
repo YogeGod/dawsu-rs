@@ -1,6 +1,14 @@
 //! The safe call, with text that is hard on a C library.
 
-use dawsu_pamuso::read;
+use dawsu_pamuso::Reading;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// The safe call, with a temp file of its own.
+fn read(timing_points: &[&str], hit_objects: &[&str]) -> Option<Reading> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let name = format!("_dawsu-test-read-{}-{}.temp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+    dawsu_pamuso::read(timing_points, hit_objects, || std::env::temp_dir().join(name))
+}
 
 const RED: &str = "0,500,4,1,0,60,1,0";
 const CIRCLE: &str = "256,192,500,1,0,0:0:0:0:";
@@ -9,6 +17,7 @@ const CIRCLE: &str = "256,192,500,1,0,0:0:0:0:";
 fn no_lines_at_all() {
     assert!(read(&[], &[]).is_none());
     assert!(read(&["", "no comma"], &["[x],"]).is_none());
+    assert!(dawsu_pamuso::read(&[""], &[], || panic!("no line is left, so no file is needed")).is_none());
 }
 
 #[test]

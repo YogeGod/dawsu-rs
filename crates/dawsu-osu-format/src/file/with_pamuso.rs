@@ -14,7 +14,7 @@ impl OsuFile {
     /// Reads every note and timing line and keeps them until the next edit. Returns the lines nobody could read.
     pub(super) fn read_records(&mut self) -> Vec<ReadWarning> {
         let (timing_lines, note_lines) = (self.records_in("TimingPoints"), self.records_in("HitObjects"));
-        let (timing_points, hit_objects) = pamuso::read(&with_ids(&timing_lines), &with_ids(&note_lines));
+        let (timing_points, hit_objects) = pamuso::read(&self.original, &with_ids(&timing_lines), &with_ids(&note_lines));
         let mut warnings = Vec::new();
         let timing_points = rest("TimingPoints", &timing_lines, timing_points, records::parse_timing_point, &mut warnings);
         let hit_objects = rest("HitObjects", &note_lines, hit_objects, records::parse_hit_object, &mut warnings);
@@ -27,7 +27,7 @@ impl OsuFile {
     /// holds, the line itself for the rest. Always the bytes of [`OsuFile::to_bytes`].
     pub fn bytes_to_write(&self) -> Vec<u8> {
         let (timing_lines, note_lines) = (self.records_in("TimingPoints"), self.records_in("HitObjects"));
-        let (timing_points, hit_objects) = pamuso::write(&with_ids(&timing_lines), &with_ids(&note_lines));
+        let (timing_points, hit_objects) = pamuso::write(&self.to_bytes(), &with_ids(&timing_lines), &with_ids(&note_lines));
         let mut written = vec![Vec::new(); self.lines.len()];
         for ((i, _, _), text) in timing_lines.iter().zip(timing_points).chain(note_lines.iter().zip(hit_objects)) {
             written[*i] = text.unwrap_or_default();

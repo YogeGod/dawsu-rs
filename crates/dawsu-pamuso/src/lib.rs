@@ -2,8 +2,9 @@
 //! values and its own text for each line out. pamuso reads and writes two temp files, gone when the call ends.
 //! What pamuso reads can differ from osu!; which lines count as its own is decided by `dawsu-osu-format`.
 
-use std::ffi::{CStr, c_char, c_int};
+use std::ffi::{CStr, CString, c_char, c_int};
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 
 /// `pamuso_timingpoint`.
@@ -109,7 +110,7 @@ struct RawReading {
 }
 
 unsafe extern "C" {
-    fn dawsu_pamuso_read(text: *const c_char, length: usize) -> *mut RawReading;
+    fn dawsu_pamuso_read(text: *const c_char, length: usize, input: *const c_char, output: *const c_char, taken: *mut bool) -> *mut RawReading;
     fn dawsu_pamuso_free(reading: *mut RawReading);
 }
 
@@ -179,7 +180,10 @@ impl Reading {
 
 /// Lets pamuso read these lines and write them back. Lines it cannot take are left out. `None` when it
 /// gave up or did not find exactly the lines it got, when a temp file failed, and when no line was left.
-pub fn read(timing_points: &[&str], hit_objects: &[&str]) -> Option<Reading> {
+///
+/// `file` names the temp file that pamuso reads, such as `_abc.temp`; it is only asked when a line is left.
+/// The answer goes to `_abc_answer.temp`. When one of them is there already, `_abc_2.temp` is tried, up to `_9`.
+pub fn read(timing_points: &[&str], hit_objects: &[&str], file: impl FnOnce() -> PathBuf) -> Option<Reading> {
     let mut text = String::from("osu file format v14\n\n[TimingPoints]\n");
     let given_timing_points = add_lines(&mut text, timing_points, plain);
     text.push_str("\n[HitObjects]\n");
@@ -189,7 +193,7 @@ pub fn read(timing_points: &[&str], hit_objects: &[&str]) -> Option<Reading> {
         return None;
     }
 
-    let values = read_and_write_back(&text)?;
+    let values = read_and_write_back(&text, &file())?;
     let (timing_text, hit_object_text) = written_lines(values.written());
     let timing_points = places(&given_timing_points, timing_text, values.raw().timing_points_count)?;
     let hit_objects = places(&given_hit_objects, hit_object_text, values.raw().hit_objects_count)?;
@@ -197,9 +201,27 @@ pub fn read(timing_points: &[&str], hit_objects: &[&str]) -> Option<Reading> {
 }
 
 /// pamuso's values for a whole map, and the map as pamuso writes it.
-fn read_and_write_back(text: &str) -> Option<Values> {
-    // SAFETY: pointer and length of `text`, which outlives the call. The C side copies what it keeps.
-    NonNull::new(unsafe { dawsu_pamuso_read(text.as_ptr().cast(), text.len()) }).map(Values)
+fn read_and_write_back(text: &str, file: &Path) -> Option<Values> {
+    with_files(file, |input, output, taken| {
+        // SAFETY: pointer and length of `text`, two paths that end with a zero, and a flag. All outlive the
+        // call. The C side copies what it keeps.
+        unsafe { dawsu_pamuso_read(text.as_ptr().cast(), text.len(), input.as_ptr(), output.as_ptr(), taken) }
+    })
+}
+
+/// Runs `call` with the names of the two temp files, and with the next names while they are taken.
+fn with_files(file: &Path, call: impl Fn(&CStr, &CStr, &mut bool) -> *mut RawReading) -> Option<Values> {
+    let name = file.file_stem()?.to_str()?;
+    for number in 1..=9 {
+        let name = if number == 1 { name.to_string() } else { format!("{name}_{number}") };
+        let path = |end: &str| CString::new(file.with_file_name(format!("{name}{end}.temp")).to_str()?).ok();
+        let mut taken = false;
+        let raw = call(&path("")?, &path("_answer")?, &mut taken);
+        if !taken {
+            return NonNull::new(raw).map(Values);
+        }
+    }
+    None
 }
 
 /// Adds the lines that `takes` accepts to `text`; says for each line whether it was added.
@@ -266,7 +288,15 @@ mod tests {
 
     unsafe extern "C" {
         fn dawsu_pamuso_layout(i: usize) -> usize;
-        fn dawsu_pamuso_read_content(content: *const c_char, content_length: usize, text: *const c_char, length: usize) -> *mut RawReading;
+        fn dawsu_pamuso_read_content(
+            content: *const c_char,
+            content_length: usize,
+            text: *const c_char,
+            length: usize,
+            input: *const c_char,
+            output: *const c_char,
+            taken: *mut bool,
+        ) -> *mut RawReading;
     }
 
     fn size_of_field<T, F>(_: fn(&T) -> &F) -> usize {
@@ -283,28 +313,28 @@ mod tests {
     }
 
     /// Lets pamuso read a file with `content` although it was promised `text`.
-    fn read_other_file(content: &str, text: &str) -> Option<Values> {
-        // SAFETY: as in `read_and_write_back`.
-        let raw = unsafe { dawsu_pamuso_read_content(content.as_ptr().cast(), content.len(), text.as_ptr().cast(), text.len()) };
-        NonNull::new(raw).map(Values)
+    fn read_other_file(content: &str, text: &str, file: &Path) -> Option<Values> {
+        with_files(file, |input, output, taken| {
+            // SAFETY: as in `read_and_write_back`.
+            unsafe {
+                dawsu_pamuso_read_content(content.as_ptr().cast(), content.len(), text.as_ptr().cast(), text.len(), input.as_ptr(), output.as_ptr(), taken)
+            }
+        })
     }
 
-    /// The only test here with temp files, so that it can count them.
     #[test]
     fn a_failed_read_gives_nothing_and_leaves_no_file() {
+        let scratch = dawsu_test_support::Scratch::new("pamuso-failed-read");
+        let file = scratch.path("_map.temp");
         let text = "osu file format v14\n\n[TimingPoints]\n0,500,4,1,0,60,1,0\n\n[HitObjects]\n1,1,1,1,0,0:0:0:0:\n2,2,2,1,0,0:0:0:0:\n";
-        assert_eq!(read_other_file(text, text).unwrap().raw().hit_objects_count, 2);
-        assert!(read_other_file(&text[..text.len() - 20], text).is_none(), "shorter");
-        assert!(read_other_file(&format!("{text}3,3,3,1,0,0:0:0:0:\n"), text).is_none(), "longer");
-        assert!(read_other_file(&text.replace("2,2,2,1", "2 2 2 1"), text).is_none(), "other text of the same length");
-        assert!(read_other_file("", text).is_none(), "empty");
-
+        assert_eq!(read_other_file(text, text, &file).unwrap().raw().hit_objects_count, 2);
+        assert!(read_other_file(&text[..text.len() - 20], text, &file).is_none(), "shorter");
+        assert!(read_other_file(&format!("{text}3,3,3,1,0,0:0:0:0:\n"), text, &file).is_none(), "longer");
+        assert!(read_other_file(&text.replace("2,2,2,1", "2 2 2 1"), text, &file).is_none(), "other text of the same length");
+        assert!(read_other_file("", text, &file).is_none(), "empty");
         // A slider without a path: pamuso reads the file, then gives up in its writer.
-        assert!(read_and_write_back("osu file format v14\n\n[HitObjects]\n100,100,2000,2,0,,1,100\n").is_none());
-
-        let own = format!("dawsu-{}-", std::process::id());
-        let left = std::fs::read_dir(std::env::temp_dir()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(&own));
-        assert_eq!(left.count(), 0);
+        assert!(read_and_write_back("osu file format v14\n\n[HitObjects]\n100,100,2000,2,0,,1,100\n", &file).is_none());
+        assert!(dawsu_test_support::file_names(scratch.dir()).is_empty());
     }
 
     #[test]

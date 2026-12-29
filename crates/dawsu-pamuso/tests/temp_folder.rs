@@ -1,34 +1,37 @@
-//! Which folder the temp files go to. The only test in this file: it changes the variables of the whole process.
+//! The names of the temp files, and folders that are hard on a C library.
 
-use dawsu_pamuso::read;
 use dawsu_test_support::{Scratch, file_names};
 use std::path::Path;
 
-fn use_temp_folder(path: &Path) {
-    for name in ["TMP", "TEMP", "TMPDIR"] {
-        // SAFETY: this process runs only this one test.
-        unsafe { std::env::set_var(name, path) };
-    }
+/// Whether pamuso could read a timing line with this temp file.
+fn reads_with(file: &Path) -> bool {
+    dawsu_pamuso::read(&["0,500,4,1,0,60,1,0"], &[], || file.to_path_buf()).is_some_and(|reading| reading.timing_point(0).is_some())
 }
 
 #[test]
-fn the_temp_folder_may_have_any_name_and_stays_clean() {
+fn the_folder_may_have_any_name_but_has_to_be_there() {
     let scratch = Scratch::new("pamuso-temp-folder");
-    let folder = scratch.path("太鼓 🥁");
+    let folder = scratch.path("太鼓 🥁 Барабан");
     std::fs::create_dir(&folder).unwrap();
-    // A name that is taken: the file stays as it is. That read gives nothing, the next one takes the next numbers.
-    let taken = format!("dawsu-{}-1.osu", std::process::id());
-    std::fs::write(folder.join(&taken), "not ours").unwrap();
+    assert!(reads_with(&folder.join("_map.temp")));
+    assert!(file_names(&folder).is_empty());
+    assert!(!reads_with(&scratch.path("no such folder").join("_map.temp")));
+}
 
-    use_temp_folder(&folder);
-    assert_eq!(read(&["0,500,4,1,0,60,1,0"], &[]).is_none(), cfg!(windows));
-    assert!(read(&["0,500,4,1,0,60,1,0"], &[]).unwrap().timing_point(0).is_some());
-    assert_eq!(file_names(&folder), [taken.as_str()]);
-    assert_eq!(std::fs::read(folder.join(&taken)).unwrap(), b"not ours");
-
-    // C's `tmpfile` on Linux does not look at TMPDIR.
-    if cfg!(windows) {
-        use_temp_folder(&scratch.path("no such folder"));
-        assert!(read(&["0,500,4,1,0,60,1,0"], &[]).is_none());
+#[test]
+fn a_name_that_is_taken_stays_untouched_and_the_next_one_is_used() {
+    let scratch = Scratch::new("pamuso-taken-names");
+    let mut taken = Vec::new();
+    // The answer of the third name is taken, the file itself for all others.
+    for name in ["_map", "_map_2", "_map_3_answer", "_map_4", "_map_5", "_map_6", "_map_7", "_map_8", "_map_9"] {
+        assert!(reads_with(&scratch.path("_map.temp")), "before {name} is taken");
+        assert_eq!(file_names(scratch.dir()), taken, "before {name} is taken");
+        taken.push(format!("{name}.temp"));
+        std::fs::write(scratch.path(&format!("{name}.temp")), name).unwrap();
+    }
+    assert!(!reads_with(&scratch.path("_map.temp")), "all nine names are taken");
+    assert_eq!(file_names(scratch.dir()), taken);
+    for file in &taken {
+        assert_eq!(std::fs::read_to_string(scratch.path(file)).unwrap(), file.strip_suffix(".temp").unwrap());
     }
 }

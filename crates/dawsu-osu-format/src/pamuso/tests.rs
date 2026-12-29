@@ -27,7 +27,7 @@ impl Sum {
             lines.iter().enumerate().map(|(i, line)| (LineId(i as u64), line.as_str())).collect()
         }
         let (timing_points, hit_objects) = (with_ids(timing_points), with_ids(hit_objects));
-        let (new_timing_points, new_hit_objects) = read(&timing_points, &hit_objects);
+        let (new_timing_points, new_hit_objects) = read(&own_name(name), &timing_points, &hit_objects);
         assert_eq!((new_timing_points.len(), new_hit_objects.len()), (timing_points.len(), hit_objects.len()));
         let mut held = 0;
         for ((id, line), new) in timing_points.iter().zip(new_timing_points) {
@@ -46,6 +46,11 @@ impl Sum {
         self.held += held;
         held
     }
+}
+
+/// Stands for the bytes of a map: tests that run at the same time get temp files of their own.
+fn own_name(name: &str) -> Vec<u8> {
+    format!("{name} {} {:?}", std::process::id(), std::thread::current().id()).into_bytes()
 }
 
 /// A line as `file.rs` gives it to the own reader: without a comment, `None` when nothing is left.
@@ -349,15 +354,23 @@ fn use_decimal_comma() -> bool {
     NAMES.iter().any(|name| unsafe { !setlocale(numeric, name.as_ptr()).is_null() })
 }
 
-/// Runs itself again in a process of its own, because the number format belongs to the whole process.
-#[test]
-fn a_decimal_comma_changes_no_value() {
-    const CHILD: &str = "DAWSU_PAMUSO_DECIMAL_COMMA";
+/// Runs the test `name` of this file again in a process of its own. `true`: this is that process.
+fn is_own_process(name: &str) -> bool {
+    const CHILD: &str = "DAWSU_PAMUSO_OWN_PROCESS";
     if std::env::var_os(CHILD).is_none() {
-        let name = "pamuso::tests::a_decimal_comma_changes_no_value";
-        let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--nocapture"]).env(CHILD, "1").output().unwrap();
+        let name = format!("pamuso::tests::{name}");
+        let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(CHILD, "1").output().unwrap();
         println!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
         assert!(child.status.success());
+        return false;
+    }
+    true
+}
+
+/// In its own process, because the number format belongs to the whole process.
+#[test]
+fn a_decimal_comma_changes_no_value() {
+    if !is_own_process("a_decimal_comma_changes_no_value") {
         return;
     }
     if !use_decimal_comma() {
@@ -377,4 +390,39 @@ fn a_decimal_comma_changes_no_value() {
     }
     sum.print("Decimal comma, maps");
     compare_damaged_lines("Decimal comma, damaged lines");
+}
+
+/// In its own process, because the first folder counts for the whole process.
+#[test]
+fn the_temp_file_is_named_after_the_map_in_the_folder_that_was_set() {
+    if !is_own_process("the_temp_file_is_named_after_the_map_in_the_folder_that_was_set") {
+        return;
+    }
+    let scratch = dawsu_test_support::Scratch::new("pamuso-own-folder");
+    let folder = scratch.path("temp");
+    std::fs::create_dir(&folder).unwrap();
+    crate::set_temp_folder(folder.clone());
+    crate::set_temp_folder(scratch.path("a later call"));
+
+    let map = b"osu file format v14\n\n[TimingPoints]\n0,500,4,1,0,60,1,0\n\n[HitObjects]\n256,192,500,1,0,0:0:0:0:\n".to_vec();
+    let file_of = |bytes: &[u8]| Some(folder.join(format!("_{}.temp", dawsu_test_support::sha256_hex(bytes))));
+    let mut file = OsuFile::read(map.clone()).file;
+    assert_eq!(super::FILE.take(), file_of(&map), "read");
+    let note = file.hit_objects()[0].line();
+    file.set_field(note, 2, "600").unwrap();
+    assert_eq!(file.bytes_to_write(), file.to_bytes());
+    assert_eq!(super::FILE.take(), file_of(&file.to_bytes()), "bytes_to_write names the file after the edited map");
+    OsuFile::read(b"osu file format v14\n\n[General]\nMode: 0\n".to_vec());
+    assert_eq!(super::FILE.take(), None, "no line for pamuso, no checksum and no file");
+    assert!(holds_timing_line("0,500,4,1,0,60,1,0"));
+    assert!(dawsu_test_support::file_names(&folder).is_empty());
+
+    // Without the folder the own reader takes every line.
+    std::fs::remove_dir(&folder).unwrap();
+    assert!(!holds_timing_line("0,500,4,1,0,60,1,0"));
+    let without = OsuFile::read(map.clone());
+    let own = OsuFile::from_bytes(map);
+    assert!(without.warnings.is_empty());
+    assert_eq!((without.file.timing_points(), without.file.hit_objects()), (own.timing_points(), own.hit_objects()));
+    assert_eq!(without.file.bytes_to_write(), own.to_bytes());
 }
