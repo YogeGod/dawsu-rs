@@ -41,6 +41,58 @@ fn wait_save(app: &mut Application) {
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
+#[test]
+fn a_mixed_skin_hitnormal_makes_up_the_slider_head_without_changing_the_body_or_the_edit() {
+    let scratch = Scratch::new("mixed-skin-slider-head");
+    let map = scratch.path("mapset/Aleph.osu");
+    let defaults = scratch.path("skin");
+    std::fs::create_dir(map.parent().unwrap()).unwrap();
+    std::fs::create_dir(&defaults).unwrap();
+    std::fs::write(
+        &map,
+        concat!(
+            "osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\n",
+            "[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n",
+            "100,100,1000,2,0,L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:\n",
+            "256,192,3000,1,0,0:0:0:0:\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(defaults.join("normal-hitnormal.wav"), sound(0, 4800, 0.8)).unwrap();
+    std::fs::write(map.with_file_name("kick.wav"), sound(0, 4800, 0.8)).unwrap();
+    let opened = || {
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.shell.preferences.default_samples = defaults.clone();
+        open(&mut app, map.clone());
+        app
+    };
+    let kick = SampleIdentity::File("kick.wav".into());
+    let mut app = opened();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Add kick", |hits| {
+        hits.add_hit_with_volume(dawsu_hitsounding::MomentId(0), kick.clone(), 40);
+    });
+    app.save_with_backups(scratch.path("backups"));
+    wait_save(&mut app);
+    assert!(!app.is_dirty());
+    drop(app);
+
+    let written = Document::read(&map).unwrap();
+    let hits = written.composer.hitsounds();
+    assert_eq!(hits.moments()[0].volume(), 91, "level of the rendered file at the head");
+    assert_eq!(hits.bodies()[0].volume(), 70);
+    assert_eq!(hits.moments()[1].volume(), 70, "slider end");
+    assert_eq!(hits.moments()[2].volume(), 70, "next circle");
+    let saved = std::fs::read(&map).unwrap();
+    let mut reopened = opened();
+    let head = &reopened.document().unwrap().composer.hitsounds().moments()[0];
+    assert_eq!(head.hits().count(), 2);
+    assert_eq!(head.hit_volume(&kick), 40);
+    assert_eq!(head.hit_volume(head.hits().find(|lane| **lane != kick).unwrap()), 70);
+    reopened.save_with_backups(scratch.path("backups"));
+    wait_save(&mut reopened);
+    assert_eq!(std::fs::read(&map).unwrap(), saved);
+}
+
 /// A hit sample volume over 100 in the `.osu` (osu! reads it, dawsu! keeps it) on a mix that is
 /// turned down: Save makes the mix and plays it at 100 instead of stopping.
 #[test]

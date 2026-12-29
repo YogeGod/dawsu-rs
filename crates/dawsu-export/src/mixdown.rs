@@ -237,8 +237,8 @@ enum RoleKind {
 /// Computes the object's volume and rendered role files for one per-role merge (owner Q3,
 /// 2026-12-10). The hit plays at its loudest sound's volume `L`; each file holds its sounds at
 /// their volume over `L`. A file with one sound at `L` reuses that source file as-is. A mix that
-/// would pass -0.3 dBTP is turned down by `s`: when the hit has its own hitnormal and plays no skin
-/// sound, all files (a one-sound copy too) are turned down together and the hit's volume rises to
+/// would pass -0.3 dBTP is turned down by `s`: when the hit has its own hitnormal and plays no
+/// separate skin sound, all files (a one-sound copy too) are turned down together and the hit's volume rises to
 /// `min(100, round(L / s))`; otherwise (a skin sound, which would rise with the volume) the volume
 /// stays `L` and each mix is turned down only as far as it needs. Every mix is then trimmed, padded
 /// or the blank (`rc_master::finish`). When `skip_same_slot_skin` is true, single-layer
@@ -288,8 +288,10 @@ pub fn render_role_merge(
         kinds.iter().map(|kind| if let RoleKind::Mix(pcm) = kind { rc_master::headroom(pcm, ceiling) } else { 1.0 }).collect()
     };
     let mut scales = headrooms(&kinds);
-    let plays_skin = merge.files.iter().flat_map(|file| &file.layers).any(|(identity, _)| plays_default(source, Some(target), identity));
-    let make_up = scales.iter().any(|&s| s < 1.0) && merge.has_hitnormal() && !plays_skin;
+    // A skin sound baked into a mix is already turned down with it. Only a
+    // separate default sound would get louder when the object's volume rises.
+    let separate_default = merge.files.iter().any(|file| matches!(file.layers.as_slice(), [(identity, _)] if plays_default(source, Some(target), identity)));
+    let make_up = scales.iter().any(|&s| s < 1.0) && merge.has_hitnormal() && !separate_default;
     if make_up {
         // The raised volume would play a copied sound louder than drawn: it is turned down too.
         for (file, kind) in merge.files.iter().zip(kinds.iter_mut()) {
@@ -849,6 +851,62 @@ mod tests {
 
     fn decoded_peak(bytes: &[u8]) -> f32 {
         dawsu_audio::decode_bytes(bytes.to_vec(), Some("wav")).unwrap().samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()))
+    }
+
+    /// The skin hitnormal and the kick play through one numbered WAV. Raising its
+    /// object volume cannot turn up a second, independent copy of the skin sound.
+    #[test]
+    fn a_skin_hitnormal_mixed_into_the_kick_matches_the_export_level() {
+        let scratch = dawsu_test_support::Scratch::new("mixed-default-level");
+        let skin = hit(SampleSet::Normal, Hitsound::Normal, 0);
+        let kick = SampleIdentity::File("Kick.wav".into());
+        let mut source = skin_hitsounds(std::slice::from_ref(&skin));
+        source.add_folder_samples(&["Kick.wav".into()]);
+        let target = empty_hitsounds();
+        let mut clips = HashMap::new();
+        let path = scratch.path("tone.wav");
+        fs::write(&path, sine_wav(4800, 0.8)).unwrap();
+        let resolve = |_: &Lane| Ok(path.clone());
+        for (kick_level, expected_volume) in [(70, 100), (40, 91), (10, 70)] {
+            let layers = [(skin.clone(), 70), (kick.clone(), kick_level)];
+            let merge = dawsu_hitsounding::compile::merge_roles(&layers);
+            let saved = render_role_merge(&source, &target, &merge, &resolve, &mut clips, true, &FolderIndex::new(&[]), &|| false).unwrap();
+            let exported = render_layers(&source, Some(&target), &layers, &resolve, &mut clips, MixFormat::Wav16, None, &|| false).unwrap();
+            assert!(saved.skin_slots.is_empty());
+            assert_eq!(saved.files.len(), 1);
+            let saved_peak = decoded_peak(&saved.files[0].1.3);
+            let ratio = saved_peak * saved.volume as f32 / (100.0 * decoded_peak(&exported.bytes));
+            let db = 20.0 * ratio.log10();
+            assert!(db.abs() < 0.1, "kick {kick_level}%: Save at {}% differs from Export by {db:.3} dB", saved.volume);
+            assert_eq!(saved.volume, expected_volume);
+            assert!(saved_peak <= rc_master::WAV_CEILING + 1.0e-4);
+            assert!((saved.notes[0].quieter_db - exported.notes.quieter_db).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn a_separate_skin_clap_keeps_the_original_volume_beside_a_mixed_hitnormal() {
+        let scratch = dawsu_test_support::Scratch::new("mixed-normal-separate-clap");
+        let normal = hit(SampleSet::Normal, Hitsound::Normal, 0);
+        let clap = hit(SampleSet::Normal, Hitsound::Clap, 0);
+        let mut source = skin_hitsounds(&[normal.clone(), clap.clone()]);
+        source.add_folder_samples(&["Kick.wav".into()]);
+        let merge = dawsu_hitsounding::compile::merge_roles(&[(normal, 70), (SampleIdentity::File("Kick.wav".into()), 70), (clap, 70)]);
+        let path = scratch.path("tone.wav");
+        let bytes = sine_wav(4800, 0.8);
+        fs::write(&path, &bytes).unwrap();
+        let resolve = |_: &Lane| Ok(path.clone());
+        for omit_skin in [true, false] {
+            let saved =
+                render_role_merge(&source, &empty_hitsounds(), &merge, &resolve, &mut HashMap::new(), omit_skin, &FolderIndex::new(&[]), &|| false).unwrap();
+            assert_eq!(saved.volume, 70);
+            assert!(saved.notes[0].quieter_db > 4.0);
+            if omit_skin {
+                assert_eq!(saved.skin_slots, BTreeSet::from([(SampleSet::Normal, Hitsound::Clap)]));
+            } else {
+                assert_eq!(saved.files[1].1.3, bytes);
+            }
+        }
     }
 
     /// Owner Q3 (2026-12-10): a hit whose mix would clip is turned down under -0.3 dBTP and its
