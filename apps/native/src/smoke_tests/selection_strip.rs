@@ -1,7 +1,7 @@
 //! The strip above the timeline: its name and volume belong to the selected hits, whatever else
 //! plays at that time.
 
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, replace_focused_text, settle_jobs};
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, finish_opening, open_copied_map, replace_focused_text, settle_jobs};
 use crate::Native;
 use dawsu_application::SelectionVolumeScope;
 use dawsu_test_support::Scratch;
@@ -17,6 +17,7 @@ fn setup(name: &str) -> (Scratch, H, usize, usize) {
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = build_harness(&scratch);
     open_copied_map(&mut h, source);
+    finish_opening(&mut h);
     h.state_mut().app.reset_fresh_open_for_tests();
     h.run_steps(2);
     let scene = h.state().scene.as_ref().unwrap();
