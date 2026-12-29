@@ -155,7 +155,8 @@ pub fn preview_copy(source: &Source, lines: &[Line], shift_ms: f64) -> Result<Co
         return Ok(CopyImpact { lines, changed_sliders: 0, total_sliders: 0, extended: false });
     };
     let file = read(read_map(path, &source.map_hash)?)?;
-    let (mut lines, extended) = timing::grid(&file, lines, shift_ms)?;
+    // The destination-dependent difficulty name is chosen only at save time.
+    let (file, mut lines, extended) = prepare(file, lines, shift_ms, "Timing", true)?;
     let offset = timing::offset(&file);
     for line in &mut lines {
         line.time_ms += offset;
@@ -174,25 +175,30 @@ pub fn preview_copy(source: &Source, lines: &[Line], shift_ms: f64) -> Result<Co
 pub(crate) fn save_as_osu(source: &Source, lines: &[Line], shift_ms: f64, artist: &str, title: &str, target: &Path) -> Result<(), String> {
     let root = source.map_path.as_deref().unwrap_or(&source.audio_path).parent().ok_or(FOLDER)?;
     let target = destination(root, target)?;
-    let mut file = if let Some(path) = &source.map_path {
+    let file = if let Some(path) = &source.map_path {
         read(read_map(path, &source.map_hash)?)?
     } else {
         let name = source.audio_path.file_name().and_then(|s| s.to_str()).ok_or(UNSAFE)?;
         read(crate::source::new_map_bytes(name, lines, shift_ms, artist, title)?)?
     };
+    let original = source.map_path.as_ref().and_then(|_| file.value("Metadata", "Version"));
+    let version = version_name(root, &target, original);
+    let (copy, _, _) = prepare(file, lines, shift_ms, &version, source.map_path.is_some())?;
+    publish(source, root, &target, &copy)
+}
+
+fn prepare(mut file: OsuFile, lines: &[Line], shift_ms: f64, version: &str, existing: bool) -> Result<(OsuFile, Vec<Line>, bool), String> {
     for (section, key) in [("General", "AudioFilename"), ("Metadata", "Version"), ("Metadata", "BeatmapID")] {
         if file.section_values(section).iter().filter(|(k, _)| k.eq_ignore_ascii_case(key)).count() > 1 {
             return Err(INVALID.into());
         }
     }
-    let original = source.map_path.as_ref().and_then(|_| file.value("Metadata", "Version"));
-    let version = version_name(root, &target, original);
-    file.set_value("Metadata", "Version", &version).map_err(|_| INVALID)?;
+    file.set_value("Metadata", "Version", version).map_err(|_| INVALID)?;
     file.set_value("Metadata", "BeatmapID", "0").map_err(|_| INVALID)?;
-    let (expected, _) = timing::grid(&file, lines, shift_ms)?;
-    let bytes = if source.map_path.is_some() { timing::rewrite(&file, &expected)? } else { file.bytes_to_write() };
+    let (expected, extended) = timing::grid(&file, lines, shift_ms)?;
+    let bytes = if existing { timing::rewrite(&file, &expected)? } else { file.bytes_to_write() };
     let copy = read(bytes)?;
-    if copy.value("Metadata", "Version").as_deref() != Some(&version)
+    if copy.value("Metadata", "Version").as_deref() != Some(version)
         || copy.value("Metadata", "BeatmapID").as_deref() != Some("0")
         || copy.general("AudioFilename") != file.general("AudioFilename")
         || copy.hit_objects_shared().len() != file.hit_objects_shared().len()
@@ -200,7 +206,7 @@ pub(crate) fn save_as_osu(source: &Source, lines: &[Line], shift_ms: f64, artist
         return Err(INVALID.into());
     }
     timing::verify(&file, &copy, &expected)?;
-    publish(source, root, &target, &copy)
+    Ok((copy, expected, extended))
 }
 
 fn publish(source: &Source, root: &Path, target: &Path, copy: &OsuFile) -> Result<(), String> {

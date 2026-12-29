@@ -21,28 +21,47 @@ fn isolated(audio: Audio<'_>, stop: &dyn Fn() -> bool) -> Option<Vec<f64>> {
     let mut hits = Vec::new();
     let mut last = None;
     let mut start = 0;
-    let mut weakest = f32::MAX;
+    let amplitude = |frame: &[f32]| frame.iter().fold(0_f32, |v, x| v.max(x.abs()));
     let mut peak = 0_f32;
     for (i, frame) in audio.samples.chunks_exact(audio.channels).enumerate() {
         if i % 4096 == 0 && stop() {
             return None;
         }
-        let level = frame.iter().fold(0_f32, |v, x| v.max(x.abs()));
+        let level = amplitude(frame);
         if level == 0. {
             continue;
         }
         if last.is_none_or(|j| i - j > quiet) {
             start = i;
-            hits.push(i as f64 / ms);
-            weakest = weakest.min(level);
+            hits.push(i);
         }
         peak = peak.max(level);
-        if (i - start) as f64 > 150. * ms || weakest < peak * 0.1 {
+        if (i - start) as f64 > 150. * ms {
             return None;
         }
         last = Some(i);
     }
-    (hits.len() >= 10).then_some(hits)
+    if hits.len() < 10 {
+        return None;
+    }
+    let mut times = Vec::with_capacity(hits.len());
+    for start in hits {
+        if stop() {
+            return None;
+        }
+        let frames = audio.samples[start * audio.channels..].chunks_exact(audio.channels);
+        // Keep clear starts unchanged. For weak codec pre-echo require one sharp
+        // rise above every earlier sample within 20 ms, inside this burst alone.
+        let mut prior = 0_f32;
+        let offset = frames.take((20. * ms).ceil() as usize).enumerate().find_map(|(i, frame)| {
+            let level = amplitude(frame);
+            let sharp = if i == 0 { level >= peak * 0.1 } else { level - prior >= peak / 3. };
+            prior = prior.max(level);
+            sharp.then_some(i)
+        })?;
+        times.push((start + offset) as f64 / ms);
+    }
+    Some(times)
 }
 
 fn fit(hits: &[f64], lines: &[Line], stop: &dyn Fn() -> bool) -> Option<Vec<Line>> {
@@ -162,6 +181,37 @@ mod tests {
         samples[8800] = 0.8;
         for (i, sample) in samples.iter_mut().enumerate() {
             *sample += if i % 2 == 0 { 0.001 } else { -0.001 };
+        }
+        assert_eq!(corrected(&samples, &original, &|| false), original);
+    }
+
+    #[test]
+    fn pre_echo_needs_a_sharp_attack_and_one_hit_per_beat() {
+        let original = [Line::new(1037., 500., 4)];
+        let mut samples = vec![0.; 80_000];
+        for i in 0..20 {
+            let at = 800 + i * 4000;
+            samples[at - 80..at].fill(0.002);
+            samples[at] = 0.6;
+            samples[at + 1] = 0.8;
+        }
+        assert_eq!(corrected(&samples, &original, &|| false), [Line::new(1100., 500., 4)]);
+        // An already clear first sample stays the anchor even with a louder tail.
+        let mut clean = samples.clone();
+        for i in 0..20 {
+            clean[720 + i * 4000] = 0.2;
+        }
+        assert_eq!(corrected(&clean, &original, &|| false), [Line::new(1090., 500., 4)]);
+        let mut ramp = samples.clone();
+        for i in 0..20 {
+            let at = 800 + i * 4000;
+            for j in 0..80 {
+                ramp[at - 80 + j] = j as f32 * 0.0075;
+            }
+        }
+        assert_eq!(corrected(&ramp, &original, &|| false), original);
+        for i in 10..20 {
+            samples[2800 + i * 4000] = 0.7;
         }
         assert_eq!(corrected(&samples, &original, &|| false), original);
     }

@@ -76,3 +76,43 @@ fn cancellation_during_spectra_returns_the_compact_clock() {
     assert_eq!(out, input);
     assert_eq!(gaps, [Margin { start_ms: 0., end_ms: 8000., count: 0., phase: 0. }]);
 }
+
+#[test]
+fn continuous_inverted_stereo_keeps_mono_attacks_and_pitch() {
+    let mono: Vec<f32> = (0..96000).map(|i| (i as f32 * 0.057).sin() * if i % 12000 < 2000 { 0.8 } else { 0.13 }).collect();
+    let clock: Vec<_> = (0..8).map(|i| i as f64 * 250.).collect();
+    let evidence = |samples: &[f32], channels| {
+        let audio = Mix::new(Audio { samples, channels, rate: 48000 }, &|| false).unwrap();
+        let ticks = tables::ticks(audio, &clock, &|| false).unwrap();
+        let sound = features::extract(audio, &clock, &|| false).unwrap();
+        (ticks, sound.tone)
+    };
+    let (ticks, pitch) = evidence(&mono, 1);
+    assert!(ticks.iter().any(|t| t[18] > 0.));
+    assert!(pitch.iter().flatten().flatten().any(|&v| v > 0.));
+    for gain in [-1., -0.99999] {
+        let stereo: Vec<_> = mono.iter().flat_map(|&v| [v, gain * v]).collect();
+        let (actual, tone) = evidence(&stereo, 2);
+        assert!(ticks == actual, "attack evidence lost at gain {gain}");
+        assert!(pitch == tone, "pitch evidence lost at gain {gain}");
+    }
+}
+
+#[test]
+fn ordinary_stereo_keeps_s1_sum_order_and_can_stop() {
+    let samples: Vec<_> = (0..40003).map(|i| (i as f32 * 0.017).sin()).chain([0.]).collect();
+    let audio = Audio { samples: &samples, channels: 2, rate: 96000 };
+    let mix = Mix::new(audio, &|| false).unwrap();
+    for dec in [1, 2, 4] {
+        let expected = samples.chunks_exact(2 * dec).map(|c| (c.iter().sum::<f32>() / c.len() as f32).to_bits());
+        assert!(mix.mono(dec, &|| false).unwrap().iter().map(|x| x.to_bits()).eq(expected));
+    }
+    let polls = std::cell::Cell::new(0);
+    let cancel = || {
+        polls.set(polls.get() + 1);
+        polls.get() == 2
+    };
+    assert!(Mix::new(audio, &cancel).is_none());
+    polls.set(0);
+    assert!(mix.mono(2, &cancel).is_none());
+}

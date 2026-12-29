@@ -97,6 +97,17 @@ impl Sheet {
         Self { lines, marks: vec![], tolerance_ms: if variable { 10. } else { 5. } }
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_structure()?;
+        for m in self.marks.iter().filter(|m| m.locked) {
+            let i = self.lines.partition_point(|l| l.time_ms <= m.time_ms);
+            let line = self.lines.get(i.saturating_sub(1));
+            if line.is_none_or(|l| supporting_beat(*l, self.lines.get(i), m.time_ms, 0.5, true).is_none()) {
+                return Err("Keep locked marks on the grid or unlock them first.".into());
+            }
+        }
+        Ok(())
+    }
+    fn validate_structure(&self) -> Result<(), String> {
         if !valid_lines(&self.lines) {
             return Err("Use ordered timing lines at least 1 ms apart, 30–600 BPM and 1–32 beats per bar.".into());
         }
@@ -122,6 +133,18 @@ impl Sheet {
     fn insert(&mut self, line: Line) {
         let i = self.lines.partition_point(|l| l.time_ms < line.time_ms - EPS);
         if let Some(l) = self.lines.get_mut(i).filter(|l| (line.time_ms - l.time_ms).abs() < EPS) { *l = line } else { self.lines.insert(i, line) }
+    }
+    /// Switch timing sources without moving marks or changing their tolerance.
+    pub fn replace_lines(&mut self, lines: Vec<Line>) -> Result<usize, String> {
+        if lines.is_empty() {
+            return Err("Choose timing with at least one line.".into());
+        }
+        let mut next = Self { lines, marks: self.marks.clone(), tolerance_ms: self.tolerance_ms };
+        next.validate_structure()?;
+        let added = next.protect(false);
+        next.validate()?;
+        *self = next;
+        Ok(added)
     }
     pub fn apply(&mut self, edit: Edit, found: &Analysis, duration_ms: f64) -> Result<String, String> {
         self.validate()?;
@@ -231,7 +254,7 @@ impl Sheet {
             }
             _ => {}
         }
-        let start = if scope == Scope::Song {
+        let start = if scope == Scope::Song || t <= self.lines[0].time_ms + EPS {
             0
         } else {
             self.insert(Line { time_ms: t, beat_ms: b.beat_ms, meter: b.meter, omit_first_bar: b.index != 0 });
@@ -257,8 +280,8 @@ impl Sheet {
                 _ => unreachable!(),
             }
         }
-        self.validate()?;
-        if scope == Scope::FromHere && b.index != 0 {
+        self.validate_structure()?;
+        if start > 0 && b.index != 0 {
             let line = self.lines[start];
             self.split(Beat { time_ms: line.time_ms, beat_ms: line.beat_ms, meter: line.meter, index: b.index % line.meter, ..b });
         }
@@ -273,18 +296,26 @@ impl Sheet {
     fn protect(&mut self, subdivisions: bool) -> usize {
         let mut extra = Vec::new();
         let mut lines = self.lines.iter().copied().peekable();
-        let Some(mut l) = lines.next() else { return 0 };
+        // An earlier mark may add a line before the first anchor. Keep that anchor pending.
+        let Some(mut l) = lines.peek().copied() else { return 0 };
+        let mut previous = None;
         for m in &self.marks {
             while let Some(next) = lines.next_if(|next| next.time_ms <= m.time_ms) {
+                previous = None;
                 l = next
             }
-            let n = (m.time_ms - l.time_ms) / l.beat_ms;
             let limit = if m.locked { 0.5 } else { self.tolerance_ms };
-            let crowded = n.round() > 0. && lines.peek().is_some_and(|next| next.time_ms - l.time_ms <= (n.round() + 0.5) * l.beat_ms + EPS);
-            if lines.peek().is_some_and(|next| next.time_ms - m.time_ms <= limit)
-                || !crowded && [1., 2., 3.].iter().any(|&d| (d == 1. || subdivisions) && ((n * d).round() - n * d).abs() * l.beat_ms / d <= limit + EPS)
-            {
+            if let Some(t) = supporting_beat(l, lines.peek(), m.time_ms, limit, subdivisions) {
+                previous = Some(t);
                 continue;
+            }
+            // A new first line changes every backward beat. A later one can suppress
+            // the preceding beat at the half-beat join. Pin its original phase first.
+            if let Some(t) = previous.take()
+                && t < m.time_ms
+                && (t < l.time_ms || (t > l.time_ms && m.time_ms - t <= l.beat_ms * 0.5 + EPS))
+            {
+                extra.push(Line::new(t, l.beat_ms, l.meter));
             }
             l = Line::new(m.time_ms, l.beat_ms, l.meter);
             extra.push(l);
@@ -303,7 +334,8 @@ impl Sheet {
         if b.index != 0 {
             let reset = b.time_ms + f64::from(b.meter - b.index) * b.beat_ms;
             let i = self.lines.partition_point(|l| l.time_ms <= b.time_ms + EPS);
-            if self.lines.get(i).is_none_or(|l| l.time_ms > reset + EPS) {
+            // Let the next section set the downbeat if a reset would crowd it.
+            if self.lines.get(i).is_none_or(|l| l.time_ms >= reset + b.beat_ms - EPS) {
                 self.insert(Line::new(reset, b.beat_ms, b.meter))
             }
         }
@@ -311,4 +343,23 @@ impl Sheet {
 }
 fn beat_index(beats: &[Beat], at: f64) -> Result<usize, String> {
     closest(beats, at, |b| b.time_ms).filter(|&i| (beats[i].time_ms - at).abs() <= beats[i].beat_ms).ok_or_else(|| "Choose a beat on the song.".into())
+}
+
+// Return the projected beat supporting this mark, including a half or third
+// only when allowed. Match the join rule in Sheet::beats for the base beat.
+fn supporting_beat(line: Line, next: Option<&Line>, time: f64, limit: f64, subdivisions: bool) -> Option<f64> {
+    if let Some(next) = next.filter(|l| l.time_ms - time <= limit + EPS) {
+        return Some(next.time_ms);
+    }
+    let n = (time - line.time_ms) / line.beat_ms;
+    for d in [1., 2., 3.] {
+        let slot = (n * d).round() / d;
+        if (d == 1. || subdivisions) && (slot - n).abs() * line.beat_ms <= limit + EPS {
+            let base = line.time_ms + slot.floor() * line.beat_ms;
+            if slot.floor() <= 0. || next.is_none_or(|l| l.time_ms - base > line.beat_ms * 0.5 + EPS) {
+                return Some(base);
+            }
+        }
+    }
+    None
 }

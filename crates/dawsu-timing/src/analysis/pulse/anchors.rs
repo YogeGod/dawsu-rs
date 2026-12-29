@@ -183,7 +183,7 @@ pub(super) fn find(q: &Features, h: &[f64], cancel: &dyn Fn() -> bool) -> Option
     if modes.is_empty() {
         return Some(vec![]);
     }
-    let y = image(q.n, &q.t, &q.w, 5., 1.4, 0.08);
+    let y = image(q.n, &q.t, &q.w, 5., 1.4, 0.08, cancel)?;
     let mut rows = vec![];
     for (bpm, coh) in modes {
         if cancel() {

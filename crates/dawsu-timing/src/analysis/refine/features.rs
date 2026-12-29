@@ -1,5 +1,5 @@
 //! S1 view_bars/features. The frame clock starts afresh at every selected beat.
-use super::{Audio, tables::Spectrum};
+use super::{Mix, tables::Spectrum};
 use crate::analysis::numeric::{median, percentile, resample};
 
 pub(super) const TONES: usize = 123;
@@ -74,17 +74,14 @@ fn tones(x: &[f32], u: &[f64], d: &[f64], cancel: &dyn Fn() -> bool) -> Option<V
     Some(tone)
 }
 
-pub(super) fn extract(audio: Audio<'_>, t: &[f64], cancel: &dyn Fn() -> bool) -> Option<Sound> {
+pub(super) fn extract(mix: Mix<'_>, t: &[f64], cancel: &dyn Fn() -> bool) -> Option<Sound> {
     let ix = clock(t);
     let u: Vec<_> = ix.iter().map(|&i| t[i]).collect();
     let mut d: Vec<_> = u.windows(2).map(|p| p[1] - p[0]).collect();
     d.push(if d.is_empty() { 500. } else { median(&d[d.len().saturating_sub(8)..]) });
-    let mono = if audio.channels == 1 {
-        None
-    } else {
-        Some(audio.samples.chunks_exact(audio.channels).map(|r| r.iter().sum::<f32>() / audio.channels as f32).collect::<Vec<_>>())
-    };
-    let x = resample(mono.as_deref().unwrap_or(audio.samples), 16000, audio.rate as usize);
+    let audio = mix.audio;
+    let mono = if audio.channels == 1 { None } else { Some(mix.mono(1, cancel)?) };
+    let x = resample(mono.as_deref().unwrap_or(audio.samples), 16000, audio.rate as usize, cancel)?;
     drop(mono);
     let cuts = [30f64, 90., 175., 350., 700., 1400., 2800., 5000., 7800.].map(|v| (v / 15.625).ceil() as usize);
     let mut fft = Spectrum::new(1024, true);

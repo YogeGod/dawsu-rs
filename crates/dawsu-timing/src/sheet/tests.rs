@@ -282,3 +282,155 @@ fn earlier_bend_avoids_extra_tempo_change() {
     assert!(has(&s, 990.));
     assert!(has(&s, 1492.5));
 }
+
+#[test]
+fn replacing_grid_keeps_both_leading_locks() {
+    let mut s = grid();
+    apply(&mut s, Lock { at_ms: 0. });
+    apply(&mut s, Lock { at_ms: 500. });
+    let marks = s.marks.clone();
+    s.replace_lines(vec![Line::new(1200., 400., 4)]).unwrap();
+    assert_eq!(s.marks, marks);
+    assert!(has(&s, 0.) && has(&s, 500.) && has(&s, 1200.), "{s:?}");
+    apply(&mut s, Shift { delta_ms: 10 });
+    assert!(has(&s, 10.) && has(&s, 510.));
+}
+
+#[test]
+fn added_anchor_cannot_suppress_an_earlier_locked_beat() {
+    let mut s = grid();
+    apply(&mut s, Lock { at_ms: 500. });
+    apply(&mut s, Lock { at_ms: 1000. });
+    s.replace_lines(vec![Line::new(-1900., 1200., 4)]).unwrap();
+    assert!(has(&s, 500.) && has(&s, 1000.), "{s:?}");
+}
+
+#[test]
+fn leading_hidden_changes_count_back_from_bar_one() {
+    let hidden = |t, p| Line { omit_first_bar: true, ..Line::new(t, p, 4) };
+    let s = Sheet::new(vec![hidden(0., 500.), hidden(500., 400.), Line::new(1300., 400., 4)]);
+    let beats = s.beats(1400.);
+    let pickup: Vec<_> = beats.iter().filter(|b| (0. ..=1300.).contains(&b.time_ms)).map(|b| (b.time_ms, b.bar, b.index)).collect();
+    assert_eq!(pickup, [(0., 0, 1), (500., 0, 2), (900., 0, 3), (1300., 1, 0)]);
+    assert_eq!(s.checks(&Analysis::default(), 1400.).iter().find(|c| c.reason == "Check the count").unwrap().time_ms, 1300.);
+}
+
+#[test]
+fn whole_song_tempo_preserves_two_backwards_locks() {
+    let mut s = Sheet::new(vec![Line::new(2000., 500., 4)]);
+    apply(&mut s, Lock { at_ms: 0. });
+    apply(&mut s, Lock { at_ms: 500. });
+    apply(&mut s, Tempo { at_ms: 0., bpm: 150., scope: Scope::Song });
+    assert!(has(&s, 0.) && has(&s, 500.));
+    assert!(s.lines.iter().all(|l| l.beat_ms == 400.));
+    s.validate().unwrap();
+}
+
+#[test]
+fn stale_lock_is_rejected_but_count_subdivisions_are_allowed() {
+    let mut s = grid();
+    apply(&mut s, Lock { at_ms: 500. });
+    apply(&mut s, Edit::Count { at_ms: 0., count: super::Count::Half, scope: Scope::Song });
+    assert_eq!(s.lines, [Line::new(0., 1000., 4)]);
+    s.validate().unwrap();
+    s.lines[0].time_ms = 25.;
+    assert!(s.validate().is_err());
+    s.replace_lines(vec![Line::new(25., 1000., 4)]).unwrap();
+    assert!(has(&s, 500.));
+    let before = s.clone();
+    assert!(s.replace_lines(vec![Line::new(500.75, 500., 4)]).is_err());
+    assert_eq!(s, before);
+}
+
+#[test]
+fn two_pickup_beats_precede_the_only_bar_one() {
+    let first = Line { omit_first_bar: true, ..Line::new(0., 500., 4) };
+    let s = Sheet::new(vec![first, Line::new(1000., 500., 4)]);
+    let beats = s.beats(1100.);
+    let positions: Vec<_> = beats.iter().filter(|b| b.time_ms >= 0.).take(3).map(|b| (b.bar, b.index)).collect();
+    assert_eq!(positions, [(0, 2), (0, 3), (1, 0)]);
+}
+
+#[test]
+fn replacing_detected_timing_preserves_dragged_lock() {
+    let mut s = grid();
+    apply(&mut s, Drag { from_ms: 500., to_ms: 525., lock: true });
+    s.replace_lines(grid().lines).unwrap();
+    assert_eq!(s.marks, [Mark { time_ms: 525., locked: true }]);
+    assert!(has(&s, 525.));
+}
+
+#[test]
+fn without_a_visible_anchor_keep_the_original_meter_phase() {
+    let s = Sheet::new(vec![Line { omit_first_bar: true, ..Line::new(0., 500., 3) }]);
+    let beats = s.beats(1600.);
+    let positions: Vec<_> = beats.iter().filter(|b| b.time_ms >= 0.).take(4).map(|b| (b.bar, b.index)).collect();
+    assert_eq!(positions, [(1, 0), (1, 1), (1, 2), (2, 0)]);
+}
+
+#[test]
+fn protecting_a_pickup_keeps_the_original_anchor_for_later_locks() {
+    let mut s = Sheet::new(vec![Line::new(5000., 500., 4)]);
+    apply(&mut s, Lock { at_ms: 1000. });
+    apply(&mut s, Lock { at_ms: 6000. });
+    let marks = s.marks.clone();
+    apply(&mut s, Tempo { at_ms: 5000., bpm: 156., scope: Scope::Song });
+    assert_eq!(s.marks, marks);
+    assert_eq!(s.lines, [1000., 5000., 6000.].map(|t| Line::new(t, 60000. / 156., 4)));
+    assert!(has(&s, 1000.) && has(&s, 6000.));
+}
+
+#[test]
+fn a_lock_cannot_nudge_an_unrelated_line_to_make_room() {
+    let mut s = grid();
+    apply(&mut s, Lock { at_ms: 500. });
+    let old = s.clone();
+    for t in [499.4, 500.99] {
+        assert!(s.replace_lines(vec![Line::new(0., 400., 4), Line::new(t, 500., 3)]).is_err());
+        assert_eq!(s, old);
+    }
+}
+
+#[test]
+fn dragging_a_pickup_stops_at_the_next_mark_before_or_on_the_first_line() {
+    for t in [3000., 3500., 5000.] {
+        for locked in [false, true] {
+            let first = Line::new(5000., 500., 4);
+            let mut s = Sheet::new(vec![first]);
+            apply(&mut s, if locked { Lock { at_ms: t } } else { Confirm { at_ms: t } });
+            apply(&mut s, drag(1000., 1050.));
+            assert_eq!(s.marks, [Mark { time_ms: 1050., locked: false }, Mark { time_ms: t, locked }]);
+            assert_eq!(s.lines.last(), Some(&first));
+            assert!(has(&s, 1050.) && has(&s, 1550.) && !has(&s, 1000.) && has(&s, t), "{s:?}");
+            assert!(s.beats(6000.).windows(2).all(|p| p[1].time_ms - p[0].time_ms >= 450.));
+        }
+    }
+}
+
+#[test]
+fn from_here_at_the_start_keeps_the_first_downbeat() {
+    for at_ms in [0., 500.] {
+        let scope = Scope::FromHere;
+        for (edit, period) in [
+            (Edit::Count { at_ms, count: super::Count::Half, scope }, 1000.),
+            (Edit::Count { at_ms, count: super::Count::Double, scope }, 250.),
+            (Tempo { at_ms, bpm: 150., scope }, 400.),
+        ] {
+            let mut s = Sheet::new(vec![Line::new(500., 500., 4)]);
+            apply(&mut s, edit);
+            assert_eq!(s.lines, [Line::new(500., period, 4)]);
+            assert!(s.beats(3000.).windows(2).all(|p| p[1].time_ms - p[0].time_ms == period));
+        }
+    }
+}
+
+#[test]
+fn from_here_does_not_force_a_downbeat_just_before_the_next_section() {
+    for join in [1800., 2000., 2100.] {
+        let mut s = Sheet::new(vec![Line::new(0., 500., 4), Line::new(join, 500., 3)]);
+        apply(&mut s, Tempo { at_ms: 500., bpm: 150., scope: Scope::FromHere });
+        assert_eq!(s.lines.iter().any(|l| l.time_ms == 1700.), join == 2100.);
+        assert_eq!(s.lines.last(), Some(&Line::new(join, 400., 3)));
+        assert!(s.beats(3000.).windows(2).all(|p| p[1].time_ms - p[0].time_ms >= 300.));
+    }
+}

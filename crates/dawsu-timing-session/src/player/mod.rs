@@ -165,6 +165,9 @@ impl Player {
     pub fn position_ms(&self) -> f64 {
         self.state.position
     }
+    pub(crate) fn tap_clock(&self) -> (u64, bool, f64) {
+        (self.state.play_id, self.state.playing, self.state.speed)
+    }
     pub fn is_playing(&self) -> bool {
         self.state.playing
     }

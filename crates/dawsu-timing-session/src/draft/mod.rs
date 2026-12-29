@@ -46,12 +46,52 @@ fn lock(path: &Path) -> Result<File, String> {
     Ok(f)
 }
 
-pub(super) fn window(root: &Path) -> Result<File, String> {
+pub(super) struct WindowLease {
+    _file: File,
+    #[cfg(unix)]
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+impl Drop for WindowLease {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        // Only unlink our own inode, before releasing the handle.
+        if let (Ok(own), Ok(now)) = (self._file.metadata(), fs::symlink_metadata(&self.path))
+            && (own.dev(), own.ino()) == (now.dev(), now.ino())
+        {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+pub(super) fn window(root: &Path) -> Result<WindowLease, String> {
     let dir = root.join("timing");
     fs::create_dir_all(&dir).map_err(error)?;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    lock(&dir.join(format!("window-{}-{id}.lock", std::process::id())))
+    let mut options = File::options();
+    options.create_new(true).read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_DELETE_ON_CLOSE follows this handle, even if the name changes.
+        options.custom_flags(0x0400_0000);
+    }
+    loop {
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = dir.join(format!("window-{}-{id}.lock", std::process::id()));
+        let file = match options.open(&path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            result => result.map_err(error)?,
+        };
+        let lease = WindowLease {
+            _file: file,
+            #[cfg(unix)]
+            path,
+        };
+        lease._file.try_lock().map_err(error)?;
+        return Ok(lease);
+    }
 }
 
 pub(super) fn valid_shift(ms: f64) -> bool {

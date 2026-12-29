@@ -75,6 +75,7 @@ pub(crate) struct TimingApp {
     timeline: timeline::Timeline,
     picker: Option<Receiver<shell::Picked>>,
     preview: Option<export::Preview>,
+    export_metadata: Option<(String, String)>,
     scope: Scope,
     speed: f64,
     filter: Filter,
@@ -88,7 +89,7 @@ pub(crate) struct TimingApp {
     shift_drag: Option<f64>,
     tolerance: f64,
     help: bool,
-    closing: bool,
+    closing: Option<shell::Closing>,
 }
 
 impl TimingApp {
@@ -99,6 +100,7 @@ impl TimingApp {
             timeline: Default::default(),
             picker: None,
             preview: None,
+            export_metadata: None,
             scope: Scope::FromHere,
             speed: 1.,
             filter: Filter::All,
@@ -112,7 +114,7 @@ impl TimingApp {
             shift_drag: None,
             tolerance: 8.,
             help: false,
-            closing: false,
+            closing: None,
         }
     }
 }

@@ -7,7 +7,47 @@ pub(super) struct Saved {
 
 impl Session {
     pub fn saving(&self) -> bool {
-        self.dirty || self.writing.is_some() || self.export_job.is_some()
+        self.dirty || self.writing.is_some() || self.export_running()
+    }
+
+    pub fn export_running(&self) -> bool {
+        self.export_job.is_some()
+    }
+
+    /// Poll only outstanding writes during close. A failed export cancels
+    /// close, while a failed draft needs an explicit decision.
+    pub fn poll_close(&mut self) -> Result<bool, String> {
+        let _ = self.finish_save(false);
+        self.start_save(true);
+        self.finish_export(false)?;
+        Ok(!self.saving())
+    }
+
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_failure.as_deref()
+    }
+
+    fn clear_save_failure(&mut self) {
+        if self.error == self.save_failure {
+            self.error = None;
+        }
+        self.save_failure = None;
+    }
+
+    pub fn retry_save(&mut self) {
+        self.clear_save_failure();
+        self.start_save(true);
+    }
+
+    /// Called only after confirming close. Never bypass an active writer.
+    pub fn discard_failed_draft(&mut self) -> bool {
+        if self.save_failure.is_none() || self.writing.is_some() || self.export_running() {
+            return false;
+        }
+        self.clear_save_failure();
+        self.dirty = false;
+        self.shift_dirty = false;
+        true
     }
 
     pub fn timing_text(&self) -> Result<String, String> {
@@ -24,7 +64,7 @@ impl Session {
     }
 
     fn start_export(&mut self, path: PathBuf, artist: String, title: String, osu: bool) {
-        if self.export_job.is_some() {
+        if self.export_running() {
             self.error = Some("An export is already running.".into());
             return;
         }
@@ -51,7 +91,7 @@ impl Session {
     }
 
     pub(super) fn start_save(&mut self, force: bool) {
-        if !self.dirty || self.writing.is_some() {
+        if !self.dirty || self.writing.is_some() || self.save_failure.is_some() {
             return;
         }
         if !force && self.last_save.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
@@ -63,11 +103,18 @@ impl Session {
         let entry = Entry { sheet: d.sheet.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms };
         let root = self.root.clone();
         let write_shift = self.shift_dirty;
+        // An existing legacy placeholder already owns a per-song shift. Keep it current until detection succeeds.
+        let preference_only = self.auto_apply && d.sheet.lines.is_empty() && store.get(&key).is_none();
         self.last_save = Some(Instant::now());
         self.dirty = false;
         self.shift_dirty = false;
         self.writing = Some(Job::start(move |_| {
             let shift = entry.shift_ms;
+            if preference_only {
+                // A close before detection finishes must not turn a waiting sheet into a draft.
+                draft::save_preference(&root, shift)?;
+                return Ok(Saved { store, preference: Ok(()) });
+            }
             let store = Arc::new(store.save(key, entry)?);
             let preference = if write_shift { draft::save_preference(&root, shift) } else { Ok(()) };
             Ok(Saved { store, preference })
@@ -80,23 +127,25 @@ impl Session {
                 self.store = Some(saved.store);
                 if let Err(e) = saved.preference {
                     self.shift_dirty = true;
-                    let message = format!("Saved the draft, but could not remember the shift for new songs. {e}");
-                    self.error = Some(message.clone());
-                    return Err(message);
+                    return self.save_failed(format!("Saved the draft, but could not remember the shift for new songs. {e}"));
                 }
             }
             Some(Err(e)) => {
-                self.dirty = true;
                 self.shift_dirty |= self.preferred == Some(self.shift_ms);
-                self.cancel_open();
-                let message = format!("Draft not saved. Keep this song open. {e}");
-                self.error = Some(message.clone());
-                self.message = "Your edits are still here.".into();
-                return Err(message);
+                return self.save_failed(format!("Draft not saved. Keep this song open. {e}"));
             }
             None => {}
         }
         Ok(())
+    }
+
+    fn save_failed(&mut self, message: String) -> Result<(), String> {
+        self.dirty = true;
+        self.cancel_open();
+        self.save_failure = Some(message.clone());
+        self.error = Some(message.clone());
+        self.message = "Your edits are still here.".into();
+        Err(message)
     }
 
     fn finish_export(&mut self, wait: bool) -> Result<(), String> {
@@ -121,13 +170,12 @@ impl Session {
     /// Shutdown only. Drain an older snapshot, then commit any edits made
     /// while that snapshot was being written. Never wait for beat finding.
     pub fn flush(&mut self) -> Result<(), String> {
-        let old = self.finish_save(true);
-        let saved = if self.dirty {
+        // An explicit flush may retry an earlier failure, never spin on a new one.
+        self.clear_save_failure();
+        let saved = self.finish_save(true).and_then(|()| {
             self.start_save(true);
             self.finish_save(true)
-        } else {
-            old
-        };
+        });
         let exported = self.finish_export(true);
         saved.and(exported)
     }

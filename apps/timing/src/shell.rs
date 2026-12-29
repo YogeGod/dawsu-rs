@@ -1,10 +1,16 @@
 use super::{TimingApp, theme::*, timeline::Timeline};
 use eframe::egui::{self, Frame, RichText, Ui, vec2};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, mpsc},
     time::Duration,
 };
+
+pub(super) enum Closing {
+    Waiting,
+    ConfirmDiscard,
+    ExportFailed(String),
+}
 
 pub(super) enum Pick {
     Song,
@@ -18,6 +24,14 @@ pub(super) struct Picked {
 }
 
 impl TimingApp {
+    #[cfg(test)]
+    pub(super) fn reply_to_picker(&mut self, kind: Pick, path: PathBuf) {
+        assert!(self.picker.is_none());
+        let (tx, rx) = mpsc::channel();
+        tx.send(Picked { kind, path: Some(path) }).unwrap();
+        self.picker = Some(rx);
+    }
+
     pub(super) fn pick(&mut self, ctx: &egui::Context, kind: Pick) {
         if self.picker.is_some() {
             return;
@@ -35,9 +49,13 @@ impl TimingApp {
                     picker.add_filter("New osu! difficulty", &["osu"]).set_directory(folder).set_file_name(name).save_file()
                 }),
                 Pick::Archive => source.as_deref().and_then(|src| {
-                    let path = src.map_path.as_deref().unwrap_or(&src.audio_path);
-                    let stem = src.audio_path.file_stem()?.to_string_lossy();
-                    picker.add_filter("New osu! beatmap", &["osz"]).set_directory(path.parent()?).set_file_name(format!("{stem} [Timing].osz")).save_file()
+                    let (folder, name) = archive_target(src.map_path.as_deref(), &src.audio_path);
+                    let picker = picker.add_filter("New osu! beatmap", &["osz"]).set_file_name(name);
+                    match folder {
+                        Some(dir) => picker.set_directory(dir),
+                        None => picker,
+                    }
+                    .save_file()
                 }),
             };
             let _ = tx.send(Picked { kind, path });
@@ -58,8 +76,9 @@ impl TimingApp {
         self.picker = None;
         match result {
             Ok(Picked { kind: kind @ (Pick::Archive | Pick::Map), path: Some(mut path) }) => {
-                if let Some(preview) = &self.preview {
+                if let Some(preview) = self.preview.take() {
                     if self.session.song.as_ref().is_none_or(|d| !preview.matches(d, self.session.shift_ms)) {
+                        self.preview = Some(preview);
                         self.session.error = Some("The timing changed. Check the preview and save again.".into());
                         return;
                     }
@@ -72,7 +91,7 @@ impl TimingApp {
                     } else {
                         self.session.export(path, preview.artist.clone(), preview.title.clone());
                     }
-                    self.preview = None;
+                    self.export_metadata = Some((preview.artist, preview.title));
                 }
             }
             Ok(Picked { path: Some(path), .. }) => self.session.open(path),
@@ -86,6 +105,7 @@ impl TimingApp {
             && !self.source.ptr_eq(&Arc::downgrade(&doc.source))
         {
             self.source = Arc::downgrade(&doc.source);
+            self.export_metadata = None;
             self.preview = None;
             self.timeline = Timeline::default();
             self.shift_drag = None;
@@ -96,23 +116,87 @@ impl TimingApp {
         }
     }
 
+    fn close_dialog(&mut self, ctx: &egui::Context, requested: bool) {
+        if matches!(self.closing, Some(Closing::Waiting)) {
+            match self.session.poll_close() {
+                Ok(true) => {
+                    self.closing = None;
+                    if !requested {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    return;
+                }
+                Ok(false) => {}
+                Err(error) => self.closing = Some(Closing::ExportFailed(error)),
+            }
+        }
+        if requested {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        let dialog = modal(egui::Id::unique("close timing")).show(ctx, |ui| {
+            ui.set_max_width(470.);
+            if let Some(Closing::ExportFailed(reason)) = &self.closing {
+                ui.heading("Export failed");
+                ui.colored_label(RED, reason);
+                if ui.button("Keep editing").clicked() {
+                    self.closing = None;
+                }
+                return;
+            }
+            if self.session.export_running() || self.session.save_error().is_none() {
+                ui.heading("Finishing saves…");
+                ctx.request_repaint_after(Duration::from_millis(33));
+                if ui.button("Keep editing").clicked() {
+                    self.closing = None;
+                }
+                return;
+            }
+            ui.heading("Could not finish saving");
+            ui.colored_label(RED, self.session.save_error().unwrap());
+            let confirm = matches!(self.closing, Some(Closing::ConfirmDiscard));
+            if confirm {
+                ui.label("Unsaved changes will be lost. Files already saved will stay on disk.");
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Retry save").clicked() {
+                    self.session.retry_save();
+                    self.closing = Some(Closing::Waiting);
+                }
+                if ui.button("Keep editing").clicked() {
+                    self.closing = None;
+                }
+                if confirm {
+                    if ui.button(RichText::new("Discard and close").color(RED)).clicked() && self.session.discard_failed_draft() {
+                        self.closing = Some(Closing::Waiting);
+                        ctx.request_repaint();
+                    }
+                } else if ui.button("Close without saving draft…").clicked() {
+                    self.closing = Some(Closing::ConfirmDiscard);
+                }
+            });
+        });
+        if dialog.should_close() {
+            self.closing = None;
+        }
+    }
+
     pub(super) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let close = ctx.input(|i| i.viewport().close_requested());
-        let was_saving = self.session.saving();
-        self.session.poll();
-        if close && (was_saving || self.session.saving()) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.closing = true;
-        }
-        if self.closing {
-            if self.session.error.is_some() {
-                self.closing = false;
-            } else if !self.session.saving() {
-                self.closing = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if close {
+            if self.picker.is_some() {
+                // A native picker may still return an export destination.
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else {
+                self.closing.get_or_insert(Closing::Waiting);
             }
         }
+        // Suspend input and song changes while deciding which snapshot to close with.
+        if self.closing.is_some() {
+            self.close_dialog(&ctx, close);
+            return;
+        }
+        self.session.poll();
         self.sync_song();
         self.poll_picker();
         if self.picker.is_none() && self.preview.is_none() && !self.help {
@@ -233,7 +317,12 @@ impl TimingApp {
                 ui.colored_label(AMBER, "Audio unavailable").on_hover_text(error);
                 ui.separator();
             }
-            if self.session.saving() {
+            if let Some(reason) = self.session.save_error() {
+                ui.colored_label(RED, "Save failed").on_hover_text(reason);
+                if ui.button("Retry save").clicked() {
+                    self.session.retry_save();
+                }
+            } else if self.session.saving() {
                 ui.colored_label(CYAN, "Saving...");
             }
             let text = if self.session.message.is_empty() {
@@ -273,6 +362,14 @@ impl TimingApp {
     }
 }
 
+fn archive_target<'a>(map: Option<&'a Path>, audio: &'a Path) -> (Option<&'a Path>, String) {
+    // At a volume root there is no parent to suggest. Let the picker choose a location.
+    let folder = map.unwrap_or(audio).parent().and_then(Path::parent).filter(|p| !p.as_os_str().is_empty());
+    let stem = audio.file_stem().unwrap_or_default().to_string_lossy();
+    let name = timing_name(&stem, "osz", |name| folder.is_some_and(|dir| dir.join(name).exists()));
+    (folder, name)
+}
+
 fn map_target<'a>(map: Option<&'a std::path::Path>, audio: &'a std::path::Path) -> Option<(&'a std::path::Path, String)> {
     let path = map.unwrap_or(audio);
     let folder = path.parent()?;
@@ -281,12 +378,16 @@ fn map_target<'a>(map: Option<&'a std::path::Path>, audio: &'a std::path::Path) 
 }
 
 fn map_name(stem: &str, exists: impl Fn(&str) -> bool) -> String {
-    let mut name = format!("{stem} [Timing].osu");
+    timing_name(stem, "osu", exists)
+}
+
+fn timing_name(stem: &str, extension: &str, exists: impl Fn(&str) -> bool) -> String {
+    let mut name = format!("{stem} [Timing].{extension}");
     for number in 2..=10000 {
         if !exists(&name) {
             break;
         }
-        name = format!("{stem} [Timing {number}].osu");
+        name = format!("{stem} [Timing {number}].{extension}");
     }
     name
 }
@@ -294,6 +395,69 @@ fn map_name(stem: &str, exists: impl Fn(&str) -> bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn closing_after_save_failure_requires_a_second_discard_choice() {
+        use dawsu_timing_session::Session;
+        use egui_kittest::{Harness, kittest::Queryable};
+        use std::{
+            fs,
+            time::{Instant, SystemTime, UNIX_EPOCH},
+        };
+        let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("timing-close-{}-{id}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("song.mp3");
+        fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/audio-oracle/xing-tagged.mp3"), &path).unwrap();
+        let mut session = Session::silent(dir.clone());
+        session.open(path);
+        let start = Instant::now();
+        while session.song.is_none() {
+            session.poll();
+            assert!(session.error.is_none() && start.elapsed() < Duration::from_secs(30));
+            std::thread::yield_now();
+        }
+        session.cancel();
+        session.edit(dawsu_timing_session::Edit::Downbeat { at_ms: 500. });
+        let file = dir.join("timing").join(format!("{}.json", session.song.as_ref().unwrap().source.audio_hash));
+        fs::File::create_new(&file).unwrap();
+        assert!(session.flush().is_err());
+        let mut app = TimingApp::new(session);
+        app.closing = Some(Closing::Waiting);
+        let mut h =
+            Harness::builder().with_size([1000., 600.]).with_context_setup(crate::theme::apply).build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), app);
+        h.run();
+        h.get_by_label("Close without saving draft…").click();
+        h.run();
+        assert!(h.state().session.saving());
+        h.get_by_label("Keep editing").click();
+        h.run();
+        assert!(h.state().closing.is_none() && h.state().session.save_error().is_some());
+        h.state_mut().closing = Some(Closing::Waiting);
+        h.run();
+        h.get_by_label("Close without saving draft…").click();
+        h.run();
+        h.get_by_label("Discard and close").click();
+        h.run();
+        assert!(!h.state().session.saving());
+        drop(h);
+        assert!(fs::read(file).unwrap().is_empty());
+    }
+
+    #[test]
+    fn archive_picker_leaves_the_mapset_or_bare_audio_folder() {
+        let root = std::env::temp_dir().join(format!("timing-archive-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let map = root.join("set/Hard.osu");
+        let audio = root.join("set/audio/track.ogg");
+        let existing = root.join("track [Timing].osz");
+        std::fs::File::create_new(&existing).unwrap();
+        assert_eq!(archive_target(Some(&map), &audio), (Some(root.as_path()), "track [Timing 2].osz".into()));
+        assert_eq!(archive_target(None, &audio), (map.parent(), "track [Timing].osz".into()));
+        let at_root = root.ancestors().last().unwrap().join("track.ogg");
+        assert_eq!(archive_target(None, &at_root), (None, "track [Timing].osz".into()));
+        std::fs::remove_file(existing).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
     #[test]
     fn picker_uses_the_difficulty_folder_even_for_nested_audio() {
         let root = std::env::temp_dir().join(format!("timing-picker-{}", std::process::id()));

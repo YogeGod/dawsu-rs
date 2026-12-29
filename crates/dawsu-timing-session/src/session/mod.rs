@@ -3,7 +3,6 @@ use crate::{
     *,
 };
 use std::{
-    fs::File,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -41,8 +40,8 @@ pub struct Session {
     pub shift_ms: f64,
     pub error: Option<String>,
     root: PathBuf,
-    window: Option<Job<File>>,
-    lease: Option<File>,
+    window: Option<Job<draft::WindowLease>>,
+    lease: Option<draft::WindowLease>,
     queued: Option<PathBuf>,
     loading: Option<Job<Loaded>>,
     incoming: Option<Incoming>,
@@ -51,6 +50,7 @@ pub struct Session {
     auto_apply: bool,
     store: Option<Arc<Store>>,
     dirty: bool,
+    save_failure: Option<String>,
     shift_dirty: bool,
     preferred: Option<f64>,
     last_save: Option<Instant>,
@@ -62,6 +62,7 @@ pub struct Session {
     revision: u64,
     range: Option<(f64, f64)>,
     taps: Vec<f64>,
+    tap_clock: (u64, bool, f64),
 }
 
 impl Session {
@@ -94,6 +95,7 @@ impl Session {
             auto_apply: false,
             store: None,
             dirty: false,
+            save_failure: None,
             shift_dirty: false,
             preferred: None,
             last_save: None,
@@ -105,6 +107,7 @@ impl Session {
             revision: 0,
             range: None,
             taps: vec![],
+            tap_clock: (0, false, 1.),
         }
     }
 
@@ -180,6 +183,7 @@ impl Session {
 
     pub fn poll(&mut self) {
         self.player.poll();
+        self.sync_tap_clock();
         if let Some(result) = Job::take(&mut self.window, false) {
             match result {
                 Ok(lease) => self.lease = Some(lease),
@@ -211,6 +215,11 @@ impl Session {
         if self.incoming.is_none() {
             return;
         }
+        if let Some(reason) = self.save_failure.clone() {
+            self.cancel_open();
+            self.error = Some(reason);
+            return;
+        }
         self.start_save(true);
         if self.dirty || self.writing.is_some() {
             return;
@@ -232,12 +241,16 @@ impl Session {
                     return;
                 };
                 let (sheet, shift, baseline, message, auto) = if let Some(entry) = store.get(&source.map_key) {
-                    let msg = if entry.baseline != source.map_lines {
+                    // Older builds saved the untouched waiting sheet when only the shift changed.
+                    let auto = source.map_lines.is_empty() && entry.baseline.is_empty() && entry.sheet == Sheet::new(vec![]);
+                    let msg = if auto {
+                        "Finding the beat. You can already play or edit."
+                    } else if entry.baseline != source.map_lines {
                         "Map timing changed. Kept your draft. Choose Use map timing to take the new lines."
                     } else {
                         "Restored your timing."
                     };
-                    (entry.sheet.clone(), entry.shift_ms, entry.baseline.clone(), msg, false)
+                    (entry.sheet.clone(), entry.shift_ms, entry.baseline.clone(), msg, auto)
                 } else {
                     let shift = self.preferred.unwrap_or(preference);
                     let auto = source.map_lines.is_empty();
@@ -295,12 +308,21 @@ impl Session {
             if let Err(e) = sheet.validate() {
                 self.error = Some(e)
             } else {
+                if !sheet.lines.is_empty() {
+                    // Only conversion edits can precede automatic timing. Undoing
+                    // them must change the shift without restoring the waiting sheet.
+                    for entry in self.undo.iter_mut().chain(&mut self.redo) {
+                        entry.sheet.clone_from(&sheet);
+                    }
+                    self.dirty =
+                        self.store.as_ref().is_some_and(|store| !self.undo.is_empty() || !self.redo.is_empty() || store.get(&doc.source.map_key).is_some());
+                    self.auto_apply = false;
+                }
                 doc.sheet = sheet;
                 self.message =
                     if doc.sheet.lines.is_empty() { "No clear beat. Tap the tempo or set beat 1." } else { "Listen to the click and check the count." }.into();
             }
         }
-        self.auto_apply = false;
         self.rebuild();
     }
     fn rebuild(&mut self) {

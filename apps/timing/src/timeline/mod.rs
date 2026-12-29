@@ -113,11 +113,12 @@ impl Timeline {
             return Some(Hit { time: fraction(area.overview, p.x).clamp(0., 1.) * doc.duration_ms, beat: None, lane: None });
         }
         let lane = (((p.y - area.rows.top()) / HEIGHT).floor() as usize).min(area.count - 1);
-        let i = self.top + lane;
-        if i >= self.grid.len() {
+        let last = self.grid.len() - 1 - self.top;
+        if lane > last && self.gesture.is_none() {
             return None;
         }
-        let row = self.grid.row(i);
+        let lane = lane.min(last);
+        let row = self.grid.row(self.top + lane);
         let time = row.time(fraction(area.rows, p.x)).clamp(0., doc.duration_ms);
         let j = doc.beats.partition_point(|b| b.time_ms < time);
         let beat = doc.beats[j.saturating_sub(1)..(j + 1).min(doc.beats.len())]

@@ -76,3 +76,17 @@ fn s1_compact_steady_and_moving_with_focused_edges() {
         assert_eq!(compact(&q, path, &|| false), expected);
     }
 }
+
+#[test]
+fn final_fit_stops_inside_the_dense_search() {
+    let q = Features { n: 65000, ..Default::default() };
+    let coarse = series(130, |i| i as f64 * 500.);
+    let calls = std::cell::Cell::new(0);
+    let cancel = || {
+        calls.set(calls.get() + 1);
+        calls.get() == 3
+    };
+    // Empty attacks leave only the entry check and the search's 64-beat checks.
+    assert!(fixed(&q, &(vec![], vec![]), &coarse, None, &cancel).is_none());
+    assert_eq!(calls.get(), 3);
+}

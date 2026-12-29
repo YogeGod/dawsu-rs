@@ -30,9 +30,9 @@ impl Session {
         self.message = status;
     }
     fn committed(&mut self, grid_changed: bool) {
-        self.auto_apply = false;
         self.dirty = self.store.is_some();
         if grid_changed {
+            self.auto_apply = false;
             self.rebuild();
         } else if let Some(doc) = self.song.as_mut() {
             // Conversion-only changes must not restart the player's click schedule.
@@ -122,17 +122,30 @@ impl Session {
             self.error = Some(if map { "This song has no map timing." } else { "No automatic timing is available yet." }.into());
             return;
         }
-        let mut next = d.sheet.clone();
-        next.lines = lines;
-        if let Err(e) = next.validate() {
-            self.error = Some(e);
-            return;
-        }
+        let added = match d.sheet.replace_lines(lines) {
+            Ok(added) => added,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
         if map {
             self.baseline = d.source.map_lines.clone()
         }
-        d.sheet = next;
-        self.changed(old, if map { "Using the map’s timing." } else { "Using the detected beat." }.into());
+        let mut status = if map { "Using the map’s timing." } else { "Using the detected beat." }.to_owned();
+        if added > 0 {
+            let noun = if added == 1 { "line" } else { "lines" };
+            status.push_str(&format!(" Added {added} timing {noun} at marks."));
+        }
+        self.changed(old, status);
+    }
+
+    pub(super) fn sync_tap_clock(&mut self) {
+        let clock = self.player.tap_clock();
+        if self.tap_clock != clock {
+            self.taps.clear();
+            self.tap_clock = clock;
+        }
     }
 
     /// Median interval rejects an isolated double tap or missed beat.
@@ -140,8 +153,11 @@ impl Session {
         if !now_seconds.is_finite() {
             return None;
         }
+        self.sync_tap_clock();
+        let (_, playing, speed) = self.tap_clock;
+        let rate = if playing { speed } else { 1. };
         if let Some(last) = self.taps.last() {
-            let dt = now_seconds - last;
+            let dt = (now_seconds - last) * rate;
             if dt > 2.1 || dt <= 0. {
                 self.taps.clear()
             } else if dt < 0.09 {
@@ -156,7 +172,7 @@ impl Session {
             self.message = "Keep tapping the beat.".into();
             return None;
         }
-        let mut intervals: Vec<_> = self.taps.windows(2).map(|p| p[1] - p[0]).collect();
+        let mut intervals: Vec<_> = self.taps.windows(2).map(|p| (p[1] - p[0]) * rate).collect();
         intervals.sort_by(f64::total_cmp);
         let mid = intervals.len() / 2;
         let period = (intervals[mid] + intervals[(intervals.len() - 1) / 2]) * 0.5;

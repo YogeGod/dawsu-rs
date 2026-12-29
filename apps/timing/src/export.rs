@@ -61,7 +61,11 @@ impl Preview {
 impl TimingApp {
     pub(super) fn open_preview(&mut self) {
         if let Some(d) = &self.session.song {
-            self.preview = Some(Preview::new(d, self.session.shift_ms));
+            let mut preview = Preview::new(d, self.session.shift_ms);
+            if let Some(metadata) = &self.export_metadata {
+                (preview.artist, preview.title) = metadata.clone();
+            }
+            self.preview = Some(preview);
         }
     }
     pub(super) fn copy(&mut self, ctx: &egui::Context) {
@@ -149,7 +153,7 @@ impl TimingApp {
                     } else if !compatible {
                         ui.colored_label(AMBER, "An .osz needs an MP3 or OGG song.");
                     } else {
-                        ui.colored_label(DIM, "The .osz contains the song and one empty difficulty.");
+                        ui.colored_label(DIM, "Save the .osz outside the original folder. It contains the song and one empty difficulty.");
                     }
                     if !doc.is_demo && (map.is_none() || compatible) {
                         ui.separator();
@@ -249,7 +253,7 @@ fn picture(ui: &mut Ui, d: &Document, name: &str, after: &[Line], shift: f64) {
         painter.text(r.left_center() + vec2(8., 0.), egui::Align2::LEFT_CENTER, name, semibold(13.), color);
         let x = r.left() + 76.;
         let w = r.width() - 86.;
-        let mut last = None;
+        let mut points = Vec::<egui::Pos2>::new();
         let mut index = 0;
         for i in 0..=500 {
             let f = i as f32 / 500.;
@@ -261,11 +265,16 @@ fn picture(ui: &mut Ui, d: &Document, name: &str, after: &[Line], shift: f64) {
                 painter.vline(pt.x, r.top() + 4.0..=r.bottom() - 4., Stroke::new(1., RED));
             }
             index = next;
-            if let Some(prev) = last {
-                painter.line_segment([prev, pt], Stroke::new(2., color));
+            if let Some(prev) = points.last()
+                && prev.y != pt.y
+            {
+                points.push(pos2(pt.x, prev.y));
+                points.push(pt);
+            } else if i == 0 || i == 500 {
+                points.push(pt);
             }
-            last = Some(pt);
         }
+        painter.line(points, Stroke::new(2., color));
         if let Some(mouse) = response.hover_pos() {
             let ms = f64::from(((mouse.x - x) / w).clamp(0., 1.)) * duration;
             let l = lines[lines.partition_point(|l| l.time_ms <= ms + offset).saturating_sub(1)];

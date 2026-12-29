@@ -249,3 +249,56 @@ fn preview_reports_whole_bar_extension_and_bare_rounding() {
     assert_eq!((impact.total_sliders, impact.changed_sliders, impact.extended), (0, 0, false));
     assert!(preview_copy(&song, &[line(0.)], f64::NAN).is_err());
 }
+
+#[test]
+fn empty_timing_uses_lazer_fallback_but_short_rows_use_general() {
+    for (row, bank, volume) in [("", 1, 100), ("0,500\n", 3, 37)] {
+        let dir = Folder::new();
+        let path = dir.map(14, row).map_path.unwrap();
+        fs::write(&path, fs::read_to_string(&path).unwrap().replace("SampleSet: Drum", "SampleSet: Drum\nSampleVolume: 37")).unwrap();
+        let source = crate::source::load(&path, &|| false).unwrap();
+        let target = dir.0.join("copy.osu");
+        save(&source, &target).unwrap();
+        let bytes = fs::read(target).unwrap();
+        assert!(bytes.ends_with(TAIL.as_bytes()));
+        let points = read(bytes).unwrap().timing_points();
+        assert_eq!(points.len(), 1);
+        assert_eq!((points[0].sample_set(), points[0].sample_index(), points[0].volume()), (Some(bank), Some(0), Some(volume)));
+    }
+}
+
+#[test]
+fn preview_refuses_the_same_unsupported_rows_as_save() {
+    for rows in ["100,500,4,1,0,99,1,0,opaque\n".to_owned(), format!("{RED}{GREEN}{GREEN}")] {
+        let dir = Folder::new();
+        let source = dir.map(14, &rows);
+        let target = dir.0.join("copy.osu");
+        assert_eq!(preview_copy(&source, &[line(0.)], 0.).unwrap_err(), save(&source, &target).unwrap_err());
+        assert!(!target.exists());
+    }
+}
+
+#[test]
+fn extended_leader_rounds_once_and_covers_the_first_transition() {
+    for (start, transition, expected) in [(250., 0., -1083.), (250.6, 0., -1083.), (1333.1, -0.1, -1.)] {
+        let dir = Folder::new();
+        let path = dir.map(14, &format!("{transition},500,4,1,0,100,1,1\n")).map_path.unwrap();
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str("\n64,192,721,2,0,B|100:200|120:220,3,200");
+        fs::write(&path, text).unwrap();
+        let source = crate::source::load(&path, &|| false).unwrap();
+        let same_tempo = preview_copy(&source, &[Line::new(250., 500., 4)], 0.).unwrap();
+        assert!(same_tempo.extended);
+        assert_eq!((same_tempo.total_sliders, same_tempo.changed_sliders), (1, 0));
+        let lines = [Line::new(start, 60000. / 180., 4)];
+        let impact = preview_copy(&source, &lines, 0.).unwrap();
+        assert!(impact.extended);
+        assert_eq!(impact.lines[0].time_ms, expected);
+        assert_eq!((impact.total_sliders, impact.changed_sliders), (1, 1));
+        let target = dir.0.join("copy.osu");
+        save_as_osu(&source, &lines, 0., "", "", &target).unwrap();
+        let copy = crate::source::load(&target, &|| false).unwrap();
+        assert_eq!(copy.map_lines[0].time_ms, expected);
+        assert_eq!(copy.map_lines[0].beat_ms, lines[0].beat_ms);
+    }
+}

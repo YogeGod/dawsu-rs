@@ -7,12 +7,15 @@ impl Sheet {
             return vec![];
         }
         let mut out = Vec::new();
+        let pickup = pickup_positions(&self.lines);
         let mut bar = 1;
         let mut index = 0;
         let mut visible = false;
         for (i, &l) in self.lines.iter().enumerate() {
             let meter = i32::from(l.meter);
-            if !l.omit_first_bar {
+            if let Some(&position) = pickup.get(i) {
+                (bar, index) = position;
+            } else if !l.omit_first_bar {
                 if !visible {
                     bar = 1;
                     visible = true
@@ -106,4 +109,22 @@ fn trim(mut beats: Vec<Beat>) -> Vec<Beat> {
     let start = beats.iter().rposition(|b| b.time_ms < 0. && b.index == 0).unwrap_or(0);
     beats.drain(..start);
     beats
+}
+
+// Count the same beats as the forward projection, including the anchor
+// even when the next line is less than half a beat away.
+fn pickup_positions(lines: &[Line]) -> Vec<(i32, i32)> {
+    let Some(first) = lines.iter().position(|l| !l.omit_first_bar) else { return vec![] };
+    let mut positions = vec![(1, 0); first];
+    let (mut bar, mut index) = (1, 0);
+    for i in (0..first).rev() {
+        let l = lines[i];
+        let meter = i32::from(l.meter);
+        let count = (((lines[i + 1].time_ms - l.time_ms - EPS) / l.beat_ms - 0.5).ceil() as i32).max(1);
+        let pos = index - count;
+        bar += pos.div_euclid(meter);
+        index = pos.rem_euclid(meter);
+        positions[i] = (bar, index);
+    }
+    positions
 }

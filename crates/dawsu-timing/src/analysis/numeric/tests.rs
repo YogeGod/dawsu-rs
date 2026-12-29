@@ -37,10 +37,26 @@ fn half_rounds_ties_at_normal_subnormal_and_overflow_boundaries() {
 
 #[test]
 fn resampling_keeps_phase_and_rounds_length_up() {
+    let resample = |x: &[f32], up, down| resample(x, up, down, &|| false).unwrap();
     let x = [1., 2., 4.];
     assert_eq!(resample(&x, 4, 6), [0.68317384, 3.3017728]);
     assert_eq!(resample(&x, 1, 2).len(), 2);
     assert_eq!(resample(&x, 3, 3), x);
     assert!(resample(&x, 1, 0).is_empty());
     assert!(resample(&[], 2, 1).is_empty());
+}
+
+#[test]
+fn resampling_discards_partial_output_on_cancellation() {
+    let x = vec![0.25; 65536];
+    // Stop on the second block of filter construction, output, or an equal-rate copy.
+    for (up, down, stop_at) in [(16000, 44101, 2), (1, 2, 5), (1, 1, 2)] {
+        let calls = std::cell::Cell::new(0);
+        let cancel = || {
+            calls.set(calls.get() + 1);
+            calls.get() == stop_at
+        };
+        assert!(resample(&x, up, down, &cancel).is_none());
+        assert_eq!(calls.get(), stop_at);
+    }
 }

@@ -100,18 +100,46 @@ pub(crate) fn run(audio: Audio<'_>, cancel: &dyn Fn() -> bool, progress: &dyn Fn
     let (mut lines, margins) = refine::refine(audio, &pulse, &stop);
     clear::align(audio, &mut lines, &stop);
     step(1.0)?;
-    Ok(Analysis { lines, attacks, margins, pulse })
+    Ok(sheet_output(Analysis { lines, attacks, margins, pulse }))
+}
+
+// Project both grids only after S1 has finished using the original periods.
+fn sheet_output(mut result: Analysis) -> Analysis {
+    for line in result.pulse.iter_mut().chain(&mut result.lines) {
+        line.beat_ms = sheet_period(line.beat_ms);
+    }
+    result
+}
+
+const SLACK: f64 = 1e-6;
+
+fn sheet_period(ms: f64) -> f64 {
+    if (100. - SLACK..=2000. + SLACK).contains(&ms) { ms.clamp(100., 2000.) } else { ms }
 }
 
 /// S1's own check of a finished set of lines: whole milliseconds in rising order, 30 to 600 BPM.
 pub(crate) fn valid(lines: &[Line]) -> bool {
-    const SLACK: f64 = 1e-6;
     !lines.is_empty()
+        && lines.len() <= 50_000
         && lines.iter().all(|line| {
-            line.time_ms.is_finite()
+            line.time_ms.abs() <= 3_600_000.
                 && line.time_ms == line.time_ms.round_ties_even()
-                && (100.0 - SLACK..=2000.0 + SLACK).contains(&line.beat_ms)
-                && line.meter >= 1
+                && (100.0..=2000.0).contains(&sheet_period(line.beat_ms))
+                && (1..=32).contains(&line.meter)
         })
         && lines.windows(2).all(|pair| pair[0].time_ms < pair[1].time_ms)
+}
+
+#[test]
+fn s1_bounds_match_sheet_limits() {
+    let result = sheet_output(Analysis { lines: vec![Line::new(0., 100. - SLACK, 4)], pulse: vec![Line::new(0., 2000. + SLACK, 3)], ..Analysis::default() });
+    assert_eq!(result.lines, [Line::new(0., 100., 4)]);
+    assert_eq!(result.pulse, [Line::new(0., 2000., 3)]);
+    for ms in [100. - 2. * SLACK, 2000. + 2. * SLACK, f64::NAN, f64::INFINITY] {
+        assert_eq!(sheet_period(ms).to_bits(), ms.to_bits());
+        assert!(!valid(&[Line::new(0., ms, 4)]));
+    }
+    assert!(!valid(&[Line::new(3600001., 500., 4)]));
+    assert!(!valid(&[Line::new(0., 500., 33)]));
+    assert!(!valid(&(0..50001).map(|i| Line::new(i as f64, 500., 4)).collect::<Vec<_>>()));
 }

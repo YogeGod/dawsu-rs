@@ -78,6 +78,25 @@ fn alt_drag_locks_one_beat_in_one_undo_step() {
 }
 
 #[test]
+fn empty_space_below_song_accepts_a_drag_but_ignores_a_click() {
+    let mut h = fixture();
+    let state = h.state();
+    let area = Area::new(state.rect);
+    let last = state.view.grid.len() - 1;
+    let row = state.view.grid.row(last);
+    let lane = area.lane(last);
+    let start = pos2(x_at(lane, row, 15300.), lane.center().y);
+    let end = pos2(x_at(lane, row, 15342.), area.lane(last + 1).center().y);
+    assert!(area.rows.contains(end));
+    let before = state.session.player.position_ms();
+    gesture(&mut h, end, end, Modifiers::NONE);
+    assert_eq!(h.state().session.player.position_ms(), before);
+    gesture(&mut h, start, end, Modifiers::ALT);
+    let doc = h.state().session.song.as_ref().unwrap();
+    assert!(doc.sheet.marks.iter().any(|m| m.locked && (m.time_ms - 15342.).abs() < 0.1));
+}
+
+#[test]
 fn drag_back_across_the_tempo_join_snaps_on_the_destination_row() {
     let mut h = fixture();
     let view = &h.state().view;

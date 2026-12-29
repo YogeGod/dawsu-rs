@@ -1,6 +1,6 @@
 //! S1's decimated spectrogram, tone table, and half-precision observations.
 //! The twentieth (peak-time) column is unused by the count and phase searches.
-use super::Audio;
+use super::Mix;
 use crate::analysis::numeric::{half, median};
 use crate::analysis::plan::Plan;
 
@@ -153,12 +153,12 @@ fn turn(a: &[f64], b: &[f64]) -> f64 {
     if q > 1e-12 { 1. - dot(a, b) / q } else { 0. }
 }
 
-pub(super) fn ticks(audio: Audio<'_>, clock: &[f64], cancel: &dyn Fn() -> bool) -> Option<Vec<Tick>> {
-    let dec = (audio.rate as usize / 21000).max(1);
-    let sr = audio.rate as f64 / dec as f64;
+pub(super) fn ticks(mix: Mix<'_>, clock: &[f64], cancel: &dyn Fn() -> bool) -> Option<Vec<Tick>> {
+    let dec = (mix.audio.rate as usize / 21000).max(1);
+    let sr = mix.audio.rate as f64 / dec as f64;
     let hop = (sr * 0.01).round_ties_even() as usize;
     let n = 1usize << (sr * 0.046).log2().round_ties_even() as usize;
-    let x: Vec<_> = audio.samples.chunks_exact(dec * audio.channels).map(|chunk| chunk.iter().sum::<f32>() / chunk.len() as f32).collect();
+    let x = mix.mono(dec, cancel)?;
     let spec = table::<48>(&x, sr, hop, n, edge, cancel)?;
     let tone = table::<144>(&x, sr, hop * 8, n * 4, |j| 55. * 2f64.powf((j as f64 - 0.5) / 24.), cancel)?;
     drop(x);

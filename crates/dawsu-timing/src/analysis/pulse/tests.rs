@@ -20,12 +20,12 @@ fn clicks() -> Features {
 #[test]
 fn response_and_motion() {
     let q = clicks();
-    let y = image(q.n, &q.t, &q.w, 5., 1.45, 0.22);
+    let y = image(q.n, &q.t, &q.w, 5., 1.45, 0.22, &|| false).unwrap();
     for (v, w) in y[99..102].iter().zip([0.29412319, 0.28946221, 0.27600527]) {
         assert!((v - w).abs() < 1e-8);
     }
     let u: Vec<_> = q.t[..7].iter().map(|t| t - 5.).collect();
-    assert_eq!(fit(q.n, &q.t, &q.w, &u), [100., 424., 743., 1062., 1381., 1703., 2025.]);
+    assert_eq!(fit(q.n, &q.t, &q.w, &u, &|| false).unwrap(), [100., 424., 743., 1062., 1381., 1703., 2025.]);
 }
 #[test]
 fn reference_path() {

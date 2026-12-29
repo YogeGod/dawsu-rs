@@ -136,7 +136,7 @@ pub(crate) fn track(q: &Features, cancel: &dyn Fn() -> bool) -> Option<Path> {
         return None;
     }
     let (t, w) = front::combine(q);
-    let ctx = Context { q, cancel, hue, grid: pool_grid(q), peaks: maximum(&q.s, 23), response: image(q.n, &t, &w, 5., 1.45, 0.22) };
+    let ctx = Context { q, cancel, hue, grid: pool_grid(q), peaks: maximum(&q.s, 23), response: image(q.n, &t, &w, 5., 1.45, 0.22, cancel)? };
     let (path, x) = ctx.infer(anchors)?;
     let original = path.coarse.clone();
     let mut path = ctx.choose(path, &x)?;
@@ -144,7 +144,7 @@ pub(crate) fn track(q: &Features, cancel: &dyn Fn() -> bool) -> Option<Path> {
         return None;
     }
     let free = ctx.search(&[], Direction::Free, &[])?;
-    let y = image(q.n, &q.t, &q.w, 4., 1.55, 0.12);
+    let y = image(q.n, &q.t, &q.w, 4., 1.55, 0.12, cancel)?;
     let alt = fine::optimize(&free, &y, true, cancel)?;
     let primary = if original == path.coarse { x } else { ctx.fit(&path.coarse)? };
     if let Some(joined) = switches::change(&ctx, &primary, &alt) {

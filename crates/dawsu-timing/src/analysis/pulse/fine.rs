@@ -2,9 +2,12 @@
 const WIDTH: i64 = 23;
 const M: usize = 47;
 
-pub(crate) fn image(n: usize, t: &[f64], w: &[f64], sigma: f64, power: f64, subtract: f64) -> Vec<f64> {
+pub(crate) fn image(n: usize, t: &[f64], w: &[f64], sigma: f64, power: f64, subtract: f64, cancel: &dyn Fn() -> bool) -> Option<Vec<f64>> {
     let mut y = vec![0_f64; n];
-    for (&time, &weight) in t.iter().zip(w) {
+    for (i, (&time, &weight)) in t.iter().zip(w).enumerate() {
+        if i % 512 == 0 && cancel() {
+            return None;
+        }
         let g = (weight - subtract).clamp(0., 1.3).powf(power);
         let start = ((time - 28.) as usize).min(n);
         let stop = ((time + 29.) as usize).min(n);
@@ -13,10 +16,10 @@ pub(crate) fn image(n: usize, t: &[f64], w: &[f64], sigma: f64, power: f64, subt
             *v = v.max(g * (0.75 * (-0.5 * a).exp() + 0.25 / (1. + a * 0.1)));
         }
     }
-    y
+    Some(y)
 }
-pub(crate) fn fit(n: usize, t: &[f64], w: &[f64], coarse: &[f64]) -> Vec<f64> {
-    optimize(coarse, &image(n, t, w, 5., 1.45, 0.22), false, &|| false).unwrap_or_default()
+pub(crate) fn fit(n: usize, t: &[f64], w: &[f64], coarse: &[f64], cancel: &dyn Fn() -> bool) -> Option<Vec<f64>> {
+    optimize(coarse, &image(n, t, w, 5., 1.45, 0.22, cancel)?, false, cancel)
 }
 
 pub(super) fn optimize(coarse: &[f64], y: &[f64], free: bool, cancel: &dyn Fn() -> bool) -> Option<Vec<f64>> {

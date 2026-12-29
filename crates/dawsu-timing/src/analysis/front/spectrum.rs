@@ -21,13 +21,13 @@ impl Spectrum<'_> {
 
     // Read only samples needed by this batch, retaining all ten zero crossings
     // on both sides of the resampling filter and its global sample phase.
-    fn channel(&self, ch: usize, start: usize, end: usize) -> (usize, Vec<f32>) {
+    fn channel(&self, ch: usize, start: usize, end: usize, cancel: &dyn Fn() -> bool) -> Option<(usize, Vec<f32>)> {
         let lo = start.saturating_sub(10);
         let hi = (end + 10).min(self.frames);
         let channels = self.audio.channels;
         let segment = &self.audio.samples[lo * self.decay * channels..(hi * self.decay).min(self.audio.frames()) * channels];
         let x: Vec<_> = segment.iter().skip(ch).step_by(channels).copied().collect();
-        (lo, if self.decay == 1 { x } else { resample(&x, 1, self.decay) })
+        Some((lo, if self.decay == 1 { x } else { resample(&x, 1, self.decay, cancel)? }))
     }
 
     fn magnitudes(&self, indices: std::ops::Range<usize>, step: usize, win: &[f32], cancel: &dyn Fn() -> bool) -> Option<Vec<f32>> {
@@ -43,7 +43,7 @@ impl Spectrum<'_> {
             if cancel() {
                 return None;
             }
-            let (offset, x) = self.channel(ch, start, end);
+            let (offset, x) = self.channel(ch, start, end, cancel)?;
             for (i, row) in indices.clone().zip(power.chunks_exact_mut(bins)) {
                 if i % 64 == 0 && cancel() {
                     return None;

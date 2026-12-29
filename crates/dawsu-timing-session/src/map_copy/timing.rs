@@ -43,7 +43,14 @@ pub(super) fn grid(file: &OsuFile, lines: &[Line], shift: f64) -> Result<(Vec<Li
     let extension = earliest.filter(|&t| t < first.time_ms);
     if let Some(t) = extension {
         let bar = first.beat_ms * f64::from(first.meter);
-        first.time_ms -= ((first.time_ms - t) / bar).ceil() * bar;
+        // Extend from the exact anchor. Rounding up must never leave the
+        // earliest fractional transition before the new leader.
+        let anchor = lines[0].time_ms - shift - offset;
+        let exact = anchor - ((anchor - t) / bar).ceil() * bar;
+        first.time_ms = exact.round().min(t.floor());
+        if first.time_ms.abs() > i32::MAX as f64 {
+            return Err("The extended first bar is outside the osu! time range.".into());
+        }
     }
     Ok((result, extension.is_some()))
 }
@@ -92,7 +99,11 @@ impl State {
 
 fn initial(default: State, points: &[TimingPoint]) -> State {
     // The first sample applies backwards. Kiai and SV start at the actual point.
-    let Some(first) = points.first() else { return default };
+    let Some(first) = points.first() else {
+        // With no control points lazer uses Normal at full volume. General
+        // supplies omitted fields only when an actual timing row exists.
+        return State { bank: 1, index: 0, volume: 100, ..default };
+    };
     let first = points.get(1).filter(|next| next.time() == first.time()).unwrap_or(first);
     State { effects: 0, speed: Some(-100.), ..default.at(first) }
 }
@@ -126,7 +137,7 @@ pub(super) fn rewrite(file: &OsuFile, lines: &[Line]) -> Result<Vec<u8>, String>
     let default = State::defaults(file)?;
     if file.timing_points().is_empty() {
         let mut seeded = file.clone();
-        seeded.insert_green_line(&default.red(&lines[0]));
+        seeded.insert_green_line(&initial(default, &[]).red(&lines[0]));
         return rewrite_nonempty(&seeded, lines, default);
     }
     rewrite_nonempty(file, lines, default)

@@ -126,7 +126,11 @@ impl TimingApp {
             }
             ui.separator();
             for speed in [0.25, 0.5, 0.75, 1.] {
-                if ui.add(Button::new(format!("{}%", (speed * 100.) as u32)).selected(self.speed == speed)).clicked() {
+                if ui.add(Button::new(format!("{}%", (speed * 100.) as u32)).selected(self.speed == speed)).clicked() && self.speed != speed {
+                    let old_hint = self.hint.take();
+                    if self.session.message == Self::tap_message(old_hint) {
+                        self.session.message.clear();
+                    }
                     self.speed = speed;
                     self.session.player.set_speed(speed);
                 }
@@ -175,8 +179,10 @@ impl TimingApp {
     }
     fn tap(&mut self, ctx: &egui::Context) {
         self.hint = self.session.tap(ctx.input(|i| i.time));
-        self.session.message =
-            self.hint.map_or_else(|| "Keep tapping along to the beat.".into(), |bpm| format!("Tapped {bpm:.2} BPM. Choose Use tap to set the tempo."));
+        self.session.message = Self::tap_message(self.hint);
+    }
+    fn tap_message(hint: Option<f64>) -> String {
+        hint.map_or_else(|| "Keep tapping along to the beat.".into(), |bpm| format!("Tapped {bpm:.2} BPM. Choose Use tap to set the tempo."))
     }
     fn downbeat(&mut self) {
         self.session.edit(Edit::Downbeat { at_ms: self.session.player.position_ms() });

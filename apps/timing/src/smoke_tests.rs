@@ -227,3 +227,201 @@ fn copy_warning_and_extension_are_specific_to_the_projected_map() {
     let _ = h.get_by_label("1 of 3 sliders may change duration or tail sounds. Hit object starts stay fixed.");
     let _ = h.get_by_label("The .osz and Copy red lines keep the first point at 1333 ms.");
 }
+
+fn wait_for_ui(h: &mut Harness<'_, TimingApp>, done: impl Fn(&TimingApp) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        h.step();
+        let app = h.state();
+        assert!(app.session.error.is_none(), "{:?}", app.session.error);
+        if done(app) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "Timed out: {}", app.session.message);
+        std::thread::yield_now();
+    }
+}
+
+fn open_via_picker(profile: PathBuf, path: PathBuf, expected: [f64; 2]) -> Harness<'static, TimingApp> {
+    let mut h = harness_at([1440., 810.], false, profile);
+    h.state_mut().reply_to_picker(shell::Pick::Song, path);
+    wait_for_ui(&mut h, |app| app.session.song.is_some());
+    h.state_mut().session.cancel();
+    h.run();
+    let session = &h.state().session;
+    let doc = session.song.as_ref().unwrap();
+    assert_eq!(doc.source.map_lines.iter().map(|line| line.time_ms).collect::<Vec<_>>(), expected);
+    assert_eq!(doc.sheet.lines.iter().map(|line| line.time_ms - session.shift_ms).collect::<Vec<_>>(), expected);
+    h
+}
+
+fn save_via_picker(h: &mut Harness<'_, TimingApp>, kind: shell::Pick, path: &std::path::Path, label: &str) {
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::S);
+    wait_for_ui(h, |app| app.preview.as_ref().is_some_and(|p| p.impact.is_some()));
+    h.state().preview.as_ref().unwrap().impact.as_ref().unwrap().as_ref().unwrap();
+    h.run();
+    assert!(!h.get_by_label(label).accesskit_node().is_disabled());
+    // Supply the native dialog's result without opening a window.
+    h.state_mut().reply_to_picker(kind, path.to_owned());
+    wait_for_ui(h, |app| app.preview.is_none() && !app.session.saving() && path.is_file());
+    h.run();
+}
+
+#[test]
+fn later_saves_both_outputs_and_reopens_the_copy_without_a_draft() {
+    use std::fs;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = env::temp_dir().join(format!("timing-roundtrip-{}-{stamp}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let set = root.join("set");
+    fs::create_dir(&set).unwrap();
+    let audio = set.join("taps.ogg");
+    let bytes = include_bytes!("../../../tests/fixtures/audio-oracle/vorbis.ogg");
+    fs::write(&audio, bytes).unwrap();
+    let original = set.join("Pulse [Hard].osu");
+    let copy = set.join("Pulse [Timing].osu");
+    let archive = root.join("Pulse.osz");
+    let map = "osu file format v14
+
+[General]
+AudioFilename: taps.ogg
+SampleSet: Normal
+Mode: 0
+
+[Metadata]
+Title:Two tempo check
+Artist:Timing test
+Creator:dawsu!
+Version:Hard
+BeatmapID:3412
+BeatmapSetID:-1
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:5
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[Events]
+
+[TimingPoints]
+477,500,4,1,0,60,1,0
+2477,-100,4,2,1,80,0,0
+10477,400,4,1,0,80,1,0
+
+[HitObjects]
+100,100,977,1,0,0:0:0:0:
+100,150,2477,2,0,L|240:150,1,140
+200,175,10477,1,4,0:0:0:0:
+245,280,11277,1,0,0:0:0:0:
+";
+    fs::write(&original, map).unwrap();
+    let mut h = open_via_picker(root.join("edit"), original.clone(), [477., 10477.]);
+    h.get_by_label("Later").click();
+    h.run();
+    save_via_picker(&mut h, shell::Pick::Map, &copy, "Save as .osu...");
+    let saved = fs::read_to_string(&copy).unwrap();
+    let (header, objects) = saved.split_once("[HitObjects]").unwrap();
+    assert_eq!(objects, map.split_once("[HitObjects]").unwrap().1);
+    let reds = header
+        .split_once("[TimingPoints]")
+        .unwrap()
+        .1
+        .lines()
+        .filter(|row| row.split(',').nth(6) == Some("1"))
+        .map(|row| row.split_once(',').unwrap().0.parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(reds, [478., 10478.]);
+    save_via_picker(&mut h, shell::Pick::Archive, &archive, "New .osz...");
+    let packed = fs::read(archive).unwrap();
+    assert!(packed.starts_with(b"PK\x03\x04"));
+    for entry in [b"Timing.osu".as_slice(), b"audio.ogg".as_slice()] {
+        assert!(packed.windows(entry.len()).any(|part| part == entry));
+    }
+    drop(h);
+    drop(open_via_picker(root.join("reopen"), copy, [478., 10478.]));
+    assert_eq!(fs::read_to_string(original).unwrap(), map);
+    assert_eq!(fs::read(audio).unwrap(), bytes.as_slice());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn failed_archive_keeps_metadata_until_the_same_path_is_reopened() {
+    use std::{
+        fs,
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+    let mut h = harness([1280., 720.], false);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let dir = env::temp_dir().join(format!("timing-retry-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let map = dir.join("Song.osu");
+    fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/oracle-cases/before-first-line.osu"), &map).unwrap();
+    fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/audio-oracle/xing-tagged.mp3"), dir.join("audio.mp3")).unwrap();
+    open_staged(&mut h.state_mut().session, map.clone(), false);
+    h.run();
+    let source = h.state().session.song.as_ref().unwrap().source.clone();
+    h.state_mut().open_preview();
+    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
+    let p = h.state_mut().preview.as_mut().unwrap();
+    p.artist = "Retry artist".into();
+    p.title = "Retry title".into();
+    let forbidden = dir.join("inside.osz");
+    h.state_mut().reply_to_picker(shell::Pick::Archive, forbidden.clone());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while h.state().session.error.is_none() {
+        h.step();
+        assert!(Instant::now() < deadline);
+    }
+    assert!(h.state().session.error.as_deref().unwrap().contains("outside"));
+    assert!(!forbidden.exists());
+    // The bottom panel uses the previous frame's height when placing the new error row.
+    h.step();
+    h.run();
+    h.get_by_label("Dismiss").click();
+    h.run();
+    assert!(h.state().session.error.is_none(), "Dismiss left the export error active");
+    assert!(h.query_by_label("Dismiss").is_none());
+    h.get_by_label("Export...").click();
+    h.run();
+    assert!(h.state().preview.is_some(), "Export did not reopen the preview");
+    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
+    let p = h.state().preview.as_ref().unwrap();
+    assert_eq!((p.artist.as_str(), p.title.as_str()), ("Retry artist", "Retry title"));
+    h.get_by_label("Close").click();
+    h.run();
+    h.state_mut().reply_to_picker(shell::Pick::Song, map.clone());
+    wait_for_ui(&mut h, |app| app.session.song.as_ref().is_some_and(|doc| !Arc::ptr_eq(&source, &doc.source)));
+    h.state_mut().session.cancel();
+    h.state_mut().open_preview();
+    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
+    let p = h.state().preview.as_ref().unwrap();
+    assert_eq!((&p.artist, &p.title), (&source.artist, &source.title));
+    drop(h);
+    fs::remove_file(map).unwrap();
+    fs::remove_file(dir.join("audio.mp3")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn switching_speed_discards_the_tap_suggestion() {
+    let mut h = harness([1280., 720.], false);
+    h.get_by_label("Try example").click();
+    h.run();
+    h.state_mut().hint = Some(120.);
+    h.state_mut().session.message = "Tapped 120.00 BPM. Choose Use tap to set the tempo.".into();
+    h.get_by_label("50%").click();
+    h.run();
+    assert_eq!(h.state().speed, 0.5);
+    assert_eq!(h.state().hint, None);
+    assert!(!h.state().session.message.contains("Use tap"));
+    h.state_mut().hint = Some(100.);
+    h.state_mut().session.message = "Saved.".into();
+    h.get_by_label("75%").click();
+    h.run();
+    assert_eq!(h.state().hint, None);
+    assert_eq!(h.state().session.message, "Saved.");
+}

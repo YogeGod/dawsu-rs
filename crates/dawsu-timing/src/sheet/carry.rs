@@ -107,10 +107,17 @@ impl Sheet {
             if w >= stop {
                 return Err("Move this beat before the next tempo change.".into());
             }
-            if let Some(t) = after.filter(|&t| t <= stop) {
+            let anchor = self.lines[first].time_ms;
+            if let Some(t) = after.filter(|&t| t <= stop && (t - anchor).abs() > EPS) {
                 self.split(Beat { time_ms: t, ..beats[beat_index(&beats, t)?] })
             }
-            self.lines[first].time_ms += delta;
+            if after.is_some_and(|t| t <= anchor + EPS) {
+                // The backward grid now starts at the later mark. Give the
+                // dragged pickup its own phase without translating that mark.
+                self.split(Beat { time_ms: w, ..b });
+            } else {
+                self.lines[first].time_ms += delta;
+            }
             return Ok(format!("Beat anchored at {w:.2} ms. Drag another beat to set the tempo."));
         };
         let a = beat_index(&beats, u)?;

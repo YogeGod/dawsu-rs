@@ -50,11 +50,11 @@ fn fixed(q: &Features, eq: &(Vec<f64>, Vec<f64>), coarse: &[f64], anchor: Option
     if cancel() || !valid(coarse) {
         return None;
     }
-    let x = pulse::fit(q.n, &eq.0, &eq.1, coarse);
+    let x = pulse::fit(q.n, &eq.0, &eq.1, coarse, cancel)?;
     if cancel() || !valid(&x) {
         return None;
     }
-    let image = pulse::image(q.n, &eq.0, &eq.1, 4., 1.35, 0.15);
+    let image = pulse::image(q.n, &eq.0, &eq.1, 4., 1.35, 0.15, cancel)?;
     if image.is_empty() {
         return None;
     }

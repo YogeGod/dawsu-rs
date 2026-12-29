@@ -1,6 +1,6 @@
 //! S1 reading.py. The phase search runs separately on each stretch of one count.
 use super::{
-    Audio, Line, Margin, best, gap,
+    Line, Margin, Mix, best, gap,
     tables::{self, Tick},
 };
 use crate::analysis::numeric::{mean, median};
@@ -162,10 +162,10 @@ fn phases(y: &[Tick], n: usize) -> Vec<f64> {
     strength
 }
 
-pub(super) fn choose(audio: Audio<'_>, lines: &[Line], cancel: &dyn Fn() -> bool) -> Option<(Vec<f64>, bool, Vec<Margin>)> {
-    let end = audio.duration_ms();
+pub(super) fn choose(mix: Mix<'_>, lines: &[Line], cancel: &dyn Fn() -> bool) -> Option<(Vec<f64>, bool, Vec<Margin>)> {
+    let end = mix.audio.duration_ms();
     let g = lattice(lines, end)?;
-    let mut y = tables::ticks(audio, &g.clock, cancel)?;
+    let mut y = tables::ticks(mix, &g.clock, cancel)?;
     let edges = blocks(&g);
     let mut column = Vec::with_capacity(y.len());
     for j in 0..19 {
