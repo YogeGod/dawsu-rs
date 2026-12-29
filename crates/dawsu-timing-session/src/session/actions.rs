@@ -154,7 +154,7 @@ impl Session {
             return None;
         }
         self.sync_tap_clock();
-        let (_, playing, speed) = self.tap_clock;
+        let (_, _, playing, speed) = self.tap_clock;
         let rate = if playing { speed } else { 1. };
         if let Some(last) = self.taps.last() {
             let dt = (now_seconds - last) * rate;

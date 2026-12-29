@@ -261,6 +261,19 @@ fn map_replacement_refuses_an_anchor_too_close_to_a_lock_without_changing_histor
 }
 
 #[test]
+fn playing_seek_restarts_taps_before_the_next_poll() {
+    let mut s = Session::silent(folder());
+    s.demo();
+    s.player.play(true);
+    assert_eq!(s.tap(1.), None);
+    assert_eq!(s.tap(1.5), None);
+    s.seek(8500.);
+    assert_eq!(s.tap(1.9), None);
+    assert_eq!(s.tap(2.3), None);
+    assert!((s.tap(2.7).unwrap() - 150.).abs() < 1e-6);
+}
+
+#[test]
 fn taps_use_song_time_and_restart_on_transport_changes() {
     let mut s = Session::silent(folder());
     s.demo();

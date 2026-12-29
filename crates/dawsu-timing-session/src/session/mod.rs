@@ -62,7 +62,7 @@ pub struct Session {
     revision: u64,
     range: Option<(f64, f64)>,
     taps: Vec<f64>,
-    tap_clock: (u64, bool, f64),
+    tap_clock: (u64, u64, bool, f64),
 }
 
 impl Session {
@@ -107,7 +107,7 @@ impl Session {
             revision: 0,
             range: None,
             taps: vec![],
-            tap_clock: (0, false, 1.),
+            tap_clock: (0, 0, false, 1.),
         }
     }
 
