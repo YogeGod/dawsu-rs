@@ -167,7 +167,7 @@ fn take_last_exports(request: &Request<'_>, plan: &Plan) -> Result<(), String> {
 /// For Revert to original, which also undoes an Export.
 fn record_difficulties(data: &Path, folder: &Path, plan: &Plan) -> Result<(), String> {
     for file in written_difficulties(plan) {
-        original_snapshot::record_map(data, &file.path, file.before.is_none())?;
+        original_snapshot::created::Write::new(file.before.as_deref(), &file.after).record(data, &file.path)?;
     }
     // Also when only sounds were written.
     recovery_set::update_records(data, folder)

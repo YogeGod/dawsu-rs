@@ -3,7 +3,7 @@ use crate::drum_library::{self, apply_persisted_mutes, bind_preset_lanes, read_a
 use crate::drum_view_snapshot::ViewBuildContext;
 use crate::presentation::{lane_header_rows, scene_lane_key};
 use crate::{Application, HsStarterMode};
-use dawsu_hitsounding::drums::{BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, read_dawsudrum};
+use dawsu_hitsounding::drums::{AUTO_DETECTED_KIT_ID, BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, DrumRow, default_note, read_dawsudrum};
 use std::{collections::HashSet, path::Path};
 
 impl DrumView {
@@ -45,6 +45,31 @@ impl DrumView {
         let doc = app.document().ok_or("Open a difficulty first.")?;
         let kit = self.kit_for(doc).ok_or("Open a drum map first.")?;
         drum_library::export_map_to_path(&kit.preset, app.data_root(), path)
+    }
+
+    /// A difficulty was opened. When unsaved hits were dropped since its drum map was cached, its
+    /// rows are on other lanes there than in the session file, which has those of the saved hits.
+    fn forget_dropped_lanes(&mut self, app: &Application) {
+        let Some(path) = app.document().map(|doc| doc.path.clone()) else { return };
+        let Some(mut saved) = app.saved_drum_map().0.and_then(|json| read_dawsudrum(json).ok()) else { return };
+        saved.audio = Vec::new();
+        let is_virtual = |lane: &Option<String>| {
+            lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")).is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX))
+        };
+        // Rows on an old `vst-drum-*` lane move on open, and the session file has that only later.
+        let is_stale = |kit: &Kit| {
+            let moved = |old: &DrumRow| !is_virtual(&old.lane) && kit.preset.rows.iter().any(|row| row.id == old.id && row.lane != old.lane);
+            kit.preset.id == saved.id && saved.rows.iter().any(moved)
+        };
+        if self.per_diff.get(&path).is_some_and(is_stale) {
+            self.per_diff.remove(&path);
+        }
+        // Default Hitsounding shows its own drum map and keeps this one for later.
+        if let Some(Some(kit)) = self.default_mode_saved_kit.get_mut(&path)
+            && is_stale(kit)
+        {
+            kit.preset = saved.clone();
+        }
     }
 
     /// Runs whenever the open document generation, edit history, or attached Drum VST3 changes:
@@ -102,6 +127,9 @@ impl DrumView {
         self.last_generation = generation;
         self.last_history_version = history_version;
         self.last_drum_vst_id = attached_vst;
+        if std::mem::replace(&mut self.last_open, app.doc_session.opens) != app.doc_session.opens {
+            self.forget_dropped_lanes(app);
+        }
         if let Some((path, starter_mode)) = app.document().map(|doc| (doc.path.clone(), doc.starter_mode)) {
             if !self.per_diff.contains_key(&path)
                 && let (Some(saved_json), saved_enabled) = app.saved_drum_map()
@@ -205,7 +233,7 @@ impl DrumView {
             let clip = app.playback.samples.get(&key)?;
             app.playback.drum_sounds.get(&key).filter(|s| s.matches(clip))
         };
-        let preset = crate::drum_classify::auto_detect_drum_map_with_counts(
+        let mut preset = crate::drum_classify::auto_detect_drum_map_with_counts(
             &lanes,
             |id| app.lane_clip(id),
             &hit_counts_for(doc),
@@ -220,9 +248,24 @@ impl DrumView {
             },
             |lane, clip| prepared(lane).map_or_else(|| dawsu_sample_analysis::drum_classify::extract_features(clip), |s| s.features),
         );
+        preset.id = self.detected_id(expected_map, &preset.name, app.project_id());
         self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
         self.bump_revision();
         Ok(())
+    }
+
+    /// The id for the drum map that Auto-detect made for this difficulty: the one it had before, else
+    /// a new one. The preferences keep a row's own default under it, so no two detected maps share one.
+    fn detected_id(&mut self, map: &Path, name: &str, project: Option<&str>) -> String {
+        let own = |kit: &&Kit| kit.preset.name == name && !self.library.contains_id(&kit.preset.id);
+        let shown = || self.per_diff.get(map).filter(own).map(|kit| kit.preset.id.clone());
+        let id = match self.detected_ids.get(map).cloned().or_else(shown) {
+            Some(id) if id == AUTO_DETECTED_KIT_ID => defaults::detected_key(map, project),
+            Some(id) => id,
+            None => self.library.next_guid(&HashSet::new()),
+        };
+        self.detected_ids.insert(map.to_path_buf(), id.clone());
+        id
     }
 
     pub fn set_auto_detect(&mut self, app: &mut Application, expected_map: &Path, on: bool) -> Result<(), String> {

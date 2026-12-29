@@ -101,7 +101,8 @@ impl Application {
         let Some(document) = self.doc_session.document.as_ref() else { return };
         let options = document.export_choices().cloned().unwrap_or_default().options(targets);
         let own = OwnChoices { skip_unknown: true, ..OwnChoices::default() };
-        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), own, ..options };
+        // As the Save wrote it, like `drawn`.
+        let options = document.silent_hitnormals.export(ExportOptions { own, ..options });
         let source = Source { hits: drawn, version: saved.version, ..Source::from_document(document) };
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
         let step = Step::Checking(self.export_check(source, &options).start());
@@ -197,7 +198,7 @@ impl Application {
 
     /// Starts the write of a finished check. False when every difficulty already is as planned.
     fn write_after_save(&mut self, checked: Previewed, options: &ExportOptions) -> Result<(Exported, bool), String> {
-        let (mut plan, copies, held, _, _, stamp) = checked;
+        let (mut plan, copies, held, _, _, stamp, _) = checked;
         if let Some(reason) = failed_check(&plan) {
             return Err(reason);
         }

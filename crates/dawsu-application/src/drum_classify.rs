@@ -159,11 +159,11 @@ pub(crate) fn auto_detect_drum_map_with_counts(
         }
     }
 
-    DrumMap { id: "d0000000-0000-4000-8000-000000000001".into(), name: "Auto-detected kit".into(), rows, audio: Vec::new() }
+    DrumMap { id: dawsu_hitsounding::drums::AUTO_DETECTED_KIT_ID.into(), name: "Auto-detected kit".into(), rows, audio: Vec::new() }
 }
 
 fn row_guid(n: u64) -> String {
-    format!("d0000001-0000-4000-8000-{n:012x}")
+    format!("{}{n:012x}", dawsu_hitsounding::drums::DETECTED_ROW_PREFIX)
 }
 
 #[cfg(test)]

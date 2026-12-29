@@ -36,6 +36,8 @@ pub(crate) struct PendingSave {
     pub(crate) plan: PreparedSave,
     pub(crate) project: Option<project::Project>,
     pub(crate) settings: Option<project::SessionSettings>,
+    /// The look at the mapset that a refused Save brings up to date, when new samples wait.
+    pub(crate) others: Option<crate::pending::Others>,
 }
 
 impl PendingSave {
@@ -51,6 +53,9 @@ impl PendingSave {
             }
             crate::export::transaction::save(&self.data_root, self.plan, &mut self.project, cancel)
         });
+        if let Some(others) = self.others.as_ref().filter(|_| result.is_err()) {
+            others.look();
+        }
         let checked_save = result.as_ref().ok().and_then(|report| self.last_saves.after_write(&path, self.hs, report, noted, &diagnostics, cancel));
         JobResult::Save {
             job: SaveJob {

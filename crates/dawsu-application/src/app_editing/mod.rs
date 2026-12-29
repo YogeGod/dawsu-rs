@@ -1,5 +1,6 @@
 mod named_backing;
 mod pointer;
+mod slot;
 mod strokes;
 mod target;
 
@@ -190,44 +191,7 @@ impl Application {
                 return Ok(());
             }
             let staged = stage(unsaved, &source)?;
-            let target_name = format!("{}.{}", crate::lane_name(&target_lane), staged.ext);
-            let before_snap = crate::document::SlotOverwriteSnapshot {
-                name: target_name.clone(),
-                lane: target_lane.clone(),
-                pending: self.doc_session.document.as_ref().and_then(|d| d.pending.get(&target_name).cloned()),
-                clip: self.clip_for_lane(&target_lane).cloned(),
-            };
-            let replacement = self.stage_backing_in_slot(&target_lane, staged)?;
-            let after_snap = crate::document::SlotOverwriteSnapshot {
-                name: target_name,
-                lane: replacement.clone(),
-                pending: self
-                    .doc_session
-                    .document
-                    .as_ref()
-                    .and_then(|d| d.pending.get(&format!("{}.{raw_ext}", crate::lane_name(&replacement))).cloned())
-                    .or_else(|| self.doc_session.document.as_ref().and_then(|d| d.pending.get(&before_snap.name).cloned())),
-                clip: self.clip_for_lane(&replacement).cloned(),
-            };
-            let (old_evicted, old_global) = {
-                let doc = self.doc_session.document.as_ref().expect("open document");
-                let ev = doc.composer.history.evicted();
-                (ev, ev.saturating_add(doc.composer.history.position() as u64))
-            };
-            if member_lanes != [replacement.clone()] {
-                self.swap_member_lanes(&member_lanes, &replacement);
-            } else {
-                let doc = self.doc_session.document.as_mut().expect("open document");
-                let _ = doc.composer.history.apply::<(), ()>("Replace sample", true, |_| Ok(()));
-            }
-            {
-                let doc = self.doc_session.document.as_mut().expect("open document");
-                doc.slot_overwrite_history.retain(|&step, _| step > old_evicted && step <= old_global);
-                let new_evicted = doc.composer.history.evicted();
-                let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
-                doc.slot_overwrite_history.retain(|&step, _| step > new_evicted);
-                doc.slot_overwrite_history.insert(new_global, (before_snap, after_snap));
-            }
+            let replacement = self.replace_in_slot(&member_lanes, &logical_owned, &target_lane, staged)?;
             let composer = &self.doc_session.document.as_ref().expect("open document").composer;
             self.editor_view.active_lane =
                 composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
@@ -267,7 +231,7 @@ impl Application {
                 _ => self.stage_backing(&primary_lane, staged)?,
             }
         };
-        self.swap_member_lanes(&member_lanes, &replacement);
+        self.swap_member_lanes(&member_lanes, &replacement, None);
         let composer = &self.doc_session.document.as_ref().expect("open document").composer;
         self.editor_view.active_lane =
             composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
@@ -350,7 +314,7 @@ impl Application {
             Some(stem) => self.stage_backing_named(&stem, staged)?,
             None => self.stage_backing_with_policy(&logical, staged, true)?,
         };
-        self.swap_member_lanes(member_lanes, &replacement);
+        self.swap_member_lanes(member_lanes, &replacement, None);
         Ok(replacement)
     }
 
@@ -372,7 +336,7 @@ impl Application {
 
     /// Moves the hits of `member_lanes` onto `replacement` in one composer step, hiding the
     /// merged secondaries.
-    fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity) {
+    fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity, step: Option<&str>) {
         let primary_lane = member_lanes[0].clone();
         let secondaries: Vec<SampleIdentity> = member_lanes.iter().filter(|l| *l != &primary_lane).cloned().collect();
         let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
@@ -391,7 +355,7 @@ impl Application {
             })
             .collect::<Vec<_>>();
         let tx_label = if secondaries.is_empty() { "Replace lane sample" } else { "Replace drum sample" };
-        composer.apply(tx_label, |hits| {
+        composer.apply(step.unwrap_or(tx_label), |hits| {
             hits.replace_lane(&primary_lane, replacement.clone());
             for sec in &secondaries {
                 let moves: Vec<_> = hits

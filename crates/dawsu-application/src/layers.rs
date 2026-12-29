@@ -43,7 +43,20 @@ pub(super) fn create_backing(
 ) -> Result<String, String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
-    let (mut indexes, references) = reservations(root, &files)?;
+    let reserved = reservations(root, &files)?;
+    backing_name(document, lane, extension, bytes, (allow_index_one, drum), &files, reserved)
+}
+
+/// [`create_backing`] with the `files` of the mapset and what its difficulties reserve already read.
+pub(super) fn backing_name(
+    document: &Document,
+    lane: &SampleIdentity,
+    extension: &str,
+    bytes: &[u8],
+    (allow_index_one, drum): (bool, bool),
+    files: &[String],
+    (mut indexes, references): (BTreeSet<u32>, BTreeSet<String>),
+) -> Result<String, String> {
     let references = backing_names(document, references, extension);
     if !drum {
         indexes.extend(document.pending.taken_indexes());
@@ -58,13 +71,13 @@ pub(super) fn create_backing(
                     indexes.insert(index.get());
                 }
             }
-            next_numbered(document, &files, &indexes, set, sound, extension, allow_index_one, drum)?
+            next_numbered(document, files, &indexes, set, sound, extension, allow_index_one, drum)?
         }
         SampleIdentity::File(_) => {
             let hash = dawsu_foundation::digest::sha256_hex(bytes);
             (1..=u32::MAX)
                 .map(|i| format!("dawsu-sample-{}-{i}.{extension}", &hash[..12]))
-                .find(|name| !references.contains(&name.to_lowercase()) && find_case_insensitive(&files, name).is_none())
+                .find(|name| !references.contains(&name.to_lowercase()) && find_case_insensitive(files, name).is_none())
                 .ok_or("No safe sample name is available in this mapset.")?
         }
     };
@@ -271,6 +284,9 @@ pub(super) fn reservations_in<'a>(files: impl IntoIterator<Item = (&'a str, &'a 
         }
         let file = &read.file;
         if difficulty {
+            if let Some(song) = file.general("AudioFilename") {
+                reserved.remember_name(song.trim().trim_matches('"'));
+            }
             reserved.indexes.extend(file.timing_points().iter().filter_map(|point| point.sample_index()).filter(|index| *index > 0).map(|index| index as u32));
             for object in file.hit_objects() {
                 if let Some(sample) = object.hit_sample() {

@@ -99,7 +99,13 @@ impl Application {
             let crosses = |key: &u64| *key > start && *key <= end;
             // Nor does it tell what Apply did from what was changed by hand.
             let redoes_apply = history.steps()[from.min(to)..to].contains(&crate::base_layer::APPLY_STEP);
-            if redoes_apply || doc.drum_history.keys().any(crosses) || doc.kit_steps.keys().any(crosses) || doc.slot_overwrite_history.keys().any(crosses) {
+            let restores_slots = !doc.restored_slots.is_empty() && history.steps()[from.min(to)..from.max(to)].contains(&crate::drum_view::RESTORED);
+            if redoes_apply
+                || restores_slots
+                || doc.drum_history.keys().any(crosses)
+                || doc.kit_steps.keys().any(crosses)
+                || doc.slot_overwrite_history.keys().any(crosses)
+            {
                 for _ in 0..from.abs_diff(to) {
                     let result = if from > to { self.undo_with_layout() } else { self.redo_with_layout() };
                     if let Err(err) = result {

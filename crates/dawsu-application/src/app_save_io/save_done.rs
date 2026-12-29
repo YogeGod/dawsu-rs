@@ -44,6 +44,9 @@ impl Application {
                         d.files.dedup();
                     }
                     self.pending_published(&report.published_pending, &report.pending_kept);
+                    if let Some(doc) = self.doc_session.document.as_mut() {
+                        doc.pending.returned(&report.skin_returns, &mut doc.files);
+                    }
                     // The written difficulty replaces the timed copy, before the sweep.
                     self.drop_autosave();
                 }
@@ -70,6 +73,8 @@ impl Application {
                     d.sync_base = mixed.clone().unwrap_or_else(|| d.written.clone());
                     d.left_out = report.left_out;
                     d.silent_hitnormals = report.silent_hitnormals;
+                    d.silent_rows.mark_written(settings.as_ref());
+                    d.unsaved_lanes.save_wrote();
                     // The difficulty is written, even when a step below returns early.
                     self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
                         .then(|| recovery::Checkpoint::after_save(d, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));
@@ -113,6 +118,7 @@ impl Application {
                     settings.gain_recovery = project.settings.gain_recovery.clone();
                     settings.unwritten = project.settings.unwritten.clone();
                     settings.sound_sets = project.settings.sound_sets.clone();
+                    settings.silent_rows = self.doc_session.document.as_ref().and_then(|d| d.silent_rows.to_save());
                     if let Err(error) = project.save(settings) {
                         partial(self, "Difficulty saved. Session settings could not be saved.".into(), format!("Saving session settings: {error}"));
                         return false;
@@ -209,6 +215,9 @@ impl Application {
                 keysound_error.is_none()
             }
             Err(e) => {
+                if let Some(doc) = &mut self.doc_session.document {
+                    doc.unsaved_lanes.save_stopped();
+                }
                 self.show_notice_after(&e);
                 self.shell.error = Some(self.save_ended(then_export, &e));
                 self.shell.status = "Save did not complete; edits kept".into();

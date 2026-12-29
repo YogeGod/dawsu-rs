@@ -2,8 +2,8 @@
 //! mean: `dawsu-application` decides what goes in. Packing and opening use the same name checks
 //! and limits, so dawsu! never saves a project that it would refuse to open. Every call blocks.
 
-use crate::Error;
 use crate::osz::{OszLimits, collect, decode_entry_name, safe_name};
+use crate::{Error, empty_folders};
 use dawsu_foundation::digest::Sha256;
 use dawsu_foundation::safe_write::flush_to_disk;
 use std::collections::{BTreeMap, HashSet};
@@ -72,10 +72,24 @@ impl From<Error> for ArchiveError {
 /// Every plain file of a mapset folder as a relative `/` path, in byte order. Symlinks and
 /// dawsu!'s own working files are left out, as in an `.osz`.
 pub fn mapset_files(folder: &Path) -> Result<Vec<String>, Error> {
-    let mut files = Vec::new();
-    collect(folder, "", &mut files)?;
-    files.sort();
-    Ok(files)
+    Ok(mapset_tree(folder)?.files)
+}
+
+/// What a project holds of a mapset folder, as relative `/` paths in byte order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MapsetTree {
+    /// As [`mapset_files`] gives them.
+    pub files: Vec<String>,
+    /// The folders without any of those files. One inside another is listed alone: `Kicks/Deep`.
+    pub empty_folders: Vec<String>,
+}
+
+pub fn mapset_tree(folder: &Path) -> Result<MapsetTree, Error> {
+    let mut tree = MapsetTree::default();
+    collect(folder, "", &mut tree.files, &mut tree.empty_folders)?;
+    tree.files.sort();
+    tree.empty_folders.sort();
+    Ok(tree)
 }
 
 /// Files that are compressed already: packing them again costs time and saves nothing.
@@ -234,6 +248,13 @@ impl ProjectArchive {
 
     pub fn contains(&self, name: &str) -> bool {
         self.entries.contains_key(name)
+    }
+
+    /// Checks the names of folders that are to be made, empty, beside the files under `prefix`. They
+    /// count against the limits as entries do.
+    pub fn check_empty_folders(&self, prefix: &str, folders: &[String]) -> Result<(), ArchiveError> {
+        let files = self.names().filter_map(|name| name.strip_prefix(prefix));
+        Ok(empty_folders::check(files, folders, self.limits.max_entries.saturating_sub(self.entries.len()))?)
     }
 
     fn copy(&mut self, name: &str, to: &mut dyn Write, room: u64, target: &Path, cancel: &dyn Fn() -> bool) -> Result<String, ArchiveError> {

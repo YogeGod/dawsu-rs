@@ -7,10 +7,11 @@ impl Application {
         self.doc_session.document.as_ref()
     }
     pub fn has_dirty_beatmap(&self) -> bool {
-        self.has_unsaved_edits() || self.silent_switch_unsaved()
+        self.has_unsaved_edits() || self.silent_switch_unsaved() || self.silent_rows_unsaved()
     }
     /// Edits that only this session has. A flipped Silent hitnormals switch is not one: the
-    /// preferences keep it, so no recovery copy is needed and a reload loses nothing.
+    /// preferences keep it, so no recovery copy is needed and a reload loses nothing. Neither are
+    /// the drums picked for it, which the session has at once.
     pub(crate) fn has_unsaved_edits(&self) -> bool {
         self.doc_session.document.as_ref().is_some_and(|d| d.composer.dirty() || d.pending.has_overwrite())
     }

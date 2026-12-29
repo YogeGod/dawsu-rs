@@ -30,6 +30,8 @@ pub(crate) struct SlotOverwriteSnapshot {
     pub(crate) name: String,
     pub(crate) lane: dawsu_foundation::SampleIdentity,
     pub(crate) pending: Option<crate::pending::PendingFile>,
+    /// Undo can already be playing the skin while a saved file still occupies the slot.
+    pub(crate) returning_to_skin: bool,
     pub(crate) clip: Option<Arc<dawsu_audio::AudioClip>>,
 }
 
@@ -59,8 +61,10 @@ pub struct Document {
     pub difficulties: Vec<PathBuf>,
     pub(crate) hs_difficulties: Vec<PathBuf>,
     pub hs_mode: bool,
-    /// How the Silent hitnormals switch was at the last open or Save.
-    pub(crate) silent_hitnormals: bool,
+    /// Which hitnormals were to be silent at the last open or Save.
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
+    /// Which drums that switch is for.
+    pub(crate) silent_rows: crate::silent_rows::SilentRows,
     pub starter_mode: Option<crate::HsStarterMode>,
     pub(crate) compile_base: OsuFile,
     /// The hits as last written: the final compile input of the last Save, or the hits as opened.
@@ -96,6 +100,7 @@ pub struct Document {
     /// Save carries into the project: these only tell which rows wait in Add lane.
     pub(crate) export_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
     pub(crate) slot_overwrite_history: SlotOverwriteHistory,
+    pub(crate) restored_slots: Vec<crate::pending::return_to_skin::SavedSlot>,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
@@ -111,6 +116,8 @@ pub struct Document {
     /// job holds it too, so the mapset stays marked open until the job ends.
     pub(crate) presence: Option<Arc<pending::Presence>>,
     pub(crate) drum_map_json: Option<String>,
+    /// The drum rows whose hits moved with them since the last Save.
+    pub(crate) unsaved_lanes: crate::drum_view::UnsavedLanes,
     pub(crate) drum_view_enabled: Option<bool>,
 }
 
@@ -209,7 +216,8 @@ impl Document {
             difficulties,
             hs_difficulties,
             hs_mode: false,
-            silent_hitnormals: true,
+            silent_hitnormals: Default::default(),
+            silent_rows: Default::default(),
             starter_mode: None,
             lane_layout: None,
             deleted_samples: Default::default(),
@@ -221,6 +229,7 @@ impl Document {
             recovered_outputs: Default::default(),
             export_outputs: Default::default(),
             slot_overwrite_history: std::collections::BTreeMap::new(),
+            restored_slots: Vec::new(),
             volume_line_envelope: None,
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),
@@ -231,6 +240,7 @@ impl Document {
             pending_sets: Vec::new(),
             presence: None,
             drum_map_json: None,
+            unsaved_lanes: Default::default(),
             drum_view_enabled: None,
         })
     }

@@ -24,6 +24,53 @@ fn save_writes_only_the_pending_files_the_written_difficulty_plays() {
 }
 
 #[test]
+fn generate_verifies_only_the_pending_sources_it_actually_mixes() {
+    for used in [true, false] {
+        let scratch = Scratch::new("pending-mix-verify");
+        let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+            let normal = dawsu_hitsounding::MomentId(0);
+            hits.add_hit(normal, hitnormal(2));
+            hits.set_hit_volume(normal, &hitnormal(2), 40);
+        });
+        // Layers 2 and 3 share the same kept bytes. Use an independent file for the control.
+        let spare = app.doc_session.document.as_mut().unwrap().pending.add("spare.wav", &wave(321)).unwrap();
+        let name = if used { "normal-hitnormal2.wav" } else { "spare.wav" };
+        let file = app.document().unwrap().pending.get(name).unwrap();
+        assert_ne!(app.document().unwrap().pending.get("normal-hitnormal2.wav").unwrap().path, spare.path);
+        assert!(!file.overwrite);
+        std::fs::write(&file.path, wave(123)).unwrap();
+        let target = folder.join("other.osu");
+        let original = include_bytes!("../../../tests/project-fixture.osu");
+        std::fs::write(&target, original).unwrap();
+        let before = mapset(&folder);
+        for copy in [false, true] {
+            if copy {
+                app.copy_hitsounds(vec![target.canonicalize().unwrap()], Default::default());
+            } else {
+                app.generate();
+            }
+            wait(&mut app);
+            if used {
+                assert!(app.error().is_some_and(|e| e.contains(name)), "damaged mix source, copy {copy}: {:?}", app.error());
+                assert!(app.output_review().is_none());
+                app.clear_error();
+            } else {
+                assert_eq!(app.error(), None);
+                assert!(app.output_review().is_some());
+                app.save_export.output_review = None;
+            }
+        }
+        app.request_export_preview(crate::ExportOptions { base: true, ..Default::default() }).unwrap();
+        until(&mut app, "the preview", |a| !a.export_status().running && !a.export_status().waiting);
+        assert_eq!(app.export_status().error.is_some_and(|e| e.contains(name)), used, "{:?}", app.export_status().error);
+        assert_eq!(app.export_status().preview.is_some(), !used);
+        assert_eq!(mapset(&folder), before);
+        assert_eq!(std::fs::read(target).unwrap(), original);
+    }
+}
+
+#[test]
 fn a_mix_source_layer_stays_out_of_the_mapset_and_comes_back_on_reopen() {
     let scratch = Scratch::new("pending-mix-source");
     let (mut app, map, folder) = two_layers(&scratch, true);

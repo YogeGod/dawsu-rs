@@ -1,6 +1,7 @@
 //! Persistent multi-map Drum Map library (`<data_root>/drum-maps/<guid>.dawsudrum`),
 //! atomic `.dawsudrum` export, and row-editing helpers for [`crate::drum_view`].
 
+use crate::drum_view::lane_plan::{LanePlan, is_virtual as is_virtual_lane};
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
 use dawsu_foundation::{SampleIdentity, SampleSet};
 use dawsu_hitsounding::{
@@ -683,7 +684,7 @@ impl crate::Application {
     /// "Apply to all drum maps" on the user's saved drum maps (`<data_root>/drum-maps`): each file
     /// whose rows change is backed up and written again. The number of maps changed.
     pub fn apply_drum_sound_defaults_to_library(&mut self, replace: bool) -> Result<usize, String> {
-        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.shell.preferences.drum_sound_defaults);
+        let table = self.drum_sound_table();
         let mut library = DrumMapLibrary::default();
         library.ensure_loaded(&self.shell.data_root);
         let backups = BackupPolicy::new(self.shell.data_root.join("backups"), 5);
@@ -708,78 +709,43 @@ impl crate::Application {
     }
 
     /// Gives the rows `pick` names their default osu! hitsound lanes and moves their notes in one
-    /// Undo step called `step`. All notes are lifted before any is put down, so two rows that
-    /// swap hitsounds keep their own notes. Emptied `vst-drum-*` lanes are hidden.
+    /// Undo step called `step`, as [`LanePlan`] works out. Emptied `vst-drum-*` lanes are hidden.
     pub(crate) fn reroute_drum_rows(&mut self, kit: &mut DrumMap, step: &str, pick: impl Fn(&DrumRow, &dyn Fn(&str) -> bool) -> bool) {
+        let table = self.drum_sound_table();
         let Some(doc) = self.doc_session.document.as_ref() else {
             return;
         };
-        let lanes = doc.composer.hitsounds().lanes();
         let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
-        let identity_of = |key: &str| {
-            // The lane Drum Map Setup shows for the key (other case or file ending included).
-            let found = dawsu_hitsounding::drums::lane_for_key(key, lanes).map(|i| lanes[i].identity.clone());
-            found.or_else(|| key.strip_prefix("BeatmapFile|").filter(|_| is_virtual(key)).map(|file| SampleIdentity::File(file.to_string())))
-        };
-        let mut taken = HashSet::new();
-        let mut moving = Vec::new();
-        for (i, row) in kit.rows.iter().enumerate() {
-            if pick(row, &is_virtual) {
-                moving.push(i);
-            } else if let Some(key) = row.lane.as_deref() {
-                taken.extend(identity_of(key));
-            }
+        let plan = LanePlan::new(doc.composer.hitsounds(), kit, &table, |row| pick(row, &is_virtual));
+        // Tried on a copy, so a refusal leaves the drum map and the hits as they were.
+        let mut moved = doc.composer.hitsounds().clone();
+        if let Err(error) = plan.apply(&mut moved) {
+            self.set_error(Some(error));
+            return;
         }
-        let olds: Vec<Option<SampleIdentity>> = moving.iter().map(|&i| kit.rows[i].lane.as_deref().and_then(identity_of)).collect();
-        let names: Vec<_> = moving.iter().map(|&i| kit.rows[i].drum_name()).collect();
-        let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.shell.preferences.drum_sound_defaults);
-        let targets = dawsu_hitsounding::drums::DrumFamily::osu_lanes_with(&names, &taken, &table);
-        let mut moves: Vec<(SampleIdentity, SampleIdentity)> = Vec::new();
-        for ((&i, target), old) in moving.iter().zip(targets).zip(olds) {
-            let Some(key) = self.ensure_drum_target_lane(&target) else { continue };
-            kit.rows[i].lane = Some(key);
-            moves.extend(old.filter(|old| *old != target).map(|old| (old, target)));
+        plan.assign(kit, &moved);
+        for lane in plan.new_lanes() {
+            self.ensure_drum_target_lane(&lane);
+        }
+        let Some(doc) = self.doc_session.document.as_mut() else {
+            return;
+        };
+        if plan.changes_hits() {
+            // The emptied lanes are hidden in the same Undo step, so Undo shows them with their notes again.
+            let _ = doc.composer.history.apply(step, true, |hits| plan.apply(hits));
+            self.drop_moved_selection();
         }
         let Some(doc) = self.doc_session.document.as_mut() else {
             return;
         };
         let composer = &mut doc.composer;
         let has_hits = |hits: &dawsu_hitsounding::Hitsounds, lane: &SampleIdentity| hits.moments().iter().any(|m| m.has_hit(lane));
-        let virtual_lane = |lane: &SampleIdentity| matches!(lane, SampleIdentity::File(name) if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
-        if moves.iter().any(|(old, _)| has_hits(composer.hitsounds(), old)) {
-            composer.history.begin(step);
-            let _ = composer.history.edit(true, |hits| {
-                for at in 0..hits.moments().len() {
-                    let moment = dawsu_hitsounding::MomentId(at);
-                    let lifted: Vec<_> = moves
-                        .iter()
-                        .filter(|(old, _)| hits.moment(moment).has_hit(old))
-                        .map(|(old, new)| (old.clone(), new.clone(), hits.moment(moment).hit_volume(old), hits.hit_color(moment, old).map(str::to_owned)))
-                        .collect();
-                    for (old, ..) in &lifted {
-                        hits.remove_hit(moment, old);
-                    }
-                    for (_, new, volume, color) in lifted {
-                        if !hits.moment(moment).has_hit(&new) {
-                            hits.add_hit_with_volume_and_color(moment, new, volume, color.as_deref());
-                        }
-                    }
-                }
-                // Hidden in the same Undo step, so Undo shows the lane with its notes again.
-                for (old, _) in moves.iter().filter(|(old, _)| virtual_lane(old)) {
-                    hits.set_lane_hidden(old, true);
-                }
-                Ok::<_, std::convert::Infallible>(())
-            });
-            composer.history.commit();
-        }
         // Old vst-drum-* lanes without notes are hidden (a lane that still holds notes stays).
         let hits = composer.hitsounds();
         let empty: Vec<SampleIdentity> = hits
             .lanes()
             .iter()
-            .filter(|lane| virtual_lane(&lane.identity))
+            .filter(|lane| is_virtual_lane(&lane.identity))
             .filter(|lane| !hits.is_lane_hidden(&lane.identity) && !has_hits(hits, &lane.identity))
             .map(|lane| lane.identity.clone())
             .collect();

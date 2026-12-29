@@ -43,6 +43,11 @@ impl Revert {
     }
 }
 
+/// Whether this or the question before a delete is on the screen.
+pub(crate) fn modal(app: &Application, state: &Revert) -> bool {
+    state.modal() || app.difficulty_to_delete().is_some()
+}
+
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
     if state.legacy_undo {
         let mut open = true;

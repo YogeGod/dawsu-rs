@@ -88,7 +88,7 @@ fn save_readback_verification_catches_tampered_output_without_overwriting_disk()
             project: None,
             review: false,
             clean_redundant_greenlines: false,
-            silent_hitnormals: true,
+            silent_hitnormals: Default::default(),
             beat_divisor_override: None,
         },
         &|| false,

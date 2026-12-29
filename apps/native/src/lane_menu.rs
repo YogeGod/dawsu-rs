@@ -80,8 +80,8 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
         .iter()
         .filter(|item| ctx.drum_view || !matches!(item, Item::OneLane | Item::MainSound | Item::TakeOut))
         .map(|&item| {
-            // A sound under its unfolded drum.
-            let sound = lane.layer && lane.piece.is_some();
+            // A sound of an unfolded drum: its main lane or one under it.
+            let sound = lane.piece.is_some() && !lane.is_folded_piece();
             let on = match item {
                 Item::Rename => !lane.colour_key.is_empty() && !ctx.drum_view,
                 Item::MoveUp => adjacent_for_move(lanes, row, -1, ctx.drum_view).is_some(),
@@ -95,7 +95,7 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
                 Item::AddLane => true,
                 Item::Delete => lane.remove == Some(true),
                 Item::OneLane => ctx.picked_drums > 1,
-                Item::MainSound => sound && !lanes.pieces.iter().any(|p| p.members.first() == Some(&lane.scene_row)),
+                Item::MainSound => sound && lane.layer,
                 Item::TakeOut => sound,
             };
             (item, on && !ctx.busy)

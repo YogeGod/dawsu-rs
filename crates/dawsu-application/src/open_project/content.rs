@@ -74,6 +74,7 @@ fn without_view(settings: SessionSettings) -> SessionSettings {
         export_choices,
         drum_vst,
         drum_map_json,
+        silent_rows,
         mixer_fx,
         drum_stem_path,
         export_index_schema,
@@ -97,9 +98,11 @@ fn without_view(settings: SessionSettings) -> SessionSettings {
         pending_samples,
         time_signatures,
         export_settings,
-        export_choices,
+        // Opening the Export window writes down its standard choices where there were none.
+        export_choices: export_choices.filter(|choices| *choices != crate::ExportChoices::default()),
         drum_vst,
         drum_map_json,
+        silent_rows,
         mixer_fx,
         drum_stem_path,
         export_index_schema,
@@ -131,13 +134,16 @@ impl Reading {
                 content.0.insert(name, mark);
             }
         };
-        let files = match dawsu_osu_format::mapset_files(&self.folder) {
-            Ok(files) => files,
+        let dawsu_osu_format::MapsetTree { files, empty_folders } = match dawsu_osu_format::mapset_tree(&self.folder) {
+            Ok(tree) => tree,
             Err(error) => {
                 add("map".into(), Err(error.to_string()));
                 return content;
             }
         };
+        for name in empty_folders {
+            add(format!("folder {name}"), Ok(Some(String::new())));
+        }
         let roots = self.roots.as_ref();
         for name in &files {
             add(format!("file {name}"), stamp(&self.folder.join(name)));

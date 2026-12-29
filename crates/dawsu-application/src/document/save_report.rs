@@ -9,8 +9,8 @@ pub struct SaveReport {
     pub cleaned_greenlines: usize,
     /// Green lines this Save added beyond the ones the difficulty had (each change and its restore line).
     pub added_greenlines: usize,
-    /// How the Silent hitnormals switch was for this Save.
-    pub(crate) silent_hitnormals: bool,
+    /// Which hitnormals were to be silent in this Save.
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
     /// The hits written with a silent hitnormal.
     pub silent_hits: usize,
     pub(crate) written: Hitsounds,
@@ -25,6 +25,7 @@ pub struct SaveReport {
     pub(crate) published_mixes: Vec<String>,
     /// The pending files this Save wrote into the mapset.
     pub(crate) published_pending: Vec<String>,
+    pub(crate) skin_returns: Vec<crate::pending::PendingSample>,
     /// The pending files the project keeps because the drawn hits play them.
     pub(crate) pending_kept: Vec<String>,
 }

@@ -2,8 +2,9 @@
 
 use super::left_out::{SkippedTarget, Sounds, stage_target};
 use super::plan::{difficulty_label, display_file_name};
-use super::{OwnHits, PlannedFile, Source, TargetCounts, VerifyExpectation, WritePlan};
-use crate::{AdditionOnlyNormal, OutputProblem, mixes};
+use super::{OwnHits, PlannedFile, Silence, Source, TargetCounts, VerifyExpectation, WritePlan};
+use crate::mixes::Rule;
+use crate::{AdditionOnlyNormal, OutputProblem, SilentHitnormals, mixes};
 use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::safe_write::{self, BackupPolicy};
 use dawsu_hitsounding::copy::{CopyOptions, CopyOutcome, TargetOutcome, TargetPlan};
@@ -17,8 +18,9 @@ impl WritePlan {
     pub(crate) fn add_pending(&mut self, source: &Source) -> Result<(), String> {
         let root = source.path.parent().ok_or("Missing mapset folder")?;
         let mix_names: Vec<String> = self.mixes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
-        let mut used = std::collections::BTreeMap::new();
+        let (mut used, mut played) = (BTreeMap::new(), BTreeSet::new());
         for target in &self.files {
+            played.extend(crate::pending::played(&target.file, root, &source.pending, &mix_names)?.into_iter().map(|(name, _, _)| root.join(name)));
             for (name, bytes, overwrite) in crate::pending::used(&target.file, root, &source.pending, &mix_names)? {
                 used.entry(name.to_ascii_lowercase()).or_insert((name, bytes, overwrite));
             }
@@ -29,15 +31,30 @@ impl WritePlan {
             .into_values()
             .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, &source.pending, &name, bytes, overwrite))
             .collect::<Result<_, _>>()?;
+        // A replacement that no planned difficulty plays waits for the Save of the open one.
+        self.pending.retain(|mix| played.contains(&mix.path));
         let pending_names = self.pending_names();
-        let non_overwrite_pending_names: Vec<String> =
-            self.pending.iter().filter(|mix| mix.overwrite_digest.is_none()).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        // `check_replacements` looks at the slots.
+        let slots = source.pending.slot_names();
+        let numbered: Vec<String> = pending_names.iter().filter(|name| !slots.contains(&name.to_ascii_lowercase())).cloned().collect();
         let skip: Vec<&Path> = self.files.iter().map(|f| f.path.as_path()).collect();
-        crate::pending::check_indexes_free_except(root, &skip, &non_overwrite_pending_names)?;
+        crate::pending::check_indexes_free_except(root, &skip, &numbered)?;
         let writes = [mix_names.clone(), pending_names].concat();
         let mut editor = crate::pending::listing(root, &source.pending)?;
         editor.extend(mix_names);
         editor.sort();
+        // Only Save can remove a file that Undo returned to the skin. A target that still
+        // resolves to that file on disk would play the discarded sound instead.
+        if !source.pending.skin_returns.is_empty() {
+            let mut disk = crate::pending::listing(root, &Default::default())?;
+            disk.extend(writes.iter().cloned());
+            for target in &self.files {
+                let plays = crate::pending::played_names(&target.file, &disk);
+                if let Some(slot) = source.pending.skin_returns.iter().find(|slot| plays.iter().any(|name| name.eq_ignore_ascii_case(&slot.name))) {
+                    return Err(format!("Save the open difficulty first to restore the skin sound for {}.", slot.name));
+                }
+            }
+        }
         for target in &self.files {
             crate::pending::check_written(&target.file, root, &writes, &editor, &source.pending)?;
         }
@@ -116,7 +133,8 @@ pub(super) fn build_verification_input<'a>(
     // A new blank may share its index with other difficulties, as the publish allows it.
     let blanks: Vec<mixes::StagedMix> = mixes.iter().filter(|mix| include_mix_indexes && !mix.is_reused() && mix.is_blank_hitnormal()).cloned().collect();
     newly_created_mix_names.retain(|name| !blanks.iter().any(|blank| blank.path.file_name().is_some_and(|file| file == name.as_str())));
-    newly_created_mix_names.extend(pending_names.iter().cloned());
+    let slots = pending_snapshot.map(crate::pending::Pending::slot_names).unwrap_or_default();
+    newly_created_mix_names.extend(pending_names.iter().filter(|name| !slots.contains(&name.to_ascii_lowercase())).cloned());
     let staged_validity_error = dawsu_export::verify::validate_staged_samples(mixes.iter().chain(pending).map(|mix| (mix.path.as_path(), mix.wav_bytes())));
     let planned_write_names = [mix_names.clone(), pending_names].concat();
     let planned_write_lower: HashSet<String> = planned_write_names.iter().map(|n| n.to_ascii_lowercase()).collect();
@@ -176,7 +194,7 @@ pub(crate) fn copy_report(
 ) -> Result<WritePlan, String> {
     let copies = plan_copies(source, targets, options, options.addition_only_normal, cancel, progress)?;
     let single_format = crate::export_manifest::SingleSampleFormat::default();
-    copy_after(source, defaults, copies, Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
+    copy_after(source, defaults, copies, Vec::new(), Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
 }
 
 /// The Copy targets as the copy engine plans them, before any sound file is made for them.
@@ -264,17 +282,22 @@ pub(crate) fn copy_onto(
     let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
     let copies = plan_read_copies(source, root, vec![target], options.clone(), cancel, &mut |_, _| {})?;
     let single_format = crate::export_manifest::SingleSampleFormat::default();
-    copy_after(source, defaults, copies, already_staged, false, mixes::MixFormat::Wav16, single_format, cancel, &mut Vec::new())
+    copy_after(source, defaults, copies, already_staged, Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, &mut Vec::new())
 }
 
 fn plan_read_copies(
     source: &Source,
     root: PathBuf,
     read: Vec<CopyTarget>,
-    copy_opts: CopyOptions,
+    mut copy_opts: CopyOptions,
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PlannedCopies, String> {
+    // Copy's explicit opt-out applies to the final mix as well as to the source samples.
+    if copy_opts.never_silent_hitnormals {
+        copy_opts.silent_lanes = None;
+        copy_opts.addition_only_normal = SilentHitnormals::Off.policy(copy_opts.addition_only_normal);
+    }
     let (mut files, mut about) = (Vec::new(), Vec::new());
     for CopyTarget { path, file, warnings } in read {
         files.push(file);
@@ -311,21 +334,27 @@ fn plan_read_copies(
 }
 
 /// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
+/// `earlier_plays` are the hitnormals that the difficulties of that earlier part play.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn copy_after(
     source: &Source,
     defaults: &Path,
     copies: PlannedCopies,
     already_staged: Vec<mixes::StagedMix>,
+    earlier_plays: Vec<SampleIdentity>,
     auto_fix_staged_mixes: bool,
     format: mixes::MixFormat,
     single_format: crate::export_manifest::SingleSampleFormat,
     cancel: &dyn Fn() -> bool,
     diagnostics: &mut Vec<OutputProblem>,
 ) -> Result<WritePlan, String> {
-    let hitnormals = copies.hitnormals();
+    let mut others = copies.hitnormals();
+    others.extend(earlier_plays);
     let PlannedCopies { root, options: copy_opts, targets } = copies;
-    let silent = (copy_opts.addition_only_normal == AdditionOnlyNormal::Silent).then_some(hitnormals.as_slice());
+    let silent = SilentHitnormals::asked(copy_opts.addition_only_normal, copy_opts.silent_lanes.as_ref());
+    if silent == SilentHitnormals::Off {
+        others.clear();
+    }
     let earlier = already_staged.len();
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
@@ -372,6 +401,10 @@ pub(super) fn copy_after(
                     .cloned()
                     .collect();
                 let stage = |target: &TargetPlan| {
+                    let rule = match &silent {
+                        SilentHitnormals::Selected(_) => Rule::Places(&target.silent),
+                        silent => Rule::Sounds(silent),
+                    };
                     mixes::stage_in_file_with_options(
                         &source.hits,
                         Some(&target.expected_hitsounds),
@@ -383,14 +416,14 @@ pub(super) fn copy_after(
                         dawsu_hitsounding::Placement::GreenLines,
                         &plan.mixes,
                         None,
-                        &[],
+                        &source.exported_mixes,
                         copy_opts.start_index,
                         format,
                         &source.pending,
                         auto_fix_staged_mixes,
                         single_format,
                         plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
-                        silent,
+                        Silence { rule, others: &others },
                         cancel,
                     )
                 };
@@ -472,6 +505,10 @@ pub(super) fn copy_after(
                     earlier,
                 )?;
                 let verify_hits = mixes.verified_hits.unwrap_or(target.expected_hitsounds);
+                // The next target gets no blank at a number where this one plays the skin's hitnormal.
+                if matches!(silent, SilentHitnormals::Selected(_)) {
+                    others.extend(mixes::numbered_hitnormals(&verify_hits));
+                }
                 plan.files.push(PlannedFile::new(
                     path,
                     file,

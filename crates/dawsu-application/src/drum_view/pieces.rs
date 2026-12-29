@@ -5,7 +5,7 @@
 
 use super::{DrumMapAction, DrumRowGroups, DrumRowSnapshot, DrumView, Kit, current_mapset};
 use crate::Application;
-use dawsu_hitsounding::drums::same_piece;
+use dawsu_hitsounding::drums::{DrumMap, same_piece};
 use std::path::Path;
 
 /// The name a folded piece has among the lane layout's folded families.
@@ -102,7 +102,35 @@ pub(super) fn folded_keys(app: &Application) -> Vec<String> {
     layout.map_or_else(Vec::new, |l| l.collapsed_families.iter().filter(|f| f.starts_with(crate::project::PIECE_FOLD_PREFIX)).cloned().collect())
 }
 
+/// A drop is one edit. Check the entire move before changing the first row.
+fn reorder(map: &mut DrumMap, moves: &[(usize, usize)]) -> Result<(), String> {
+    let len = map.rows.len();
+    if moves.iter().any(|&(from, to)| from >= len || to >= len) {
+        return Err("That drum row does not exist.".into());
+    }
+    for &(from, to) in moves {
+        let row = map.rows.remove(from);
+        map.rows.insert(to, row);
+    }
+    Ok(())
+}
+
 impl DrumView {
+    /// Drum Map Setup keeps its own Undo history. Publish and save the kit only once per drop.
+    pub fn move_setup_rows(&mut self, app: &mut Application, expected_map: &Path, moves: &[(usize, usize)]) -> Result<(), String> {
+        current_mapset(app, expected_map)?;
+        if moves.is_empty() {
+            return Ok(());
+        }
+        self.library.ensure_loaded(app.data_root());
+        let kit = self.kit_for_mut(expected_map).ok_or("Open a drum map first.")?;
+        reorder(&mut kit.preset, moves)?;
+        self.bump_revision();
+        self.persist_edit(app, expected_map);
+        self.sync_app(app);
+        Ok(())
+    }
+
     /// Groups, ungroups or reorders drum rows as one Undo step. A new group starts folded.
     pub(super) fn arrange_rows(&mut self, app: &mut Application, expected_map: &Path, action: DrumMapAction) -> Result<(), String> {
         current_mapset(app, expected_map)?;
@@ -127,13 +155,7 @@ impl DrumView {
                 "Make main sound"
             }
             DrumMapAction::MoveRows { moves } => {
-                for (from, to) in moves {
-                    if from >= map.rows.len() || to >= map.rows.len() {
-                        return Err("That drum row does not exist.".into());
-                    }
-                    let row = map.rows.remove(from);
-                    map.rows.insert(to, row);
-                }
+                reorder(&mut map, &moves)?;
                 "Move drum lanes"
             }
             _ => unreachable!("only row arrangements come here"),

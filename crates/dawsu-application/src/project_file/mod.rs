@@ -24,7 +24,7 @@ pub(crate) use pack::{Finished, check_target, pack_beside};
 pub(crate) use paths::{
     clean_opened_keysounds, find_missing, is_missing_file, keep_places, keysounds_lack_files, keysounds_without_paths, session_without_paths,
 };
-pub(crate) use stores::{last_export_path, records_of_map, records_of_mapset, rename_row};
+pub(crate) use stores::{last_export_path, records_of_map, records_of_mapset, records_without_map, rename_row};
 
 use crate::vst3::Vst3PluginInfo;
 use dawsu_osu_format::{ArchiveError, OszLimits, ProjectArchive};
@@ -34,7 +34,10 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "dawsuhs";
 /// Raised whenever an older dawsu! would lose something by opening and saving the file.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
+/// The format of a project without anything that only the newer ones hold, so that an older dawsu!
+/// still opens it.
+const FIRST_FORMAT: u32 = 1;
 
 const MANIFEST: &str = "dawsuhs.json";
 const MAP: &str = "map/";
@@ -98,6 +101,9 @@ struct Manifest {
     /// The `.osu` file that was open.
     open_difficulty: String,
     difficulties: Vec<Difficulty>,
+    /// The folders of the map without any file, which are no entries of their own. From format 2.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    empty_folders: Vec<String>,
     /// SHA-256 of every map file when it came in.
     imported: BTreeMap<String, String>,
     left_out_videos: Vec<String>,
@@ -117,6 +123,13 @@ struct Difficulty {
     generated: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_export: Option<String>,
+    /// dawsu! made this difficulty: the SHA-256 of the file as it wrote it. From format 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    created: Option<String>,
+}
+
+fn valid_sha256(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// An ID as `new_id` makes it. It names folders, so nothing else is accepted from a file.
@@ -128,7 +141,7 @@ fn valid_id(id: &str) -> bool {
 /// checksum or the ending is not one.
 fn kept_name(sha256: &str, name: &str) -> Option<String> {
     let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
-    let valid = sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && extension.bytes().all(|b| b.is_ascii_alphanumeric());
+    let valid = valid_sha256(sha256) && extension.bytes().all(|b| b.is_ascii_alphanumeric());
     valid.then(|| format!("{}.{extension}", sha256.to_ascii_lowercase()))
 }
 
@@ -155,7 +168,14 @@ fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
         return Err("This project was saved by a newer dawsu!. Update dawsu! to open it.".into());
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| damaged(MANIFEST))?;
-    if format == 0 || !valid_id(&manifest.project_id) || !valid_id(&manifest.save_id) {
+    let made: Vec<&String> = manifest.difficulties.iter().filter_map(|difficulty| difficulty.created.as_ref()).collect();
+    let is_first = format == FIRST_FORMAT && manifest.empty_folders.is_empty() && made.is_empty();
+    if format == 0
+        || !is_first && format < FORMAT
+        || !valid_id(&manifest.project_id)
+        || !valid_id(&manifest.save_id)
+        || !made.iter().all(|hash| valid_sha256(hash))
+    {
         return Err(damaged(MANIFEST));
     }
     Ok(manifest)

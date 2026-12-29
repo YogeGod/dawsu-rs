@@ -2,6 +2,7 @@
 //! The file is held as its original lines; typed fields are read the way lazer reads them,
 //! and every write goes through foundation's safe write (ADR 0038).
 
+mod empty_folders;
 mod error;
 mod file;
 mod folder;
@@ -17,7 +18,7 @@ pub use file::{ChangeSummary, LineEnding, LineSnapshot, LineView, OsuFile, Read,
 pub use folder::{FolderIndex, PathRefusal, check_map_path, find_case_insensitive, list_folder, path_on_disk};
 pub use osz::{OszChanges, OszExport, OszImport, OszLimits, export_osz, export_osz_with, import_osz};
 pub use pamuso::{is_temp_file, set_temp_folder};
-pub use project_archive::{ArchiveError, ArchiveRefusal, ArchiveWriter, ProjectArchive, mapset_files};
+pub use project_archive::{ArchiveError, ArchiveRefusal, ArchiveWriter, MapsetTree, ProjectArchive, mapset_files, mapset_tree};
 pub use records::{HitObject, HitSample, ObjectKind, SliderFields, TimingPoint};
 
 /// A line of a file, stable across inserts and removals of other lines.

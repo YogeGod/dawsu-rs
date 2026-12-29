@@ -70,7 +70,7 @@ pub(super) struct Inventory {
 struct Created {
     hash: Option<String>,
 }
-fn copy(path: &Path, bytes: &[u8]) -> Result<String, String> {
+pub(super) fn copy(path: &Path, bytes: &[u8]) -> Result<String, String> {
     safe_write::create(path, bytes).map_err(err)?;
     if optional(path)?.as_deref() != Some(bytes) {
         return Err(format!("Failed to verify {}", path.display()));
@@ -105,13 +105,13 @@ fn claims(records: &[Option<Vec<u8>>; 2]) -> Result<BTreeMap<String, String>, St
     Ok(names)
 }
 #[cfg(test)]
-thread_local! {static FAIL_AFTER:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};}
+thread_local! {pub(super) static FAIL_AFTER:std::cell::Cell<Option<usize>>=const{std::cell::Cell::new(None)};}
 #[cfg(test)]
 thread_local! {
     /// As a crash after this many files: nothing is put back, and the marker stays.
     pub(crate) static STOP_AFTER: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
-type Change = (PathBuf, Option<Vec<u8>>, Option<Vec<u8>>);
+pub(crate) type Change = (PathBuf, Option<Vec<u8>>, Option<Vec<u8>>);
 /// What a file has now, and what it gets.
 type OldAndNew = (Option<Vec<u8>>, Option<Vec<u8>>);
 fn replace(path: &Path, expected: &Option<Vec<u8>>, next: &Option<Vec<u8>>) -> Result<(), String> {
@@ -373,6 +373,20 @@ impl Restore<'_> {
             Ok(count)
         })
     }
+}
+
+/// The notes for Undo revert, `bytes`, once the difficulty `name` is deleted. `manifest` is the change
+/// of the list of exported sounds that goes with it. A list that was not as noted before stays so.
+pub(super) fn note_deleted(bytes: &[u8], name: &str, manifest: Option<&Change>) -> Result<Vec<u8>, String> {
+    let mut state: Expected = serde_json::from_slice(bytes).map_err(err)?;
+    state.maps.retain(|n, _| !n.eq_ignore_ascii_case(name));
+    state.maps.insert(name.to_owned(), None);
+    if let Some((_, before, after)) = manifest
+        && state.records[0] == before.as_deref().map(sha256_hex)
+    {
+        state.records[0] = after.as_deref().map(sha256_hex);
+    }
+    serde_json::to_vec(&state).map_err(err)
 }
 
 pub(crate) fn update_records(data: &Path, folder: &Path) -> Result<(), String> {

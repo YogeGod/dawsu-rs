@@ -145,7 +145,7 @@ impl Checks {
                 app.shell.preferences.default_samples.clone(),
                 app.doc_session.project.clone(),
                 app.shell.preferences.clean_redundant_greenlines,
-                app.shell.preferences.silent_hitnormals,
+                app.silent_hitnormals(),
             )
         });
         let (tx, rx) = mpsc::channel();

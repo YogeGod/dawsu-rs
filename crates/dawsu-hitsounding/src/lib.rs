@@ -17,6 +17,7 @@ mod drums_kind;
 mod drums_kits;
 mod drums_piece;
 mod drums_render;
+mod drums_row_defaults;
 pub mod generate;
 mod green_line_text;
 pub mod hs;

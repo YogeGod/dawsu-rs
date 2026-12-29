@@ -74,10 +74,11 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "saveKeysoundsAs", label: "Save keysounds as…", command: None },
             Row::Item { id: "reloadInOsu", label: "Reload in osu!", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
+            // Only while a project is open.
+            Row::Item { id: "exportToOsu", label: "Export to osu!…", command: None },
             Row::Submenu {
                 label: "Export more",
                 rows: &[
-                    Row::Item { id: "exportToDifficulties", label: "Export to other difficulties…", command: None },
                     Row::Item { id: "exportOsz", label: "Export .osz…", command: Some("exportOsz") },
                     Row::Item { id: "exportMidi", label: "Export MIDI…", command: None },
                 ],

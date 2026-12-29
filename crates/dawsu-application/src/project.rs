@@ -19,8 +19,13 @@ pub(crate) use ownership::{HsCircleOwnership, circle_points, circles_by_time};
 
 const VERSION: u32 = 1;
 const SOURCE_MOMENTS_VERSION: u32 = 2;
+/// The drums picked for Silent hitnormals: an older build would drop them with its next save.
+const SILENT_ROWS_VERSION: u32 = 3;
 
 fn file_version(settings: &SessionSettings) -> u32 {
+    if settings.silent_rows.is_some() {
+        return SILENT_ROWS_VERSION;
+    }
     if settings.gain_recovery.as_ref().is_some_and(|r| r.has_collisions()) { SOURCE_MOMENTS_VERSION } else { VERSION }
 }
 const MAX_PROJECT_BYTES: u64 = 192 * 1024 * 1024;
@@ -140,6 +145,9 @@ pub(crate) struct SessionSettings {
     /// Per-diff Drums view toggle state paired with `drum_map_json`. Older builds ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drum_view_enabled: Option<bool>,
+    /// The drums picked for Silent hitnormals. Older builds do not open a session that has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_rows: Option<super::silent_rows::SavedSilentRows>,
     /// Per-map mixer strip VST3 insert chains, A/B states, and wet/dry settings. Older builds ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer_fx: Option<super::mixer_fx::MixerFxSession>,
@@ -216,6 +224,7 @@ impl Default for SessionSettings {
             drum_vst: None,
             drum_map_json: None,
             drum_view_enabled: None,
+            silent_rows: None,
             mixer_fx: None,
             drum_stem_path: None,
             export_index_schema: BTreeMap::new(),
@@ -489,6 +498,14 @@ impl Project {
         let map = serde_json::Deserializer::from_str(map).into_iter::<String>().next()?.ok()?;
         let map = PathBuf::from(map);
         (!before.contains("\"settings\"") && file.file_stem()?.to_str()? == path_digest(&map)).then_some(map)
+    }
+
+    /// A valid older session may lack a map name. A damaged one cannot rule out any mapset.
+    pub(crate) fn check_unnamed(file: &Path) -> Result<(), String> {
+        if let Some(bytes) = read_bounded(file, MAX_PROJECT_BYTES)? {
+            parse(&bytes)?;
+        }
+        Ok(())
     }
 
     /// After the session of a renamed map got the name of `map`: writes down which map it is for now.

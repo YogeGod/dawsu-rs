@@ -167,7 +167,7 @@ fn each_state_has_its_own_words_and_buttons() {
 fn the_card_shows_over_an_open_project() {
     let scratch = Scratch::new("kittest-cut-off-project");
     let (mut harness, _) = with_project(&scratch);
-    harness.state_mut().open_export();
+    harness.state_mut().app.open_to_osu();
     step_until(&mut harness, WAIT, |n| n.app.to_osu().is_some_and(|window| window.plan().is_some()));
     let folder = harness.state().app.to_osu().unwrap().folder().unwrap().to_path_buf();
     let hard = folder.join("dawsu! - Journey (Tests) [Hard].osu");

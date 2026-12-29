@@ -47,7 +47,8 @@ struct Key {
     hs_mode: bool,
     targets: Vec<PathBuf>,
     choices: Choices,
-    silent_hitnormals: bool,
+    /// The switch, and the drums picked for it.
+    silent_hitnormals: dawsu_application::SilentHitnormals,
 }
 
 impl Key {
@@ -60,7 +61,7 @@ impl Key {
             hs_mode: document.hs_mode,
             targets: included_targets(targets, choices),
             choices: choices.clone(),
-            silent_hitnormals: app.preferences().silent_hitnormals,
+            silent_hitnormals: app.silent_hitnormals(),
         })
     }
 
@@ -505,7 +506,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
                     ui.set_width(settings_w - 2.0 * MARGIN);
                     let plan = status.preview.map(|preview| &preview.plan).filter(|_| check == Check::Done);
                     let ends = plan.map(|plan| plan.targets.iter().map(|target| target.mute_candidates).sum());
-                    asked.silent = settings_panel::draw(ui, &mut export.choices, ends, app.preferences().silent_hitnormals);
+                    asked.silent = settings_panel::draw(ui, &mut export.choices, ends, app.preferences().silent_hitnormals, app.is_silent_by_drum());
                 });
             });
         });
@@ -533,11 +534,12 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
 /// Where Export saves, what it does not save and the first warning, right above the button.
 fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) {
     let source = export.for_map.clone().unwrap_or_default();
-    let folder = written::hitsound_only_folder(app.data_root(), &source, export.choices.hitsound_only_dir.as_deref());
+    let chosen = export.choices.hitsound_only_dir.clone().or_else(|| app.project_hitsound_only_folder());
+    let folder = written::hitsound_only_folder(app.data_root(), &source, chosen.as_deref());
     let folder = crate::prompts::display_path(&folder.to_string_lossy());
     let mapset = source.parent().map(name_of).filter(|name| !name.is_empty()).unwrap_or_else(|| "this mapset".into());
     let unsaved = app.document().filter(|_| app.has_dirty_beatmap()).map(|document| difficulty_name(&document.path));
-    written::save_as(ui, &mut export.choices, &mapset, &folder, unsaved.as_deref());
+    written::save_as(ui, app, &mut export.choices, &mapset, &folder, unsaved.as_deref());
     if written::warning_line(ui, warnings, has_fold) {
         export.reveal_warnings = true;
     }

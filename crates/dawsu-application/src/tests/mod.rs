@@ -6,6 +6,7 @@ mod assigned_names;
 mod async_song_decode;
 mod autosave;
 pub(crate) mod cut_off;
+mod drum_defaults;
 mod drum_map_setup;
 mod drum_pieces;
 mod drum_rebuild;

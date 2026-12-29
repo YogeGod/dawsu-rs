@@ -85,6 +85,7 @@ pub(super) fn hitsounds(
         version: 0,
         pending: Default::default(),
         export_index_schema: Default::default(),
+        exported_mixes: Vec::new(),
     };
     let mut target = CopyTarget::read(path, theirs);
     let (our_timed, our_samples) = (timed(ours), ours.storyboard_samples());

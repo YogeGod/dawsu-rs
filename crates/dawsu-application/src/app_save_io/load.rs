@@ -236,6 +236,11 @@ pub(crate) fn load(
     document.starter_mode = project.as_ref().and_then(|p| p.settings.starter_mode);
     document.drum_map_json = project.as_ref().and_then(|p| p.settings.drum_map_json.clone());
     document.drum_view_enabled = project.as_ref().and_then(|p| p.settings.drum_view_enabled);
+    if let Some(copy) = &recovery {
+        crate::drum_view::UnsavedLanes::restore(&mut document, copy.lane_moves());
+    }
+    let silent_rows = project.as_ref().and_then(|p| p.settings.silent_rows.clone());
+    document.silent_rows = crate::silent_rows::SilentRows::opened(silent_rows, document.drum_map_json.as_deref());
     if let Some(mode) = project.as_ref().and_then(|p| p.settings.snap_mode) {
         document.composer.snap_mode = mode.into();
     }
@@ -319,6 +324,10 @@ pub(crate) fn load(
         let cached = dawsu_stems::stem_cache_path(data_root, &hash);
         cached.is_file().then_some(cached)
     });
+    // For Drums view, which asks before it writes over a sound: read here, not at each edit.
+    let others = document.pending.others().clone();
+    others.place(data_root, project_root, &document.path);
+    let look = std::thread::spawn(move || others.look());
     // Read-only osu! Ranking Criteria checks on the mapset's hitsound files; MP3 and over-48 kHz
     // files are named in the open warnings. Every difficulty's song audio is skipped.
     let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
@@ -397,6 +406,7 @@ pub(crate) fn load(
             }
         };
     let undo_legacy = crate::original_snapshot::undo_legacy(data_root, &mapset);
+    let _ = look.join();
     Ok(Loaded {
         checked_save: None,
         snapshot_ready,

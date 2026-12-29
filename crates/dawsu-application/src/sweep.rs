@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+mod projects;
+pub(crate) use projects::{HiddenRows, entries, gone_difficulties, project_texts};
+
 /// The status words once close or open stopped waiting for a cleanup job.
 pub(crate) const STILL_RUNNING: &str = " Unused sample cleanup is still finishing in the background.";
 
@@ -43,9 +46,15 @@ pub(crate) fn moves_turn() -> std::sync::MutexGuard<'static, ()> {
     MOVES_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Check both stores before cleanup, including backups that Revert may still need.
+pub(crate) fn records_can_be_listed(data_root: &Path) -> Result<(), String> {
+    ["recovery", "backups"].iter().try_for_each(|folder| projects::entries(&data_root.join(folder)).map(|_| ()))
+}
+
 // Undo Revert reopens the backed-up maps against the live sample folder.
 // Protect their playback dependencies in both preview and automatic cleanup.
 pub(crate) fn sweep_uses(data_root: &Path, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+    records_can_be_listed(data_root)?;
     // Only persisted files count here. Propagate listing errors to abort cleanup.
     let disk_only = pending::Pending::default();
     let files = pending::listing(root, &disk_only)?;
@@ -98,41 +107,29 @@ fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
 /// storyboards too (as `export_manifest::folder_keeps` reads them). A change while a cleanup
 /// runs stops it (Yoge, 2026-11-21). Sizes and times come from the file itself: on NTFS a
 /// directory entry may still hold an old size and time.
+pub(crate) fn map_stamps(root: &Path) -> Stamps {
+    read_stamps(root).unwrap_or_default()
+}
+
+pub(crate) type Stamps = Vec<(PathBuf, u64, Option<SystemTime>)>;
+
+/// [`map_stamps`]. None when the folder or a file of it cannot be read: then a change could go
+/// unseen, and no file may move.
 #[allow(clippy::disallowed_methods)]
-pub(crate) fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
-    let mut stamps: Vec<_> = list_folder(root)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb")))
+pub(crate) fn read_stamps(root: &Path) -> Option<Stamps> {
+    let maps = list_folder(root).ok()?.into_iter().filter(|name| {
+        let extension = Path::new(name).extension();
+        extension.is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb"))
+    });
+    let mut stamps = maps
         .map(|name| {
             let path = root.join(name);
-            let metadata = std::fs::metadata(&path).ok();
-            (path, metadata.as_ref().map_or(0, std::fs::Metadata::len), metadata.and_then(|m| m.modified().ok()))
+            let metadata = std::fs::metadata(&path).ok()?;
+            Some((path, metadata.len(), Some(metadata.modified().ok()?)))
         })
-        .collect();
+        .collect::<Option<Stamps>>()?;
     stamps.sort();
-    stamps
-}
-
-/// The raw text of the project of the difficulty at `path`, lowercased.
-fn project_text(project_root: &Path, path: &Path) -> Option<String> {
-    let project = project::Project::load(project_root, None, path).ok()?;
-    serde_json::to_string(&project.settings).ok().map(|text| text.to_ascii_lowercase())
-}
-
-/// The raw text of every project of the mapset's difficulties but `except`, lowercased: a file
-/// any of them names stays where it is. A difficulty that osu! renamed counts under its old name.
-pub(crate) fn project_texts(project_root: Option<&Path>, data: &Path, root: &Path, except: Option<&Path>) -> Vec<String> {
-    let Some(project_root) = project_root else { return Vec::new() };
-    let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
-    entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
-        .chain(crate::project_file::moved::gone_difficulties(project_root, data, root))
-        .filter(|path| Some(path.as_path()) != except)
-        .filter_map(|path| project_text(project_root, &path))
-        .collect()
+    Some(stamps)
 }
 
 /// What a cleanup job needs, taken from the open document when it starts.
@@ -191,13 +188,13 @@ pub(crate) struct Outcome {
 const MOVING: &str = ".dawsu-moving";
 
 /// The name a file has while it moves out of the mapset.
-fn moving_name(path: &Path) -> Option<PathBuf> {
+pub(crate) fn moving_name(path: &Path) -> Option<PathBuf> {
     let name = path.file_name()?.to_string_lossy();
     Some(path.with_file_name(format!(".{name}{MOVING}")))
 }
 
 /// Puts a moving file back under its name, never over a file that took the name meanwhile.
-fn put_back(temp: &Path, path: &Path) -> bool {
+pub(crate) fn put_back(temp: &Path, path: &Path) -> bool {
     match std::fs::hard_link(temp, path) {
         Ok(()) => std::fs::remove_file(temp).is_ok(),
         // A drive with no hard links (FAT32, exFAT): renamed back while the name is free.
@@ -271,26 +268,16 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         }
         match safe_child(&root, name) {
             Ok(path) if std::fs::read(&path).is_ok_and(|bytes| sha256_hex(&bytes) != *hash) => stale.push(name.clone()),
-            Err(_) if matches!(root.join(name).try_exists(), Ok(false)) => stale.push(name.clone()),
+            Err(_) if is_gone(&root, name) => stale.push(name.clone()),
             _ => {}
         }
     }
     entries.extend(old_mixes(&root).into_iter().filter(|mix| !listed.contains(&mix.name.to_ascii_lowercase())));
     if !entries.is_empty() || !stale.is_empty() {
-        let stamps = map_stamps(&root);
-        match sweep_uses(&request.data_root, &root).and_then(|uses| Ok((uses, recovery::copies_play(&request.data_root, &root)?))) {
-            // A difficulty or recovery copy that can't be read leaves everything where it is.
+        match read_uses(&request, &root) {
+            // A difficulty, project or recovery copy that can't be read leaves everything where it is.
             Err(error) => outcome.problem = Some(format!("No unused sample files were removed. {error}")),
-            Ok(((used, other_mode_indexes), copies)) => {
-                let project_root = request.project_root.as_deref();
-                let keep = Keep {
-                    used,
-                    other_mode_indexes,
-                    projects: project_texts(project_root, &request.data_root, &root, Some(&request.open)),
-                    own_project: project_root.filter(|_| request.closing).and_then(|project_root| project_text(project_root, &request.open)),
-                    copies,
-                    stamps,
-                };
+            Ok(keep) => {
                 let mut dropped = stale;
                 for entry in entries {
                     match clean_up(&mut request, &mut outcome, &entry, &keep) {
@@ -316,6 +303,23 @@ pub(crate) fn run(mut request: Request) -> Outcome {
     outcome
 }
 
+/// Reads what keeps a file in the mapset. The stamps come first, so a later change shows.
+fn read_uses(request: &Request, root: &Path) -> Result<Keep, String> {
+    let stamps = read_stamps(root).ok_or("The mapset folder could not be read.")?;
+    let (used, other_mode_indexes) = sweep_uses(&request.data_root, root)?;
+    let copies = recovery::copies_play(&request.data_root, root)?;
+    let project_root = request.project_root.as_deref();
+    let rows = HiddenRows::OnlyImported;
+    Ok(Keep {
+        used,
+        other_mode_indexes,
+        projects: project_texts(project_root, &request.data_root, root, Some(&request.open), rows)?,
+        own_project: project_root.filter(|_| request.closing).map(|project_root| projects::project_text(project_root, &request.open, rows)).transpose()?,
+        copies,
+        stamps,
+    })
+}
+
 /// What keeps a file in the mapset.
 struct Keep {
     used: BTreeSet<String>,
@@ -326,7 +330,7 @@ struct Keep {
     own_project: Option<String>,
     copies: Vec<SampleIdentity>,
     /// `map_stamps` when the difficulties were read.
-    stamps: Vec<(PathBuf, u64, Option<SystemTime>)>,
+    stamps: Stamps,
 }
 
 enum Step {
@@ -355,18 +359,26 @@ pub(crate) fn is_kept_by_rules(name: &str, lower: &str, rules: &KeepRules<'_>, u
     let stem = lower.rsplit_once('.').map_or(lower, |(stem, _)| stem);
     used.contains(lower)
         || index.is_some_and(|index| other_mode_indexes.contains(&index))
-        || projects.iter().any(|text| text.contains(stem))
-        || (!undo_only && own_project.is_some_and(|text| text.contains(stem)))
+        || projects.iter().any(|text| projects::names(text, stem))
+        || (!undo_only && own_project.is_some_and(|text| projects::names(text, stem)))
         || in_a_copy(copies, name)
         || (undo_only && !closing)
+}
+
+/// Whether the mapset surely has no file `name`, not even one left aside.
+fn is_gone(root: &Path, name: &str) -> bool {
+    let path = root.join(name);
+    let gone = |path: &Path| matches!(path.try_exists(), Ok(false));
+    gone(&path) && moving_name(&path).is_none_or(|aside| gone(&aside)) && root.is_dir()
 }
 
 fn clean_up(request: &mut Request, outcome: &mut Outcome, entry: &pending::PendingSample, keep: &Keep) -> Step {
     let name = entry.name.as_str();
     let lower = name.to_ascii_lowercase();
     let Ok(path) = safe_child(&request.root, name) else {
-        // Gone from the mapset: nothing to clean up.
-        return Step::Drop;
+        // Gone from the mapset: nothing to clean up. One that is only out of reach, or that a
+        // stopped cleanup left aside, stays dawsu!'s.
+        return if is_gone(&request.root, name) { Step::Drop } else { Step::Kept };
     };
     let Ok(bytes) = std::fs::read(&path) else { return Step::Kept };
     if sha256_hex(&bytes) != entry.sha256 {
@@ -399,7 +411,7 @@ fn clean_up(request: &mut Request, outcome: &mut Outcome, entry: &pending::Pendi
     }
     before_move(&path);
     // What the job read may be out of date now.
-    if request.presence.others_live() || map_stamps(&request.root) != keep.stamps {
+    if request.presence.others_live() || read_stamps(&request.root).as_ref() != Some(&keep.stamps) {
         return Step::Stop;
     }
     // Moved aside first, so no program writes it under its name while it leaves; then checked
@@ -690,6 +702,8 @@ Sprite,Foreground
     }
 }
 
+#[cfg(test)]
+mod archive_tests;
 mod finalize;
 #[cfg(test)]
 mod ownership_tests;

@@ -112,8 +112,8 @@ pub(crate) fn write_staged(
         safe_write::create(out_path, &bytes).map_err(|e| e.to_string())?;
     }
     guard.published();
-    let result =
-        transaction::retire_direct(data, folder, &guard.written).and_then(|()| crate::original_snapshot::record_map(data, out_path, expected.is_none()));
+    let result = transaction::retire_direct(data, folder, &guard.written)
+        .and_then(|()| crate::original_snapshot::created::Write::new(expected, &bytes).record(data, out_path));
     guard.journal.take().unwrap().finish(result, None)?;
     Ok(expected.is_some())
 }

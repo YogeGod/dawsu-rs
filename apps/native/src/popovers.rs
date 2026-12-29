@@ -1,4 +1,4 @@
-//! Grid options (the snap's mode, beats and divisor and the triplet group) and Lane options (the
+//! Grid options (the snap's mode, beats and divisor) and Lane options (the
 //! lanes' height, which lanes show, sample-set folders and folding every layer family).
 
 use dawsu_application::{Application, view::SceneSnapshot};
@@ -32,7 +32,7 @@ pub fn lane_matches(names: &[&str], filter: &str) -> bool {
 /// Collapse sample layers: every family folded, kept in the lane layout.
 pub fn collapse_layers(app: &mut Application, lanes: &crate::timeline::Lanes) {
     let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-    for family in lanes.rows.iter().chain(&lanes.pieces).filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
+    for family in lanes.rows.iter().filter(|r| r.family_head).filter_map(|r| r.family.clone()) {
         layout.collapsed_families.insert(family);
     }
     if let Err(error) = app.set_lane_layout(layout).and_then(|()| app.save_session()) {
@@ -75,9 +75,8 @@ fn mode_of(scene: &SceneSnapshot) -> SnapMode {
     }
 }
 
-/// Grid options: object lines, snap, its mode, beats / divisor, Triplets.
-pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, group: crate::snap::Group) {
-    let ready = !app.is_busy();
+/// Grid options: object lines, snap, its mode, beats / divisor. Triplets stands beside the snap slider.
+pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot) {
     let mut lines = crate::menus::toggle(app, "objectLines").unwrap_or(false);
     // Snap mode Objects: the object lines are always on, so the checkbox shows on, grayed out.
     let forced = crate::grid::object_lines_forced(app);
@@ -132,15 +131,6 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
             }
         })
     });
-    let mut triplets = group == crate::snap::Group::Triplets;
-    let mut triplets_row =
-        crate::chrome::switch_row(ui, &mut triplets, "Triplets", ready && grid).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
-    if !grid {
-        triplets_row = triplets_row.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
-    }
-    if triplets_row.changed() {
-        app.set_snap_options(scene.snap, 1, triplet_divisor(triplets), mode);
-    }
 }
 
 #[cfg(not(test))]

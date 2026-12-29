@@ -105,16 +105,13 @@ pub fn header_slots(left: f32, time_left: f32, row: &Row) -> HeaderSlots {
     if time_left - left < 170.0 {
         let arrow = (row.family_head && row.family.is_some()).then_some(left + 70.0);
         let vst = row.vst.as_ref().map(|_| time_left - VST_W - 4.0);
-        return HeaderSlots {
-            mute: left + 30.0,
-            solo: left + 50.0,
-            arrow,
-            name_left: left + if arrow.is_some() { 86.0 } else { 70.0 },
-            name_right: vst.unwrap_or(time_left - 4.0) - 2.0,
-            vst,
-            plus: None,
-            minus: None,
+        let name_right = vst.unwrap_or(time_left - 4.0) - 2.0;
+        let name_left = if row.layer && row.piece.is_some() {
+            (left + 96.0).min(name_right - NAME_FLOOR_W).max(left + 70.0)
+        } else {
+            left + if arrow.is_some() { 86.0 } else { 70.0 }
         };
+        return HeaderSlots { mute: left + 30.0, solo: left + 50.0, arrow, name_left, name_right, vst, plus: None, minus: None };
     }
     let span = |s: &HeaderSlots| s.name_right - s.name_left;
     let full = layout_slots(left, time_left, row, true, true);
@@ -143,7 +140,9 @@ const NAME_ONE_CHAR_W: f32 = 28.0;
 
 /// `header_slots` with + (`plus_ok`) and − (`minus_ok`) allowed or left out.
 fn layout_slots(left: f32, time_left: f32, row: &Row, plus_ok: bool, minus_ok: bool) -> HeaderSlots {
-    let indent = if row.layer { -8.0 } else { 0.0 };
+    // Keep an articulation's M/S aligned with its playable parent. Indent only the name.
+    let articulation = row.layer && row.piece.is_some();
+    let indent = if row.layer && !articulation { -8.0 } else { 0.0 };
     let vst_w = if row.vst.is_some() { VST_W } else { 0.0 };
     let mut right = time_left - 4.0;
     let arrow_fits = |minus_w: f32| right - minus_w - vst_w >= left + 134.0 + GAP;
@@ -167,7 +166,7 @@ fn layout_slots(left: f32, time_left: f32, row: &Row, plus_ok: bool, minus_ok: b
     };
     let plus = place(plus_fit, PLUS_W);
     let vst = place(row.vst.is_some(), VST_W);
-    let name_left = left + indent + if head { 134.0 } else { 116.0 };
+    let name_left = if articulation { (left + 144.0).min(right - 2.0 - NAME_W).max(left + 116.0) } else { left + indent + if head { 134.0 } else { 116.0 } };
     HeaderSlots { mute: left + 62.0 + indent, solo: left + 90.0 + indent, minus, plus, vst, arrow, name_left, name_right: (right - 2.0).max(name_left) }
 }
 
@@ -317,6 +316,11 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         if ui.put(arrow, egui::Button::new("").small().frame(false)).on_hover_text(label).clicked() {
             actions.push(Action::ToggleFamily(family.clone()));
         }
+    } else if row.layer && row.piece.is_some() && c.slots.name_left - c.slots.solo >= 50.0 {
+        let x = c.slots.solo + 37.0;
+        let stroke = Stroke::new(1.0, p.muted);
+        painter.vline(x, mid - 8.0..=mid, stroke);
+        painter.hline(x..=c.slots.name_left - 1.0, mid, stroke);
     }
     // The drum VST3 tag before them: lit while the lane plays through the instrument.
     if let (Some(routed), Some(x)) = (row.vst, c.slots.vst) {

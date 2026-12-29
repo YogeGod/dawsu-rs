@@ -1,9 +1,10 @@
 use super::ExportPreview;
 use crate::{Application, pending, played};
 use dawsu_export::{HitsoundOnlyExportResult, write_hitsound_only_directory};
+use dawsu_foundation::digest::sha256_hex;
 use dawsu_osu_format::OsuFile;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -11,9 +12,20 @@ use std::sync::{Arc, mpsc};
 pub(super) type WriteResult = Result<(HitsoundOnlyExportResult, Vec<String>), (Box<ExportPreview>, String)>;
 
 impl Application {
+    /// Where a Hitsound-only Export of the open project goes when the mapper chose no folder. Every
+    /// working folder is called `map`, so it has the project's name, and a mark for the place of the
+    /// file, because two projects can have the same name.
+    pub fn project_hitsound_only_folder(&self) -> Option<PathBuf> {
+        let file = self.project_file()?;
+        let mark = sha256_hex(file.to_string_lossy().as_bytes());
+        let name = format!("{} ({mark:.8})-hitsound-only", file.file_stem()?.to_string_lossy());
+        Some(self.shell.data_root.join("exports").join(name))
+    }
+
     pub(super) fn start_hitsound_only_write(&mut self, preview: ExportPreview, notes: Vec<String>) -> u64 {
         let cancel = Arc::new(AtomicBool::new(false));
         self.jobs.cancel = Arc::clone(&cancel);
+        let chosen = preview.options.hitsound_only_dir.clone().or_else(|| self.project_hitsound_only_folder());
         let data_root = self.shell.data_root.clone();
         let (send, receive) = mpsc::channel();
         self.save_export.export.hitsound_write = Some(receive);
@@ -24,7 +36,7 @@ impl Application {
 
         std::thread::spawn(move || {
             let result =
-                write(&preview, &data_root, &|| cancel.load(Ordering::Relaxed)).map(|files| (files, notes)).map_err(|error| (Box::new(preview), error));
+                write(&preview, chosen, &data_root, &|| cancel.load(Ordering::Relaxed)).map(|files| (files, notes)).map_err(|error| (Box::new(preview), error));
             let _ = send.send(result);
         });
         id
@@ -69,10 +81,14 @@ impl Application {
     }
 }
 
-fn write(preview: &ExportPreview, data_root: &Path, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
+fn write(preview: &ExportPreview, chosen: Option<PathBuf>, data_root: &Path, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
     preview.plan.verify_planned_files_for_export(true)?;
+    // Only the files the preview read from this folder have to stay the same. A newly
+    // generated file goes to a different folder and can safely have the same name.
+    let reviewed = preview.plan.mixes.iter().chain(&preview.plan.pending).filter(|m| m.is_reused() || m.overwrite_digest.is_some());
+    crate::mixes::check_for_archive(reviewed)?;
     let mapset = preview.plan.source.parent().ok_or("Missing mapset folder.")?;
-    let output_dir = preview.options.hitsound_only_dir.clone().unwrap_or_else(|| {
+    let output_dir = chosen.unwrap_or_else(|| {
         let label = mapset.file_name().unwrap_or_else(|| "mapset".as_ref()).to_string_lossy();
         data_root.join("exports").join(format!("{label}-hitsound-only"))
     });
@@ -114,5 +130,10 @@ fn kept_files(preview: &ExportPreview, mapset: &Path, samples: &[(String, Vec<u8
     names.dedup();
     let files: Vec<&OsuFile> = preview.plan.files.iter().map(|planned| &planned.file).collect();
     let needed = played::needed_alone(&files, &storyboards, &names);
+    for name in &needed {
+        if !new.contains(&name.to_lowercase()) && new.iter().any(|staged| pending::shared::is_other_type(name, staged)) {
+            return Err(format!("{name} would hide an exported sample. Check the sounds and try again."));
+        }
+    }
     Ok(needed.into_iter().filter(|name| !new.contains(&name.to_lowercase())).collect())
 }

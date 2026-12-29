@@ -24,12 +24,14 @@ pub(crate) struct PendingFile {
     /// True when this pending file intentionally replaces an existing mapset slot file in place
     /// (e.g. assigning a new sample to a drum lane's osu! slot) instead of creating a new index.
     pub overwrite: bool,
-    /// Outer None means no recovery guard. Inner None means the slot was absent.
+    /// What the mapset had under the name when the replacement was made, by checksum: the only file
+    /// it may take the place of. The inner None means no file. The outer None: it replaces nothing.
     pub recovered_before: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug)]
 struct Store {
+    mapset: PathBuf,
     samples: PathBuf,
     claims: PathBuf,
     ledger: PathBuf,
@@ -45,8 +47,11 @@ fn next_revision() -> u64 {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pending {
     files: Arc<BTreeMap<String, PendingFile>>,
+    /// Undo of a saved first assignment. Until Save the file still belongs on disk.
+    pub(crate) skin_returns: Vec<PendingSample>,
     store: Option<Store>,
     revision: u64,
+    others: Others,
 }
 
 /// The key that names a mapset in dawsu!'s data folder, as the sound set snapshot record names it.
@@ -58,12 +63,15 @@ impl Pending {
     pub(crate) fn for_mapset(data_root: &Path, mapset: &Path) -> Self {
         Self {
             files: Arc::default(),
+            skin_returns: Vec::new(),
             store: Some(Store {
+                mapset: mapset.to_path_buf(),
                 samples: data_root.join("pending-samples"),
                 claims: data_root.join("pending-names").join(mapset_key(mapset)),
                 ledger: ledger_path(data_root, mapset),
             }),
             revision: next_revision(),
+            others: Others::default(),
         }
     }
 
@@ -76,13 +84,18 @@ impl Pending {
         self.files.get(&name.to_ascii_lowercase())
     }
 
+    /// What the rest of the mapset needs, as last read.
+    pub(crate) fn others(&self) -> &Others {
+        &self.others
+    }
+
     /// The ledger of the sample files dawsu! wrote into this mapset.
     pub(crate) fn ledger(&self) -> Option<Ledger> {
         self.store.as_ref().map(|store| Ledger { path: store.ledger.clone() })
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && self.skin_returns.is_empty()
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &PendingFile> {
@@ -157,52 +170,6 @@ impl Pending {
         Ok(file)
     }
 
-    /// Returns true if any pending file is an intentional in-place slot replacement awaiting Save.
-    pub(crate) fn has_overwrite(&self) -> bool {
-        self.files.values().any(|file| file.overwrite)
-    }
-
-    /// Stages `bytes` directly under `name` (replacing any previous pending copy for `name` in
-    /// this window and marking it to replace an existing mapset file of the same name on Save).
-    pub(crate) fn replace_in_place(&mut self, name: &str, bytes: &[u8]) -> Result<PendingFile, String> {
-        bare_name(name)?;
-        let store = self.store.as_ref().ok_or("The open map has no data folder for new samples.")?;
-        let sha256 = sha256_hex(bytes);
-        let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
-        let path = store.samples.join(format!("{sha256}.{extension}"));
-        std::fs::create_dir_all(&store.claims).map_err(|e| format!("Could not keep {name}: {e}"))?;
-        let lower = name.to_ascii_lowercase();
-        let claim = store.claims.join(&lower);
-        let kept = || std::fs::read(&path).is_ok_and(|stored| stored == bytes);
-        let _prune_lock = removed_samples_lock(store.samples.parent().ok_or("Missing sample folder")?)?;
-        let stored = std::fs::create_dir_all(&store.samples).map_err(|e| e.to_string()).and_then(|()| {
-            if kept() {
-                touch(&path);
-                return Ok(());
-            }
-            match safe_write::create(&path, bytes) {
-                Err(_) if kept() => Ok(()),
-                result => result.map_err(|e| e.to_string()),
-            }
-        });
-        stored.map_err(|error| format!("Could not keep {name}: {error}"))?;
-        // Never relinquish the prior claim until the replacement bytes are safe.
-        match std::fs::read(&claim) {
-            Ok(owner) if self.files.get(&lower).is_some_and(|prior| owner == prior.sha256.as_bytes()) => {
-                safe_write::write_new(&claim, sha256.as_bytes()).map_err(|e| format!("Could not update claim for {name}: {e}"))?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                safe_write::create(&claim, sha256.as_bytes()).map_err(|e| format!("Could not claim {name}: {e}"))?;
-            }
-            _ => return Err(format!("{name} is claimed by another sample.")),
-        }
-        let file =
-            PendingFile { name: name.to_string(), sha256, path, overwrite: true, recovered_before: self.get(name).and_then(|f| f.recovered_before.clone()) };
-        Arc::make_mut(&mut self.files).insert(lower, file.clone());
-        self.revision = next_revision();
-        Ok(file)
-    }
-
     /// Takes back a pending file a project listed, when its kept bytes still match. Its claim is
     /// kept or made again.
     pub(crate) fn restore_with_overwrite(&mut self, name: &str, sha256: &str, overwrite: bool) -> Result<PendingFile, String> {
@@ -224,21 +191,11 @@ impl Pending {
             Ok(_) => return Err(format!("{name} is now claimed by another sample.")),
             Err(_) => safe_write::create(&claim, sha256.as_bytes()).map_err(|_| format!("{name} is now claimed by another sample."))?,
         }
-        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite, recovered_before: None };
+        let recovered_before = overwrite.then(|| slot_digest(&store.mapset, name)).transpose()?;
+        let file = PendingFile { name: name.to_string(), sha256: sha256.to_string(), path, overwrite, recovered_before };
         Arc::make_mut(&mut self.files).insert(name.to_ascii_lowercase(), file.clone());
         self.revision = next_revision();
         Ok(file)
-    }
-
-    /// Reclaim an undo/redo snapshot before moving the history cursor.
-    pub(crate) fn reclaim_slot(&mut self, file: &PendingFile) -> Result<(), String> {
-        let bytes = std::fs::read(&file.path).map_err(|error| error.to_string())?;
-        if sha256_hex(&bytes) != file.sha256 {
-            return Err(format!("The kept copy of {} changed.", file.name));
-        }
-        self.replace_in_place(&file.name, &bytes)?;
-        self.adopt(file.clone());
-        Ok(())
     }
 
     /// Takes in a pending file a cleanup job kept, with its claim already made.
@@ -295,6 +252,7 @@ pub(crate) fn sample_folder(dir: &Path) -> Vec<String> {
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn listing(root: &Path, pending: &Pending) -> Result<Vec<String>, String> {
     let mut files = list_folder(root).map_err(|error| error.to_string())?;
+    pending.hide_returned(&mut files);
     let on_disk: BTreeSet<String> = files.iter().map(|name| name.to_ascii_lowercase()).collect();
     files.extend(pending.files().filter(|file| !on_disk.contains(&file.name.to_ascii_lowercase())).map(|file| file.name.clone()));
     files.sort();
@@ -379,6 +337,18 @@ fn plays(file: &OsuFile, folder: &[String]) -> Vec<Plays> {
 /// The pending files the written `file` plays (plus any explicit in-place slot replacements),
 /// with their bytes and overwrite flag. `planned` are the names the same Save writes besides them.
 pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[String]) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
+    let mut used = played(file, root, pending, planned)?;
+    for file in pending.files.values().filter(|file| file.overwrite) {
+        if !used.iter().any(|(name, _, _)| name.eq_ignore_ascii_case(&file.name)) {
+            used.push((file.name.clone(), file.kept_bytes()?, true));
+        }
+    }
+    Ok(used)
+}
+
+/// [`used`] without the replacements that `file` does not play: Export leaves those to the Save of
+/// the open difficulty.
+pub(crate) fn played(file: &OsuFile, root: &Path, pending: &Pending, planned: &[String]) -> Result<Vec<(String, Vec<u8>, bool)>, String> {
     if pending.is_empty() {
         return Ok(Vec::new());
     }
@@ -393,22 +363,7 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
         if !seen.insert(lower) {
             continue;
         }
-        let bytes = std::fs::read(&file.path).map_err(|_| format!("The kept copy of {} is missing. Nothing was saved.", file.name))?;
-        if sha256_hex(&bytes) != file.sha256 {
-            return Err(format!("The kept copy of {} changed. Nothing was saved.", file.name));
-        }
-        used.push((file.name.clone(), bytes, file.overwrite));
-    }
-    for file in pending.files.values().filter(|f| f.overwrite) {
-        let lower = file.name.to_ascii_lowercase();
-        if !seen.insert(lower) {
-            continue;
-        }
-        let bytes = std::fs::read(&file.path).map_err(|_| format!("The kept copy of {} is missing. Nothing was saved.", file.name))?;
-        if sha256_hex(&bytes) != file.sha256 {
-            return Err(format!("The kept copy of {} changed. Nothing was saved.", file.name));
-        }
-        used.push((file.name.clone(), bytes, true));
+        used.push((file.name.clone(), file.kept_bytes()?, file.overwrite));
     }
     Ok(used)
 }
@@ -421,6 +376,7 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn check_written(file: &OsuFile, root: &Path, writes: &[String], editor: &[String], pending: &Pending) -> Result<(), String> {
     let mut after = list_folder(root).map_err(|e| e.to_string())?;
+    pending.hide_returned(&mut after);
     after.extend(writes.iter().cloned());
     if editor.iter().any(|name| custom_tick(name).is_some()) {
         let saved = played_names(file, &after);
@@ -585,13 +541,17 @@ impl Presence {
     /// Whether another session holds this mapset. Lock files of ended sessions are removed. One
     /// still being made counts as live unless it is a minute old, when it is removed.
     pub(crate) fn others_live(&self) -> bool {
-        let Some(folder) = self.path.parent() else { return false };
-        let Ok(entries) = std::fs::read_dir(folder) else { return false };
+        let Some(folder) = self.path.parent() else { return true };
+        let Ok(entries) = std::fs::read_dir(folder) else { return true };
         let mut live = false;
-        for entry in entries.filter_map(Result::ok) {
+        for entry in entries {
+            let Ok(entry) = entry else { return true };
             let path = entry.path();
             if path == self.path {
                 continue;
+            }
+            if !regular_lock(&entry) {
+                return true;
             }
             if path.to_string_lossy().ends_with(MAKING) {
                 let old = std::fs::metadata(&path)
@@ -606,7 +566,11 @@ impl Presence {
                 }
                 continue;
             }
-            let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) else { continue };
+            let file = match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return true,
+            };
             match file.try_lock() {
                 Ok(()) => {
                     drop(file);
@@ -619,13 +583,33 @@ impl Presence {
     }
 }
 
+// A lock may have gone away after the listing. Anything we cannot inspect counts as live.
+fn regular_lock(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(kind) => kind.is_file(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Whether another dawsu! window has the mapset open that leaves its marks in `folder`.
 pub(crate) fn is_open_elsewhere(folder: &Path) -> bool {
     let own = format!("{}-", std::process::id());
-    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
-    entries.filter(|entry| !entry.file_name().to_string_lossy().starts_with(&own)).any(|entry| {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(entry.path());
-        file.is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    let mut entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.any(|entry| {
+        let Ok(entry) = entry else { return true };
+        if entry.file_name().to_string_lossy().starts_with(&own) {
+            return false;
+        }
+        if !regular_lock(&entry) {
+            return true;
+        }
+        match std::fs::OpenOptions::new().read(true).write(true).open(entry.path()) {
+            Ok(file) => file.try_lock().is_err(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
     })
 }
 
@@ -777,8 +761,13 @@ impl Ledger {
     }
 }
 
+mod in_place;
+mod others;
 pub(crate) mod ownership;
 mod prune;
+pub(crate) mod return_to_skin;
+pub(crate) mod shared;
+pub(crate) use others::{Others, Seen};
 pub(crate) use prune::{
     PRUNE_MIN_AGE, REMOVED_SAMPLES_BYTES, REMOVED_SAMPLES_DAYS, cap_removed_samples, keep_removed, prune_kept_copies, removed_samples_lock, touch,
 };

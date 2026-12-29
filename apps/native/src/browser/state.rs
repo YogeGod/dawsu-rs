@@ -9,7 +9,7 @@ use dawsu_application::desktop_services::SampleFingerprintCache;
 use dawsu_application::media_facets::{FacetIndex, build_facets};
 use dawsu_application::media_pool::{AudioCodec, MediaLocation, MediaPoolCache, MediaPoolIndex, MediaSampleEntry, resolve_location_root};
 use dawsu_application::media_pool_query::{DateFilter, MediaQuery, SortColumn, SortDirection};
-use dawsu_application::media_pool_wave::{FolderNode, ThumbCache, folder_tree, normalize_root_key};
+use dawsu_application::media_pool_wave::{FolderNode, ThumbCache, folder_tree_with, normalize_root_key};
 use dawsu_application::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_application::sample_tags::SampleTagStore;
 use dawsu_application::{Application, view::SceneSnapshot};
@@ -58,6 +58,10 @@ pub(crate) struct SourceKey {
 }
 
 impl SourceKey {
+    fn lists_folders(&self) -> bool {
+        !self.kit_only && !self.unused_only
+    }
+
     /// Whether both list the same place the same way. A rescan or an edit of the map is no other
     /// place: its rows stay usable while the new ones are built.
     fn same_place(&self, other: &Self) -> bool {
@@ -66,8 +70,15 @@ impl SourceKey {
     }
 }
 
+/// The folders the scan found, when the tree shows the place's real folders.
+fn listed(disk: Option<&Arc<MediaPoolIndex>>) -> &[String] {
+    disk.map_or(&[], |index| index.folders())
+}
+
 /// The place's entries with their facets and folder tree.
 pub(crate) struct SourceCache {
+    /// Keeps the scan alive: `SourceKey` tells two scans apart by their address.
+    _disk: Option<Arc<MediaPoolIndex>>,
     pub(crate) kit_only: bool,
     pub(crate) names: HashMap<String, String>,
     searchable: CachedEntries,
@@ -126,6 +137,7 @@ pub(crate) struct QueryCache {
 /// The same worker also runs the query over the new entries, so the new source and its rows land
 /// together: shown rows always index the shown entries.
 pub(crate) struct SourceJob {
+    disk: Option<Arc<MediaPoolIndex>>,
     names: HashMap<String, String>,
     searchable: CachedEntries,
     key: SourceKey,
@@ -264,6 +276,16 @@ pub(crate) fn rows_current(app: &Application, state: &Browser) -> bool {
         && source.key.active_root == resolve_location_root(app, &state.location).ok()
 }
 
+/// Whether the place is shown as the folder it is, not as a list of the kit's or unused files.
+pub(crate) fn shows_folders(state: &Browser) -> bool {
+    state.wanted.as_ref().is_some_and(|key| key.active_root.is_some() && key.lists_folders())
+}
+
+/// Whether the tree on show comes from the place's latest scan.
+pub(crate) fn source_current(state: &Browser) -> bool {
+    state.source.as_ref().zip(state.wanted.as_ref()).is_some_and(|(source, wanted)| source.key == *wanted)
+}
+
 /// The lane row that plays `file` now.
 pub(crate) fn lane_row(app: &Application, state: &Browser, file: &str) -> Option<usize> {
     let id = state.source.as_ref()?.lane_ids.get(file)?;
@@ -367,6 +389,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
     let source_wanted = state.source.as_ref().is_none_or(|c| c.key != source_key);
     if source_wanted && state.jobs.source.as_ref().is_none_or(|j| j.key != source_key) {
         let truncated = snap_index.as_ref().is_some_and(|i| i.truncated());
+        let disk = snap_index.clone();
         let (mut entries, mut lane_rows) = match (&state.location, snap_index) {
             (MediaLocation::Mapset, idx) => {
                 let (merged, lanes) = build_location_entries(app, scene, &state.location, idx.as_deref().map_or(&[], MediaPoolIndex::entries));
@@ -437,16 +460,19 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
         let (work, job_tags, fp, mut key) = (entries.clone(), tag_map.clone(), fp_index.clone(), query_key.clone());
         let search = searchable.clone();
+        let (scan, with_folders) = (disk.clone(), source_key.lists_folders());
         let rx = spawn_job("dawsu-browser-facets", move || {
-            let (facets, tree) = (build_facets(work.as_slice(), &root_name), folder_tree(work.as_slice()));
-            // A folder that is gone after a rescan sends the view back to the place's root.
-            if key.query.folder.as_deref().is_some_and(|f| tree.find(f).is_none()) {
+            let (facets, tree) = (build_facets(work.as_slice(), &root_name), folder_tree_with(work.as_slice(), listed(scan.as_ref().filter(|_| with_folders))));
+            // A folder that is gone after a rescan sends the view back to the place's root. Before
+            // the first scan is in, nothing is known to be gone.
+            if scan.is_some() && key.query.folder.as_deref().is_some_and(|f| tree.find(f).is_none()) {
                 key.query.folder = None;
             }
             let result = key.search(search.as_slice(), &facets, &job_tags, fp.as_deref(), now_ms);
             (facets, tree, result)
         });
         let job = SourceJob {
+            disk,
             names,
             searchable,
             key: source_key,
@@ -468,11 +494,13 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let job = state.jobs.source.take().expect("checked above");
         let (facets, tree, mut result) = built.unwrap_or_else(|| {
             let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("");
-            let (facets, tree) = (build_facets(job.entries.as_slice(), root_name), folder_tree(job.entries.as_slice()));
+            let folders = listed(job.disk.as_ref().filter(|_| job.key.lists_folders()));
+            let (facets, tree) = (build_facets(job.entries.as_slice(), root_name), folder_tree_with(job.entries.as_slice(), folders));
             let result = job.query_key.search(job.searchable.as_slice(), &facets, &job.tags, job.fp.as_deref(), now_ms);
             (facets, tree, result)
         });
-        if let Some(folder) = state.query.folder.as_deref()
+        if job.disk.is_some()
+            && let Some(folder) = state.query.folder.as_deref()
             && tree.find(folder).is_none()
         {
             state.query.folder = None;
@@ -480,6 +508,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         let (facets, tree) = (Arc::new(facets), Arc::new(tree));
         kit_order(&mut result, &job.query_key.query, job.key.kit_only);
         state.source = Some(SourceCache {
+            _disk: job.disk,
             kit_only: job.key.kit_only,
             names: job.names,
             searchable: job.searchable,

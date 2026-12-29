@@ -2,7 +2,7 @@
 //! what the clean-up will move. It runs on its own worker, for the Export window and for a Save
 //! that also exports (`on_save`).
 
-use super::slot::{PreviewResult, Previewed};
+use super::slot::{PreviewResult, Previewed, StagedClips};
 use super::{ExportOptions, ExportWriteMode, last_export, transaction, volume_curves};
 use crate::{Application, OutputProblem, export_manifest, output};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
@@ -27,6 +27,8 @@ pub(super) struct Check {
     /// The Direct write's clean-up, listed in the review: the open difficulty's names now, the
     /// folder check in the worker.
     cleanup_keeps: Option<(BTreeSet<String>, export_manifest::KeepContext)>,
+    /// The window can play the plan, so its new sample files are decoded too.
+    listen: bool,
 }
 
 /// A running check.
@@ -51,11 +53,16 @@ impl Application {
             data: self.shell.data_root.clone(),
             cleanup_keeps: (options.auto_cleanup_stale && options.write_mode != ExportWriteMode::HitsoundOnly)
                 .then(|| (self.document_keeps(), self.keep_context())),
+            listen: false,
         }
     }
 }
 
 impl Check {
+    pub(super) fn for_listen(self) -> Self {
+        Self { listen: true, ..self }
+    }
+
     pub(super) fn start(self) -> Worker {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
@@ -74,19 +81,20 @@ impl Check {
     }
 
     fn run(self, cancel: &dyn Fn() -> bool, problems: &mut Vec<OutputProblem>, progress: &mut dyn FnMut(usize, usize)) -> Result<Previewed, String> {
-        let Check { source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps } = self;
+        let Check { mut source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps, listen } = self;
         let root = source.path.parent().ok_or("Missing mapset folder")?;
         transaction::settle::look(&data, root, transaction::settle::Clear::All)?;
         let _guard = crate::original_snapshot::lock(&data, root)?;
         let stamp = transaction::fingerprint(&data, root)?;
         let manifest = transaction::strict(&data, root)?;
+        source.exported_mixes = manifest.owned_samples.keys().cloned().collect();
         let own = last_export::read(&data, &mut options, &source.folder_files, cancel)?;
         if options.targets.is_empty() && !options.base && !own.skipped.is_empty() {
             // The mapper has to choose first in every difficulty, so nothing is left to plan.
             let mut plan = output::WritePlan::volume_only(&source, Vec::new(), Vec::new());
             (plan.skipped, plan.recorded) = (own.skipped, true);
             let _ = plan.verify_and_finalize(&source, &Default::default(), false);
-            return Ok((plan, Vec::new(), Vec::new(), Default::default(), 0, stamp));
+            return Ok((plan, Vec::new(), Vec::new(), Default::default(), 0, stamp, StagedClips::new()));
         }
         let (envelopes, mut options) = volume_curves::read_levels(envelopes, options);
         options.copy.own_changes = envelopes.leave_volumes(&options, own.changes);
@@ -101,6 +109,9 @@ impl Check {
             return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());
         }
         let envelope_errors = volume_curves::apply(&mut plan, &envelopes, &options, cancel)?;
+        if options.copy.silent_lanes.is_some() {
+            plan.details.push("Silent hitnormals: only under the picked drums.".into());
+        }
         if options.addition_only_normal != AdditionOnlyNormal::Silent {
             plan.details.push(format!("Addition-only hitnormal policy: {:?}.", options.addition_only_normal));
         }
@@ -123,8 +134,24 @@ impl Check {
             .unwrap_or_default();
         let archived = cleanup.stale_mixes.iter().chain(&cleanup.mapper_samples).map(String::as_str);
         let stale_archive_bytes = crate::osz_budget::sum_named_files_bytes(root, archived);
-        Ok((plan, copies, held, cleanup, stale_archive_bytes, stamp))
+        let clips = if listen { staged_clips(&plan, &held, cancel)? } else { StagedClips::new() };
+        Ok((plan, copies, held, cleanup, stale_archive_bytes, stamp, clips))
     }
+}
+
+/// Decodes the sample files `plan` writes and the `held` default copies, which the mapper can still
+/// choose. A file of the plan goes before a held one of the same name.
+pub(super) fn staged_clips(plan: &output::WritePlan, held: &[crate::mixes::StagedMix], cancel: &dyn Fn() -> bool) -> Result<StagedClips, String> {
+    let mut clips = StagedClips::new();
+    for mix in plan.pending.iter().chain(&plan.mixes).chain(held) {
+        if cancel() {
+            return Err("The check was cancelled.".into());
+        }
+        if let Some(name) = mix.path.file_name() {
+            clips.entry(name.to_string_lossy().to_ascii_lowercase()).or_insert_with(|| Arc::new(mix.clip()));
+        }
+    }
+    Ok(clips)
 }
 
 fn render_slider_ticks(

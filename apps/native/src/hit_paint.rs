@@ -259,7 +259,8 @@ impl DragSource {
             let y = top + (self.rows[dest] as f32 + 0.5) * row_h;
             let vol = row.volumes.get(hit).copied().flatten();
             let rgb = row.hit_colors.get(hit).copied().flatten();
-            let fill = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, row.colour.as_deref(), rgb);
+            let colour = row.piece.as_ref().and_then(|p| p.sound(hit)).map_or(row.colour.as_deref(), |s| s.colour.as_deref());
+            let fill = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, colour, rgb);
             batch.push(x, y, radius, height, fill, stroke);
         }
     }

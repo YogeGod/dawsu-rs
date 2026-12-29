@@ -2,7 +2,7 @@
 //! leaves nothing behind.
 
 use dawsu_foundation::digest::sha256_hex;
-use dawsu_osu_format::{ArchiveError, ArchiveRefusal, ArchiveWriter, OszLimits, ProjectArchive, mapset_files};
+use dawsu_osu_format::{ArchiveError, ArchiveRefusal, ArchiveWriter, OszLimits, ProjectArchive, mapset_files, mapset_tree};
 use dawsu_test_support::Scratch;
 use std::io::Write;
 use std::path::Path;
@@ -176,4 +176,79 @@ fn the_mapset_listing_leaves_out_dawsu_s_own_working_files() {
         std::fs::write(s.path("map").join(name), b"x").unwrap();
     }
     assert_eq!(mapset_files(&s.path("map")).unwrap(), ["a.osu", "b.osu", "sb/bg.png"]);
+}
+
+#[test]
+fn the_mapset_tree_names_each_folder_without_files_once() {
+    let s = Scratch::new("archive-empty-folders");
+    for dir in ["Kicks/Deep", "Snares", "sb", ".dawsu-tmp/x", "Hats/.dawsu-tmp"] {
+        std::fs::create_dir_all(s.path("map").join(dir)).unwrap();
+    }
+    for name in ["a.osu", "sb/bg.png"] {
+        std::fs::write(s.path("map").join(name), b"x").unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(s.path("map/Snares"), s.path("map/linked")).unwrap();
+    let tree = mapset_tree(&s.path("map")).unwrap();
+    assert_eq!(tree.files, ["a.osu", "sb/bg.png"]);
+    assert_eq!(tree.empty_folders, ["Hats", "Kicks/Deep", "Snares"], "the parents come with the deepest one");
+}
+
+#[test]
+fn empty_folder_names_are_portable_to_windows_before_unpacking() {
+    let s = Scratch::new("archive-folder-windows-names");
+    write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x")]).unwrap();
+    let archive = ProjectArchive::open(&s.path("p.dawsuhs"), Default::default()).unwrap();
+    for bad in ["sub/CONIN$", "conout$.txt", "COM¹", "lpt².wav", "COM³", &"x".repeat(256)] {
+        assert!(archive.check_empty_folders("map/", &[bad.to_string()]).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_list_of_empty_folders_is_checked_against_the_files() {
+    let s = Scratch::new("archive-folder-list");
+    write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x"), ("map/Sounds/clap.wav", b"x"), ("data/base.json", b"x")]).unwrap();
+    let limits = OszLimits { max_entries: 10, ..Default::default() };
+    let archive = ProjectArchive::open(&s.path("p.dawsuhs"), limits).unwrap();
+    let check = |folders: &[&str]| archive.check_empty_folders("map/", &folders.iter().map(|f| (*f).to_owned()).collect::<Vec<_>>());
+    check(&[]).unwrap();
+    check(&["Kicks/Deep", "Kicks/Low", "Sounds/New", "base.json", "\u{97f3}"]).unwrap();
+    for bad in [
+        "",
+        "/",
+        ".",
+        "..",
+        "../out",
+        "Kicks/../../out",
+        "/abs",
+        "C:/abs",
+        "C:",
+        "\\\\server\\share",
+        "a\\b",
+        "a//b",
+        "a/",
+        "a.",
+        "a ",
+        "a\nb",
+        "a?",
+        "NUL",
+        "x/com1.txt",
+        // A file, something under a file, a folder that has files, and other capitals of what is there.
+        "a.osu",
+        "A.OSU/x",
+        "Sounds",
+        "sounds",
+        "sounds/New",
+        "SOUNDS/clap.wav",
+    ] {
+        assert!(matches!(refusal(check(&[bad])), ArchiveRefusal::UnsafeName(_)), "{bad:?}");
+    }
+    for (one, two) in [("Kicks", "Kicks"), ("Kicks", "kicks"), ("Kicks/A", "kicks/B"), ("Kicks", "Kicks/Deep"), ("Kicks/Deep", "Kicks")] {
+        assert!(matches!(refusal(check(&[one, two])), ArchiveRefusal::UnsafeName(_)), "{one} and {two}");
+    }
+    // Three entries are there already, so seven folders fit: each one on the way counts.
+    check(&["1/2/3/4/5/6/7"]).unwrap();
+    assert_eq!(refusal(check(&["1/2/3/4/5/6/7/8"])), ArchiveRefusal::TooManyEntries);
+    assert_eq!(refusal(check(&["1", "2", "3", "4", "5", "6", "7", "8"])), ArchiveRefusal::TooManyEntries);
+    assert!(matches!(refusal(check(&["x/".repeat(5000).trim_end_matches('/')])), ArchiveRefusal::UnsafeName(_)), "longer than any system takes");
 }

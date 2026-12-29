@@ -886,7 +886,8 @@ fn the_sounds_of_a_renamed_difficulty_stay_when_an_older_dawsu_wrote_its_session
     without_its_map(&set, &set.map("Hard"));
     set.rename("Hard", "Insane", &half_changed("Hard", hard()));
     assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
-    let clean_up = crate::sweep::project_texts(Some(&set.here.projects), &set.here.data, &set.folder, Some(&set.map("Easy")));
+    let clean_up =
+        crate::sweep::project_texts(Some(&set.here.projects), &set.here.data, &set.folder, Some(&set.map("Easy")), crate::sweep::HiddenRows::All).unwrap();
     assert!(clean_up.iter().any(|text| text.contains("soft-hitclap9.wav")));
 }
 

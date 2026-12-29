@@ -183,7 +183,9 @@ fn save_menu(ui: &mut egui::Ui, app: &mut Application) {
     if chrome::switch_row(ui, &mut silent, "Silent hitnormals", true).changed() {
         app.set_silent_hitnormals(silent);
     }
-    hint(ui, "A hit without a hitnormal plays alone. Off: the skin's hitnormal plays under it. Also for Export and Copy hitsounds.");
+    let which = if app.is_silent_by_drum() { "the drums you picked for this difficulty" } else { "custom whistles, finishes and claps" };
+    hint(ui, &format!("Silence the automatic hitnormal on {which}. Applies to Save, Export and Copy hitsounds."));
+    hint(ui, "Choose drums in Drum Map Setup → Drum sound defaults.");
     ui.separator();
     let targets = on_save_targets(ui.ctx(), app);
     let mut export = app.export_on_save();

@@ -256,8 +256,6 @@ impl Row {
 pub struct Lanes {
     pub rows: Vec<Row>,
     pub header: Vec<HeaderRow>,
-    /// The unfolded kit pieces' own rows ([`HeaderRow::Piece`]), which show every sound's hits.
-    pub pieces: Vec<Row>,
     /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
     pub hidden_skin: usize,
     /// Custom sample-set folder header colours (`normal`, `soft`, `drum` -> `#rrggbb`).
@@ -999,8 +997,7 @@ pub fn show(
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let mut actions = Vec::new();
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
-    let is_drums = lanes_data.rows.iter().any(|r| r.remove.is_none());
-    let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some() || is_drums);
+    let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
     let song_top = rect.top() + RULER_H;
     let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     let song_splitter_active =
@@ -1359,9 +1356,7 @@ pub fn show(
                 volume_lanes: volume_scope.clone(),
             };
             // Select and Range can start a box anywhere on the lanes; the other tools need a lane.
-            // An unfolded drum's own row takes no clicks, so no box starts there either.
-            let on_piece = matches!(lanes_data.header.get(((pos.y - rows_top) / ROW_H).floor() as usize), Some(HeaderRow::Piece(_)));
-            let boxes = !pressed_right && !on_piece && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
+            let boxes = !pressed_right && matches!(tool, dawsu_editor::tools::ToolKind::Select | dawsu_editor::tools::ToolKind::Range);
             let draw_tool = app.tool() == dawsu_editor::tools::ToolKind::Draw;
             let ramp = app.tool() == dawsu_editor::tools::ToolKind::Ramp || ui.input(|i| i.modifiers.shift);
             let vh_suppressed = ramp || draw_tool;
@@ -1520,7 +1515,7 @@ pub fn show(
                 continue;
             }
             let fill = match header_row {
-                HeaderRow::Folder { .. } | HeaderRow::Piece(_) => p.group,
+                HeaderRow::Folder { .. } => p.group,
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => p.active_row.lerp_to_gamma(p.accent, 0.06),
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
                 _ if i % 2 == 1 => p.alternate_row,
@@ -1715,27 +1710,6 @@ pub fn show(
                 }
                 continue;
             }
-            HeaderRow::Piece(index) => {
-                let head = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
-                let piece = &lanes_data.pieces[*index];
-                drum_rows::paint_piece_header(ui, &painter, app, head, piece, &mut actions);
-                crate::hit_paint::paint_row_hits(
-                    &mut diamond_batch,
-                    &mut custom_vol_bars,
-                    &mut merge_underlines,
-                    piece,
-                    view,
-                    time_left,
-                    main.right(),
-                    mid,
-                    top,
-                    ROW_H,
-                    &problem_times,
-                    None,
-                    hit_lighting,
-                );
-                continue;
-            }
             HeaderRow::Lane(index) => {
                 lane_index = *index;
                 &lanes_data.rows[*index]
@@ -1860,7 +1834,10 @@ pub fn show(
                 Action::RowMix { keys: row.keys.clone(), mute: false }
             });
         }
-        let collapsed = row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family)));
+        let collapsed = match &row.piece {
+            Some(_) => row.is_folded_piece(),
+            None => row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family))),
+        };
         let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed, reveal };
         header_layout::paint_end_controls(ui, &painter, app, &end, &mut actions);
         let name_left = slots.name_left;

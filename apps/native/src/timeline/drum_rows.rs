@@ -1,15 +1,13 @@
 //! The Drums view's rows. A kit piece with several sounds (rimshot, medium hit, ghost note) is one
-//! lane that unfolds: folded, one row shows every sound's hits; unfolded, a row of its own stands
-//! above a lane for each sound.
+//! lane that unfolds: folded, one row shows every sound's hits; unfolded, that row is the main
+//! sound's own lane, with a lane for each other sound under it.
 
-use super::{Action, Lanes, Row, header_layout, lane_rows, others_folded};
+use super::{Lanes, Row, lane_rows, others_folded};
 use crate::lanes::HeaderRow;
 use dawsu_application::{
-    Application,
     drum_view::{DrumRowSnapshot, ShownPiece, piece_fold_key, shown_pieces},
     view::SceneSnapshot,
 };
-use eframe::egui::{self, Pos2, Rect};
 
 /// One sound of a kit piece as its hits show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,8 +37,19 @@ impl Row {
         self.piece.as_ref().and_then(|p| p.sound(hit)).map_or(&self.name, |s| &s.name)
     }
 
+    /// Whether this row shows every sound of a kit piece, not one of them.
+    pub fn is_folded_piece(&self) -> bool {
+        self.piece.as_ref().is_some_and(|p| p.sounds.len() > 1)
+    }
+
+    /// The sound an unfolded kit piece's own lane plays.
+    pub fn main_sound_name(&self) -> Option<&str> {
+        let piece = self.piece.as_ref().filter(|p| self.family_head && p.sounds.len() == 1)?;
+        Some(&piece.sounds[0].name)
+    }
+
     /// The lanes a color picked on this header goes to. A folded kit piece passes it to its main
-    /// sound, which the others are shades of.
+    /// sound; each other sound keeps the color of its own drum map row.
     pub fn own_colour_keys(&self) -> Vec<String> {
         if self.piece.is_some() { vec![self.colour_key.clone()] } else { self.member_colour_keys.clone() }
     }
@@ -52,10 +61,11 @@ impl Row {
 ///
 /// Through the lane options a drum shows when one of its lanes is used and
 /// its name or one of its lanes' names matches the filter (Tauri `eligible(entry.row, entry.name, …)`).
-/// A kit piece shows when one of its sounds does; its own name matches for all of them.
+/// A kit piece shows when one of its sounds does; its own name matches for all of them. Its main
+/// sound's lane then shows too, as the others stand under it.
 pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
     let all = lane_rows(scene, false);
-    let (mut rows, mut header, mut pieces) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut rows, mut header) = (Vec::new(), Vec::new());
     let mut others = crate::lanes::OtherLanes { count: 0, folded: others_folded(scene) };
     let shows = |drum: &DrumRowSnapshot| {
         let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
@@ -70,18 +80,14 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         if let Some(piece) = shown.iter().find(|p| p.rows.contains(&i)) {
             if piece.rows[0] == i && piece.rows.iter().any(|&r| shows(&drums[r])) {
                 let sounds = sound_rows(&all, drums, piece);
-                let head = piece_row(piece, &sounds);
                 if scene.lane_layout.as_ref().is_some_and(|l| l.family_collapsed(&piece_fold_key(&piece.name))) {
                     header.push(HeaderRow::Lane(rows.len()));
-                    rows.push(head);
+                    rows.push(piece_row(piece, &sounds));
                 } else {
-                    header.push(HeaderRow::Piece(pieces.len()));
-                    // No lane of the scene: nothing dropped or drawn here may reach the main sound.
-                    pieces.push(Row { scene_row: usize::MAX, vst: None, ..head });
-                    for (&r, sound) in piece.rows.iter().zip(sounds).filter(|(r, _)| shows(&drums[**r])) {
+                    for (place, (&r, sound)) in piece.rows.iter().zip(sounds).enumerate().filter(|(place, (r, _))| *place == 0 || shows(&drums[**r])) {
                         debug_assert!(drums[r].row.is_some());
                         header.push(HeaderRow::Lane(rows.len()));
-                        rows.push(sound);
+                        rows.push(if place == 0 { Row { name: piece.name.clone(), family_head: true, layer: false, ..sound } } else { sound });
                     }
                 }
             }
@@ -105,7 +111,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         }
         rows.push(row);
     }
-    Lanes { rows, header, pieces, others, ..Lanes::from_scene(scene) }
+    Lanes { rows, header, others, ..Lanes::from_scene(scene) }
 }
 
 /// One drum's row with the hits of its lanes; `None` for a drum with no lane.
@@ -115,6 +121,7 @@ fn drum_row(all: &[Row], drum: &DrumRowSnapshot) -> Option<Row> {
     let lane = &all[primary];
     // A drum row's own color, else its kind's standard color, never the osu! lane color. "Other
     // lanes" keep their osu! lane color, so Ctrl+Alt+wheel stays visible on them too.
+    // Drum Map Setup shows the same color (`drum_setup_table::row_colour`).
     let colour = if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() };
     let lanes: Vec<&Row> = members.iter().map(|&m| &all[m]).collect();
     // A drum's name says nothing about the osu! sound under it, so the name's tip does.
@@ -155,23 +162,20 @@ fn joined(lane: &Row, lanes: &[&Row]) -> (Row, Vec<usize>) {
     (row, hits.into_iter().map(|h| h.0).collect())
 }
 
-/// The lanes under an unfolded piece, one per sound, in its shades.
+/// The lanes of a piece's sounds, the main one first, each in its own drum map row's color.
 fn sound_rows(all: &[Row], drums: &[DrumRowSnapshot], piece: &ShownPiece) -> Vec<Row> {
-    let main = &drums[piece.rows[0]];
-    let base = main.color.as_deref().or(main.standard_color.as_deref());
-    let rows = piece.rows.iter().enumerate().filter_map(|(place, &r)| {
+    let rows = piece.rows.iter().filter_map(|&r| {
         let drum = &drums[r];
         let row = drum_row(all, drum)?;
-        let colour = drum.color.clone().or_else(|| base.map(|base| shade(base, place, drum.strength)));
-        let sound = PieceSound { name: row.name.clone(), colour: colour.clone(), size: hit_size(drum.strength) };
+        let sound = PieceSound { name: row.name.clone(), colour: row.colour.clone(), size: hit_size(drum.strength) };
         let hits = PieceHits { sounds: vec![sound], of_hit: vec![0; row.hits_ms.len()] };
         let name = name_in_piece(&row.name, &piece.name).to_owned();
-        Some(Row { name, colour, family: Some(piece_fold_key(&piece.name)), layer: true, piece: Some(hits), ..row })
+        Some(Row { name, family: Some(piece_fold_key(&piece.name)), layer: true, piece: Some(hits), ..row })
     });
     rows.collect()
 }
 
-/// The piece's own row over the lanes of its `sounds`; the first is the main one.
+/// The folded piece's row: the hits of the lanes of its `sounds`; the first is the main one.
 fn piece_row(piece: &ShownPiece, sounds: &[Row]) -> Row {
     let lanes: Vec<&Row> = sounds.iter().collect();
     let (row, of_hit) = joined(lanes[0], &lanes);
@@ -204,31 +208,6 @@ pub(crate) fn shade(base: &str, place: usize, strength: Option<u8>) -> String {
     let end = if toward < 0.0 { "#000000" } else { "#ffffff" };
     // The mix keeps the hue of its first color.
     crate::colour::mix_into_canvas(base, f64::from(1.0 - toward.abs()) * 100.0, end)
-}
-
-/// The header of an unfolded kit piece: its arrow, name, and M and S for all of its sounds, where
-/// the folded lane has them.
-pub(super) fn paint_piece_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Application, head: Rect, row: &Row, actions: &mut Vec<Action>) {
-    let p = crate::theme::palette();
-    let shades = crate::colour::lane_shades(row.colour.as_deref());
-    let band = Rect::from_min_max(head.min, Pos2::new(head.right(), head.bottom() - 1.0));
-    painter.rect_filled(band, 0.0, crate::colour::colour32(&shades.header, 255));
-    painter.rect_filled(Rect::from_min_size(band.min, egui::vec2(4.0, band.height())), 0.0, crate::colour::colour32(&shades.strip, 255));
-    let (slots, mid) = (header_layout::header_slots(head.left(), head.right(), row), head.center().y);
-    let side = header_layout::mute_solo_side(head.height()).min(if head.width() < 170.0 { 18.0 } else { 24.0 });
-    for (x, label, verb, on, fill, mute) in [(slots.mute, "M", "Mute", row.muted, p.accent, true), (slots.solo, "S", "Solo", row.solo, p.warning, false)] {
-        if header_layout::mute_solo(ui, Pos2::new(x, mid), side, label, on, fill, &format!("{verb} {}", row.name), &row.family) {
-            actions.push(Action::RowMix { keys: row.keys.clone(), mute });
-        }
-    }
-    let end = header_layout::EndControls { row, slots, mid, bulk: false, collapsed: false, reveal: false };
-    header_layout::paint_end_controls(ui, painter, app, &end, actions);
-    let name = Rect::from_min_max(Pos2::new(slots.name_left, head.top()), Pos2::new(slots.name_right, head.bottom()));
-    ui.interact(name, ui.scope_id().with(("piece-name", &row.family)), egui::Sense::hover())
-        .on_hover_text(format!("{}: all its sounds together. Draw on the lanes below.", row.name));
-    if app.preferences().lane_names {
-        header_layout::paint_name(ui, name, &row.name, if row.muted { p.muted } else { p.text }, head.width() < 170.0);
-    }
 }
 
 #[cfg(test)]

@@ -14,8 +14,12 @@ struct CheckpointDataRef<'a> {
     pending: &'a [crate::pending::PendingSample],
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     replacements: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    skin_returns: &'a [crate::pending::PendingSample],
     #[serde(skip_serializing_if = "Option::is_none")]
     keysounds: Option<SavedKeysounds>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    lane_moves: &'a [LaneMove],
 }
 
 impl Checkpoint {
@@ -46,6 +50,7 @@ impl Checkpoint {
             last_save: self.last_save.as_deref(),
             working: self.working.to_working(),
             pending: &self.pending,
+            skin_returns: &self.skin_returns,
             replacements: self
                 .replacements
                 .iter()
@@ -60,9 +65,11 @@ impl Checkpoint {
                 })
                 .collect::<Result<_, _>>()?,
             keysounds: keysounds.map(UnsavedKeysounds::into_saved).transpose()?,
+            lane_moves: &self.lane_moves,
         };
         let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
-        let record = Record { version: VERSION, offer, checkpoint };
+        let legacy = self.lane_moves.is_empty() && self.skin_returns.is_empty();
+        let record = Record { version: if legacy { VERSION } else { LANE_MOVES_VERSION }, offer, checkpoint };
         let directory = root.join("recovery");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;

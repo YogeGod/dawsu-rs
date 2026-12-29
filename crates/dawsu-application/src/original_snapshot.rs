@@ -1,12 +1,15 @@
 //! Immutable first-open snapshots of a mapset's `.osu` files so the mapper
 //! can revert the whole mapset to its original state after saving edits.
 
+pub(crate) mod created;
+mod delete;
 mod jobs;
 #[cfg(test)]
 mod process_tests;
 pub(crate) mod recovery_set;
 use crate::pending::mapset_key;
 use dawsu_foundation::digest::sha256_hex;
+pub use delete::{DeletePreview, DeletedDifficulty};
 pub(crate) use jobs::{Completion, RestoreState};
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -489,25 +492,15 @@ fn created_maps(data: &Path, folder: &Path) -> Result<BTreeMap<String, String>, 
     let path = snapshot_dir(data, folder).join("created.json");
     recovery_set::optional(&path)?.map(|b| serde_json::from_slice(&b).map_err(err)).unwrap_or_else(|| Ok(Default::default()))
 }
+
+/// Test fixtures simulate an exclusive create or a write over dawsu!'s last version.
+#[cfg(test)]
 pub(crate) fn record_map(data: &Path, path: &Path, new: bool) -> Result<(), String> {
-    let folder = path.parent().ok_or("Missing mapset folder")?;
-    let name = path.file_name().and_then(|n| n.to_str()).ok_or("Invalid difficulty name")?;
-    let mut maps = created_maps(data, folder)?;
-    let history = snapshot_dir(data, folder).join("after-revert.json");
-    if let Some(b) = recovery_set::optional(&history)? {
-        let mut state: recovery_set::Expected = serde_json::from_slice(&b).map_err(err)?;
-        state.maps.retain(|n, _| !n.eq_ignore_ascii_case(name));
-        state.maps.insert(name.to_owned(), Some(sha256_hex(&std::fs::read(path).map_err(err)?)));
-        safe_write::write_new(&history, &serde_json::to_vec(&state).map_err(err)?).map_err(err)?;
-    }
-    recovery_set::update_records(data, folder)?;
-    if new || find_entry(&maps, name).is_some() {
-        maps.retain(|n, _| !n.eq_ignore_ascii_case(name));
-        maps.insert(name.to_owned(), sha256_hex(&std::fs::read(path).map_err(err)?));
-        safe_write::write_new(&snapshot_dir(data, folder).join("created.json"), &serde_json::to_vec(&maps).map_err(err)?).map_err(err)?;
-    }
-    Ok(())
+    let maps = created_maps(data, path.parent().unwrap())?;
+    let previous = find_entry(&maps, path.file_name().unwrap().to_str().unwrap()).cloned().unwrap_or_default();
+    created::Write { before: (!new).then_some(previous), after: sha256_hex(&std::fs::read(path).map_err(err)?) }.record(data, path)
 }
+
 /// Backs up current `.osu` files to `data_root/backups/pre-revert-<unix_ms>/` and
 /// restores the original snapshot bytes into `mapset_folder` for existing `.osu` files
 /// (plus any deleted `.osu` files explicitly listed in `include_deleted`).

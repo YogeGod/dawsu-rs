@@ -38,7 +38,7 @@ impl RecoveryCopy {
     /// session brings them back.
     pub(crate) fn only_keysounds(&self) -> bool {
         let data = &self.checkpoint;
-        data.keysounds.is_some() && !data.working.dirty && data.replacements.is_empty()
+        data.keysounds.is_some() && !data.working.dirty && data.replacements.is_empty() && data.skin_returns.is_empty()
     }
 
     /// Such a copy also opens after a save in osu!, but not when another difficulty has the name now.

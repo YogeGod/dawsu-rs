@@ -44,6 +44,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         let prev_stamp = state.last_mapset_stamp.clone();
         let place = state::refresh(ui.ctx(), app, scene, state);
+        super::folders::poll(ui.ctx(), app, state, place.scanning);
         if prev_stamp != state.last_mapset_stamp || !matches!(state.location, dawsu_application::media_pool::MediaLocation::Mapset) {
             state.confirm_delete_mapset = None;
         }
@@ -80,18 +81,28 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 .show(ui, |ui| {
                     ui.set_min_size(egui::vec2(LEFT_W - 14.0, body.height() - 14.0));
                     ui.set_max_width(LEFT_W - 14.0);
-                    ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
+                        if state::shows_folders(state) {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| super::folders::button(ui, app, state, false));
+                        }
+                    });
                     let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
+                    super::folders::show(ui, app, state, &root_name, true);
                     if let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) {
-                        egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body.height() - 70.0).auto_shrink([false, false]).show(ui, |ui| {
-                            let current = state.query.folder.clone();
-                            if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
-                                if picked != state.query.folder {
-                                    state.filters.packs.clear();
+                        egui::ScrollArea::vertical()
+                            .id_salt("browser-tree")
+                            .max_height((left.bottom() - ui.cursor().top() - 44.0).max(60.0))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let current = state.query.folder.clone();
+                                if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
+                                    if picked != state.query.folder {
+                                        state.filters.packs.clear();
+                                    }
+                                    state.query.folder = picked;
                                 }
-                                state.query.folder = picked;
-                            }
-                        });
+                            });
                     }
                     crate::chrome::switch_row(ui, &mut state.query.folder_only, "This folder only", true);
                 });

@@ -12,6 +12,7 @@ mod bad_files;
 mod moved;
 mod no_paths;
 mod other_defaults;
+mod portable;
 mod round_trip;
 mod saving;
 mod store_list;

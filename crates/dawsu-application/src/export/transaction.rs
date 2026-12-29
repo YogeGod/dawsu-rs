@@ -140,16 +140,19 @@ pub(crate) fn write(
         journal.track(&last_export::path(data, difficulty)?, None)?;
     }
     let written = journal.samples(plan.ledger.as_ref(), plan.mixes.iter().chain(&plan.pending))?;
+    let mut maps = Vec::with_capacity(plan.files.len());
     for f in &plan.files {
-        journal.track(&f.path, Some(sha256_hex(&f.file.to_bytes())))?;
+        let write = original_snapshot::created::Write::new(f.expected.as_deref(), &f.file.to_bytes());
+        journal.track(&f.path, Some(write.after.clone()))?;
+        maps.push((&f.path, write));
     }
     journal.arm()?;
     let n = journal.applied(plan.apply(backups, cancel))?;
     let result = (|| {
         let folder = plan.source.parent().ok_or("Missing mapset folder")?;
         retire_direct(data, folder, &written)?;
-        for f in &plan.files {
-            original_snapshot::record_map(data, &f.path, f.expected.is_none())?;
+        for (path, write) in maps {
+            write.record(data, path)?;
         }
         if let Some((root, settings)) = &plan.starter {
             let path = plan.files[0].path.canonicalize().map_err(err)?;
@@ -198,8 +201,15 @@ pub(crate) fn save(
         current.check_current()?;
         journal.track(current.path(), None)?;
     }
-    let written = journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
-    journal.track(&path, Some(sha256_hex(&plan.out.to_bytes())))?;
+    let mut written = journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
+    for sample in &plan.skin_returns {
+        pending::bare_name(&sample.name)?;
+        journal.track(&folder.join(&sample.name), None)?;
+        written.insert(sample.name.to_ascii_lowercase());
+    }
+    let ledger = plan.ledger.clone();
+    let write = original_snapshot::created::Write::new(Some(&plan.expected), &plan.out.to_bytes());
+    journal.track(&path, Some(write.after.clone()))?;
     if interrupted.is_some() {
         plan.check_current(project.as_ref(), cancel)?;
     }
@@ -211,7 +221,15 @@ pub(crate) fn save(
         }
     });
     let saved = journal.applied(applied)?;
-    let metadata = retire_direct(data, folder, &written).and_then(|()| original_snapshot::record_map(data, &path, false));
+    let metadata = (|| {
+        if !saved.skin_returns.is_empty()
+            && let Some(ledger) = ledger
+        {
+            ledger.update(|entries| entries.retain(|entry| !saved.skin_returns.contains(entry)))?;
+        }
+        retire_direct(data, folder, &written)?;
+        write.record(data, &path)
+    })();
     let result = journal.finish(metadata, project.as_ref());
     if result.is_err() && previous.as_ref().is_some_and(|p| p.check_current().is_ok()) {
         *project = previous;

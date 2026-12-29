@@ -4,10 +4,10 @@ use super::check::Worker;
 use super::unsaved_source::ExportedFrom;
 use super::{ExportOptions, PreviewOrigin, hitsound_only, osz};
 use crate::{OutputProblem, export_manifest, output};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 
 pub struct ExportPreview {
@@ -30,6 +30,8 @@ pub struct ExportPreview {
     /// The default copies the mapper chose to write, by file name. Empty: all left out.
     pub write_copies: BTreeSet<String>,
     pub(super) held_copies: Vec<crate::mixes::StagedMix>,
+    /// What Listen plays for the files the plan writes and the held default copies.
+    pub(super) clips: StagedClips,
     /// What the Direct write's clean-up will move out of the mapset, and what an `.osz` leaves out.
     /// Empty when off.
     pub stale_cleanup: export_manifest::StaleCleanupPlan,
@@ -37,7 +39,21 @@ pub struct ExportPreview {
     pub stale_archive_bytes: u64,
 }
 
-pub(super) type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan, u64, String);
+impl ExportPreview {
+    /// The sample files the write puts in the mapset, with the default copies chosen now.
+    pub(super) fn written_names(&self) -> impl Iterator<Item = String> + '_ {
+        let name = |mix: &crate::mixes::StagedMix| Some(mix.path.file_name()?.to_string_lossy().into_owned());
+        let chosen = self.held_copies.iter().filter_map(name).filter(move |name| self.write_copies.contains(name));
+        // A failed Hitsound-only write leaves the copies chosen for it in the plan (`put_back`).
+        let planned = self.plan.mixes.iter().filter(|mix| !crate::default_copies::is_held(mix));
+        planned.chain(&self.plan.pending).filter_map(name).chain(chosen)
+    }
+}
+
+/// Decoded sample files of a plan, by file name in lower case.
+pub(super) type StagedClips = HashMap<String, Arc<dawsu_audio::AudioClip>>;
+pub(super) type Previewed =
+    (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan, u64, String, StagedClips);
 pub(super) type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 pub(super) struct Running {

@@ -61,15 +61,16 @@ pub struct OszChanges {
 
 /// A part of a path that is a plain file or folder name on Windows, macOS and Linux.
 fn safe_part(part: &str) -> bool {
-    if part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
+    if part.is_empty() || part.len() > 255 || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
         return false;
     }
     if part.chars().any(|c| c.is_control() || "<>:\"|?*".contains(c)) {
         return false;
     }
     let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || port.is_some_and(|n| matches!(n.chars().next(), Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')) && n.chars().count() == 1);
     !device
 }
 
@@ -288,7 +289,7 @@ pub fn export_osz_with(
         return Ok(OszExport::TargetInsideFolder);
     }
     let mut files = Vec::new();
-    collect(&root, "", &mut files)?;
+    collect(&root, "", &mut files, &mut Vec::new())?;
     let replaced: HashSet<String> = changes.written.keys().chain(&changes.left_out).map(|name| name.to_lowercase()).collect();
     files.retain(|rel| !replaced.contains(&rel.to_lowercase()));
     files.extend(changes.written.keys().cloned());
@@ -339,8 +340,8 @@ fn is_internal_staging(name: &str, is_dir: bool) -> bool {
 }
 
 /// Every plain file under `dir` as a relative `/` path; symlinks and internal temporary/staging
-/// entries are skipped.
-pub(crate) fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Error> {
+/// entries are skipped. A folder with nothing in it but those goes into `empty`.
+pub(crate) fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>, empty: &mut Vec<String>) -> Result<(), Error> {
     for entry in fs::read_dir(dir).map_err(|e| Error::io("listing the folder", dir, e))? {
         let entry = entry.map_err(|e| Error::io("listing the folder", dir, e))?;
         let kind = entry.file_type().map_err(|e| Error::io("listing the folder", entry.path(), e))?;
@@ -350,7 +351,11 @@ pub(crate) fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result
             continue;
         }
         if kind.is_dir() {
-            collect(&entry.path(), &format!("{rel}/"), out)?;
+            let before = (out.len(), empty.len());
+            collect(&entry.path(), &format!("{rel}/"), out, empty)?;
+            if (out.len(), empty.len()) == before {
+                empty.push(rel);
+            }
         } else if kind.is_file() {
             out.push(rel);
         }

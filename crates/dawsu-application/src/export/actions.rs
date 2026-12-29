@@ -5,7 +5,7 @@ use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin};
 use crate::{Application, export_manifest, output};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 
 impl Application {
     /// Previews one Export target difficulty's planned hitsounds over the song without writing files.
@@ -25,13 +25,19 @@ impl Application {
     }
 
     /// The audio and drum VST MIDI cues of one Export target as the written file sounds
-    /// (`cue_schedule::build_export_preview_cues`), with the preview's staged sample mixes first.
+    /// (`cue_schedule::build_export_preview_cues`). A planned target finds the files the plan writes
+    /// as if they were in the mapset. The check has decoded them (`check::staged_clips`).
     pub(super) fn export_target_cues(
         &self,
         target_path: &std::path::Path,
     ) -> Result<(Vec<dawsu_audio::ScheduledSound>, Vec<crate::drum_vst::DrumMidiCue>), String> {
         // The new hitsound difficulty is only in the plan.
-        let planned = self.save_export.export.preview.as_ref().and_then(|p| p.plan.files.iter().find(|f| f.path == target_path));
+        let preview = self.save_export.export.preview.as_ref();
+        let planned = preview.and_then(|p| p.plan.files.iter().find(|f| f.path == target_path));
+        let preview = preview.filter(|preview| self.preview_is_current(preview));
+        if planned.is_some() && preview.is_none() {
+            return Err("The map or the settings changed since the last check. Try again.".into());
+        }
         let osu = match planned {
             Some(planned) => planned.file.clone(),
             None if self.export_targets().iter().any(|path| path == target_path) => {
@@ -39,22 +45,19 @@ impl Application {
             }
             None => return Err("This difficulty is not in the mapset.".into()),
         };
-        let folder_files = self.doc_session.document.as_ref().map(|d| d.files.clone()).unwrap_or_default();
+        let mut folder_files = self.doc_session.document.as_ref().map(|d| d.files.clone()).unwrap_or_default();
+        if let Some(preview) = preview.filter(|_| planned.is_some()) {
+            folder_files.extend(preview.written_names());
+            folder_files.sort();
+            folder_files.dedup();
+        }
         let hits = match dawsu_hitsounding::decompile(&osu, &folder_files, &|| false, &mut |_, _| {}) {
             dawsu_hitsounding::Decompiled::Done(h) => h,
             other => return Err(crate::refusals::open(&other)),
         };
-        let mut staged_clips: std::collections::HashMap<String, Arc<dawsu_audio::AudioClip>> = std::collections::HashMap::new();
-        if let Some(preview) = self.save_export.export.preview.as_ref() {
-            for mix in preview.plan.mixes.iter().chain(preview.plan.pending.iter()) {
-                if let Some(name) = mix.path.file_name().and_then(|n| n.to_str()) {
-                    staged_clips.insert(name.to_ascii_lowercase(), Arc::new(mix.clip()));
-                }
-            }
-        }
         Ok(crate::app_playback::cue_schedule::build_export_preview_cues(self, &hits, |id| {
             let staged = match id {
-                dawsu_foundation::SampleIdentity::File(name) => staged_clips.get(&name.to_ascii_lowercase()).cloned(),
+                dawsu_foundation::SampleIdentity::File(name) => preview.and_then(|preview| preview.clips.get(&name.to_ascii_lowercase()).cloned()),
                 _ => None,
             };
             staged.or_else(|| self.playback.samples.get(id).cloned())
@@ -84,10 +87,11 @@ impl Application {
             .filter(|path| !options.targets.contains(path))
             .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .collect();
-        let silent = self.shell.preferences.silent_hitnormals;
+        let silent = self.silent_hitnormals();
         if let Some(document) = self.doc_session.document.as_mut() {
             // The switch beside Save goes before the map's own choice, and never replaces it.
-            let own_choice = document.export_choices.as_ref().filter(|_| silent).map(|choices| choices.addition_only_normal);
+            let silences_all = silent == crate::SilentHitnormals::All;
+            let own_choice = document.export_choices.as_ref().filter(|_| silences_all).map(|choices| choices.addition_only_normal);
             let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
             let mode_before = document.export_choices.as_ref().map(|choices| choices.write_mode).unwrap_or_default();
             document.export_choices = Some(ExportChoices {
@@ -112,7 +116,7 @@ impl Application {
                 on_save,
             });
         }
-        let options = ExportOptions { addition_only_normal: self.addition_only_normal(options.addition_only_normal), ..options };
+        let options = silent.export(options);
         self.save_export.export.stop();
         self.save_export.export.preview = None;
         self.save_export.export.problems.clear();
@@ -146,7 +150,7 @@ impl Application {
                 && self.shell.preferences.clean_redundant_greenlines == preview.clean_redundant_greenlines
                 // Merge settings change only what the base difficulty writes; Copy does not use them yet.
                 && (preview.plan.generated.is_none() || d.export_settings == preview.settings)
-                && self.addition_only_normal(preview.options.addition_only_normal) == preview.options.addition_only_normal
+                && self.silent_hitnormals().is_in(&preview.options)
         })
     }
 
@@ -293,7 +297,7 @@ impl Application {
                     self.save_export.export.running = None;
                     self.save_export.export.problems = problems;
                     match result {
-                        Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes, stamp)) => {
+                        Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes, stamp, clips)) => {
                             self.save_export.export.stamp = Some(stamp);
                             self.save_export.export.preview = Some(ExportPreview {
                                 id,
@@ -307,6 +311,7 @@ impl Application {
                                 write_copies: crate::default_copies::carried_over(&self.save_export.export.copies.write, &default_copies),
                                 default_copies,
                                 held_copies,
+                                clips,
                                 stale_cleanup,
                                 stale_archive_bytes,
                             });
@@ -390,7 +395,7 @@ impl Application {
         let (generation, hs_mode) = (self.doc_session.document_generation, document.hs_mode);
         let settings = document.export_settings.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
-        let worker = self.export_check(source, &options).start();
+        let worker = self.export_check(source, &options).for_listen().start();
         self.save_export.export.running = Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, worker });
         self.bump_view_revision();
     }

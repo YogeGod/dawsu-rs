@@ -1,8 +1,8 @@
-//! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional) and vertical-grip drag-to-reorder logic
+//! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional)
 //! for the Drum Map Setup modal (`apps/native/src/drum_setup.rs`).
 
-use crate::drum_setup::{compute_move_destination, drop_gap_index, format_pitch_short, parse_midi_note_input, sidebar_btn};
-use crate::drum_setup::{drum_setup_keys, drum_setup_listen, drum_setup_slots};
+use crate::drum_setup::{drum_setup_drag, drum_setup_keys, drum_setup_listen, drum_setup_slots};
+use crate::drum_setup::{format_pitch_short, parse_midi_note_input, sidebar_btn};
 use crate::drums::{DrumUi, act, drum_row_to_midi_note};
 use dawsu_application::{
     Application,
@@ -21,7 +21,6 @@ pub(crate) fn right_sound_table(
     state: &mut DrumUi,
     height: f32,
 ) {
-    let p = crate::theme::palette();
     let choices: Vec<(String, String, Option<String>)> = view
         .lanes
         .iter()
@@ -80,7 +79,6 @@ pub(crate) fn right_sound_table(
             state.setup_ui.row_rects.clear();
             state.setup_ui.grip_rects.clear();
             state.setup_ui.color_rects.clear();
-            let mut pending_move: Option<(usize, usize)> = None;
             let scroll_h = (height - if state.setup_ui.selected_rows.len() > 1 { 108.0 } else { 74.0 }).max(160.0);
             let scroll_resp = egui::ScrollArea::vertical().id_salt("drum-setup-table-v").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
@@ -95,30 +93,12 @@ pub(crate) fn right_sound_table(
                     state.setup_ui.grip_rects.push(grip_rect);
                     state.setup_ui.color_rects.push(color_rect);
                 }
+                if state.setup_ui.drag_from.is_some() {
+                    drum_setup_drag::follow_grip(ui);
+                }
             });
 
-            if let Some(from) = state.setup_ui.drag_from {
-                let cancel = from >= view.rows.len() || ui.input(|i| i.key_pressed(egui::Key::Escape));
-                if cancel {
-                    state.setup_ui.drag_from = None;
-                } else {
-                    let pointer = ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()));
-                    let primary_down = ui.input(|i| i.pointer.primary_down());
-                    let gap = pointer.map_or(from, |pos| drop_gap_index(pos.y, &state.setup_ui.row_rects));
-                    paint_drop_line(ui, scroll_resp.inner_rect, &state.setup_ui.row_rects, gap, p.accent);
-                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                    if !primary_down {
-                        let to = compute_move_destination(from, gap, view.rows.len());
-                        state.setup_ui.drag_from = None;
-                        if to != from {
-                            pending_move = Some((from, to));
-                        }
-                    }
-                }
-            }
-            if let Some((from_index, to_index)) = pending_move {
-                act(app, drums, DrumMapAction::MoveRow { from_index, to_index });
-            }
+            drum_setup_drag::drag_rows(ui, app, drums, &mut state.setup_ui, view.rows.len(), scroll_resp.inner_rect);
             // After the rows: a name or note typed before the click goes to its own row first.
             if let Some(rows) = state.setup_ui.pending_delete.take() {
                 drum_setup_keys::delete_rows(app, drums, &mut state.setup_ui, rows, view.rows.len());
@@ -204,39 +184,22 @@ const COLUMNS: [(&str, f32, &str, bool); 12] = [
     ("Color", 40.0, "Instrument color (saved with the drum map)", false),
 ];
 
-/// The color a row's Drums view lane shows: the row's own color, else its timeline lanes' color
-/// (`SceneLane::colour_key`: its osu! lane and the lanes merged into it), else its kind's
-/// standard color.
+/// The color a row's Drums view lane shows: the row's own color, else its kind's standard color,
+/// never the osu! lane color.
 pub(crate) struct RowColour {
-    current: Option<String>,
+    pub(crate) current: String,
     /// The editor lane the row plays, for the Sample Editor.
     lane: Option<usize>,
 }
 
-fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> RowColour {
-    let lanes = lane_colour(row, view, scene);
-    RowColour { current: row.color.clone().or(lanes).or_else(|| Some(row.standard_color.clone())), lane: editor_lane(row, view, scene) }
+pub(crate) fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> RowColour {
+    RowColour { current: row.color.clone().unwrap_or_else(|| row.standard_color.clone()), lane: editor_lane(row, view, scene) }
 }
 
 fn editor_lane(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> Option<usize> {
     let key = row.lane_key.as_ref().filter(|_| row.assigned)?;
     let item = view.lanes.iter().find(|l| &l.key == key)?;
     scene?.lanes.iter().position(|l| l.source_key == item.scene_key || l.key == item.scene_key)
-}
-
-fn lane_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> Option<String> {
-    let scene = scene.filter(|_| row.assigned)?;
-    let lane_keys = row.lane_key.iter().chain(&row.merged_lane_keys);
-    let mut keys: Vec<String> = Vec::new();
-    for lane_key in lane_keys {
-        let Some(item) = view.lanes.iter().find(|l| &l.key == lane_key) else { continue };
-        if let Some(lane) = scene.lanes.iter().find(|l| l.source_key == item.scene_key || l.key == item.scene_key)
-            && !keys.contains(&lane.colour_key)
-        {
-            keys.push(lane.colour_key.clone());
-        }
-    }
-    keys.first().and_then(|k| scene.lane_layout.as_ref()?.lane_colour(k)).map(str::to_string)
 }
 
 /// The row's color swatch; a click opens the swatch grid, which sets the instrument's own color
@@ -255,7 +218,7 @@ fn colour_cell(
         let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), Sense::click());
         swatch_rect = rect;
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Instrument color {}", row.name)));
-        let fill = colour.current.as_deref().map_or(p.control, |hex| crate::colour::colour32(hex, 255));
+        let fill = crate::colour::colour32(&colour.current, 255);
         let stroke = Stroke::new(1.0, if resp.hovered() { p.accent } else { p.border });
         ui.painter().rect(rect.shrink(2.0), CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
         let resp = resp.on_hover_text("Instrument color (saved with the drum map; scroll or Ctrl+Alt+Scroll to cycle)");
@@ -309,8 +272,9 @@ fn sound_row(
 ) -> (Rect, Rect, Rect) {
     let row_count = all_rows.len();
     let p = crate::theme::palette();
-    let is_dragged = state.setup_ui.drag_from == Some(row.index);
     let is_selected = state.setup_ui.selected_rows.contains(&row.index);
+    // The grip of a selected row takes all selected rows along.
+    let is_dragged = state.setup_ui.drag_from.is_some_and(|from| from == row.index || (is_selected && state.setup_ui.selected_rows.contains(&from)));
     let bg = if is_dragged {
         p.accent_mark().gamma_multiply(0.14)
     } else if is_selected {
@@ -338,6 +302,9 @@ fn sound_row(
                 }
                 if g_resp.drag_started_by(egui::PointerButton::Primary) || (g_resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed())) {
                     state.setup_ui.drag_from = Some(row.index);
+                }
+                if state.setup_ui.drag_from.is_none() {
+                    g_resp.on_hover_text(drum_setup_drag::grip_hint(&state.setup_ui, row.index));
                 }
 
                 // 2. Pitch (short label; click / Ctrl+click / Shift+click selects row for group editing).
@@ -688,23 +655,4 @@ fn paint_grip_dots(painter: &egui::Painter, rect: Rect, color: Color32) {
             painter.circle_filled(Pos2::new(cx + dx, cy + dy), 1.15, color);
         }
     }
-}
-
-fn paint_drop_line(ui: &egui::Ui, clip: Rect, row_rects: &[Rect], gap: usize, accent: Color32) {
-    if row_rects.is_empty() {
-        return;
-    }
-    let y = if gap == 0 {
-        row_rects[0].top() - 1.0
-    } else if gap >= row_rects.len() {
-        row_rects[row_rects.len() - 1].bottom() + 1.0
-    } else {
-        (row_rects[gap - 1].bottom() + row_rects[gap].top()) * 0.5
-    };
-    let left = row_rects[0].left() + 4.0;
-    let right = row_rects[0].right() - 4.0;
-    let painter = ui.painter().with_clip_rect(clip.expand(6.0));
-    painter.line_segment([Pos2::new(left, y), Pos2::new(right, y)], Stroke::new(2.0, accent));
-    painter.circle_filled(Pos2::new(left, y), 3.5, accent);
-    painter.circle_filled(Pos2::new(right, y), 3.5, accent);
 }

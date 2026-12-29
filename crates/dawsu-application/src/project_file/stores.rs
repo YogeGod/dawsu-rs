@@ -2,6 +2,7 @@
 //! holds it. A new store must be added here: `tests/store_list.rs` fails until it is.
 
 use super::{DataRoots, MAX_DATA_BYTES};
+use crate::original_snapshot::recovery_set::{Change, optional};
 use crate::project::Project;
 use crate::{base_layer, export::last_export, export_manifest, generate_receipt, keysound_session, mapset_overview::volume_curves, original_snapshot, pending};
 use dawsu_foundation::safe_write;
@@ -16,11 +17,12 @@ pub(super) const NOT_PACKED: &[(&str, &str)] = &[
     ("pending-names", "made again when the map opens"),
     ("sessions", "made again when the map opens"),
     ("mapset-locks", "made again when the map opens"),
-    ("original-snapshots", "belongs to this computer"),
+    ("original-snapshots", "belongs to this computer; the project names the difficulties dawsu! made"),
     ("recovery", "belongs to this computer"),
     ("removed-samples", "belongs to this computer"),
     ("removed-samples.lock", "belongs to this computer"),
     ("renders", "belongs to this computer"),
+    ("exports", "hitsound-only exports are local output and can be made again"),
     ("backups", "belongs to this computer"),
     ("stems", "belongs to this computer; the project names the stem it plays"),
     ("instrument-mappings", "belongs to the user"),
@@ -235,6 +237,51 @@ pub(super) fn rename_rows(roots: &DataRoots<'_>, folder: &Path, old: &Path, new:
         }
     }
     Ok(())
+}
+
+/// What a delete of the difficulty `map` changes in the records: those about it go, and those of the
+/// mapset lose its rows. Changes nothing itself. A record that can't be read is an error.
+pub(crate) fn records_without_map(roots: &DataRoots<'_>, map: &Path) -> Result<Vec<Change>, String> {
+    let folder = map.parent().ok_or("Missing mapset folder")?;
+    let name = map.file_name().and_then(|name| name.to_str()).ok_or("The difficulty has no usable file name.")?;
+    let mut gone = Project::files(roots.projects, map);
+    gone.extend(records_of_map(roots, map));
+    gone.push(last_export_path(roots, map)?);
+    let unreadable = |path: &Path, error: String| format!("{} can't be read, so nothing was deleted. {error}", dawsu_foundation::display_path(path));
+    // Generate made it from one of the others. Its record would be taken for a new one of that name.
+    for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())? {
+        let source = entry.map_err(|e| e.to_string())?.path();
+        if source == map || !source.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
+            continue;
+        }
+        let record = generated_path(roots, &source);
+        if let Some(bytes) = optional(&record)?
+            && generate_receipt::parse(&bytes).map_err(|e| unreadable(&record, e))?.made(name)
+        {
+            gone.push(record);
+        }
+    }
+    let mut changes = Vec::new();
+    for path in gone {
+        if let Some(bytes) = optional(&path)? {
+            changes.push((path, Some(bytes), None));
+        }
+    }
+    type Without = fn(&[u8], &str) -> Result<Option<Vec<u8>>, String>;
+    let stores: [(MapsetStore, Without); 3] = [
+        (MapsetStore::SharedBase, base_layer::without_difficulty),
+        (MapsetStore::VolumeCurves, volume_curves::without_difficulty),
+        (MapsetStore::ExportManifest, export_manifest::without_difficulty),
+    ];
+    for (store, without) in stores {
+        let path = store.path(roots, folder);
+        if let Some(bytes) = optional(&path)?
+            && let Some(after) = without(&bytes, name).map_err(|e| unreadable(&path, e))?
+        {
+            changes.push((path, Some(bytes), Some(after)));
+        }
+    }
+    Ok(changes)
 }
 
 /// Gives a row another name, never over one that is there. True when there was one to rename.

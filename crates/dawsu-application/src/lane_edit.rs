@@ -31,6 +31,12 @@ impl Application {
                 SampleIdentity::Standard { index, .. } if index.get() == 0
             );
         let name = crate::layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one, drum)?;
+        self.stage_backing_as(name, staged)
+    }
+
+    /// Keeps `staged` pending as the free file `name` and registers its clip. Returns the new lane.
+    pub(super) fn stage_backing_as(&mut self, name: String, staged: StagedSample) -> Result<SampleIdentity, String> {
+        let d = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
         // Keep the staged audio available for redo, but never expose its private backing
         // as a separate row. Once bound it inherits the logical slot's visibility.
@@ -344,37 +350,51 @@ impl Application {
         Ok(())
     }
 
-    fn apply_slot_overwrite_snapshot(&mut self, snap: crate::document::SlotOverwriteSnapshot) {
+    /// Goes to the state `snap` of an osu! slot, from the state `left`.
+    fn apply_slot_overwrite_snapshot(&mut self, snap: crate::document::SlotOverwriteSnapshot, left: &crate::document::SlotOverwriteSnapshot) {
+        // After a Save, Undo has put the sound from before the replacement there: that one stays.
         if snap.pending.is_none()
+            && let Some(file) = &left.pending
             && let Some(doc) = self.doc_session.document.as_mut()
         {
-            doc.pending.release(&snap.name);
+            doc.pending.release_matching(&snap.name, &file.sha256);
+            if snap.returning_to_skin || file.recovered_before == Some(None) {
+                doc.composer.history.update_external(|hits| hits.forget_folder_samples(std::slice::from_ref(&snap.name)));
+                self.playback.samples.remove(&SampleIdentity::File(snap.name));
+                self.sync_audio();
+                return;
+            }
         }
         match snap.clip {
             Some(clip) => self.register_samples(vec![(snap.name, clip)], false),
             None => {
-                self.playback.samples.remove(&snap.lane);
+                self.playback.samples.remove(&SampleIdentity::File(snap.name));
             }
         }
         self.sync_audio();
     }
 
     pub(crate) fn undo_with_layout(&mut self) -> Result<(), String> {
+        self.cross_restored_slots(false)?;
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         let mut undo_key = None;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
+            doc.prune_slot_history();
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
             doc.restore_deleted_samples_before_undo(before_pos.saturating_sub(1))?;
             if doc.composer.history.can_undo()
-                && let Some((before, _)) = doc.slot_overwrite_history.get(&before_key)
-                && let Some(file) = &before.pending
+                && let Some((before, after)) = doc.slot_overwrite_history.get(&before_key)
             {
-                doc.pending.reclaim_slot(file)?;
+                match (&before.pending, &after.pending) {
+                    (Some(file), _) => doc.pending.reclaim_slot(file, &doc.slot_overwrite_history)?,
+                    (None, Some(replacement)) => doc.pending.bring_back(replacement, before.returning_to_skin)?,
+                    (None, None) => {}
+                }
             }
             if before_pos > 0 && doc.composer.history.steps()[before_pos - 1] != "Render VST3 drums" {
                 doc.drum_history.remove(&before_key);
@@ -395,8 +415,8 @@ impl Application {
             self.restore_kit_step(key, false);
             self.sync_render_history(key, false);
             self.apply_tick_override_undo(key);
-            if let Some((before, _)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
-                self.apply_slot_overwrite_snapshot(before);
+            if let Some((before, after)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
+                self.apply_slot_overwrite_snapshot(before, &after);
             }
         }
         self.sync_colors_after_history_step(colors_before);
@@ -410,6 +430,7 @@ impl Application {
     }
 
     pub(crate) fn redo_with_layout(&mut self) -> Result<(), String> {
+        self.cross_restored_slots(true)?;
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
@@ -417,13 +438,14 @@ impl Application {
         let mut is_apply = false;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
+            doc.prune_slot_history();
             let before_pos = doc.composer.history.position();
             let next_key = doc.composer.history.evicted().saturating_add(before_pos as u64 + 1);
             if doc.composer.history.can_redo()
                 && let Some((_, after)) = doc.slot_overwrite_history.get(&next_key)
                 && let Some(file) = &after.pending
             {
-                doc.pending.reclaim_slot(file)?;
+                doc.pending.reclaim_slot(file, &doc.slot_overwrite_history)?;
             }
             if doc.composer.history.can_redo() && doc.composer.history.steps()[before_pos] == "Render VST3 drums" {
                 doc.restore_render(next_key)?;
@@ -451,8 +473,8 @@ impl Application {
             self.restore_kit_step(key, true);
             self.sync_render_history(key, true);
             self.apply_tick_override_redo(key);
-            if let Some((_, after)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
-                self.apply_slot_overwrite_snapshot(after);
+            if let Some((before, after)) = self.doc_session.document.as_ref().and_then(|d| d.slot_overwrite_history.get(&key)).cloned() {
+                self.apply_slot_overwrite_snapshot(after, &before);
             }
         }
         self.sync_colors_after_history_step(colors_before);

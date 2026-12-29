@@ -153,6 +153,10 @@ pub struct Preferences {
     /// kept; an empty map is the dawsu! defaults.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub drum_sound_defaults: std::collections::BTreeMap<String, String>,
+    /// The osu! hitsounds the user gave single rows of one drum map as their defaults, over
+    /// `drum_sound_defaults`: by drum map id, then by row.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub drum_row_defaults: dawsu_hitsounding::drums::DrumRowChoices,
     /// Show inline amber markers where multiple sample sets merge into one osu! sound (default `false`).
     #[serde(default)]
     pub show_set_merges: bool,
@@ -291,6 +295,7 @@ impl Preferences {
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
         self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
         self.drum_sound_defaults.retain(|id, value| dawsu_hitsounding::drums::DrumFamily::is_valid_sound_choice(id, value));
+        dawsu_hitsounding::drums::clean_row_choices(&mut self.drum_row_defaults);
         self.live_sync_offset_ms = if self.live_sync_offset_ms.is_finite() { self.live_sync_offset_ms.clamp(-150.0, 150.0) } else { 0.0 };
         if self.live_sync_port == 0 {
             self.live_sync_port = dawsu_live_sync::DEFAULT_TOSU_PORT;
@@ -356,6 +361,7 @@ impl Default for Preferences {
             open_mapset_in_overview: true,
             last_vst3_instrument: None,
             drum_sound_defaults: Default::default(),
+            drum_row_defaults: Default::default(),
             show_set_merges: false,
             workspace_preset: WorkspacePreset::Studio,
             volume_lane_line_mode: false,

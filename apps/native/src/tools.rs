@@ -243,7 +243,10 @@ pub fn show_compact(
         let snap_scope = ui.scope(|ui| {
             crate::toolbar_groups::group(ui, "snap", "Snap", compact, gap, |ui, compact| {
                 crate::ribbon::group_row(ui, |ui| {
-                    ui.add_space(if compact {
+                    // The rows with the divisor on the menu button have no room to spare: Triplets takes it.
+                    ui.add_space(if value_menu {
+                        0.0
+                    } else if compact {
                         if keys { 1.0 } else { 2.0 }
                     } else if compact_snap {
                         2.0
@@ -273,7 +276,9 @@ pub fn show_compact(
                     if word_resp.on_hover_text("Snap on or off").clicked() {
                         on = !on;
                     }
-                    ui.add_space(if compact {
+                    ui.add_space(if value_menu {
+                        0.0
+                    } else if compact {
                         if keys { 1.0 } else { 2.0 }
                     } else if compact_snap {
                         2.0
@@ -286,7 +291,8 @@ pub fn show_compact(
                         crate::snap::COMPACT_SLIDER_WIDTH
                     } else if vis.narrow_snap {
                         crate::snap::NARROW_SLIDER_WIDTH
-                    } else if viewport_w < 1680.0 {
+                    } else if viewport_w < 1680.0 || keys && viewport_w < 2040.0 {
+                        // Keysounds has more groups: with the short slider they keep their labels.
                         76.0
                     } else if viewport_w < 2040.0 {
                         96.0
@@ -296,12 +302,22 @@ pub fn show_compact(
                     // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
                     let picked =
                         crate::controls::enabled_ui(ui, !objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
-                    ui.add_space(if compact {
+                    ui.add_space(if compact_snap || keys { 0.0 } else { 4.0 });
+                    let triplets = group == crate::snap::Group::Triplets;
+                    let toggled = crate::controls::enabled_ui(ui, !objects && !app.is_busy(), |ui| {
+                        let r = crate::snap::triplets_button(ui, triplets, compact || compact_snap || keys);
+                        if objects { r.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP) } else { r }.clicked()
+                    })
+                    .inner;
+                    let picked = if toggled { Some(crate::popovers::triplet_divisor(!triplets)) } else { picked };
+                    ui.add_space(if value_menu {
+                        0.0
+                    } else if compact {
                         if keys { 1.0 } else { 2.0 }
                     } else if compact_snap {
                         2.0
                     } else if viewport_w < 2040.0 {
-                        4.0
+                        if keys { 0.0 } else { 4.0 }
                     } else {
                         6.0
                     });
@@ -374,7 +390,9 @@ pub fn show_compact(
                         });
                         crate::controls::enabled_ui(ui, !objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
                     }
-                    ui.add_space(if compact {
+                    ui.add_space(if value_menu {
+                        0.0
+                    } else if compact {
                         if keys { 0.0 } else { 1.0 }
                     } else if compact_snap {
                         1.0
@@ -410,7 +428,7 @@ pub fn show_compact(
         if value_menu {
             ui.spacing_mut().button_padding.x = 4.;
         }
-        let (grid, _) = egui::containers::menu::MenuButton::new(grid_label).config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        let (grid, _) = egui::containers::menu::MenuButton::new(grid_label).config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene));
         grid.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Grid options"));
         if !value_menu {
             crate::chrome::chevron(ui.painter(), grid.rect.center(), true, crate::theme::palette().secondary);

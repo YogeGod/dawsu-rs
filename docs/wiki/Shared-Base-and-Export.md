@@ -51,7 +51,7 @@ Switch to the **Volume** tab to shape section loudness across your song without 
 
 Click **Export…** in the top bar (or **File → Export…**) to copy the hitsounds of the open difficulty to the others. The window checks everything again after each change, so there is nothing to refresh. Nothing is written until you press **Export to N difficulties**.
 
-While a [project file](Project-Files.md) is open, **Export…** writes to the map in osu! instead. This window is then **File → Export more → Export to other difficulties…**.
+While a [project file](Project-Files.md) is open, **Export…** writes into the difficulties inside the project. **File → Export to osu!…** then brings the saved project to the map in osu!.
 
 <p align="center">
 <img src="../screenshots/export-review.png" alt="dawsu! Export window with one difficulty open" width="100%">
@@ -117,7 +117,7 @@ To export at every save, turn on **Also export to my difficulties** in the menu 
 - **Copy volumes**, and **Two hits on one object:** combine them, or let the later one win.
 - **Sound they get:** what objects without a hit play, either their plain hitnormal or a `Normal`, `Soft` or `Drum` one at a volume you pick.
 - **Mute slider ends (5%):** sets slider ends without a hit to `5%` volume with green lines. Pick the shortest slider, the beat snap, and whether spinner ends count too. Slider ends with a hit are never muted.
-- **Silent hitnormals:** a hit that has only a whistle, finish or clap plays alone, next to a blank hitnormal. This is the same switch as in the menu next to **Save**. While it is off you pick what plays under such a hit.
+- **Silent hitnormals** uses the same switch as the menu next to **Save**. You can [pick the drums](Drums-Stems-and-Keysounds.md#pick-which-hits-get-a-silent-hitnormal) that get a blank hitnormal for this difficulty. A hitnormal you placed yourself stays audible.
 - **File type** of the samples dawsu! makes: WAV 16-bit, WAV 32-bit float or OGG. **Convert single sounds too** does the same for sounds that need no mixing.
 - **Trim and fix samples:** takes the silence before a sound away, so it plays on time, and makes samples shorter than `25 ms` long enough for the Ranking Criteria.
 - **Also use slider ticks:** a hit without an object that falls on a slider tick becomes the sound of that tick.

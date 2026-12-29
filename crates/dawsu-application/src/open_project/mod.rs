@@ -21,7 +21,7 @@ use crate::{Application, OpenSource, recovery};
 use content::{Content, Reading};
 use dawsu_keysounding::KeysoundProject;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How often a change is compared with the project file.
@@ -62,6 +62,14 @@ struct Check {
     /// The view revision of the last check.
     seen: Option<u64>,
     last: Option<Instant>,
+    /// A new folder in the map. Its worker holds the other end for as long as it runs.
+    making_folder: Option<Arc<()>>,
+}
+
+impl Check {
+    fn is_making_folder(&self) -> bool {
+        self.making_folder.as_ref().is_some_and(|mark| Arc::strong_count(mark) > 1)
+    }
 }
 
 impl OpenProject {
@@ -93,6 +101,11 @@ impl Application {
     /// The `.dawsuhs` that is open. The title and Recent show it instead of the map.
     pub fn project_file(&self) -> Option<&Path> {
         self.doc_session.project_file.as_ref().map(|project| project.state.file.as_path())
+    }
+
+    /// Stable across opens, unlike the path of a project's temporary map folder.
+    pub(crate) fn project_id(&self) -> Option<&str> {
+        self.doc_session.project_file.as_ref().map(|project| project.state.origin.project_id.as_str())
     }
 
     /// Its file name.
@@ -190,6 +203,9 @@ impl Application {
             Belongs::Map => self.leave_project(),
             Belongs::Project(mut project) => {
                 if saving_as {
+                    if self.doc_session.project_file.is_none() {
+                        self.copy_detected_defaults_into_project(&project.state.origin.project_id);
+                    }
                     // Its unsaved work went along to the new project.
                     self.drop_project_work();
                 }
@@ -402,9 +418,27 @@ impl Application {
         (open != crate::keysound_session::default_dawsuks_path_for(&self.shell.data_root, map)).then_some(open)
     }
 
+    /// Before a worker makes a new folder in the working folder: until it lets go of the mark, the
+    /// project counts as unsaved, and then it is compared again. `None` when no project is open.
+    pub(crate) fn project_folder_starts(&mut self) -> Result<Option<Arc<()>>, String> {
+        let written = self.project_save_starts();
+        let Some(project) = &mut self.doc_session.project_file else { return Ok(None) };
+        project.check.seen = None;
+        written?;
+        let mark = Arc::new(());
+        project.check.making_folder = Some(Arc::clone(&mark));
+        Ok(Some(mark))
+    }
+
     /// Compares the project with its file now, before a question depends on it.
     pub fn check_project_now(&mut self) {
         if self.doc_session.project_file.as_ref().is_none_or(|project| project.packed.is_none()) {
+            return;
+        }
+        if self.doc_session.project_file.as_ref().is_some_and(|project| project.check.is_making_folder()) {
+            if let Err(error) = self.set_project_unsaved(true) {
+                self.shell.status = error;
+            }
             return;
         }
         // What is set in a plug-in's own window is work, too.
@@ -420,6 +454,12 @@ impl Application {
         let revision = self.editor_view.view_revision;
         let idle = !self.jobs.busy && self.doc_session.project_save.is_none() && !self.is_stroke_open();
         let Some(project) = &mut self.doc_session.project_file else { return };
+        if project.check.is_making_folder() {
+            return;
+        }
+        if project.check.making_folder.take().is_some() {
+            project.check.seen = None;
+        }
         if let Some(running) = &project.check.running {
             match running.try_recv() {
                 Ok(content) => {
@@ -451,10 +491,11 @@ impl Application {
 
     /// A change waits to be compared, so the window has to keep drawing.
     pub(crate) fn project_check_waits(&self) -> bool {
-        self.doc_session
-            .project_file
-            .as_ref()
-            .is_some_and(|project| project.check.running.is_some() || project.packed.is_some() && project.check.seen != Some(self.editor_view.view_revision))
+        self.doc_session.project_file.as_ref().is_some_and(|project| {
+            let check = &project.check;
+            let changed = project.packed.is_some() && check.seen != Some(self.editor_view.view_revision);
+            check.running.is_some() || check.making_folder.is_some() || changed
+        })
     }
 
     fn compare_project(&mut self, now: &Content) {

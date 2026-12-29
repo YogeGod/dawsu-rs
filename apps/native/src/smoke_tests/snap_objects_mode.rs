@@ -189,3 +189,50 @@ fn objects_mode_playhead_wheel_scroll_snaps_between_objects() {
     let back = scroll(&mut harness, 1.0);
     assert!((back - targets[1]).abs() < 0.05, "wheel up returns to second object {}, got {back}", targets[1]);
 }
+
+/// Triplets stands right of the snap slider on every tab and at every toolbar width: one click turns
+/// it on (1/6), the snap wheel then steps through 1/3, 1/6 and 1/12, and one more click gives 1/4 back.
+/// In Snap mode Objects it is grayed out and a click changes nothing.
+#[test]
+fn triplets_is_one_click_beside_the_snap_slider() {
+    let divisor = |h: &egui_kittest::Harness<'_, crate::Native>| h.state().app.document().expect("a difficulty is open").composer.spacing.divisions();
+    for tab in ["Hitsounds", "Drums", "Keysounds"] {
+        for width in [1936.0, 1600.0, 1280.0, 1024.0, 960.0, 800.0, 617.0] {
+            let case = format!("{tab} {width}");
+            let scratch = Scratch::new(&format!("kittest-snap-triplets-{tab}-{width}"));
+            let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Snap Triplets (Tests) [Test].osu");
+            let mut h = super::build_harness_with_size(&scratch, egui::vec2(width, 900.0));
+            open_copied_map(&mut h, map);
+            h.get_by_role_and_label(egui::accesskit::Role::Button, tab).click();
+            h.run_steps(8);
+            super::settle_jobs(&mut h, "after opening the tab");
+            set_mode(&mut h, SnapMode::Grid);
+
+            let slider = h.get_by_label("Snap divisor").rect();
+            let triplets = h.query_by_label("Triplets").unwrap_or_else(|| panic!("{case}: Triplets shows without opening Grid options")).rect();
+            let gap = triplets.left() - slider.right();
+            assert!((0.0..=12.0).contains(&gap), "{case}: Triplets {triplets:?} stands right of the slider {slider:?}");
+            assert!((triplets.center().y - slider.center().y).abs() < 2.0, "{case}: on the slider's row");
+            super::project_file::shoot(&mut h, &format!("triplets-{tab}-{width}"));
+
+            super::click_now(&mut h, triplets.center(), egui::Modifiers::NONE);
+            h.run_steps(3);
+            assert_eq!(divisor(&h), 6, "{case}: one click gives 1/6");
+            if tab != "Keysounds" {
+                wheel(&mut h, 1.0, egui::Modifiers::ALT);
+                h.run_steps(3);
+                assert!([3, 12].contains(&divisor(&h)), "{case}: the wheel stays in the triplets, got 1/{}", divisor(&h));
+            }
+            h.get_by_label("Triplets").click();
+            h.run_steps(3);
+            assert_eq!(divisor(&h), 4, "{case}: one more click gives 1/4 back");
+
+            set_mode(&mut h, SnapMode::Objects);
+            assert!(disabled(&h, "Triplets"), "{case}: grayed out in Objects mode");
+            let at = h.get_by_label("Triplets").rect().center();
+            super::click_now(&mut h, at, egui::Modifiers::NONE);
+            h.run_steps(3);
+            assert_eq!(divisor(&h), 4, "{case}: a click in Objects mode changes nothing");
+        }
+    }
+}

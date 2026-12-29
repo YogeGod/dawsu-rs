@@ -25,7 +25,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
             project: None,
             review: false,
             clean_redundant_greenlines,
-            silent_hitnormals: document.silent_hitnormals,
+            silent_hitnormals: document.silent_hitnormals.clone(),
             beat_divisor_override: None,
         },
         &|| false,
@@ -87,8 +87,8 @@ pub(crate) struct PreparedSave {
     pub(crate) out: OsuFile,
     pub(crate) cleaned_greenlines: usize,
     pub(crate) added_greenlines: usize,
-    /// How the Silent hitnormals switch was, and the hits that have one.
-    pub(crate) silent_hitnormals: bool,
+    /// Which hitnormals were to be silent, and how many hits have one.
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
     pub(crate) silent_hits: usize,
     pub(crate) mix_files: mixes::MixFiles,
     pub(crate) source_audio: std::collections::BTreeMap<PathBuf, String>,
@@ -115,6 +115,9 @@ pub(crate) struct PreparedSave {
     pub(crate) loose: Vec<roll_back::MomentState>,
     /// The pending files the written difficulty plays, published with the mixes.
     pub(crate) pending_writes: Vec<mixes::StagedMix>,
+    pub(crate) skin_returns: Vec<pending::PendingSample>,
+    /// Those of them that go into the osu! slot of a drum row, in lower case.
+    pub(crate) slots: std::collections::BTreeSet<String>,
     /// The pending files the drawn hits play that this Save leaves out of the mapset.
     pub(crate) pending_kept: Vec<pending::PendingSample>,
     /// Where the files this Save creates are recorded.
@@ -133,6 +136,9 @@ impl PreparedSave {
         if let Some(project) = project {
             project.check_current()?;
         }
+        let root = self.path.parent().ok_or("Missing mapset folder")?;
+        pending::shared::check_replacements(root, self.ledger.as_ref(), &[&self.path], None, &self.pending_writes, &self.slots)?;
+        pending::return_to_skin::check(&self.path, self.ledger.as_ref(), &self.skin_returns)?;
         for (path, expected) in &self.inputs {
             if cancel() {
                 return Err("Save cancelled before writing".into());
@@ -223,6 +229,7 @@ impl PreparedSave {
         #[cfg(test)]
         crate::tests::interrupt_save("before-samples");
         let publication = mixes::publish(&writes, self.ledger.as_ref(), cancel)?;
+        let returned = pending::return_to_skin::archive(&self.path, self.ledger.as_ref(), &self.skin_returns)?;
         checkpoint(project.as_deref(), true);
         #[cfg(test)]
         crate::tests::interrupt_save("after-samples");
@@ -290,6 +297,7 @@ impl PreparedSave {
                 #[cfg(test)]
                 crate::tests::interrupt_save("after-commit");
                 publication.keep();
+                returned.keep();
                 let unfinished_record = unfinished_record(needs_recovery_write, promote_unwritten, promote_links);
                 Ok(SaveReport {
                     wrote_beatmap: matches!(outcome, SaveOutcome::Saved { .. }),
@@ -310,6 +318,7 @@ impl PreparedSave {
                     unfinished_record,
                     published_mixes,
                     published_pending,
+                    skin_returns: self.skin_returns,
                     pending_kept: self.pending_kept.iter().map(|file| file.name.clone()).collect(),
                 })
             }
