@@ -472,7 +472,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let expected = OsuFile::read(expected.to_vec()).file;
+        let expected = OsuFile::from_bytes(expected.to_vec());
         let moments: HashMap<_, _> =
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
         let mut indexes = read_indexed_mixes(root, &expected, &[], 2, pending, BTreeMap::new())?;
@@ -671,7 +671,7 @@ impl MixFiles {
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let defaults_list = crate::pending::sample_folder(defaults);
-        let expected = OsuFile::read(expected.to_vec()).file;
+        let expected = OsuFile::from_bytes(expected.to_vec());
         let existing: BTreeSet<_> =
             expected.hit_objects().into_iter().filter_map(|object| object.hit_sample()?.filename.clone()).filter(|name| name.starts_with(PREFIX)).collect();
         let moments: HashMap<_, _> =

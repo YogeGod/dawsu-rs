@@ -1313,8 +1313,17 @@ name = "dawsu-osu-format"
 version = "2.5.0-beta.5"
 dependencies = [
  "dawsu-foundation",
+ "dawsu-pamuso",
  "dawsu-test-support",
  "zip",
+]
+
+[[package]]
+name = "dawsu-pamuso"
+version = "2.5.0-beta.5"
+dependencies = [
+ "cc",
+ "dawsu-test-support",
 ]
 
 [[package]]

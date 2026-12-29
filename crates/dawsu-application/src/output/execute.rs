@@ -57,7 +57,7 @@ impl WritePlan {
                 let result = if let Some(expected) = &target.expected {
                     target.file.save_over_expected(&target.path, expected, &policy)
                 } else {
-                    safe_write::create(&target.path, &target.file.to_bytes())
+                    safe_write::create(&target.path, &target.file.bytes_to_write())
                         .map(|()| SaveOutcome::Saved { warnings: Vec::new() })
                         .map_err(dawsu_osu_format::Error::Write)
                 };
@@ -75,7 +75,7 @@ impl WritePlan {
                         continue;
                     }
                     if let Some(original) = &previous.expected {
-                        let restore = OsuFile::read(original.clone()).file.save_over_expected(&previous.path, &previous.file.to_bytes(), &policy);
+                        let restore = OsuFile::from_bytes(original.clone()).save_over_expected(&previous.path, &previous.file.to_bytes(), &policy);
                         if !matches!(restore, Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)) {
                             kept.push(dawsu_foundation::display_path(&previous.path));
                         }

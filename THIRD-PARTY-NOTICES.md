@@ -97,6 +97,20 @@ Each is used under its MIT Licence (where a crate offers a choice, MIT is the on
 - itoa 1.0.19 and zmij 1.0.23 (used by serde_json): David Tolnay; no copyright line in the licence file
 - At build time only (procedural macros, not shipped): proc-macro2, quote, syn and unicode-ident (MIT; unicode-ident's Unicode data is under the Unicode License v3)
 
+## pamuso (nisico3/pamuso)
+
+`crates/dawsu-pamuso/pamuso/` is an unchanged copy of [pamuso](https://github.com/nisico3/pamuso) 1.0.1, Nisico's C library for `.osu` files, at commit `a1d80dc4a5e1b7393b1a7afab93df65d2b6efa09b4ed75fd093013d38062e68c`, licensed under the MIT Licence:
+
+```
+Copyright (c) 2026 Nicolo' Sireti
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Rust crates used by `dawsu-osu-format`
 
 Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Licence where it offers a choice; the permission notice is the one above, and the copyright lines are those of each crate's licence file.

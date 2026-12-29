@@ -194,8 +194,8 @@ fn patch_verified(
     }
     planned_file.replace_file(patched);
     let post_bytes = planned_file.file.to_bytes();
-    let post_read = dawsu_osu_format::OsuFile::read(post_bytes);
-    match dawsu_hitsounding::decompile(&post_read.file, folder_with_writes, cancel, &mut |_, _| {}) {
+    let post_file = dawsu_osu_format::OsuFile::from_bytes(post_bytes);
+    match dawsu_hitsounding::decompile(&post_file, folder_with_writes, cancel, &mut |_, _| {}) {
         dawsu_hitsounding::Decompiled::Done(post_hits) => {
             if let Some(ref pre_exp) = pre_expected
                 && let Err(mismatch) = dawsu_hitsounding::verify_envelope_preserved(pre_exp, &post_hits)

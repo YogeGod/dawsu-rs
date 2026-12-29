@@ -7,7 +7,7 @@ use crate::{
 use dawsu_audio::AudioEngine;
 use dawsu_editor::tools::ToolBox;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -18,12 +18,27 @@ pub(crate) fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<
     }
 }
 
+/// Gives pamuso's temp files a folder in the data folder, without those that a power cut left there. They go
+/// nowhere else: when the folder cannot be made, dawsu!'s own reader takes every line.
+fn prepare_temp_folder(data_root: &Path) {
+    let folder = data_root.join("temp");
+    let _ = std::fs::create_dir_all(&folder);
+    for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        // One that another dawsu! window has open can go too: that window reads on.
+        if entry.file_name().to_str().is_some_and(dawsu_osu_format::is_temp_file) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    dawsu_osu_format::set_temp_folder(folder);
+}
+
 impl Application {
     pub fn new() -> Self {
         Self::with_data_root(data_folder())
     }
 
     pub fn with_data_root(data_root: PathBuf) -> Self {
+        prepare_temp_folder(&data_root);
         let file = data_root.join("preferences.json");
         let legacy = data_folder::legacy_editor_folder().map(|base| base.join("preferences.json"));
         let mut startup = preferences::Startup::load(&file, legacy.as_deref());

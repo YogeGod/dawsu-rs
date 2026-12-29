@@ -103,11 +103,11 @@ fn expected_body_volume(body: &SliderBody) -> i32 {
 /// Accounts for osu!'s documented encoding rules (such as the 5% saved volume floor
 /// for edited moments and bodies) so valid edits never false-positive.
 pub fn verify_compiled_osu(compiled_bytes: &[u8], expected: &Hitsounds, folder_files: &[String]) -> Result<(), VerificationMismatch> {
-    let read = OsuFile::read(compiled_bytes.to_vec());
-    if read.file.format_version().is_none() {
+    let file = OsuFile::from_bytes(compiled_bytes.to_vec());
+    if file.format_version().is_none() {
         return Err(VerificationMismatch { time_ms: None, detail: "compiled output is missing a valid osu! file format header".into() });
     }
-    let actual = match decompile(&read.file, folder_files, &|| false, &mut |_, _| {}) {
+    let actual = match decompile(&file, folder_files, &|| false, &mut |_, _| {}) {
         Decompiled::Done(hits) => hits,
         Decompiled::UnsupportedMode { mode } => {
             return Err(VerificationMismatch { time_ms: None, detail: format!("compiled output parsed as unsupported game mode {mode}") });

@@ -164,7 +164,7 @@ fn apply_siblings_batch(
             layer.volume_envelopes_by_diff.get(&sibling_key).or_else(|| layer.volume_envelopes_by_diff.get(&diff_name)).unwrap_or(&layer.volume_envelope);
         let (out_file, _) = apply_envelope_to_osu(&out_file, effective_env);
         let out_bytes = out_file.to_bytes();
-        if dawsu_osu_format::OsuFile::read(out_bytes.clone()).file.format_version().is_none() {
+        if dawsu_osu_format::OsuFile::from_bytes(out_bytes.clone()).format_version().is_none() {
             failed_diffs.push(format!("{diff_name}: volume envelope verification failed (missing osu file format header)"));
             continue;
         }

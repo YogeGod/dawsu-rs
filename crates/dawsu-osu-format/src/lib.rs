@@ -8,6 +8,7 @@ mod folder;
 mod memo;
 pub mod number;
 mod osz;
+mod pamuso;
 mod project_archive;
 mod records;
 
@@ -15,6 +16,7 @@ pub use error::Error;
 pub use file::{ChangeSummary, LineEnding, LineSnapshot, LineView, OsuFile, Read, ReadWarning, Refusal, SaveOutcome, SetOutcome, StoryboardSample};
 pub use folder::{FolderIndex, PathRefusal, check_map_path, find_case_insensitive, list_folder, path_on_disk};
 pub use osz::{OszChanges, OszExport, OszImport, OszLimits, export_osz, export_osz_with, import_osz};
+pub use pamuso::{is_temp_file, set_temp_folder};
 pub use project_archive::{ArchiveError, ArchiveRefusal, ArchiveWriter, ProjectArchive, mapset_files};
 pub use records::{HitObject, HitSample, ObjectKind, SliderFields, TimingPoint};
 

@@ -102,7 +102,7 @@ pub(crate) fn write_staged(
     if crate::original_snapshot::recovery_set::optional(out_path)?.as_deref() != expected {
         return Err("Keysounds destination changed during rendering.".into());
     }
-    let bytes = plan.file.to_bytes();
+    let bytes = plan.file.bytes_to_write();
     if let Some(previous) = expected {
         let policy = BackupPolicy::new(data.join("backups"), 20);
         if matches!(replace(out_path, previous, &bytes, &policy).map_err(|e| e.to_string())?, WriteOutcome::ChangedOnDisk) {

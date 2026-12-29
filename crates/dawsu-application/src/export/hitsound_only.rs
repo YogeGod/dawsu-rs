@@ -82,7 +82,7 @@ fn write(preview: &ExportPreview, data_root: &Path, cancelled: &dyn Fn() -> bool
         .iter()
         .filter_map(|file| {
             let name = file.path.file_name()?.to_string_lossy().into_owned();
-            Some((name, file.file.to_bytes()))
+            Some((name, file.file.bytes_to_write()))
         })
         .collect();
     let samples: Vec<_> = preview

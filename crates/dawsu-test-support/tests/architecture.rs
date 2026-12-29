@@ -27,7 +27,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 936),
-    ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
 /// Every crate in `crates/` and `apps/` with its `src` folder, except this one, which only tests use.
@@ -52,7 +51,8 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         // Layer 1 · Foundation
         ("crates/dawsu-foundation", &[]),
         // Layer 2 · osu! adapters
-        ("crates/dawsu-osu-format", &["dawsu-foundation"]),
+        ("crates/dawsu-pamuso", &[]),
+        ("crates/dawsu-osu-format", &["dawsu-foundation", "dawsu-pamuso"]),
         ("crates/dawsu-songs", &["dawsu-foundation"]),
         // Layer 3 · Domain
         ("crates/dawsu-hitsounding", &["dawsu-foundation", "dawsu-osu-format"]),

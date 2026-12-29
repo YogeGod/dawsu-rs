@@ -205,7 +205,7 @@ fn songs(folder: &Path, difficulties: &[&String]) -> Result<BTreeSet<String>, St
     let mut songs = BTreeSet::new();
     for name in difficulties {
         let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("Reading {name}: {e}"))?;
-        songs.extend(OsuFile::read(bytes).file.general("AudioFilename").map(|song| song.trim().replace('\\', "/").to_lowercase()));
+        songs.extend(OsuFile::from_bytes(bytes).general("AudioFilename").map(|song| song.trim().replace('\\', "/").to_lowercase()));
     }
     Ok(songs)
 }

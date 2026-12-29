@@ -43,7 +43,7 @@ struct Known {
 
 impl Known {
     fn read(bytes: Vec<u8>, files: &[String]) -> Option<Self> {
-        let file = OsuFile::read(bytes).file;
+        let file = OsuFile::from_bytes(bytes);
         match decompile(&file, files, &|| false, &mut |_, _| {}) {
             Decompiled::Done(hits) => Some(Self { file, hits }),
             _ => None,

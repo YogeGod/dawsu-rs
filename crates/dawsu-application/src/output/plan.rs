@@ -20,7 +20,7 @@ fn folder(source: &Source) -> Result<Vec<(String, Option<String>)>, String> {
     for entry in std::fs::read_dir(root).map_err(|e| e.to_string())? {
         let path = entry.map_err(|e| e.to_string())?.path();
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
-            let file = OsuFile::read(std::fs::read(&path).map_err(|e| e.to_string())?).file;
+            let file = OsuFile::from_bytes(std::fs::read(&path).map_err(|e| e.to_string())?);
             result.push((display_file_name(&path), file.value("Metadata", "Version")));
         }
     }
