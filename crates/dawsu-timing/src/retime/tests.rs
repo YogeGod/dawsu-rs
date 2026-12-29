@@ -309,3 +309,51 @@ fn only_incomplete_beats_break_the_fit() {
     assert_eq!(w.interrupted, [false; 4]);
     assert_eq!(steady(&w.times, &w.pinned, &w.interrupted), [0., 450., 900., 1350., 1800.]);
 }
+
+#[test]
+fn rounded_red_lines_allow_short_runs_to_follow_hits() {
+    for run in [1, 2] {
+        let mut t: f64 = 0.;
+        let mut lines = vec![];
+        for bpm in [137., 136., 138.].into_iter().cycle().take(13) {
+            let period = 60000. / bpm;
+            lines.push(Line::new(t.round(), period, 4));
+            t += f64::from(run) * period;
+        }
+        let end = lines.last().unwrap().time_ms;
+        let sheet = Sheet::new(lines);
+        let w = region::window(&sheet, end, None).unwrap();
+        let attacks = hits(&w.times.iter().map(|t| t + 12.).collect::<Vec<_>>());
+        for method in [Method::Tight, Method::Flexible] {
+            let times = fit::optimize(method, &w.times, &w.pinned, &w.interrupted, &attacks, &|| false).unwrap();
+            let grid = region::rebuild(&sheet, &w, &times, end, &|| false).unwrap().beats(end);
+            for &t in &w.times[4..w.times.len() - 4] {
+                assert!(grid.iter().any(|b| (b.time_ms - t - 12.).abs() < 5.), "{method:?} run {run} at {t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rounded_tempo_changes_can_straighten_or_retain_exact_untouched_periods() {
+    let sheet = Sheet::new(vec![Line::new(0., 60000. / 137., 4), Line::new(1752., 60000. / 136., 4), Line::new(3517., 60000. / 138., 4)]);
+    let w = region::window(&sheet, 5300., None).unwrap();
+    let times = steady(&w.times, &w.pinned, &w.interrupted);
+    let out = region::rebuild(&sheet, &w, &times, 5300., &|| false).unwrap();
+    assert_eq!(out.lines.len(), 1);
+    let mut partial = w.times.clone();
+    partial[10] += 12.;
+    let out = region::rebuild(&sheet, &w, &partial, 5300., &|| false).unwrap();
+    assert_eq!(out.lines[..2], sheet.lines[..2]);
+}
+
+#[test]
+fn rounding_tolerance_stops_at_one_ms_and_the_fit_tempo_limits() {
+    for (period, gap, interrupted) in
+        [(500., 499., false), (500., 501., false), (500., 498.99, true), (500., 501.01, true), (100., 99.9, true), (2000., 2000.1, true)]
+    {
+        let sheet = Sheet::new(vec![Line::new(0., period, 4), Line::new(gap, 500., 3)]);
+        let w = region::window(&sheet, gap + 1000., None).unwrap();
+        assert_eq!(w.interrupted[0], interrupted, "gap {gap}");
+    }
+}

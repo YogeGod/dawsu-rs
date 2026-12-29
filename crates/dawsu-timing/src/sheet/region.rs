@@ -26,7 +26,15 @@ pub(crate) fn window(sheet: &Sheet, end: f64, range: Option<(f64, f64)>) -> Resu
     let start = grid.partition_point(|beat| beat.time_ms < a.max(0.));
     let stop = grid.partition_point(|beat| beat.time_ms <= b.min(end));
     let passage = &grid[start..stop.max(start)];
-    let interrupted = passage.windows(2).map(|p| (p[1].time_ms - p[0].time_ms - p[0].beat_ms).abs() > EPS).collect();
+    // Rounding both red lines to integer milliseconds can shift a full beat
+    // by up to 1 ms. The unshifted gap must still be legal for the fitter.
+    let interrupted = passage
+        .windows(2)
+        .map(|p| {
+            let gap = p[1].time_ms - p[0].time_ms;
+            (gap - p[0].beat_ms).abs() > 1. + EPS || !(100. - EPS..=2000. + EPS).contains(&gap)
+        })
+        .collect();
     let times: Vec<_> = passage.iter().map(|beat| beat.time_ms).collect();
     if range.is_some() && times.len() < 3 {
         return Err("Select at least three existing beats.".into());
@@ -201,12 +209,12 @@ fn splice(sheet: &Sheet, w: &Window, beats: &[Beat], end: f64, auto: bool, cance
         }
         pins[j] = pin;
     }
-    // A red line can interrupt a beat. The gap to it is not the tempo.
-    // Isolate both ends so the straight-run fit cannot absorb that gap.
+    // Even a rounding residual is not a tempo change. Preserve the exact
+    // original period whenever both ends of a non-exact join stayed put.
     let mut interrupted = vec![None; beats.len()];
-    for (pair, &gap) in old.windows(2).zip(&w.interrupted) {
+    for pair in old.windows(2) {
         let [from, to] = [pair[0], pair[1]];
-        if !gap {
+        if (to.time_ms - from.time_ms - from.beat_ms).abs() <= EPS {
             continue;
         }
         let i = beats.partition_point(|beat| beat.time_ms < from.time_ms - EPS);
