@@ -446,6 +446,13 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
     harness.run_steps(2);
 }
 
+/// Steps until the jobs that started with the open have ended: the song, the checks and the
+/// Overview's volume curves. When one of them ends, the lanes are read again from the map, which
+/// takes back what a test writes into `Native::scene` or `Native::lanes`.
+pub(crate) fn finish_opening(harness: &mut Harness<'_, Native>) {
+    step_until(harness, Duration::from_secs(10), |n| !n.app.has_active_background_jobs() && !n.app.mapset_overview_in_flight());
+}
+
 /// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
 pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);

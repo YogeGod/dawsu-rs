@@ -4,7 +4,12 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 2.5.0-beta.6 (2026-12-29)
+
 - **Your notes and timing lines are now read and written with [pamuso](https://github.com/nisico3/pamuso)**, Nisico's library for `.osu` files. For you nothing changes: the same hits, the same warnings and the same saved file. The rest of the file, and lines that pamuso cannot keep whole, such as keysounds on slider ends, stay with dawsu!'s own reader.
+- If you build dawsu! yourself, you need Clang now. On Windows that is the whole LLVM, see [DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## 2.5.0-beta.5 (2026-12-29)
 

@@ -4,7 +4,7 @@
 
 use super::{
     CRAMPED_SIZE, CTRL, assert_label_in_viewport, assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff,
-    drag, open_copied_map, press, replace_focused_text, selection_count, step_until, total_hits,
+    drag, finish_opening, open_copied_map, press, replace_focused_text, selection_count, step_until, total_hits,
 };
 use dawsu_editor::tools::ToolKind;
 use dawsu_test_support::Scratch;
@@ -41,6 +41,7 @@ fn design_c_inspector_separates_lane_gain_and_hit_volume() {
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = build_harness(&scratch);
     open_copied_map(&mut h, source);
+    finish_opening(&mut h);
     h.state_mut().app.reset_fresh_open_for_tests();
     h.key_press_modifiers(CTRL, egui::Key::A);
     h.run_steps(4);
