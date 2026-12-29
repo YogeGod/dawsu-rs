@@ -58,20 +58,3 @@ fn a_name_that_is_just_being_deleted_counts_as_taken() {
     drop(file);
     assert!(file_names(scratch.dir()).is_empty());
 }
-
-/// Windows of dawsu! that read the same map at the same moment use the same name. Each read gets its values:
-/// a name that is taken or just being deleted only means the next number. Depends on the moment, so a mistake
-/// shows in some runs only; the test above shows it in every run.
-#[test]
-fn many_reads_with_the_same_name_at_once_all_give_values() {
-    const THREADS: usize = 4;
-    const ROUNDS: usize = 200;
-    let scratch = Scratch::new("pamuso-same-name");
-    let path = scratch.path("_map.temp");
-    let failed: usize = std::thread::scope(|scope| {
-        let threads: Vec<_> = (0..THREADS).map(|_| scope.spawn(|| (0..ROUNDS).filter(|_| !reads_with(&path)).count())).collect();
-        threads.into_iter().map(|thread| thread.join().unwrap()).sum()
-    });
-    assert_eq!(failed, 0, "of {} reads", THREADS * ROUNDS);
-    assert!(file_names(scratch.dir()).is_empty());
-}

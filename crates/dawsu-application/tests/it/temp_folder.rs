@@ -16,9 +16,14 @@ fn is_own_process(name: &str) -> bool {
         return true;
     }
     let name = format!("temp_folder::{name}");
-    let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &name, "--nocapture"]).env(CHILD, "1").output().unwrap();
-    println!("{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
-    assert!(child.status.success());
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&child.stdout);
+    println!("{said}{}", String::from_utf8_lossy(&child.stderr));
+    assert!(child.status.success() && said.contains("1 passed"));
     false
 }
 
@@ -37,6 +42,9 @@ fn reading_uses(folder: &Path) -> bool {
 
 #[test]
 fn the_start_makes_the_temp_folder_and_removes_what_a_power_cut_left() {
+    if !is_own_process("the_start_makes_the_temp_folder_and_removes_what_a_power_cut_left") {
+        return;
+    }
     let scratch = Scratch::new("temp-folder-at-start");
     let (data, temp) = (scratch.path("data"), scratch.path("data/temp"));
     drop(Application::with_data_root(data.clone()));
