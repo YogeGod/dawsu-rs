@@ -365,7 +365,7 @@ Something broke, or doesn't fit how you hitsound? <a href="https://github.com/Yo
 
 <br>
 
-Windows, macOS, and Linux are supported. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), CMake, LLVM for `libclang`, and a C/C++ toolchain: MSVC on Windows, Xcode CLT on macOS, or `gcc`/`clang` with `pkg-config` and the ALSA, fontconfig, X11, Wayland, and xkbcommon dev libs on Linux.
+Windows, macOS, and Linux are supported. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), CMake, LLVM for `libclang` and Clang (on Windows the whole LLVM, not only `libclang`), and a C/C++ toolchain: MSVC on Windows, Xcode CLT on macOS, or `gcc`/`clang` with `pkg-config` and the ALSA, fontconfig, X11, Wayland, and xkbcommon dev libs on Linux.
 
 ```bash
 cargo run -p dawsu-native --release --locked

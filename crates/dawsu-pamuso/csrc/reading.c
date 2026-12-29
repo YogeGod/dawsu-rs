@@ -1,0 +1,132 @@
+// dawsu!'s side of pamuso: opening and checking its files, one read for Rust, and freeing everything
+// that read returned. Compiled without files.h, so `fopen` and `fread` are the real ones here.
+#include <limits.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <pamuso/reader.h>
+#include <pamuso/writer.h>
+
+// The text that the one call running on this thread put into its file, and how many times pamuso opened
+// the file without getting exactly that text. pamuso reads the file ten times and trusts that it stays the
+// same: with other text its counts no longer fit its lists, and it reads past their end.
+static _Thread_local struct {
+    const char* text;
+    size_t length;
+    int failed;
+} call;
+
+#ifdef _WIN32
+// Declared here because windows.h is large. 65001 is UTF-8, 8 refuses text that is not.
+__declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned long, const char*, int, wchar_t*, int);
+
+static FILE* open_binary(const char* path, bool write) {
+    const int length = MultiByteToWideChar(65001, 8, path, -1, NULL, 0);
+    wchar_t* wide = length > 0 ? malloc((size_t)length * sizeof *wide) : NULL;
+    if (wide == NULL) return NULL;
+    FILE* file = MultiByteToWideChar(65001, 8, path, -1, wide, length) > 0 ? _wfopen(wide, write ? L"wb" : L"rb") : NULL;
+    free(wide);
+    return file;
+}
+#else
+static FILE* open_binary(const char* path, bool write) {
+    return fopen(path, write ? "wb" : "rb");
+}
+#endif
+
+FILE* dawsu_pamuso_fopen(const char* path, const char* mode) {
+    if (*mode == 'w') return open_binary(path, true);
+    call.failed++; // until `fread` got the text; an empty file is never read
+    return *mode == 'r' ? open_binary(path, false) : NULL;
+}
+
+size_t dawsu_pamuso_fread(void* buffer, size_t size, size_t count, FILE* file) {
+    const size_t got = fread(buffer, size, count, file);
+    if (got * size == call.length && memcmp(buffer, call.text, call.length) == 0) call.failed--;
+    return got;
+}
+
+// What Rust sees. The same fields are in `RawReading` in lib.rs.
+typedef struct dawsu_pamuso_reading {
+    const pamuso_timingpoint* timingpoints;
+    size_t timingpoints_count;
+    const pamuso_hitobject* hitobjects;
+    size_t hitobjects_count;
+} dawsu_pamuso_reading;
+
+typedef struct whole_reading {
+    dawsu_pamuso_reading seen; // first, so that a pointer to it is a pointer to the whole
+    pamuso_beatmap beatmap;
+} whole_reading;
+
+void dawsu_pamuso_free(dawsu_pamuso_reading* reading) {
+    if (reading == NULL) return;
+    pamuso_beatmap* map = &((whole_reading*)reading)->beatmap;
+    void* const pointers[] = {
+        map->general.audio_filename, map->general.sample_set, map->general.overlay_position, map->general.skin_preference,
+        map->editor.bookmarks, (void*)map->metadata.title, (void*)map->metadata.title_unicode, (void*)map->metadata.artist,
+        (void*)map->metadata.artist_unicode, (void*)map->metadata.creator, (void*)map->metadata.difficulty_name,
+        (void*)map->metadata.source, (void*)map->metadata.tags, map->events.background.filename, map->events.video.filename,
+        map->events.breaks, map->timingpoints, map->colors.combo_colours,
+    };
+    for (size_t i = 0; i < sizeof pointers / sizeof *pointers; i++) free(pointers[i]);
+    for (size_t i = 0; i < map->hitobjects_count; i++) {
+        pamuso_hitobject* object = &map->hitobjects[i];
+        free(object->slider.curve_points);
+        free(object->slider.edge_sounds);
+        free(object->slider.edge_sets);
+        free((void*)object->hitsample.filename);
+    }
+    free(map->hitobjects);
+    free(reading);
+}
+
+// Lets pamuso read the file `input`, which holds exactly `text`, and write what it read to `output`.
+// NULL when a file could not be opened, held anything else, or pamuso gave up. Paths are UTF-8.
+dawsu_pamuso_reading* dawsu_pamuso_read(const char* input, const char* output, const char* text, size_t length) {
+    whole_reading* whole = calloc(1, sizeof *whole);
+    if (whole == NULL) return NULL;
+    call.text = text;
+    call.length = length;
+    call.failed = 0;
+    whole->beatmap = pamuso_read_beatmap(input);
+    if (call.failed != 0) {
+        // The counts may be wrong. What single notes own is lost, a few bytes each.
+        whole->beatmap.hitobjects_count = 0;
+        dawsu_pamuso_free(&whole->seen);
+        return NULL;
+    }
+    whole->seen = (dawsu_pamuso_reading){
+        whole->beatmap.timingpoints, whole->beatmap.timingpoints_count, whole->beatmap.hitobjects, whole->beatmap.hitobjects_count,
+    };
+    if (pamuso_write_beatmap(output, &whole->beatmap)) return &whole->seen;
+    dawsu_pamuso_free(&whole->seen);
+    return NULL;
+}
+
+// For the test in lib.rs: where each field is and how big, in the order of its list. SIZE_MAX after the end.
+#define FIELD(type, field) offsetof(type, field), sizeof(((type*)0)->field)
+size_t dawsu_pamuso_layout(size_t i) {
+    static const size_t layout[] = {
+        sizeof(dawsu_pamuso_reading), FIELD(dawsu_pamuso_reading, timingpoints), FIELD(dawsu_pamuso_reading, timingpoints_count),
+        FIELD(dawsu_pamuso_reading, hitobjects), FIELD(dawsu_pamuso_reading, hitobjects_count),
+        sizeof(pamuso_timingpoint), FIELD(pamuso_timingpoint, time), FIELD(pamuso_timingpoint, beat_length),
+        FIELD(pamuso_timingpoint, meter), FIELD(pamuso_timingpoint, sample_set), FIELD(pamuso_timingpoint, sample_index),
+        FIELD(pamuso_timingpoint, volume), FIELD(pamuso_timingpoint, uninherited), FIELD(pamuso_timingpoint, effects),
+        sizeof(pamuso_position), FIELD(pamuso_position, x), FIELD(pamuso_position, y),
+        sizeof(pamuso_hitsample_set), FIELD(pamuso_hitsample_set, normal_set), FIELD(pamuso_hitsample_set, addition_set),
+        sizeof(pamuso_hitsample), FIELD(pamuso_hitsample, hitset), FIELD(pamuso_hitsample, index),
+        FIELD(pamuso_hitsample, volume), FIELD(pamuso_hitsample, filename),
+        sizeof(pamuso_slider), FIELD(pamuso_slider, slides), FIELD(pamuso_slider, visual_length),
+        FIELD(pamuso_slider, edge_sounds), FIELD(pamuso_slider, edge_sounds_count),
+        FIELD(pamuso_slider, edge_sets), FIELD(pamuso_slider, edge_sets_count),
+        sizeof(pamuso_hitobject), FIELD(pamuso_hitobject, position), FIELD(pamuso_hitobject, hit_time),
+        FIELD(pamuso_hitobject, end_time), FIELD(pamuso_hitobject, type), FIELD(pamuso_hitobject, hitsounds),
+        FIELD(pamuso_hitobject, slider), FIELD(pamuso_hitobject, hitsample),
+    };
+    return i < sizeof layout / sizeof *layout ? layout[i] : SIZE_MAX;
+}

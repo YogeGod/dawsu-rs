@@ -29,7 +29,7 @@ Related project docs:
 
 ### Windows
 
-- **MSVC x64 build tools** and **LLVM `libclang`** (`LIBCLANG_PATH` pointing to your LLVM `bin` folder, e.g. `C:\Program Files\LLVM\bin`, required by `signalsmith-stretch` / `bindgen`).
+- **MSVC x64 build tools** and **LLVM** (`LIBCLANG_PATH` pointing to your LLVM `bin` folder, e.g. `C:\Program Files\LLVM\bin`). Install the whole LLVM, not only `libclang`: `signalsmith-stretch` / `bindgen` need `libclang`, and `dawsu-pamuso` needs the compiler `clang-cl`.
 - **Optional:**
   - **CMake + Steinberg VST 3 SDK (`v3.8.1_build_84`):** to build `dawsu_vst3_host.exe` (`native/vst3-host/`).
   - **Inno Setup 6 (`ISCC.exe`):** to build the per-user Windows Setup installer (`installer/dawsu.iss`).
@@ -42,7 +42,7 @@ Related project docs:
 
 ### Linux
 
-- Install native build headers and tools for `cpal`/`midir` (ALSA), `eframe` (`wgpu`, Wayland, X11, Fontconfig), `signalsmith-stretch` (`libclang`), and `aws-lc-sys` (`cmake`):
+- Install native build headers and tools for `cpal`/`midir` (ALSA), `eframe` (`wgpu`, Wayland, X11, Fontconfig), `signalsmith-stretch` (`libclang`), `dawsu-pamuso` (`clang`), and `aws-lc-sys` (`cmake`):
   ```sh
   sudo apt-get update
   sudo apt-get install -y --no-install-recommends \

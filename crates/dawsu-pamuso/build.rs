@@ -1,0 +1,52 @@
+//! Compiles pamuso and dawsu!'s own C file with Clang. pamuso is C23, which Microsoft's compiler cannot build.
+
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() {
+    for path in ["build.rs", "pamuso", "csrc"] {
+        println!("cargo::rerun-if-changed={path}");
+    }
+    for name in ["DAWSU_PAMUSO_CC", "LIBCLANG_PATH"] {
+        println!("cargo::rerun-if-env-changed={name}");
+    }
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|v| v == "msvc");
+    let clang = clang(if msvc { "clang-cl" } else { "clang" });
+    if !Command::new(&clang).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        println!(
+            "cargo::error=dawsu! needs Clang to build pamuso, and `{}` does not run: install LLVM (https://releases.llvm.org) and set LIBCLANG_PATH to its `bin` folder, or DAWSU_PAMUSO_CC to the compiler itself.",
+            clang.display()
+        );
+        return;
+    }
+
+    // The last flag: a curve point too big for an `int` gives some number instead of undefined behaviour.
+    let flags = if msvc { ["/clang:-std=c23", "/clang:-fno-strict-float-cast-overflow"] } else { ["-std=gnu2x", "-fno-strict-float-cast-overflow"] };
+    let mut own = cc::Build::new();
+    own.compiler(clang).include("pamuso/include").flags(flags).warnings(false);
+    let mut pamuso = own.clone();
+    let header = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("csrc/files.h");
+    if msvc {
+        pamuso.flag(format!("/FI{}", header.display()));
+    } else {
+        pamuso.flag("-include").flag(&header);
+    }
+    for name in ["file_handler", "hitobject", "hitsample", "hitsound", "reader", "timingpoint", "writer"] {
+        pamuso.file(format!("pamuso/src/{name}.c"));
+    }
+    // One library for both, because each calls the other.
+    let objects = pamuso.flag("-w").compile_intermediates();
+    own.file("csrc/reading.c").objects(objects).compile("dawsu_pamuso");
+}
+
+/// The compiler `DAWSU_PAMUSO_CC` names, else the one in the folder `LIBCLANG_PATH`, else the one on the PATH.
+fn clang(name: &str) -> PathBuf {
+    if let Some(compiler) = env::var_os("DAWSU_PAMUSO_CC") {
+        return compiler.into();
+    }
+    env::var_os("LIBCLANG_PATH")
+        .map(|folder| Path::new(&folder).join(format!("{name}{}", env::consts::EXE_SUFFIX)))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| name.into())
+}

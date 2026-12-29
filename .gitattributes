@@ -24,3 +24,5 @@ tools/package-linux/dawsu text eol=lf
 tests/fixtures/copy-snapshots/** -text whitespace=cr-at-eol
 # Preserve the signed-off CRLF manifest byte for byte.
 installer/approved-packs.sha256 -text whitespace=cr-at-eol
+# pamuso is a byte-for-byte copy of Nisico's library (crates/dawsu-pamuso/pamuso.lock holds its checksums).
+crates/dawsu-pamuso/pamuso/** -text
