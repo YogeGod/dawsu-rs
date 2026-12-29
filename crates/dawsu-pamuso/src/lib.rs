@@ -2,13 +2,9 @@
 //! values and its own text for each line out. pamuso reads and writes two temp files, gone when the call ends.
 //! What pamuso reads can differ from osu!; which lines count as its own is decided by `dawsu-osu-format`.
 
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, c_char, c_int};
 use std::ops::Range;
 use std::ptr::NonNull;
-
-mod temp_file;
-
-use temp_file::TempFile;
 
 /// `pamuso_timingpoint`.
 #[repr(C)]
@@ -108,10 +104,12 @@ struct RawReading {
     timing_points_count: usize,
     hit_objects: *const HitObject,
     hit_objects_count: usize,
+    text: *const u8,
+    text_length: usize,
 }
 
 unsafe extern "C" {
-    fn dawsu_pamuso_read(input: *const c_char, output: *const c_char, text: *const c_char, length: usize) -> *mut RawReading;
+    fn dawsu_pamuso_read(text: *const c_char, length: usize) -> *mut RawReading;
     fn dawsu_pamuso_free(reading: *mut RawReading);
 }
 
@@ -139,6 +137,12 @@ impl Values {
         // SAFETY: `dawsu_pamuso_read` returned it, nothing changes it, and only `drop` frees it.
         unsafe { self.0.as_ref() }
     }
+
+    /// The map as pamuso wrote it. It may hold a cut UTF-8 letter.
+    fn written(&self) -> &[u8] {
+        // SAFETY: the C side sets pointer and length together.
+        unsafe { slice(self.raw().text, self.raw().text_length) }
+    }
 }
 
 impl Drop for Values {
@@ -151,8 +155,6 @@ impl Drop for Values {
 /// What pamuso made of the lines given to [`read`].
 pub struct Reading {
     values: Values,
-    /// The map as pamuso wrote it. It may hold a cut UTF-8 letter.
-    written: Vec<u8>,
     timing_points: Vec<Option<Place>>,
     hit_objects: Vec<Option<Place>>,
 }
@@ -163,7 +165,7 @@ impl Reading {
         let place = self.timing_points.get(i)?.as_ref()?;
         // SAFETY: pamuso's own array and count.
         let all = unsafe { slice(self.values.raw().timing_points, self.values.raw().timing_points_count) };
-        Some((all.get(place.index)?, self.written.get(place.text.clone())?))
+        Some((all.get(place.index)?, self.values.written().get(place.text.clone())?))
     }
 
     /// Note `i` of those given, with pamuso's own text for it. `None` when pamuso did not get it.
@@ -171,7 +173,7 @@ impl Reading {
         let place = self.hit_objects.get(i)?.as_ref()?;
         // SAFETY: pamuso's own array and count.
         let all = unsafe { slice(self.values.raw().hit_objects, self.values.raw().hit_objects_count) };
-        Some((all.get(place.index)?, self.written.get(place.text.clone())?))
+        Some((all.get(place.index)?, self.values.written().get(place.text.clone())?))
     }
 }
 
@@ -187,24 +189,17 @@ pub fn read(timing_points: &[&str], hit_objects: &[&str]) -> Option<Reading> {
         return None;
     }
 
-    let (values, written) = read_and_write_back(&text)?;
-    let (timing_text, hit_object_text) = written_lines(&written);
+    let values = read_and_write_back(&text)?;
+    let (timing_text, hit_object_text) = written_lines(values.written());
     let timing_points = places(&given_timing_points, timing_text, values.raw().timing_points_count)?;
     let hit_objects = places(&given_hit_objects, hit_object_text, values.raw().hit_objects_count)?;
-    Some(Reading { values, written, timing_points, hit_objects })
+    Some(Reading { values, timing_points, hit_objects })
 }
 
 /// pamuso's values for a whole map, and the map as pamuso writes it.
-fn read_and_write_back(text: &str) -> Option<(Values, Vec<u8>)> {
-    let input = TempFile::new(text.as_bytes())?;
-    let output = TempFile::new(b"")?;
-    let c_path = |file: &TempFile| CString::new(file.path().to_str()?).ok();
-    let (input_path, output_path) = (c_path(&input)?, c_path(&output)?);
-    // SAFETY: two paths that end with a zero, and the pointer and length of `text`. All outlive the call.
-    // The C side gives up when the file holds anything but `text`.
-    let raw = unsafe { dawsu_pamuso_read(input_path.as_ptr(), output_path.as_ptr(), text.as_ptr().cast(), text.len()) };
-    let values = Values(NonNull::new(raw)?);
-    Some((values, std::fs::read(output.path()).ok()?))
+fn read_and_write_back(text: &str) -> Option<Values> {
+    // SAFETY: pointer and length of `text`, which outlives the call. The C side copies what it keeps.
+    NonNull::new(unsafe { dawsu_pamuso_read(text.as_ptr().cast(), text.len()) }).map(Values)
 }
 
 /// Adds the lines that `takes` accepts to `text`; says for each line whether it was added.
@@ -271,6 +266,7 @@ mod tests {
 
     unsafe extern "C" {
         fn dawsu_pamuso_layout(i: usize) -> usize;
+        fn dawsu_pamuso_read_content(content: *const c_char, content_length: usize, text: *const c_char, length: usize) -> *mut RawReading;
     }
 
     fn size_of_field<T, F>(_: fn(&T) -> &F) -> usize {
@@ -288,10 +284,8 @@ mod tests {
 
     /// Lets pamuso read a file with `content` although it was promised `text`.
     fn read_other_file(content: &str, text: &str) -> Option<Values> {
-        let (input, output) = (TempFile::new(content.as_bytes()).unwrap(), TempFile::new(b"").unwrap());
-        let c_path = |file: &TempFile| CString::new(file.path().to_str().unwrap()).unwrap();
         // SAFETY: as in `read_and_write_back`.
-        let raw = unsafe { dawsu_pamuso_read(c_path(&input).as_ptr(), c_path(&output).as_ptr(), text.as_ptr().cast(), text.len()) };
+        let raw = unsafe { dawsu_pamuso_read_content(content.as_ptr().cast(), content.len(), text.as_ptr().cast(), text.len()) };
         NonNull::new(raw).map(Values)
     }
 
@@ -305,9 +299,6 @@ mod tests {
         assert!(read_other_file(&text.replace("2,2,2,1", "2 2 2 1"), text).is_none(), "other text of the same length");
         assert!(read_other_file("", text).is_none(), "empty");
 
-        let missing = c"dawsu-no-such-folder/map.osu".as_ptr();
-        // SAFETY: as in `read_and_write_back`; there is no such file.
-        assert!(unsafe { dawsu_pamuso_read(missing, missing, text.as_ptr().cast(), text.len()) }.is_null());
         // A slider without a path: pamuso reads the file, then gives up in its writer.
         assert!(read_and_write_back("osu file format v14\n\n[HitObjects]\n100,100,2000,2,0,,1,100\n").is_none());
 
@@ -319,7 +310,7 @@ mod tests {
     #[test]
     fn c_and_rust_agree_on_every_field() {
         let rust = layout! {
-            RawReading { timing_points, timing_points_count, hit_objects, hit_objects_count }
+            RawReading { timing_points, timing_points_count, hit_objects, hit_objects_count, text, text_length }
             TimingPoint { time, beat_length, meter, sample_set, sample_index, volume, uninherited, effects }
             Position { x, y }
             SampleSet { normal_set, addition_set }

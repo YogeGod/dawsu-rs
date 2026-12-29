@@ -1,5 +1,5 @@
-// The compiler reads this file before each of pamuso's sources (build.rs). It sends pamuso's `fopen` and
-// `fread` to reading.c, which checks that the file is the same each time pamuso reads it.
+// The compiler reads this file before each of pamuso's sources (build.rs). It sends pamuso's `fopen`,
+// `fread` and `fclose` to reading.c, which keeps the files open and checks that pamuso reads the same text each time.
 #ifndef DAWSU_PAMUSO_FILES_H
 #define DAWSU_PAMUSO_FILES_H
 
@@ -21,9 +21,11 @@
 
 FILE* dawsu_pamuso_fopen(const char* path, const char* mode);
 size_t dawsu_pamuso_fread(void* buffer, size_t size, size_t count, FILE* file);
+int dawsu_pamuso_fclose(FILE* file);
 
 #define fopen dawsu_pamuso_fopen
 #define fread dawsu_pamuso_fread
+#define fclose dawsu_pamuso_fclose
 
 // A new pamuso version that opens or reads a file in any other way does not compile.
 #pragma GCC poison freopen freopen_s fopen_s fdopen _fdopen _wfopen _wfopen_s _fsopen _wfsopen

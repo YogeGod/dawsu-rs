@@ -1,5 +1,5 @@
-// dawsu!'s side of pamuso: opening and checking its files, one read for Rust, and freeing everything
-// that read returned. Compiled without files.h, so `fopen` and `fread` are the real ones here.
+// dawsu!'s side of pamuso: its two temp files, one read for Rust, and freeing everything that read
+// returned. Compiled without files.h, so `fread` and `fclose` are the real ones here.
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -11,37 +11,58 @@
 #include <pamuso/reader.h>
 #include <pamuso/writer.h>
 
-// The text that the one call running on this thread put into its file, and how many times pamuso opened
-// the file without getting exactly that text. pamuso reads the file ten times and trusts that it stays the
-// same: with other text its counts no longer fit its lists, and it reads past their end.
+// The one call running on this thread: the text it put into its first file, both files, and how many times
+// pamuso opened the first without getting exactly that text. pamuso reads the file ten times and trusts that
+// it stays the same: with other text its counts no longer fit its lists, and it reads past their end.
 static _Thread_local struct {
     const char* text;
     size_t length;
+    FILE* input;
+    FILE* output;
     int failed;
 } call;
 
+// A new file in the temp folder. It is gone as soon as it is closed, also when dawsu! crashes. It stays open
+// for the whole call: the antivirus scans a new file when it is opened again, which takes far longer than
+// everything else here.
 #ifdef _WIN32
-// Declared here because windows.h is large. 65001 is UTF-8, 8 refuses text that is not.
-__declspec(dllimport) int __stdcall MultiByteToWideChar(unsigned int, unsigned long, const char*, int, wchar_t*, int);
+#include <share.h>
+#include <wchar.h>
 
-static FILE* open_binary(const char* path, bool write) {
-    const int length = MultiByteToWideChar(65001, 8, path, -1, NULL, 0);
-    wchar_t* wide = length > 0 ? malloc((size_t)length * sizeof *wide) : NULL;
-    if (wide == NULL) return NULL;
-    FILE* file = MultiByteToWideChar(65001, 8, path, -1, wide, length) > 0 ? _wfopen(wide, write ? L"wb" : L"rb") : NULL;
-    free(wide);
-    return file;
+// Declared here because windows.h is large.
+__declspec(dllimport) unsigned long __stdcall GetTempPathW(unsigned long, wchar_t*);
+__declspec(dllimport) unsigned long __stdcall GetCurrentProcessId(void);
+
+static FILE* temp_file(void) {
+    static long next;
+    wchar_t folder[261], path[320]; // GetTempPathW needs at most 261
+    const unsigned long length = GetTempPathW(261, folder);
+    if (length == 0 || length >= 261) return NULL;
+    const long number = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
+    if (swprintf(path, 320, L"%lsdawsu-%lu-%ld.osu", folder, GetCurrentProcessId(), number) < 0) return NULL;
+    // x: never a file that is there already. T: kept in the cache when possible. D: deleted when closed.
+    // N: not handed to programs that dawsu! starts. No other program may open it meanwhile.
+    return _wfsopen(path, L"w+bxTDN", _SH_DENYRW);
 }
 #else
-static FILE* open_binary(const char* path, bool write) {
-    return fopen(path, write ? "wb" : "rb");
+static FILE* temp_file(void) {
+    return tmpfile();
 }
 #endif
 
+// pamuso's names do not matter: it reads the first file and writes the second.
 FILE* dawsu_pamuso_fopen(const char* path, const char* mode) {
-    if (*mode == 'w') return open_binary(path, true);
+    (void)path;
+    if (*mode == 'w') return call.output;
     call.failed++; // until `fread` got the text; an empty file is never read
-    return *mode == 'r' ? open_binary(path, false) : NULL;
+    if (*mode != 'r') return NULL;
+    rewind(call.input);
+    return call.input;
+}
+
+// The file stays open. The flush notices a full disk.
+int dawsu_pamuso_fclose(FILE* file) {
+    return file == call.output ? fflush(file) : 0;
 }
 
 size_t dawsu_pamuso_fread(void* buffer, size_t size, size_t count, FILE* file) {
@@ -56,6 +77,8 @@ typedef struct dawsu_pamuso_reading {
     size_t timingpoints_count;
     const pamuso_hitobject* hitobjects;
     size_t hitobjects_count;
+    char* text; // the map as pamuso wrote it
+    size_t text_length;
 } dawsu_pamuso_reading;
 
 typedef struct whole_reading {
@@ -71,7 +94,7 @@ void dawsu_pamuso_free(dawsu_pamuso_reading* reading) {
         map->editor.bookmarks, (void*)map->metadata.title, (void*)map->metadata.title_unicode, (void*)map->metadata.artist,
         (void*)map->metadata.artist_unicode, (void*)map->metadata.creator, (void*)map->metadata.difficulty_name,
         (void*)map->metadata.source, (void*)map->metadata.tags, map->events.background.filename, map->events.video.filename,
-        map->events.breaks, map->timingpoints, map->colors.combo_colours,
+        map->events.breaks, map->timingpoints, map->colors.combo_colours, reading->text,
     };
     for (size_t i = 0; i < sizeof pointers / sizeof *pointers; i++) free(pointers[i]);
     for (size_t i = 0; i < map->hitobjects_count; i++) {
@@ -85,27 +108,55 @@ void dawsu_pamuso_free(dawsu_pamuso_reading* reading) {
     free(reading);
 }
 
-// Lets pamuso read the file `input`, which holds exactly `text`, and write what it read to `output`.
-// NULL when a file could not be opened, held anything else, or pamuso gave up. Paths are UTF-8.
-dawsu_pamuso_reading* dawsu_pamuso_read(const char* input, const char* output, const char* text, size_t length) {
+// Reads the whole second file into `reading`.
+static bool read_answer(dawsu_pamuso_reading* reading) {
+    if (fseek(call.output, 0, SEEK_END) != 0) return false;
+    const long size = ftell(call.output);
+    if (size < 1) return false;
+    rewind(call.output);
+    reading->text = malloc((size_t)size);
+    if (reading->text == NULL) return false;
+    reading->text_length = (size_t)size;
+    return fread(reading->text, 1, (size_t)size, call.output) == (size_t)size;
+}
+
+static bool read_and_write_back(whole_reading* whole, const char* content, size_t content_length) {
+    if (call.input == NULL || call.output == NULL) return false;
+    if (fwrite(content, 1, content_length, call.input) != content_length || fflush(call.input) != 0) return false;
+    whole->beatmap = pamuso_read_beatmap("");
+    if (call.failed != 0) {
+        // The counts may be wrong. What single notes own is lost, a few bytes each.
+        whole->beatmap.hitobjects_count = 0;
+        return false;
+    }
+    whole->seen.timingpoints = whole->beatmap.timingpoints;
+    whole->seen.timingpoints_count = whole->beatmap.timingpoints_count;
+    whole->seen.hitobjects = whole->beatmap.hitobjects;
+    whole->seen.hitobjects_count = whole->beatmap.hitobjects_count;
+    return pamuso_write_beatmap("", &whole->beatmap) && read_answer(&whole->seen);
+}
+
+// `dawsu_pamuso_read` with `content` in the file instead of `text`. Only the test in lib.rs passes something else.
+dawsu_pamuso_reading* dawsu_pamuso_read_content(const char* content, size_t content_length, const char* text, size_t length) {
     whole_reading* whole = calloc(1, sizeof *whole);
     if (whole == NULL) return NULL;
     call.text = text;
     call.length = length;
     call.failed = 0;
-    whole->beatmap = pamuso_read_beatmap(input);
-    if (call.failed != 0) {
-        // The counts may be wrong. What single notes own is lost, a few bytes each.
-        whole->beatmap.hitobjects_count = 0;
-        dawsu_pamuso_free(&whole->seen);
-        return NULL;
-    }
-    whole->seen = (dawsu_pamuso_reading){
-        whole->beatmap.timingpoints, whole->beatmap.timingpoints_count, whole->beatmap.hitobjects, whole->beatmap.hitobjects_count,
-    };
-    if (pamuso_write_beatmap(output, &whole->beatmap)) return &whole->seen;
+    call.input = temp_file();
+    call.output = temp_file();
+    const bool done = read_and_write_back(whole, content, content_length);
+    if (call.input != NULL) fclose(call.input);
+    if (call.output != NULL) fclose(call.output);
+    if (done) return &whole->seen;
     dawsu_pamuso_free(&whole->seen);
     return NULL;
+}
+
+// Puts `text` into a temp file and lets pamuso read it and write it back into another one. NULL when a file
+// could not be made, written or read whole, or when pamuso gave up.
+dawsu_pamuso_reading* dawsu_pamuso_read(const char* text, size_t length) {
+    return dawsu_pamuso_read_content(text, length, text, length);
 }
 
 // For the test in lib.rs: where each field is and how big, in the order of its list. SIZE_MAX after the end.
@@ -114,6 +165,7 @@ size_t dawsu_pamuso_layout(size_t i) {
     static const size_t layout[] = {
         sizeof(dawsu_pamuso_reading), FIELD(dawsu_pamuso_reading, timingpoints), FIELD(dawsu_pamuso_reading, timingpoints_count),
         FIELD(dawsu_pamuso_reading, hitobjects), FIELD(dawsu_pamuso_reading, hitobjects_count),
+        FIELD(dawsu_pamuso_reading, text), FIELD(dawsu_pamuso_reading, text_length),
         sizeof(pamuso_timingpoint), FIELD(pamuso_timingpoint, time), FIELD(pamuso_timingpoint, beat_length),
         FIELD(pamuso_timingpoint, meter), FIELD(pamuso_timingpoint, sample_set), FIELD(pamuso_timingpoint, sample_index),
         FIELD(pamuso_timingpoint, volume), FIELD(pamuso_timingpoint, uninherited), FIELD(pamuso_timingpoint, effects),
