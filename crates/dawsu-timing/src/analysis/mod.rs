@@ -1,5 +1,6 @@
 //! The beat finder S1: listen, follow the pulse, write it as lines, then choose count, side and bars.
 
+mod attack_color;
 mod clear;
 mod finish;
 mod front;
@@ -85,7 +86,15 @@ pub(crate) fn run(audio: Audio<'_>, cancel: &dyn Fn() -> bool, progress: &dyn Fn
     let Some(heard) = heard else {
         return Err("The sound could not be measured.".to_owned());
     };
-    let attacks = heard.edge.0.iter().zip(&heard.edge.1).map(|(&time_ms, &strength)| Attack { time_ms, strength }).collect();
+    let mut attacks = Vec::with_capacity(heard.edge.0.len());
+    let mut attack_colors = Vec::with_capacity(heard.edge.0.len());
+    for (i, (&time_ms, &strength)) in heard.edge.0.iter().zip(&heard.edge.1).enumerate() {
+        if i % 256 == 0 && stop() {
+            return Err(CANCELLED.to_owned());
+        }
+        attacks.push(Attack { time_ms, strength });
+        attack_colors.push(attack_color::color(&heard.energy, time_ms, strength, heard.crisp.0[i]));
+    }
 
     let path = pulse::track(&heard, &stop);
     step(0.65)?;
@@ -94,13 +103,13 @@ pub(crate) fn run(audio: Audio<'_>, cancel: &dyn Fn() -> bool, progress: &dyn Fn
     step(0.8)?;
     if !valid(&pulse) {
         step(1.0)?;
-        return Ok(Analysis { attacks, ..Analysis::default() });
+        return Ok(Analysis { attacks, attack_colors, ..Analysis::default() });
     }
 
     let (mut lines, margins) = refine::refine(audio, &pulse, &stop);
     clear::align(audio, &mut lines, &stop);
     step(1.0)?;
-    Ok(sheet_output(Analysis { lines, attacks, margins, pulse }))
+    Ok(sheet_output(Analysis { lines, attacks, attack_colors, margins, pulse }))
 }
 
 // Project both grids only after S1 has finished using the original periods.

@@ -74,12 +74,13 @@ fn main() -> eframe::Result {
 pub(crate) struct TimingApp {
     session: Session,
     source: Weak<Source>,
+    conflict: Option<shell::Conflict>,
     timeline: timeline::Timeline,
     picker: Option<Receiver<shell::Picked>>,
     preview: Option<export::Preview>,
     retime: Option<retime::Dialog>,
     drum_dialog: bool,
-    export_metadata: Option<(String, String)>,
+    export_metadata: Option<(String, String, String)>,
     scope: Scope,
     speed: f64,
     filter: Filter,
@@ -101,6 +102,7 @@ impl TimingApp {
         Self {
             session,
             source: Weak::new(),
+            conflict: None,
             timeline: Default::default(),
             picker: None,
             preview: None,

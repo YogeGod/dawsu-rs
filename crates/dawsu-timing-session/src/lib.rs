@@ -7,9 +7,9 @@ mod source;
 
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use dawsu_timing::{
-    Analysis, Attack, Line, Margin,
+    Analysis, Attack, AttackBand, AttackColor, Line, Margin,
     retime::{Comparison, FitStats, Focus, Method, OptionFit},
-    sheet::{Beat, Check, Count, Edit, Mark, Scope, Sheet, nearest_attack},
+    sheet::{Beat, Check, Count, Edit, Mark, SNAP_DIVISORS, Scope, Sheet, SnapGrid, SnapTick, nearest_attack},
 };
 pub use map_copy::{CopyImpact, preview_copy};
 pub use player::{Filter, Player};

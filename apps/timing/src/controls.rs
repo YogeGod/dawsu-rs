@@ -1,11 +1,19 @@
 use super::{TimingApp, shell::Pick, theme::*};
 use dawsu_timing_session::Edit;
 use eframe::egui::{self, Button, Key, RichText, Ui, vec2};
+mod snap;
+mod zoom;
 
 impl TimingApp {
     pub(super) fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.set_height(35.);
+            let wide = ui.available_width() >= 1120.;
+            ui.spacing_mut().item_spacing.x = if wide { 7. } else { 5. };
+            let (mark, _) = ui.allocate_exact_size(vec2(24., 26.), egui::Sense::hover());
+            pulse(ui.painter(), mark.center(), 1.);
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = TOP;
+            ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
             ui.menu_button(RichText::new("dawsu!").font(semibold(18.)), |ui| {
                 ui.spacing_mut().item_spacing.y = 3.;
                 ui.spacing_mut().interact_size.y = 24.;
@@ -36,13 +44,17 @@ impl TimingApp {
             });
             ui.colored_label(CYAN, "Timing");
             if self.session.song.is_none() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Keyboard shortcuts").clicked() {
+                        self.help = true;
+                    }
+                });
                 return;
             }
-            if ui.button("Open").on_hover_text("Open song or map   Ctrl+O").clicked() {
+            if icon_button(ui, Symbol::Open, "Open", "Open song or map   Ctrl+O", true, false, false, 30., BUTTON_H).clicked() {
                 self.pick(ui.ctx(), Pick::Song);
             }
-            let wide = ui.available_width() > 955.;
-            let width = (ui.available_width() - if wide { 935. } else { 760. }).max(60.);
+            let width = (ui.available_width() - if wide { 827. } else { 712. }).max(54.);
             let s = &mut self.session;
             let doc = s.song.as_ref().unwrap();
             let src = &doc.source;
@@ -63,54 +75,52 @@ impl TimingApp {
             let position = s.player.position_ms();
             let beat = doc.beat_at(position);
             ui.separator();
-            if ui.button("Start").on_hover_text("Return to the beginning").clicked() {
+            if Symbol::Start.button(ui, "Start", 31., BUTTON_H, CARD, false).on_hover_text("Return to the beginning").clicked() {
                 s.seek(0.);
                 self.timeline.follow();
             }
             let looping = s.loop_range().is_some();
-            if ui.add(toggle("Loop", looping)).on_hover_text("Repeat this bar").clicked() {
+            if Symbol::Loop.button(ui, "Loop", 31., BUTTON_H, if looping { SELECTED } else { CARD }, false).on_hover_text("Loop · Repeat this bar").clicked() {
                 s.loop_bar(!looping);
             }
-            if ui.button("Stop").clicked() {
+            if Symbol::Stop.button(ui, "Stop", 31., BUTTON_H, CARD, false).on_hover_text("Stop").clicked() {
                 s.player.play(false);
                 s.seek(0.);
                 self.timeline.follow();
             }
-            let playing = s.player.is_playing();
-            if ui
-                .add(
-                    Button::new(RichText::new(if playing { "Pause" } else { "Play" }).font(semibold(13.)).color(ACCENT_INK))
-                        .fill(PLAY)
-                        .min_size(vec2(55., BUTTON_H)),
-                )
-                .on_hover_text("Space")
-                .clicked()
-            {
+            let (symbol, label) = if s.player.is_playing() { (Symbol::Pause, "Pause") } else { (Symbol::Play, "Play") };
+            if symbol.button(ui, label, 74., BUTTON_H, PLAY, true).on_hover_text("Space").clicked() {
                 s.toggle_play();
                 self.timeline.follow();
             }
+            ui.add_space(4.);
             ui.label(RichText::new(clock(position)).monospace().size(19.));
             if let Some(b) = beat {
                 ui.separator();
-                ui.label(RichText::new(format!("{:.3} BPM", 60000. / b.beat_ms)).monospace().color(CYAN));
+                ui.label(RichText::new(format!("{:.3} BPM", 60000. / b.beat_ms)).monospace().size(13.).color(VIOLET));
                 if wide {
-                    ui.monospace(format!("{}/4   {}.{}", b.meter, b.bar, b.index + 1));
+                    ui.add_space(3.);
+                    ui.label(RichText::new(format!("{}/4   {}.{}", b.meter, b.bar, b.index + 1)).monospace().color(DIM)).on_hover_text("Meter · Bar and beat");
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary(ui, "Export...").on_hover_text("Preview timing   Ctrl+S").clicked() {
+                if icon_button(ui, Symbol::Export, "Export...", "Preview timing   Ctrl+S", true, false, true, 82., BUTTON_H).clicked() {
                     self.open_preview();
                 }
-                if ui.button(RichText::new("Re-time...").color(CYAN)).on_hover_text("Compare timing methods for the selection or whole song").clicked() {
+                if icon_button(ui, Symbol::ReTime, "Re-time...", "Compare timing methods for the selection or whole song", true, false, true, 88., BUTTON_H)
+                    .clicked()
+                {
                     self.open_retime();
                 }
-                if wide && ui.button("Copy red lines").clicked() {
+                if self.preview.is_some() {
+                    ui.allocate_space(egui::vec2(30., BUTTON_H));
+                } else if icon_button(ui, Symbol::Copy, "Copy red lines", "Copy red lines", true, false, false, 30., BUTTON_H).clicked() {
                     self.copy(ui.ctx());
                 }
-                if add_enabled(ui, self.session.can_redo(), Button::new("Redo")).clicked() {
+                if icon_button(ui, Symbol::Redo, "Redo", "Redo   Ctrl+Y / Ctrl+Shift+Z", self.session.can_redo(), false, false, 30., BUTTON_H).clicked() {
                     self.session.redo();
                 }
-                if add_enabled(ui, self.session.can_undo(), Button::new("Undo")).clicked() {
+                if icon_button(ui, Symbol::Undo, "Undo", "Undo   Ctrl+Z", self.session.can_undo(), false, false, 30., BUTTON_H).clicked() {
                     self.session.undo();
                 }
             });
@@ -118,28 +128,73 @@ impl TimingApp {
     }
 
     pub(super) fn audition(&mut self, ui: &mut Ui) {
+        // Establish the row height before the first slider, including the outlined Click toggle.
+        ui.spacing_mut().interact_size.y = 26.;
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.;
-            if ui.available_width() < 1120. {
-                ui.spacing_mut().button_padding.x = 4.;
-                ui.spacing_mut().slider_width = 60.;
+            let compact = ui.available_width() < 1370.;
+            let narrow = ui.available_width() < 1200.;
+            let tight = ui.available_width() < 1050.;
+            if tight {
+                ui.style_mut().text_styles.get_mut(&egui::TextStyle::Button).unwrap().size = 12.;
             }
+            ui.spacing_mut().item_spacing.x = if tight {
+                1.
+            } else if narrow {
+                2.
+            } else if compact {
+                3.
+            } else {
+                5.
+            };
+            ui.spacing_mut().button_padding.x = if narrow {
+                2.
+            } else if compact {
+                3.
+            } else {
+                8.
+            };
+            ui.spacing_mut().slider_width = if tight {
+                42.
+            } else if narrow {
+                48.
+            } else if compact {
+                56.
+            } else {
+                76.
+            };
+            let visuals = ui.visuals_mut();
+            visuals.widgets.inactive.weak_bg_fill = TOOLBAR;
+            visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            visuals.selection.bg_fill = CYAN.gamma_multiply(0.24);
+            visuals.selection.stroke = egui::Stroke::new(1., CYAN);
+            let handle = visuals.widgets.inactive.bg_fill;
+            visuals.widgets.inactive.bg_fill = INK;
             ui.colored_label(DIM, "Song");
-            let mut changed = ui.add(egui::Slider::new(&mut self.song_gain, 0.0..=1.0).show_value(false)).accessible_name("Song volume").changed();
-            if ui.add(toggle("Click", self.click)).on_hover_text("Toggle the metronome").clicked() {
+            let mut changed =
+                ui.add(egui::Slider::new(&mut self.song_gain, 0.0..=1.0).trailing_fill(true).show_value(false)).accessible_name("Song volume").changed();
+            if icon_button(ui, Symbol::Click, "Click", "Click · Toggle the metronome", true, self.click, !narrow, if narrow { 28. } else { 63. }, 26.).clicked()
+            {
                 self.click = !self.click;
                 changed = true;
             }
-            if ui.add(egui::Slider::new(&mut self.click_gain, 0.0..=1.0).show_value(false)).accessible_name("Click volume").changed() {
+            if ui.add(egui::Slider::new(&mut self.click_gain, 0.0..=1.0).trailing_fill(true).show_value(false)).accessible_name("Click volume").changed() {
                 self.click = true;
                 changed = true;
             }
+            ui.visuals_mut().widgets.inactive.bg_fill = handle;
             if changed {
                 self.gains();
             }
             ui.separator();
             for speed in [0.25, 0.5, 0.75, 1.] {
-                if ui.add(Button::new(format!("{}%", (speed * 100.) as u32)).selected(self.speed == speed)).clicked() && self.speed != speed {
+                if ui
+                    .add(
+                        Button::new(RichText::new(format!("{}%", (speed * 100.) as u32)).color(if self.speed == speed { CYAN } else { INK }))
+                            .selected(self.speed == speed),
+                    )
+                    .clicked()
+                    && self.speed != speed
+                {
                     let old_hint = self.hint.take();
                     if self.session.message == Self::tap_message(old_hint) {
                         self.session.message.clear();
@@ -151,25 +206,30 @@ impl TimingApp {
             ui.separator();
             self.monitor_controls(ui);
             ui.separator();
-            if ui.button("Tap  T").on_hover_text("Tap along to estimate the BPM").clicked() {
+            if icon_button(ui, Symbol::Tap, "Tap  T", "Tap along to estimate the BPM   T", true, false, !narrow, if narrow { 28. } else { 68. }, 26.).clicked()
+            {
                 self.tap(ui.ctx());
             }
-            if ui.button("Beat 1 is here").on_hover_text("1").clicked() {
+            if icon_button(ui, Symbol::Downbeat, "Beat 1 is here", "Set beat 1 here   1", true, false, !narrow, if narrow { 28. } else { 112. }, 26.).clicked()
+            {
                 self.downbeat();
             }
             ui.separator();
-            if ui.button("-").on_hover_text("Zoom out").clicked() {
+            self.snap_controls(ui);
+            ui.separator();
+            if icon_button(ui, Symbol::ZoomOut, "-", "Zoom out", true, false, false, 28., 26.).clicked() {
                 self.timeline.zoom_out();
             }
-            if ui.button("+").on_hover_text("Zoom in").clicked() {
+            if icon_button(ui, Symbol::ZoomIn, "+", "Zoom in", true, false, false, 28., 26.).clicked() {
                 self.timeline.zoom_in();
             }
-            if ui.button("Reset zoom").clicked() {
+            if icon_button(ui, Symbol::Fit, "Reset zoom", "Reset grid zoom. Beat detail has its own reset.", true, false, false, 28., 26.).clicked() {
                 self.timeline.reset_zoom();
             }
-            if ui.button("Follow").clicked() {
+            if icon_button(ui, Symbol::Follow, "Follow", "Follow the playhead", true, false, false, 28., 26.).clicked() {
                 self.timeline.follow();
             }
+            self.zoom_controls(ui);
         });
     }
 
@@ -192,13 +252,30 @@ impl TimingApp {
     fn tap_message(hint: Option<f64>) -> String {
         hint.map_or_else(|| "Keep tapping along to the beat.".into(), |bpm| format!("Tapped {bpm:.2} BPM. Choose Use tap to set the tempo."))
     }
+    fn edit_time(&self) -> f64 {
+        let at_ms = self.session.player.position_ms();
+        self.session.song.as_ref().map_or(at_ms, |doc| crate::timeline::edit_time(doc, at_ms))
+    }
+
     fn downbeat(&mut self) {
-        self.session.edit(Edit::Downbeat { at_ms: self.session.player.position_ms() });
+        let edit = if self.timeline.snap_enabled {
+            Edit::GridPoint { at_ms: self.session.player.position_ms(), divisor: self.timeline.divisor(), downbeat: true }
+        } else {
+            Edit::Downbeat { at_ms: self.edit_time() }
+        };
+        self.session.edit(edit);
     }
 
     fn step(&mut self, forward: bool, bar: bool) {
         let Some(doc) = &self.session.song else { return };
         let now = self.session.player.position_ms();
+        let edge = if forward { doc.duration_ms } else { 0. };
+        if !bar && self.timeline.snap_enabled {
+            let grid = dawsu_timing_session::SnapGrid::new(&doc.sheet.lines, doc.duration_ms, self.timeline.divisor());
+            self.session.seek(grid.step(now, forward).map_or(edge, |tick| tick.time_ms));
+            self.timeline.follow();
+            return;
+        }
         let beats = &doc.beats;
         let target = if forward {
             let i = beats.partition_point(|b| b.time_ms <= now + 0.01);
@@ -207,12 +284,14 @@ impl TimingApp {
             let i = beats.partition_point(|b| b.time_ms < now - 0.01);
             beats[..i].iter().rev().find(|b| !bar || b.index == 0)
         };
-        let edge = if forward { doc.duration_ms } else { 0. };
         self.session.seek(target.map_or(edge, |b| b.time_ms).clamp(0., doc.duration_ms));
         self.timeline.follow();
     }
 
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.session.song.is_some() && self.grid_shortcut(ctx) {
+            return;
+        }
         let m = ctx.input(|i| i.modifiers);
         let hit = |k| ctx.input_mut(|i| i.consume_key(m, k));
         if m.command || m.ctrl {
@@ -226,7 +305,6 @@ impl TimingApp {
                 self.session.undo();
             }
         } else if m.is_none() && self.session.song.is_some() {
-            let at_ms = self.session.player.position_ms();
             if hit(Key::Space) {
                 self.session.toggle_play();
                 self.timeline.follow();
@@ -237,9 +315,9 @@ impl TimingApp {
             } else if hit(Key::N) {
                 self.check(false);
             } else if hit(Key::Enter) {
-                self.session.edit(Edit::Confirm { at_ms });
+                self.session.edit(Edit::Confirm { at_ms: self.edit_time() });
             } else if hit(Key::L) {
-                self.session.edit(Edit::Lock { at_ms });
+                self.session.edit(Edit::Lock { at_ms: self.edit_time() });
             } else if hit(Key::ArrowLeft) {
                 self.step(false, false);
             } else if hit(Key::ArrowRight) {

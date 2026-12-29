@@ -58,6 +58,28 @@ impl Document {
     pub fn display_waveform(&self) -> &WaveLevels {
         self.monitor.as_ref().filter(|m| m.solo).map_or(&self.waveform, |m| &m.waveform)
     }
+
+    /// Interleaved samples, channels and sample rate for the displayed waveform.
+    pub fn display_samples(&self) -> (&[f32], usize, u32) {
+        let clip = self.monitor.as_ref().filter(|m| m.solo).map_or(&self.source.clip, |m| &m.clip);
+        (&clip.samples, clip.channels, clip.sample_rate)
+    }
+}
+
+#[test]
+fn display_borrows_the_solo_clip_but_keeps_demo_attack_colors() {
+    let mut doc = Document::demo();
+    let mix = doc.source.clip.clone();
+    let stem = Arc::new(AudioClip { samples: vec![0.25; 1024], channels: 2, sample_rate: 16000 });
+    doc.monitor = Some(Monitor::new(stem.clone()));
+    assert!(std::ptr::eq(doc.display_samples().0, mix.samples.as_slice()));
+    doc.monitor.as_mut().unwrap().solo = true;
+    let (samples, channels, rate) = doc.display_samples();
+    assert!(std::ptr::eq(samples, stem.samples.as_slice()));
+    assert_eq!((channels, rate), (2, 16000));
+    assert_eq!(doc.analysis.attacks.len(), doc.analysis.attack_colors.len());
+    assert_eq!(doc.analysis.attack_colors[0], AttackColor { band: AttackBand::Low, intensity: 0.85 });
+    assert_eq!(doc.analysis.attack_colors[1], AttackColor { band: AttackBand::Mid, intensity: 0.5 });
 }
 
 impl Session {

@@ -75,12 +75,24 @@ impl<'a> Pulse<'a> {
     }
 }
 
+pub(super) enum Target {
+    Mix,
+    Lock,
+    Grid,
+}
+
 impl Sheet {
-    pub(super) fn drag(&mut self, from: f64, to: f64, lock: bool, found: &Analysis, end: f64) -> Result<String, String> {
+    pub(super) fn drag(&mut self, from: f64, to: f64, target: Target, found: &Analysis, end: f64) -> Result<String, String> {
         let beats = self.beats(end);
         let i = beat_index(&beats, from)?;
         let b = beats[i];
-        let w = if lock { to } else { nearest_attack(&found.attacks, to).unwrap_or(to) };
+        let lock = matches!(target, Target::Lock);
+        let w = match target {
+            Target::Mix => nearest_attack(&found.attacks, to).unwrap_or(to),
+            Target::Grid if (b.time_ms - from).abs() > EPS || !(0.0..=end).contains(&from) => return Err("Select the beat again before moving it.".into()),
+            Target::Grid if (b.time_ms - to).abs() <= EPS => return Ok("Beat stayed in place.".into()),
+            Target::Grid | Target::Lock => to,
+        };
         if !valid_time(w) || !valid_time(to) {
             return Err("Choose a valid beat position.".into());
         }

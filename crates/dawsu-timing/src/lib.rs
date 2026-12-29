@@ -40,6 +40,21 @@ pub struct Attack {
     pub strength: f64,
 }
 
+/// Frequency range with the strongest rise at a sound's start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttackBand {
+    Low,
+    Mid,
+    High,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttackColor {
+    pub band: AttackBand,
+    /// Display emphasis from 0 to 1.
+    pub intensity: f32,
+}
+
 /// How close the call was between `start_ms` and `end_ms`: what the best answer loses there with
 /// another count, and with the same count on another beat. These are not probabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,6 +70,8 @@ pub struct Margin {
 pub struct Analysis {
     pub lines: Vec<Line>,
     pub attacks: Vec<Attack>,
+    /// Original mix, one per attack in the same order.
+    pub attack_colors: Vec<AttackColor>,
     pub margins: Vec<Margin>,
     /// The pulse before the count and the bars were decided.
     pub pulse: Vec<Line>,

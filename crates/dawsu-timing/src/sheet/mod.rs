@@ -5,6 +5,9 @@ mod carry;
 mod grid;
 mod passage;
 pub(crate) mod region;
+mod single;
+mod snap;
+pub use snap::{SNAP_DIVISORS, SnapGrid, SnapTick};
 #[cfg(test)]
 mod tests;
 
@@ -56,6 +59,9 @@ pub enum Count {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     Drag { from_ms: f64, to_ms: f64, lock: bool },
+    DragBeat { from_ms: f64, to_ms: f64, lock: bool },
+    DragGrid { from_ms: f64, to_ms: f64, divisor: u8 },
+    GridPoint { at_ms: f64, divisor: u8, downbeat: bool },
     Downbeat { at_ms: f64 },
     Confirm { at_ms: f64 },
     Lock { at_ms: f64 },
@@ -153,9 +159,13 @@ impl Sheet {
             return Err("Open a song first.".into());
         }
         let mut next = self.clone();
-        let repair = matches!(edit, Edit::Drag { .. } | Edit::Straighten { .. } | Edit::Tighten { .. } | Edit::Split { .. } | Edit::Downbeat { .. });
+        let grid_drag = matches!(edit, Edit::DragGrid { .. });
+        let repair = matches!(
+            edit,
+            Edit::Drag { .. } | Edit::Straighten { .. } | Edit::Tighten { .. } | Edit::Split { .. } | Edit::Downbeat { .. } | Edit::GridPoint { .. }
+        );
         let mut status = next.change(edit, found, duration_ms)?;
-        if repair {
+        if repair || (grid_drag && next != *self) {
             let added = next.protect(true);
             if added > 0 {
                 status.push_str(&format!(" Added {added} timing lines at marks."))
@@ -179,7 +189,13 @@ impl Sheet {
                 }
                 return Ok(format!("Moved everything by {delta_ms} ms."));
             }
-            Edit::Drag { from_ms, to_ms, lock } => return self.drag(from_ms, to_ms, lock, found, end),
+            Edit::Drag { from_ms, to_ms, lock } => return self.drag(from_ms, to_ms, if lock { carry::Target::Lock } else { carry::Target::Mix }, found, end),
+            Edit::DragGrid { from_ms, to_ms, divisor } => {
+                let tick = self.grid_tick(to_ms, divisor, end)?;
+                return self.drag(from_ms, tick.time_ms, carry::Target::Grid, found, end);
+            }
+            Edit::GridPoint { at_ms, divisor, downbeat } => return self.grid_point(at_ms, divisor, downbeat, found, end),
+            Edit::DragBeat { from_ms, to_ms, lock } => return self.drag_beat(from_ms, to_ms, lock, found, end),
             Edit::Straighten { start_ms, end_ms } => return self.passage(start_ms, end_ms, None, found, end),
             Edit::Tighten { start_ms, end_ms, tolerance_ms } => return self.passage(start_ms, end_ms, Some(tolerance_ms), found, end),
             Edit::Tempo { at_ms, scope, .. } | Edit::Meter { at_ms, scope, .. } | Edit::Count { at_ms, scope, .. } => (at_ms, scope),

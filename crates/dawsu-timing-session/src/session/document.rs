@@ -45,11 +45,15 @@ impl Document {
         let sheet = Sheet::new(lines.clone());
         let mut samples = vec![0f32; 16 * 8000];
         let mut attacks = Vec::new();
+        let mut attack_colors = Vec::new();
         for b in sheet.beats(16000.).into_iter().filter(|b| (500.0..16000.).contains(&b.time_ms)) {
             let start = (b.time_ms * 8.) as usize;
             let strength = if b.index == 0 { 0.85 } else { 0.5 };
             attacks.push(Attack { time_ms: b.time_ms, strength });
             let step = if b.index == 0 { 0.10 } else { 0.28 };
+            let hz = step * 8000. / std::f32::consts::TAU;
+            let band = if hz < 270. { AttackBand::Low } else { AttackBand::Mid };
+            attack_colors.push(AttackColor { band, intensity: strength as f32 });
             for (i, s) in samples[start..].iter_mut().take(480).enumerate() {
                 let t = i as f32;
                 *s = strength as f32 * (t * step).sin() * (1. - t / 480.).powi(4);
@@ -70,6 +74,6 @@ impl Document {
             map_hash: String::new(),
             map_key: String::new(),
         };
-        Self::build(source, waveform, sheet, Analysis { pulse: lines.clone(), lines, attacks, margins: vec![] }, true)
+        Self::build(source, waveform, sheet, Analysis { pulse: lines.clone(), lines, attacks, attack_colors, margins: vec![] }, true)
     }
 }

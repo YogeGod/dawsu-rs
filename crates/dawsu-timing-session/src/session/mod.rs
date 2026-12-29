@@ -9,6 +9,8 @@ use std::{
 };
 mod actions;
 mod document;
+#[cfg(test)]
+mod draft_conflict_tests;
 mod drums;
 mod job;
 mod retime;
@@ -64,6 +66,7 @@ pub struct Session {
     undo: Vec<Entry>,
     redo: Vec<Entry>,
     baseline: Vec<Line>,
+    draft_conflict: bool,
     revision: u64,
     range: Option<(f64, f64)>,
     taps: Vec<f64>,
@@ -112,6 +115,7 @@ impl Session {
             undo: vec![],
             redo: vec![],
             baseline: vec![],
+            draft_conflict: false,
             revision: 0,
             range: None,
             taps: vec![],
@@ -238,6 +242,7 @@ impl Session {
             return;
         }
         let incoming = self.incoming.take().unwrap();
+        let mut draft_conflict = false;
         let (mut doc, store, shift, baseline, message, auto) = match incoming {
             Incoming::Demo => (
                 Document::demo(),
@@ -256,9 +261,13 @@ impl Session {
                 let (sheet, shift, baseline, message, auto) = if let Some(entry) = store.get(&source.map_key) {
                     // Older builds saved the untouched waiting sheet when only the shift changed.
                     let auto = source.map_lines.is_empty() && entry.baseline.is_empty() && entry.sheet == Sheet::new(vec![]);
+                    draft_conflict = source.map_path.is_some()
+                        && !source.map_lines.is_empty()
+                        && entry.baseline != source.map_lines
+                        && entry.sheet.lines != source::to_sound(&source.map_lines, entry.shift_ms);
                     let msg = if auto {
                         "Finding the beat. You can already play or edit."
-                    } else if entry.baseline != source.map_lines {
+                    } else if draft_conflict {
                         "Map timing changed. Kept your draft. Choose Use map timing to take the new lines."
                     } else {
                         "Restored your timing."
@@ -298,6 +307,7 @@ impl Session {
         self.shift_dirty = false;
         self.shift_ms = shift;
         self.baseline = baseline;
+        self.draft_conflict = draft_conflict;
         self.message = message;
         self.range = None;
         self.taps.clear();

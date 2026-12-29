@@ -58,14 +58,40 @@ impl Session {
     }
 
     pub fn export(&mut self, path: PathBuf, artist: String, title: String) {
-        self.start_export(path, artist, title, false)
+        self.export_named(path, artist, title, String::new())
+    }
+
+    pub fn export_named(&mut self, path: PathBuf, artist: String, title: String, difficulty: String) {
+        self.start_export(path, artist, title, difficulty, false)
     }
 
     pub fn save_as_osu(&mut self, path: PathBuf, artist: String, title: String) {
-        self.start_export(path, artist, title, true)
+        self.save_as_osu_named(path, artist, title, String::new())
     }
 
-    fn start_export(&mut self, path: PathBuf, artist: String, title: String, osu: bool) {
+    pub fn save_as_osu_named(&mut self, path: PathBuf, artist: String, title: String, difficulty: String) {
+        self.start_export(path, artist, title, difficulty, true)
+    }
+
+    /// Blank selects automatic naming. Only the save worker checks local duplicates.
+    pub fn validate_difficulty(name: &str) -> Result<(), String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
+        if trimmed.chars().count() > 96 {
+            return Err("Use at most 96 characters for the difficulty name.".into());
+        }
+        if matches!(trimmed, "." | "..")
+            || name.contains(['/', '\\', ':', '<', '>', '"', '|', '?', '*'])
+            || name.chars().any(|c| c.is_control() || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        {
+            return Err(r#"Choose a difficulty name without line breaks, control characters, direction marks or / \ : < > " | ? *."#.into());
+        }
+        Ok(())
+    }
+
+    fn start_export(&mut self, path: PathBuf, artist: String, title: String, difficulty: String, osu: bool) {
         if self.retime_progress().is_some() || self.comparison().is_some() {
             self.error = Some("Apply or cancel the timing preview before exporting.".into());
             return;
@@ -88,9 +114,9 @@ impl Session {
         self.message = if osu { "Saving a new difficulty…" } else { "Exporting a new archive…" }.into();
         self.export_job = Some(Job::start(move |_| {
             if osu {
-                crate::map_copy::save_as_osu(&source, &lines, shift, &artist, &title, &path)?;
+                crate::map_copy::save_as_osu_named(&source, &lines, shift, &artist, &title, &difficulty, &path)?;
             } else {
-                source::export_new(&source, &lines, shift, &artist, &title, &path)?;
+                source::export_new_named(&source, &lines, shift, &artist, &title, &difficulty, &path)?;
             }
             Ok(path)
         }));

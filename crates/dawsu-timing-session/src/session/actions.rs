@@ -30,6 +30,7 @@ impl Session {
         self.message = status;
     }
     fn committed(&mut self, grid_changed: bool) {
+        self.draft_conflict = false;
         self.cancel_retime();
         self.dirty = self.store.is_some();
         if grid_changed {
@@ -104,6 +105,18 @@ impl Session {
         self.shift(entry.shift_ms);
         self.committed(grid_changed);
         self.message = if redo { "Redid the edit." } else { "Undid the edit." }.into();
+    }
+
+    pub fn draft_conflict(&self) -> bool {
+        self.draft_conflict
+    }
+
+    /// Acknowledge this opening only. Keep the saved baseline and history intact.
+    pub fn keep_draft(&mut self) {
+        if self.draft_conflict {
+            self.draft_conflict = false;
+            self.message = "Kept your draft.".into();
+        }
     }
 
     pub fn use_map(&mut self) {

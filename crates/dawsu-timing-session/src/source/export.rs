@@ -49,6 +49,10 @@ fn plain_name(name: &str) -> bool {
 
 /// A new empty difficulty for both direct and archive export. Called on a worker.
 pub(crate) fn new_map_bytes(audio_name: &str, lines: &[Line], shift_ms: f64, artist: &str, title: &str) -> Result<Vec<u8>, String> {
+    named_map_bytes(audio_name, lines, shift_ms, artist, title, "Timing")
+}
+
+fn named_map_bytes(audio_name: &str, lines: &[Line], shift_ms: f64, artist: &str, title: &str, version: &str) -> Result<Vec<u8>, String> {
     if !plain_name(audio_name) {
         return Err("Choose a song with a plain file name, without a folder or drive.".into());
     }
@@ -59,7 +63,7 @@ pub(crate) fn new_map_bytes(audio_name: &str, lines: &[Line], shift_ms: f64, art
     let map = format!(
         "osu file format v14\r\n\r\n\
  [General]\r\nAudioFilename: {audio}\r\nAudioLeadIn: 0\r\nPreviewTime: -1\r\nSampleSet: Normal\r\nMode: 0\r\n\r\n\
- [Metadata]\r\nTitle:{title}\r\nTitleUnicode:{title}\r\nArtist:{artist}\r\nArtistUnicode:{artist}\r\nCreator:dawsu!\r\nVersion:Timing\r\nBeatmapID:0\r\nBeatmapSetID:-1\r\n\r\n\
+ [Metadata]\r\nTitle:{title}\r\nTitleUnicode:{title}\r\nArtist:{artist}\r\nArtistUnicode:{artist}\r\nCreator:dawsu!\r\nVersion:{version}\r\nBeatmapID:0\r\nBeatmapSetID:-1\r\n\r\n\
  [Difficulty]\r\nHPDrainRate:5\r\nCircleSize:4\r\nOverallDifficulty:5\r\nApproachRate:5\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n\
  [Events]\r\n\r\n[TimingPoints]\r\n{timing}\r\n[HitObjects]\r\n"
     );
@@ -93,12 +97,27 @@ fn publish(stage: &Path, target: &Path) -> Result<(), String> {
     }
 }
 
+#[cfg(test)]
 pub fn export_new(source: &Source, lines: &[Line], shift_ms: f64, artist: &str, title: &str, target: &Path) -> Result<(), String> {
+    export_new_named(source, lines, shift_ms, artist, title, "", target)
+}
+
+pub(crate) fn export_new_named(
+    source: &Source,
+    lines: &[Line],
+    shift_ms: f64,
+    artist: &str,
+    title: &str,
+    difficulty: &str,
+    target: &Path,
+) -> Result<(), String> {
+    crate::Session::validate_difficulty(difficulty)?;
     if source.audio_path.canonicalize().map_err(|_| CHANGED)? != source.audio_path || !source.audio_path.is_file() {
         return Err(CHANGED.into());
     }
     let audio = audio_name(&source.audio_path)?;
-    let map = super::new_map_bytes(audio, lines, shift_ms, artist, title)?;
+    let version = difficulty.trim();
+    let map = named_map_bytes(audio, lines, shift_ms, artist, title, if version.is_empty() { "Timing" } else { version })?;
     let name = target.file_name().and_then(|n| n.to_str()).ok_or("Choose a file name.")?;
     if target.components().any(|c| matches!(c, std::path::Component::ParentDir))
         || !target.extension().is_some_and(|s| s.eq_ignore_ascii_case("osz"))

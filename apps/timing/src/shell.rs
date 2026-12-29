@@ -1,5 +1,10 @@
-use super::{TimingApp, theme::*, timeline::Timeline};
-use eframe::egui::{self, Frame, RichText, Ui, vec2};
+mod conflict;
+pub(crate) use conflict::Conflict;
+#[cfg(test)]
+mod layout_tests;
+mod welcome;
+use super::{TimingApp, theme::*};
+use eframe::egui::{self, Frame, RichText, Ui};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
@@ -87,11 +92,11 @@ impl TimingApp {
                         path.set_extension(if map { "osu" } else { "osz" });
                     }
                     if map {
-                        self.session.save_as_osu(path, preview.artist.clone(), preview.title.clone());
+                        self.session.save_as_osu_named(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone());
                     } else {
-                        self.session.export(path, preview.artist.clone(), preview.title.clone());
+                        self.session.export_named(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone());
                     }
-                    self.export_metadata = Some((preview.artist, preview.title));
+                    self.export_metadata = Some((preview.artist, preview.title, preview.difficulty));
                 }
             }
             Ok(Picked { path: Some(path), .. }) => self.session.open(path),
@@ -105,11 +110,12 @@ impl TimingApp {
             && !self.source.ptr_eq(&Arc::downgrade(&doc.source))
         {
             self.source = Arc::downgrade(&doc.source);
+            self.conflict = self.session.draft_conflict().then(|| Conflict::new(doc));
             self.export_metadata = None;
             self.preview = None;
             self.retime = None;
             self.drum_dialog = false;
-            self.timeline = Timeline::default();
+            self.timeline.reset_song();
             self.shift_drag = None;
             self.tolerance = doc.sheet.tolerance_ms;
             self.hint = None;
@@ -241,6 +247,15 @@ impl TimingApp {
                 .response
                 .rect;
             ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, (1., TOOLBAR_EDGE));
+            if self.session.draft_conflict()
+                && let Some(prompt) = &self.conflict
+            {
+                match prompt.show(ui) {
+                    Some(conflict::Choice::Keep) => self.session.keep_draft(),
+                    Some(conflict::Choice::Map) => self.session.use_map(),
+                    None => {}
+                }
+            }
         }
         let status = egui::Panel::bottom("status")
             .frame(Frame::NONE.fill(STATUS).inner_margin(egui::Margin::symmetric(12, 4)))
@@ -271,20 +286,29 @@ impl TimingApp {
             let response = modal(egui::Id::unique("keys")).show(&ctx, |ui| {
                 ui.heading("Timing shortcuts");
                 ui.add_space(6.);
-                egui::Grid::new("bindings").spacing([24., 6.]).show(ui, |ui| {
+                egui::Grid::new("bindings").min_row_height(18.).spacing([18., 2.]).show(ui, |ui| {
                     for (key, action) in [
                         ("Space", "Play or pause"),
-                        ("Left / Right", "Previous or next beat"),
+                        ("Left / Right", "Step one beat, or one tick with grid snap"),
                         ("Up / Down", "Previous or next bar"),
+                        ("G", "Toggle grid snap on the timeline"),
+                        ("Shift + 1–9", "Snap to 1/1 through 1/9 • 1/3 for triplets"),
+                        ("[ / ]", "Previous or next division, up to 1/16"),
                         ("T", "Tap tempo"),
                         ("1", "Set beat 1 here"),
                         ("N", "Check the next bar on the list"),
                         ("Enter", "Confirm this beat"),
                         ("L", "Lock or unlock this beat"),
-                        ("Drag", "Move a beat • snaps within 8 ms"),
-                        ("Alt + drag", "Place exactly and lock"),
+                        ("Drag", "Move a beat to the grid or a nearby attack"),
+                        ("Beat detail", "Pause and drag the center marker • ignores grid"),
+                        ("Alt", "Bypass snap • drag a beat to place and lock"),
                         ("Shift + drag", "Select a passage"),
-                        ("Wheel / Ctrl + wheel", "Scroll bars / zoom"),
+                        ("Wheel", "Scroll bars, pan zoomed overview or zoom detail"),
+                        ("Alt or Ctrl + wheel", "Zoom time under the pointer"),
+                        ("Shift + wheel", "Scale waveform height without changing volume"),
+                        ("Ctrl + Left / Right", "Zoom time out / in"),
+                        ("Ctrl + Down / Up", "Decrease / increase waveform height"),
+                        ("Ctrl + 0", "Reset hovered view, or stacked bars by default"),
                         ("Ctrl + Z / Y", "Undo / redo"),
                         ("Ctrl + O / S", "Open / export"),
                     ] {
@@ -345,33 +369,6 @@ impl TimingApp {
                 &self.session.message
             };
             ui.add(egui::Label::new(RichText::new(text).color(DIM)).truncate()).on_hover_text(text);
-        });
-    }
-
-    fn start(&mut self, ui: &mut Ui) {
-        ui.add_space((ui.available_height() * 0.43 - 100.).max(10.));
-        ui.vertical_centered(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(252., 60.), egui::Sense::hover());
-            for n in 0..63 {
-                let x = r.left() + n as f32 * 4.;
-                let h = if n % 16 == 0 { 29. } else { 3. + ((n * 17 % 11) as f32 + 10.) * (1. - (n % 16) as f32 / 16.) };
-                ui.painter().vline(x, r.center().y - h..=r.center().y + h, egui::Stroke::new(2., if n % 16 == 0 { RED } else { CYAN }));
-            }
-            ui.add_space(13.);
-            ui.label(RichText::new("Drop a song or map here").font(semibold(26.)));
-            ui.colored_label(DIM, "MP3, OGG, WAV, FLAC, .osu or a mapset folder");
-            ui.add_space(16.);
-            if primary(ui, "Open song or map").clicked() {
-                self.pick(ui.ctx(), Pick::Song);
-            }
-            if ui.button("Open folder").clicked() {
-                self.pick(ui.ctx(), Pick::Folder);
-            }
-            ui.add_space(9.);
-            if ui.link("Try example").clicked() {
-                self.session.demo();
-                self.sync_song();
-            }
         });
     }
 }

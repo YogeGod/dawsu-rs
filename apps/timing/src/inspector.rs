@@ -1,82 +1,169 @@
 use super::{TimingApp, theme::*};
-use dawsu_timing_session::{Count, Edit, Scope};
+use crate::timeline::{edit_beat, edit_time};
+use dawsu_timing_session::{Beat, Count, Edit, Scope, SnapGrid};
 use eframe::egui::{self, Button, DragValue, RichText, Ui};
 
-fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    ui.add_space(2.);
-    ui.label(RichText::new(title).font(semibold(13.)));
-    egui::Frame::NONE.fill(CARD).stroke(egui::Stroke::new(1., EDGE)).corner_radius(RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        body(ui);
-    });
+mod readout;
+
+#[cfg(test)]
+mod passage_tests;
+
+fn section(ui: &mut Ui, title: &str) {
+    ui.separator();
+    ui.label(RichText::new(title).font(semibold(14.)));
+}
+
+fn width(ui: &Ui, count: usize) -> f32 {
+    (ui.available_width() - ui.spacing().item_spacing.x * (count - 1) as f32) / count as f32
 }
 
 impl TimingApp {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
-        let at_ms = self.session.player.position_ms();
-        card(ui, "What I found", |ui| self.findings(ui, at_ms));
-        card(ui, "Is this the right speed?", |ui| self.tempo(ui, at_ms));
-        card(ui, "This beat", |ui| {
-            ui.horizontal(|ui| {
-                for (label, edit, help) in [
-                    ("Confirm", Edit::Confirm { at_ms }, "Mark this beat as checked   Enter"),
-                    ("Lock", Edit::Lock { at_ms }, "Lock or unlock   L"),
-                    ("Split", Edit::Split { at_ms }, "Start a new red line here"),
-                    ("Delete", Edit::Delete { at_ms }, "Remove the selected timing edit"),
-                ] {
-                    if ui.button(label).on_hover_text(help).clicked() {
-                        self.session.edit(edit);
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Move all");
-                ui.add(DragValue::new(&mut self.nudge).range(1..=999).suffix(" ms"));
-                for (label, delta_ms) in [("Earlier", -self.nudge), ("Later", self.nudge)] {
-                    if ui.button(label).clicked() {
-                        self.session.edit(Edit::Shift { delta_ms });
-                    }
-                }
-            });
+        let cursor_ms = self.session.player.position_ms();
+        ui.spacing_mut().item_spacing = egui::vec2(5., 4.);
+        ui.spacing_mut().button_padding = egui::vec2(6., 4.);
+        self.findings(ui, cursor_ms);
+        let doc = self.session.song.as_ref();
+        let beat = doc.and_then(|d| edit_beat(d, cursor_ms));
+        let at_ms = doc.map_or(cursor_ms, |d| edit_time(d, cursor_ms));
+        let (split, tick) = if self.timeline.snap_enabled {
+            let divisor = self.timeline.divisor();
+            let tick = doc
+                .filter(|_| !self.session.player.is_playing())
+                .and_then(|d| SnapGrid::new(&d.sheet.lines, d.duration_ms, divisor).nearest(cursor_ms))
+                .filter(|t| t.denominator > 1);
+            (Edit::GridPoint { at_ms: cursor_ms, divisor, downbeat: false }, tick)
+        } else {
+            (Edit::Split { at_ms }, None)
+        };
+        let tick_help = tick.map(|t| {
+            format!(
+                "Split at {}/{} of a beat · {:.3} ms. Count uses the edit beat. Confirm and Lock target a nearby mark or the edit beat.",
+                t.numerator, t.denominator, t.time_ms
+            )
         });
-        card(ui, "Marked stretch", |ui| {
-            if let Some((start_ms, end_ms)) = self.timeline.selection {
-                ui.horizontal(|ui| {
-                    ui.monospace(format!("{} - {}", clock(start_ms), clock(end_ms)));
-                    if ui.button("Clear").clicked() {
-                        self.timeline.selection = None;
-                    }
-                });
-                if ui.button("Make this one red line").clicked() {
-                    self.session.edit(Edit::Straighten { start_ms, end_ms });
-                }
-                ui.horizontal(|ui| {
-                    ui.add(DragValue::new(&mut self.tolerance).range(3.0..=15.0).speed(0.1).suffix(" ms"))
-                        .on_hover_text("How close the beats should be to the drums");
-                    if ui.button("Fit closer to drums").clicked() {
-                        self.session.edit(Edit::Tighten { start_ms, end_ms, tolerance_ms: self.tolerance });
-                    }
-                });
-            } else {
-                ui.colored_label(DIM, "Shift + drag across the song to straighten a passage or fit it closer to the drums.");
+        let locked = doc.is_some_and(|d| {
+            // Lock checks the cursor first, then the beat, just like Sheet::apply.
+            let mark_at = |time: f64| {
+                let marks = &d.sheet.marks;
+                let i = marks.partition_point(|m| m.time_ms < time);
+                marks[i.saturating_sub(1)..(i + 1).min(marks.len())]
+                    .iter()
+                    .min_by(|a, b| (a.time_ms - time).abs().total_cmp(&(b.time_ms - time).abs()))
+                    .filter(|m| (m.time_ms - time).abs() <= d.sheet.tolerance_ms)
+            };
+            mark_at(at_ms).or_else(|| mark_at(beat?.time_ms)).is_some_and(|m| m.locked)
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Edit beat").font(semibold(14.)));
+            if let (Some(t), Some(help)) = (tick, &tick_help) {
+                ui.colored_label(tick_color(t.denominator), format!("Split {}/{}", t.numerator, t.denominator)).on_hover_text(help.as_str());
+            }
+            if let Some(beat) = beat {
+                readout::bar(ui, beat);
             }
         });
-        card(ui, "osu! time", |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Sound minus");
-                let mut shift = self.shift_drag.unwrap_or(self.session.shift_ms);
-                let r = ui.add(DragValue::new(&mut shift).speed(0.1).suffix(" ms").update_while_editing(false));
-                if r.dragged() {
-                    self.shift_drag = Some(shift);
-                } else if r.drag_stopped() || r.changed() {
-                    self.shift_drag = None;
-                    if shift != self.session.shift_ms {
-                        self.session.set_shift(shift);
-                    }
+        ui.horizontal(|ui| {
+            let wide = width(ui, 4) + 18.;
+            let narrow = width(ui, 4) - 18.;
+            for (glyph, label, edit, help, show_text) in [
+                (Symbol::Confirm, "Confirm", Edit::Confirm { at_ms }, "Mark this beat as checked   Enter", true),
+                (
+                    if locked { Symbol::Lock } else { Symbol::Unlock },
+                    "Lock",
+                    Edit::Lock { at_ms },
+                    if locked { "Unlock this beat   L" } else { "Lock this beat   L" },
+                    false,
+                ),
+                (Symbol::Split, "Split", split, tick_help.as_deref().unwrap_or("Start a new red line here"), true),
+                (Symbol::Delete, "Delete", Edit::Delete { at_ms }, "Remove the selected timing edit", false),
+            ] {
+                let w = if show_text { wide } else { narrow };
+                if icon_button(ui, glyph, label, help, true, matches!(glyph, Symbol::Lock), show_text, w, 26.).clicked() {
+                    self.session.edit(edit);
                 }
-            });
-            ui.colored_label(DIM, "This moves the exported lines. The click stays on the sound.");
+            }
         });
+        ui.horizontal(|ui| {
+            ui.label("Move all");
+            ui.colored_label(AMBER, "incl. locks").on_hover_text("Locked beats move with the whole grid.");
+            ui.add_sized([64., 24.], DragValue::new(&mut self.nudge).range(1..=999).suffix(" ms"));
+            let w = width(ui, 2);
+            for (glyph, label, tip, delta_ms) in [
+                (Symbol::Earlier, "Earlier", "Move all beats earlier, including locked beats", -self.nudge),
+                (Symbol::Later, "Later", "Move all beats later, including locked beats", self.nudge),
+            ] {
+                if icon_button(ui, glyph, label, tip, true, false, false, w, 24.).clicked() {
+                    self.session.edit(Edit::Shift { delta_ms });
+                }
+            }
+        });
+        self.tempo(ui, at_ms, beat);
+        self.passage(ui);
+        section(ui, "osu! time");
+        ui.horizontal(|ui| {
+            ui.label("Sound minus");
+            let mut shift = self.shift_drag.unwrap_or(self.session.shift_ms);
+            let r = ui.add(DragValue::new(&mut shift).speed(0.1).suffix(" ms").update_while_editing(false));
+            if r.dragged() {
+                self.shift_drag = Some(shift);
+            } else if r.drag_stopped() || r.changed() {
+                self.shift_drag = None;
+                if shift != self.session.shift_ms {
+                    self.session.set_shift(shift);
+                }
+            }
+        });
+        ui.colored_label(DIM, "Only exported timing moves. The click stays on the sound.");
+    }
+
+    fn passage(&mut self, ui: &mut Ui) {
+        let id = ui.make_persistent_id("revealed_passage");
+        let Some((start_ms, end_ms)) = self.timeline.selection else {
+            ui.data_mut(|d| d.remove::<(f64, f64)>(id));
+            section(ui, "Marked stretch");
+            ui.colored_label(DIM, "Shift + drag across the song to re-time a passage or fit its beats to the drums.");
+            return;
+        };
+
+        let top = ui.next_widget_position();
+        section(ui, "Marked stretch");
+        ui.horizontal(|ui| {
+            ui.monospace(format!("{} - {}", clock(start_ms), clock(end_ms)));
+            if icon_button(ui, Symbol::Clear, "Clear", "Clear the marked stretch", true, false, false, 28., 24.).clicked() {
+                self.timeline.selection = None;
+            }
+        });
+        let w = ui.available_width();
+        if icon_button(ui, Symbol::ReTime, "Re-time selection", "Compare grids for just this passage before applying one", true, false, true, w, BUTTON_H)
+            .clicked()
+        {
+            self.open_retime();
+        }
+        ui.colored_label(CYAN, "Re-time can change tempo and count.");
+        ui.colored_label(DIM, "Fit keeps the beat count.");
+        ui.horizontal(|ui| {
+            ui.add(DragValue::new(&mut self.tolerance).range(3.0..=15.0).speed(0.1).suffix(" ms")).on_hover_text("How close the beats should be to the drums");
+            let fit_width = ui.available_width();
+            if icon_button(ui, Symbol::Fit, "Fit closer to drums", "Adjust beat spacing without changing the count", true, false, true, fit_width, 26.)
+                .clicked()
+            {
+                self.session.edit(Edit::Tighten { start_ms, end_ms, tolerance_ms: self.tolerance });
+            }
+        });
+        let straight = icon_button(ui, Symbol::Downbeat, "Make this one red line", "Use a steady tempo across the marked stretch", true, false, true, w, 26.);
+        if straight.clicked() {
+            self.session.edit(Edit::Straighten { start_ms, end_ms });
+        }
+
+        // The timeline updates after the inspector. Wait for the final drag endpoint.
+        if ui.input(|i| i.pointer.primary_released()) {
+            ui.ctx().request_repaint();
+        } else if !ui.input(|i| i.pointer.primary_down()) && ui.data(|d| d.get_temp::<(f64, f64)>(id)) != self.timeline.selection {
+            ui.data_mut(|d| d.insert_temp(id, (start_ms, end_ms)));
+            ui.scroll_to_rect(egui::Rect::from_min_max(top, straight.rect.max), None);
+        }
     }
 
     fn findings(&mut self, ui: &mut Ui, at_ms: f64) {
@@ -85,35 +172,34 @@ impl TimingApp {
         let mut seek = None;
         let mut map = false;
         let mut auto = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{} red line{}", lines.len(), if lines.len() == 1 { "" } else { "s" })).font(semibold(15.)));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.colored_label(if doc.checks.is_empty() { DIM } else { AMBER }, format!("{} to check", doc.checks.len()));
+            });
+        });
         if doc.source.map_path.is_some() {
             ui.horizontal(|ui| {
-                map = ui.button("Use map timing").clicked();
-                auto = add_enabled(ui, !doc.analysis.lines.is_empty(), Button::new("Use detected")).clicked();
+                let w = width(ui, 2);
+                map = ui.add_sized([w, 24.], Button::new("Use map timing")).clicked();
+                auto = add_enabled(ui, !doc.analysis.lines.is_empty(), Button::new("Use detected").min_size(egui::vec2(w, 24.))).clicked();
             });
-            if doc.source.different > 0 {
+            if doc.source.different == 1 {
+                ui.colored_label(AMBER, "1 difficulty has other timing.");
+            } else if doc.source.different > 1 {
                 ui.colored_label(AMBER, format!("{} difficulties have other timing.", doc.source.different));
             }
-        } else if !doc.analysis.lines.is_empty() && ui.button("Use detected timing").on_hover_text("Return to the timing found in the song").clicked() {
+        } else if !doc.analysis.lines.is_empty()
+            && ui.add_sized([ui.available_width(), 24.], Button::new("Use detected timing")).on_hover_text("Return to the timing found in the song").clicked()
+        {
             auto = true;
         }
+        readout::attack_key(ui, &mut self.timeline.plain_waves);
         if lines.is_empty() {
             ui.colored_label(AMBER, "No beat grid yet");
             ui.label("Tap along or type the BPM. Seek to the first drum and press 1.");
         } else {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{} red line{}", lines.len(), if lines.len() == 1 { "" } else { "s" })).font(semibold(15.)));
-                ui.colored_label(DIM, format!("{} to check", doc.checks.len()));
-            });
-            let current = lines.partition_point(|l| l.time_ms <= at_ms).saturating_sub(1);
-            egui::ScrollArea::vertical().id_salt("lines").max_height(84.).show_rows(ui, 23., lines.len(), |ui, range| {
-                for i in range {
-                    let line = lines[i];
-                    let label = format!("{}   {:>7.2}   {}/4", clock(line.time_ms), line.bpm(), line.meter);
-                    if ui.selectable_label(i == current, RichText::new(label).monospace().color(if current == i { CYAN } else { INK })).clicked() {
-                        seek = Some(line.time_ms);
-                    }
-                }
-            });
+            seek = ui.push_id(std::sync::Arc::as_ptr(&doc.source), |ui| readout::lines(ui, lines, at_ms)).inner;
             let next = doc.checks.partition_point(|c| c.time_ms < at_ms - 1.);
             if let Some(check) = doc.checks.get(next).or_else(|| doc.checks.first()) {
                 let label = format!("{}   {}", clock(check.time_ms), check.reason);
@@ -131,31 +217,38 @@ impl TimingApp {
             self.session.seek(ms);
             self.timeline.follow();
         }
-        enabled_ui(ui, has_checks, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Worst spot").clicked() {
-                    self.check(true);
-                }
-                if primary(ui, "Next to check   N").on_hover_text("Listen every fourth bar and at doubtful spots").clicked() {
-                    self.check(false);
-                }
-            });
+        ui.horizontal(|ui| {
+            let w = width(ui, 2);
+            if icon_button(ui, Symbol::Worst, "Worst spot", "Jump to the most doubtful spot", has_checks, false, true, w - 16., BUTTON_H).clicked() {
+                self.check(true);
+            }
+            if icon_button(ui, Symbol::Next, "Next to check   N", "Listen every fourth bar and at doubtful spots", has_checks, false, true, w + 16., BUTTON_H)
+                .clicked()
+            {
+                self.check(false);
+            }
         });
     }
 
-    fn tempo(&mut self, ui: &mut Ui, at_ms: f64) {
-        let beat = self.session.song.as_ref().and_then(|d| d.beat_at(at_ms));
+    fn tempo(&mut self, ui: &mut Ui, at_ms: f64, beat: Option<Beat>) {
+        ui.separator();
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.scope, Scope::Song, "Whole song");
-            ui.selectable_value(&mut self.scope, Scope::FromHere, "From here");
+            ui.label(RichText::new("Tempo").font(semibold(14.)));
+            let w = width(ui, 2);
+            for (scope, label) in [(Scope::Song, "Whole song"), (Scope::FromHere, "From here")] {
+                if ui.add_sized([w, 24.], toggle(label, self.scope == scope)).clicked() {
+                    self.scope = scope;
+                }
+            }
         });
         let scope = self.scope;
         ui.horizontal(|ui| {
             let mut bpm = self.bpm.unwrap_or_else(|| beat.map_or(120., |b| 60000. / b.beat_ms));
-            if ui.add(DragValue::new(&mut bpm).speed(0.05).range(30.0..=600.0).fixed_decimals(3).suffix(" BPM")).changed() {
+            let w = width(ui, 2);
+            if ui.add_sized([w, 24.], DragValue::new(&mut bpm).speed(0.05).range(30.0..=600.0).fixed_decimals(3).suffix(" BPM")).changed() {
                 self.bpm = Some(bpm);
             }
-            if ui.button("Set BPM").clicked() {
+            if ui.add_sized([w, 24.], Button::new("Set BPM")).clicked() {
                 self.session.edit(Edit::Tempo { at_ms, bpm, scope });
                 self.bpm = None;
             }
@@ -169,27 +262,92 @@ impl TimingApp {
         }
         ui.horizontal(|ui| {
             let mut meter = self.meter.unwrap_or_else(|| beat.map_or(4, |b| b.meter));
-            if ui.add(DragValue::new(&mut meter).range(1..=32).suffix(" beats / bar")).changed() {
+            let w = width(ui, 2);
+            if ui.add_sized([w, 24.], DragValue::new(&mut meter).range(1..=32).suffix(" beats / bar")).changed() {
                 self.meter = Some(meter);
             }
-            if ui.button("Set meter").clicked() {
+            if ui.add_sized([w, 24.], Button::new("Set meter")).clicked() {
                 self.session.edit(Edit::Meter { at_ms, meter, scope });
                 self.meter = None;
             }
         });
-        ui.horizontal_wrapped(|ui| {
-            for (label, count) in [
-                ("Half", Count::Half),
-                ("Double", Count::Double),
-                ("3:2", Count::ThreeForTwo),
-                ("2:3", Count::TwoForThree),
-                ("Half a beat later", Count::Later),
-            ] {
-                if ui.button(label).clicked() {
+        ui.horizontal(|ui| {
+            let w = width(ui, 4);
+            for (label, count) in [("Half", Count::Half), ("Double", Count::Double), ("3:2", Count::ThreeForTwo), ("2:3", Count::TwoForThree)] {
+                if ui.add_sized([w, 24.], Button::new(label)).clicked() {
                     self.session.edit(Edit::Count { at_ms, count, scope });
                     self.bpm = None;
                 }
             }
         });
+        if ui.add_sized([ui.available_width(), 24.], Button::new("Half a beat later")).clicked() {
+            self.session.edit(Edit::Count { at_ms, count: Count::Later, scope });
+            self.bpm = None;
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn paused_inspector_shows_the_beat_that_lock_edits() {
+    use dawsu_timing_session::Session;
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    let mut session = Session::silent(std::env::temp_dir().join(format!("timing-inspector-{}", std::process::id())));
+    session.demo();
+    session.seek(8480.);
+    let mut h = Harness::builder()
+        .with_size([320., 800.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.inspector(ui), TimingApp::new(session));
+    h.run();
+    assert!(!h.state().session.player.is_playing());
+    let _ = h.get_by_label("Bar 5");
+    let _ = h.get_by_label("Beat 1 of 4");
+    assert!(h.query_all_by_role(egui::accesskit::Role::SpinButton).any(|n| n.accesskit_node().numeric_value() == Some(150.)));
+    h.get_by_label("Lock").click();
+    h.run();
+    assert!(h.state().session.song.as_ref().unwrap().sheet.marks.iter().any(|m| m.locked && m.time_ms == 8500.));
+    // The following beat at 16.100 s falls beyond the example's audio.
+    h.state_mut().session.seek(15990.);
+    h.run();
+    h.get_by_label("Lock").click();
+    h.run();
+    assert!(h.state().session.song.as_ref().unwrap().sheet.marks.iter().any(|m| m.locked && m.time_ms == 15700.));
+}
+
+#[cfg(test)]
+#[test]
+fn compact_attack_key_toggles_only_the_wave_display() {
+    use dawsu_timing_session::Session;
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    let mut session = Session::silent(std::env::temp_dir().join("timing-attack-key"));
+    session.demo();
+    session.seek(8480.);
+    let mut h = Harness::builder()
+        .with_size([268., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.inspector(ui), TimingApp::new(session));
+    h.run();
+    let at = h.state().session.player.position_ms();
+    let lines = h.state().session.song.as_ref().unwrap().sheet.lines.clone();
+    assert!(!h.state().timeline.plain_waves);
+    for label in ["Low", "Mid", "Bright"] {
+        let _ = h.get_by_label(label);
+    }
+    for label in ["Attack colors", "Confirm", "Lock", "Split", "Delete", "Earlier", "Later", "Worst spot", "Next to check   N"] {
+        let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+        assert!(rect.right() <= 268. && rect.bottom() <= 600., "{label}: {rect:?}");
+    }
+    for plain in [true, false] {
+        h.get_by_label("Attack colors").click();
+        h.run();
+        assert_eq!(h.state().timeline.plain_waves, plain);
+        assert_eq!(h.state().session.player.position_ms(), at);
+        assert_eq!(h.state().session.song.as_ref().unwrap().sheet.lines, lines);
     }
 }

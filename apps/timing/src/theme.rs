@@ -1,4 +1,6 @@
 use eframe::egui::{self, Color32 as C, FontFamily, FontId, RichText, Stroke, TextStyle, Ui, vec2};
+mod icons;
+pub use icons::{Symbol, icon_button};
 
 // Obsidian defaults. The editor theme depends on its scheme registry, which
 // is deliberately absent from the standalone application.
@@ -18,6 +20,32 @@ pub const STATUS_EDGE: C = hex(0x2a2a32);
 pub const INK: C = hex(0xf5f5f7);
 pub const DIM: C = hex(0x98989f);
 pub const CYAN: C = hex(0x5ac8fa);
+pub const VIOLET: C = hex(0x9c9cfc);
+pub const TEAL: C = hex(0x4fd8d0);
+/// Color of a grid tick after reducing its position within the beat.
+pub fn tick_color(denominator: u8) -> C {
+    match denominator {
+        1 => C::WHITE,
+        2 => hex(0xff5058),
+        3 => hex(0xe16aff),
+        4 => hex(0x529aff),
+        6 => hex(0xb97cda),
+        5 | 7..=9 => hex(0xffe34c),
+        _ => hex(0xababba),
+    }
+}
+pub const BASS: C = hex(0xff975e);
+pub const BODY: C = hex(0xf389c7);
+pub const BRIGHT: C = hex(0xffe491);
+
+pub fn hit_color(band: dawsu_timing_session::AttackBand) -> C {
+    use dawsu_timing_session::AttackBand;
+    match band {
+        AttackBand::Low => BASS,
+        AttackBand::Mid => BODY,
+        AttackBand::High => BRIGHT,
+    }
+}
 pub const RED: C = hex(0xff453a);
 pub const AMBER: C = hex(0xffd60a);
 pub const PLAY: C = hex(0x34c759);
@@ -27,7 +55,7 @@ pub const BORDER: C = hex(0x2b2b30);
 const GRID: C = hex(0x1a1a1d);
 const CONTROL: C = hex(0x242428);
 const HOVER: C = hex(0x303036);
-const SELECTED: C = hex(0x3a3a41);
+pub(crate) const SELECTED: C = hex(0x3a3a41);
 const FOCUS: C = hex(0x8ee0ff);
 const SECONDARY: C = hex(0xc7c7cc);
 pub const RADIUS_SMALL: u8 = 6;
@@ -76,6 +104,17 @@ pub fn apply(ctx: &egui::Context) {
     fonts.families.insert(FontFamily::Name("semibold".into()), regular);
     fonts.families.entry(FontFamily::Monospace).or_default().splice(..0, ["Roboto Mono".into(), "Inter".into()]);
     ctx.set_fonts(fonts);
+    // Native eframe tries its system font provider first. Unavailable glyphs
+    // should display a box without changing the underlying song metadata.
+    ctx.set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+    // kittest installs Panic after context setup and has no system provider.
+    #[cfg(test)]
+    ctx.on_begin_pass(
+        "Timing metadata fonts",
+        std::sync::Arc::new(|ui| {
+            ui.ctx().set_missing_glyph_policy(egui::MissingGlyphPolicy::Tofu);
+        }),
+    );
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = vec2(GAP, 6.);
@@ -186,6 +225,21 @@ pub fn clock(ms: f64) -> String {
 }
 
 #[test]
+fn international_names_render_in_every_family_without_system_fonts() {
+    let mut h = egui_kittest::Harness::builder().with_context_setup(apply).build_ui_state(
+        |ui, name: &mut String| {
+            for family in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name("medium".into()), FontFamily::Name("semibold".into())] {
+                let label = ui.label(format!("{family:?}"));
+                ui.add(egui::TextEdit::singleline(name).font(FontId::new(14., family))).labelled_by(label.id);
+            }
+        },
+        String::from("長い曲名 [어려움].osu"),
+    );
+    h.run();
+    assert_eq!(h.state(), "長い曲名 [어려움].osu");
+}
+
+#[test]
 fn obsidian_matches_native_defaults() {
     let native = include_str!("../../native/src/theme.rs");
     let dark = native.split_once("pub const DARK: Palette = Palette {").unwrap().1.split_once("};").unwrap().0;
@@ -228,5 +282,16 @@ fn obsidian_matches_native_defaults() {
     }
     for (name, value) in [("GAP", GAP), ("BUTTON_H", BUTTON_H)] {
         assert!(native.contains(&format!("const {name}: f32 = {value}.;")), "{name}");
+    }
+}
+pub fn pulse(p: &egui::Painter, center: egui::Pos2, scale: f32) {
+    for (i, h) in [3., 7., 4., 11., 6., 8., 3.].into_iter().enumerate() {
+        let c = center + vec2((i as f32 - 3.) * 3.4 * scale, 0.);
+        let ink = match i {
+            0..=2 => VIOLET,
+            3 => RED,
+            _ => CYAN,
+        };
+        p.rect_filled(egui::Rect::from_center_size(c, vec2(2.2, 2. * h) * scale), RADIUS_MARK, ink);
     }
 }

@@ -172,7 +172,48 @@ pub fn preview_copy(source: &Source, lines: &[Line], shift_ms: f64) -> Result<Co
     Ok(impact)
 }
 
+// Explicit names must not silently miss a sibling beyond the automatic header scan.
+fn check_available(root: &Path, version: &str) -> Result<(), String> {
+    const CHECK: &str = "Could not check the other difficulties. Leave the difficulty name blank to use automatic naming.";
+    let desired = version.to_lowercase();
+    for entry in fs::read_dir(root).map_err(|_| CHECK)? {
+        let entry = entry.map_err(|_| CHECK)?;
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) || !entry.file_type().map_err(|_| CHECK)?.is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(path).map_err(|_| CHECK)?.take(16 * 1024 * 1024 + 1).read_to_end(&mut bytes).map_err(|_| CHECK)?;
+        if bytes.len() > 16 * 1024 * 1024 || bytes.iter().filter(|&&b| matches!(b, b'\r' | b'\n')).count() > 400_000 {
+            return Err(CHECK.into());
+        }
+        if OsuFile::read(bytes)
+            .file
+            .section_values("Metadata")
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("Version") && value.trim().to_lowercase() == desired)
+        {
+            return Err("That difficulty name already exists in this folder. Choose another name.".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn save_as_osu(source: &Source, lines: &[Line], shift_ms: f64, artist: &str, title: &str, target: &Path) -> Result<(), String> {
+    save_as_osu_named(source, lines, shift_ms, artist, title, "", target)
+}
+
+pub(crate) fn save_as_osu_named(
+    source: &Source,
+    lines: &[Line],
+    shift_ms: f64,
+    artist: &str,
+    title: &str,
+    difficulty: &str,
+    target: &Path,
+) -> Result<(), String> {
+    crate::Session::validate_difficulty(difficulty)?;
     let root = source.map_path.as_deref().unwrap_or(&source.audio_path).parent().ok_or(FOLDER)?;
     let target = destination(root, target)?;
     let file = if let Some(path) = &source.map_path {
@@ -181,8 +222,13 @@ pub(crate) fn save_as_osu(source: &Source, lines: &[Line], shift_ms: f64, artist
         let name = source.audio_path.file_name().and_then(|s| s.to_str()).ok_or(UNSAFE)?;
         read(crate::source::new_map_bytes(name, lines, shift_ms, artist, title)?)?
     };
-    let original = source.map_path.as_ref().and_then(|_| file.value("Metadata", "Version"));
-    let version = version_name(root, &target, original);
+    let version = match difficulty.trim() {
+        "" => version_name(root, &target, source.map_path.as_ref().and_then(|_| file.value("Metadata", "Version"))),
+        name => {
+            check_available(root, name)?;
+            name.to_owned()
+        }
+    };
     let (copy, _, _) = prepare(file, lines, shift_ms, &version, source.map_path.is_some())?;
     publish(source, root, &target, &copy)
 }

@@ -1,7 +1,9 @@
 //! One comparison per scope and focus. Only Apply commits a grid.
+pub(crate) mod plot;
 use super::{TimingApp, theme::*};
-use dawsu_timing_session::{Comparison, FitStats, Focus, Line, Method, Session};
+use dawsu_timing_session::{Comparison, FitStats, Focus, Method, OptionFit, Session};
 use eframe::egui::{self, Button, RichText, Ui, vec2};
+use plot::{Plot, Track};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -9,6 +11,7 @@ pub(super) struct Dialog {
     selection: Option<(f64, f64)>,
     pub(super) focus: Focus,
     chosen: Option<Method>,
+    plot: Plot,
     listening: Option<Method>,
     error: Option<String>,
 }
@@ -56,14 +59,14 @@ impl TimingApp {
             if monitor {
                 super::drums::preview_monitor(ui, s, &mut self.filter);
             }
-            let height = (ctx.content_rect().height() - if monitor { 244. } else { 208. }).clamp(180., 386.);
+            let height = (ctx.content_rect().height() - if monitor { 204. } else { 170. }).clamp(180., 434.);
             egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(p) = s.retime_progress() {
                     ui.label("Finding hits and comparing grids…");
                     ui.add(egui::ProgressBar::new(p).show_percentage());
                     ctx.request_repaint_after(Duration::from_millis(33));
                 } else if let Some(c) = s.comparison() {
-                    let listen = dialog.results(ui, c, s);
+                    let listen = dialog.results(ui, c, s, height);
                     if let Some(method) = listen {
                         dialog.audition_result(method, s.audition_retime(method));
                     }
@@ -88,7 +91,7 @@ impl TimingApp {
                     ui.colored_label(PLAY, format!("Listening to {}", dialog.listening.map_or("Current", name)));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let selected = dialog.chosen.filter(|m| s.comparison().is_some_and(|c| c.choices.iter().any(|o| o.method == *m && o.sheet.is_some())));
+                    let (selected, hint) = s.comparison().map(|c| footer(&c.choices, dialog.chosen)).unwrap_or_default();
                     if enabled_ui(ui, selected.is_some(), |ui| primary(ui, "Apply")).inner.clicked()
                         && let Some(method) = selected
                     {
@@ -98,10 +101,9 @@ impl TimingApp {
                         }
                     }
                     close |= ui.button("Cancel").clicked();
-                    ui.colored_label(
-                        DIM,
-                        selected.map_or_else(|| "Choose a grid to apply".to_owned(), |m| format!("{}  ·  One undo restores your grid", name(m))),
-                    );
+                    if !hint.is_empty() {
+                        ui.colored_label(DIM, hint);
+                    }
                 });
             });
         });
@@ -110,6 +112,21 @@ impl TimingApp {
         } else {
             self.retime = Some(dialog);
         }
+    }
+}
+
+fn footer(choices: &[OptionFit], chosen: Option<Method>) -> (Option<Method>, String) {
+    if let Some(method) = chosen.filter(|m| choices.iter().any(|o| o.method == *m && o.sheet.is_some())) {
+        return (Some(method), format!("{}  ·  One undo restores your grid", name(method)));
+    }
+    if choices.iter().any(|o| o.sheet.is_some()) {
+        return (None, "Choose a grid to apply".into());
+    }
+    // Identical clicks retain their scores. A failed proposal has no sheet and no scores.
+    if !choices.is_empty() && choices.iter().all(|o| o.stats != FitStats::default()) {
+        (None, "Your current grid already matches these alternatives.".into())
+    } else {
+        (None, "No alternative grid is available.".into())
     }
 }
 
@@ -126,6 +143,7 @@ impl Dialog {
 
     fn scan(&mut self, s: &mut Session) {
         self.chosen = None;
+        self.plot = Plot::default();
         self.listening = None;
         self.error = s.start_retime(self.selection, self.focus).err();
     }
@@ -153,19 +171,26 @@ impl Dialog {
         old != (self.selection, self.focus)
     }
 
-    fn results(&mut self, ui: &mut Ui, c: &Comparison, s: &Session) -> Option<Option<Method>> {
+    fn results(&mut self, ui: &mut Ui, c: &Comparison, s: &Session, height: f32) -> Option<Option<Method>> {
         let mut listen = None;
-        ui.label("Hits within 5 ms of a beat, half, third or quarter beat. More matches can mean a busier grid.");
+        let old = self.chosen;
+        let top = ui.cursor().top();
+        ui.label(if c.choices.iter().any(|o| o.sheet.is_some()) {
+            "Hits within 5 ms of a beat, half, third or quarter beat. A doubled beat count can match more hits. Listen before applying."
+        } else {
+            "Hits within 5 ms of a beat, half, third or quarter beat. Try a different sound or passage to compare again."
+        });
         ui.add_space(2.);
-        egui::Grid::new("timing choices").spacing([14., 6.]).striped(true).show(ui, |ui| {
+        egui::Grid::new("timing choices").spacing([15., 5.]).striped(true).show(ui, |ui| {
             for label in ["Grid", "How it fits", "Hits matched", "Beats", "Red lines", "Preview click"] {
                 ui.colored_label(DIM, label);
             }
             ui.end_row();
             ui.label(RichText::new("Current").font(semibold(13.)));
             ui.label("Your grid before applying changes");
-            numbers(ui, c.current, c.attacks.len());
-            if ui.button("Hear current").clicked() {
+            numbers(ui, c.current, c.attacks.len(), false);
+
+            if audition(ui, "Hear current", true, s.retime_playing() && self.listening.is_none()).clicked() {
                 listen = Some(None);
             }
             ui.end_row();
@@ -173,72 +198,104 @@ impl Dialog {
                 let method = choice.method;
                 let label = name(method);
                 let available = choice.sheet.is_some();
-                if add_enabled(ui, available, toggle(label, self.chosen == Some(method))).clicked() {
+                if add_enabled(ui, available, toggle(label, self.chosen == Some(method)).min_size(vec2(72., 25.))).clicked() {
                     self.chosen = Some(method);
                 }
                 ui.vertical(|ui| {
-                    ui.set_width(300.);
+                    ui.set_width(268.);
                     ui.spacing_mut().item_spacing.y = 1.;
                     ui.label(match method {
-                        Method::Auto => "S1 finds the pulse again",
+                        Method::Auto => "Finds a new pulse",
                         Method::Tight => "Follows strong hits",
                         Method::Flexible => "Fits nearby thirds and quarters of a beat",
                         Method::Steady => "Spaces beats evenly between fixed beats",
                     });
                     if !choice.note.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(&choice.note).size(12.).color(if available { DIM } else { AMBER })).wrap());
+                        ui.add(
+                            egui::Label::new(RichText::new(&choice.note).size(12.).color(if available || choice.stats != FitStats::default() {
+                                DIM
+                            } else {
+                                AMBER
+                            }))
+                            .truncate(),
+                        )
+                        .on_hover_text(&choice.note);
                     }
                 });
                 if available || choice.stats != FitStats::default() {
-                    numbers(ui, choice.stats, c.attacks.len());
+                    numbers(ui, choice.stats, c.attacks.len(), self.chosen == Some(method));
                 } else {
                     for _ in 0..3 {
                         ui.colored_label(DIM, "—");
                     }
                 }
-                if add_enabled(ui, available, Button::new(format!("Hear {label}"))).clicked() {
+                if audition(ui, &format!("Hear {label}"), available, s.retime_playing() && self.listening == Some(method)).clicked() {
                     self.chosen = Some(method);
                     listen = Some(Some(method));
                 }
                 ui.end_row();
             }
         });
-        if let Some(doc) = &s.song
-            && let Some(choice) = c.choices.iter().find(|o| Some(o.method) == self.chosen)
-            && let Some(sheet) = &choice.sheet
-        {
-            ui.separator();
-            trace(ui, "Current lines", &doc.sheet.lines, c.range, DIM);
-            trace(ui, &format!("{} lines", name(choice.method)), &sheet.lines, c.range, CYAN);
+        if old != self.chosen {
+            self.plot = Plot::default();
+        }
+        if let Some(doc) = &s.song {
+            let choice = c.choices.iter().find(|o| Some(o.method) == self.chosen);
+            let label = choice.map_or_else(String::new, |o| format!("{} lines", name(o.method)));
+            let after = choice.and_then(|o| o.sheet.as_ref()).map_or(&[][..], |sheet| sheet.lines.as_slice());
+            let tracks = [Track::new("Current lines", &doc.sheet.lines, 0.), Track::new(&label, after, 0.)];
+            ui.add_space(3.);
+            self.plot.show(ui, tracks, c.range, (height - (ui.cursor().top() - top) - 2.).clamp(110., 180.));
         }
         listen
     }
 }
 
-fn numbers(ui: &mut Ui, stats: FitStats, total: usize) {
-    ui.monospace(format!("{} / {total}", stats.matched));
-    ui.monospace(stats.beats.to_string());
+fn audition(ui: &mut Ui, label: &str, enabled: bool, active: bool) -> egui::Response {
+    let response = icon_button(ui, Symbol::Ear, label, "Preview this grid with the click", enabled, active, true, 120., 25.);
+    if active {
+        ui.painter().rect_stroke(response.rect, RADIUS_SMALL, (1., PLAY), egui::StrokeKind::Inside);
+    }
+    response
+}
+
+fn numbers(ui: &mut Ui, stats: FitStats, total: usize, selected: bool) {
+    ui.horizontal(|ui| {
+        ui.set_min_width(166.);
+        let (r, _) = ui.allocate_exact_size(vec2(44., 4.), egui::Sense::hover());
+        if total > 0 {
+            ui.painter().rect_filled(r, RADIUS_MARK, MAJOR);
+            let fraction = stats.matched as f32 / total as f32;
+            ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(r.width() * fraction, r.height())), RADIUS_MARK, if selected { CYAN } else { DIM });
+        }
+        ui.monospace(format!("{} / {total}", stats.matched));
+    });
+    ui.add_sized([48., 0.], egui::Label::new(RichText::new(stats.beats.to_string()).monospace()).halign(egui::Align::Min));
     ui.monospace(stats.red_lines.to_string());
 }
 
-// Skip over dense clusters in one display pixel, even on very long songs.
-fn trace(ui: &mut Ui, label: &str, lines: &[Line], (start, end): (f64, f64), color: egui::Color32) {
-    ui.horizontal(|ui| {
-        ui.add_sized([100., 16.], egui::Label::new(RichText::new(label).color(color)));
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.), egui::Sense::hover());
-        ui.painter().rect_filled(rect, RADIUS_MARK, BG);
-        let width = f64::from(rect.width().max(1.));
-        let ms = (end - start).max(0.001) / width;
-        let mut rest = &lines[lines.partition_point(|l| l.time_ms < start)..];
-        while let Some((line, tail)) = rest.split_first() {
-            if line.time_ms > end {
-                break;
-            }
-            let x = rect.left() + ((line.time_ms - start) / ms) as f32;
-            ui.painter().vline(x.min(rect.right() - 1.), rect.y_range(), (1.5, color));
-            rest = &tail[tail.partition_point(|l| l.time_ms < line.time_ms + ms)..];
-        }
+#[test]
+fn matching_grids_need_no_selection_even_with_unmatched_hits() {
+    let stats = FitStats { matched: 8, beats: 12, red_lines: 1 };
+    let choices = [Method::Auto, Method::Tight, Method::Flexible, Method::Steady].map(|method| OptionFit {
+        method,
+        sheet: None,
+        stats,
+        note: "Same clicks as current.".into(),
     });
+    assert_eq!(footer(&choices, Some(Method::Auto)), (None, "Your current grid already matches these alternatives.".into()));
+}
+
+#[test]
+fn failed_proposals_do_not_count_as_matches_or_hide_ready_grids() {
+    let failed = OptionFit { method: Method::Auto, sheet: None, stats: FitStats::default(), note: "No pulse found.".into() };
+    let mut choices = vec![failed];
+    assert_eq!(footer(&choices, None), (None, "No alternative grid is available.".into()));
+    choices.push(OptionFit { method: Method::Steady, sheet: None, stats: FitStats { beats: 12, ..Default::default() }, note: String::new() });
+    assert_eq!(footer(&choices, None), (None, "No alternative grid is available.".into()));
+    choices[1].sheet = Some(Default::default());
+    assert_eq!(footer(&choices, Some(Method::Auto)), (None, "Choose a grid to apply".into()));
+    assert_eq!(footer(&choices, Some(Method::Steady)), (Some(Method::Steady), "Steady  ·  One undo restores your grid".into()));
 }
 
 #[test]

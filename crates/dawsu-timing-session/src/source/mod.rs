@@ -1,4 +1,6 @@
 //! Local, read-only input. Only export creates a file, outside the source folder.
+#[cfg(test)]
+mod difficulty_tests;
 mod export;
 mod maps;
 mod mp3;
@@ -7,8 +9,10 @@ mod tests;
 
 use dawsu_audio::{AudioClip, AudioCodec, decode_prefix_with_cancel, probe_metadata};
 use dawsu_timing::{CANCELLED, Line};
+#[cfg(test)]
+use export::export_new;
 pub(crate) use export::new_map_bytes;
-pub use export::{export_new, timing_text};
+pub(crate) use export::{export_new_named, timing_text};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
