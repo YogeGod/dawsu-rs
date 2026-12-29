@@ -27,7 +27,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 936),
-    ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
 /// Every crate in `crates/` and `apps/` with its `src` folder, except this one, which only tests use.
