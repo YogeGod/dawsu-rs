@@ -55,14 +55,15 @@ fn check(cancel: &dyn Fn() -> bool) -> Result<(), String> {
     if cancel() { Err(CANCELLED.into()) } else { Ok(()) }
 }
 
-fn steady(times: &[f64], pinned: &[bool]) -> Vec<f64> {
+fn fixed_end(pinned: &[bool], interrupted: &[bool], end: usize) -> bool {
+    pinned[end] || interrupted[end - 1] || interrupted.get(end) == Some(&true)
+}
+
+fn steady(times: &[f64], pinned: &[bool], interrupted: &[bool]) -> Vec<f64> {
     let mut result = times.to_vec();
-    // A red line may truncate a beat or suppress a click. Keep both
-    // endpoints of such a gap out of the surrounding tempo fits.
-    let interrupted = |i: usize| !(99.999999..=2000.000001).contains(&(times[i + 1] - times[i]));
     let mut start = 0;
-    for (end, &fixed) in pinned.iter().enumerate().skip(1) {
-        if fixed || interrupted(end - 1) || (end + 1 < times.len() && interrupted(end)) {
+    for end in 1..times.len() {
+        if fixed_end(pinned, interrupted, end) {
             let period = (times[end] - times[start]) / (end - start) as f64;
             for (i, t) in result[start + 1..end].iter_mut().enumerate() {
                 *t = times[start] + period * (i + 1) as f64;
@@ -168,8 +169,8 @@ pub fn compare(
                     }
                     return region::automatic(sheet, &window, &fresh, end, cancel);
                 }
-                Method::Steady => steady(&window.times, &window.pinned),
-                Method::Tight | Method::Flexible => fit::optimize(method, &window.times, &window.pinned, &attacks, cancel)?,
+                Method::Steady => steady(&window.times, &window.pinned, &window.interrupted),
+                Method::Tight | Method::Flexible => fit::optimize(method, &window.times, &window.pinned, &window.interrupted, &attacks, cancel)?,
             };
             region::rebuild(basis, &window, &times, end, cancel)
         };

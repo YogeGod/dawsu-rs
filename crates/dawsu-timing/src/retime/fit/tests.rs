@@ -20,7 +20,7 @@ fn tight_tracks_strong_beats_despite_repeated_weaker_peaks() {
         hits.extend([hit(t, 0.55); 10]);
         hits.push(hit(t + 16., 1.));
     }
-    let y = optimize(Method::Tight, &x, &pins(), &hits, &|| false).unwrap();
+    let y = optimize(Method::Tight, &x, &pins(), &[false; 12], &hits, &|| false).unwrap();
     for i in [0, 6, 12] {
         assert_eq!(y[i], x[i]);
     }
@@ -39,8 +39,8 @@ fn flexible_reaches_quiet_triplets_and_offbeats() {
             hits.push(hit(t + 480.25 * f + 24., 0.35));
         }
     }
-    assert_eq!(optimize(Method::Tight, &x, &pins(), &hits, &|| false).unwrap(), x);
-    let y = optimize(Method::Flexible, &x, &pins(), &hits, &|| false).unwrap();
+    assert_eq!(optimize(Method::Tight, &x, &pins(), &[false; 12], &hits, &|| false).unwrap(), x);
+    let y = optimize(Method::Flexible, &x, &pins(), &[false; 12], &hits, &|| false).unwrap();
     for i in 2..5 {
         for f in [1. / 3., 0.5, 2. / 3.] {
             assert!((y[i] + f * (y[i + 1] - y[i]) - x[i] - 480.25 * f - 24.).abs() <= 5., "{y:?}");
@@ -54,7 +54,7 @@ fn keep_fractional_grid_when_already_aligned() {
     let x = grid();
     let hits: Vec<_> = x.iter().map(|&t| hit(t, 1.)).collect();
     for m in [Method::Tight, Method::Flexible] {
-        assert_eq!(optimize(m, &x, &pins(), &hits, &|| false).unwrap(), x);
+        assert_eq!(optimize(m, &x, &pins(), &[false; 12], &hits, &|| false).unwrap(), x);
     }
 }
 
@@ -63,14 +63,14 @@ fn invalid_silent_or_cancelled() {
     let x = grid();
     for m in [Method::Tight, Method::Flexible] {
         for hits in [&[][..], &[hit(111., 0.), hit(215., 0.)], &[hit(111., 1.), hit(f64::NAN, 1.)]] {
-            assert!(optimize(m, &x, &pins(), hits, &|| false).is_err());
+            assert!(optimize(m, &x, &pins(), &[false; 12], hits, &|| false).is_err());
         }
         let hits = [hit(123., 1.), hit(600., 1.)];
-        assert!(optimize(m, &x, &[], &hits, &|| false).is_err());
-        assert!(optimize(m, &x, &pins(), &hits, &|| true).is_err());
+        assert!(optimize(m, &x, &[], &[false; 12], &hits, &|| false).is_err());
+        assert!(optimize(m, &x, &pins(), &[false; 12], &hits, &|| true).is_err());
         let mut bad = x.clone();
         bad[1] = bad[0];
-        assert!(optimize(m, &bad, &pins(), &hits, &|| false).is_err());
+        assert!(optimize(m, &bad, &pins(), &[false; 12], &hits, &|| false).is_err());
     }
 }
 
@@ -79,7 +79,7 @@ fn no_jitter_for_small_detector_errors() {
     let x = grid();
     let hits: Vec<_> = x.iter().enumerate().map(|(i, &t)| hit(t + if i % 2 == 0 { 2. } else { -2. }, 1.)).collect();
     for m in [Method::Tight, Method::Flexible] {
-        assert_eq!(optimize(m, &x, &pins(), &hits, &|| false).unwrap(), x, "{m:?}");
+        assert_eq!(optimize(m, &x, &pins(), &[false; 12], &hits, &|| false).unwrap(), x, "{m:?}");
     }
 }
 
@@ -96,8 +96,8 @@ fn full_velocity_budget_is_exclusive_to_flexible() {
     let x = [0., 320., 640., 960., 1280.];
     let hits = [hit(352., 1.), hit(672., 1.), hit(992., 1.)];
     let pinned = [true, false, false, false, true];
-    let tight = optimize(Method::Tight, &x, &pinned, &hits, &|| false).unwrap();
-    let flex = optimize(Method::Flexible, &x, &pinned, &hits, &|| false).unwrap();
+    let tight = optimize(Method::Tight, &x, &pinned, &[false; 4], &hits, &|| false).unwrap();
+    let flex = optimize(Method::Flexible, &x, &pinned, &[false; 4], &hits, &|| false).unwrap();
     assert!(tight[1] - x[1] <= 19.2);
     assert!((flex[1] - 352.).abs() <= 5.);
 }
@@ -110,8 +110,10 @@ fn interrupted_beats_keep_both_ends_and_allow_fitting_on_each_side() {
         let mut pinned = [false; 14];
         pinned[0] = true;
         pinned[13] = true;
+        let mut interrupted = [false; 13];
+        interrupted[6] = true;
         for method in [Method::Tight, Method::Flexible] {
-            let fit = optimize(method, &times, &pinned, &hits, &|| false).unwrap();
+            let fit = optimize(method, &times, &pinned, &interrupted, &hits, &|| false).unwrap();
             assert_eq!(fit[6..=7], times[6..=7]);
             for i in [3, 10] {
                 assert!((fit[i] - times[i] - 14.).abs() <= 5., "{method:?} {fit:?}");

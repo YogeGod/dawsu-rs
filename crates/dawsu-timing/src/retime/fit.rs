@@ -24,11 +24,14 @@ struct Target {
 
 // clocktight assigns each observation once on the original clock. A later
 // correction may improve that match, but cannot change the assigned rhythm.
-fn attach(times: &[f64], groups: &mut [Vec<Target>], hit: Attack) {
+fn attach(times: &[f64], interrupted: &[bool], groups: &mut [Vec<Target>], hit: Attack) {
     if hit.strength <= 0.42 {
         return;
     }
     let i = times.partition_point(|&t| t <= hit.time_ms).saturating_sub(1).min(times.len() - 2);
+    if interrupted[i] {
+        return;
+    }
     let period = times[i + 1] - times[i];
     let u = ((hit.time_ms - times[i]) / period).clamp(0., 1.);
     let mut best = 0.;
@@ -49,7 +52,7 @@ fn attach(times: &[f64], groups: &mut [Vec<Target>], hit: Attack) {
     target.weight *= ((hit.strength - 0.42) / 0.39).min(1.).powf(0.82);
     // Canonicalize beats so peaks either side of the beat compete.
     let mut j = i;
-    if target.fraction == 1. && i + 1 < groups.len() {
+    if target.fraction == 1. && i + 1 < groups.len() && !interrupted[i + 1] {
         target.fraction = 0.;
         j += 1;
     }
@@ -97,7 +100,7 @@ fn flexible(group: &[Target], left: f64, d: f64, change: f64) -> f64 {
     best[0] + best[3] + 0.96 * (best[1] + best[5]) + 0.92 * (best[2] + best[4]) - 0.001 * (change / 0.025).powi(2)
 }
 
-fn observations(method: Method, times: &[f64], hits: &[Attack], cancel: &dyn Fn() -> bool) -> Result<Vec<Vec<Target>>, String> {
+fn observations(method: Method, times: &[f64], interrupted: &[bool], hits: &[Attack], cancel: &dyn Fn() -> bool) -> Result<Vec<Vec<Target>>, String> {
     let mut groups = vec![vec![]; times.len() - 1];
     let mut last = f64::NEG_INFINITY;
     let mut distinct = 0;
@@ -111,7 +114,7 @@ fn observations(method: Method, times: &[f64], hits: &[Attack], cancel: &dyn Fn(
         let unique = hit.time_ms > last;
         last = hit.time_ms;
         if method == Method::Tight {
-            attach(times, &mut groups, hit);
+            attach(times, interrupted, &mut groups, hit);
         } else if hit.strength >= 0.16 {
             // Check the original snaps plus the full movement and match allowance.
             let start = times.partition_point(|&t| t < last - 44.).saturating_sub(1);
@@ -119,6 +122,9 @@ fn observations(method: Method, times: &[f64], hits: &[Attack], cancel: &dyn Fn(
             for j in start..groups.len() {
                 if times[j] > last + 44. {
                     break;
+                }
+                if interrupted[j] {
+                    continue;
                 }
                 let period = times[j + 1] - times[j];
                 if SLOTS.iter().any(|&f| (times[j] + f * period / 12. - last).abs() <= 44.) {
@@ -138,10 +144,18 @@ fn observations(method: Method, times: &[f64], hits: &[Attack], cancel: &dyn Fn(
     Ok(groups)
 }
 
-pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[Attack], cancel: &dyn Fn() -> bool) -> Result<Vec<f64>, String> {
+pub(super) fn optimize(
+    method: Method,
+    times: &[f64],
+    pinned: &[bool],
+    interrupted: &[bool],
+    hits: &[Attack],
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<f64>, String> {
     let n = times.len();
     if n < 3
         || pinned.len() != n
+        || interrupted.len() != n - 1
         || !pinned[0]
         || !pinned[n - 1]
         || !times[0].is_finite()
@@ -154,7 +168,7 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
         Method::Flexible => (17, 0.0014, 0.14, 0.000017, 0.115),
         _ => return Err("Choose Tight or Flexible".into()),
     };
-    let groups = observations(method, times, hits, cancel)?;
+    let groups = observations(method, times, interrupted, hits, cancel)?;
     // The state is the previous two shifts. For a fixed middle shift,
     // two linear sweeps give the best predecessor at every continuation
     // slope. Penalize changes to the existing tempo, so the original grid
@@ -170,8 +184,8 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
         let period = times[i + 1] - times[i];
         // A red line can interrupt a beat or suppress the previous click.
         // Freeze both endpoints and never score this gap as a tempo.
-        let interrupted = !BEAT_MS.contains(&period);
-        let fixed = pinned[i + 1] || interrupted || !BEAT_MS.contains(&(times[i + 2] - times[i + 1])) || (group.is_empty() && groups[i + 1].is_empty());
+        let fixed = super::fixed_end(pinned, interrupted, i + 1) || (group.is_empty() && groups[i + 1].is_empty());
+        let interrupted = interrupted[i];
         let radius = if fixed { 0 } else { width };
         let mut back = [0u8; N * N];
         next.fill(UNREACHABLE);

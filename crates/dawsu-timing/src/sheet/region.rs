@@ -7,6 +7,9 @@ mod tests;
 pub(crate) struct Window {
     pub times: Vec<f64>,
     pub pinned: Vec<bool>,
+    // Gaps interrupted by a red line are not beats. Only count-preserving
+    // fits freeze their endpoints, so Auto may still choose a fresh count.
+    pub interrupted: Vec<bool>,
     pub range: (f64, f64),
     whole: bool,
     grid: Vec<Beat>,
@@ -22,7 +25,9 @@ pub(crate) fn window(sheet: &Sheet, end: f64, range: Option<(f64, f64)>) -> Resu
     let grid = sheet.beats(end);
     let start = grid.partition_point(|beat| beat.time_ms < a.max(0.));
     let stop = grid.partition_point(|beat| beat.time_ms <= b.min(end));
-    let times: Vec<_> = grid[start..stop.max(start)].iter().map(|beat| beat.time_ms).collect();
+    let passage = &grid[start..stop.max(start)];
+    let interrupted = passage.windows(2).map(|p| (p[1].time_ms - p[0].time_ms - p[0].beat_ms).abs() > EPS).collect();
+    let times: Vec<_> = passage.iter().map(|beat| beat.time_ms).collect();
     if range.is_some() && times.len() < 3 {
         return Err("Select at least three existing beats.".into());
     }
@@ -42,7 +47,7 @@ pub(crate) fn window(sheet: &Sheet, end: f64, range: Option<(f64, f64)>) -> Resu
     }
     let whole = range.is_none();
     let range = if range.is_some() { (times[0], times[times.len() - 1]) } else { (0., end) };
-    Ok(Window { times, pinned, range, whole, grid, start })
+    Ok(Window { times, pinned, interrupted, range, whole, grid, start })
 }
 
 fn poll(cancel: &dyn Fn() -> bool) -> Result<(), String> {
@@ -199,9 +204,9 @@ fn splice(sheet: &Sheet, w: &Window, beats: &[Beat], end: f64, auto: bool, cance
     // A red line can interrupt a beat. The gap to it is not the tempo.
     // Isolate both ends so the straight-run fit cannot absorb that gap.
     let mut interrupted = vec![None; beats.len()];
-    for pair in old.windows(2) {
+    for (pair, &gap) in old.windows(2).zip(&w.interrupted) {
         let [from, to] = [pair[0], pair[1]];
-        if (to.time_ms - from.time_ms - from.beat_ms).abs() <= EPS {
+        if !gap {
             continue;
         }
         let i = beats.partition_point(|beat| beat.time_ms < from.time_ms - EPS);

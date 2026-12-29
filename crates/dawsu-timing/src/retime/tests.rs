@@ -37,7 +37,7 @@ fn one_common_sample_keeps_strong_distinct_local_hits() {
 #[test]
 fn steady_interpolates_separately_between_exact_pins() {
     let times = [1.25, 490., 1001.5, 1600., 2101.5];
-    assert_eq!(steady(&times, &[true, false, true, false, true]), [1.25, 501.375, 1001.5, 1551.5, 2101.5]);
+    assert_eq!(steady(&times, &[true, false, true, false, true], &[false; 4]), [1.25, 501.375, 1001.5, 1551.5, 2101.5]);
 }
 
 #[test]
@@ -234,7 +234,10 @@ fn steady_preserves_both_sides_of_reset_gaps() {
     for gap in [50., 2050.] {
         let reset = 1000. + gap;
         let times = [0., 480., 1000., reset, reset + 520., reset + 1000.];
-        assert_eq!(steady(&times, &[true, false, false, false, false, true]), [0., 500., 1000., reset, reset + 500., reset + 1000.]);
+        assert_eq!(
+            steady(&times, &[true, false, false, false, false, true], &[false, false, true, false, false]),
+            [0., 500., 1000., reset, reset + 500., reset + 1000.]
+        );
     }
 }
 
@@ -242,8 +245,67 @@ fn steady_preserves_both_sides_of_reset_gaps() {
 fn steady_keeps_a_short_bar_reset_between_different_meters() {
     let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1000., 500., 4), Line::new(1050., 500., 3)]);
     let w = region::window(&sheet, 3050., None).unwrap();
-    let times = steady(&w.times, &w.pinned);
+    let times = steady(&w.times, &w.pinned, &w.interrupted);
     assert_eq!(times, w.times);
     let projected = region::rebuild(&sheet, &w, &times, 3050., &|| false).unwrap();
     assert_eq!(projected.lines, sheet.lines);
+}
+
+#[test]
+fn fits_keep_in_range_reset_gaps_without_locking_auto() {
+    for gap in [350., 650.] {
+        let reset = 3000. + gap;
+        let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(reset, 500., 3)]);
+        let end = reset + 3000.;
+        for range in [None, Some((490., end - 490.))] {
+            let w = region::window(&sheet, end, range).unwrap();
+            let left = w.times.iter().position(|&t| t == 3000.).unwrap();
+            assert!(!w.pinned[left] && !w.pinned[left + 1]);
+            let attacks = hits(&w.times.iter().map(|t| t + 12.).collect::<Vec<_>>());
+            for method in [Method::Tight, Method::Flexible, Method::Steady] {
+                let times = if method == Method::Steady {
+                    steady(&w.times, &w.pinned, &w.interrupted)
+                } else {
+                    fit::optimize(method, &w.times, &w.pinned, &w.interrupted, &attacks, &|| false).unwrap()
+                };
+                assert_eq!(times[left..=left + 1], [3000., reset], "{method:?} {range:?}");
+                if method == Method::Steady {
+                    assert_eq!(times, w.times);
+                } else {
+                    for i in [left - 3, left + 4] {
+                        assert!(times[i] > w.times[i], "{method:?} {times:?}");
+                    }
+                }
+                let projected = region::rebuild(&sheet, &w, &times, end, &|| false).unwrap();
+                let grid = projected.beats(end);
+                let before = grid.iter().find(|b| b.time_ms == 3000.).unwrap();
+                assert_eq!(before.beat_ms, 500.);
+                assert!(grid.iter().any(|b| b.time_ms == reset && b.index == 0 && b.meter == 3));
+            }
+        }
+    }
+}
+
+#[test]
+fn reset_subdivisions_do_not_supply_fit_evidence() {
+    let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1350., 500., 3)]);
+    let w = region::window(&sheet, 3350., None).unwrap();
+    for method in [Method::Tight, Method::Flexible] {
+        let fit = fit::optimize(method, &w.times, &w.pinned, &w.interrupted, &hits(&[1100., 1250.]), &|| false);
+        assert!(fit.unwrap_err().starts_with("Too few"));
+    }
+}
+
+#[test]
+fn only_incomplete_beats_break_the_fit() {
+    for gap in [1., 50., 350., 650., 2400.] {
+        let period = if gap > 2000. { 1800. } else { 500. };
+        let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1000., period, 4), Line::new(1000. + gap, 400., 3)]);
+        let w = region::window(&sheet, 1800. + gap, None).unwrap();
+        assert_eq!(w.interrupted, [false, false, true, false, false]);
+    }
+    let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1000., 400., 3)]);
+    let w = region::window(&sheet, 1800., None).unwrap();
+    assert_eq!(w.interrupted, [false; 4]);
+    assert_eq!(steady(&w.times, &w.pinned, &w.interrupted), [0., 450., 900., 1350., 1800.]);
 }
