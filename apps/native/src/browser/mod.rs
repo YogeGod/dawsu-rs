@@ -9,6 +9,7 @@
 pub(crate) mod actions;
 pub(crate) mod entry_ui;
 pub(crate) mod facets_ui;
+pub(crate) mod folders;
 pub(crate) mod imports;
 pub(crate) mod state;
 pub(crate) mod tree_ui;
@@ -254,6 +255,8 @@ pub struct Browser {
     /// existing map lanes in place; unmatched samples are added as new lanes. Off by default.
     pub auto_fit_pack: bool,
     pub(crate) tree_expanded: BTreeSet<String>,
+    /// A new folder being named or made.
+    pub(crate) new_folder: folders::NewFolder,
     /// The docked tab's open filter grid.
     pub(crate) docked_filter: facets_ui::DockedFilter,
     /// Imports waiting for "Start at hit" to stage their samples on a worker, in order.
@@ -290,6 +293,7 @@ impl Browser {
         self.docked = ListView::default();
         self.wide = ListView::default();
         self.tree_expanded.clear();
+        self.new_folder.leave();
     }
 
     #[cfg(test)]
@@ -309,6 +313,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
         let prev_stamp = state.last_mapset_stamp.clone();
         let place = state::refresh(ui.ctx(), app, scene, state);
+        folders::poll(ui.ctx(), app, state, place.scanning);
         if prev_stamp != state.last_mapset_stamp || !matches!(state.location, MediaLocation::Mapset) {
             state.confirm_delete_mapset = None;
         }
@@ -494,6 +499,8 @@ pub(crate) fn list(
                 "This difficulty plays every file here.".into()
             } else if entries.is_empty() && source.kit_only {
                 "No linked kit samples. Relink in Drum Map Setup or choose All files.".into()
+            } else if folders::is_empty(state) {
+                "No samples in this folder yet. Copy some into it and they show up here.".into()
             } else if entries.is_empty() {
                 "No audio samples in this folder.".into()
             } else {

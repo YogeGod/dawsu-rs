@@ -26,6 +26,8 @@ The first three options create a new `.osu` file in the mapset folder as soon as
 4. On your first map, finish the three-step introduction. You'll land in **Overview** with your difficulty selected.
 5. Click **Open in editor** or press <kbd>Enter</kbd> to edit the selected difficulty. If you picked Aleph-1, that opens Aleph-1.
 
+To remove a difficulty that dawsu! created, right-click its tab and choose **Delete difficulty…**. In a narrow window use **Switch difficulty**. Check the filename and backup location before confirming. dawsu! keeps the last difficulty and refuses to delete a file it cannot verify. In a project, save to keep the removal. Copies in osu! stay where they are.
+
 **Continue** takes you back to where you stopped. If that was in another difficulty, the button shows its name.
 
 > [!TIP]
@@ -46,7 +48,7 @@ The first three options create a new `.osu` file in the mapset folder as soon as
 - **Slow down tricky passages:** Use the bottom-left speed buttons (**25%**, **50%**, **75%**, **100%**, **125%**, **150%**) to slow down or speed up playback. Keep **Pitch** on to preserve the song's original pitch.
 - **Object lines & Map preview:** The `Song · objects` row shows the song waveform with circles, sliders, and spinners directly over your lanes. In the left Inspector, **Map Preview** renders the beatmap in sync with the playhead (toggle via **View → Map preview** or pop it out with **Open in its own window**). In an osu!catch difficulty the fruits, droplets and bananas fall, and light up when their hitsound plays.
 - **Isolate drums while listening:** Click **+ Stem** on the `Song · objects` row (or **Playback → Separate drums (AI)…**) to generate a local CPU drum stem, then press <kbd>T</kbd> anytime to flip between the full song and isolated drums.
-- **Objects overview & snap:** Drag across the **Objects overview** strip at the bottom to jump anywhere in the song. On the top toolbar, the **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12`, and `1/16`, and **Grid** / **Objects** switches between the beat grid and snapping directly onto hit objects. Open the `▾` menu beside it for **Snap mode** (**Grid**, **Grid relative**, **Objects**), custom divisors up to `64` on either side (such as `1/5`, `1/7`, or `2/1`), and **Triplets**.
+- Drag across **Objects overview** at the bottom to jump anywhere in the song. The **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12` and `1/16`. Click **Triplets** beside the slider (a bracketed **3** in narrow windows) for `1/6`, then click again for `1/4`. Open the `▾` menu for **Grid**, **Grid relative**, **Objects** or a custom divisor up to `64` on either side, such as `1/5`, `1/7` or `2/1`. **Objects** snaps directly to hit objects.
 
 ---
 
@@ -60,6 +62,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 - **Saved hits:** Save the sounds of one hit with **Edit → Save hit for reuse…**, drop them elsewhere with **Edit → Place saved hit…**, and inspect or adjust placed ones via **Edit → Saved hit placement…**.
 - **Manage lanes & samples:**
   - Open **View → Side Panel** and choose **Media**, or click **Media** on narrow screens. Browse the **Mapset Folder** or your **Hitsound Library**. Click a sample to preview it. Use **Assign to** followed by the lane name to replace that lane’s sample, or **Add lane** to create a new lane. You can also drag a sample onto a lane.
+  - Select a parent folder in the sample browser, click **New folder**, enter a name and click **Create folder**. The browser opens the new folder so you can create another inside it. Saving a project keeps empty folders in its mapset.
   - Select multiple lanes with Click, <kbd>Ctrl</kbd>+click, or <kbd>Shift</kbd>+click to mute, solo, color, or remove them together.
   - Right-click any lane header (or press <kbd>Shift</kbd>+<kbd>F10</kbd>) to **Rename…**, **Replace sample…**, set **Lane color…**, **Add numbered layer**, **Clone as next numbered variant**, **Alternate selected hits with next lane**, or **Delete lane…**.
   - Filter to only lanes with hits via **View → Used lanes only**, or collapse numbered variations under their base lane with **View → Collapse sample layers**.
@@ -82,7 +85,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 ## 5. Save Safely & Move Across Difficulties
 
 - **Byte-identical saves:** Press <kbd>Ctrl</kbd>+<kbd>S</kbd> (**File → Save**) anytime. **dawsu!** rewrites only what you edited, leaves every other line byte-identical, and stores backups outside your mapset folder in `%LOCALAPPDATA%\dawsu-rs`.
-- **Silent hitnormals:** Click the arrow next to **Save** for the save options. With **Silent hitnormals** on (the default), a hit you drew without a hitnormal plays alone in osu!, because dawsu! puts a blank hitnormal next to it. Turn it off to hear the skin's hitnormal under it. Save, Export and Copy hitsounds all follow this switch.
+- The arrow next to **Save** opens **Silent hitnormals**. By default, a custom whistle, finish or clap you draw without a hitnormal plays alone in osu!. To narrow this down to [specific drums](Drums-Stems-and-Keysounds.md#pick-which-hits-get-a-silent-hitnormal), open **Drum Map Setup → Drum sound defaults… → Silent hitnormals**.
 - **Save and export in one go:** Turn on **Also export to my difficulties** in the same menu. <kbd>Ctrl</kbd>+<kbd>S</kbd> then also writes the other difficulties of the mapset, with your last choices in **Export**, and backs up each file it changes. The switch is kept per mapset difficulty and is off until you turn it on. It waits while **Use the Shared Base volume curve** is on in **Export** and one of the chosen difficulties has a curve, because every export with a curve can lower the volumes again. To use it, turn that option off, or clear those curves in **Shared Base**.
 - **Full mapset rollback:** To restore an entire mapset to how it was when dawsu! first opened it, use **File → Backups & Revert → Revert mapset to original…** (and **Undo revert** in the same menu if you change your mind). A map that you uploaded since then keeps its ids.
 - **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) to see every difficulty under the song, with its hitsounds as diamonds in the color of their volume. Click a row to unfold its lanes, click its speaker to listen, and double-click it (or press <kbd>Enter</kbd>) to open it in the editor.

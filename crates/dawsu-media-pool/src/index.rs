@@ -12,6 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Ceiling on indexed audio files per media root, far above real sample libraries: it only stops a
 /// wrong folder (a whole drive) from filling memory.
 pub const MAX_MEDIA_POOL_FILES: usize = 100_000;
+/// Ceiling on the folders an index lists, for the same reason. Folders with samples show in the
+/// tree whether or not they are listed.
+const MAX_LISTED_FOLDERS: usize = 20_000;
 const CACHE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +45,7 @@ pub struct MediaPoolIndex {
     pub root: PathBuf,
     entries: Vec<MediaSampleEntry>,
     by_path: HashMap<String, usize>,
+    folders: Vec<String>,
     truncated: bool,
 }
 
@@ -52,15 +56,16 @@ struct PackFiles {
 }
 
 impl PackFiles {
-    fn next(&mut self) -> Option<(PathBuf, String, String)> {
+    fn next(&mut self, folders: &mut Vec<String>) -> Option<(PathBuf, String, String)> {
         while self.files.is_empty() {
             let (dir, rel) = self.dirs.pop()?;
-            self.read_dir(dir, rel);
+            self.read_dir(dir, rel, folders);
         }
         self.files.pop()
     }
 
-    fn read_dir(&mut self, dir: PathBuf, rel_dir: String) {
+    /// Queues what is in `dir` and adds its subfolders to `folders`.
+    fn read_dir(&mut self, dir: PathBuf, rel_dir: String, folders: &mut Vec<String>) {
         let Ok(read_dir) = std::fs::read_dir(&dir) else {
             return;
         };
@@ -84,6 +89,8 @@ impl PackFiles {
             }
         }
         subdirs.sort_by(|a, b| b.1.cmp(&a.1));
+        let room = MAX_LISTED_FOLDERS.saturating_sub(folders.len());
+        folders.extend(subdirs.iter().rev().take(room).map(|(_, rel)| rel.clone()));
         self.dirs.extend(subdirs);
         files.sort_by(|a, b| b.1.cmp(&a.1));
 
@@ -98,7 +105,7 @@ impl MediaPoolIndex {
         for (idx, item) in entries.iter().enumerate() {
             by_path.insert(item.rel_path.clone(), idx);
         }
-        Self { root, entries, by_path, truncated: false }
+        Self { root, entries, by_path, folders: Vec::new(), truncated: false }
     }
 
     pub fn len(&self) -> usize {
@@ -116,6 +123,12 @@ impl MediaPoolIndex {
 
     pub fn entries(&self) -> &[MediaSampleEntry] {
         &self.entries
+    }
+
+    /// The folders under the root that the scan came across (`Drums/Kicks`), empty ones included,
+    /// in order. Each scan reads them from the disk again; the cache file does not hold them.
+    pub fn folders(&self) -> &[String] {
+        &self.folders
     }
 
     pub fn entry(&self, rel_path: &str) -> Option<&MediaSampleEntry> {
@@ -150,17 +163,18 @@ impl MediaPoolIndex {
         }
 
         let mut next_entries = Vec::new();
+        let mut folders = Vec::new();
         let mut truncated = false;
         // Round-robin across top-level packs, including loose files in the root.
         let mut loose = PackFiles::default();
-        loose.read_dir(root.to_path_buf(), String::new());
+        loose.read_dir(root.to_path_buf(), String::new(), &mut folders);
         let mut packs = std::collections::VecDeque::new();
         while let Some(dir) = loose.dirs.pop() {
             packs.push_back(PackFiles { dirs: vec![dir], files: Vec::new() });
         }
         packs.push_back(loose);
         while let Some(mut pack) = packs.pop_front() {
-            let Some((path, rel_path, file_name)) = pack.next() else { continue };
+            let Some((path, rel_path, file_name)) = pack.next(&mut folders) else { continue };
             if next_entries.len() >= max_files {
                 truncated = true;
                 break;
@@ -200,6 +214,8 @@ impl MediaPoolIndex {
         }
 
         let mut index = Self::from_entries(root.to_path_buf(), next_entries);
+        folders.sort_unstable();
+        index.folders = folders;
         index.truncated = truncated;
         Ok(index)
     }
@@ -486,6 +502,24 @@ mod tests {
         for path in ["A/deep/a.wav", "A/deep/b.wav", "B/b.wav", "C/kits/c.wav"] {
             assert!(index.entry(path).is_some(), "missing {path}");
         }
+    }
+
+    #[test]
+    fn folders_without_samples_are_listed_and_need_no_cache_file() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-folders");
+        let (lib, cache) = (scratch.path("library"), scratch.path("cache"));
+        std::fs::create_dir_all(&lib).unwrap();
+        assert!(MediaPoolIndex::scan_with_cache(&lib, &cache, 100, None).unwrap().folders().is_empty());
+        for dir in ["Empty/Deep", "Kicks", ".hidden"] {
+            std::fs::create_dir_all(lib.join(dir)).unwrap();
+        }
+        write_wav(&lib.join("Kicks/a.wav"), 44_100, 1, 100);
+        let index = MediaPoolIndex::scan_with_cache(&lib, &cache, 100, None).unwrap();
+        assert_eq!(index.folders(), ["Empty", "Empty/Deep", "Kicks"]);
+        assert_eq!(index.len(), 1, "a folder is no sample");
+        // Written and read again, as after a restart.
+        index.save_to_cache(&cache).unwrap();
+        assert_eq!(MediaPoolIndex::scan_with_cache(&lib, &cache, 100, None).unwrap().folders(), index.folders());
     }
 
     #[test]

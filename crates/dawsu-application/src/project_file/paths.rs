@@ -188,6 +188,8 @@ impl<'a> Cleaner<'a> {
             export_choices: _,
             drum_map_json: _,
             drum_view_enabled: _,
+            // Drum rows by id and name, with lane keys.
+            silent_rows: _,
             export_index_schema: _,
             hit_colors: _,
             wave_gain: _,

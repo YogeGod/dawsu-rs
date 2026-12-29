@@ -69,7 +69,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
     if !app.preferences().sample_browser_hint_seen {
         hint(ui, app, state);
     }
-    breadcrumb(ui, state, root, p.muted);
+    breadcrumb(ui, app, state, root, p.muted);
 }
 
 fn hint(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
@@ -97,7 +97,7 @@ pub(crate) fn close_hint(app: &mut Application) {
 
 /// `Place / Drums / Kicks`: each part opens the window at that folder. The arrow at the end keeps
 /// the quick folder menu for the docked list.
-fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: egui::Color32) {
+fn breadcrumb(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, root: Option<&Path>, dim: egui::Color32) {
     let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) else { return };
     let raw_name = root.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place");
     let root_name = if matches!(state.location, super::MediaLocation::Mapset) && raw_name.starts_with("session-") {
@@ -125,7 +125,8 @@ fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: 
     let mut open = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        let menu_w = 22.0;
+        let new_folder = super::state::shows_folders(state);
+        let menu_w = if new_folder { 46.0 } else { 22.0 };
         ui.set_max_width(ui.available_width());
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width() - menu_w - 4.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for (i, (name, path)) in parts.iter().enumerate() {
@@ -147,8 +148,12 @@ fn breadcrumb(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>, dim: 
                 }
             }
         });
+        if new_folder {
+            super::folders::button(ui, app, state, true);
+        }
         folder_menu(ui, state, &tree, &root_name, current.as_deref());
     });
+    super::folders::show(ui, app, state, &root_name, false);
     if let Some(folder) = open {
         open_at(state, folder);
     }

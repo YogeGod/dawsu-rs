@@ -50,6 +50,9 @@ impl Application {
         let Some(document) = &self.doc_session.document else {
             return;
         };
+        if self.editor_view.drum_row_groups.is_some() {
+            document.pending.others().follow(self.doc_session.osu_watch.siblings_revision());
+        }
         let live_sync = self.live_sync_runs();
         if !cfg!(test) {
             self.doc_session.osu_watch.set_live_sync_fast(live_sync);

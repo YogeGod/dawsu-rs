@@ -215,6 +215,15 @@ pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Ve
     if renamed.contains(&true) { serde_json::to_vec_pretty(&layer).ok() } else { None }
 }
 
+/// The file `bytes` without the rows of one difficulty. `None` when it has none.
+pub(crate) fn without_difficulty(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut layer = parse_base(bytes)?;
+    let name = name.to_ascii_lowercase();
+    let removed =
+        [layer.overrides_by_diff.remove(&name).is_some(), layer.rules_by_diff.remove(&name).is_some(), layer.volume_envelopes_by_diff.remove(&name).is_some()];
+    if removed.contains(&true) { serde_json::to_vec_pretty(&layer).map(Some).map_err(|e| e.to_string()) } else { Ok(None) }
+}
+
 fn could_not_save(error: impl std::fmt::Display) -> String {
     format!("Could not save Shared Base file: {error}")
 }

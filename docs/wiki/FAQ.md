@@ -32,6 +32,10 @@ Pick **File → Save project as…**. It makes one `.dawsuhs` file with the maps
 
 Yes. Beyond normal <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo/Redo (which survives Save), **File → Backups & Revert → Revert mapset to original…** brings the difficulties back as they were when dawsu! first opened the mapset. You choose which deleted ones come back, and a map that you uploaded since then keeps its ids. dawsu! saves a backup first, so **Undo revert** in the same menu can restore your work.
 
+### Can I delete a hitsound difficulty that dawsu! made?
+
+Yes. Right-click its tab above the timeline and choose **Delete difficulty…** (in a narrow window: click the difficulty name, then **Delete difficulty**). dawsu! shows what goes and what stays, and asks first. It only deletes a difficulty that it made itself and that nothing else changed since. A copy of the difficulty and of dawsu!'s records about it goes to `backups\deleted-difficulties` in the app data folder. Sounds stay. In a project, only the project's copy goes.
+
 ### What if I move or rename a mapset folder in my Songs folder?
 
 Just open the map from its new place. dawsu! finds what it kept and brings it along. If it does not, click **Locate…** beside the song under **Recent** and pick the new folder.

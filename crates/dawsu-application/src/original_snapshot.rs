@@ -1,12 +1,15 @@
 //! Immutable first-open snapshots of a mapset's `.osu` files so the mapper
 //! can revert the whole mapset to its original state after saving edits.
 
+pub(crate) mod created;
+mod delete;
 mod jobs;
 #[cfg(test)]
 mod process_tests;
 pub(crate) mod recovery_set;
 use crate::pending::mapset_key;
 use dawsu_foundation::digest::sha256_hex;
+pub use delete::{DeletePreview, DeletedDifficulty};
 pub(crate) use jobs::{Completion, RestoreState};
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()

@@ -9,10 +9,24 @@ pub(crate) struct RestoreState {
     pub(crate) fallback: Option<PathBuf>,
     pub(crate) reopening: bool,
     pub(crate) legacy: bool,
+    /// The question before a delete, with the document generation it was asked in.
+    pub(super) to_delete: Option<(u64, DeletePreview)>,
+    pub(super) deleted: Option<DeletedDifficulty>,
+}
+
+impl RestoreState {
+    /// Another difficulty opened. What was deleted for that is still to be told.
+    pub(crate) fn start_over(&mut self) {
+        let deleted = self.deleted.take();
+        *self = Self { deleted, ..Self::default() };
+    }
 }
 pub(crate) enum Completion {
     Preview(SnapshotPreview),
     Restored(usize, Option<PathBuf>, bool),
+    Deletable(DeletePreview),
+    /// With the difficulty to open instead.
+    Deleted(DeletedDifficulty, Option<PathBuf>),
 }
 enum Request {
     Preview,
@@ -125,6 +139,8 @@ impl Application {
                 self.doc_session.restore.preview = Some(view);
                 self.shell.status = "Review the original snapshot".into();
             }
+            Ok(Completion::Deletable(view)) => self.ask_to_delete(view),
+            Ok(Completion::Deleted(done, reopen)) => self.finish_delete(done, reopen),
             Ok(Completion::Restored(count, target, can_undo)) => {
                 self.shell.pending_open = None;
                 self.doc_session.revert_requested = false;

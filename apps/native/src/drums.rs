@@ -757,7 +757,7 @@ mod tests {
             .map(|h| match h {
                 HeaderRow::Lane(i) => lanes.rows[*i].name.clone(),
                 HeaderRow::Drum { name, .. } => name.clone(),
-                HeaderRow::Folder { .. } | HeaderRow::Divider | HeaderRow::Piece(_) => panic!("no folders in the Drums view"),
+                HeaderRow::Folder { .. } | HeaderRow::Divider => panic!("no folders in the Drums view"),
             })
             .collect();
         let want: Vec<String> =

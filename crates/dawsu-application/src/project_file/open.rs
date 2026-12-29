@@ -3,13 +3,15 @@
 
 use super::paths::{Cleaner, Direction};
 use super::stores::{self, MapsetStore};
+use super::working;
 use super::{DataRoots, LocalPlaces, MANIFEST, MAP, MAX_DATA_BYTES, Manifest, NeededFile, NeededPlugin, Origin, damaged, read_manifest, text};
 use crate::export::last_export;
+use crate::original_snapshot::created;
 use crate::pending;
 use crate::project::{Project, SessionSettings};
 use dawsu_foundation::safe_write;
 use dawsu_keysounding::KeysoundProject;
-use dawsu_osu_format::{OszLimits, ProjectArchive, check_map_path};
+use dawsu_osu_format::{ArchiveRefusal, OszLimits, ProjectArchive, check_map_path};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -51,6 +53,8 @@ pub(super) struct Checked {
     map_files: Vec<String>,
     difficulties: Vec<DifficultyData>,
     mapset: BTreeMap<MapsetStore, Vec<u8>>,
+    /// The difficulties dawsu! made, with the SHA-256 each still has.
+    made: BTreeMap<String, String>,
     /// The kept copies, by their name in `pending-samples`.
     sounds: Vec<String>,
     missing_plugins: Vec<NeededPlugin>,
@@ -62,6 +66,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
     if let Some(outside) = manifest.imported.keys().find(|name| check_map_path(name).is_err()) {
         return Err(damaged(outside));
     }
+    archive.check_empty_folders(MAP, &manifest.empty_folders).map_err(text)?;
     let mut left: BTreeSet<String> = archive.names().filter(|name| *name != MANIFEST).map(str::to_owned).collect();
     let map_files: Vec<String> = left.iter().filter_map(|name| name.strip_prefix(MAP)).map(str::to_owned).collect();
     left.retain(|name| !name.starts_with(MAP));
@@ -74,12 +79,18 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
     };
 
     let mut cleaner = Cleaner::new(Direction::Open(places));
-    let (mut difficulties, mut seen, mut named) = (Vec::new(), BTreeSet::new(), BTreeSet::new());
+    let (mut difficulties, mut seen, mut named, mut made) = (Vec::new(), BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
     for entry in &manifest.difficulties {
         let file = entry.file.clone();
         let is_osu = Path::new(&file).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"));
         if !is_osu || file.contains('/') || !map_files.contains(&file) || !seen.insert(file.to_lowercase()) {
             return Err(damaged(&file));
+        }
+        // One that another program changed in the file is not dawsu!'s any more. It still opens.
+        if let Some(hash) = &entry.created
+            && archive.sha256(&format!("{MAP}{file}"), cancel).map_err(text)? == *hash
+        {
+            made.insert(file.clone(), hash.clone());
         }
         let mut data = DifficultyData { file, session: None, keysounds: None, generated: None, last_export: None };
         if let Some(name) = &entry.session {
@@ -131,6 +142,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         map_files,
         difficulties,
         mapset,
+        made,
         sounds,
         missing_plugins: missing.plugins.into_iter().collect(),
         missing_files: missing.files.into_iter().collect(),
@@ -151,11 +163,14 @@ fn inner(name: &str, error: &str) -> String {
 struct Made {
     folder: Option<PathBuf>,
     records: Vec<PathBuf>,
+    /// The folder made for the record of the difficulties that dawsu! made.
+    snapshot: Option<PathBuf>,
 }
 
 impl Made {
     fn keep(mut self) {
         self.folder = None;
+        self.snapshot = None;
         self.records.clear();
     }
 }
@@ -164,6 +179,10 @@ impl Drop for Made {
     fn drop(&mut self) {
         for record in &self.records {
             let _ = std::fs::remove_file(record);
+        }
+        if let Some(snapshot) = &self.snapshot {
+            // Never with anything in it: that would not be from this open.
+            let _ = std::fs::remove_dir(snapshot);
         }
         if let Some(folder) = &self.folder {
             let _ = std::fs::remove_dir_all(folder);
@@ -182,7 +201,7 @@ pub fn open_project(request: &OpenRequest<'_>, cancel: &dyn Fn() -> bool, progre
         std::fs::create_dir_all(parent).map_err(making)?;
     }
     std::fs::create_dir(request.folder).map_err(making)?;
-    let mut made = Made { folder: Some(request.folder.to_path_buf()), records: Vec::new() };
+    let mut made = Made { folder: Some(request.folder.to_path_buf()), records: Vec::new(), snapshot: None };
 
     let folder = request.folder.join("map");
     std::fs::create_dir(&folder).map_err(making)?;
@@ -191,6 +210,12 @@ pub fn open_project(request: &OpenRequest<'_>, cancel: &dyn Fn() -> bool, progre
     for (done, name) in checked.map_files.iter().enumerate() {
         archive.unpack(&format!("{MAP}{name}"), &folder.join(name), cancel).map_err(text)?;
         progress(done + 1, total);
+    }
+    for name in &checked.manifest.empty_folders {
+        if cancel() {
+            return Err(ArchiveRefusal::Cancelled.to_string());
+        }
+        std::fs::create_dir_all(folder.join(name)).map_err(|e| format!("Making the folder {name}: {e}"))?;
     }
     let staged = request.folder.join("sounds");
     for (done, kept) in checked.sounds.iter().enumerate() {
@@ -217,6 +242,18 @@ pub fn open_project(request: &OpenRequest<'_>, cancel: &dyn Fn() -> bool, progre
 /// Puts the records in their places for the new folder, and notes each one once it is made. One
 /// that is there already belongs to another folder: it is refused and never removed.
 fn write_records(checked: &Checked, roots: DataRoots<'_>, folder: &Path, made: &mut Made) -> Result<(), String> {
+    // Only for a working folder: a project file never says who made a difficulty anywhere else.
+    if !checked.made.is_empty() && working::is_inside(roots.data, folder) {
+        let record = created::path(roots.data, folder);
+        let snapshot = record.parent().ok_or("A record has no folder.")?;
+        let making = |e: std::io::Error| format!("Making {}: {e}", snapshot.display());
+        std::fs::create_dir_all(snapshot.parent().ok_or("A record has no folder.")?).map_err(making)?;
+        // Fails when it is there: then it is about another folder.
+        std::fs::create_dir(snapshot).map_err(making)?;
+        made.snapshot = Some(snapshot.to_path_buf());
+        stores::create(&record, &stores::encode(&checked.made)?)?;
+        made.records.push(record);
+    }
     let mut create = |path: PathBuf, bytes: &[u8]| {
         stores::create(&path, bytes)?;
         made.records.push(path);

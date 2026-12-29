@@ -5,7 +5,9 @@
 
 use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Sense, Stroke, vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub(crate) mod delete;
 
 pub(crate) const HEIGHT: f32 = 33.;
 
@@ -55,6 +57,13 @@ pub(crate) fn compact(
                                 }
                             }
                         });
+                        crate::controls::submenu(ui, "Delete difficulty", |ui| {
+                            for path in &scene.difficulties {
+                                if ui.button(format!("Delete {}…", label(path))).clicked() {
+                                    ask = Some(Ask::Delete(path.clone()));
+                                }
+                            }
+                        });
                         ui.separator();
                         if ui.button("Base Studio…").clicked() {
                             ask = Some(Ask::Studio);
@@ -83,8 +92,9 @@ pub(crate) fn compact(
                         if size.x + 26. + reserve > ui.available_width() {
                             break;
                         }
-                        if tab(ui, &title, false, false, &title) && !app.is_busy() {
-                            ask = Some(Ask::Open(path.clone()));
+                        let tab = tab(ui, &title, false, false, &title);
+                        if !app.is_busy() {
+                            tab_asks(&tab, path, false, &mut ask);
                         }
                     }
                     if let Some(sel) = &scene.selection {
@@ -191,6 +201,7 @@ fn new_hs_button(ui: &mut egui::Ui) -> bool {
 pub enum Ask {
     NewHs,
     Open(PathBuf),
+    Delete(PathBuf),
     Studio,
     Capture,
     Apply,
@@ -203,7 +214,20 @@ pub fn label(path: &std::path::Path) -> String {
     dawsu_foundation::path::difficulty_range(&name).map(|version| name[version].to_string()).unwrap_or(name)
 }
 
-fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> bool {
+/// A click opens the difficulty of a tab, a right-click offers to delete it.
+fn tab_asks(tab: &egui::Response, path: &Path, current: bool, ask: &mut Option<Ask>) {
+    tab.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, tab.enabled(), current, label(path)));
+    if tab.clicked() && !current {
+        *ask = Some(Ask::Open(path.to_path_buf()));
+    }
+    tab.context_menu(|ui| {
+        if delete::row(ui) {
+            *ask = Some(Ask::Delete(path.to_path_buf()));
+        }
+    });
+}
+
+fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> egui::Response {
     let p = crate::theme::palette();
     let ink = if active { p.text } else { p.secondary };
     let font = if active || dot { crate::theme::semibold(11.0) } else { FontId::proportional(11.0) };
@@ -225,7 +249,7 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
         ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.0, p.secondary);
     }
     ui.painter().galley(egui::pos2(rect.left() + lead + if dot { 3.0 } else { 0.0 }, rect.center().y - g.size().y / 2.0), g, ink);
-    response.on_hover_text(tip).clicked()
+    response.on_hover_text(tip)
 }
 
 pub(crate) fn matched_counts(diffs: &[dawsu_application::DiffProjectionTab]) -> std::collections::HashMap<PathBuf, usize> {
@@ -240,7 +264,7 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
         crate::controls::enabled_ui(ui, !busy, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                if tab(ui, "Base", false, true, "Open Shared Base Studio") {
+                if tab(ui, "Base", false, true, "Open Shared Base Studio").clicked() {
                     ask = Some(Ask::Studio);
                 }
                 ui.add_space(2.0);
@@ -270,9 +294,7 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                                         Some(&count) if base_on => format!("{name} · {count} objects match the Shared Base"),
                                         _ => name,
                                     };
-                                    if tab(ui, &display, current, false, &tip) && !current {
-                                        ask = Some(Ask::Open(path.clone()));
-                                    }
+                                    tab_asks(&tab(ui, &display, current, false, &tip), path, current, &mut ask);
                                 }
                             });
                         },

@@ -7,8 +7,9 @@ use std::path::Path;
 
 /// Where you tick items in a list, or a row in a menu of the menu bar, and how many checkboxes the
 /// file has. One more there needs a look too: a setting is a switch.
-const TICKS: [(&str, usize, &str); 9] = [
+const TICKS: [(&str, usize, &str); 10] = [
     ("add_lane.rs", 1, "the samples to add"),
+    ("drum_defaults/silent.rs", 1, "the drums that get a silent hitnormal"),
     ("drum_rebuild_dialog.rs", 2, "the drums and sounds to rebuild"),
     ("menus.rs", 5, "menu rows that are on"),
     ("midi_import.rs", 1, "the tracks to import"),

@@ -12,7 +12,9 @@ Switch the mode bar from **Hitsounds** to **Drums** to work in drum-kit rows ins
 
 - **Auto-detect on open** builds a kit when you open Drums without a drum map. dawsu! checks the drum name it saved inside each WAV, then the filename. If neither tells it which drum to use, it listens for the pitch, attack and decay. China, Splash, Pedal Hat and Side Stick get their own rows when found. **Auto-detect now** asks before replacing your rows. It leaves the hits where you put them.
 - **11 built-in drum map presets:** Includes `Default osu! kit (12 skin sounds)`, `Net0 hitsound kit`, `Full kit, all 12 samples`, and more. Columns default to **Mute**, **Listen**, **Sample**, and **osu! lane**; tick **Show MIDI columns** to reveal **In note**, **Out note**, and **Channel**.
-- **Several sounds of one drum on one lane:** <kbd>Ctrl</kbd>+click the lanes of a drum, right-click and pick **Put selected drums in one lane**. The arrow unfolds it into one lane per sound. Drawing on the folded lane places the main sound; **Make main sound** and **Take out of this drum** are in the right-click menu of the lanes under it.
+- To move several rows in **Drum Map Setup**, <kbd>Ctrl</kbd>+click their names or <kbd>Shift</kbd>+click to select a range. Drag the grip on any selected row. The rows keep their order and **Undo** puts them all back.
+- On the timeline, <kbd>Ctrl</kbd>+click the lanes of a drum, right-click and pick **Put selected drums in one lane**. Expand **Snare** to see **Ghost** underneath it. Draw the main hit on **Snare** whether the drum is open or folded. Each sound keeps the color you chose in Setup.
+- Expand **Slider sounds** under **Song · objects** to edit slides, slide whistles and ticks while you work in Drums.
 - **Ghost notes from one note:** In **Rebuild from instrument**, tick a sound and click **+ Split**. The bar shows velocity 1 to 127: drag an edge to say where a sound starts, click anywhere to hear that velocity, and drag the line in a part to set the velocity its hits play at. Right-click a part to rename or remove it. The sounds of one drum share a lane; untick **One lane that unfolds** for separate lanes. In **Make hitsound pack from kit**, sounds on one lane that unfolds keep their balance, so the ghost note stays softer.
 - **Import & save maps:** In the **Drum Map Editor** (**Drum Map…** in the drum instrument menu), **Import…** reads `.drm`, `.dawsudrum`, and `.nka` drum maps, **Save .dawsudrum…** saves yours, **▶ Test** previews any drum through a loaded VST3, and choke groups (**None**, **A**, **B**) handle hi-hat / cymbal chokes.
 - **Drum maps with samples:** When an imported `.dawsudrum` file carries its own samples, dawsu! stores them as a sample preset under `%LOCALAPPDATA%\dawsu-rs\drum-maps\sample-presets\` — nothing is copied into your mapset.
@@ -22,6 +24,22 @@ Switch the mode bar from **Hitsounds** to **Drums** to work in drum-kit rows ins
   - Set **Velocity mode** to **Group nearby strengths** or **Exact strengths**, give a drum its own number of files in the list if you want, and set **Format** to **Ogg Vorbis (.ogg · -1.5 dBFS)** or **16-bit WAV (.wav · -1.0 dBFS)**.
   - Enable **Auto-trim (-60 dBFS)** and **Uniform kit peak normalize**.
   - Click **Render preview**, watch the live **.osz size estimate** against osu!'s `10.0 MB` ranking ceiling, audition individual rendered samples, then click **Commit N Samples to [Hitsounds] →**. To do both in one click, use **Render and commit to [Hitsounds] →**: it stops at the preview when a sound is cut off or the files are too big.
+
+### Set defaults for the kit you loaded
+
+Open **Drum Map Setup → Drum sound defaults… → Current map**. Each row shows its sample and osu! lane, the default for this kit and what **Apply** would change. Pick a different default for **Snare Ghost** to leave **Snare** alone. Choose **Follow the drum family** to use the rule under **Families** again.
+
+**Apply to this drum map** fills unassigned rows. Turn on **Replace current lanes** to move existing assignments and their hits too. Check the **Apply** column first. **Hits stay** warns you when a move would put two hits on top of each other and dawsu! needs to leave hits on their old lane. **Undo Apply** puts the rows and hits back.
+
+### Pick which hits get a silent hitnormal
+
+In the **Silent hitnormals** tab, choose **Kick + Snare + Toms**, then untick any sounds you want to exclude, such as **Snare Ghost**. Each difficulty keeps its own picks. Drums that play the same lane share one setting. The switch beside **Save** turns the feature on or off for all maps and remembers your picks.
+
+If a picked snare and an unpicked hat land together, the hit gets one blank hitnormal. The hat on its own keeps osu!'s usual hitnormal. A hitnormal you placed yourself always plays.
+
+### Replace a sample used in mixes
+
+After you change a snare, save the open difficulty and export again to the other difficulties you want to update. dawsu! rebuilds mixes that use the changed sample. It keeps older mixes while another difficulty, storyboard, project or recovery copy needs them. When cleanup runs, it moves unused mixes it can verify it made to `%LOCALAPPDATA%\dawsu-rs\removed-samples`.
 
 ---
 

@@ -1,5 +1,5 @@
-//! File > Export… while a project is open: the window that lists what goes into the map in osu!,
-//! and File > Save project as…. The check and the write are in `dawsu-application`.
+//! File > Export to osu!…, which a project has: the window that lists what goes into the map in
+//! osu!, and File > Save project as…. The check and the write are in `dawsu-application`.
 
 use crate::Native;
 use crate::export::{rows, words::Tone};
@@ -20,13 +20,9 @@ pub(crate) const USE_PROJECT: &str = "Use the project's instead";
 const KEEP_THEM: &str = "Keep them";
 
 impl Native {
-    /// Export… goes to osu! while a project is open. Else it copies to the other difficulties.
+    /// Export… copies to the other difficulties, also inside a project.
     pub(crate) fn open_export(&mut self) {
-        if self.app.project_file().is_some() {
-            self.app.open_to_osu();
-        } else {
-            self.export.open = true;
-        }
+        self.export.open = true;
     }
 
     pub(crate) fn pick_and_save_project(&mut self) {
@@ -234,7 +230,7 @@ fn note(ui: &mut egui::Ui, ink: Color32, text: &str) {
 }
 
 /// What an `.osz` of the project lacks, said before the mapper exports one.
-fn without_videos(videos: &[String]) -> Option<String> {
+pub(crate) fn without_videos(videos: &[String]) -> Option<String> {
     (!videos.is_empty()).then(|| format!("A project has no video, so an .osz of it does not have {}.", some_of(videos)))
 }
 

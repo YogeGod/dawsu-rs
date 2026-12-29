@@ -4,7 +4,7 @@
 use super::Choices;
 use super::default_copies::{self, Asked};
 use dawsu_application::osz_budget::format_mb;
-use dawsu_application::{DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
+use dawsu_application::{Application, DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -26,13 +26,16 @@ pub(super) fn hitsound_only_folder(data_root: &Path, source: &Path, chosen: Opti
     data_root.join("exports").join(format!("{label}-hitsound-only"))
 }
 
+/// What an Export inside a project does not do.
+const IN_OSU: &str = "The map in osu! stays as it is. File > Export to osu!… writes it.";
+
 fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: egui::Color32) -> egui::Response {
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap_mode(egui::TextWrapMode::Wrap))
 }
 
 /// "Save as" with its three outputs. `mapset` is the name of the map's folder, `folder` is the hitsound-only folder, as it is shown, and
-/// `unsaved` the open difficulty when it has changes that are not in its file.
-pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: &str, unsaved: Option<&str>) {
+/// `unsaved` the open difficulty when it has changes that are not in its file. A project shows its own name: its folder is always `map`.
+pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, mapset: &str, folder: &str, unsaved: Option<&str>) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.set_min_height(32.0);
@@ -46,7 +49,14 @@ pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: 
         crate::chrome::segmented_tabs(ui, &mut c.write_mode, &outputs);
     });
     if c.write_mode == ExportWriteMode::Direct {
-        small(ui, format!("Writes into the difficulties in the folder “{mapset}”. Changed files are backed up first."), p.secondary);
+        let place = match app.project_name() {
+            Some(project) => format!("Writes into the difficulties in {project}. Changed files are backed up first. Save the project afterwards."),
+            None => format!("Writes into the difficulties in the folder “{mapset}”. Changed files are backed up first."),
+        };
+        small(ui, place, p.secondary);
+        if app.project_file().is_some() {
+            small(ui, IN_OSU, p.secondary);
+        }
         if let Some(name) = unsaved {
             small(ui, format!("[{name}] has unsaved edits. Export uses them, and does not save [{name}] itself."), p.secondary);
         }
@@ -55,6 +65,9 @@ pub(super) fn save_as(ui: &mut egui::Ui, c: &mut Choices, mapset: &str, folder: 
         small(ui, "The whole mapset with the new hitsounds in one file. Your mapset stays as it is.", p.secondary);
         if let Some(name) = unsaved {
             small(ui, format!("[{name}] has unsaved changes. The .osz gets its last saved version, so save first."), p.warning);
+        }
+        if let Some(videos) = crate::to_osu::without_videos(app.left_out_videos()) {
+            small(ui, videos, p.secondary);
         }
     }
     if c.write_mode == ExportWriteMode::HitsoundOnly {

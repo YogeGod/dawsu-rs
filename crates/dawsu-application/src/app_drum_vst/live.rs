@@ -51,7 +51,8 @@ impl Application {
         if doc.drum_map_json == map_json && doc.drum_view_enabled == enabled {
             return;
         }
-        doc.drum_map_json = map_json;
+        let before = std::mem::replace(&mut doc.drum_map_json, map_json);
+        doc.silent_rows.kit_changed(before.as_deref(), doc.drum_map_json.as_deref());
         doc.drum_view_enabled = enabled;
         let _ = self.write_session(None, None, None, None);
     }

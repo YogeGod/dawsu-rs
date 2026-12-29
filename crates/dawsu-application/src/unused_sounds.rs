@@ -4,7 +4,7 @@
 //! `data_root/removed-unused` before they go.
 
 use crate::presentation::default_mode_skin_lane;
-use crate::sweep::{KeepRules, is_kept_by_rules, map_stamps, project_texts, sweep_uses};
+use crate::sweep::{HiddenRows, KeepRules, is_kept_by_rules, map_stamps, project_texts, sweep_uses};
 use crate::{Application, layers, pending, recovery};
 use dawsu_foundation::SampleIdentity;
 use std::collections::BTreeSet;
@@ -147,7 +147,7 @@ pub fn find_unused_sounds(request: UnusedSoundsRequest) -> Result<UnusedSounds, 
             *name = name.replace('\\', "/");
         }
     }
-    let mut projects = project_texts(project_root.as_deref(), &data_root, &root, Some(&found.map));
+    let mut projects = project_texts(project_root.as_deref(), &data_root, &root, Some(&found.map), HiddenRows::All)?;
     projects.push(keysounds);
     let rules = KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &copies };
     for name in listing.into_iter().filter(|name| is_audio(name)) {

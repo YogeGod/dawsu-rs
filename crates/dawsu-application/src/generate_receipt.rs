@@ -68,6 +68,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Receipt, String> {
 }
 
 impl Receipt {
+    /// Whether it is about the difficulty with this file name.
+    pub(super) fn made(&self, name: &str) -> bool {
+        self.file_name.eq_ignore_ascii_case(name)
+    }
+
     /// The files it names, all in the mapset folder itself.
     pub(super) fn names(&self) -> impl Iterator<Item = &str> {
         std::iter::once(&self.file_name).chain(&self.mixes).map(String::as_str)

@@ -812,6 +812,8 @@ fn drum_sound_defaults_window_changes_a_default() {
     harness.get_by_label("Drum sound defaults…").click_accesskit();
     harness.run_steps(3);
     assert!(harness.state().drum_ui.setup_ui.defaults.open, "the window opens");
+    harness.get_by_label("Families").click();
+    harness.run_steps(2);
     assert!(harness.query_by_label("Reset to dawsu! defaults").is_some());
 
     // The Kick is the first sound and shows the dawsu! default; the window is drawn last.
@@ -863,6 +865,7 @@ fn drum_sound_defaults_apply_keeps_a_chosen_row_unless_replace_is_confirmed() {
     harness.get_by_label("Drum sound defaults…").click_accesskit();
     harness.run_steps(3);
     assert!(harness.state().drum_ui.setup_ui.defaults.open, "the window opens");
+    harness.get_by_label("Families").click();
     settle_jobs(&mut harness, "before Apply");
     harness.get_by_label("Apply to all drum maps").click_accesskit();
     harness.run_steps(3);

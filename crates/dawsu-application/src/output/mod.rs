@@ -13,6 +13,7 @@ use dawsu_osu_format::OsuFile;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+pub(crate) use crate::mixes::Silence;
 pub use dawsu_export::osu_diff::*;
 pub(crate) use dawsu_export::verify::VerifyExpectation;
 pub use dawsu_export::verify::{ExportFileVerificationEntry, ExportVerificationSummary, FileVerificationReport, PlannedFile, VerificationCheckItem};
@@ -22,7 +23,9 @@ pub use exported::Exported;
 pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
 pub(crate) use plan::difficulty_label;
-pub(crate) use plan::{ExportConfig, export_report, generate_report_with_options_and_format};
+#[cfg(test)]
+pub(crate) use plan::generate_report_with_options_and_format;
+pub(crate) use plan::{ExportConfig, export_report, generate_report};
 pub use plan::{generate, new_diff};
 pub use sample_notes::{FirstUse, SampleNote};
 
@@ -36,6 +39,8 @@ pub struct Source {
     pub(crate) pending: crate::pending::Pending,
     /// Persistent map of mix content SHA-256 hex -> assigned custom index.
     pub(crate) export_index_schema: std::collections::BTreeMap<String, u32>,
+    /// File names from this mapset's last direct exports. Ordinary Copy has no such record.
+    pub(crate) exported_mixes: Vec<String>,
 }
 
 impl Source {
@@ -55,6 +60,7 @@ impl Source {
             version: d.composer.history.version(),
             pending: d.pending.clone(),
             export_index_schema: d.export_index_schema.clone(),
+            exported_mixes: Vec::new(),
         }
     }
 }
@@ -304,6 +310,11 @@ impl WritePlan {
 
     /// Hard pre-write verification gate for both `WritePlan::apply` and isolated hitsound-only export.
     pub fn verify_planned_files_for_export(&self, is_hitsound_only: bool) -> Result<(), String> {
+        if let Some(root) = self.source.parent().filter(|_| !is_hitsound_only) {
+            let written: Vec<_> = self.files.iter().map(|file| file.path.as_path()).collect();
+            let slots = self.pending_snapshot.as_ref().map(crate::pending::Pending::slot_names).unwrap_or_default();
+            crate::pending::shared::check_replacements(root, self.ledger.as_ref(), &written, Some(&self.source), &self.pending, &slots)?;
+        }
         dawsu_export::verify::verify_planned_files_pre_write(&self.files, is_hitsound_only, || {
             execute::build_verification_input(
                 self.source.parent(),

@@ -70,14 +70,39 @@ pub(crate) fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result
 /// its hits, those of its last Save and its pending files. A sample file it names stays in the mapset, so restoring
 /// the copy still plays it. A copy that can't be read is an error that names the copy.
 pub(crate) fn copies_play(data_root: &Path, mapset: &Path) -> Result<Vec<SampleIdentity>, String> {
-    let mut out = Vec::new();
-    for copy in mapset_copies(data_root, mapset)? {
-        let data = &copy.checkpoint;
-        let saved = data.last_save.iter().flat_map(|save| {
-            save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
-        });
-        out.extend(data.working.hits.samples().chain(saved).cloned());
-        out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
+    Ok(mapset_copies(data_root, mapset)?.iter().flat_map(samples_of).collect())
+}
+
+fn samples_of(copy: &RecoveryCopy) -> Vec<SampleIdentity> {
+    let data = &copy.checkpoint;
+    let saved = data.last_save.iter().flat_map(|save| {
+        save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
+    });
+    let mut out: Vec<_> = data.working.hits.samples().chain(saved).cloned().collect();
+    out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
+    out
+}
+
+/// The difficulty and the samples of each recovery copy in `mapset`, leaving out the difficulties to
+/// `skip`. A copy that can't be read is an error, unless it still says that it is of another mapset.
+pub(crate) fn copies_of_others(data_root: &Path, mapset: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<Vec<(String, Vec<SampleIdentity>)>, String> {
+    let mut copies = Vec::new();
+    for path in listed(data_root) {
+        match read_listed_copies(std::iter::once(path.clone())) {
+            Ok(copy) => copies.extend(copy),
+            Err(error) if !is_of_another(&path, mapset) => return Err(error),
+            Err(_) => {}
+        }
     }
-    Ok(out)
+    let others = copies.iter().filter(|copy| in_mapset(copy, mapset) && !skip(copy.source()));
+    Ok(others.map(|copy| (copy.source().file_name().unwrap_or_default().to_string_lossy().into_owned(), samples_of(copy))).collect())
+}
+
+/// Whether a damaged copy is whole enough to name its difficulty, and that one is still there in
+/// another folder. A difficulty that is gone can have moved into `mapset`.
+fn is_of_another(path: &Path, mapset: &Path) -> bool {
+    let Ok(record) = read_record::<SourceOnly>(path) else { return false };
+    let source = record.checkpoint.source;
+    let (Ok(file), Ok(mapset)) = (source.canonicalize(), mapset.canonicalize()) else { return false };
+    source.is_absolute() && file.is_file() && file.parent().is_some_and(|folder| folder != mapset)
 }

@@ -377,3 +377,54 @@ fn slider_samples_multi_select_group_edit_inspector_and_cycle_tint() {
     );
     assert!(h.state().app.document().unwrap().composer.selected.is_empty(), "Ctrl+A while editing Slider sounds must NOT select main-timeline hitsounds");
 }
+
+/// The Drums tab shows the same Slider sounds rows as Hitsounds, and they edit there: the slide
+/// whistle with Draw and Select, the slide's sample set, and a tick. Keysounds shows none of it.
+#[test]
+fn slider_sounds_edit_in_the_drums_tab_and_stay_out_of_keysounds() {
+    let scratch = Scratch::new("kittest-slider-sounds-drums");
+    let mut h = open_slider_map(&scratch);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Drums").click();
+    h.run_steps(3);
+    super::settle_jobs(&mut h, "after opening Drums");
+    assert!(h.state().drum_view.as_ref().is_some_and(|v| v.enabled), "the Drums tab is on");
+    assert!(h.query_by_label(crate::slider_lanes::HEADER_LABEL).is_some(), "Drums shows the Slider sounds header");
+    expand_drawer(&mut h);
+    h.run_steps(2);
+
+    let hits = super::total_hits(h.state());
+    let whistle = lane_pos(&h, body_middle_ms(&h, 0), 1);
+    h.state_mut().app.set_tool(ToolKind::Draw);
+    h.run_steps(1);
+    click_now(&mut h, whistle, Modifiers::ALT);
+    assert!(h.state().app.slider_body_info(0).unwrap().whistle, "Draw + Alt+click turns the slide whistle on");
+    h.state_mut().app.set_tool(ToolKind::Select);
+    h.input_mut().time = Some(h.ctx.input(|i| i.time) + 1.0);
+    click_at(&mut h, whistle, 2);
+    assert!(!h.state().app.slider_body_info(0).unwrap().whistle, "Select + double-click turns it off");
+
+    // The slide row: select the slider, then its sample set button changes the slide.
+    let slide = lane_pos(&h, body_middle_ms(&h, 0), 0);
+    h.input_mut().time = Some(h.ctx.input(|i| i.time) + 1.0);
+    click_now(&mut h, slide, Modifiers::NONE);
+    let before = h.state().app.slider_body_info(0).unwrap().set;
+    h.get_by_label("Slide sample set").click();
+    h.run_steps(2);
+    assert_ne!(h.state().app.slider_body_info(0).unwrap().set, before, "the slide's sample set changes");
+
+    let tick_ms = h.state().app.slider_body_info(0).unwrap().tick_times_ms[0];
+    let tick = lane_pos(&h, tick_ms, 2);
+    click_now(&mut h, tick, Modifiers::NONE);
+    h.get_by_label("Custom tick index 3").click();
+    h.run_steps(2);
+    assert_eq!(h.state().app.slider_tick_override_at(tick_ms).map(|(_, index)| index), Some(3), "the tick takes its own sample");
+    assert_eq!(super::total_hits(h.state()), hits, "no drum hit was placed or removed under the drawer");
+    super::project_file::shoot(&mut h, "slider-sounds-drums");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
+    h.run_steps(5);
+    assert!(h.state().keys_mode);
+    assert!(h.query_by_label(crate::slider_lanes::HEADER_LABEL).is_none(), "Keysounds has no Slider sounds");
+}

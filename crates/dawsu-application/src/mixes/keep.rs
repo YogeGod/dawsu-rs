@@ -21,6 +21,9 @@ use std::sync::Arc;
 /// Seeds `mixes` with standard role files already staged by earlier target difficulties. Not with a
 /// blank hitnormal beside the mapper's own sound: more files at that index would change other hits.
 pub(super) fn seed_staged_roles(mixes: &mut IndexedMixes, already_staged: &[StagedMix]) {
+    for index in already_staged.iter().filter(|mix| mix.is_blank_hitnormal()).filter_map(|mix| mix.index) {
+        mixes.silence_index(index);
+    }
     let made: BTreeSet<u32> = already_staged.iter().filter(|mix| !mix.is_blank_hitnormal()).filter_map(|mix| mix.index).collect();
     let seeded: Vec<_> = already_staged
         .iter()
@@ -210,7 +213,7 @@ pub(super) fn merge(
         return Ok(mastered);
     }
     // On a circle only files mastering changed are this rule's to keep: an unchanged write's files
-    // there stay Copy's own business (`found_with_left_out_copies`).
+    // there stay Copy's own business (`earlier_roles`).
     let mastered_outputs = mastered.outputs.clone();
     let on_circle = |merged: &Merged| (merged.outputs != mastered_outputs).then(|| merged.found_at(assets, indexes, earlier_at.iter().copied())).flatten();
     let kept = mastered_unless_earlier_on_disk(
@@ -232,14 +235,14 @@ pub(super) fn merge(
 /// it. Every file that is not a default copy (the write may leave those out) is on disk there
 /// with the same bytes, and each copy's slot has no file there, so osu! plays the skin's default
 /// sound, the copy's own sound. A repeat Export then keeps its own index (and holds a copy back
-/// on it again) instead of taking a new one. `None` without a copy or when every file is a copy,
-/// and when a copy was written there before: that copy is held at a new index
+/// on it again) instead of taking a new one. With no copies, only keep files of an earlier Export.
+/// When a copy was written there before, hold that copy at a new index
 /// (`a_left_out_default_copy_never_moves_unlisted`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn found_with_left_out_copies(
+pub(super) fn earlier_roles(
     assets: &Assets,
     indexes: &IndexedMixes,
-    earlier_at: &BTreeSet<u32>,
+    roles: &super::RoleMerges<'_>,
     target: &Hitsounds,
     merge: &RoleMerge,
     merged: &Merged,
@@ -268,9 +271,23 @@ pub(super) fn found_with_left_out_copies(
         layers,
     );
     let (copies, kept): (Vec<_>, Vec<_>) = outputs.iter().zip(&probe).partition(|(_, mix)| mix.default_copy.is_some());
-    // A hit without a copy keeps today's behaviour (mix_keep.rs, owner question open).
-    if copies.is_empty() || kept.is_empty() {
+    let earlier_at = &roles.earlier_at;
+    if kept.is_empty() {
         return None;
+    }
+    if copies.is_empty() {
+        // The manifest alone is never proof: the target must still use the index, the files
+        // must match byte for byte and the same slots must still play the skin.
+        if roles.exported.is_empty() {
+            return None;
+        }
+        let ours = earlier_at.iter().copied().filter(|index| {
+            outputs.iter().all(|(set, role, ext, _)| {
+                let slot = crate::export_settings::slot_name(*set, *role);
+                roles.exported.contains(format!("{slot}{index}.{ext}").as_str())
+            })
+        });
+        return merged.found_at(assets, indexes, ours);
     }
     let kept: Vec<RoleOutput> = kept.into_iter().map(|(output, _)| output.clone()).collect();
     let mut slots = skin_slots.clone();
@@ -336,7 +353,20 @@ mod tests {
         let listing = dawsu_osu_format::list_folder(folder).unwrap();
         let Decompiled::Done(mut target) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!("decompile") };
         let mut mixes = MixFiles::default();
-        mixes.prepare_by_role(hits, &mut target, &file, &problems, folder, Path::new(""), expected.as_bytes(), &Pending::default(), true, &|| false).unwrap();
+        mixes
+            .prepare_by_role(
+                hits,
+                &mut target,
+                &file,
+                &problems,
+                folder,
+                Path::new(""),
+                expected.as_bytes(),
+                &Pending::default(),
+                &crate::SilentHitnormals::All,
+                &|| false,
+            )
+            .unwrap();
         let staged = mixes.staged.iter().map(|m| (m.path.file_name().unwrap().to_string_lossy().into_owned(), m.wav_bytes().to_vec(), m.is_reused())).collect();
         (staged, target.moments()[0].volume())
     }

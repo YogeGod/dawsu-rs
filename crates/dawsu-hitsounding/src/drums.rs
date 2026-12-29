@@ -8,11 +8,14 @@ pub use crate::drums_cradle::{
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
 pub use crate::drums_kind::{DrumKind, carry_row_colors, instrument_key};
 pub use crate::drums_kits::{
-    DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, drum_family, general_midi_drum_name, general_midi_kit, ggd_invasion, ggd_kit,
-    ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
+    DRUM_FAMILY_SOUNDS, DrumFamily, DrumSoundTable, GGD_HEADER, INSTRUMENT_KIT_PRESETS, drum_family, general_midi_drum_name, general_midi_kit, ggd_invasion,
+    ggd_kit, ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
 };
 pub use crate::drums_piece::{PieceError, clean_piece_name, same_piece};
 pub use crate::drums_render::{RenderHit, drum_render_plan, render_keys};
+pub use crate::drums_row_defaults::{
+    AUTO_DETECTED_KIT_ID, DETECTED_ROW_PREFIX, DrumRowChoices, chosen_family_lanes, clean_row_choices, default_lanes_for_rows, row_choice_for, row_choice_key,
+};
 use crate::model::{Lane, LaneSource};
 use crate::rules::{read_sample_file_name, set_word, sound_word};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};

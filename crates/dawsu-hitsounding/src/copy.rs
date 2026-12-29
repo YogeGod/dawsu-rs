@@ -11,9 +11,9 @@ use crate::decompile::{Decompiled, decompile};
 use crate::index_packing::AdditionOnlyNormal;
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, offset_for};
 use crate::model::{Hitsounds, Moment, MomentId, ObjectId, Place};
-use crate::rules::{self, MINIMUM_PLAYED_VOLUME, played_volume};
+use crate::rules::{MINIMUM_PLAYED_VOLUME, played_volume};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
-use dawsu_osu_format::{FolderIndex, OsuFile};
+use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 mod keep_volumes;
@@ -21,6 +21,7 @@ mod left_out;
 mod matching;
 mod mute;
 pub mod own_changes;
+mod silence;
 #[path = "copy_slider.rs"]
 mod slider;
 mod storyboard;
@@ -28,6 +29,7 @@ use matching::{Matches, match_moments};
 pub use matching::{MomentOutcome, MomentReport};
 use mute::mute_ends;
 use own_changes::{GaveWay, KeptChange, Merged, OwnChanges};
+use silence::Under;
 
 /// What happens to target moments the source has nothing for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +220,9 @@ pub struct CopyOptions {
     pub fallback_sound: Option<FallbackSound>,
     /// What hitnormal accompanies addition-only moments (whistle, finish, or clap without a normal).
     pub addition_only_normal: AdditionOnlyNormal,
+    /// The additions of the open difficulty that play alone. A hit with one of them and no hitnormal
+    /// gets a silent one, and `addition_only_normal` is for the other hits. `None`: it is for all.
+    pub silent_lanes: Option<BTreeSet<SampleIdentity>>,
     /// Pre-reserved custom index holding the 44-byte silent hitnormal when `addition_only_normal == Silent`.
     pub silent_normal_index: Option<u32>,
     /// Targets (indexes into the targets, in order) that keep their own volumes ([`keep_volumes`]).
@@ -256,6 +261,7 @@ impl Default for CopyOptions {
             slider_end_mute: SliderEndMuteOptions::default(),
             fallback_sound: None,
             addition_only_normal: AdditionOnlyNormal::Silent,
+            silent_lanes: None,
             silent_normal_index: None,
             keep_volumes: Vec::new(),
             own_changes: Vec::new(),
@@ -310,6 +316,8 @@ pub struct TargetPlan {
     pub merged: usize,
     /// Slider and spinner ends muted.
     pub muted: usize,
+    /// The hits that get a silent hitnormal because of a sound of `CopyOptions::silent_lanes`.
+    pub silent: HashSet<Place>,
     /// Unmuted empty slider (and optional spinner) ends eligible for muting under `slider_end_mute`.
     pub mute_candidates: usize,
     /// Unmatched target gameplay object edges given the optional fallback sound.
@@ -458,50 +466,6 @@ fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) }
 }
 
-/// Applies `AdditionOnlyNormal` when a matched moment carries only additions (whistle/finish/clap)
-/// and no hitnormal or custom sample file.
-fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: SampleSet, policy: AdditionOnlyNormal, folder: &FolderIndex) {
-    if policy == AdditionOnlyNormal::Difficulty || lanes.is_empty() {
-        return;
-    }
-    let has_normal_or_file = lanes.iter().any(|l| matches!(l, SampleIdentity::File(_) | SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
-    if has_normal_or_file {
-        return;
-    }
-    let first_addition = lanes.iter().find_map(|l| match l {
-        SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), index } => Some((*set, index.get())),
-        _ => None,
-    });
-    let Some((addition_set, add_index)) = first_addition else {
-        return;
-    };
-    match policy.resolve_normal_set(target_set, addition_set) {
-        Some(resolved_set) => {
-            lanes.insert(0, hitnormal(resolved_set, add_index));
-        }
-        None => {
-            let number = |lane: &SampleIdentity| if let SampleIdentity::Standard { index, .. } = lane { index.get() } else { 0 };
-            let from_skin = |lane: &SampleIdentity| match lane {
-                SampleIdentity::Standard { set, sound: Sound::Hit(role), index } => rules::standard_plays_skin(folder, *set, *role, index.get() as i32),
-                _ => false,
-            };
-            // Additions of the player's skin, also at a number without a file, play with its
-            // hitnormal. Custom ones are resolved during staging, with the whole mapset available.
-            if lanes.iter().all(from_skin) {
-                // They keep a number that the hitnormal can share, so the hit needs no green line of
-                // its own. For 0 and 1 that is up to the timing line it gets (`native_skin_fallback`).
-                let normal = hitnormal(target_set, add_index);
-                let shared = add_index > 1 && lanes.iter().all(|lane| number(lane) == add_index) && from_skin(&normal);
-                for lane in lanes.iter_mut().filter(|lane| !shared && number(lane) > 1) {
-                    let SampleIdentity::Standard { index, .. } = lane else { continue };
-                    *index = CustomIndex::new(0);
-                }
-                lanes.insert(0, if shared { normal } else { hitnormal(target_set, 0) });
-            }
-        }
-    }
-}
-
 /// The same sounds in another set and index, as the target's own green lines give them; additions
 /// in a set of their own (not the hitnormal's) keep it, and other lanes stay (old `Retarget`).
 fn retarget(lanes: &[SampleIdentity], set: SampleSet, index: u32) -> Vec<SampleIdentity> {
@@ -539,7 +503,6 @@ fn plan_target(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Option<TargetOutcome> {
     let CopyContext { source, source_file, folder_files, options, index } = *ctx;
-    let folder = FolderIndex::new(folder_files);
     let mut to = match decompile(target, folder_files, cancel, progress) {
         Decompiled::Done(h) => h,
         Decompiled::UnsupportedMode { mode } => return Some(TargetOutcome::UnsupportedMode { mode }),
@@ -576,15 +539,7 @@ fn plan_target(
     let mut changed_moments: HashSet<usize> = HashSet::new();
     let mut kept_from_silent = 0;
     let mut merged = 0;
-    let mut silent_normal = |lane: &SampleIdentity| {
-        if !options.never_silent_hitnormals || matches!(lane, SampleIdentity::Standard { sound, .. } if *sound != Sound::Hit(Hitsound::Normal)) {
-            return false;
-        }
-        match crate::rules::resolve_one(&crate::model::legacy_sample(lane), folder_files).plays {
-            crate::rules::Plays::BeatmapFile(file) => is_silent(&file),
-            _ => false,
-        }
-    };
+    let mut under = Under::new(options, &from, folder_files, is_silent);
 
     // What Overwrite everything gives a hit no source moment lands on.
     let plain = |i: usize| {
@@ -623,11 +578,13 @@ fn plan_target(
         let current: Vec<SampleIdentity> = m.hits().cloned().collect();
         let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
+        let landing = matched.get(&i).map_or(&[][..], Vec::as_slice);
+        let line = (target_state.set, target_state.index);
         let (lanes, volume) = match matched.get(&i) {
             found if (found.is_some() || options.mode == CopyMode::OverwriteEverything) && own.has_hit(m.place(), found.is_some()) => {
                 let muted = muted_ends.get(&i);
                 let planned = match (found, muted, options.fallback_sound) {
-                    (Some(found), ..) => own_changes::layers(found.iter().map(|&s| from[s]), options, (target_state.set, target_state.index)),
+                    (Some(found), ..) => own_changes::layers(found.iter().map(|&s| from[s]), options, line),
                     (None, Some(muted), _) => muted.clone(),
                     (None, None, Some(fallback)) => fallback.lanes().into_iter().map(|lane| (lane, fallback.clamped_volume())).collect(),
                     (None, None, None) => vec![plain(i)],
@@ -635,11 +592,12 @@ fn plan_target(
                 match own.merge(m, &planned, (!options.copy_volumes || preserve_volume) && muted.is_none()) {
                     Merged::Stays => continue,
                     Merged::Mix(layers) => {
+                        under.note(m.place(), landing, line, layers.iter().map(|(lane, _)| lane));
                         problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
                         continue;
                     }
                     Merged::Plays(mut lanes, volume) => {
-                        apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, &folder);
+                        under.complete(m.place(), landing, line, &mut lanes);
                         (lanes, volume)
                     }
                 }
@@ -659,7 +617,7 @@ fn plan_target(
                         })
                     })
                     .collect();
-                if !layers.is_empty() && layers.iter().all(|(lane, _)| silent_normal(lane)) {
+                if !layers.is_empty() && layers.iter().all(|(lane, _)| under.is_unwanted(lane)) {
                     kept_from_silent += 1;
                     continue;
                 }
@@ -680,12 +638,13 @@ fn plan_target(
                         ));
                     }
                     // Repeated lanes and incompatible gains need a sample mix.
+                    under.note(m.place(), landing, line, layers.iter().map(|(lane, _)| lane));
                     problems.push(SaveProblem { time: m.time(), place: m.place(), kind: mix_problem(&layers) });
                     continue;
                 }
                 let volume = if options.copy_volumes && !preserve_volume { layers.first().map_or(m.volume(), |(_, volume)| *volume) } else { m.volume() };
                 let mut lanes_vec = lanes.into_iter().collect::<Vec<_>>();
-                apply_addition_only_normal(&mut lanes_vec, target_state.set, options.addition_only_normal, &folder);
+                under.complete(m.place(), landing, line, &mut lanes_vec);
                 (lanes_vec, volume)
             }
             Some(sources) => {
@@ -693,7 +652,7 @@ fn plan_target(
                 let own: Vec<SampleIdentity> = s.hits().cloned().collect();
                 let mut lanes = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
                 let prev_len = lanes.len();
-                apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, &folder);
+                under.complete(m.place(), landing, line, &mut lanes);
                 let inserted_normal = lanes.len() > prev_len;
                 let volume = if !options.copy_volumes || preserve_volume {
                     m.volume()
@@ -728,7 +687,7 @@ fn plan_target(
             }
             None => continue,
         };
-        if !matched.get(&i).is_some_and(|sources| sources.len() > 1) && !lanes.is_empty() && lanes.iter().all(&mut silent_normal) {
+        if !matched.get(&i).is_some_and(|sources| sources.len() > 1) && !lanes.is_empty() && lanes.iter().all(|lane| under.is_unwanted(lane)) {
             kept_from_silent += 1;
             continue;
         }
@@ -751,6 +710,8 @@ fn plan_target(
             changed += 1;
         }
     }
+
+    let silent = under.silent;
 
     // Muting and the fallback sound also leave the mapper's own changes alone.
     let own_hits = before.iter().enumerate().filter(|(_, m)| own.keeps_hit(m.place())).map(|(i, _)| i);
@@ -816,6 +777,7 @@ fn plan_target(
         matched: matched_count,
         changed,
         muted,
+        silent,
         mute_candidates,
         kept_from_silent,
         merged,

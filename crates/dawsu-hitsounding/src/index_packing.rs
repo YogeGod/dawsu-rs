@@ -12,7 +12,7 @@
 //! sample combinations into fewer numbered sample files and assigns longest-run indices to cut
 //! redundant green lines, matching (and extending) Mapping Tools' Hitsound Studio packing.
 
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -55,6 +55,13 @@ impl AdditionOnlyNormal {
             Self::Silent => None,
         }
     }
+}
+
+/// Whether these are the sounds of a hit drawn without a hitnormal: at least one whistle, finish or
+/// clap and nothing else. A sample file named by the hit plays in the place of a hitnormal.
+pub fn only_additions<'a>(lanes: impl IntoIterator<Item = &'a SampleIdentity>) -> bool {
+    let mut lanes = lanes.into_iter().peekable();
+    lanes.peek().is_some() && lanes.all(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(role), .. } if *role != Hitsound::Normal))
 }
 
 /// Canonical 12-slot key for a custom index: `(SampleSet, Hitsound)`.

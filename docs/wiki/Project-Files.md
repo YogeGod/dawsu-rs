@@ -20,17 +20,17 @@ Open a project with **File → Open map…**, from **Recent** on the start scree
 | In a project | What happens |
 | :--- | :--- |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Saves everything into the `.dawsuhs` file. The map in osu! does not change. |
-| **Export…** | Writes to the map in osu! (see below). |
-| **File → Export more → Export to other difficulties…** | Copies the hitsounds to the other difficulties inside the project. |
+| **Export…** | Copies the hitsounds to the other difficulties inside the project. Save the project afterwards. The map in osu! does not change. |
+| **File → Export to osu!…** | Writes to the map in osu! (see below). |
 | **File → Import → Open keysound project…** | Copies the tracks of a `.dawsuks` file into the open difficulty. They are saved in the project; the `.dawsuks` file does not change. |
-| Lanes, colors, faders, effects, kit, Shared Base, volume curves | Count as unsaved work, just like hits. |
+| Lanes, colors, faders, effects, kit, Shared Base, volume curves, new sample folders | Count as unsaved work, just like hits. |
 | **Live Sync** | Is off. osu! has the map open, not the project. |
 
 After a crash, dawsu! asks when you open the project: **Continue** with the work that was never saved, or **Drop it** and open the file as it was last saved.
 
 ## Export to osu!
 
-**Export…** compares the project with the map in osu! and shows what will happen. Nothing is written until you press **Export to osu!**. dawsu! backs up every file it changes.
+**File → Export to osu!…** compares the saved project with the map in osu! and shows what will happen. Nothing is written until you press **Export to osu!**. dawsu! backs up every file it changes.
 
 The first time on another computer, dawsu! asks for the map's folder in osu!'s Songs folder. Is the map not in osu! yet? Use **Export .osz…** and open that file in osu!.
 
@@ -59,7 +59,7 @@ The first time on another computer, dawsu! asks for the map's folder in osu!'s S
 
 | In the file | Not in the file |
 | :--- | :--- |
-| Every file in the mapset folder, with the song, samples, background and storyboard | Videos. An `.osz` you make from a project has no video either, and dawsu! says so. |
+| Every file in the mapset folder, with the song, samples, background and storyboard, and your empty sample folders | Videos. An `.osz` you make from a project has no video either, and dawsu! says so. |
 | Hits, lanes, colors, volumes, effects and drum kit of every difficulty | Plug-ins, SoundFonts and stems. The project keeps their names and settings. |
 | Shared Base, volume curves and keysounds | Your preferences, shortcuts, themes and saved drum maps |
 | What dawsu! wrote with Export, so **Your changes stay** still works | Undo history and backups |

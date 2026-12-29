@@ -31,7 +31,7 @@ pub const WINDOWS: [&str; 40] = [
     "folders",
     "startScreen",
     "export",
-    "exportToDifficulties",
+    "exportToOsu",
     "saveProjectAs",
     "quickStart",
     "extendedTour",
@@ -83,7 +83,7 @@ const WITHOUT_MAP: [&str; 13] = [
 ];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
-const DOCUMENT_ROWS: [&str; 15] = [
+const DOCUMENT_ROWS: [&str; 14] = [
     "importMidi",
     "importManiaHitsounds",
     "exportOsz",
@@ -93,7 +93,6 @@ const DOCUMENT_ROWS: [&str; 15] = [
     "saveKeysoundsAs",
     "reloadInOsu",
     "export",
-    "exportToDifficulties",
     "tapRecord",
     "separateDrumsAi",
     "attachDrumStem",
@@ -278,6 +277,8 @@ pub struct Rules {
     pub undo_revert: bool,
     /// The Overview screen shows: only rows that never edit stay on (plan P3-02b § 8.1 C1).
     pub overview: bool,
+    /// A project is open, which has Export to osu!.
+    pub project: bool,
 }
 
 pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
@@ -295,6 +296,7 @@ pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
     let edit_hits = edit && !r.keys_mode && !r.overview;
     match id {
         "mapsetOverview" => !r.keys_mode,
+        "exportToOsu" => !r.busy_job && r.project,
         "cut" | "copy" | "delete" | "duplicate" | "quantize" | "repeat" | "saveSoundSet" => edit_hits && r.selection > 0,
         "editRange" => edit_hits && r.range,
         "soundSetPlacement" => edit_hits && r.placement,
@@ -335,7 +337,7 @@ const OVERVIEW_ON: &[&str] = &[
     "save",
     "saveProjectAs",
     "export",
-    "exportToDifficulties",
+    "exportToOsu",
     "exportOsz",
     "startScreen",
     "folders",
@@ -459,6 +461,8 @@ fn render_rows(
                     render_rows(ui, rows, app, checks, keys, hints, has_map, ask);
                 });
             }
+            // A map that is no project is in osu! already.
+            Row::Item { id: "exportToOsu", .. } if !checks.rules.project => {}
             // Open map… is the native file dialog here (keeps its catalogue shortcut text).
             Row::Item { id: "openMap", label, command } => {
                 let allow = enabled("openMap", has_map, &checks.rules);
@@ -728,6 +732,10 @@ mod tests {
         assert!(enabled("sharedBase", true, &Rules { busy: true, busy_job: false, ..idle }), "document rule allows open stroke");
         assert!(!enabled("sharedBase", true, &Rules { busy_job: true, ..idle }));
         assert!(enabled("export", true, &Rules { keys_mode: true, ..idle }), "document rule stays on in Keysounds");
+        let project = Rules { project: true, ..idle };
+        assert!(enabled("exportToOsu", true, &project) && enabled("exportToOsu", true, &Rules { keys_mode: true, ..project }));
+        assert!(!enabled("exportToOsu", true, &idle), "only a project has it");
+        assert!(!enabled("exportToOsu", true, &Rules { busy_job: true, ..project }), "exportToOsu off while job runs");
         assert!(enabled("exportOsz", true, &idle), "exportOsz on when map is open");
         assert!(!enabled("exportOsz", false, &idle), "exportOsz off without map");
         assert!(enabled("exportOsz", true, &Rules { keys_mode: true, ..idle }), "exportOsz stays on in Keysounds");
@@ -778,7 +786,7 @@ mod tests {
             "save",
             "saveProjectAs",
             "export",
-            "exportToDifficulties",
+            "exportToOsu",
             "exportOsz",
             "startScreen",
             "folders",
@@ -831,6 +839,7 @@ mod tests {
             active_lane_deletable: true,
             original_snapshot: true,
             undo_revert: true,
+            project: true,
             ..Rules::default()
         };
         let rows = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).map(|item| item.id);

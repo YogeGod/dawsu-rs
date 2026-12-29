@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub(crate) mod follow;
+pub(crate) mod refresh;
 
 pub(crate) const DOWNGRADE_WARNING: &str = "This project keeps separate hits within one millisecond. Older builds cannot read it. Use a copy if you downgrade.";
 
@@ -164,23 +165,8 @@ impl Recovery {
     // A verified reopen makes the editable sources the baseline, so a later
     // Save can reuse the compiled mix without staging any WAV. Carry those
     // locations forward only for the matching map and unedited moments.
-    pub(super) fn retained_mixes(&self, bytes: &[u8], base: &OsuFile, hits: &Hitsounds) -> Locations {
-        let Some(revision) = self.for_digest(&sha256_hex(bytes)) else { return Locations::new() };
-        let objects = base.hit_objects();
-        let mut recorded: Locations = revision
-            .moments
-            .iter()
-            .filter_map(|m| {
-                let line = objects.get(m.object)?.line();
-                (!m.sources.is_empty() && m.sources != m.output).then_some((line, m.node))
-            })
-            .collect();
-        for moment in hits.moments().iter().filter(|m| m.is_changed()) {
-            if let Some(key) = location(moment.place()) {
-                recorded.remove(&key);
-            }
-        }
-        recorded
+    pub(super) fn retained_mixes(&self, bytes: &[u8], hits: &Hitsounds) -> Locations {
+        self.mixed_hits(bytes, hits).into_iter().filter_map(|(_, id)| location(hits.moment(id).place())).collect()
     }
 
     /// HS rebuilds a shared circle from its separate editor times even on an
@@ -319,6 +305,12 @@ impl<'a> Assets<'a> {
 }
 
 pub(super) type Locations = std::collections::BTreeSet<(LineId, Option<usize>)>;
+
+/// The hits drawn without a hitnormal that have an object.
+pub(super) fn drawn_alone(hits: &Hitsounds) -> Locations {
+    let alone = |moment: &&Moment| dawsu_hitsounding::index_packing::only_additions(moment.hits());
+    hits.moments().iter().filter(alone).filter_map(|moment| location(moment.place())).collect()
+}
 
 pub(super) type Remapped = BTreeMap<(LineId, Option<usize>), u64>;
 

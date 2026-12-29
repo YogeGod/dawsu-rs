@@ -593,7 +593,7 @@ impl Native {
             || stems::modal(&self.stem_window)
             || bounce::modal(&self.kit_bounce, &self.key_bounce)
             || self.prefs.open
-            || self.revert.modal()
+            || revert::modal(&self.app, &self.revert)
             || self.midi_import.is_open()
             || menus::free_plugins::is_open(&ctx)
             || self.add_lane.open
@@ -993,6 +993,7 @@ impl Native {
                 original_snapshot: self.app.has_original_snapshot(),
                 undo_revert: self.app.can_undo_revert(),
                 overview: !editor,
+                project: self.app.project_file().is_some(),
             }
         };
         let menu_checks = menus::Checks {
@@ -1149,7 +1150,7 @@ impl Native {
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
                 Some(menus::Ask::Window("startScreen")) => self.go_to_songs(&ctx),
                 Some(menus::Ask::Window("export")) => self.open_export(),
-                Some(menus::Ask::Window("exportToDifficulties")) => self.export.open = true,
+                Some(menus::Ask::Window("exportToOsu")) => self.app.open_to_osu(),
                 Some(menus::Ask::Window("saveProjectAs")) => self.pick_and_save_project(),
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
                 Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),

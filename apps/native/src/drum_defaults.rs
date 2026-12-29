@@ -1,20 +1,32 @@
-//! The "Drum sound defaults" window of Drum Map Setup (R-DRUM-DEFAULTS-SETUP): the osu! hitsound
-//! each drum sound gets by default, stored in preferences, and "Apply to all drum maps". The
-//! table and the re-routing live in `dawsu-hitsounding` and `dawsu-application`; this module only
-//! draws and sends actions.
+//! The "Drum sound defaults" window of Drum Map Setup (R-DRUM-DEFAULTS-SETUP). "Current map" shows
+//! the open drum map with the default of each row. "Families" has the osu! hitsound each kind of
+//! drum gets by default and "Apply to all drum maps". The rules live in `dawsu-hitsounding` and
+//! `dawsu-application`; this module only draws and sends actions.
 
 use crate::drum_setup::sidebar_btn;
-use dawsu_application::{
-    Application,
-    drum_view::{DrumMapAction, DrumView},
-};
+use dawsu_application::{Application, drum_view::DrumView};
 use dawsu_hitsounding::drums::DrumFamily;
 use eframe::egui::{self, RichText};
+
+#[path = "drum_defaults/current.rs"]
+mod current;
+#[path = "drum_defaults/silent.rs"]
+mod silent;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefaultsTab {
+    #[default]
+    Current,
+    Families,
+    Silent,
+}
 
 /// Session state of the window.
 #[derive(Default)]
 pub struct DefaultsUi {
     pub open: bool,
+    pub tab: DefaultsTab,
+    pub current: current::CurrentUi,
     /// "Replace current assignments": Apply overwrites the rows the user chose too.
     pub replace: bool,
     /// Apply with Replace on waits for "Yes, overwrite".
@@ -28,12 +40,13 @@ const AUTOMATIC_LABEL: &str = "Automatic";
 
 /// "Drum sound defaults…" in Drum Map Setup's left pane.
 pub fn open_button(ui: &mut egui::Ui, state: &mut DefaultsUi) {
-    let open = sidebar_btn(ui, "Drum sound defaults…", 178.0, true, false)
-        .on_hover_text("Choose the osu! hitsound each drum sound gets, and apply it to all drum maps");
+    let open = sidebar_btn(ui, "Drum sound defaults…", 178.0, true, false).on_hover_text("Choose the osu! hitsound each sound of your drum map gets");
     if open.clicked() {
         state.open = true;
+        state.tab = DefaultsTab::Current;
         state.confirm_replace = false;
         state.status = None;
+        state.current = Default::default();
     }
 }
 
@@ -43,10 +56,22 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
         return;
     }
     let mut open = true;
-    let mut spec = crate::chrome::ModalSpec::new("drum-sound-defaults", "Drum sound defaults", 430.0);
+    let mut spec = crate::chrome::ModalSpec::new("drum-sound-defaults", "Drum sound defaults", 850.0);
     spec.max_height = 640.0f32.min((ctx.content_rect().height() - 36.0).max(400.0));
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
-        m.body(|ui| body(ui, app, drums, state));
+        m.body(|ui| {
+            let tabs =
+                [(DefaultsTab::Current, "Current map", true), (DefaultsTab::Families, "Families", true), (DefaultsTab::Silent, "Silent hitnormals", true)];
+            if crate::chrome::segmented_tabs(ui, &mut state.tab, &tabs) {
+                state.confirm_replace = false;
+                state.current.forget();
+            }
+            match state.tab {
+                DefaultsTab::Current => current::show(ui, app, drums, state),
+                DefaultsTab::Families => families(ui, app, drums, state),
+                DefaultsTab::Silent => silent::show(ui, app, drums),
+            }
+        });
         let mut close_now = false;
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -60,7 +85,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
     state.open = open;
 }
 
-fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut DefaultsUi) {
+fn families(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut DefaultsUi) {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing.y = 4.0;
     let intro = "The osu! hitsound each drum sound gets when Rebuild from instrument runs, a kit preset loads, + New Map makes a map, or you apply it below. \
@@ -69,7 +94,8 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
     ui.add_space(6.0);
     let table = DrumFamily::sound_table(app.drum_sound_choices());
     let mut picked: Option<(&'static str, String)> = None;
-    egui::ScrollArea::vertical().id_salt("drum-sound-defaults-rows").max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
+    let height = (ui.available_height() - 240.0).clamp(160.0, 330.0);
+    egui::ScrollArea::vertical().id_salt("drum-sound-defaults-rows").max_height(height).auto_shrink([false, true]).show(ui, |ui| {
         egui::Grid::new("drum-sound-defaults-grid").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
             for entry in DrumFamily::SOUND_DEFAULTS {
                 ui.label(RichText::new(entry.label).size(12.0));
@@ -114,10 +140,10 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
     ui.separator();
     ui.add_space(4.0);
     crate::chrome::switch_text(ui, &mut state.replace, RichText::new("Replace current assignments").size(12.0), true)
-        .on_hover_text("Off: only rows without an osu! hitsound get their default. On: every row gets its default, overwriting the hitsounds you chose.");
+        .on_hover_text("Also change rows with an assigned osu! hitsound. See Current map for a preview of this difficulty.");
     let apply = sidebar_btn(ui, "Apply to all drum maps", 178.0, !state.confirm_replace, false).on_hover_text(
-        "This difficulty's drum map (its notes move with their rows, one Undo step), the other difficulties' drum maps \
-             (backed up first; their notes stay where they are) and your saved drum maps (backed up first)",
+        "In this difficulty, notes move with their rows where possible. One Undo takes that back. \
+         Other difficulties keep their notes in place. Their drum maps and your saved drum maps are backed up first.",
     );
     if apply.clicked() {
         if state.replace {
@@ -139,26 +165,28 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
             }
         });
     }
-    if let Some(status) = &state.status {
-        let (text, color) = match status {
-            Ok(text) => (text.as_str(), p.secondary),
-            Err(text) => (text.as_str(), p.error),
-        };
-        ui.add(egui::Label::new(RichText::new(text).size(11.0).color(color)).wrap());
-    }
+    status_line(ui, state.status.as_ref());
 }
 
-/// Applies the defaults to the open difficulty's drum map, row by row through Drum Map Setup's
-/// own assign action, then to the other difficulties' drum maps and the saved drum maps.
+/// The outcome of the last Apply.
+fn status_line(ui: &mut egui::Ui, status: Option<&Result<String, String>>) {
+    let p = crate::theme::palette();
+    let (text, color) = match status {
+        Some(Ok(text)) => (text, p.secondary),
+        Some(Err(text)) => (text, p.error),
+        None => return,
+    };
+    ui.add(egui::Label::new(RichText::new(text).size(11.0).color(color)).wrap());
+}
+
+/// Applies the defaults to the open difficulty's drum map, then to the other difficulties' drum
+/// maps and the saved drum maps.
 fn apply_all(app: &mut Application, drums: &mut DrumView, replace: bool) -> Result<String, String> {
-    let mut rows = 0;
-    if let (Some(map), Some(mut kit)) = (app.document().map(|d| d.path.clone()), drums.active_map(app).cloned()) {
-        for index in app.apply_drum_sound_defaults(&mut kit, replace) {
-            let lane_key = kit.rows[index].lane.clone();
-            drums.apply_action_and_sync(app, &map, DrumMapAction::AssignRow { row_index: index, lane_key })?;
-            rows += 1;
-        }
-    }
+    // The drum map of Default Hitsounding is a fixed one with osu!'s own 12 sounds.
+    let rows = match app.document().map(|d| d.path.clone()).filter(|_| !app.default_hitsound_mode()) {
+        Some(map) => drums.apply_defaults_here(app, &map, replace)?,
+        None => 0,
+    };
     let others = drums.apply_sound_defaults_to_other_difficulties(app, replace)?;
     let maps = app.apply_drum_sound_defaults_to_library(replace)?;
     Ok(status_text(rows, others, maps))

@@ -159,9 +159,6 @@ pub enum HeaderRow {
         name: String,
         index: Option<usize>,
     },
-    /// An unfolded kit piece above its sounds' lanes (an index into `Lanes::pieces`). It shows their
-    /// hits and takes none: drawing goes to the lanes under it.
-    Piece(usize),
     /// A label row with no lane: "Other lanes in this map" above the lanes with hits that default
     /// hitsound mode or the drum map does not list (build 3 findings 73, 40).
     Divider,
@@ -182,6 +179,10 @@ impl crate::timeline::Lanes {
 
     pub(crate) fn name_tip(&self, ui: &mut eframe::egui::Ui, row: &crate::timeline::Row) {
         ui.label(&row.name);
+        // An unfolded drum's lane has the drum's name; the tip says which sound it plays.
+        if let Some(sound) = row.main_sound_name().filter(|sound| *sound != row.name) {
+            ui.label(sound);
+        }
         if self.is_rendered(row) {
             ui.label(crate::timeline_info_line::RENDERED_TIP);
         }
@@ -197,9 +198,10 @@ impl crate::timeline::Lanes {
     }
 
     /// The layers of the folded families, each with the main lane that shows its hits, as scene rows.
+    /// An unfolded kit piece's lane has only its main sound's hits.
     pub(crate) fn folded(&self, scene: &SceneSnapshot) -> Vec<(usize, usize)> {
         let mut folded = Vec::new();
-        for main in self.rows.iter().filter(|row| row.family_head) {
+        for main in self.rows.iter().filter(|row| row.family_head && (row.piece.is_none() || row.is_folded_piece())) {
             let layers = scene.lanes.iter().enumerate().filter(|(row, lane)| *row != main.scene_row && main.member_colour_keys.contains(&lane.colour_key));
             folded.extend(layers.map(|(row, _)| (row, main.scene_row)));
         }

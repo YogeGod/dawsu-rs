@@ -1,5 +1,4 @@
-//! The browser's folder tree, built from an index's `rel_path`s (no second disk scan). Only
-//! folders that hold audio, at any depth, appear.
+//! The browser's folder tree, built from what an index's scan found (no second disk scan).
 
 use crate::index::MediaSampleEntry;
 use crate::query::compare_names;
@@ -32,8 +31,14 @@ impl FolderNode {
     }
 }
 
-/// Builds the folder tree of `entries`. Backslashes in a `rel_path` count as separators.
+/// The folder tree of `entries`: only folders that hold audio, at any depth.
 pub fn folder_tree(entries: &[MediaSampleEntry]) -> FolderNode {
+    folder_tree_with(entries, &[])
+}
+
+/// The folder tree of `entries` and of the `folders` on disk, empty ones included
+/// (`MediaPoolIndex::folders`). Backslashes in a `rel_path` count as separators.
+pub fn folder_tree_with(entries: &[MediaSampleEntry], folders: &[String]) -> FolderNode {
     let mut root = FolderNode::default();
     for entry in entries {
         let rel = entry.rel_path.replace('\\', "/");
@@ -42,20 +47,25 @@ pub fn folder_tree(entries: &[MediaSampleEntry]) -> FolderNode {
         parts.pop(); // the file name
         let mut node = &mut root;
         for part in parts {
-            let idx = match node.children.iter().position(|c| c.name.eq_ignore_ascii_case(part)) {
-                Some(i) => i,
-                None => {
-                    let path = if node.path.is_empty() { part.to_string() } else { format!("{}/{part}", node.path) };
-                    node.children.push(FolderNode { name: part.to_string(), path, ..FolderNode::default() });
-                    node.children.len() - 1
-                }
-            };
-            node = &mut node.children[idx];
+            node = child(node, part);
             node.file_count += 1;
         }
     }
+    for folder in folders {
+        folder.split('/').filter(|part| !part.is_empty()).fold(&mut root, child);
+    }
     sort(&mut root);
     root
+}
+
+/// The subfolder `name` of `node`, added when it is not there yet.
+fn child<'a>(node: &'a mut FolderNode, name: &str) -> &'a mut FolderNode {
+    let idx = node.children.iter().position(|c| c.name.eq_ignore_ascii_case(name)).unwrap_or_else(|| {
+        let path = if node.path.is_empty() { name.to_string() } else { format!("{}/{name}", node.path) };
+        node.children.push(FolderNode { name: name.to_string(), path, ..FolderNode::default() });
+        node.children.len() - 1
+    });
+    &mut node.children[idx]
 }
 
 fn sort(node: &mut FolderNode) {
@@ -83,5 +93,17 @@ mod tests {
         assert_eq!(tree.find("Ü-Pack").unwrap().file_count, 1);
         assert!(tree.find("missing").is_none());
         assert_eq!(tree.find("").unwrap().file_count, 7);
+    }
+
+    #[test]
+    fn folders_without_samples_are_in_the_tree_with_none_counted() {
+        let entries = [dated("Kicks/a.wav", 0)];
+        let folders = ["Empty", "Empty/Deep", "Kicks", "Kicks/old"].map(String::from);
+        let tree = folder_tree_with(&entries, &folders);
+        assert_eq!(tree.file_count, 1);
+        assert_eq!(tree.children.iter().map(|c| (c.path.as_str(), c.file_count)).collect::<Vec<_>>(), [("Empty", 0), ("Kicks", 1)]);
+        assert_eq!(tree.find("Empty/Deep").unwrap().file_count, 0);
+        assert_eq!(tree.find("Kicks/old").unwrap().path, "Kicks/old");
+        assert_eq!(folder_tree_with(&[], &folders).children.len(), 2, "also with no sample at all");
     }
 }

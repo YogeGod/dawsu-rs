@@ -16,7 +16,7 @@ pub use dawsu_audio::add_wav_title;
 pub use pack_publish::PackReview;
 #[path = "pack_takes.rs"]
 mod pack_takes;
-use dawsu_hitsounding::drums::{DrumAudio, DrumFamily, DrumMap, DrumRow};
+use dawsu_hitsounding::drums::{DrumAudio, DrumFamily, DrumMap, DrumRow, DrumSoundTable, default_lanes_for_rows};
 use dawsu_hitsounding::rules::sample_file_name;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -111,6 +111,11 @@ fn pack_target(target: SampleIdentity) -> Option<SampleIdentity> {
 /// already took (an alias) starts on Skip, so one file is not layered by accident; a row
 /// without a note is always Skip.
 pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, String>) -> Vec<PackRow> {
+    pack_rows_with(map, &DrumFamily::sound_table(choices))
+}
+
+/// [`pack_rows`] with the user's defaults for single rows too.
+fn pack_rows_with(map: &DrumMap, table: &DrumSoundTable) -> Vec<PackRow> {
     let lanes: Vec<Option<SampleIdentity>> =
         map.rows.iter().map(|row| row.slot.as_deref().or(row.lane.as_deref()).map(crate::drum_preset_jobs::slot_identity).and_then(pack_target)).collect();
     let mut taken: HashSet<SampleIdentity> = HashSet::new();
@@ -124,10 +129,7 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
         taken.insert(lane.clone());
     }
     let without: Vec<usize> = (0..map.rows.len()).filter(|&i| lanes[i].is_none() && map.rows[i].midi_note.is_some()).collect();
-    let names: Vec<_> = without.iter().map(|&i| map.rows[i].drum_name()).collect();
-    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
-    let table = DrumFamily::sound_table(choices);
-    let defaults = DrumFamily::osu_lanes_with(&names, &taken, &table);
+    let defaults = default_lanes_for_rows(map, &without, &taken, table);
     let mut seen: HashSet<SampleIdentity> = HashSet::new();
     map.rows
         .iter()
@@ -463,7 +465,7 @@ impl Application {
     /// Hitsounds mode too).
     pub fn vst3_pack_rows(&self, drums: &crate::drum_view::DrumView) -> Option<(String, Vec<PackRow>)> {
         let (map, _) = drums.rows_even_when_off(self)?;
-        Some((map.name.clone(), pack_rows(map, &self.shell.preferences.drum_sound_defaults)))
+        Some((map.name.clone(), pack_rows_with(map, &self.drum_sound_table())))
     }
 
     /// Renders the pack on the sample preset worker through the loaded Drum VST3; the outcome is

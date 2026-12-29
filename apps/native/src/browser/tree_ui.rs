@@ -1,5 +1,5 @@
-//! The folder tree: where browsing starts (the place's root) and the folders under it that hold
-//! audio, folded until opened. Picking a folder shows its samples (and its subfolders' samples
+//! The folder tree: where browsing starts (the place's root) and the folders under it, folded
+//! until opened. Picking a folder shows its samples (and its subfolders' samples
 //! unless "This folder only" is on).
 
 use dawsu_application::media_pool_wave::FolderNode;

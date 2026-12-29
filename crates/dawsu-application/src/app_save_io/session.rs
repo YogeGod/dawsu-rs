@@ -330,7 +330,8 @@ impl Application {
         }
         // Until a Save the map on disk plays the old version of a sound. The project then keeps the
         // fader and effects of that one, also when an unsaved edit has a new version.
-        let on_disk = if saved_slots.is_some() { document.composer.hitsounds() } else { &document.written };
+        let is_save = saved_slots.is_some();
+        let on_disk = if is_save { document.composer.hitsounds() } else { &document.written };
         let mut settings = project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
@@ -387,8 +388,10 @@ impl Application {
                     .or_else(|| self.plugins.drum_vst_saved.clone())
                     .or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.drum_vst.clone()))
             }),
-            drum_map_json: document.drum_map_json.clone(),
+            // The rows go to their new lanes with the Save that writes the hits there.
+            drum_map_json: if is_save { document.drum_map_json.clone() } else { document.unsaved_lanes.as_on_disk(document.drum_map_json.as_deref()) },
             drum_view_enabled: document.drum_view_enabled,
+            silent_rows: document.silent_rows.to_save(),
             mixer_fx: self.mixer_fx_to_save(on_disk),
             drum_stem_path: match &self.playback.drum_stem_path {
                 Some(path) => Some(path.to_string_lossy().into_owned()),

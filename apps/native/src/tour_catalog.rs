@@ -421,7 +421,7 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             target: TourTarget::RibbonSnap,
             side: CardSide::Below,
             title: "Beat Snap Slider, Custom Divisors & Objects Snap",
-            body: "Slide through 1/1 to 1/16 snap stops or open the menu for triplets and custom divisors up to 1/64. Toggle Grid to Objects to snap hits directly onto hit circles, slider heads, repeats, and tails, even unsnapped ones.".into(),
+            body: "Drag the Snap slider or click Triplets beside it for 1/6. Click again for 1/4. The menu has custom divisors up to 1/64. Switch Grid to Objects to snap to circles, slider heads, repeats and tails.".into(),
             slug: "ext-11-snap-objects",
             stage: TourStage::editor(true, true),
         },

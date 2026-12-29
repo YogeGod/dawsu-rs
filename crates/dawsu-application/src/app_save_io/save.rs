@@ -100,7 +100,7 @@ impl Application {
                 .document
                 .as_ref()
                 .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
-            || self.shell.preferences.silent_hitnormals != review.plan.silent_hitnormals;
+            || self.silent_hitnormals() != review.plan.silent_hitnormals;
         let keysounds_changed =
             review.keysound.as_ref().is_some_and(|(_, revision)| self.keysound.keysound_history.revision != *revision || !self.has_dirty_keysounds());
         let refused = [
@@ -233,10 +233,13 @@ impl Application {
         });
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
-        let silent_hitnormals = self.shell.preferences.silent_hitnormals;
+        let silent_hitnormals = self.silent_hitnormals();
         let beat_divisor_override =
             self.plugins.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
+        if let Some(d) = &mut self.doc_session.document {
+            d.unsaved_lanes.save_starts();
+        }
         // A question about the Save before this one goes, and what that one knew comes along.
         let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
         let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
@@ -311,8 +314,13 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound, last_saves }
+                let others = (!pending.is_empty()).then(|| pending.others().clone());
+                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound, last_saves, others }
             });
+            // Replaced again, a refused sound goes by the mapset as it is now.
+            if result.is_err() && !pending.is_empty() {
+                pending.others().look();
+            }
             let job = if review {
                 JobResult::SaveCheck { document_generation, version, path, hs, result: result.map(Box::new), diagnostics }
             } else {
@@ -375,6 +383,7 @@ impl Application {
         };
         let source = output::Source::from_document(d);
         let timeline = source.path.clone();
+        self.save_export.output_silent = Some(self.silent_hitnormals());
         self.save_export.output_problems.clear();
         self.save_export.output_problem_revision = Some((source.version, d.hs_mode));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -403,11 +412,11 @@ impl Application {
     pub fn generate_with_options(&mut self, include_slider_audio: bool, auto_fix_staged_mixes: bool) {
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
-        let silent = self.shell.preferences.silent_hitnormals;
+        let silent = self.silent_hitnormals();
         let settings = self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone());
         let projects = self.doc_session.project_root.clone();
         self.review_job(move |source, cancel, diagnostics, progress| {
-            let mut plan = output::generate_report_with_options_and_format(
+            let mut plan = output::generate_report(
                 &source,
                 &defaults,
                 settings.as_ref(),
@@ -415,7 +424,7 @@ impl Application {
                 include_slider_audio,
                 auto_fix_staged_mixes,
                 crate::MixFormat::Wav16,
-                silent.then_some(&[]),
+                output::Silence::by_sounds(&silent),
                 &|| cancel.load(Ordering::Relaxed),
                 diagnostics,
                 progress,
@@ -444,8 +453,9 @@ impl Application {
     pub fn copy_hitsounds(&mut self, targets: Vec<PathBuf>, options: dawsu_hitsounding::copy::CopyOptions) {
         let defaults = self.shell.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
-        let addition_only_normal = self.addition_only_normal(options.addition_only_normal);
-        let options = dawsu_hitsounding::copy::CopyOptions { addition_only_normal, ..options };
+        let silent = self.silent_hitnormals();
+        let addition_only_normal = silent.policy(options.addition_only_normal);
+        let options = dawsu_hitsounding::copy::CopyOptions { addition_only_normal, silent_lanes: silent.lanes(), ..options };
         self.review_job(move |source, cancel, diagnostics, progress| {
             let mut plan = output::copy_report(&source, &defaults, &targets, &options, &|| cancel.load(Ordering::Relaxed), diagnostics, progress)?;
             if clean_redundant_greenlines {
@@ -478,6 +488,13 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        // Only Copy and Generate write hits that the choice decides on.
+        let decides = plan.generated.is_some() || !plan.targets.is_empty();
+        if decides && self.save_export.output_silent.as_ref().is_some_and(|silent| *silent != self.silent_hitnormals()) {
+            self.shell.error = Some("The Silent hitnormals setting changed since this review. Prepare the output again.".into());
+            self.bump_view_revision();
+            return;
+        }
         crate::default_copies::review::put_back(&mut plan, &copies);
         self.write_reviewed(plan, backups, None);
     }
@@ -490,6 +507,16 @@ impl Application {
         self.jobs.busy = true;
         self.shell.status = "Writing reviewed output…".into();
         self.bump_view_revision();
+        // The next Save puts what this writes into the project file. A project that can't note
+        // that down is not written.
+        if let Err(error) = self.project_save_starts() {
+            let refused = match plan.starter {
+                Some(_) => JobResult::Created(self.document_generation(), cancel, Err(error)),
+                None => JobResult::Output(Err(error)),
+            };
+            let _ = send.send(refused);
+            return;
+        }
         let project_root = self.doc_session.project_root.clone();
         if plan.starter.is_some() {
             let generation = self.document_generation();
@@ -504,6 +531,7 @@ impl Application {
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.save_export.export.publishing = published.clone();
         let data = self.shell.data_root.clone();
+        let others = self.document().filter(|document| !document.pending.is_empty()).map(|document| document.pending.others().clone());
         std::thread::spawn(move || {
             let result = crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), direct).map(|(count, cleanup)| {
                 // Copy and Generate can reuse files that Direct Export still owns.
@@ -522,6 +550,9 @@ impl Application {
                 }
                 (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema, cleanup)
             });
+            if let Some(others) = others.filter(|_| result.is_err()) {
+                others.look();
+            }
             let _ = send.send(JobResult::Output(result));
         });
     }

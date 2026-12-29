@@ -26,14 +26,19 @@ pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
             "Saves your hitsounds in {diff} and your keysounds in dawsu!'s own file. Other difficulties change only when \"Also export to my difficulties\" is on."
         ));
     }
+    if id == "export" && ctx.project {
+        return Some(
+            "Copies hitsounds into the other difficulties of the project, with a preview and automatic backups. The map in osu! stays as it is.".into(),
+        );
+    }
     static_hover(id).map(str::to_string)
 }
 
-/// The tooltips of [`enabled_hover`] that are the same for every map: all but "save".
+/// The tooltips of [`enabled_hover`] for a map: all but "save".
 fn static_hover(id: &str) -> Option<&'static str> {
     let text = match id {
-        "export" => "Copies hitsounds into other difficulties with a preview and automatic backups. In a project, it writes to the map in osu!.",
-        "exportToDifficulties" => "Copies the hitsounds of this difficulty into the other ones.",
+        "export" => "Copies hitsounds into other difficulties with a preview and automatic backups.",
+        "exportToOsu" => "Writes the saved project into the map in osu!. It first shows what changes there, and makes backups.",
         "saveProjectAs" => "Puts the whole map and everything dawsu! knows about it in one .dawsuhs file. The map in osu! stays as it is.",
         "exportOsz" => "Packages the saved mapset folder into a .osz archive for sharing or upload.",
         "exportMidi" => "Exports the open difficulty's hitsounds to a standard .mid file.",
@@ -154,6 +159,7 @@ mod tests {
         for id in [
             "save",
             "export",
+            "exportToOsu",
             "exportOsz",
             "exportMidi",
             "copyHitsounds",
@@ -182,6 +188,17 @@ mod tests {
         assert_eq!(enabled_hover("save", &ctx(true, None, &rules)).unwrap(), format!("Saves your hitsounds in the open difficulty {others}"));
         let project = HintContext { project: true, ..map };
         assert_eq!(enabled_hover("save", &project).unwrap(), "Saves everything in the project file. The map in osu! stays as it is.");
+    }
+
+    #[test]
+    fn the_tooltips_of_both_exports_say_where_they_write() {
+        let rules = Rules { project: true, ..Rules::default() };
+        let map = ctx(true, None, &rules);
+        assert!(!enabled_hover("export", &map).unwrap().contains("project"));
+        let project = HintContext { project: true, ..map };
+        let inside = enabled_hover("export", &project).unwrap();
+        assert!(inside.contains("difficulties of the project") && inside.contains("The map in osu! stays as it is."), "{inside}");
+        assert!(enabled_hover("exportToOsu", &project).unwrap().contains("into the map in osu!"));
     }
 
     #[test]

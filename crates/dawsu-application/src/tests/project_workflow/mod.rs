@@ -11,16 +11,20 @@ mod editor_session;
 mod export_on_save;
 mod generate_and_lanes;
 mod keep_my_edits;
+mod listen_saved;
 mod ordinary_lane_restart;
 mod osu_saved;
 mod pending_files;
 mod publish;
 mod renamed;
+mod sample_remix;
 mod satellites_clean;
 mod save_left_out;
 mod save_recovery;
 mod silent_normal;
+mod silent_selected;
 mod silent_switch;
+mod slot_remix;
 mod starter_and_gain_recovery;
 /// HS mode: the circle needs a sample mix of two files, which Save renders; the slider's tail
 /// asks for a soft and a drum clap, a mix whose index needs a green line that has no room there.
@@ -68,7 +72,7 @@ fn prepare(
             project,
             review: false,
             clean_redundant_greenlines: false,
-            silent_hitnormals: true,
+            silent_hitnormals: Default::default(),
             beat_divisor_override: None,
         },
         &|| false,

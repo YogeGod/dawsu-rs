@@ -267,6 +267,27 @@ impl VolumeCurvesState {
         }
     }
 
+    /// A difficulty was deleted, and its curve in the file with it. Written again when it was here
+    /// too: a load that ran meanwhile, or Undo, must not bring it back.
+    fn forget(&mut self, diff: &Path) {
+        if diff.parent() != Some(self.folder.as_path()) {
+            return;
+        }
+        if self.load.is_some() {
+            let folder = self.folder.clone();
+            self.reset(&folder);
+            return;
+        }
+        let Some(key) = curve_key(diff) else { return };
+        let mut forgot = false;
+        for curves in std::iter::once(&mut self.curves).chain(&mut self.history).chain(&mut self.redo) {
+            forgot |= curves.remove(&key).is_some();
+        }
+        if forgot {
+            self.revision += 1;
+        }
+    }
+
     fn start_load(&mut self, projects_root: PathBuf) {
         let folder = self.folder.clone();
         let earlier = std::mem::take(&mut self.pending);
@@ -361,6 +382,12 @@ pub(crate) fn path_as_is(projects_root: &Path, folder: &Path) -> PathBuf {
 pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Vec<u8>> {
     let Loaded::Curves(mut curves) = parse(bytes) else { return None };
     if rename_row(&mut curves, &old.to_lowercase(), &new.to_lowercase()) { encode(&curves).ok() } else { None }
+}
+
+/// The file `bytes` without the curve of one difficulty. `None` when it has none.
+pub(crate) fn without_difficulty(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut curves = parse(bytes).into_result()?;
+    if curves.remove(&name.to_lowercase()).is_some() { encode(&curves).map(Some) } else { Ok(None) }
 }
 
 #[derive(Serialize)]
@@ -528,6 +555,10 @@ impl Application {
             vc.group = group;
             self.bump_view_revision();
         }
+    }
+
+    pub(crate) fn forget_volume_curve(&mut self, diff: &Path) {
+        self.jobs.async_jobs.mapset_overview.volume_curves.forget(diff);
     }
 
     /// Called once per overview poll: starts the load when the panel is visible, receives the

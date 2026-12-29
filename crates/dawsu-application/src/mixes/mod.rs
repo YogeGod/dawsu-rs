@@ -32,10 +32,10 @@ pub use dawsu_export::MixFormat;
 pub(crate) use dawsu_export::mix_index::{mix_place, name_is_reserved, replace_moment_with_volume};
 pub(crate) use dawsu_export::mixdown::MIX_PREFIX as PREFIX;
 pub(crate) use publish::{check_for_archive, occupied_indexes, publish, reserve_folder_names, reserved_mix_names};
-pub(crate) use silent::numbered_hitnormals;
+pub(crate) use silent::{Rule, Silence, needs_only_blank, numbered_hitnormals};
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
-pub(crate) use stage::{StageFailure, needs_only_blank, stage_in_file_with_options};
+pub(crate) use stage::{StageFailure, stage_in_file_with_options};
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
     dawsu_hitsounding::compile::problem_is_mixable(problem, placement)
@@ -152,15 +152,15 @@ impl StagedMix {
     /// A pending file a Save writes as it is, checked by its name when published. With
     /// `overwrite = true`, allows an intentional in-place replacement of an existing mapset slot
     /// file (e.g. assigning a sample to a drum lane).
-    /// Recovered replacements are authorized against the file from the
-    /// autosave. Neither Save nor a target copy may adopt a newer file.
+    /// A replacement is authorized against the file it was made to replace,
+    /// also after a restart. Neither Save nor a target copy may adopt a newer file.
     pub(crate) fn checked_pending(root: &Path, pending: &Pending, name: &str, bytes: Vec<u8>, overwrite: bool) -> Result<Self, String> {
         let mix = Self::pending_with_overwrite(root, name, bytes, overwrite);
         if !mix.is_reused()
             && let Some(before) = pending.get(name).and_then(|file| file.recovered_before.as_ref())
             && &mix.overwrite_digest != before
         {
-            return Err(format!("{name} changed since autosave. Kept the newer file."));
+            return Err(format!("{name} changed since autosave or since you replaced it here. Kept the newer file."));
         }
         Ok(mix)
     }
@@ -297,15 +297,16 @@ pub(crate) fn stage_timed_copy_with_options(
     Ok(())
 }
 
-pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<SampleSet>);
+/// Sounds and, without a hitnormal among them, its set and whether it is silent.
+pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<(SampleSet, bool)>);
 
 /// What per-role merging remembers across one difficulty's moments: identical layers share one index.
 #[derive(Default)]
 pub(super) struct RoleMerges<'l> {
-    /// Whether a hit without a hitnormal gets a blank one.
-    silent: bool,
-    /// Hitnormals that other difficulties of the same write will play.
-    others: &'l [SampleIdentity],
+    /// Which hits without a hitnormal get a blank one.
+    silence: Silence<'l>,
+    /// The hitnormals that the hits mixed so far play: no blank may take their name.
+    heard: BTreeSet<SampleIdentity>,
     blanks: Option<silent::Blanks>,
     /// Which hitnormals of the target are blank files.
     blank_normals: HashMap<SampleIdentity, bool>,
@@ -314,6 +315,8 @@ pub(super) struct RoleMerges<'l> {
     pub(super) sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
     /// Where Copy and Generate find an earlier write's files that mastering would now re-make.
     pub(super) earlier_at: BTreeSet<u32>,
+    /// A target circle can keep a complete set of identical files from an earlier Export.
+    pub(super) exported: BTreeSet<&'l str>,
     /// Files earlier targets of the same write staged (Copy and Export into several difficulties).
     pub(super) already_staged: &'l [StagedMix],
 }
@@ -555,7 +558,7 @@ mod tests {
             false,
             crate::export_manifest::SingleSampleFormat::default(),
             &BTreeMap::new(),
-            Some(&[]),
+            Silence::by_sounds(&crate::SilentHitnormals::All),
             &|| false,
         )
         .unwrap();

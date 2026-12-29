@@ -223,6 +223,7 @@ impl Application {
             save_export: SaveExportState {
                 output_review: None,
                 output_copies: Default::default(),
+                output_silent: None,
                 export: export::Slot::default(),
                 on_save: None,
                 saves: Default::default(),

@@ -1,6 +1,8 @@
+use super::lane_moves::LaneMove;
+use super::lane_plan::LanePlan;
 use super::rebuild_parts::{Restrike, restrike};
 use super::{Application, DrumMap, DrumView, Kit, RebuildKitItem, RebuildKitPreview, write_dawsudrum};
-use dawsu_hitsounding::drums::read_dawsudrum;
+use dawsu_hitsounding::{Hitsounds, drums::read_dawsudrum};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) type KitSteps = BTreeMap<u64, KitStep>;
@@ -10,11 +12,33 @@ pub(crate) struct KitStep {
     label: &'static str,
     before: Option<Kit>,
     after: Kit,
-    /// Only the rows' order and pieces changed.
-    layout_only: bool,
+    puts: Puts,
+    /// The rows that moved together with their hits.
+    moves: Vec<LaneMove>,
+}
+
+impl KitStep {
+    /// The rows that a recovery copy brought back with its hits.
+    pub(super) fn restored(before: DrumMap, after: DrumMap, enabled: bool) -> Self {
+        let moves = LaneMove::between(&before, &after);
+        let kit = |preset| Kit { preset, enabled, auto_detected: false };
+        Self { label: RESTORED, before: Some(kit(before)), after: kit(after), puts: Puts::Lanes, moves }
+    }
+}
+
+/// What Undo and Redo of a step put back.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Puts {
+    Kit,
+    /// Only the rows' order and pieces.
+    Layout,
+    /// Only the lanes of the rows whose lane changed.
+    Lanes,
 }
 
 const STEP: &str = "Rebuild drum map";
+/// The step that puts the hits of a recovery copy in the opened difficulty.
+pub(crate) const RESTORED: &str = "Restore recovery copy";
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum RebuildMode {
@@ -98,33 +122,72 @@ impl DrumView {
 impl Application {
     /// An Undo step for a rebuilt drum map, with the hits that change their velocity with it.
     pub(super) fn record_kit_step(&mut self, before: Option<Kit>, after: Kit, restrikes: &[Restrike]) {
-        self.push_kit_step(KitStep { label: STEP, before, after, layout_only: false }, restrikes);
+        let edit = |hits: &mut Hitsounds| {
+            restrike(hits, restrikes);
+            Ok(())
+        };
+        let _ = self.push_kit_step(KitStep { label: STEP, before, after, puts: Puts::Kit, moves: Vec::new() }, !restrikes.is_empty(), edit);
     }
 
     /// An Undo step for a new order or grouping of the drum rows. Undo puts back only these, so a
     /// row renamed or reassigned since keeps that.
     pub(super) fn record_layout_step(&mut self, label: &'static str, before: Kit, after: Kit) {
-        self.push_kit_step(KitStep { label, before: Some(before), after, layout_only: true }, &[]);
+        let _ = self.push_kit_step(KitStep { label, before: Some(before), after, puts: Puts::Layout, moves: Vec::new() }, false, |_| Ok(()));
     }
 
-    fn push_kit_step(&mut self, step: KitStep, restrikes: &[Restrike]) {
+    /// One Undo step for rows that go to other osu! hitsounds, with their hits. Undo puts back only
+    /// these rows' lanes. When the hits can't move, nothing changes.
+    pub(super) fn record_lane_step(&mut self, label: &'static str, before: Kit, after: Kit, plan: &LanePlan) -> Result<(), String> {
+        let Some(doc) = self.doc_session.document.as_mut() else { return Err("Open a difficulty first.".into()) };
+        let new = plan.new_lanes();
+        // Undo keeps the lane numbers of the editor, so every state has the lanes. They are hidden
+        // where they were not there.
+        doc.composer.history.update_external(|hits| {
+            for lane in &new {
+                if hits.lane(lane).is_none() {
+                    hits.ensure_virtual_lane(lane);
+                    hits.set_lane_hidden(lane, true);
+                }
+            }
+        });
+        for lane in new {
+            if !doc.composer.lanes.contains(&lane) {
+                doc.composer.lanes.push(lane);
+            }
+        }
+        // Rows that take no hits along are right in the session file at once.
+        let moves = if plan.changes_hits() { LaneMove::between(&before.preset, &after.preset) } else { Vec::new() };
+        let step = KitStep { label, before: Some(before), after, puts: Puts::Lanes, moves: moves.clone() };
+        self.push_kit_step(step, plan.changes_hits(), |hits| plan.apply(hits))?;
+        if let Some(doc) = self.doc_session.document.as_mut() {
+            doc.unsaved_lanes.add(moves);
+        }
+        self.drop_moved_selection();
+        Ok(())
+    }
+
+    /// Hits that moved to another lane are no longer selected.
+    pub(crate) fn drop_moved_selection(&mut self) {
         let Some(doc) = self.doc_session.document.as_mut() else { return };
+        let moments = doc.composer.history.document().moments();
+        doc.composer.selected.retain(|hit| moments.get(hit.moment).is_some_and(|moment| moment.has_hit(&hit.lane)));
+    }
+
+    fn push_kit_step(&mut self, step: KitStep, affects_save: bool, edit: impl FnOnce(&mut Hitsounds) -> Result<(), String>) -> Result<(), String> {
+        let Some(doc) = self.doc_session.document.as_mut() else { return Ok(()) };
         if step.before.as_ref().is_some_and(|k| k.preset == step.after.preset && k.enabled == step.after.enabled) {
-            return;
+            return Ok(());
         }
         let h = &mut doc.composer.history;
-        let edit = |hits: &mut dawsu_hitsounding::Hitsounds| {
-            restrike(hits, restrikes);
-            Ok(())
-        };
-        if h.apply::<(), ()>(step.label, !restrikes.is_empty(), edit).is_err() {
-            return;
+        if h.apply(step.label, affects_save, edit).is_err() {
+            return Err("The hits could not move, so nothing was changed.".into());
         }
         let key = h.evicted() + h.position() as u64;
         doc.kit_steps.retain(|&step, _| step > h.evicted() && step < key);
         doc.slot_overwrite_history.remove(&key);
         doc.drum_history.remove(&key);
         doc.kit_steps.insert(key, step);
+        Ok(())
     }
 
     pub(crate) fn restore_kit_step(&mut self, key: u64, redo: bool) {
@@ -139,23 +202,42 @@ impl Application {
         // An arrangement belongs to its own drum map. Imported maps can have the same ids, so the
         // name tells them apart.
         let other_map = |map: &DrumMap| map.name != step.after.preset.name;
-        if step.layout_only && current.as_ref().is_some_and(other_map) {
+        if step.puts != Puts::Kit && current.as_ref().is_some_and(other_map) {
             return;
         }
         let mut kit = if redo { Some(step.after.clone()) } else { step.before.clone() };
-        if step.layout_only
+        if step.puts != Puts::Kit
             && let (Some(kit), Some(current)) = (&mut kit, current)
         {
-            kit.preset = arranged_as(current, &kit.preset);
+            let left = if redo { step.before.as_ref() } else { Some(&step.after) };
+            kit.preset = match left.filter(|_| step.puts == Puts::Lanes) {
+                Some(left) => with_lanes_of(current, &kit.preset, &left.preset),
+                None => arranged_as(current, &kit.preset),
+            };
             kit.auto_detected = false;
             // Undoing an arrangement never switches between Hitsounds and Drums.
             kit.enabled = enabled_now.unwrap_or(kit.enabled);
         }
         let json = kit.as_ref().and_then(|k| write_dawsudrum(&k.preset).ok());
         let enabled = kit.as_ref().map(|k| k.enabled);
+        let moves = step.moves.iter().map(|step| if redo { step.clone() } else { step.back() }).collect();
+        doc.unsaved_lanes.add(moves);
         doc.restored_kit = Some(kit);
         self.set_saved_drum_map(json, enabled);
     }
+}
+
+/// `map` with the lanes `like` has, for the rows whose lane is another one in `left`.
+fn with_lanes_of(mut map: DrumMap, like: &DrumMap, left: &DrumMap) -> DrumMap {
+    for row in &mut map.rows {
+        let lane_in = |map: &DrumMap| map.rows.iter().find(|r| r.id == row.id).map(|r| r.lane.clone());
+        if let (Some(lane), Some(old)) = (lane_in(like), lane_in(left))
+            && lane != old
+        {
+            row.lane = lane;
+        }
+    }
+    map
 }
 
 /// `map` with its rows in the order and pieces `like` has them; rows `like` lacks go last.

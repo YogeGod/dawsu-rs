@@ -9,15 +9,15 @@ use super::rebuild_parts::{Placed, arrange, new_row, restrikes};
 use super::rebuild_sources::{groups_from_articulations, groups_from_cradle, groups_from_note_names};
 use super::{BuiltKitSummary, DrumView, Kit, RebuildMode, VelocityZone, VelocityZones, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
-use dawsu_hitsounding::drums::{DrumMap, DrumRow, carry_row_colors, match_instrument_kit, parse_cradle_state_b64};
+use dawsu_hitsounding::drums::{DrumMap, DrumRow, DrumSoundTable, carry_row_colors, match_instrument_kit, parse_cradle_state_b64};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Only assignments made here in this session may follow a changed default.
 #[derive(Default, Clone)]
 pub(super) struct GeneratedLanes {
-    choices: BTreeMap<String, String>,
+    choices: DrumSoundTable,
     pub(super) rows: HashMap<String, (String, String)>,
 }
 
@@ -348,7 +348,7 @@ impl DrumView {
         let should_create_lanes = create_virtual_lanes
             .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));
         let mut generated = self.generated_lanes.get(expected_map).cloned().unwrap_or_default();
-        let refresh_defaults = should_create_lanes && generated.choices != app.shell.preferences.drum_sound_defaults;
+        let refresh_defaults = should_create_lanes && generated.choices != app.drum_sound_table();
         let mut folds = Vec::new();
         if let Some(before) = &current {
             let refresh = (refresh_defaults && mode == RebuildMode::Merge).then_some(&generated);
@@ -375,7 +375,7 @@ impl DrumView {
         if should_create_lanes {
             let new: HashSet<_> = preset.rows.iter().filter(|r| r.lane.is_none()).map(|r| r.id.clone()).collect();
             app.reroute_drum_rows(&mut preset, "Rebuild drum map", |row, _| row.lane.is_none() && row.midi_note.is_some());
-            generated.choices.clone_from(&app.shell.preferences.drum_sound_defaults);
+            generated.choices = app.drum_sound_table();
             generated.rows = preset
                 .rows
                 .iter()

@@ -2,6 +2,8 @@ mod colors;
 mod confirmed;
 mod defaults;
 mod kit;
+mod lane_moves;
+pub(crate) mod lane_plan;
 mod layout_history;
 mod mapping;
 mod pieces;
@@ -10,7 +12,9 @@ mod rebuild_parts;
 mod rebuild_sources;
 mod velocity_zones;
 mod window_edits;
-pub(crate) use layout_history::KitSteps;
+pub use defaults::{AfterApply, DefaultRow, DefaultsPreview};
+pub(crate) use lane_moves::{LaneMove, UnsavedLanes};
+pub(crate) use layout_history::{KitSteps, RESTORED};
 pub use layout_history::{RebuildChanges, RebuildMode};
 pub(crate) use pieces::gather_pieces;
 pub use pieces::{ShownPiece, piece_fold_key, shown_pieces};
@@ -138,6 +142,8 @@ pub struct DrumView {
     pub(super) library: DrumMapLibrary,
     pub(super) last_generation: u64,
     pub(super) last_history_version: u64,
+    /// The open whose drum map the cached one was compared with.
+    pub(super) last_open: u64,
     pub(super) last_drum_vst_id: Option<String>,
     pub(crate) last_default_hitsound_mode: bool,
     pub(crate) default_mode_saved_kit: HashMap<PathBuf, Option<Kit>>,
@@ -145,6 +151,8 @@ pub struct DrumView {
     pub(super) hide_unassigned: bool,
     pub(super) revision: u64,
     generated_lanes: HashMap<PathBuf, rebuild::GeneratedLanes>,
+    /// The id of each difficulty's auto-detected drum map, so the next Auto-detect keeps it.
+    pub(super) detected_ids: HashMap<PathBuf, String>,
     pub(super) color_memory: colors::ColorMemory,
     picked_lanes: window_edits::PickedLanes,
     window_edits: Option<window_edits::WindowEdits>,
@@ -160,6 +168,7 @@ impl DrumView {
             library: DrumMapLibrary::default(),
             last_generation: 0,
             last_history_version: 0,
+            last_open: 0,
             last_drum_vst_id: None,
             last_default_hitsound_mode: false,
             default_mode_saved_kit: HashMap::new(),
@@ -167,6 +176,7 @@ impl DrumView {
             hide_unassigned: true,
             revision: 0,
             generated_lanes: HashMap::new(),
+            detected_ids: HashMap::new(),
             color_memory: HashMap::new(),
             picked_lanes: Default::default(),
             window_edits: None,

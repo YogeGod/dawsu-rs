@@ -149,6 +149,11 @@ impl Native {
                 match ask {
                     Some(strip::Ask::NewHs) => self.inspector.open_hs_starter(&self.app),
                     Some(strip::Ask::Open(path)) => self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip()),
+                    Some(strip::Ask::Delete(path)) => {
+                        if let Err(error) = self.app.preview_difficulty_delete(path) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
                     Some(strip::Ask::Capture) if self.app.shared_base_status().has_base => self.shared_base.confirm(shared_base::Ask::Capture),
                     Some(strip::Ask::Capture) => toasts::show(match self.app.shared_base_capture_current() {

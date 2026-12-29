@@ -94,9 +94,16 @@ impl Application {
         Ok(())
     }
 
-    /// Before a Save by hand writes anything into the working folder: from now on its content
-    /// differs from the file, also after a crash.
+    /// Before a Save by hand, an Export or another reviewed write changes the working folder: from
+    /// now on its content differs from the file, also after a crash.
     pub(crate) fn project_save_starts(&mut self) -> Result<(), String> {
+        let Some(project) = &mut self.doc_session.project_file else { return Ok(()) };
+        // A check that still runs can have read the folder before this write.
+        project.check.running = None;
+        if project.state.unsaved {
+            // Writing this down can have failed when the work was noticed.
+            return project.folder.write_state(&project.state);
+        }
         self.set_project_unsaved(true)
     }
 

@@ -119,7 +119,7 @@ pub(crate) struct PrepareSaveInput<'a> {
     pub(crate) project: Option<&'a project::Project>,
     pub(crate) review: bool,
     pub(crate) clean_redundant_greenlines: bool,
-    pub(crate) silent_hitnormals: bool,
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
     pub(crate) beat_divisor_override: Option<u32>,
 }
 
@@ -181,7 +181,14 @@ pub(crate) fn prepare_save(
         // Said before anything else that the folder lacks.
         read_before_save(path)?;
     }
-    let followed = crate::silent_switch::follow(hits, &file, root, pending, silent_hitnormals, cancel)?;
+    pending.check_kept(hits)?;
+    // A sound can change under a hit nobody edited: the mix an earlier Save made from it goes too.
+    let refreshed = match project.and_then(|p| p.settings.gain_recovery.as_ref()) {
+        Some(record) => record.refresh_mixes(&expected, &gain_recovery::refresh::Opened { hits, file: &file, root, pending, defaults }, cancel)?,
+        None => None,
+    };
+    let hits = refreshed.as_ref().unwrap_or(hits);
+    let followed = crate::silent_switch::follow(hits, &file, root, pending, &silent_hitnormals, cancel)?;
     let hits = followed.as_ref().unwrap_or(hits);
     let mut inputs = if review { sound_digests(hits, root, pending, defaults, cancel)? } else { Vec::new() };
     if !hs && project.and_then(|p| p.settings.gain_recovery.as_ref()).is_some_and(|r| r.split_for(&expected)) {
@@ -246,7 +253,7 @@ pub(crate) fn prepare_save(
             }
             if !mixable.is_empty()
                 && let Err(error) =
-                    mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel)
+                    mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, &silent_hitnormals, cancel)
             {
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
@@ -306,14 +313,16 @@ pub(crate) fn prepare_save(
         .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, pending, &name, bytes, overwrite))
         .collect::<Result<_, String>>()?;
     let pending_names: Vec<String> = pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
-    let non_overwrite_pending_names: Vec<String> =
-        pending_writes.iter().filter(|mix| mix.overwrite_digest.is_none()).filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+    // Only a difficulty that asks for the very sound of a slot minds the new file: that is checked right
+    // before the write (`check_replacements`). A new number has to be free as a whole.
+    let slots = pending.slot_names();
+    let numbered: Vec<String> = pending_names.iter().filter(|name| !slots.contains(&name.to_ascii_lowercase())).cloned().collect();
     let mut editor = pending::listing(root, pending)?;
     editor.extend(mix_names.iter().cloned());
     editor.sort();
     pending::check_written(&out, root, &[mix_names, pending_names.clone()].concat(), &editor, pending)?;
 
-    pending::check_indexes_free(root, path, &non_overwrite_pending_names)?;
+    pending::check_indexes_free(root, path, &numbered)?;
     let pending_kept = pending::needed(hits, pending, &pending_names);
     if project.is_none()
         && let Some(file) = pending_kept.first()
@@ -327,7 +336,12 @@ pub(crate) fn prepare_save(
         gain_recovery::mixed_locations(&out, root, pending, &mix_files.staged, cancel)?
     };
     if let Some(record) = project.and_then(|p| p.settings.gain_recovery.as_ref()) {
-        mixed.extend(record.retained_mixes(&expected, &file, &effective));
+        mixed.extend(record.retained_mixes(&expected, &effective));
+    }
+    // osu!'s own sounds alone get no file, and read back with a hitnormal. Without a record of what
+    // was drawn, a drum picked later could not silence them.
+    if project.is_some() {
+        mixed.extend(gain_recovery::drawn_alone(&effective));
     }
     let hs_circles = if hs { Some((&file, &circles)) } else { None };
     let revision_input = gain_recovery::RevisionInput { hits: &effective, file: &out, root, pending, defaults, staged: &mix_files.staged, hs_circles };
@@ -390,6 +404,7 @@ pub(crate) fn prepare_save(
     let recovery_revision = recovery_revision.filter(|revision| {
         map_changed || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
     });
+    let silent_hits = silent_hitnormals.count(&written, &file, hs);
     let plan = PreparedSave {
         path: path.to_path_buf(),
         backups,
@@ -398,7 +413,7 @@ pub(crate) fn prepare_save(
         cleaned_greenlines,
         added_greenlines,
         silent_hitnormals,
-        silent_hits: if silent_hitnormals { crate::silent_switch::count(&written, hs) } else { 0 },
+        silent_hits,
         mix_files,
         source_audio,
         dropped_audio,
@@ -415,6 +430,7 @@ pub(crate) fn prepare_save(
         drawn: hits.clone(),
         mixed: final_mix_target,
         pending_writes,
+        slots,
         pending_kept,
         ledger: pending.ledger(),
         verify_expected,

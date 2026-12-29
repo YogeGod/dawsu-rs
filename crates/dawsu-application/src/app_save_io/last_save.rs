@@ -32,6 +32,12 @@ pub(crate) struct CheckedSave {
 pub(crate) struct LastSaves(VecDeque<Arc<LastSave>>);
 
 impl LastSaves {
+    /// The difficulty is deleted: a new one of its name starts without these.
+    pub(crate) fn forget(&mut self, path: &Path) {
+        let key = path_key(path);
+        self.0.retain(|save| save.key != key);
+    }
+
     pub(super) fn check(&self, path: &Path, digest: &str, hs: bool, hits: &Hitsounds, cancel: &dyn Fn() -> bool) -> Option<CheckedSave> {
         let key = path_key(path);
         let saved = self.0.iter().find(|save| save.key == key)?;

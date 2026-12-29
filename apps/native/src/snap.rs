@@ -195,6 +195,38 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     picked.map(|k| STOPS[k]).filter(|&stop| divisor != beats * stop)
 }
 
+/// The Triplets button right of the snap slider: the word, or the notes' sign for a triplet (a 3 in
+/// a bracket) when `compact`.
+pub fn triplets_button(ui: &mut egui::Ui, on: bool, compact: bool) -> egui::Response {
+    let p = crate::theme::palette();
+    let (fill, edge, lit) = crate::ribbon::active_face(&p);
+    let ink = match (ui.is_enabled(), on) {
+        (false, _) => crate::theme::off_ink(ui),
+        (true, true) => lit,
+        (true, false) => p.text,
+    };
+    let text = ui.painter().layout_no_wrap(if compact { "3" } else { "Triplets" }.to_owned(), crate::theme::semibold(if compact { 11.0 } else { 13.0 }), ink);
+    let width = if compact { 18.0 } else { text.size().x + 16.0 };
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(width, 28.0), egui::Sense::click());
+    let (fill, edge) = match (on, r.hovered()) {
+        (true, _) => (fill, edge),
+        (false, true) => (p.hover, egui::Stroke::new(1.0, p.border)),
+        (false, false) => (p.control, egui::Stroke::new(1.0, p.border)),
+    };
+    crate::chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, fill, edge);
+    let c = rect.center();
+    if compact {
+        let line = egui::Stroke::new(1.0, ink);
+        for side in [-1.0, 1.0] {
+            ui.painter().hline(egui::Rangef::new(c.x + side * 4.0, c.x + side * 7.0).as_positive(), c.y, line);
+            ui.painter().vline(c.x + side * 7.0, c.y..=c.y + 5.0, line);
+        }
+    }
+    ui.painter().galley(c - text.size() / 2.0, text, ink);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, "Triplets"));
+    r.on_hover_text("Triplets: step through 1/3, 1/6 and 1/12 with the wheel")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

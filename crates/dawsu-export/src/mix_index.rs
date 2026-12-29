@@ -176,17 +176,26 @@ pub struct IndexedMixes {
     schema_indices: BTreeSet<u32>,
     /// Fresh custom indexes allocated during this plan that can safely pack compatible role files.
     planned_roles: Vec<PlannedRoleIndex>,
+    /// Indexes that get a blank hitnormal in this write. The folder does not list it yet.
+    silenced: BTreeSet<u32>,
 }
 
 impl IndexedMixes {
     pub fn from_expected_file(reserved: BTreeSet<u32>, expected: &OsuFile, start_index: u32, schema: BTreeMap<String, u32>) -> Self {
         let reuse = expected.timing_points().iter().filter_map(|point| point.sample_index()).filter(|index| *index > 1).map(|index| index as u32).collect();
         let schema_indices = schema.values().copied().filter(|&index| index > 1 && index <= i32::MAX as u32).collect();
-        Self { reserved, next: start_index.max(2), reuse, schema, schema_indices, planned_roles: Vec::new() }
+        Self { reserved, next: start_index.max(2), reuse, schema, schema_indices, planned_roles: Vec::new(), silenced: BTreeSet::new() }
     }
 
     pub fn reserve_index(&mut self, index: u32) {
         self.reserved.insert(index);
+    }
+
+    /// A blank hitnormal goes to `index` in this write, so files that need the skin's hitnormal are
+    /// no longer found there.
+    pub fn silence_index(&mut self, index: u32) {
+        self.reserved.insert(index);
+        self.silenced.insert(index);
     }
 
     /// Seeds `planned_roles` from role files already staged by earlier target difficulties in the
@@ -378,6 +387,7 @@ impl IndexedMixes {
         let hitnormals = hitnormal_indexes_in(listing, !needs_skin_hitnormal);
         candidates.into_iter().find(|index| {
             !hitnormals.contains(index)
+                && !(needs_skin_hitnormal && self.silenced.contains(index))
                 && skin_slots.iter().all(|&(s, r)| standard_plays_skin(folder, s, r, *index as i32))
                 && files.iter().all(|(set, role, extension, bytes)| has_contents(root, &format!("{}{index}.{extension}", slot_name(*set, *role)), bytes))
         })

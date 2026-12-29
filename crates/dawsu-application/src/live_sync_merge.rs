@@ -209,6 +209,7 @@ impl Application {
                 said.nothing_left = keep && said.loose.is_empty() && keep_mine::nothing_left_to_save(doc);
                 if said.nothing_left || !keep && !unwritten && ((was_clean && plan.orphaned_count == 0) || matches_disk) {
                     doc.composer.history.mark_clean();
+                    doc.unsaved_lanes.clear();
                 }
             }
 

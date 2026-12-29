@@ -77,7 +77,7 @@ fn the_good_file_opens_so_each_refusal_has_one_cause() {
 fn a_newer_format_or_a_newer_record_asks_for_an_update() {
     let case = Case::new("project-file-newer");
     let newer = case.refused("format", |e| {
-        e.insert(MANIFEST.into(), br#"{"format":2,"something":"else"}"#.to_vec());
+        e.insert(MANIFEST.into(), br#"{"format":3,"something":"else"}"#.to_vec());
     });
     assert_eq!(newer, NEWER);
     let versioned =
@@ -144,6 +144,52 @@ fn contents_that_do_not_fit_the_file_are_refused() {
         e.insert("data/other.json".into(), b"{}".to_vec());
     });
     assert_eq!(error, "The project file is damaged (data/other.json).");
+}
+
+#[test]
+fn a_list_of_empty_folders_or_made_difficulties_that_can_not_be_is_refused() {
+    let case = Case::new("project-file-bad-folders");
+    let refused = |what: &str, change: &dyn Fn(&mut Value)| {
+        case.refused(what, |e| {
+            edit(e, MANIFEST, |m| {
+                m["format"] = json!(2);
+                change(m);
+            })
+        })
+    };
+    let bad_lists = [
+        json!([""]),
+        json!(["../out"]),
+        json!(["C:/out"]),
+        json!([r"\\server\share"]),
+        json!(["a", "A"]),
+        json!(["a", "a/b"]),
+        json!(["hard.osu"]),
+        json!(["audio.mp3/x"]),
+        json!(["sb"]),
+        json!(["SB/x"]),
+        json!(["NUL"]),
+    ];
+    for list in bad_lists {
+        let error = refused("folders", &|m| m["empty_folders"] = list.clone());
+        assert!(error.starts_with("The project has a file name that cannot be used"), "{list}: {error}");
+    }
+    let many: Vec<String> = (0..OszLimits::default().max_entries).map(|n| format!("f{n}")).collect();
+    assert_eq!(refused("too many", &|m| m["empty_folders"] = json!(many)), "The project has too many files.");
+    let deep = vec!["f"; 2000].join("/");
+    let many: Vec<String> = (0..20).map(|n| format!("{n}/{deep}")).collect();
+    assert_eq!(refused("too deep", &|m| m["empty_folders"] = json!(many)), "The project has too many files.");
+
+    let damaged = format!("The project file is damaged ({MANIFEST}).");
+    for list in [json!("a"), json!([1]), json!({"a": 1}), Value::Null] {
+        assert_eq!(refused("no list", &|m| m["empty_folders"] = list.clone()), damaged, "{list}");
+    }
+    for hash in [json!(""), json!("0"), json!("z".repeat(64)), json!("../../x"), json!(1), json!(true)] {
+        assert_eq!(refused("no checksum", &|m| m["difficulties"][0]["created"] = hash.clone()), damaged, "{hash}");
+    }
+    // No dawsu! wrote these into the first format.
+    assert_eq!(case.refused("folders in format 1", |e| edit(e, MANIFEST, |m| m["empty_folders"] = json!(["a"]))), damaged);
+    assert_eq!(case.refused("a claim in format 1", |e| edit(e, MANIFEST, |m| m["difficulties"][0]["created"] = json!("0".repeat(64)))), damaged);
 }
 
 #[test]

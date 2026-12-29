@@ -74,7 +74,7 @@ Toggle instant Audition on click, vertical Object lines under circles/sliders, F
 
 ![Step 11: Beat Snap Slider, Custom Divisors & Objects Snap](../tour-extended/step-11-ext-11-snap-objects.png)
 
-Slide through 1/1 to 1/16 snap stops or open the menu for triplets and custom divisors up to 1/64. Toggle Grid to Objects to snap hits directly onto hit circles, slider heads, repeats, and tails — even unsnapped ones.
+Drag the Snap slider or click Triplets beside it for 1/6. Click again for 1/4. The menu has custom divisors up to 1/64. Switch Grid to Objects to snap to circles, slider heads, repeats and tails.
 
 ### 12. Compact Mode & Workspace Zone Switches
 

@@ -68,6 +68,7 @@ pub enum Place {
     NoObject,
 }
 
+mod hit_moves;
 mod lane_slots;
 mod strike;
 mod visibility;

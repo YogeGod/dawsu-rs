@@ -33,10 +33,14 @@ impl Application {
         self.jobs.busy = true;
         let progress = self.track_progress_with_unit("Exporting .osz…", "files");
         let id = self.save_export.export.begin_write();
+        let others = self.document().filter(|document| !document.pending.is_empty()).map(|document| document.pending.others().clone());
         std::thread::spawn(move || {
             let result = pack(&preview, stamp.as_deref(), &data, &target, &|| cancel.load(Ordering::Relaxed), &mut |done, total| progress.report(done, total))
                 .map(|size| Packed { target, size, difficulties: preview.plan.files.len(), notes })
                 .map_err(|error| (Box::new(preview), error));
+            if let Some(others) = others.filter(|_| result.is_err()) {
+                others.look();
+            }
             let _ = send.send(result);
         });
         Ok(id)

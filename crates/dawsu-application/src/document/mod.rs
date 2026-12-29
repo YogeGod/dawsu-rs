@@ -59,8 +59,10 @@ pub struct Document {
     pub difficulties: Vec<PathBuf>,
     pub(crate) hs_difficulties: Vec<PathBuf>,
     pub hs_mode: bool,
-    /// How the Silent hitnormals switch was at the last open or Save.
-    pub(crate) silent_hitnormals: bool,
+    /// Which hitnormals were to be silent at the last open or Save.
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
+    /// Which drums that switch is for.
+    pub(crate) silent_rows: crate::silent_rows::SilentRows,
     pub starter_mode: Option<crate::HsStarterMode>,
     pub(crate) compile_base: OsuFile,
     /// The hits as last written: the final compile input of the last Save, or the hits as opened.
@@ -111,6 +113,8 @@ pub struct Document {
     /// job holds it too, so the mapset stays marked open until the job ends.
     pub(crate) presence: Option<Arc<pending::Presence>>,
     pub(crate) drum_map_json: Option<String>,
+    /// The drum rows whose hits moved with them since the last Save.
+    pub(crate) unsaved_lanes: crate::drum_view::UnsavedLanes,
     pub(crate) drum_view_enabled: Option<bool>,
 }
 
@@ -209,7 +213,8 @@ impl Document {
             difficulties,
             hs_difficulties,
             hs_mode: false,
-            silent_hitnormals: true,
+            silent_hitnormals: Default::default(),
+            silent_rows: Default::default(),
             starter_mode: None,
             lane_layout: None,
             deleted_samples: Default::default(),
@@ -231,6 +236,7 @@ impl Document {
             pending_sets: Vec::new(),
             presence: None,
             drum_map_json: None,
+            unsaved_lanes: Default::default(),
             drum_view_enabled: None,
         })
     }

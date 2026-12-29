@@ -287,6 +287,8 @@ pub(crate) struct SaveExportState {
     pub(crate) output_review: Option<output::WritePlan>,
     /// The default copies `output_review` holds back, and the mapper's choices.
     pub(crate) output_copies: default_copies::review::Review,
+    /// The Silent hitnormals setting the last output review was prepared with.
+    pub(crate) output_silent: Option<crate::SilentHitnormals>,
     pub(crate) export: export::Slot,
     /// The Export that follows a Save by hand, until its message.
     pub(crate) on_save: Option<export::OnSave>,

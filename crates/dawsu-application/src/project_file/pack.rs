@@ -3,14 +3,17 @@
 use super::paths::{Cleaner, Direction};
 use super::stores::{self, MapsetStore};
 use super::working;
-use super::{DataRoots, Difficulty, EXTENSION, FORMAT, KEPT_VERSIONS, LocalPlaces, MANIFEST, MAP, Manifest, NeededFile, NeededPlugin, Origin, text};
+use super::{
+    DataRoots, Difficulty, EXTENSION, FIRST_FORMAT, FORMAT, KEPT_VERSIONS, LocalPlaces, MANIFEST, MAP, Manifest, NeededFile, NeededPlugin, Origin, text,
+};
 use crate::export::last_export;
+use crate::original_snapshot::created;
 use crate::pending::PendingSample;
 use crate::project::Project;
 use crate::vst3::Vst3PluginInfo;
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
 use dawsu_keysounding::KeysoundProject;
-use dawsu_osu_format::{ArchiveWriter, OsuFile, OszLimits, ProjectArchive, mapset_files};
+use dawsu_osu_format::{ArchiveWriter, MapsetTree, OsuFile, OszLimits, ProjectArchive, mapset_tree};
 use dawsu_sound_sets::library::new_id;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -92,7 +95,7 @@ fn write_entries(
     let map = request.map.canonicalize().map_err(|e| format!("Opening {}: {e}", dawsu_foundation::display_path(request.map)))?;
     let folder = map.parent().ok_or("Missing mapset folder")?;
     let open_difficulty = file_name(&map)?;
-    let files = mapset_files(folder).map_err(|e| e.to_string())?;
+    let MapsetTree { files, empty_folders } = mapset_tree(folder).map_err(|e| e.to_string())?;
     let difficulties: Vec<&String> = files.iter().filter(|name| !name.contains('/') && has_extension(name, &["osu"])).collect();
 
     let songs = songs(folder, &difficulties)?;
@@ -107,14 +110,17 @@ fn write_entries(
 
     let mut cleaner = Cleaner::new(Direction::Pack(LocalPlaces { plugins: request.plugins, files: None }));
     let (mut listed, mut sounds) = (Vec::new(), BTreeSet::new());
+    let mut made = created::proven(request.roots.data, folder, &hashes, working::is_inside(request.roots.data, folder));
+    let mut has_picked_drums = false;
     for (n, name) in difficulties.into_iter().enumerate() {
         let path = folder.join(name);
         let reading = |what: &str, error: String| format!("{what} of {name} could not be read, so nothing was saved: {error}");
-        let mut entry = Difficulty { file: name.clone(), ..Default::default() };
+        let mut entry = Difficulty { file: name.clone(), created: made.remove(name), ..Default::default() };
 
         let project = Project::load(request.roots.projects, request.roots.legacy, &path).map_err(|e| reading("The session", e))?;
         if project.has_saved_file {
             let mut settings = project.settings;
+            has_picked_drums |= settings.silent_rows.is_some();
             sounds.extend(settings.pending_samples.iter().flatten().map(|PendingSample { name, sha256 }| (sha256.to_ascii_lowercase(), name.clone())));
             cleaner.session(&mut settings);
             let entry_name = format!("data/sessions/{n}.json");
@@ -179,13 +185,15 @@ fn write_entries(
         places: needed.places,
         missing_sounds,
     };
+    let needs_newest = has_picked_drums || !empty_folders.is_empty() || listed.iter().any(|entry| entry.created.is_some());
     let manifest = Manifest {
-        format: FORMAT,
+        format: if needs_newest { FORMAT } else { FIRST_FORMAT },
         dawsu_version: env!("CARGO_PKG_VERSION").into(),
         project_id: packed.origin.project_id.clone(),
         save_id: packed.save_id.clone(),
         open_difficulty,
         difficulties: listed,
+        empty_folders,
         imported: packed.origin.imported.clone(),
         left_out_videos: packed.origin.left_out_videos.clone(),
         needed_plugins: packed.needed_plugins.clone(),

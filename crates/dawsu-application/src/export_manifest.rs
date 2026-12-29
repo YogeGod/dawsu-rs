@@ -6,6 +6,7 @@
 
 use crate::project::path_digest;
 use crate::project_file::rename_row;
+use crate::sweep::HiddenRows;
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_hitsounding::index_packing::CustomIndexPool;
 use dawsu_hitsounding::tick_render::SliderEditHistory;
@@ -13,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+mod archive;
+use archive::{Stays, archive};
 
 pub const MANIFEST_VERSION: u32 = 1;
 
@@ -76,11 +80,12 @@ pub struct StaleCleanupPlan {
     pub skipped_retained: Vec<String>,
 }
 
-/// One file the clean-up moves: its lowercase name, where it is, whether it is backed up
-/// first, and whether dawsu! owns it.
+/// One file the clean-up moves: its lowercase name, where it is, the bytes it was checked with,
+/// whether it is backed up first, and whether dawsu! owns it.
 struct Move {
     name: String,
     path: PathBuf,
+    sha256: String,
     backup: bool,
     owned: bool,
 }
@@ -113,6 +118,18 @@ pub(crate) fn rename_difficulty(bytes: &[u8], old: &str, new: &str) -> Option<Ve
     let rows = &mut manifest.slider_history.tick_times_by_diff;
     let old = rows.keys().find(|name| name.eq_ignore_ascii_case(old))?.clone();
     if manifest.version <= MANIFEST_VERSION && rename_row(rows, &old, new) { serde_json::to_vec_pretty(&manifest).ok() } else { None }
+}
+
+/// The file `bytes` without the slider ticks of one difficulty. `None` when it has none.
+pub(crate) fn without_difficulty(bytes: &[u8], name: &str) -> Result<Option<Vec<u8>>, String> {
+    let mut manifest: ExportOwnershipManifest = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if manifest.version > MANIFEST_VERSION {
+        return Err(format!("Unsupported version {}.", manifest.version));
+    }
+    let rows = &mut manifest.slider_history.tick_times_by_diff;
+    let before = rows.len();
+    rows.retain(|row, _| !row.eq_ignore_ascii_case(name));
+    if rows.len() == before { Ok(None) } else { serde_json::to_vec_pretty(&manifest).map(Some).map_err(|e| e.to_string()) }
 }
 
 /// The record as Export reads it. A damaged one fails the test.
@@ -180,6 +197,8 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     let failed = |error: &str| StaleCleanupReport { error: Some(error.into()), ..Default::default() };
     let Ok(_lock) = crate::original_snapshot::lock(&job.data_root, root) else { return failed(CLEANUP_UNCHECKED) };
     let _turn = crate::sweep::moves_turn();
+    // A file a stopped clean-up left aside is not gone: it goes back before the folder is read.
+    crate::sweep::put_back_stopped_moves(root);
     if crate::export::transaction::fingerprint(&job.data_root, root).as_ref() != Ok(&job.stamp) {
         return failed(MAP_CHANGED);
     }
@@ -187,12 +206,14 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
         Ok(o) => o,
         Err(e) => return failed(&e),
     };
-    let stamps = crate::sweep::map_stamps(root);
+    let Some(stamps) = crate::sweep::read_stamps(root) else { return failed(CLEANUP_UNCHECKED) };
     let checked = folder_keeps(&job.data_root, root, &[], &mut job.retained).and_then(|files| {
         let candidates = if job.take_over_samples { takeover_candidates(&files) } else { BTreeSet::new() };
         released_by_sweep_rules(&job.data_root, root, candidates, true, &job.keep)
     });
-    keep_project_named(&job.data_root, root, &job.manifest, &job.keep, &mut job.retained);
+    if let Err(error) = keep_project_named(&job.data_root, root, &job.manifest, &job.keep, &mut job.retained) {
+        return failed(&format!("{CLEANUP_UNCHECKED} {error}"));
+    }
     let before = job.manifest.owned_samples.clone();
     let Ok(canonical) = root.canonicalize() else { return failed(CLEANUP_UNCHECKED) };
     let marker = job.data_root.join("mapset-locks").join(crate::pending::mapset_key(&canonical)).with_extension("journal");
@@ -210,7 +231,7 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
             &job.retained,
             job.take_over_samples,
             &candidates,
-            &|| !job.keep.others_live() && crate::sweep::map_stamps(root) == stamps,
+            &|| !job.keep.others_live() && crate::sweep::read_stamps(root).as_ref() == Some(&stamps),
         )
     } else {
         failed(CLEANUP_UNCHECKED)
@@ -273,16 +294,16 @@ pub fn cleanup_stale_samples(
             report.error = Some(MAP_CHANGED.into());
             break;
         }
-        if step.backup
-            && let Err(error) = backup_sample_file(&step.path, &backups_root.join("takeover-samples").join(&digest))
-        {
-            // No backup, no move: the file stays in the mapset.
-            report.error.get_or_insert(error);
-            continue;
-        }
-        if let Err(error) = move_to_removed(&step.path, &removed_dir) {
-            report.error = Some(error);
-            break;
+        match archive(&step, &backups_root.join("takeover-samples").join(&digest), &removed_dir) {
+            Ok(()) => {}
+            Err(Stays::One(error)) => {
+                report.error.get_or_insert(error);
+                continue;
+            }
+            Err(Stays::Rest(error)) => {
+                report.error = Some(error);
+                break;
+            }
         }
         if step.owned {
             manifest.owned_samples.remove(&step.name);
@@ -334,19 +355,29 @@ fn decide(
             decisions.skipped_retained.push(name_lower.clone());
             continue;
         }
-        let Some(disk_path) = find_case_insensitive_file(mapset_root, name_lower) else {
-            decisions.forget.push(name_lower.clone());
-            continue;
+        let disk_path = match find_case_insensitive_file(mapset_root, name_lower) {
+            Ok(Some(path)) => path,
+            // Gone, unless a stopped clean-up left it aside.
+            Ok(None) => {
+                let aside = crate::sweep::moving_name(Path::new(name_lower)).map(|name| name.to_string_lossy().into_owned());
+                if aside.is_some_and(|aside| matches!(find_case_insensitive_file(mapset_root, &aside), Ok(None))) {
+                    decisions.forget.push(name_lower.clone());
+                }
+                continue;
+            }
+            // Not known, so it stays dawsu!'s.
+            Err(_) => continue,
         };
         let Ok(disk_bytes) = fs::read(&disk_path) else {
             continue;
         };
-        let modified = sha256_hex(&disk_bytes) != *recorded_digest;
+        let sha256 = sha256_hex(&disk_bytes);
+        let modified = sha256 != *recorded_digest;
         if modified && !take_over_samples {
             decisions.skipped_modified.push(name_lower.clone());
             continue;
         }
-        decisions.moves.push(Move { name: name_lower.clone(), path: disk_path, backup: modified, owned: true });
+        decisions.moves.push(Move { name: name_lower.clone(), path: disk_path, sha256, backup: modified, owned: true });
     }
 
     if take_over_samples {
@@ -355,8 +386,10 @@ fn decide(
             if active_lower.contains(&lower) || retained_lower.contains(&lower) || manifest.owned_samples.contains_key(&lower) {
                 continue;
             }
-            if let Some(disk_path) = find_case_insensitive_file(mapset_root, &lower) {
-                decisions.moves.push(Move { name: lower, path: disk_path, backup: true, owned: false });
+            if let Ok(Some(path)) = find_case_insensitive_file(mapset_root, &lower)
+                && let Ok(bytes) = fs::read(&path)
+            {
+                decisions.moves.push(Move { name: lower, path, sha256: sha256_hex(&bytes), backup: true, owned: false });
             }
         }
     }
@@ -397,6 +430,7 @@ pub(crate) fn folder_keeps(
     }
     let on_disk: Vec<String> = files.iter().filter(|f| !planned.iter().any(|(name, _)| f.eq_ignore_ascii_case(name))).cloned().collect();
     let mut read = crate::layers::read_beatmap_files(mapset_root, &on_disk).ok()?;
+    crate::sweep::records_can_be_listed(data_root).ok()?;
     for (name, file) in planned {
         read.push((name.clone(), dawsu_osu_format::Read { file: (*file).clone(), warnings: Vec::new() }));
     }
@@ -455,7 +489,9 @@ pub(crate) fn preview_cleanup(
     let Some(files) = folder_keeps(data_root, root, &planned, &mut keeps) else {
         return StaleCleanupPlan::default();
     };
-    keep_project_named(data_root, root, manifest, keep, &mut keeps);
+    if keep_project_named(data_root, root, manifest, keep, &mut keeps).is_err() {
+        return StaleCleanupPlan::default();
+    }
     let candidates = if take_over_samples {
         // The folder's names are the unwritten map's; `folder_keeps` read the planned text.
         let Some(released) = released_by_sweep_rules(data_root, root, takeover_candidates(&files), false, keep) else {
@@ -485,15 +521,23 @@ impl KeepContext {
 }
 
 /// Adds to `retained` the dawsu! mixes `manifest` owns that another difficulty's dawsu! project
-/// names, as the sweep keeps them. While the difficulty is open its own project does not count.
-pub(crate) fn keep_project_named(data: &Path, root: &Path, manifest: &ExportOwnershipManifest, keep: &KeepContext, retained: &mut BTreeSet<String>) {
+/// names, as the sweep keeps them. While the difficulty is open its own project does not count. An
+/// error: a project could not be read, and then nothing may be cleaned up.
+pub(crate) fn keep_project_named(
+    data: &Path,
+    root: &Path,
+    manifest: &ExportOwnershipManifest,
+    keep: &KeepContext,
+    retained: &mut BTreeSet<String>,
+) -> Result<(), String> {
     if manifest.owned_samples.is_empty() {
-        return;
+        return Ok(());
     }
-    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open));
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open), HiddenRows::OnlyImported)?;
     let (used, other_mode_indexes) = (BTreeSet::new(), BTreeSet::new());
     let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
     retained.extend(manifest.owned_samples.keys().filter(|name| crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).cloned());
+    Ok(())
 }
 
 /// The takeover candidates the sweep's keep rules (`sweep::is_kept_by_rules`) let go: not named
@@ -513,7 +557,7 @@ pub(crate) fn released_by_sweep_rules(
     }
     let (disk_used, other_mode_indexes) = crate::sweep::sweep_uses(data, root).ok()?;
     let used = if after_write { disk_used } else { BTreeSet::new() };
-    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open));
+    let projects = crate::sweep::project_texts(keep.project_root.as_deref(), data, root, Some(&keep.open), HiddenRows::All).ok()?;
     let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
     Some(candidates.into_iter().filter(|name| !crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).collect())
 }
@@ -535,88 +579,15 @@ pub fn passthrough_single_sample(path: &Path, single_format: SingleSampleFormat)
     Some((ext, bytes))
 }
 
-fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> Option<PathBuf> {
-    let entries = fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_string_lossy().to_ascii_lowercase() == target_lower {
-            let path = entry.path();
-            if path.is_file() {
-                return Some(path);
-            }
+/// The file `target_lower` at the top of `dir`. None: the whole folder was read and has no such file.
+fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> std::io::Result<Option<PathBuf>> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().to_ascii_lowercase() == target_lower && fs::metadata(entry.path())?.is_file() {
+            return Ok(Some(entry.path()));
         }
     }
-    None
-}
-
-/// A path in `dir` for `src`'s file name that no file holds yet: `name.wav`, then
-/// `name-2.wav`, `name-3.wav`, … so an earlier copy is never overwritten.
-fn free_path(dir: &Path, src: &Path) -> Result<PathBuf, String> {
-    let name = src.file_name().ok_or("Missing filename for stale sample removal.")?;
-    let first = dir.join(name);
-    if !first.exists() {
-        return Ok(first);
-    }
-    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..10_000)
-        .map(|n| dir.join(format!("{stem}-{n}{ext}")))
-        .find(|path| !path.exists())
-        .ok_or_else(|| format!("No free name for {} in {}.", name.to_string_lossy(), dir.display()))
-}
-
-/// Copies the mapper's file into this mapset's takeover backup folder, next to any earlier
-/// backup, never over one. An error means the file must stay in the mapset.
-fn backup_sample_file(src: &Path, dest_dir: &Path) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Could not back up {} before archiving it: {e}", src.display());
-    fs::create_dir_all(dest_dir).map_err(|e| fail(&e))?;
-    let dest = free_path(dest_dir, src)?;
-    dawsu_foundation::safe_write::copy_new(src, &dest).map_err(|e| fail(&e))
-}
-
-/// Moves `src` into `removed_dir` under a free name (`free_path`) and dates it today, so the
-/// removed-samples 30-day cap counts from this archive, not from when the file was made.
-fn move_to_removed(src: &Path, removed_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(removed_dir).map_err(|e| format!("Could not create removed-samples folder: {e}"))?;
-    let dest = free_path(removed_dir, src)?;
-    if let Err(err) = dawsu_foundation::safe_write::rename_waiting(src, &dest) {
-        // Cross-device move (e.g. mapset on D: -> %LOCALAPPDATA% on C:): write atomically, then remove source.
-        let bytes = fs::read(src).map_err(|e| format!("Could not move stale sample ({err}) or read it for copy: {e}"))?;
-        dawsu_foundation::safe_write::create(&dest, &bytes).map_err(|e| format!("Could not archive stale sample: {e}"))?;
-        fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
-    }
-    if let Err(error) = date_today(&dest) {
-        // An undated file would go at the next 30-day cap: it goes back to the mapset.
-        return Err(match dawsu_foundation::safe_write::rename_waiting(&dest, src) {
-            Ok(()) => error,
-            Err(back) => format!("{error} It stays in {} ({back}).", dest.display()),
-        });
-    }
-    Ok(())
-}
-
-/// Gives an archived file today's date; a read-only file is made writable first.
-fn date_today(path: &Path) -> Result<(), String> {
-    let fail = |e: &dyn std::fmt::Display| format!("Could not date the archived {} today: {e}", path.display());
-    let mut permissions = fs::metadata(path).map_err(|e| fail(&e))?.permissions();
-    if permissions.readonly() {
-        owner_writable(&mut permissions);
-        fs::set_permissions(path, permissions).map_err(|e| fail(&e))?;
-    }
-    fs::File::options().write(true).open(path).and_then(|file| file.set_modified(std::time::SystemTime::now())).map_err(|e| fail(&e))
-}
-
-#[cfg(unix)]
-fn owner_writable(permissions: &mut fs::Permissions) {
-    use std::os::unix::fs::PermissionsExt;
-    permissions.set_mode(permissions.mode() | 0o200);
-}
-
-// Windows: clears the read-only attribute of dawsu!'s own archived copy, nothing more.
-#[cfg(not(unix))]
-#[allow(clippy::permissions_set_readonly_false)]
-fn owner_writable(permissions: &mut fs::Permissions) {
-    permissions.set_readonly(false);
+    Ok(None)
 }
 
 #[cfg(test)]

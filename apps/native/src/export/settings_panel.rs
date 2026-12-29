@@ -79,8 +79,9 @@ fn number(ui: &mut egui::Ui, id: egui::Id, valid: bool, value: egui::DragValue<'
 }
 
 /// Draws the settings. `mute_candidates` is how many slider ends Mute would reach, once a check
-/// told it. Answers with the new state of Silent hitnormals, which belongs to the whole app.
-pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<usize>, silent_hitnormals: bool) -> Option<bool> {
+/// told it. `by_drum`: that switch is only for the drums picked for this difficulty. Answers with
+/// its new state, which belongs to the whole app.
+pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<usize>, silent_hitnormals: bool, by_drum: bool) -> Option<bool> {
     ui.spacing_mut().item_spacing.y = 4.0;
     section(ui, "Matching");
     row(ui, crate::hs_labels::MATCH_WITHIN, "How far a hit may be from an object to be copied onto it.", |ui, id| {
@@ -105,7 +106,7 @@ pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<u
     }
 
     section(ui, "Sound files");
-    let flipped = silent(ui, c, silent_hitnormals);
+    let flipped = silent(ui, c, silent_hitnormals, by_drum);
     let types = [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis].map(|format| (format, file_type(format)));
     choice(ui, "export-mix-format", "File type", "For the sample files dawsu! makes.", &mut c.mix_format, &types);
     let mut convert = c.single_format == SingleSampleFormat::MatchMixFormat;
@@ -167,11 +168,14 @@ fn mute_details(ui: &mut egui::Ui, c: &mut Choices, candidates: Option<usize>) {
     });
 }
 
-fn silent(ui: &mut egui::Ui, c: &mut Choices, silent_hitnormals: bool) -> Option<bool> {
+/// The picks themselves are in Drum sound defaults.
+const SILENT_TIP: &str = "Silence the automatic hitnormal for custom hits or the drums you picked. The switch beside Save also changes this for all maps. \
+     Choose drums in Drum Map Setup → Drum sound defaults.";
+
+fn silent(ui: &mut egui::Ui, c: &mut Choices, silent_hitnormals: bool, by_drum: bool) -> Option<bool> {
     let mut on = silent_hitnormals;
-    let flipped =
-        switch(ui, "Silent hitnormals", "A hit without a hitnormal plays alone. This is the same switch as in the menu beside Save, for every map.", &mut on);
-    if !silent_hitnormals {
+    let flipped = switch(ui, "Silent hitnormals", SILENT_TIP, &mut on);
+    if !silent_hitnormals || by_drum {
         let choices = [
             AdditionOnlyNormal::Difficulty,
             AdditionOnlyNormal::AdditionsSet,
@@ -200,6 +204,7 @@ mod tests {
     struct Panel {
         choices: Choices,
         silent_hitnormals: bool,
+        by_drum: bool,
         flipped: Option<bool>,
     }
 
@@ -207,10 +212,10 @@ mod tests {
         let theme = |ctx: &egui::Context| crate::theme::apply(ctx);
         let mut harness = Harness::builder().with_size(vec2(WIDTH, 1000.0)).with_context_setup(theme).build_ui_state(
             |ui, panel: &mut Panel| {
-                let flipped = draw(ui, &mut panel.choices, Some(3), panel.silent_hitnormals);
+                let flipped = draw(ui, &mut panel.choices, Some(3), panel.silent_hitnormals, panel.by_drum);
                 panel.flipped = flipped.or(panel.flipped);
             },
-            Panel { choices, silent_hitnormals, flipped: None },
+            Panel { choices, silent_hitnormals, by_drum: false, flipped: None },
         );
         harness.run();
         harness
@@ -280,6 +285,15 @@ mod tests {
         harness.run();
         assert_eq!((harness.state().flipped, &harness.state().choices), (Some(false), &Choices::default()));
         assert!(panel(Choices::default(), false).query_by_label("Plays under them").is_some());
+    }
+
+    /// The hits of the other drums still have something under them, and the mapper says what.
+    #[test]
+    fn with_picked_drums_the_panel_still_asks_what_plays_under_the_others() {
+        let mut harness = panel(Choices::default(), true);
+        harness.state_mut().by_drum = true;
+        harness.run();
+        assert!(harness.query_by_label("Plays under them").is_some());
     }
 
     #[test]

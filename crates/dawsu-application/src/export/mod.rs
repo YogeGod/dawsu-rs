@@ -75,6 +75,7 @@ mod tests {
     mod hitsound_only_tests;
     mod last_export_tests;
     mod left_out_tests;
+    mod listen_tests;
     mod osz_tests;
     mod sample_notes_tests;
     mod slider_start_tests;

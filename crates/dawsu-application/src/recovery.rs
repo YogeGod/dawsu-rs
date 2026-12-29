@@ -7,10 +7,11 @@ mod offers;
 mod write;
 
 pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
-pub(super) use listed::{archive_copies, copies_play, mapset_copies, restorable_copies};
+pub(super) use listed::{archive_copies, copies_of_others, copies_play, mapset_copies, restorable_copies};
 pub(super) use offers::{KnownOffers, offers};
 
 use super::{Document, compile_snapshot};
+use crate::drum_view::{LaneMove, RESTORED};
 use crate::tick_sounds::{TickChange, tick_changes};
 use dawsu_editor::EditHistory;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex};
@@ -29,6 +30,8 @@ use std::{
 };
 
 const VERSION: u32 = 1;
+/// A copy with moved drum rows. An older build would show the rows without their hits, so it must not open it.
+const LANE_MOVES_VERSION: u32 = 2;
 const HAS_MOVED: &str = "The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.";
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
 
@@ -103,6 +106,7 @@ pub(super) struct Checkpoint {
     working: WorkingSnapshot,
     pending: Vec<crate::pending::PendingSample>,
     replacements: Vec<crate::pending::PendingFile>,
+    lane_moves: Vec<LaneMove>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,6 +143,9 @@ pub(super) struct CheckpointData {
     /// Unsaved keysounds. Older builds ignore them; copies from earlier builds have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keysounds: Option<SavedKeysounds>,
+    /// The drum rows that moved with the unsaved hits. The session file has them where they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    lane_moves: Vec<LaneMove>,
 }
 
 pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Place, usize>>;
@@ -334,6 +341,7 @@ impl Checkpoint {
             working: WorkingSnapshot::capture(document),
             pending: pending_list(document),
             replacements: replacements(document),
+            lane_moves: document.unsaved_lanes.moves().to_vec(),
         }
     }
 
@@ -389,6 +397,7 @@ impl Checkpoint {
         let history = &document.composer.history;
         if !history.is_transaction_open() && (self.revision != history.version() || self.working.hs_mode != document.hs_mode) {
             self.working = WorkingSnapshot::capture(document);
+            self.lane_moves = document.unsaved_lanes.moves().to_vec();
             self.revision = history.version();
         }
     }
@@ -570,6 +579,10 @@ impl RecoveryCopy {
         &self.checkpoint.pending
     }
 
+    pub(super) fn lane_moves(&self) -> &[LaneMove] {
+        &self.checkpoint.lane_moves
+    }
+
     pub(super) fn original(&self) -> Option<&[u8]> {
         self.checkpoint.last_save.as_ref()?.original.as_deref()
     }
@@ -677,7 +690,7 @@ impl RecoveryCopy {
 
         if working.dirty {
             document.composer.history = EditHistory::new(saved);
-            document.composer.apply("Restore recovery copy", |hits| *hits = restored);
+            document.composer.apply(RESTORED, |hits| *hits = restored);
         } else {
             document.composer.history = EditHistory::new(restored);
         }
@@ -730,7 +743,7 @@ pub(super) fn archive(root: &Path, id: &str) -> Result<(), String> {
 fn read_record<T: de::DeserializeOwned>(path: &Path) -> Result<Record<T>, String> {
     let file = File::open(path).map_err(|error| format!("Opening the recovery copy: {error}"))?;
     let record: Record<T> = serde_json::from_reader(BufReader::new(file)).map_err(|error| format!("Reading the recovery copy: {error}"))?;
-    if record.version != VERSION {
+    if !(VERSION..=LANE_MOVES_VERSION).contains(&record.version) {
         return Err(format!("Unsupported recovery copy version {}.", record.version));
     }
     if path.file_name().and_then(|name| name.to_str()) != Some(record.offer.id.as_str()) {
@@ -888,6 +901,7 @@ mod tests {
                 pending: pending_list(document),
                 replacements: Default::default(),
                 keysounds: None,
+                lane_moves: Vec::new(),
             },
         };
         serde_json::to_vec(&eager).unwrap()

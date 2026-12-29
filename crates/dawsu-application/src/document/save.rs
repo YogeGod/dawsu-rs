@@ -25,7 +25,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
             project: None,
             review: false,
             clean_redundant_greenlines,
-            silent_hitnormals: document.silent_hitnormals,
+            silent_hitnormals: document.silent_hitnormals.clone(),
             beat_divisor_override: None,
         },
         &|| false,
@@ -87,8 +87,8 @@ pub(crate) struct PreparedSave {
     pub(crate) out: OsuFile,
     pub(crate) cleaned_greenlines: usize,
     pub(crate) added_greenlines: usize,
-    /// How the Silent hitnormals switch was, and the hits that have one.
-    pub(crate) silent_hitnormals: bool,
+    /// Which hitnormals were to be silent, and how many hits have one.
+    pub(crate) silent_hitnormals: crate::SilentHitnormals,
     pub(crate) silent_hits: usize,
     pub(crate) mix_files: mixes::MixFiles,
     pub(crate) source_audio: std::collections::BTreeMap<PathBuf, String>,
@@ -115,6 +115,8 @@ pub(crate) struct PreparedSave {
     pub(crate) loose: Vec<roll_back::MomentState>,
     /// The pending files the written difficulty plays, published with the mixes.
     pub(crate) pending_writes: Vec<mixes::StagedMix>,
+    /// Those of them that go into the osu! slot of a drum row, in lower case.
+    pub(crate) slots: std::collections::BTreeSet<String>,
     /// The pending files the drawn hits play that this Save leaves out of the mapset.
     pub(crate) pending_kept: Vec<pending::PendingSample>,
     /// Where the files this Save creates are recorded.
@@ -133,6 +135,8 @@ impl PreparedSave {
         if let Some(project) = project {
             project.check_current()?;
         }
+        let root = self.path.parent().ok_or("Missing mapset folder")?;
+        pending::shared::check_replacements(root, self.ledger.as_ref(), &[&self.path], None, &self.pending_writes, &self.slots)?;
         for (path, expected) in &self.inputs {
             if cancel() {
                 return Err("Save cancelled before writing".into());

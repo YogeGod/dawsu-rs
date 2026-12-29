@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+- **Export inside a project.** Open a `.dawsuhs` file and choose difficulties with the usual **Export** button. Save the project to keep the changes. Use **File → Export to osu!…** when you want to update the osu! folder.
+- **Drum sound defaults shows your loaded kit.** Set defaults for individual rows, preview where their hits will go and undo an Apply. Pick which drums get a silent hitnormal in each difficulty, or start with **Kick + Snare + Toms**.
+- **Change a sample and save to rebuild its mixes.** Export to the other difficulties you want to update. Cleanup moves old mixes out of the mapset once dawsu! can verify it made them and nothing still needs them.
+- **Move several rows in Drum Map Setup.** Ctrl-click names or Shift-click a range, then drag a selected grip. In Drums, draw the main hit on the parent row, expand it for articulations in their own colors and open **Slider sounds** to edit slides, whistles and ticks.
+- **Triplets** sits beside Snap. **New folder** in the sample browser creates folders inside the one you selected. Empty folders survive saving and reopening a project.
+- **Delete difficulty…** on a difficulty tab lets you remove a difficulty dawsu! can verify it created. You'll see a confirmation and get a backup. Deleting it inside a project leaves the osu! copy alone.
+
 - **Your notes and timing lines are now read and written with [pamuso](https://github.com/nisico3/pamuso)**, Nisico's library for `.osu` files. For you nothing changes: the same hits, the same warnings and the same saved file. The rest of the file, and lines that pamuso cannot keep whole, such as keysounds on slider ends, stay with dawsu!'s own reader.
 
 ## 2.5.0-beta.5 (2026-12-29)

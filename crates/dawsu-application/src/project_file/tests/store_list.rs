@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 const KEYED_BY_MAP: &[&str] = &[
     "dawsu-application/src/app_drum_vst/bounce.rs",
     "dawsu-application/src/base_layer/mod.rs",
+    "dawsu-application/src/drum_view/defaults.rs",
+    "dawsu-application/src/export/hitsound_only.rs",
     "dawsu-application/src/export/last_export.rs",
     "dawsu-application/src/export/transaction/journal.rs",
     "dawsu-application/src/export_manifest.rs",

@@ -1,10 +1,62 @@
 //! Choose the implicit hitnormal without changing any other difficulty's playback.
-use super::{Assets, StagedMix, name_is_reserved};
-use crate::STANDARD_SILENT_WAV;
+use super::{Assets, MixFiles, RoleMerges, StagedMix, name_is_reserved, replace_moment_with_volume};
 use crate::sample_checks::is_blank_wav;
+use crate::silent_switch::{SilentHitnormals, own_file};
+use crate::{STANDARD_SILENT_WAV, sample_path};
+use dawsu_export::mix_index::{IndexedMixes, timing_set as resolve_timing_set};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::{Hitsounds, rules};
-use std::collections::BTreeSet;
+use dawsu_hitsounding::compile::{MixReason, merge_roles, mix_reason};
+use dawsu_hitsounding::index_packing::only_additions;
+use dawsu_hitsounding::{Hitsounds, LaneSource, MomentId, Place, rules};
+use dawsu_osu_format::OsuFile;
+use std::collections::{BTreeSet, HashSet};
+
+static OFF: SilentHitnormals = SilentHitnormals::Off;
+static ALL: SilentHitnormals = SilentHitnormals::All;
+
+/// Which hits of one written difficulty get a blank hitnormal.
+#[derive(Clone, Copy)]
+pub(crate) enum Rule<'a> {
+    /// By the sounds of the hit.
+    Sounds(&'a SilentHitnormals),
+    /// These, as Copy found them: its hits can play under other sets and numbers than drawn.
+    Places(&'a HashSet<Place>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Silence<'a> {
+    pub(crate) rule: Rule<'a>,
+    /// Hitnormals that the other difficulties of the same write will play: no blank may replace one.
+    pub(crate) others: &'a [SampleIdentity],
+}
+
+impl<'a> Silence<'a> {
+    pub(crate) fn by_sounds(silent: &'a SilentHitnormals) -> Self {
+        Self { rule: Rule::Sounds(silent), others: &[] }
+    }
+
+    /// Whether the hit at `place` with these sounds plays without a hitnormal.
+    pub(super) fn silences(&self, source: &Hitsounds, place: Place, layers: &[(SampleIdentity, i32)]) -> bool {
+        let sounds = || layers.iter().map(|(lane, _)| lane);
+        match self.rule {
+            Rule::Sounds(silent) => silent.silences(source, sounds()),
+            Rule::Places(places) => places.contains(&place) && only_additions(sounds()),
+        }
+    }
+}
+
+impl Default for Silence<'_> {
+    fn default() -> Self {
+        Self::by_sounds(&OFF)
+    }
+}
+
+/// `None` is the switch off; else it is on, with [`Silence::others`].
+impl<'a> From<Option<&'a [SampleIdentity]>> for Silence<'a> {
+    fn from(others: Option<&'a [SampleIdentity]>) -> Self {
+        others.map_or_else(Self::default, |others| Self { others, ..Self::by_sounds(&ALL) })
+    }
+}
 
 /// The set, name and bytes of a blank hitnormal.
 pub(super) type Blank = (SampleSet, String, Vec<u8>);
@@ -51,12 +103,27 @@ impl Blanks {
 
     /// The object keeps its own set, so that it gets its hitnormal back when Silent hitnormals goes
     /// off. Another set stands in for it only when that name is in use, always the same one.
-    pub(super) fn choose<'s>(&self, assets: &Assets, staged: impl Iterator<Item = &'s StagedMix> + Clone, index: u32, object: SampleSet) -> Option<Blank> {
-        [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum].into_iter().find_map(|set| self.of_set(assets, staged.clone(), index, set))
+    /// `heard`: hitnormals that hits mixed before this one play.
+    pub(super) fn choose<'s>(
+        &self,
+        assets: &Assets,
+        staged: impl Iterator<Item = &'s StagedMix> + Clone,
+        heard: &BTreeSet<SampleIdentity>,
+        index: u32,
+        object: SampleSet,
+    ) -> Option<Blank> {
+        [object, SampleSet::Soft, SampleSet::Normal, SampleSet::Drum].into_iter().find_map(|set| self.of_set(assets, staged.clone(), heard, index, set))
     }
 
     /// The blank there already, or a new one when nothing plays that name.
-    fn of_set<'s>(&self, assets: &Assets, mut staged: impl Iterator<Item = &'s StagedMix>, index: u32, set: SampleSet) -> Option<Blank> {
+    fn of_set<'s>(
+        &self,
+        assets: &Assets,
+        mut staged: impl Iterator<Item = &'s StagedMix>,
+        heard: &BTreeSet<SampleIdentity>,
+        index: u32,
+        set: SampleSet,
+    ) -> Option<Blank> {
         let name = rules::sample_file_name(set, Sound::Hit(Hitsound::Normal), CustomIndex::new(index))?;
         let stem = name.strip_suffix(".wav")?;
         if self.pending.contains(stem) || name_is_reserved(&name, &self.pending) || self.existing.contains(stem) {
@@ -77,12 +144,17 @@ impl Blanks {
             return std::fs::read(path).ok().filter(|bytes| is_blank_wav(bytes)).map(|bytes| (set, actual.clone(), bytes));
         }
         let free = !self.reserved.contains("*")
+            && !heard.contains(&hitnormal(set, index))
             && !self.reserved.contains(stem)
             && !name_is_reserved(&name, &self.reserved)
             && !name_is_reserved(&name, &self.existing)
             && rules::standard_plays_skin(&assets.folder_index, set, Hitsound::Normal, index as i32);
         free.then(|| (set, name, STANDARD_SILENT_WAV.to_vec()))
     }
+}
+
+fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
+    SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) }
 }
 
 fn reserved_names(root: &std::path::Path, listing: &[String]) -> Result<BTreeSet<String>, String> {
@@ -126,4 +198,87 @@ pub(super) fn check_shared(root: &std::path::Path, mixes: &[&StagedMix]) -> Resu
         }
     }
     Ok(())
+}
+
+/// Whether these sounds are the mapper's own additions of one set and index. They can keep their
+/// files beside a blank hitnormal, so nothing is mixed.
+pub(crate) fn needs_only_blank(source: &Hitsounds, layers: &[(SampleIdentity, i32)]) -> bool {
+    merge_roles(layers).files.len() == layers.len()
+        && matches!(mix_reason(layers), Some(MixReason::NoHitnormal))
+        && layers.iter().all(|(lane, _)| own_file(source, lane))
+}
+
+impl MixFiles {
+    /// Lets a moment with only the mapper's own additions of one set and index keep their files,
+    /// beside a blank hitnormal at that index. False when no set there is free for a blank.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn silence_with_blank(
+        &mut self,
+        roles: &mut RoleMerges<'_>,
+        assets: &Assets,
+        indexes: &mut IndexedMixes,
+        target: &mut Hitsounds,
+        moment: MomentId,
+        place: Place,
+        layers: &[(SampleIdentity, i32)],
+        file: &OsuFile,
+    ) -> Result<bool, String> {
+        if !roles.silence.silences(assets.source, place, layers) || !needs_only_blank(assets.source, layers) {
+            return Ok(false);
+        }
+        let merge = merge_roles(layers);
+        let SampleIdentity::Standard { index, .. } = &layers[0].0 else { return Ok(false) };
+        let object_normal = self.object_normal(roles, assets, target, moment, place, file, true)?;
+        let Some((set, name, bytes)) = self.blank(roles, assets, target, index.get(), object_normal)? else { return Ok(false) };
+        indexes.silence_index(index.get());
+        if !self.staged.iter().chain(roles.already_staged).any(|m| m.path == assets.root.join(&name)) {
+            self.staged.push(StagedMix::indexed_bytes(assets.root, &name, index.get(), bytes));
+        }
+        replace_moment_with_volume(target, moment, merge.hits(index.get(), set), layers[0].1);
+        Ok(true)
+    }
+
+    /// The blank hitnormal for an object of `set` beside additions at `index`.
+    fn blank(&self, roles: &mut RoleMerges<'_>, assets: &Assets, target: &Hitsounds, index: u32, set: SampleSet) -> Result<Option<Blank>, String> {
+        if roles.blanks.is_none() {
+            roles.blanks = Some(Blanks::read(assets, target, roles.silence.others, roles.already_staged)?);
+        }
+        Ok(roles.blanks.as_ref().and_then(|blanks| blanks.choose(assets, self.staged.iter().chain(roles.already_staged), &roles.heard, index, set)))
+    }
+
+    /// The hitnormal set of the moment's object, a hit of `file`. The problem moment kept its old
+    /// line, so its hitnormal shows it. A sample file has no set: then it is the timing line's. So
+    /// it is for a hit that is heard and has a blank of an earlier write, which can stand in for another set.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn object_normal(
+        &self,
+        roles: &mut RoleMerges<'_>,
+        assets: &Assets,
+        target: &Hitsounds,
+        moment: MomentId,
+        place: Place,
+        file: &OsuFile,
+        silent: bool,
+    ) -> Result<SampleSet, String> {
+        let own = target.moment(moment).hits().find_map(|lane| match lane {
+            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } => Some((*set, index.get(), lane)),
+            _ => None,
+        });
+        if let Some((set, _, lane)) = own
+            && (silent || !*roles.blank_normals.entry(lane.clone()).or_insert_with(|| plays_blank(assets, target, lane)))
+        {
+            return Ok(set);
+        }
+        let line = resolve_timing_set(file, assets.folder_files, &mut roles.sections, place);
+        match own {
+            Some((set, index, _)) if set != line && self.blank(roles, assets, target, index, line)?.is_none_or(|(blank, ..)| blank != set) => Ok(set),
+            _ => Ok(line),
+        }
+    }
+}
+
+fn plays_blank(assets: &Assets, target: &Hitsounds, lane: &SampleIdentity) -> bool {
+    let Some(lane) = target.lane(lane).filter(|lane| matches!(lane.source, LaneSource::File(_))) else { return false };
+    sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list)
+        .is_ok_and(|path| std::fs::read(path).is_ok_and(|bytes| is_blank_wav(&bytes)))
 }

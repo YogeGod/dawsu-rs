@@ -205,7 +205,7 @@ impl Application {
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     self.doc_session.has_original_snapshot = loaded.snapshot_ready;
                     self.doc_session.created_difficulty = self.doc_session.restore.created_path.as_ref() == Some(&path);
-                    self.doc_session.restore = Default::default();
+                    self.doc_session.restore.start_over();
                     self.doc_session.restore.legacy = loaded.undo_legacy == Some(true);
                     self.doc_session.can_undo_revert = Arc::new(AtomicBool::new(!is_practice && loaded.undo_legacy.is_some()));
                     // The outgoing difficulty closes here. Its timed copy goes first: the names
@@ -226,8 +226,9 @@ impl Application {
                     let reload_slot = preserve.as_ref().and_then(|_| self.active_lane_slot());
                     let passage = if preserve.is_none() && !same { self.take_passage(&path, loaded.song_path.as_deref()) } else { None };
                     self.doc_session.document = Some(loaded.document);
+                    let silent_hitnormals = self.silent_hitnormals();
                     if let Some(document) = &mut self.doc_session.document {
-                        document.silent_hitnormals = self.shell.preferences.silent_hitnormals;
+                        document.silent_hitnormals = silent_hitnormals;
                     }
                     self.close_sample_editor();
                     self.doc_session.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));

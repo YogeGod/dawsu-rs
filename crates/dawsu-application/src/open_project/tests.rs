@@ -10,6 +10,9 @@ use dawsu_hitsounding::MomentId;
 use dawsu_test_support::Scratch;
 use std::collections::BTreeMap;
 
+mod delete;
+mod export;
+mod folders;
 mod lanes;
 mod to_osu;
 
