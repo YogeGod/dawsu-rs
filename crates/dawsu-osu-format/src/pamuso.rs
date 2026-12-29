@@ -11,23 +11,41 @@ const SLIDER: i32 = 2;
 const SPINNER: i32 = 8;
 const HOLD: i32 = 128;
 
+/// One entry per line given, `None` for a line that is not pamuso's.
+type PerLine<T> = Vec<Option<T>>;
+
 /// The timing lines and notes as pamuso reads them, in the order given.
-pub(crate) fn read(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (Vec<Option<TimingPoint>>, Vec<Option<HitObject>>) {
+pub(crate) fn read(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<TimingPoint>, PerLine<HitObject>) {
+    each(timing_points, hit_objects, |values, _| values, |values, _| values)
+}
+
+/// The timing lines and notes as pamuso writes them, without the empty fields it adds at the end.
+pub(crate) fn write(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &str)]) -> (PerLine<Vec<u8>>, PerLine<Vec<u8>>) {
+    each(timing_points, hit_objects, |_, text| text.to_vec(), |_, text| text.to_vec())
+}
+
+/// Asks pamuso once. For each line it holds, `timing` or `note` gets the values and pamuso's text for the line.
+fn each<T, N>(
+    timing_points: &[(LineId, &str)],
+    hit_objects: &[(LineId, &str)],
+    timing: impl Fn(TimingPoint, &[u8]) -> T,
+    note: impl Fn(HitObject, &[u8]) -> N,
+) -> (PerLine<T>, PerLine<N>) {
     fn texts<'a>(lines: &[(LineId, &'a str)]) -> Vec<&'a str> {
         lines.iter().map(|(_, text)| *text).collect()
     }
     #[cfg(test)]
     CALLS.set(CALLS.get() + 1);
     let Some(reading) = dawsu_pamuso::read(&texts(timing_points), &texts(hit_objects)) else {
-        return (vec![None; timing_points.len()], vec![None; hit_objects.len()]);
+        return (timing_points.iter().map(|_| None).collect(), hit_objects.iter().map(|_| None).collect());
     };
     let timing_points = timing_points.iter().enumerate().map(|(i, (id, line))| {
         let (values, written) = reading.timing_point(i)?;
-        if same_timing_line(line, written) { timing_point(*id, line, values) } else { None }
+        if same_timing_line(line, written) { Some(timing(timing_point(*id, line, values)?, &written[..line.len()])) } else { None }
     });
     let hit_objects = hit_objects.iter().enumerate().map(|(i, (id, line))| {
         let (values, written) = reading.hit_object(i)?;
-        if same_note(line, written) { hit_object(*id, line, values) } else { None }
+        if same_note(line, written) { Some(note(hit_object(*id, line, values)?, &written[..line.len()])) } else { None }
     });
     (timing_points.collect(), hit_objects.collect())
 }

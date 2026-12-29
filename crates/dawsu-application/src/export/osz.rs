@@ -102,7 +102,7 @@ fn pack(
     let name = |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).ok_or("Invalid file name.");
     let mut changes = OszChanges::default();
     for file in &plan.files {
-        changes.written.insert(name(&file.path)?, file.file.to_bytes());
+        changes.written.insert(name(&file.path)?, file.file.bytes_to_write());
     }
     for sample in plan.mixes.iter().chain(&plan.pending) {
         changes.written.insert(name(&sample.path)?, sample.wav_bytes().to_vec());

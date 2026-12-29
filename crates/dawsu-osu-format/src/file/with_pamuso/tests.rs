@@ -49,6 +49,11 @@ fn assert_reads_the_same(bytes: Vec<u8>, name: &str) -> usize {
     warnings.len()
 }
 
+/// What goes to the disk is what the file holds.
+fn assert_writes_the_same(file: &OsuFile, what: &str) {
+    assert!(file.bytes_to_write() == file.to_bytes(), "{what}");
+}
+
 /// The map with about every fourth line of its notes and timing lines damaged.
 fn damaged_map(rng: &mut Rng, bytes: &[u8]) -> Vec<u8> {
     let mut out = String::new();
@@ -68,21 +73,26 @@ fn damaged_map(rng: &mut Rng, bytes: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn test_maps_read_as_with_the_own_reader_alone() {
+fn test_maps_read_and_write_as_with_the_own_reader_alone() {
     for path in fixture_maps() {
-        assert_reads_the_same(std::fs::read(&path).unwrap(), &path.display().to_string());
+        let (bytes, name) = (std::fs::read(&path).unwrap(), path.display().to_string());
+        assert_reads_the_same(bytes.clone(), &name);
+        assert_writes_the_same(&OsuFile::from_bytes(bytes), &name);
     }
+    assert_writes_the_same(&OsuFile::from_bytes(Vec::new()), "an empty file");
     assert_reads_the_same(Vec::new(), "an empty file");
 }
 
 #[test]
-fn damaged_maps_read_as_with_the_own_reader_alone() {
+fn damaged_maps_read_and_write_as_with_the_own_reader_alone() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
     let mut warnings = 0;
     for path in fixture_maps() {
         let bytes = std::fs::read(&path).unwrap();
         for round in 0..5 {
-            warnings += assert_reads_the_same(damaged_map(&mut rng, &bytes), &format!("{} damaged, round {round}", path.display()));
+            let (damaged, name) = (damaged_map(&mut rng, &bytes), format!("{} damaged, round {round}", path.display()));
+            warnings += assert_reads_the_same(damaged.clone(), &name);
+            assert_writes_the_same(&OsuFile::from_bytes(damaged), &name);
         }
     }
     println!("Damaged maps: {warnings} warnings, the same both ways");
@@ -90,19 +100,21 @@ fn damaged_maps_read_as_with_the_own_reader_alone() {
 }
 
 #[test]
-fn real_maps_read_as_with_the_own_reader_alone() {
+fn real_maps_read_and_write_as_with_the_own_reader_alone() {
     let Some(maps) = dawsu_test_support::corpus_files() else { return };
     let next = std::sync::atomic::AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
                 while let Some((name, path)) = maps.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    assert_reads_the_same(std::fs::read(path).unwrap(), name);
+                    let bytes = std::fs::read(path).unwrap();
+                    assert_reads_the_same(bytes.clone(), name);
+                    assert_writes_the_same(&OsuFile::from_bytes(bytes), name);
                 }
             });
         }
     });
-    println!("{} real maps read the same both ways", maps.len());
+    println!("{} real maps read and written the same both ways", maps.len());
 }
 
 /// The median time of 21 reads in milliseconds.
@@ -193,4 +205,28 @@ fn only_reading_from_the_disk_asks_pamuso() {
         assert_eq!(written.to_bytes(), file.to_bytes(), "after {what}");
     });
     assert_eq!(CALLS.get(), 0);
+}
+
+#[test]
+fn every_edit_is_written_as_the_file_holds_it() {
+    let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
+    assert_writes_the_same(&file, "read");
+    every_edit(&mut file, |file, what| {
+        CALLS.set(0);
+        assert_writes_the_same(file, what);
+        assert_eq!(CALLS.get(), 1, "bytes_to_write asks pamuso once, after {what}");
+    });
+}
+
+#[test]
+fn pamuso_gives_the_text_of_its_lines_without_what_it_adds() {
+    let file = OsuFile::from_bytes(MAP.as_bytes().to_vec());
+    let (timing_lines, note_lines) = (file.records_in("TimingPoints"), file.records_in("HitObjects"));
+    let (timing_points, notes) = crate::pamuso::write(&super::with_ids(&timing_lines), &super::with_ids(&note_lines));
+    assert_eq!(timing_points[0].as_deref(), Some(&b"0,500,4,1,0,100,1,0"[..]), "without the comment");
+    assert_eq!(notes[2].as_deref(), Some(&b"100,100,3000,2,0,B|200:100,1,100"[..]), "without empty fields");
+    assert_eq!(notes[3], None, "a sound name on a slider end is not pamuso's");
+    // A text that is not the start of its line is never used.
+    let wrong = vec![b"something else".to_vec(); file.lines.len()];
+    assert_eq!(file.join(&wrong), file.to_bytes());
 }

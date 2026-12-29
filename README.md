@@ -358,6 +358,7 @@ Something broke, or doesn't fit how you hitsound? <a href="https://github.com/Yo
 
 - **Code:** [GPL-3.0-or-later](LICENSE).
 - **Default osu! sounds:** Standard builds bundle osu!'s 21 default hit and slider sounds unchanged from `ppy/osu-resources` under **CC BY-NC 4.0**, kept apart in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/) with their own [LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt). Builds that include them must not be sold.
+- **pamuso:** Thank you, Nisico, for [pamuso](https://github.com/nisico3/pamuso), the library that reads and writes the maps in dawsu!.
 - **Third-party notices:** Listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 <details>

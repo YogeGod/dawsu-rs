@@ -225,7 +225,7 @@ impl Application {
         dawsu_hitsounding::generate::skin_index_timing(&mut planned);
 
         let target = folder.join(&file_name);
-        create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
+        create_file(data, &target, &planned.bytes_to_write(), cancel, |canonical_target| {
             if let Some(project_root) = project_root {
                 let folder_files = pending::sample_folder(&folder);
                 let proj = project::Project::load(project_root, None, canonical_target)?;
@@ -334,7 +334,7 @@ impl Application {
         }
 
         let target = folder.join(&file_name);
-        create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
+        create_file(data, &target, &planned.bytes_to_write(), cancel, |canonical_target| {
             if let Some(project_root) = project_root {
                 let proj = project::Project::load(project_root, None, canonical_target)?;
                 let mut settings = proj.settings.clone();

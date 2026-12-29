@@ -22,6 +22,18 @@ impl OsuFile {
         self.memo.keep(timing_points, hit_objects);
         warnings
     }
+
+    /// The bytes for a map on the disk or in an `.osz`: pamuso's text for each note and timing line it
+    /// holds, the line itself for the rest. Always the bytes of [`OsuFile::to_bytes`].
+    pub fn bytes_to_write(&self) -> Vec<u8> {
+        let (timing_lines, note_lines) = (self.records_in("TimingPoints"), self.records_in("HitObjects"));
+        let (timing_points, hit_objects) = pamuso::write(&with_ids(&timing_lines), &with_ids(&note_lines));
+        let mut written = vec![Vec::new(); self.lines.len()];
+        for ((i, _, _), text) in timing_lines.iter().zip(timing_points).chain(note_lines.iter().zip(hit_objects)) {
+            written[*i] = text.unwrap_or_default();
+        }
+        self.join(&written)
+    }
 }
 
 /// The values of `lines`: those pamuso holds, and the own reader's for the others.

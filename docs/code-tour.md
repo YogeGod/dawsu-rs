@@ -106,7 +106,7 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 | Keysound notes, and turning them into samples | [dawsu-keysounding](../crates/dawsu-keysounding/src/lib.rs), [`keysound_session/`](../crates/dawsu-application/src/keysound_session/mod.rs), [`keysound_export.rs`](../crates/dawsu-application/src/keysound_export.rs) |
 | Live Sync with osu!stable | [dawsu-live-sync](../crates/dawsu-live-sync/src/lib.rs), [`live_sync.rs`](../crates/dawsu-application/src/live_sync.rs) |
 | SoundFonts, SFZ and VST3 plug-ins | [dawsu-audio-instruments](../crates/dawsu-audio-instruments/src/lib.rs), [dawsu-vst3](../crates/dawsu-vst3/src/lib.rs), [the plug-in host](../native/vst3-host) |
-| Reading and writing `.osu` text | [dawsu-osu-format](../crates/dawsu-osu-format/src/file.rs) |
+| Reading and writing `.osu` text | [dawsu-osu-format](../crates/dawsu-osu-format/src/file.rs), with Nisico's library pamuso for the normal lines ([dawsu-pamuso](../crates/dawsu-pamuso/src/lib.rs), [`pamuso.rs`](../crates/dawsu-osu-format/src/pamuso.rs)) |
 | Writing any file safely | [`safe_write.rs`](../crates/dawsu-foundation/src/safe_write.rs) |
 
 ## The crates, from the bottom up
@@ -118,7 +118,7 @@ one and fails the tests when a crate breaks it. Rules for one crate are in the `
 | Layer | Crates (`dawsu-…`) |
 |---|---|
 | 1 Basics | `foundation` |
-| 2 osu! files | `osu-format`, `songs` |
+| 2 osu! files | `osu-format`, `pamuso`, `songs` |
 | 3 Hitsound and keysound rules | `hitsounding`, `keysounding` |
 | 4 Engines | `audio`, `audio-instruments`, `vst3`, `export`, `live-sync`, `media-pool`, `mv-client`, `sample-analysis`, `sample-editor`, `sound-sets`, `stems`, `updater` |
 | 5 Editing | `editor`, `editor-composer` |

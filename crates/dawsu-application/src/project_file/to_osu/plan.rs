@@ -191,7 +191,7 @@ pub(crate) fn plan(request: &Request<'_>, choices: &Choices, cancel: Cancel<'_>,
                             (row.timed_in_osu, row.timed_deleted) = (copied.timed_in_osu, copied.timed_deleted);
                             row.kept = copied.kept;
                             mixes = copied.mixes;
-                            let after = copied.file.to_bytes();
+                            let after = copied.file.bytes_to_write();
                             (copied.file, after, copied.own)
                         }
                     };

@@ -57,7 +57,7 @@ impl WritePlan {
                 let result = if let Some(expected) = &target.expected {
                     target.file.save_over_expected(&target.path, expected, &policy)
                 } else {
-                    safe_write::create(&target.path, &target.file.to_bytes())
+                    safe_write::create(&target.path, &target.file.bytes_to_write())
                         .map(|()| SaveOutcome::Saved { warnings: Vec::new() })
                         .map_err(dawsu_osu_format::Error::Write)
                 };

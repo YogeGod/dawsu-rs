@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-Nothing yet.
+- **dawsu! now reads and writes your maps with [pamuso](https://github.com/nisico3/pamuso)**, Nisico's library for `.osu` files. For you nothing changes: the same hits, the same warnings and the same saved file. Lines that pamuso would not write back letter for letter, such as keysounds on slider ends, are still read and written by dawsu! itself.
 
 ## 2.5.0-beta.5 (2026-12-29)
 

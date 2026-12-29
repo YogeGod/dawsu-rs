@@ -256,14 +256,23 @@ impl OsuFile {
         self.lines.iter().map(|l| l.section.clone()).collect()
     }
 
-    /// The bytes to write: the original bytes of every unedited line (Responsibility 2).
+    /// The file as it is now: the original bytes of every unedited line (Responsibility 2). For
+    /// comparisons, checksums and checks. What goes to the disk is [`OsuFile::bytes_to_write`].
     pub fn to_bytes(&self) -> Vec<u8> {
+        self.join(&[])
+    }
+
+    /// Every line with its ending. A line that starts with its text in `written` starts with that text,
+    /// followed by the rest of the line (a comment, spaces).
+    fn join(&self, written: &[Vec<u8>]) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.original.len() + 64);
         if self.bom {
             out.extend_from_slice(BOM);
         }
-        for line in &self.lines {
-            out.extend_from_slice(&line.content);
+        for (i, line) in self.lines.iter().enumerate() {
+            let start = written.get(i).filter(|text| line.content.starts_with(text)).map_or(&[][..], Vec::as_slice);
+            out.extend_from_slice(start);
+            out.extend_from_slice(&line.content[start.len()..]);
             out.extend_from_slice(line.ending.bytes());
         }
         out
@@ -695,7 +704,7 @@ impl OsuFile {
     /// as an external edit. `expected` must be the caller's last observed bytes, never a fresh read
     /// taken merely to make a changed-on-disk check pass.
     pub fn save_over_expected(&self, target: &Path, expected: &[u8], backups: &BackupPolicy) -> Result<SaveOutcome, Error> {
-        let bytes = self.to_bytes();
+        let bytes = self.bytes_to_write();
         if bytes == expected {
             let actual = std::fs::read(target).map_err(|e| Error::io("checking the saved difficulty", target, e))?;
             return Ok(if actual == expected { SaveOutcome::NothingToSave } else { SaveOutcome::ChangedOnDisk });
