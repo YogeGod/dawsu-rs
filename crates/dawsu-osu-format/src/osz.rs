@@ -61,15 +61,16 @@ pub struct OszChanges {
 
 /// A part of a path that is a plain file or folder name on Windows, macOS and Linux.
 fn safe_part(part: &str) -> bool {
-    if part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
+    if part.is_empty() || part.len() > 255 || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') {
         return false;
     }
     if part.chars().any(|c| c.is_control() || "<>:\"|?*".contains(c)) {
         return false;
     }
     let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    let port = stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT"));
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || port.is_some_and(|n| matches!(n.chars().next(), Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')) && n.chars().count() == 1);
     !device
 }
 

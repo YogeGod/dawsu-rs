@@ -5,8 +5,8 @@ mod publish;
 mod silent;
 mod stage;
 
+use crate::export_settings;
 use crate::pending::Pending;
-use crate::{export_settings, sample_path};
 use dawsu_audio::AudioClip;
 use dawsu_export::mix_index::{IndexedMixes, has_contents, reserve_name};
 use dawsu_export::mixdown::{RenderedMix, decode_staged_clip, render_tick_sample as export_render_tick_sample};
@@ -18,6 +18,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Only rendering workers read the kept bytes here. A layer that is used exclusively in a
+/// mix is absent from the list of files the resulting .osu plays directly.
+fn sample_path(lane: &Lane, root: &Path, pending: &Pending, defaults: &Path, listing: &[String]) -> Result<PathBuf, String> {
+    if let dawsu_hitsounding::LaneSource::File(name) = &lane.source
+        && let Some(file) = pending.get(name)
+    {
+        file.kept_bytes()?;
+        return Ok(file.path.clone());
+    }
+    crate::sample_path(lane, root, pending, defaults, listing)
+}
 
 #[cfg(test)]
 use crate::ExportSettings;

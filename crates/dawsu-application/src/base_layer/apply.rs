@@ -29,7 +29,7 @@ struct SiblingBatchOutcome {
     total_applied_moments: usize,
     total_skipped_overrides: usize,
     failed_diffs: Vec<String>,
-    updated_sibling_stamps: Vec<PathBuf>,
+    writes: Vec<(PathBuf, crate::original_snapshot::created::Write)>,
     pending_overrides_to_merge: BTreeMap<String, Vec<i64>>,
 }
 
@@ -48,7 +48,7 @@ fn apply_siblings_batch(
     let mut total_applied_moments = 0usize;
     let mut total_skipped_overrides = 0usize;
     let mut failed_diffs = Vec::new();
-    let mut updated_sibling_stamps = Vec::new();
+    let mut writes = Vec::new();
     let mut pending_overrides_to_merge: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let policy = dawsu_foundation::safe_write::BackupPolicy::new(backups_folder, 20);
 
@@ -198,7 +198,7 @@ fn apply_siblings_batch(
             Ok(dawsu_osu_format::SaveOutcome::Saved { .. }) => {
                 updated_diffs += 1;
                 total_applied_moments += planned.len();
-                updated_sibling_stamps.push(sibling_path.clone());
+                writes.push((sibling_path.clone(), crate::original_snapshot::created::Write::new(Some(&original_bytes), &out_bytes)));
                 record_cleared(&mut pending_overrides_to_merge);
             }
             Ok(dawsu_osu_format::SaveOutcome::NothingToSave) => {
@@ -210,15 +210,7 @@ fn apply_siblings_batch(
         }
     }
 
-    SiblingBatchOutcome {
-        updated_diffs,
-        skipped_diffs,
-        total_applied_moments,
-        total_skipped_overrides,
-        failed_diffs,
-        updated_sibling_stamps,
-        pending_overrides_to_merge,
-    }
+    SiblingBatchOutcome { updated_diffs, skipped_diffs, total_applied_moments, total_skipped_overrides, failed_diffs, writes, pending_overrides_to_merge }
 }
 
 fn apply_pending_overrides(layer: &mut SharedBaseLayer, pending: &BTreeMap<String, Vec<i64>>) -> bool {
@@ -455,7 +447,7 @@ impl Application {
                 };
             let folder_files = current_canon.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
             let batch = apply_siblings_batch(&layer, &current_canon, &siblings, &folder_files, backups_folder, leniency, overwrite_overrides);
-            let recorded = batch.updated_sibling_stamps.iter().try_for_each(|p| crate::original_snapshot::record_map(&data, p, false));
+            let recorded = batch.writes.iter().try_for_each(|(path, write)| write.record(&data, path));
             let result = SharedBaseApplyAllResult {
                 updated_diffs: usize::from(current_updated) + batch.updated_diffs,
                 skipped_diffs: usize::from(!current_updated) + batch.skipped_diffs,
@@ -468,7 +460,7 @@ impl Application {
                 doc_generation,
                 base_path,
                 started_base_revision,
-                updated_sibling_stamps: batch.updated_sibling_stamps,
+                updated_sibling_stamps: batch.writes.into_iter().map(|(path, _)| path).collect(),
                 pending_overrides_to_merge: batch.pending_overrides_to_merge,
                 outcome: recorded.map(|()| result),
             });

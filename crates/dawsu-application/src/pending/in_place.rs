@@ -18,7 +18,7 @@ impl PendingFile {
 impl Pending {
     /// Returns true if any pending file is an intentional in-place slot replacement awaiting Save.
     pub(crate) fn has_overwrite(&self) -> bool {
-        self.files.values().any(|file| file.overwrite)
+        !self.skin_returns.is_empty() || self.files.values().any(|file| file.overwrite)
     }
 
     /// The names of those replacements in lower case, also of slots that had no file before.
@@ -80,6 +80,7 @@ impl Pending {
             _ => return Err(format!("{name} is claimed by another sample.")),
         }
         let file = PendingFile { name: name.to_string(), sha256, path, overwrite: true, recovered_before: Some(before) };
+        self.skin_returns.retain(|entry| !entry.name.eq_ignore_ascii_case(name));
         Arc::make_mut(&mut self.files).insert(lower, file.clone());
         self.revision = next_revision();
         Ok(file)
@@ -113,12 +114,26 @@ impl Pending {
     /// next Save. Does nothing when the mapset still has that sound, or one that dawsu! did not write.
     pub(crate) fn bring_back(&mut self, replacement: &PendingFile) -> Result<(), String> {
         let name = &replacement.name;
-        let (Some(Some(original)), Some(store)) = (&replacement.recovered_before, &self.store) else { return Ok(()) };
+        let (Some(original), Some(store)) = (&replacement.recovered_before, &self.store) else { return Ok(()) };
         let now = slot_digest(&store.mapset, name)?;
         // After several steps the mapset has the sound of a later one, which the one waiting now replaces.
         let ours =
             now.as_ref() == Some(&replacement.sha256) || self.get(name).is_some_and(|file| file.overwrite && file.recovered_before.as_ref() == Some(&now));
-        if now.as_ref() == Some(original) || !ours {
+        if now == *original {
+            return Ok(());
+        }
+        let Some(original) = original else {
+            if !ours {
+                return Err(format!("{name} changed outside dawsu! so Undo stopped. The new file was kept."));
+            }
+            if let Some(sha256) = now {
+                self.release(name);
+                self.skin_returns.push(PendingSample { name: name.clone(), sha256 });
+                self.revision = next_revision();
+            }
+            return Ok(());
+        };
+        if !ours {
             return Ok(());
         }
         let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();

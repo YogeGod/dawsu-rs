@@ -275,7 +275,8 @@ impl Found {
         }
         if self.marker.kind == Kind::Write {
             for (step, _) in self.steps().filter(|(step, now)| *now == Now::New && step.is_map() && is_in(folder, step)) {
-                original_snapshot::record_map(data, &step.path, step.before.is_none())?;
+                let after = step.after.clone().ok_or("The interrupted write has no difficulty to record.")?;
+                original_snapshot::created::Write { before: step.before.clone(), after }.record(data, &step.path)?;
             }
         }
         update_records(data, folder)

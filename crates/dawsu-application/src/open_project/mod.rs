@@ -103,6 +103,11 @@ impl Application {
         self.doc_session.project_file.as_ref().map(|project| project.state.file.as_path())
     }
 
+    /// Stable across opens, unlike the path of a project's temporary map folder.
+    pub(crate) fn project_id(&self) -> Option<&str> {
+        self.doc_session.project_file.as_ref().map(|project| project.state.origin.project_id.as_str())
+    }
+
     /// Its file name.
     pub fn project_name(&self) -> Option<String> {
         self.doc_session.project_file.as_ref().map(OpenProject::name)
@@ -198,6 +203,9 @@ impl Application {
             Belongs::Map => self.leave_project(),
             Belongs::Project(mut project) => {
                 if saving_as {
+                    if self.doc_session.project_file.is_none() {
+                        self.copy_detected_defaults_into_project(&project.state.origin.project_id);
+                    }
                     // Its unsaved work went along to the new project.
                     self.drop_project_work();
                 }

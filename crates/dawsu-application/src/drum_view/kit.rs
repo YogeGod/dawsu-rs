@@ -248,7 +248,7 @@ impl DrumView {
             },
             |lane, clip| prepared(lane).map_or_else(|| dawsu_sample_analysis::drum_classify::extract_features(clip), |s| s.features),
         );
-        preset.id = self.detected_id(expected_map, &preset.name);
+        preset.id = self.detected_id(expected_map, &preset.name, app.project_id());
         self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: true });
         self.bump_revision();
         Ok(())
@@ -256,11 +256,11 @@ impl DrumView {
 
     /// The id for the drum map that Auto-detect made for this difficulty: the one it had before, else
     /// a new one. The preferences keep a row's own default under it, so no two detected maps share one.
-    fn detected_id(&mut self, map: &Path, name: &str) -> String {
+    fn detected_id(&mut self, map: &Path, name: &str, project: Option<&str>) -> String {
         let own = |kit: &&Kit| kit.preset.name == name && !self.library.contains_id(&kit.preset.id);
         let shown = || self.per_diff.get(map).filter(own).map(|kit| kit.preset.id.clone());
         let id = match self.detected_ids.get(map).cloned().or_else(shown) {
-            Some(id) if id == AUTO_DETECTED_KIT_ID => defaults::detected_key(map),
+            Some(id) if id == AUTO_DETECTED_KIT_ID => defaults::detected_key(map, project),
             Some(id) => id,
             None => self.library.next_guid(&HashSet::new()),
         };

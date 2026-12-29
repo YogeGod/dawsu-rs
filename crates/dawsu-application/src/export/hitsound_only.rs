@@ -18,7 +18,7 @@ impl Application {
     pub fn project_hitsound_only_folder(&self) -> Option<PathBuf> {
         let file = self.project_file()?;
         let mark = sha256_hex(file.to_string_lossy().as_bytes());
-        let name = format!("{} ({})-hitsound-only", file.file_stem()?.to_string_lossy(), &mark[..8]);
+        let name = format!("{} ({mark:.8})-hitsound-only", file.file_stem()?.to_string_lossy());
         Some(self.shell.data_root.join("exports").join(name))
     }
 
@@ -83,6 +83,10 @@ impl Application {
 
 fn write(preview: &ExportPreview, chosen: Option<PathBuf>, data_root: &Path, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
     preview.plan.verify_planned_files_for_export(true)?;
+    // Only the files the preview read from this folder have to stay the same. A newly
+    // generated file goes to a different folder and can safely have the same name.
+    let reviewed = preview.plan.mixes.iter().chain(&preview.plan.pending).filter(|m| m.is_reused() || m.overwrite_digest.is_some());
+    crate::mixes::check_for_archive(reviewed)?;
     let mapset = preview.plan.source.parent().ok_or("Missing mapset folder.")?;
     let output_dir = chosen.unwrap_or_else(|| {
         let label = mapset.file_name().unwrap_or_else(|| "mapset".as_ref()).to_string_lossy();
@@ -126,5 +130,10 @@ fn kept_files(preview: &ExportPreview, mapset: &Path, samples: &[(String, Vec<u8
     names.dedup();
     let files: Vec<&OsuFile> = preview.plan.files.iter().map(|planned| &planned.file).collect();
     let needed = played::needed_alone(&files, &storyboards, &names);
+    for name in &needed {
+        if !new.contains(&name.to_lowercase()) && new.iter().any(|staged| pending::shared::is_other_type(name, staged)) {
+            return Err(format!("{name} would hide an exported sample. Check the sounds and try again."));
+        }
+    }
     Ok(needed.into_iter().filter(|name| !new.contains(&name.to_lowercase())).collect())
 }

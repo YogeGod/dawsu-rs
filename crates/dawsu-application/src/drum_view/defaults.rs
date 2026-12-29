@@ -68,16 +68,38 @@ fn picked(row: &DrumRow, replace: bool) -> bool {
 
 /// Older detected kits all had the same id. Give their preferences a private key without
 /// rewriting a loaded kit. A later explicit Auto-detect can keep this id and its choices.
-pub(super) fn detected_key(map: &Path) -> String {
-    let hex = crate::project::path_digest(map);
-    format!("d2{}-{}-4{}-8{}-{}", &hex[..6], &hex[6..10], &hex[10..13], &hex[13..16], &hex[16..28])
+pub(super) fn detected_key(map: &Path, project: Option<&str>) -> String {
+    let portable = project.zip(map.file_name()).map(|(id, name)| Path::new(id).join(name));
+    let hex = crate::project::path_digest(portable.as_deref().unwrap_or(map));
+    let mut digits = hex.chars();
+    let mut id = String::with_capacity(36);
+    for (prefix, count) in [("d2", 6), ("-", 4), ("-4", 3), ("-8", 3), ("-", 12)] {
+        id.push_str(prefix);
+        id.extend(digits.by_ref().take(count));
+    }
+    id
 }
 
-fn settings_key(kit: &DrumMap, map: &Path) -> String {
-    if kit.id == AUTO_DETECTED_KIT_ID { detected_key(map) } else { kit.id.clone() }
+fn settings_key(kit: &DrumMap, map: &Path, app: &Application) -> String {
+    if kit.id == AUTO_DETECTED_KIT_ID { detected_key(map, app.project_id()) } else { kit.id.clone() }
 }
 
 impl Application {
+    /// Save project as copies local choices for old detected kits once, when a folder becomes
+    /// a project. They stay in preferences, outside the project. The open saves them with Recents.
+    pub(crate) fn copy_detected_defaults_into_project(&mut self, project_id: &str) {
+        let Some(doc) = self.doc_session.document.as_ref() else { return };
+        let rows = &mut self.shell.preferences.drum_row_defaults;
+        if !rows.keys().any(|id| id.starts_with("d2")) {
+            return;
+        }
+        for map in &doc.difficulties {
+            if let Some(choices) = rows.get(&detected_key(map, None)).cloned() {
+                rows.entry(detected_key(map, Some(project_id))).or_insert(choices);
+            }
+        }
+    }
+
     /// The user's drum sound defaults, with those for single rows.
     pub fn drum_sound_table(&self) -> DrumSoundTable {
         self.drum_sound_table_for(self.document().map(|doc| doc.path.as_path()))
@@ -88,7 +110,7 @@ impl Application {
         let mut rows = preferences.drum_row_defaults.clone();
         rows.remove(AUTO_DETECTED_KIT_ID);
         if !rows.is_empty()
-            && let Some(choices) = map.and_then(|m| rows.get(&detected_key(m))).cloned()
+            && let Some(choices) = map.and_then(|m| rows.get(&detected_key(m, self.project_id()))).cloned()
         {
             rows.insert(AUTO_DETECTED_KIT_ID.to_owned(), choices);
         }
@@ -144,7 +166,7 @@ impl DrumView {
     ) -> Result<(), String> {
         let kit = &self.open_kit(app, expected_map)?.preset;
         let row = kit.rows.get(row_index).ok_or("That drum row does not exist.")?;
-        let (id, key) = (settings_key(kit, expected_map), row_choice_key(kit, row));
+        let (id, key) = (settings_key(kit, expected_map, app), row_choice_key(kit, row));
         let choice = sound.map(|sound| row_choice_for(kit, row_index, sound, &app.drum_sound_table()));
         let all = &mut app.shell.preferences.drum_row_defaults;
         match choice {
@@ -167,7 +189,7 @@ impl DrumView {
 
     /// Lets every row of the open drum map follow its drum family again.
     pub fn reset_row_defaults(&mut self, app: &mut Application, expected_map: &Path) -> Result<(), String> {
-        let id = settings_key(&self.open_kit(app, expected_map)?.preset, expected_map);
+        let id = settings_key(&self.open_kit(app, expected_map)?.preset, expected_map, app);
         if app.shell.preferences.drum_row_defaults.remove(&id).is_some() {
             app.save_preferences();
             self.bump_revision();
@@ -247,7 +269,7 @@ impl DrumView {
     /// are not open, so they stay where they are. Each changed session file is backed up and
     /// written (`%LOCALAPPDATA%\dawsu-rs\projects`); the kits cached for them change too. The open
     /// difficulty keeps its own drum map. The number of drum maps changed.
-    pub fn apply_sound_defaults_to_other_difficulties(&mut self, app: &Application, replace: bool) -> Result<usize, String> {
+    pub fn apply_sound_defaults_to_other_difficulties(&mut self, app: &mut Application, replace: bool) -> Result<usize, String> {
         let Some(current) = app.document().map(|d| d.path.clone()) else { return Ok(0) };
         let Some(folder) = current.parent().map(Path::to_path_buf) else { return Ok(0) };
         let table = app.drum_sound_table();
@@ -263,32 +285,38 @@ impl DrumView {
                 };
                 DrumFamily::apply_sound_defaults_to_closed_difficulty(map, replace, choices) > 0
             };
-            let cached = self.per_diff.get_mut(&sibling).map(|kit: &mut Kit| (apply(&mut kit.preset), write_dawsudrum(&kit.preset)));
-            let Some(root) = app.doc_session.project_root.as_deref() else {
-                changed += usize::from(cached.is_some_and(|(c, _)| c));
+            let project = app
+                .doc_session
+                .project_root
+                .as_deref()
+                .map(|root| crate::project::Project::load(root, None, &sibling))
+                .transpose()
+                .map_err(|e| format!("Reading the session of {}: {e}", file_name(&sibling)))?;
+            let cached = self.per_diff.get(&sibling);
+            let preset = cached.map(|kit| kit.preset.clone()).or_else(|| read_dawsudrum(project.as_ref()?.settings.drum_map_json.as_deref()?).ok());
+            let Some(mut map) = preset else { continue };
+            map.audio.clear();
+            if !apply(&mut map) {
                 continue;
-            };
-            let mut project =
-                crate::project::Project::load(root, None, &sibling).map_err(|e| format!("Reading the session of {}: {e}", file_name(&sibling)))?;
-            let json = match cached {
-                Some((true, json)) => Some(json),
-                Some((false, _)) => None,
-                None => project.settings.drum_map_json.as_deref().and_then(|text| read_dawsudrum(text).ok()).and_then(|mut map| {
-                    map.audio = Vec::new();
-                    apply(&mut map).then(|| write_dawsudrum(&map))
-                }),
-            };
-            let Some(json) = json else { continue };
-            let json = json.map_err(|e| e.to_string())?;
-            if project.settings.drum_map_json.as_deref() != Some(json.as_str()) {
-                let mut next = project.settings.clone();
-                next.drum_map_json = Some(json);
-                project.save(next).map_err(|e| format!("Saving the drum map of {}: {e}", file_name(&sibling)))?;
+            }
+            if let Some(mut project) = project {
+                let json = write_dawsudrum(&map).map_err(|e| e.to_string())?;
+                if project.settings.drum_map_json.as_deref() != Some(json.as_str()) {
+                    let mut next = project.settings.clone();
+                    next.drum_map_json = Some(json);
+                    app.project_save_starts()?;
+                    project.save(next).map_err(|e| format!("Saving the drum map of {}: {e}", file_name(&sibling)))?;
+                }
+            }
+            // A refused write must leave the previous cached kit available for another try.
+            if let Some(kit) = self.per_diff.get_mut(&sibling) {
+                kit.preset = map;
             }
             changed += 1;
-        }
-        if changed > 0 {
-            self.bump_revision();
+            if changed == 1 {
+                self.bump_revision();
+                app.bump_view_revision();
+            }
         }
         Ok(changed)
     }
@@ -416,11 +444,11 @@ mod tests {
         let hard_before = hard_rows(&drums, &app);
         assert!(!hard_before.is_empty(), "Hard shows its drum rows");
         app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
-        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, false), Ok(0), "Replace off keeps the chosen Kick");
+        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&mut app, false), Ok(0), "Replace off keeps the chosen Kick");
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|soft-hitwhistle"));
 
         // Only Insane's per-diff drum map is updated (Hard is open and untouched, no shared mapset bleed).
-        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, true), Ok(1));
+        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&mut app, true), Ok(1));
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "the session file is rewritten");
         let backups = app.doc_session.project_root.as_deref().unwrap().join("backups");
         assert!(std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some()), "a backup first");

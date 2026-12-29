@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 mod projects;
-pub(crate) use projects::{HiddenRows, gone_difficulties, project_texts};
+pub(crate) use projects::{HiddenRows, entries, gone_difficulties, project_texts};
 
 /// The status words once close or open stopped waiting for a cleanup job.
 pub(crate) const STILL_RUNNING: &str = " Unused sample cleanup is still finishing in the background.";
@@ -46,8 +46,7 @@ pub(crate) fn moves_turn() -> std::sync::MutexGuard<'static, ()> {
     MOVES_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The readers of the recovery copies and of Revert's backups take a folder that cannot be listed for
-/// an empty one. A clean-up may not.
+/// Check both stores before cleanup, including backups that Revert may still need.
 pub(crate) fn records_can_be_listed(data_root: &Path) -> Result<(), String> {
     ["recovery", "backups"].iter().try_for_each(|folder| projects::entries(&data_root.join(folder)).map(|_| ()))
 }

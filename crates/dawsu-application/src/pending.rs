@@ -47,6 +47,8 @@ fn next_revision() -> u64 {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pending {
     files: Arc<BTreeMap<String, PendingFile>>,
+    /// Undo of a saved first assignment. Until Save the file still belongs on disk.
+    pub(crate) skin_returns: Vec<PendingSample>,
     store: Option<Store>,
     revision: u64,
     others: Others,
@@ -61,6 +63,7 @@ impl Pending {
     pub(crate) fn for_mapset(data_root: &Path, mapset: &Path) -> Self {
         Self {
             files: Arc::default(),
+            skin_returns: Vec::new(),
             store: Some(Store {
                 mapset: mapset.to_path_buf(),
                 samples: data_root.join("pending-samples"),
@@ -92,7 +95,7 @@ impl Pending {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.files.is_empty() && self.skin_returns.is_empty()
     }
 
     pub(crate) fn files(&self) -> impl Iterator<Item = &PendingFile> {
@@ -249,6 +252,7 @@ pub(crate) fn sample_folder(dir: &Path) -> Vec<String> {
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn listing(root: &Path, pending: &Pending) -> Result<Vec<String>, String> {
     let mut files = list_folder(root).map_err(|error| error.to_string())?;
+    pending.hide_returned(&mut files);
     let on_disk: BTreeSet<String> = files.iter().map(|name| name.to_ascii_lowercase()).collect();
     files.extend(pending.files().filter(|file| !on_disk.contains(&file.name.to_ascii_lowercase())).map(|file| file.name.clone()));
     files.sort();
@@ -372,6 +376,7 @@ pub(crate) fn played(file: &OsuFile, root: &Path, pending: &Pending, planned: &[
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn check_written(file: &OsuFile, root: &Path, writes: &[String], editor: &[String], pending: &Pending) -> Result<(), String> {
     let mut after = list_folder(root).map_err(|e| e.to_string())?;
+    pending.hide_returned(&mut after);
     after.extend(writes.iter().cloned());
     if editor.iter().any(|name| custom_tick(name).is_some()) {
         let saved = played_names(file, &after);
@@ -536,13 +541,17 @@ impl Presence {
     /// Whether another session holds this mapset. Lock files of ended sessions are removed. One
     /// still being made counts as live unless it is a minute old, when it is removed.
     pub(crate) fn others_live(&self) -> bool {
-        let Some(folder) = self.path.parent() else { return false };
-        let Ok(entries) = std::fs::read_dir(folder) else { return false };
+        let Some(folder) = self.path.parent() else { return true };
+        let Ok(entries) = std::fs::read_dir(folder) else { return true };
         let mut live = false;
-        for entry in entries.filter_map(Result::ok) {
+        for entry in entries {
+            let Ok(entry) = entry else { return true };
             let path = entry.path();
             if path == self.path {
                 continue;
+            }
+            if !regular_lock(&entry) {
+                return true;
             }
             if path.to_string_lossy().ends_with(MAKING) {
                 let old = std::fs::metadata(&path)
@@ -557,7 +566,11 @@ impl Presence {
                 }
                 continue;
             }
-            let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) else { continue };
+            let file = match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return true,
+            };
             match file.try_lock() {
                 Ok(()) => {
                     drop(file);
@@ -570,13 +583,33 @@ impl Presence {
     }
 }
 
+// A lock may have gone away after the listing. Anything we cannot inspect counts as live.
+fn regular_lock(entry: &std::fs::DirEntry) -> bool {
+    match entry.file_type() {
+        Ok(kind) => kind.is_file(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// Whether another dawsu! window has the mapset open that leaves its marks in `folder`.
 pub(crate) fn is_open_elsewhere(folder: &Path) -> bool {
     let own = format!("{}-", std::process::id());
-    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(Result::ok);
-    entries.filter(|entry| !entry.file_name().to_string_lossy().starts_with(&own)).any(|entry| {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(entry.path());
-        file.is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+    let mut entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) => return e.kind() != std::io::ErrorKind::NotFound,
+    };
+    entries.any(|entry| {
+        let Ok(entry) = entry else { return true };
+        if entry.file_name().to_string_lossy().starts_with(&own) {
+            return false;
+        }
+        if !regular_lock(&entry) {
+            return true;
+        }
+        match std::fs::OpenOptions::new().read(true).write(true).open(entry.path()) {
+            Ok(file) => file.try_lock().is_err(),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
     })
 }
 
@@ -732,6 +765,7 @@ mod in_place;
 mod others;
 pub(crate) mod ownership;
 mod prune;
+pub(crate) mod return_to_skin;
 pub(crate) mod shared;
 pub(crate) use others::{Others, Seen};
 pub(crate) use prune::{

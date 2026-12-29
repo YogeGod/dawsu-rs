@@ -254,7 +254,7 @@ impl ProjectArchive {
     /// count against the limits as entries do.
     pub fn check_empty_folders(&self, prefix: &str, folders: &[String]) -> Result<(), ArchiveError> {
         let files = self.names().filter_map(|name| name.strip_prefix(prefix));
-        Ok(empty_folders::check(files, folders, self.limits.max_entries - self.entries.len())?)
+        Ok(empty_folders::check(files, folders, self.limits.max_entries.saturating_sub(self.entries.len()))?)
     }
 
     fn copy(&mut self, name: &str, to: &mut dyn Write, room: u64, target: &Path, cancel: &dyn Fn() -> bool) -> Result<String, ArchiveError> {

@@ -106,6 +106,7 @@ pub(super) struct Checkpoint {
     working: WorkingSnapshot,
     pending: Vec<crate::pending::PendingSample>,
     replacements: Vec<crate::pending::PendingFile>,
+    skin_returns: Vec<crate::pending::PendingSample>,
     lane_moves: Vec<LaneMove>,
 }
 
@@ -140,6 +141,9 @@ pub(super) struct CheckpointData {
     pending: Vec<crate::pending::PendingSample>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     replacements: std::collections::BTreeMap<String, Option<String>>,
+    /// An Undo of a first assignment, not yet saved. Rechecked against the local ledger.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    skin_returns: Vec<crate::pending::PendingSample>,
     /// Unsaved keysounds. Older builds ignore them; copies from earlier builds have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keysounds: Option<SavedKeysounds>,
@@ -341,6 +345,7 @@ impl Checkpoint {
             working: WorkingSnapshot::capture(document),
             pending: pending_list(document),
             replacements: replacements(document),
+            skin_returns: document.pending.skin_returns.clone(),
             lane_moves: document.unsaved_lanes.moves().to_vec(),
         }
     }
@@ -392,6 +397,7 @@ impl Checkpoint {
         if self.pending_revision != document.pending.revision() {
             self.pending = pending_list(document);
             self.replacements = replacements(document);
+            self.skin_returns.clone_from(&document.pending.skin_returns);
             self.pending_revision = document.pending.revision();
         }
         let history = &document.composer.history;
@@ -696,7 +702,7 @@ impl RecoveryCopy {
         }
         document.composer.lanes = working.row_order.iter().map(|s| s.0.clone()).collect();
         document.hs_mode = working.hs_mode;
-        Ok(())
+        crate::pending::return_to_skin::restore(document, &self.checkpoint.skin_returns)
     }
 
     pub(super) fn resume(self, checkpoint: &mut Checkpoint, log: &mut crate::slider_body::TickOverrideUndoLog, opens: u64) -> String {
@@ -900,6 +906,7 @@ mod tests {
                 },
                 pending: pending_list(document),
                 replacements: Default::default(),
+                skin_returns: Vec::new(),
                 keysounds: None,
                 lane_moves: Vec::new(),
             },

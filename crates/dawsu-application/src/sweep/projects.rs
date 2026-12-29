@@ -17,7 +17,7 @@ pub(crate) enum HiddenRows {
 }
 
 /// The files and folders in `dir`. A folder that is not there is empty.
-pub(super) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let failed = |e: std::io::Error| format!("The folder {} could not be read: {e}", dir.display());
     match std::fs::read_dir(dir) {
         Ok(entries) => entries.map(|entry| entry.map(|entry| entry.path()).map_err(failed)).collect(),

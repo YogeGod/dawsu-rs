@@ -42,8 +42,9 @@ fn told(done: &DeletedDifficulty) -> crate::toasts::Input {
     }
 }
 
-pub(crate) fn window(ctx: &egui::Context, app: &mut Application) {
+pub(crate) fn window(ctx: &egui::Context, app: &mut Application, drums: &mut dawsu_application::drum_view::DrumView) {
     if let Some(done) = app.take_deleted_difficulty() {
+        drums.forget_deleted_difficulty(&done);
         crate::toasts::show(told(&done));
     }
     let Some(view) = app.difficulty_to_delete() else { return };

@@ -52,6 +52,7 @@ impl Source {
             // The mapset's files as the editor sees them, pending ones included.
             folder_files: {
                 let mut files = d.files.clone();
+                d.pending.hide_returned(&mut files);
                 files.extend(d.pending.files().map(|file| file.name.clone()));
                 files.sort();
                 files.dedup();

@@ -115,6 +115,7 @@ pub(crate) struct PreparedSave {
     pub(crate) loose: Vec<roll_back::MomentState>,
     /// The pending files the written difficulty plays, published with the mixes.
     pub(crate) pending_writes: Vec<mixes::StagedMix>,
+    pub(crate) skin_returns: Vec<pending::PendingSample>,
     /// Those of them that go into the osu! slot of a drum row, in lower case.
     pub(crate) slots: std::collections::BTreeSet<String>,
     /// The pending files the drawn hits play that this Save leaves out of the mapset.
@@ -137,6 +138,7 @@ impl PreparedSave {
         }
         let root = self.path.parent().ok_or("Missing mapset folder")?;
         pending::shared::check_replacements(root, self.ledger.as_ref(), &[&self.path], None, &self.pending_writes, &self.slots)?;
+        pending::return_to_skin::check(&self.path, self.ledger.as_ref(), &self.skin_returns)?;
         for (path, expected) in &self.inputs {
             if cancel() {
                 return Err("Save cancelled before writing".into());
@@ -227,6 +229,7 @@ impl PreparedSave {
         #[cfg(test)]
         crate::tests::interrupt_save("before-samples");
         let publication = mixes::publish(&writes, self.ledger.as_ref(), cancel)?;
+        let returned = pending::return_to_skin::archive(&self.path, self.ledger.as_ref(), &self.skin_returns)?;
         checkpoint(project.as_deref(), true);
         #[cfg(test)]
         crate::tests::interrupt_save("after-samples");
@@ -294,6 +297,7 @@ impl PreparedSave {
                 #[cfg(test)]
                 crate::tests::interrupt_save("after-commit");
                 publication.keep();
+                returned.keep();
                 let unfinished_record = unfinished_record(needs_recovery_write, promote_unwritten, promote_links);
                 Ok(SaveReport {
                     wrote_beatmap: matches!(outcome, SaveOutcome::Saved { .. }),
@@ -314,6 +318,7 @@ impl PreparedSave {
                     unfinished_record,
                     published_mixes,
                     published_pending,
+                    skin_returns: self.skin_returns,
                     pending_kept: self.pending_kept.iter().map(|file| file.name.clone()).collect(),
                 })
             }

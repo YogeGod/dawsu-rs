@@ -332,6 +332,10 @@ impl Application {
         // fader and effects of that one, also when an unsaved edit has a new version.
         let is_save = saved_slots.is_some();
         let on_disk = if is_save { document.composer.hitsounds() } else { &document.written };
+        let mut hit_colors = crate::colors::collect_project_hit_colors(document.composer.hitsounds());
+        if !is_save {
+            document.unsaved_lanes.keep_saved_colors(&mut hit_colors, self.doc_session.project.as_ref().and_then(|p| p.settings.hit_colors.as_deref()));
+        }
         let mut settings = project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
@@ -400,7 +404,7 @@ impl Application {
                     self.doc_session.project.as_ref().and_then(|p| p.settings.drum_stem_path.clone()).filter(|path| crate::project_file::is_missing_file(path))
                 }
             },
-            hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
+            hit_colors,
             wave_gain: crate::wave_gain::saved(self.editor_view.wave_gain),
             lane_gains: self
                 .playback

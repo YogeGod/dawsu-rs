@@ -52,6 +52,51 @@ fn files(map: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
+fn a_kit_edit_or_a_silent_pick_in_a_project_survives_an_immediate_stop() {
+    use crate::drum_view::{DrumMapAction, DrumView};
+    let desk = Desk::new("working-project-drum-session");
+    let mut app = desk.project();
+    let path = app.document().unwrap().path.clone();
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::NewMap).unwrap();
+    save(&mut app);
+    assert!(!unsaved_on_disk(&app));
+    let before = app.view_state_token();
+    drums.move_setup_rows(&mut app, &path, &[(0, 3), (0, 3)]).unwrap();
+    assert!(app.project_unsaved() && unsaved_on_disk(&app), "group reorder");
+    assert!(app.view_state_token() != before);
+    save(&mut app);
+    assert!(!unsaved_on_disk(&app));
+    app.pick_silent_kick_snare_toms(&drums).unwrap();
+    assert!(app.project_unsaved() && unsaved_on_disk(&app), "silent drums");
+}
+
+#[test]
+fn changing_only_a_closed_difficultys_defaults_marks_the_project_as_unsaved() {
+    use crate::drum_view::{DrumMapAction, DrumView};
+    let desk = Desk::new("working-project-sibling-defaults");
+    let mut app = desk.project();
+    let hard = app.document().unwrap().path.clone();
+    let sibling = easy(&app);
+    app.request_open(sibling.clone());
+    settle(&mut app);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &sibling, DrumMapAction::NewMap).unwrap();
+    app.request_open(hard);
+    settle(&mut app);
+    drums.sync_on_document_open(&mut app);
+    app.set_drum_sound_default("kick", "soft-hitwhistle").unwrap();
+    save(&mut app);
+    assert!(!unsaved_on_disk(&app));
+    let before = app.view_state_token();
+    assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&mut app, true), Ok(1));
+    assert!(app.project_unsaved() && unsaved_on_disk(&app));
+    assert!(app.view_state_token() != before);
+}
+
+#[test]
 fn an_export_in_a_project_is_unsaved_work_until_the_next_save() {
     let desk = Desk::new("open-project-export");
     let mut app = desk.project();

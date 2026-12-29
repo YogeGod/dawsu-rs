@@ -44,6 +44,9 @@ impl Application {
                         d.files.dedup();
                     }
                     self.pending_published(&report.published_pending, &report.pending_kept);
+                    if let Some(doc) = self.doc_session.document.as_mut() {
+                        doc.pending.returned(&report.skin_returns, &mut doc.files);
+                    }
                     // The written difficulty replaces the timed copy, before the sweep.
                     self.drop_autosave();
                 }
@@ -212,6 +215,9 @@ impl Application {
                 keysound_error.is_none()
             }
             Err(e) => {
+                if let Some(doc) = &mut self.doc_session.document {
+                    doc.unsaved_lanes.save_stopped();
+                }
                 self.show_notice_after(&e);
                 self.shell.error = Some(self.save_ended(then_export, &e));
                 self.shell.status = "Save did not complete; edits kept".into();

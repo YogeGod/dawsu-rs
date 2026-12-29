@@ -47,6 +47,11 @@ impl Mapset<'_> {
             let mut events = contents.file.storyboard_samples();
             events.extend(earlier.flat_map(|(_, other)| contents.file.storyboard_samples_after(&other.file)));
             needs.add(file, events.iter().map(|event| stem(&event.path)));
+            // A song is never part of a drum replacement, even in the difficulty being written.
+            if difficulty && let Some(song) = contents.file.general("AudioFilename") {
+                let name = song.trim().trim_matches('"');
+                needs.add(file, std::iter::once(stem(name.rsplit(['/', '\\']).next().unwrap_or(name))));
+            }
             if !difficulty || self.writes(Path::new(file)) {
                 continue;
             }

@@ -25,6 +25,7 @@ pub struct SaveReport {
     pub(crate) published_mixes: Vec<String>,
     /// The pending files this Save wrote into the mapset.
     pub(crate) published_pending: Vec<String>,
+    pub(crate) skin_returns: Vec<crate::pending::PendingSample>,
     /// The pending files the project keeps because the drawn hits play them.
     pub(crate) pending_kept: Vec<String>,
 }

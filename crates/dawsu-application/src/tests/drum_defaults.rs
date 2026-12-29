@@ -380,6 +380,36 @@ fn a_drum_map_with_the_old_shared_id_has_private_defaults_without_changing_the_k
     fx.drums.set_row_default(&mut fx.app, &map, 0, Some((SampleSet::Drum, Hitsound::Finish))).unwrap();
 }
 
+#[test]
+fn legacy_kit_defaults_follow_a_project_across_its_temporary_working_folders() {
+    let mut fx = Fx::new("legacy-kit-wrapper", Vec::new(), &[("audio.wav", 400)]);
+    fx.app = Application::headless_persistent(fx.scratch.path("data"));
+    let text = std::fs::read_to_string(&fx.map).unwrap().replace("audio.mp3", "audio.wav");
+    std::fs::write(&fx.map, text).unwrap();
+    open(&mut fx.app, &fx.map);
+    fx.use_kit(AUTO_DETECTED_KIT_ID, "Auto-detected kit", vec![row(1, "Kick", None), row(2, "Snare", None)]);
+    fx.drums.set_row_default(&mut fx.app, &fx.map, 0, Some((SampleSet::Soft, Hitsound::Finish))).unwrap();
+    let file = fx.scratch.path("My kit.dawsuhs");
+    fx.app.save_project_as(file.clone());
+    wait(&mut fx.app);
+    assert_eq!(fx.app.error(), None);
+    assert_eq!(fx.app.project_file(), Some(file.as_path()));
+    let working = fx.app.document().unwrap().path.clone();
+    fx.drums.sync_on_document_open(&mut fx.app);
+    let own = |fx: &Fx| fx.drums.defaults_preview(&fx.app, true).unwrap().rows.into_iter().filter(|row| row.own).map(|row| row.default).collect::<Vec<_>>();
+    assert_eq!(own(&fx), ["soft-hitfinish"], "Save project as keeps this kit's preferences");
+    fx.drums.set_row_default(&mut fx.app, &working, 1, Some((SampleSet::Drum, Hitsound::Whistle))).unwrap();
+    fx.app = Application::headless_persistent(fx.scratch.path("data"));
+    open(&mut fx.app, file);
+    fx.drums = DrumView::for_editor();
+    fx.drums.sync_on_document_open(&mut fx.app);
+    assert_ne!(fx.app.document().unwrap().path, working, "the project opened in a new folder");
+    assert_eq!(own(&fx), ["soft-hitfinish", "drum-hitwhistle"]);
+    open(&mut fx.app, &fx.map);
+    fx.drums.sync_on_document_open(&mut fx.app);
+    assert_eq!(own(&fx), ["soft-hitfinish"], "picking a default in the project left the other kit alone");
+}
+
 /// A Snare and its Ghost on one lane and one pitch.
 #[test]
 fn two_rows_on_one_lane_only_part_when_every_hit_says_whose_it_is() {
@@ -573,6 +603,63 @@ fn saved_kit(name: &str) -> Fx {
 fn disk_opened_again(fx: &mut Fx) {
     fx.app = Application::headless();
     (fx.app, fx.drums) = open_drums(&fx.scratch, &fx.map);
+}
+
+#[test]
+fn cancel_or_refuse_a_save_then_undo_leaves_no_moves_in_recovery() {
+    for review in [true, false] {
+        let mut fx = saved_kit("drum-cancel-moved-lanes");
+        fx.apply(true).unwrap();
+        assert!(!fx.app.document().unwrap().unsaved_lanes.moves().is_empty());
+        if review {
+            fx.app.review_save();
+            wait(&mut fx.app);
+            assert!(fx.app.save_review_pending(), "{:?}", fx.app.error());
+            fx.app.answer_save_review(false);
+        } else {
+            let old = std::fs::read(&fx.map).unwrap();
+            std::fs::write(&fx.map, [&old[..], b"\n"].concat()).unwrap();
+            fx.app.save();
+            wait(&mut fx.app);
+            assert!(fx.app.error().is_some());
+            fx.app.clear_error();
+        }
+        fx.command("undo");
+        assert!(fx.app.document().unwrap().unsaved_lanes.moves().is_empty(), "review {review}");
+    }
+}
+
+#[test]
+fn undo_an_apply_after_renaming_the_kit_returns_its_lanes_with_the_hits() {
+    let mut fx = saved_kit("drum-defaults-kit-renamed");
+    let original = (fx.lanes(), fx.all_hits());
+    fx.apply(true).unwrap();
+    fx.drums.per_diff.get_mut(&fx.map).unwrap().preset.name = "Renamed".into();
+    fx.drums.persist_per_diff(&mut fx.app);
+    fx.command("undo");
+    assert_eq!((fx.lanes(), fx.all_hits()), original);
+    assert_eq!(fx.drums.per_diff[&fx.map].preset.name, "Renamed");
+}
+
+#[test]
+fn a_discarded_swap_keeps_each_saved_hits_color_even_after_undoing_a_save() {
+    for undo in [false, true] {
+        let mut fx = swapped("drum-defaults-dropped-colors");
+        fx.save_and_restart();
+        let old = fx.all_hits();
+        assert_eq!(fx.state(1000., &snare()).unwrap().1.as_deref(), Some("#102030"));
+        assert_eq!(fx.apply(true), Ok(2));
+        let moved = fx.all_hits();
+        assert_eq!(fx.state(1000., &kick()).unwrap().1.as_deref(), Some("#102030"));
+        if undo {
+            save_through_summary(&mut fx.app, fx.scratch.path("backups"));
+            fx.command("undo");
+            assert_eq!(fx.all_hits(), old);
+        }
+        fx.app.save_session().unwrap();
+        disk_opened_again(&mut fx);
+        assert_eq!(fx.all_hits(), if undo { moved } else { old }, "undo {undo}");
+    }
 }
 
 /// Closing, switching the difficulty and Reload from disk all drop unsaved hits. The rows then have

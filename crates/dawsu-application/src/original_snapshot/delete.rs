@@ -39,7 +39,7 @@ pub struct DeletedDifficulty {
     pub difficulty: String,
     pub project: Option<String>,
     pub backup: PathBuf,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 /// What the worker needs.
@@ -240,10 +240,10 @@ impl Application {
         }
         if confirmed.is_some() {
             self.project_save_starts()?;
-        }
-        if open {
-            // The backup then has the session as it is now.
-            self.save_session()?;
+            if open {
+                // Include the latest session in the backup only after the mapper says yes.
+                self.save_session()?;
+            }
         }
         let job = Job {
             data: self.shell.data_root.clone(),
@@ -331,7 +331,7 @@ impl Application {
             let left: Vec<PathBuf> = document.difficulties.iter().filter(|path| path_key(path) != path_key(&gone)).cloned().collect();
             let hitsounds = left.iter().filter(|path| is_osu_hs_diff(path)).cloned().collect();
             document.set_difficulties(left, hitsounds);
-            document.files.retain(|name| gone.file_name().is_none_or(|gone| gone != name.as_str()));
+            document.files.retain(|name| gone.file_name().is_none_or(|gone| !gone.eq_ignore_ascii_case(name.as_str())));
         }
         self.sync_shared_base_track();
         self.request_shared_base_scan(base_layer::DEFAULT_LENIENCY_MS);

@@ -17,6 +17,12 @@ struct Entry {
     ledger: Option<pending::Ledger>,
 }
 
+// Unlike private records with no planned digest, a sample returning to the skin must
+// be absent after the write. Rollback may only recreate it into that vacant slot.
+fn is_output(path: &Path, planned: &Option<String>) -> bool {
+    planned.is_some() || pending::return_to_skin::is_slot(path)
+}
+
 impl Entry {
     fn current(&self) -> Result<Option<String>, String> {
         Ok(optional(&self.path)?.as_deref().map(sha256_hex))
@@ -29,7 +35,7 @@ impl Entry {
         }
         // Only restore published files whose contents still match our write.
         // Private metadata is serialized by the mapset and ledger locks.
-        if self.planned.is_some() && now != self.planned {
+        if is_output(&self.path, &self.planned) && now != self.planned {
             return Err(format!("External change to {}", self.path.display()));
         }
         if let Some(prior) = &self.prior {
@@ -157,7 +163,7 @@ impl Journal {
     pub(super) fn applied<T>(&mut self, result: Result<T, String>) -> Result<T, String> {
         let Err(cause) = result else { return result };
         for entry in &self.entries {
-            if entry.planned.is_some() && entry.current().as_ref() != Ok(&entry.before) {
+            if is_output(&entry.path, &entry.planned) && entry.current().as_ref() != Ok(&entry.before) {
                 return Err(self.interrupted(cause, entry.path.display().to_string()));
             }
         }

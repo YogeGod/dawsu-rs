@@ -91,7 +91,7 @@ impl Marker {
             }
             None => {
                 for Entry { path, prior, before, planned } in serde_json::from_slice::<Vec<Entry>>(bytes).ok()? {
-                    let is_record = planned.is_none();
+                    let is_record = !is_output(&path, &planned);
                     let step = Step { path, copy: prior, before, after: planned };
                     if is_record { marker.records.push(step) } else { marker.steps.push(step) }
                 }

@@ -124,6 +124,9 @@ impl SavedSilentRows {
 /// resolved lanes depend on.
 type At = (u64, u64, u64, u64);
 
+/// The list also follows the drum view revision, including row names, order and colors.
+type ShownDrums = ((At, u64), Arc<SilentDrums>);
+
 /// The choice of the open difficulty.
 #[derive(Default)]
 pub(crate) struct SilentRows {
@@ -132,7 +135,7 @@ pub(crate) struct SilentRows {
     now: Option<Rows>,
     revision: u64,
     lanes: Mutex<Option<(At, BTreeSet<SampleIdentity>)>>,
-    shown: Mutex<Option<((At, u64), Arc<SilentDrums>)>>,
+    shown: Mutex<Option<ShownDrums>>,
 }
 
 fn read_map(json: Option<&str>) -> Option<DrumMap> {
@@ -378,6 +381,7 @@ impl Application {
         if after == before {
             return Ok(());
         }
+        self.project_save_starts()?;
         self.put_silent_rows(after, &map);
         if let Err(error) = self.save_session() {
             self.put_silent_rows(before, &map);

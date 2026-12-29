@@ -195,6 +195,16 @@ fn the_mapset_tree_names_each_folder_without_files_once() {
 }
 
 #[test]
+fn empty_folder_names_are_portable_to_windows_before_unpacking() {
+    let s = Scratch::new("archive-folder-windows-names");
+    write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x")]).unwrap();
+    let archive = ProjectArchive::open(&s.path("p.dawsuhs"), Default::default()).unwrap();
+    for bad in ["sub/CONIN$", "conout$.txt", "COM¹", "lpt².wav", "COM³", &"x".repeat(256)] {
+        assert!(archive.check_empty_folders("map/", &[bad.to_string()]).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn a_list_of_empty_folders_is_checked_against_the_files() {
     let s = Scratch::new("archive-folder-list");
     write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x"), ("map/Sounds/clap.wav", b"x"), ("data/base.json", b"x")]).unwrap();

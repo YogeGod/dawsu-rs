@@ -57,6 +57,31 @@ fn press(harness: &mut Harness<'_, Native>, label: &str) {
 }
 
 #[test]
+fn reusing_a_deleted_name_does_not_restore_the_deleted_drum_map() {
+    use dawsu_application::drum_view::DrumMapAction;
+
+    let scratch = Scratch::new("kittest-delete-reuse-kit");
+    let (_, hard) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, hard.clone());
+    let made = make(&mut h, hard.clone());
+    let n = h.state_mut();
+    n.drums.apply_action_and_sync(&mut n.app, &made, DrumMapAction::NewMap).unwrap();
+    n.drums.apply_action_and_sync(&mut n.app, &made, DrumMapAction::RenameRow { row_index: 0, name: "Old kit".into() }).unwrap();
+    assert_eq!(n.drums.active_map(&n.app).unwrap().rows[0].name, "Old kit");
+    h.run_steps(3);
+    ask_from_tab(&mut h, &crate::strip::label(&made));
+    press(&mut h, TITLE);
+    assert!(!made.exists());
+    h.state_mut().app.begin_create_hitsound_diff(hard, dawsu_application::HsStarterMode::CustomOnly).unwrap();
+    step_until(&mut h, WAIT, |n| !n.app.is_busy() && n.app.document().is_some_and(|d| d.path == made));
+    settle_jobs(&mut h, "the fresh difficulty");
+    let n = h.state();
+    assert_eq!(n.app.error(), None);
+    assert!(n.drums.active_map(&n.app).is_none_or(|kit| kit.rows.iter().all(|r| r.name != "Old kit")));
+}
+
+#[test]
 fn a_tab_deletes_a_difficulty_that_dawsu_made_after_the_question() {
     let scratch = Scratch::new("kittest-delete-difficulty");
     let (source, hard) = copy_synthetic_multi_diff(&scratch);

@@ -39,7 +39,7 @@ fn create_file(
         if crate::original_snapshot::recovery_set::optional(target)?.as_deref() != Some(bytes) {
             return Err("The new difficulty changed during creation. Its newer contents were kept.".into());
         }
-        crate::original_snapshot::record_map(data, target, true)
+        crate::original_snapshot::created::Write::new(None, bytes).record(data, target)
     };
     let result = configure(&canonical).and_then(|project| match project {
         Some((mut project, settings)) => project.save_and_finish(settings, record),

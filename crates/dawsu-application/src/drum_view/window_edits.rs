@@ -53,6 +53,21 @@ fn osu_sound(row: &DrumRow, lanes: &[Lane]) -> Option<SampleIdentity> {
 }
 
 impl DrumView {
+    /// The same path may be used for a brand new hitsound difficulty in this window.
+    pub fn forget_deleted_difficulty(&mut self, removed: &crate::DeletedDifficulty) {
+        let path = &removed.path;
+        self.per_diff.remove(path);
+        self.default_mode_saved_kit.remove(path);
+        self.generated_lanes.remove(path);
+        self.detected_ids.remove(path);
+        self.color_memory.remove(path);
+        if self.window_edits.as_ref().is_some_and(|edits| edits.path == *path) {
+            self.window_edits = None;
+            self.picked_lanes = PickedLanes::default();
+        }
+        self.bump_revision();
+    }
+
     /// Called on each frame of the open window: what changed in the rows since the last call is
     /// one Undo step. Another drum map, difficulty or song step starts over.
     pub fn track_window_edits(&mut self, app: &Application) {

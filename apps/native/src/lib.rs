@@ -1394,6 +1394,7 @@ impl Native {
             toasts::show(shared_base::apply_all_toast(result));
         }
         self.toasts.ui(&ctx);
+        strip::delete::window(&ctx, &mut self.app, &mut self.drums);
         revert::window(&ctx, &mut self.app, &mut self.revert);
         self.midi_import.show(&ctx, &mut self.app, &self.drums);
         menus::free_plugins::show(&ctx, &mut self.app);

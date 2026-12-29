@@ -1,8 +1,8 @@
 //! Choose the implicit hitnormal without changing any other difficulty's playback.
-use super::{Assets, MixFiles, RoleMerges, StagedMix, name_is_reserved, replace_moment_with_volume};
+use super::{Assets, MixFiles, RoleMerges, StagedMix, name_is_reserved, replace_moment_with_volume, sample_path};
+use crate::STANDARD_SILENT_WAV;
 use crate::sample_checks::is_blank_wav;
 use crate::silent_switch::{SilentHitnormals, own_file};
-use crate::{STANDARD_SILENT_WAV, sample_path};
 use dawsu_export::mix_index::{IndexedMixes, timing_set as resolve_timing_set};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::compile::{MixReason, merge_roles, mix_reason};

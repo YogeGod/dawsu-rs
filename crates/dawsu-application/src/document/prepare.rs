@@ -430,6 +430,7 @@ pub(crate) fn prepare_save(
         drawn: hits.clone(),
         mixed: final_mix_target,
         pending_writes,
+        skin_returns: pending.skin_returns.clone(),
         slots,
         pending_kept,
         ledger: pending.ledger(),

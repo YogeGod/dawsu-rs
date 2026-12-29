@@ -98,6 +98,7 @@ pub struct Document {
     /// Save carries into the project: these only tell which rows wait in Add lane.
     pub(crate) export_outputs: BTreeSet<dawsu_foundation::SampleIdentity>,
     pub(crate) slot_overwrite_history: SlotOverwriteHistory,
+    pub(crate) restored_slots: Vec<crate::pending::return_to_skin::SavedSlot>,
     pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
@@ -226,6 +227,7 @@ impl Document {
             recovered_outputs: Default::default(),
             export_outputs: Default::default(),
             slot_overwrite_history: std::collections::BTreeMap::new(),
+            restored_slots: Vec::new(),
             volume_line_envelope: None,
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),

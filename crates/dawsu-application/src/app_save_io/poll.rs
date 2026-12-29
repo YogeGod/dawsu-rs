@@ -114,6 +114,9 @@ impl Application {
         let result = match self.jobs.jobs.as_ref().map(|r| r.try_recv()) {
             Some(Ok(result)) => Some(result),
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                if let Some(doc) = &mut self.doc_session.document {
+                    doc.unsaved_lanes.save_stopped();
+                }
                 self.jobs.jobs = None;
                 self.jobs.busy = self.save_export.export.cleaning_up();
                 self.jobs.job_progress = None;
@@ -534,6 +537,10 @@ impl Application {
                     }
                 }
                 JobResult::SaveCheck { document_generation, version, path, hs, result, diagnostics } => {
+                    // A normal Save can also stop to ask about hits that would be left out.
+                    if let Some(doc) = &mut self.doc_session.document {
+                        doc.unsaved_lanes.save_stopped();
+                    }
                     if self.doc_session.document_generation != document_generation
                         || !self.doc_session.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version && d.hs_mode == hs)
                     {

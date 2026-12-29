@@ -68,6 +68,36 @@ impl UnsavedLanes {
         self.sent = self.moves.len();
     }
 
+    /// A preview, cancellation or failed write leaves every move on the editor side of Save.
+    pub(crate) fn save_stopped(&mut self) {
+        let sent = std::mem::take(&mut self.sent);
+        if sent > 0 && sent < self.moves.len() {
+            let later = self.moves.split_off(sent);
+            self.add(later);
+        }
+    }
+
+    /// The saved hits still have their old lane keys. Keep their colours, while taking new
+    /// colour edits on unrelated lanes from the editor as usual.
+    pub(crate) fn keep_saved_colors(&self, colors: &mut Option<Vec<crate::project::ProjectHitColor>>, saved: Option<&[crate::project::ProjectHitColor]>) {
+        if self.moves.is_empty() || (colors.is_none() && saved.is_none()) {
+            return;
+        }
+        let keys = self.moves.iter().flat_map(|m| [m.from.as_deref(), m.to.as_deref()]).flatten();
+        let mut affected = std::collections::BTreeSet::new();
+        for key in keys {
+            if let Some(lane) = dawsu_hitsounding::drums::DrumFamily::osu_lane_of_key(key) {
+                affected.insert(crate::project::lane_key(&lane));
+            } else if let Some(name) = key.strip_prefix("BeatmapFile|") {
+                affected.insert(crate::project::lane_key(&dawsu_foundation::SampleIdentity::File(name.into())));
+            }
+        }
+        let mut kept = colors.take().unwrap_or_default();
+        kept.retain(|c| !affected.contains(&c.lane));
+        kept.extend(saved.unwrap_or_default().iter().filter(|c| affected.contains(&c.lane)).cloned());
+        *colors = crate::colors::sorted_hit_colors(kept);
+    }
+
     /// The map has the hits that Save was given. What moved since then still waits.
     pub(crate) fn save_wrote(&mut self) {
         self.moves.drain(..self.sent.min(self.moves.len()));

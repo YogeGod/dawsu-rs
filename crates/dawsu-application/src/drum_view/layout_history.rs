@@ -199,9 +199,12 @@ impl Application {
         if doc.composer.history.steps().get(index).copied() != Some(step.label) {
             return;
         }
-        // An arrangement belongs to its own drum map. Imported maps can have the same ids, so the
-        // name tells them apart.
-        let other_map = |map: &DrumMap| map.name != step.after.preset.name;
+        // Moving hits tracks the kit id across renames. For an arrangement imported maps
+        // can share an id, so the name still tells them apart.
+        let other_map = |map: &DrumMap| match step.puts {
+            Puts::Lanes => map.id != step.after.preset.id,
+            _ => map.name != step.after.preset.name,
+        };
         if step.puts != Puts::Kit && current.as_ref().is_some_and(other_map) {
             return;
         }

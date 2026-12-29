@@ -54,6 +54,9 @@ fn note(ui: &mut egui::Ui, text: &str) {
 fn choose(ui: &mut egui::Ui, list: &SilentDrums) -> Option<Ask> {
     let mut asked = None;
     ui.horizontal(|ui| {
+        if list.drums.is_empty() {
+            ui.disable();
+        }
         let mut by_drum = list.selected;
         let choices =
             [(false, EVERY_HIT, "Custom whistles, finishes and claps play without an extra hitnormal"), (true, PICKED, "Choose drums for this difficulty")];
@@ -138,6 +141,16 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     type Panel = Harness<'static, (Application, DrumView)>;
+
+    #[test]
+    fn choices_without_a_kit_cannot_trigger_a_missing_map_error() {
+        let h = Harness::builder().with_context_setup(crate::theme::apply).build_ui(|ui| {
+            choose(ui, &SilentDrums::default());
+        });
+        for label in [PICKED, KICK_SNARE_TOMS] {
+            assert!(h.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+        }
+    }
 
     /// The list for a difficulty with the built-in osu! kit, whose Soft Snare (row 3) has no
     /// hitsound and whose Whistle (row 10) is on the lane of Drum Tom.

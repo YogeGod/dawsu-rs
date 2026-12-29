@@ -358,6 +358,12 @@ impl Application {
             && let Some(doc) = self.doc_session.document.as_mut()
         {
             doc.pending.release_matching(&snap.name, &file.sha256);
+            if file.recovered_before == Some(None) {
+                doc.composer.history.update_external(|hits| hits.forget_folder_samples(std::slice::from_ref(&snap.name)));
+                self.playback.samples.remove(&SampleIdentity::File(snap.name));
+                self.sync_audio();
+                return;
+            }
         }
         match snap.clip {
             Some(clip) => self.register_samples(vec![(snap.name, clip)], false),
@@ -369,6 +375,7 @@ impl Application {
     }
 
     pub(crate) fn undo_with_layout(&mut self) -> Result<(), String> {
+        self.cross_restored_slots(false)?;
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
@@ -422,6 +429,7 @@ impl Application {
     }
 
     pub(crate) fn redo_with_layout(&mut self) -> Result<(), String> {
+        self.cross_restored_slots(true)?;
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;

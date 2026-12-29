@@ -301,6 +301,47 @@ fn a_file_that_changed_or_left_since_the_replacement_is_not_written_over() {
     }
 }
 
+fn set_song(map: &Path) {
+    let text = fs::read_to_string(map).unwrap().replace("[General]\n", &format!("[General]\nAudioFilename: {SLOT}\n"));
+    fs::write(map, text).unwrap();
+}
+
+#[test]
+fn replacing_a_snare_never_changes_a_song_with_the_same_name() {
+    for own in [false, true] {
+        let kit = kit("slot-remix-song", false);
+        let song = if own { kit.map.clone() } else { kit.sibling("Easy", "256,192,500,1,0,0:0:0:0:\n") };
+        set_song(&song);
+        let mut app = kit.open();
+        kit.new_snare(&mut app, NEW_SNARE);
+        assert!(!waits_in_place(&app), "own song: {own}");
+        kit.save(&mut app);
+        assert_eq!(kit.slot(), tone(SNARE));
+        assert_heard("only the snare changed", &kit.as_osu_reads(&kit.map), &expected(0.0, 1.0));
+    }
+}
+
+#[test]
+fn song_and_recovery_checks_are_repeated_at_save_time() {
+    for song in [true, false] {
+        let kit = kit("slot-remix-guard", false);
+        let mut app = kit.open();
+        kit.new_snare(&mut app, NEW_SNARE);
+        assert!(waits_in_place(&app));
+        if song {
+            set_song(&kit.sibling("Easy", "256,192,500,1,0,0:0:0:0:\n"));
+        } else {
+            let folder = kit.scratch.path("data/recovery");
+            if folder.exists() {
+                fs::rename(&folder, folder.with_extension("hidden")).unwrap();
+            }
+            fs::write(folder, b"cannot list this").unwrap();
+        }
+        kit.refused(&mut app);
+        assert_eq!(kit.slot(), tone(SNARE));
+    }
+}
+
 /// Everything else that needs the old sound: the row's new sound then gets a file of its own.
 #[test]
 fn a_slot_that_something_else_needs_keeps_its_sound() {
@@ -414,6 +455,34 @@ fn an_export_follows_the_slot_of_a_hitsound_difficulty() {
     an_export_follows_the_slot("slot-remix-export-hs", true);
 }
 
+#[test]
+fn hitsound_only_rechecks_the_reviewed_snare_and_any_file_that_would_hide_it() {
+    for changed in [None, Some(SLOT), Some("soft-hitclap6")] {
+        let kit = kit("slot-remix-hitsound-only", false);
+        let target = kit.sibling("Test", &format!("256,192,{ALONE},1,0,0:0:0:0:\n"));
+        let mut app = kit.open();
+        kit.new_snare(&mut app, NEW_SNARE);
+        let options = crate::ExportOptions { write_mode: crate::ExportWriteMode::HitsoundOnly, ..to(&[&target]) };
+        let id = app.request_export_preview(options).unwrap();
+        until(&mut app, "the preview", |a| !a.export_status().running && !a.export_status().waiting);
+        assert_eq!(app.export_status().error, None);
+        if let Some(name) = changed {
+            fs::write(kit.dir.join(name), tone(750.0)).unwrap();
+        }
+        let before = files_in(&kit.dir);
+        app.run_export(id).unwrap();
+        wait(&mut app);
+        assert!(files_in(&kit.dir) == before);
+        if changed.is_some() {
+            assert!(app.export_status().write_error.is_some(), "disk change {changed:?} went unchecked");
+            assert!(app.last_hitsound_only_export().is_none());
+        } else {
+            assert_eq!(app.export_status().write_error, None);
+            assert!(fs::read(app.last_hitsound_only_export().unwrap().join(SLOT)).unwrap() == tone(NEW_SNARE));
+        }
+    }
+}
+
 /// The open difficulty is not saved, and its mixes on disk still have the old snare.
 #[test]
 fn an_export_writes_over_the_slot_only_after_the_open_difficulty_is_saved() {
@@ -518,6 +587,209 @@ fn wait_in_place(app: &mut Application, name: &str) {
 }
 
 const EMPTY: &str = "drum-hitnormal9.wav";
+
+fn filled_skin_slot(kit: &Kit) -> (Application, PathBuf, SampleIdentity) {
+    let map = kit.sibling("Skin", "256,192,2500,1,0,3:0:9:60:\n");
+    let skin = kit.scratch.path("skin");
+    fs::create_dir(&skin).unwrap();
+    fs::write(skin.join("drum-hitnormal.wav"), tone(KICK)).unwrap();
+    let mut app = Application::headless_with_projects(kit.scratch.path("data"));
+    app.shell.preferences.default_samples = skin;
+    open(&mut app, map.clone());
+    wait(&mut app);
+    let (row, original) = snare(&app);
+    assert_eq!(original, lane(EMPTY));
+    assert_eq!(app.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    let doc = app.document().unwrap().path.clone();
+    drums.apply_action_and_sync(&mut app, &doc, DrumMapAction::NewMap).unwrap();
+    drums.apply_action_and_sync(&mut app, &doc, DrumMapAction::AssignRow { row_index: 0, lane_key: Some(format!("BeatmapFile|{EMPTY}")) }).unwrap();
+    let source = kit.scratch.path("new.wav");
+    fs::write(&source, tone(NEW_SNARE)).unwrap();
+    app.set_active_lane(row);
+    app.replace_lane_sample(&doc, &original, &source).unwrap();
+    assert_eq!(snare(&app).1, original);
+    kit.save(&mut app);
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
+    (app, map, original)
+}
+
+#[test]
+fn undo_after_saving_a_skin_backed_numbered_slot_restores_the_fallback() {
+    let kit = kit("slot-remix-fallback", false);
+    let (mut app, map, original) = filled_skin_slot(&kit);
+    let before = dawsu_audio::decode_bytes(tone(KICK), Some("wav")).unwrap();
+    app.command("undo");
+    assert_eq!(app.error(), None);
+    assert_eq!(snare(&app).1, original);
+    assert_eq!(app.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    assert!(app.lane_clip(&original).unwrap().samples == before.samples);
+    assert!(kit.dir.join(EMPTY).exists(), "only Save changes the mapset");
+    kit.save(&mut app);
+    assert!(!kit.dir.join(EMPTY).exists());
+    app.command("redo");
+    kit.save(&mut app);
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
+    app.command("undo");
+    kit.save(&mut app);
+    close(app);
+    assert!(!kit.dir.join(EMPTY).exists(), "the replacement would mask the skin");
+    let mut app = Application::headless_with_projects(kit.scratch.path("data"));
+    app.shell.preferences.default_samples = kit.scratch.path("skin");
+    open(&mut app, map);
+    assert_eq!(snare(&app).1, original);
+    assert!(app.lane_clip(&original).unwrap().samples == before.samples);
+}
+
+#[test]
+fn undo_cannot_remove_a_sample_that_changed_or_another_difficulty_uses() {
+    for shared in [false, true] {
+        let kit = kit("slot-remix-fallback-changed", false);
+        let (mut app, _, _) = filled_skin_slot(&kit);
+        app.command("undo");
+        assert_eq!(app.error(), None);
+        if shared {
+            kit.sibling("Other", "256,192,1000,1,0,3:0:9:60:\n");
+        } else {
+            fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
+        }
+        let why = kit.refused(&mut app);
+        assert!(why.contains(EMPTY), "{why}");
+    }
+}
+
+#[test]
+fn cancelling_after_moving_the_slot_restores_its_bytes_and_ownership() {
+    let kit = kit("slot-remix-return-rollback", false);
+    let (mut app, map, _) = filled_skin_slot(&kit);
+    let before = fs::read(&map).unwrap();
+    app.command("undo");
+    let document = app.document().unwrap();
+    let mut project = app.doc_session.project.clone();
+    let plan = prepare(&kit.scratch, document, document.composer.hitsounds(), false, project.as_ref(), &mut Vec::new()).unwrap();
+    let cancelled = std::cell::Cell::new(false);
+    let result = plan.apply_with_checkpoint(project.as_mut(), &|| cancelled.get(), &|_, published| {
+        if published {
+            assert!(!kit.dir.join(EMPTY).exists());
+            cancelled.set(true);
+        }
+    });
+    assert!(cancelled.get() && result.is_err());
+    assert_eq!(fs::read(map).unwrap(), before);
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
+    let ledger = document.pending.ledger().unwrap().strict_entries().unwrap();
+    assert!(ledger.contains(&document.pending.skin_returns[0]));
+}
+
+#[test]
+fn a_foreign_sound_in_the_slot_stops_undo_without_losing_the_edit() {
+    let kit = kit("slot-remix-return-foreign", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
+    app.command("undo");
+    assert!(app.error().is_some_and(|why| why.contains(EMPTY)), "{:?}", app.error());
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+    let document = app.document().unwrap();
+    assert!(document.pending.skin_returns.is_empty());
+    assert_ne!(document.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    app.clear_error();
+    fs::write(kit.dir.join(EMPTY), tone(NEW_SNARE)).unwrap();
+    app.command("undo");
+    assert_eq!(app.error(), None);
+    assert_eq!(app.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+}
+
+#[test]
+fn exporting_before_saving_an_undo_never_copies_the_discarded_sample() {
+    let kit = kit("slot-remix-return-export", false);
+    let target = kit.sibling("Other", "256,192,2500,1,0,0:0:0:0:\n");
+    let (mut app, _, _) = filled_skin_slot(&kit);
+    app.command("undo");
+    let before = files_in(&kit.dir);
+    let why = export(&mut app, &kit.scratch, to(&[&target])).unwrap_err();
+    assert!(why.contains("Save") && why.contains(EMPTY), "{why}");
+    assert!(files_in(&kit.dir) == before);
+    wait(&mut app);
+    kit.save(&mut app);
+    export(&mut app, &kit.scratch, to(&[&target])).unwrap();
+    let files = pending::listing(&kit.dir, &pending::Pending::default()).unwrap();
+    let played = pending::played_names(&dawsu_osu_format::OsuFile::from_bytes(fs::read(target).unwrap()), &files);
+    assert!(!played.contains(EMPTY), "{played:?}");
+}
+
+#[test]
+fn a_save_cut_off_after_returning_a_sample_to_the_skin_can_finish() {
+    if let Some(dir) = std::env::var_os("DAWSU_TEST_SKIN_RETURN") {
+        let root = PathBuf::from(dir);
+        let mut app = Application::headless_with_projects(root.join("data"));
+        app.shell.preferences.default_samples = root.join("skin");
+        let offer = app.recovery_offers().unwrap().pop().unwrap();
+        app.restore_recovery(&offer.id).unwrap();
+        wait(&mut app);
+        assert_eq!(app.error(), None);
+        crate::tests::STOP_SAVE_AT.set("after-samples".into()).unwrap();
+        save_through_summary(&mut app, root.join("backups"));
+        panic!("Save did not reach sample publication");
+    }
+    let kit = kit("slot-remix-skin-crash", false);
+    let (mut app, map, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    app.write_recovery_copy().unwrap().unwrap();
+    drop(app);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+        .env("DAWSU_TEST_SKIN_RETURN", kit.scratch.dir())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(73));
+    assert!(!kit.dir.join(EMPTY).exists());
+    let mut again = Application::headless_with_projects(kit.scratch.path("data"));
+    again.shell.preferences.default_samples = kit.scratch.path("skin");
+    open(&mut again, map);
+    wait(&mut again);
+    assert_eq!(again.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    kit.save(&mut again);
+    assert!(!kit.dir.join(EMPTY).exists());
+}
+
+#[test]
+fn undoing_a_recovered_skin_return_preserves_the_saved_slot() {
+    let kit = kit("slot-remix-recovery-undo", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    let mut restored = restored_copy(&mut app);
+    restored.command("undo");
+    assert_eq!(restored.error(), None);
+    let document = restored.document().unwrap();
+    assert!(document.pending.skin_returns.is_empty());
+    assert_ne!(document.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    kit.save(&mut restored);
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
+    restored.command("redo");
+    kit.save(&mut restored);
+    assert!(!kit.dir.join(EMPTY).exists());
+    // History jumps also cross the recovered edit, now with no file in the folder.
+    restored.go_to_history(0);
+    assert_eq!(restored.error(), None);
+    assert!(restored.lane_clip(&original).unwrap().samples == dawsu_audio::decode_bytes(tone(NEW_SNARE), Some("wav")).unwrap().samples);
+    restored.go_to_history(1);
+    assert!(restored.document().unwrap().pending.is_empty());
+    restored.command("undo");
+    kit.save(&mut restored);
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
+}
+
+#[test]
+fn a_crash_between_undo_and_save_keeps_the_request_to_restore_the_skin() {
+    let kit = kit("slot-remix-fallback-recovery", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    let mut restored = restored_copy(&mut app);
+    assert_eq!(restored.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    kit.save(&mut restored);
+    assert!(!kit.dir.join(EMPTY).exists());
+}
 
 /// The row had no file yet: the hit that played the snare alone is on a slot that waits for its first.
 fn fill_empty_slot(app: &mut Application) {

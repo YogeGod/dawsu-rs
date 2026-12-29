@@ -49,7 +49,6 @@ pub(crate) fn modal(app: &Application, state: &Revert) -> bool {
 }
 
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
-    crate::strip::delete::window(ctx, app);
     if state.legacy_undo {
         let mut open = true;
         let mut answer = None;

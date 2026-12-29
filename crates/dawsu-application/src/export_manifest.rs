@@ -583,7 +583,7 @@ pub fn passthrough_single_sample(path: &Path, single_format: SingleSampleFormat)
 fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> std::io::Result<Option<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name().to_string_lossy().to_ascii_lowercase() == target_lower && fs::metadata(entry.path())?.is_file() {
+        if entry.file_name().to_string_lossy().to_ascii_lowercase() == target_lower && entry.file_type()?.is_file() {
             return Ok(Some(entry.path()));
         }
     }
@@ -594,6 +594,27 @@ fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> std::io::Result
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
+
+    #[test]
+    #[cfg(any(unix, windows))]
+    fn an_owned_name_cannot_reach_a_file_outside_the_mapset_through_a_link() {
+        let scratch = Scratch::new("manifest-external-link");
+        let folder = scratch.path("map");
+        fs::create_dir(&folder).unwrap();
+        let outside = scratch.path("source.wav");
+        fs::write(&outside, b"outside").unwrap();
+        let name = "drum-hitclap2.wav";
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, folder.join(name)).unwrap();
+        #[cfg(windows)]
+        if let Err(e) = std::os::windows::fs::symlink_file(&outside, folder.join(name)) {
+            if e.raw_os_error() == Some(1314) {
+                return; // Windows without permission to make symlinks.
+            }
+            panic!("{e}");
+        }
+        assert!(find_case_insensitive_file(&folder, name).unwrap().is_none());
+    }
 
     #[test]
     fn cleanup_moves_stale_owned_samples_and_spares_modified_or_retained_files() {

@@ -2,11 +2,11 @@
 
 use super::{
     Assets, MixFiles, MixFormat, PREFIX, RoleMerges, Silence, StagedMix, circle_indexes, keep, mix_place, passthrough_single_layer, read_indexed_mixes,
-    replace_moment, replace_moment_with_volume, reserved_mix_names,
+    replace_moment, replace_moment_with_volume, reserved_mix_names, sample_path,
 };
 use crate::pending::{Pending, listing};
 use crate::silent_switch::SilentHitnormals;
-use crate::{ExportSettings, export_settings, lane_name, sample_path};
+use crate::{ExportSettings, export_settings, lane_name};
 use dawsu_audio::{AudioClip, ScheduledSound};
 use dawsu_export::mix_index::IndexedMixes;
 use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves};
@@ -296,8 +296,14 @@ impl MixFiles {
                 if !inputs.contains_key(identity) {
                     let lane = source.lane(identity).ok_or("Sample mix lane is missing.")?;
                     let name = lane_name(identity);
-                    let path = sample_path(lane, root, pending, defaults, &defaults_list).map_err(|error| format!("Could not mix {name}: {error}"))?;
-                    let input = fs::read(&path).map_err(|error| format!("Reading {name}: {error}"))?;
+                    let path = crate::sample_path(lane, root, pending, defaults, &defaults_list).map_err(|error| format!("Could not mix {name}: {error}"))?;
+                    let input = if let LaneSource::File(file) = &lane.source
+                        && let Some(kept) = pending.get(file)
+                    {
+                        kept.kept_bytes()?
+                    } else {
+                        fs::read(&path).map_err(|error| format!("Reading {name}: {error}"))?
+                    };
                     let fingerprint = sha256_hex(&input).to_ascii_uppercase();
                     let clip = dawsu_export::rc_master::decode_or_blank(&path, cancel).map_err(|error| format!("Could not mix {name}: {error}"))?;
                     if fs::read(&path).map_err(|error| format!("Checking {name}: {error}"))? != input {
@@ -340,20 +346,18 @@ impl MixFiles {
             }
             // Without a hitnormal sound the skin's hitnormal plays in the circle's own normal set,
             // as Save keeps it, so circles of different sets do not share a result.
-            let object_normal = (settings.pair_samples && hitnormal(identities.iter()).is_none()).then(|| hitnormal(target.moment(moment).hits())).flatten();
+            let has_normal_layer = !dawsu_hitsounding::index_packing::only_additions(identities.iter());
+            let object_normal = (!has_normal_layer).then(|| hitnormal(target.moment(moment).hits())).flatten();
             let blank = silence.silences(source, problem.place, layers);
             let key = (destination, layers.as_slice(), object_normal, blank);
             let outputs = if let Some(outputs) = rendered.get(&key) {
                 outputs
             } else {
                 let (bank, fused_role) = export_settings::slot(destination)?;
-                let normal_bank = if settings.pair_samples { hitnormal(identities.iter()).or(object_normal).unwrap_or(bank) } else { bank };
+                let normal_bank =
+                    if settings.pair_samples { hitnormal(identities.iter()).or(object_normal).unwrap_or(bank) } else { object_normal.unwrap_or(bank) };
                 let mut components = BTreeMap::<Hitsound, Vec<ScheduledSound>>::new();
                 components.entry(Hitsound::Normal).or_default();
-                let has_normal_layer = settings.pair_samples
-                    && layers.iter().any(|(lane, _)| {
-                        !matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. })
-                    });
                 let object_volume =
                     if settings.pair_samples && !has_normal_layer { layers.iter().map(|(_, v)| *v).max().unwrap_or(100).clamp(5, 100) } else { 100 };
                 let mut by_role = BTreeMap::new();
@@ -386,7 +390,9 @@ impl MixFiles {
                     })
                     .collect();
                 let slots: Vec<_> = roles.iter().map(|(bank, role, _, _)| (*bank, *role)).collect();
-                let roles = roles.into_iter().filter(|(_, _, cues, _)| blank || !settings.pair_samples || !cues.is_empty()).collect();
+                // Reserve the automatic normal's slot, but let osu! play the skin there unless
+                // it's selected for silence or a real normal was folded into the addition.
+                let roles = roles.into_iter().filter(|(_, _, cues, _)| blank || has_normal_layer || !cues.is_empty()).collect();
                 let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
                     waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
                 };

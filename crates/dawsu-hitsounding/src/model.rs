@@ -528,6 +528,17 @@ impl Hitsounds {
         self.folder_files.extend_from_slice(names);
         self.folder_files.sort();
         self.folder_files.dedup();
+        self.resolve_folder_samples(names);
+    }
+
+    /// Undoing an assignment can return a numbered sound to its original skin lookup.
+    /// Keep the lane, notes, colours and articulations while updating what it plays.
+    pub fn forget_folder_samples(&mut self, names: &[String]) {
+        self.folder_files.retain(|file| !names.iter().any(|name| file.eq_ignore_ascii_case(name)));
+        self.resolve_folder_samples(names);
+    }
+
+    fn resolve_folder_samples(&mut self, names: &[String]) {
         let identities: BTreeSet<_> =
             names.iter().map(|name| rules::read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()))).collect();
         for lane in &mut self.lanes {

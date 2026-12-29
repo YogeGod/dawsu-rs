@@ -70,6 +70,10 @@ pub(crate) fn collect_project_hit_colors(hits: &Hitsounds) -> Option<Vec<Project
             entries.push(ProjectHitColor { time, lane: project::lane_key(lane), color: hex.to_owned(), moment_ordinal: Some(idx) });
         }
     }
+    sorted_hit_colors(entries)
+}
+
+pub(crate) fn sorted_hit_colors(mut entries: Vec<ProjectHitColor>) -> Option<Vec<ProjectHitColor>> {
     if entries.is_empty() {
         return None;
     }

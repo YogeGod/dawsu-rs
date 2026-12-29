@@ -43,6 +43,18 @@ impl WritePlan {
         let mut editor = crate::pending::listing(root, &source.pending)?;
         editor.extend(mix_names);
         editor.sort();
+        // Only Save can remove a file that Undo returned to the skin. A target that still
+        // resolves to that file on disk would play the discarded sound instead.
+        if !source.pending.skin_returns.is_empty() {
+            let mut disk = crate::pending::listing(root, &Default::default())?;
+            disk.extend(writes.iter().cloned());
+            for target in &self.files {
+                let plays = crate::pending::played_names(&target.file, &disk);
+                if let Some(slot) = source.pending.skin_returns.iter().find(|slot| plays.iter().any(|name| name.eq_ignore_ascii_case(&slot.name))) {
+                    return Err(format!("Save the open difficulty first to restore the skin sound for {}.", slot.name));
+                }
+            }
+        }
         for target in &self.files {
             crate::pending::check_written(&target.file, root, &writes, &editor, &source.pending)?;
         }

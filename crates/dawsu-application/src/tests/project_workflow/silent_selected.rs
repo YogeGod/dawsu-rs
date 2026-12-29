@@ -408,6 +408,35 @@ fn copy_and_generate_go_by_the_picked_drums() {
     assert_eq!(alone(&desk.made()), [1000, 2000]);
 }
 
+#[test]
+fn base_and_target_export_keep_unpicked_additions_with_both_merge_settings() {
+    for pair_samples in [false, true] {
+        let mut desk = Desk::new("silent-selected-export-preset", &["Snare"]);
+        let easy = desk.other("Easy", &[1000, 4000]);
+        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
+        desk.draw_both();
+        desk.save();
+        export(&mut desk.app, &desk.scratch, crate::ExportOptions { base: true, ..to(&[&easy]) }).unwrap();
+        assert_eq!(alone(&desk.made()), [1000, 2000], "pairing {pair_samples}");
+        assert_eq!(alone(&easy), [1000], "pairing {pair_samples}");
+        assert_eq!(written(&easy).len(), 2);
+    }
+}
+
+#[test]
+fn generate_with_a_merge_preset_keeps_the_unpicked_hats_automatic_normal() {
+    for pair_samples in [false, true] {
+        let mut desk = Desk::new("silent-selected-preset", &["Snare"]);
+        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
+        desk.draw_both();
+        desk.save();
+        desk.app.generate();
+        desk.wait_for_review();
+        desk.apply();
+        assert_eq!(alone(&desk.made()), [1000, 2000], "pairing {pair_samples}");
+    }
+}
+
 /// The Copy dialog's explicit opt-out must also work before the mapper picks any drums.
 #[test]
 fn copy_never_creates_a_blank_even_when_the_master_switch_is_on_for_every_hit() {

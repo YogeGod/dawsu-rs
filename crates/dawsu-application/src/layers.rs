@@ -284,6 +284,9 @@ pub(super) fn reservations_in<'a>(files: impl IntoIterator<Item = (&'a str, &'a 
         }
         let file = &read.file;
         if difficulty {
+            if let Some(song) = file.general("AudioFilename") {
+                reserved.remember_name(song.trim().trim_matches('"'));
+            }
             reserved.indexes.extend(file.timing_points().iter().filter_map(|point| point.sample_index()).filter(|index| *index > 0).map(|index| index as u32));
             for object in file.hit_objects() {
                 if let Some(sample) = object.hit_sample() {

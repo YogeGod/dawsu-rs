@@ -72,6 +72,9 @@ impl Application {
         for file in plan.pending_writes.iter().filter(|file| !file.is_reused()) {
             files.push(("Add sample file", file.path.as_path()));
         }
+        for sample in &plan.skin_returns {
+            files.push(("Restore skin sound", std::path::Path::new(&sample.name)));
+        }
         if let (Some(project), Some(settings)) = (&review.project, &review.settings)
             && (plan.recovery_revision.is_some() || plan.unwritten.is_some() || plan.sound_sets.is_some() || *settings != project.settings)
         {
@@ -114,6 +117,9 @@ impl Application {
             return;
         }
         // The answer is given by hand, also when Live Sync's own Save asked.
+        if let Some(doc) = &mut self.doc_session.document {
+            doc.unsaved_lanes.save_starts();
+        }
         review.then_export = crate::save_job::ThenExport { by_hand: true, dropped: self.drop_export_on_save().or(review.then_export.dropped) };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
@@ -237,7 +243,7 @@ impl Application {
         let beat_divisor_override =
             self.plugins.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
-        if let Some(d) = &mut self.doc_session.document {
+        if !review && let Some(d) = &mut self.doc_session.document {
             d.unsaved_lanes.save_starts();
         }
         // A question about the Save before this one goes, and what that one knew comes along.

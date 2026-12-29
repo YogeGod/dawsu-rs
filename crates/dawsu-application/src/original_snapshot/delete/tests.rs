@@ -211,7 +211,7 @@ fn the_open_hitsound_difficulty_goes_after_a_yes_and_another_one_opens() {
 
     let done = app.take_deleted_difficulty().expect("what to tell the mapper");
     assert!(app.take_deleted_difficulty().is_none());
-    assert_eq!(desk.backups(), [done.backup.clone()]);
+    assert_eq!(desk.backups(), std::slice::from_ref(&done.backup));
     assert_eq!(fs::read(done.backup.join(file_name(&hs))).unwrap(), bytes);
     let note: serde_json::Value = serde_json::from_slice(&fs::read(done.backup.join(NOTE)).unwrap()).unwrap();
     for file in note["files"].as_array().unwrap() {
@@ -324,6 +324,51 @@ fn only_a_difficulty_that_dawsu_surely_made_can_go() {
     assert!(desk.backups().is_empty(), "nothing was started");
     assert!(app.preview_difficulty_delete(desk.scratch.path("Songs/hard.osu")).is_err(), "another folder");
     review(&mut app, &hs);
+}
+
+#[test]
+fn saving_an_outside_replacement_does_not_make_it_ours_to_delete() {
+    let desk = Desk::new("delete-after-foreign-save");
+    let mut app = desk.open("hard.osu");
+    let hs = desk.make(&mut app);
+    drop(app);
+    let other = HARD.replace("Version:Hard", "Version:Another mapper");
+    fs::write(&hs, &other).unwrap();
+    let mut app = desk.open(&file_name(&hs));
+    draw(&mut app);
+    app.save();
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    let saved = fs::read(&hs).unwrap();
+    assert_ne!(saved, other.as_bytes());
+    refused(&mut app, &hs);
+    assert_eq!(fs::read(&hs).unwrap(), saved);
+    assert!(!desk.created().contains_key(&file_name(&hs)));
+}
+
+#[test]
+fn an_unreadable_protection_check_after_preview_leaves_the_map_and_receipt() {
+    for check in ["recovery", "lock"] {
+        let desk = Desk::new("delete-blocked-check");
+        let mut app = desk.open("easy.osu");
+        let hs = desk.make(&mut app);
+        let before = (desk.files(), desk.created());
+        review(&mut app, &hs);
+        if check == "recovery" {
+            let folder = desk.data().join("recovery");
+            if folder.exists() {
+                fs::rename(&folder, folder.with_extension("hidden")).unwrap();
+            }
+            fs::write(folder, b"cannot list this").unwrap();
+        } else {
+            let locks = desk.data().join("sessions").join(crate::pending::mapset_key(&desk.folder));
+            fs::create_dir(locks.join("unreadable.lock")).unwrap();
+        }
+        confirm(&mut app);
+        assert!(app.error().is_some(), "{check} failed but deletion went ahead");
+        assert_eq!((desk.files(), desk.created()), before, "{check}");
+        assert!(desk.backups().is_empty());
+    }
 }
 
 #[test]

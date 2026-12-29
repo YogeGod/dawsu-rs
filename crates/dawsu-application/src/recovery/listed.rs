@@ -5,15 +5,15 @@ use super::*;
 /// The stopped sessions' recovery copies of a difficulty in `mapset`. A copy that can't be read
 /// could belong to any mapset: it is an error that names the copy.
 pub(crate) fn mapset_copies(data_root: &Path, mapset: &Path) -> Result<Vec<RecoveryCopy>, String> {
-    let mut copies = read_listed_copies(listed(data_root))?;
+    let mut copies = read_listed_copies(listed(data_root)?)?;
     copies.retain(|copy| in_mapset(copy, mapset));
     Ok(copies)
 }
 
 /// The files of all stopped sessions' recovery copies.
-fn listed(data_root: &Path) -> impl Iterator<Item = PathBuf> {
-    let entries = fs::read_dir(data_root.join("recovery")).into_iter().flatten().filter_map(Result::ok);
-    entries.filter(|entry| entry.file_name().to_str().is_some_and(valid_id)).map(|entry| entry.path())
+fn listed(data_root: &Path) -> Result<impl Iterator<Item = PathBuf>, String> {
+    let entries = crate::sweep::entries(&data_root.join("recovery"))?;
+    Ok(entries.into_iter().filter(|path| path.file_name().and_then(|n| n.to_str()).is_some_and(valid_id)))
 }
 
 fn in_mapset(copy: &RecoveryCopy, mapset: &Path) -> bool {
@@ -24,7 +24,8 @@ fn in_mapset(copy: &RecoveryCopy, mapset: &Path) -> bool {
 /// Puts the recovery copies of a mapset away, so the start screen does not offer work that the
 /// mapper dropped. One that can't be read stays: it could be of any mapset.
 pub(crate) fn archive_copies(data_root: &Path, mapset: &Path) {
-    let copies: Vec<_> = listed(data_root).filter_map(|path| read_copy(&path).ok()).filter(|copy| in_mapset(copy, mapset)).collect();
+    let Ok(paths) = listed(data_root) else { return };
+    let copies: Vec<_> = paths.filter_map(|path| read_copy(&path).ok()).filter(|copy| in_mapset(copy, mapset)).collect();
     for copy in copies {
         let _ = archive(data_root, copy.id());
     }
@@ -40,12 +41,16 @@ pub(crate) struct Restorable {
 /// Save can have written the edits of one that a crash then left behind.
 pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
     let mut found = Restorable { readable: Vec::new(), unreadable: None };
-    for path in listed(data_root) {
+    let Ok(paths) = listed(data_root) else {
+        found.unreadable = Some(data_root.join("recovery"));
+        return found;
+    };
+    for path in paths {
         match read_copy(&path) {
             Ok(copy) if in_mapset(&copy, mapset) && fs::read(copy.source()).is_ok_and(|bytes| copy.verify_source(copy.source(), &bytes).is_ok()) => {
                 found.readable.push(copy)
             }
-            Err(_) if path.exists() => found.unreadable = Some(path),
+            Err(_) if !fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound) => found.unreadable = Some(path),
             _ => {}
         }
     }
@@ -87,7 +92,7 @@ fn samples_of(copy: &RecoveryCopy) -> Vec<SampleIdentity> {
 /// `skip`. A copy that can't be read is an error, unless it still says that it is of another mapset.
 pub(crate) fn copies_of_others(data_root: &Path, mapset: &Path, skip: &dyn Fn(&Path) -> bool) -> Result<Vec<(String, Vec<SampleIdentity>)>, String> {
     let mut copies = Vec::new();
-    for path in listed(data_root) {
+    for path in listed(data_root)? {
         match read_listed_copies(std::iter::once(path.clone())) {
             Ok(copy) => copies.extend(copy),
             Err(error) if !is_of_another(&path, mapset) => return Err(error),
