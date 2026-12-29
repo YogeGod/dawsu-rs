@@ -1400,6 +1400,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "dawsu-timing"
+version = "2.5.0-beta.5"
+dependencies = [
+ "dawsu-audio",
+ "dawsu-foundation",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dawsu-timing-app"
+version = "2.5.0-beta.5"
+dependencies = [
+ "dawsu-timing-session",
+ "eframe",
+ "egui_kittest",
+ "image",
+ "rfd",
+]
+
+[[package]]
+name = "dawsu-timing-session"
+version = "2.5.0-beta.5"
+dependencies = [
+ "dawsu-audio",
+ "dawsu-foundation",
+ "dawsu-media-pool",
+ "dawsu-osu-format",
+ "dawsu-timing",
+ "serde",
+ "serde_json",
+ "sha2",
+ "zip",
+]
+
+[[package]]
 name = "dawsu-ui-workbench"
 version = "2.5.0-beta.5"
 dependencies = [

@@ -1,0 +1,21 @@
+[package]
+name = "dawsu-timing-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The song timing tool: a small app of its own that finds and corrects the red lines of a song."
+
+[[bin]]
+name = "dawsu-timing"
+path = "src/main.rs"
+
+[dependencies]
+dawsu-timing-session = { path = "../../crates/dawsu-timing-session" }
+eframe = "0.37.0"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+rfd = "=0.17.2"
+
+[dev-dependencies]
+egui_kittest = { version = "0.37.0", features = ["wgpu"] }

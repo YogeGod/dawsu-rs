@@ -21,10 +21,13 @@ members = [
     "crates/dawsu-sample-analysis",
     "crates/dawsu-sample-editor",
     "crates/dawsu-export",
+    "crates/dawsu-timing",
+    "crates/dawsu-timing-session",
     "crates/dawsu-updater",
     "crates/dawsu-test-helper",
     "crates/dawsu-application",
     "apps/native",
+    "apps/timing",
     "apps/ui-workbench",
 ]
 default-members = ["apps/native"]
@@ -93,4 +96,7 @@ codegen-units = 256
 incremental = true
 
 [profile.testbuild.package."*"]
+opt-level = 3
+
+[profile.testbuild.package.dawsu-timing]
 opt-level = 3

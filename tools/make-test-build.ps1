@@ -19,6 +19,9 @@ Plan 2026-12-11-gui-test-helper, section 3.6. In this order:
 -ChecklistOnly builds and copies only the CLI and skips the app: use it with a temp -DataDir
 and -OutDir to try the list against a copy of the repo.
 
+-TimingOnly builds just dawsu-timing.exe. Supply a new or empty -OutDir.
+It shares the test build number but skips the helper and checklist.
+
 .EXAMPLE
 pwsh tools/make-test-build.ps1
 #>
@@ -31,7 +34,8 @@ param(
     [string]$TargetDir = $(if ($env:DAWSU_DEV_CACHE) { Join-Path $env:DAWSU_DEV_CACHE 'cargo-target-test-helper' } else { 'E:\dev-caches\cargo-target-test-helper' }),
     [string[]]$Features = @(),
     [string]$Cargo = 'cargo',
-    [switch]$ChecklistOnly
+    [switch]$ChecklistOnly,
+    [switch]$TimingOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -70,12 +74,28 @@ $repoTarget = Get-FullPath (Join-Path $Repo 'target')
 if ($TargetDir -ieq $repoTarget -or $TargetDir.StartsWith($repoTarget + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "The target folder must be outside $repoTarget, so a release package can never take a test exe."
 }
-$running = @(Get-Process -Name 'dawsu-native', 'dawsu-helper' -ErrorAction SilentlyContinue | Where-Object {
+$processNames = 'dawsu-native', 'dawsu-helper'
+if ($TimingOnly) {
+    if ($ChecklistOnly -or $extra.Count) { throw '-TimingOnly cannot be combined with -ChecklistOnly or -Features.' }
+    if (-not $PSBoundParameters.ContainsKey('OutDir')) { throw '-TimingOnly requires an explicit -OutDir.' }
+    $processNames = 'dawsu-timing'
+}
+$running = @(Get-Process -Name $processNames -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and ((Get-FullPath (Split-Path -Parent $_.Path)) -ieq $OutDir)
     })
 if ($running.Count -gt 0) {
     $list = ($running | ForEach-Object { "$($_.Name) (pid $($_.Id))" }) -join ', '
     throw "Close the test build first: $list runs from $OutDir."
+}
+if ($TimingOnly) {
+    if ([IO.File]::Exists($OutDir) -or ([IO.Directory]::Exists($OutDir) -and [IO.Directory]::GetFileSystemEntries($OutDir).Length)) {
+        throw "-TimingOnly requires a new or empty output folder: $OutDir."
+    }
+    $manifest = [IO.File]::ReadAllText((Join-Path $Repo 'Cargo.toml'))
+    if ($manifest -notmatch '(?m)^\[workspace\.package\]\s+version\s*=\s*"([^"]+)"') {
+        throw 'Cannot read workspace package version.'
+    }
+    $version = $Matches[1]
 }
 
 # The build id: <short sha>, or <short sha>-dirty (the same rule as the checklist builder).
@@ -110,18 +130,27 @@ try {
         $buildNumber = Get-NextTestBuildNumber $counterPath
         $env:DAWSU_TEST_BUILD_NUMBER = "$buildNumber"
         $env:DAWSU_TEST_BUILD_TIME = $buildTime
-        Write-Host "Building dawsu! TEST #$buildNumber - $buildTime - $buildId"
-        & $Cargo build -p dawsu-native --profile testbuild --locked --features ($features -join ',') --target-dir $TargetDir
+        if ($TimingOnly) {
+            Write-Host "Building dawsu! Timing TEST #$buildNumber - $version - $buildTime - $buildId"
+            & $Cargo build -p dawsu-timing-app --bin dawsu-timing --profile testbuild --locked --target-dir $TargetDir
+        }
+        else {
+            Write-Host "Building dawsu! TEST #$buildNumber - $buildTime - $buildId"
+            & $Cargo build -p dawsu-native --profile testbuild --locked --features ($features -join ',') --target-dir $TargetDir
+        }
         if ($LASTEXITCODE -ne 0) { throw "The app build failed (exit $LASTEXITCODE). builds.json is not changed." }
     }
     # A dependency's [[bin]] is not built by `-p dawsu-native`.
-    & $Cargo build -p dawsu-test-helper --profile testbuild --locked --bin dawsu-helper --target-dir $TargetDir
-    if ($LASTEXITCODE -ne 0) { throw "The dawsu-helper build failed (exit $LASTEXITCODE). builds.json is not changed." }
+    if (-not $TimingOnly) {
+        & $Cargo build -p dawsu-test-helper --profile testbuild --locked --bin dawsu-helper --target-dir $TargetDir
+        if ($LASTEXITCODE -ne 0) { throw "The dawsu-helper build failed (exit $LASTEXITCODE). builds.json is not changed." }
+    }
 
     # 2b. Only a marked test app can be copied. Release packages reject this marker.
     $release = Join-Path $TargetDir 'testbuild'
     if (-not $ChecklistOnly) {
-        $exe = Join-Path $release 'dawsu-native.exe'
+        $appName = if ($TimingOnly) { 'dawsu-timing.exe' } else { 'dawsu-native.exe' }
+        $exe = Join-Path $release $appName
         $bytes = [System.IO.File]::ReadAllBytes($exe)
         $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
         if ($text.IndexOf('DAWSU_TEST_HELPER_MARKER', [System.StringComparison]::Ordinal) -lt 0) {
@@ -136,6 +165,12 @@ try {
         $temp = "$counterPath.$([Guid]::NewGuid().ToString('N')).tmp"
         [IO.File]::WriteAllText($temp, "$buildNumber")
         [IO.File]::Move($temp, $counterPath, $true)
+        if ($TimingOnly) {
+            $destination = Join-Path $OutDir $appName
+            [IO.File]::Copy($exe, $destination, $false)
+            Write-Host "dawsu! Timing TEST #$buildNumber - $version - $buildTime - $buildId is in $destination."
+            return
+        }
         Copy-Item -LiteralPath $exe -Destination (Join-Path $OutDir 'dawsu-native.exe') -Force
     }
     Copy-Item -LiteralPath (Join-Path $release 'dawsu-helper.exe') -Destination (Join-Path $OutDir 'dawsu-helper.exe') -Force

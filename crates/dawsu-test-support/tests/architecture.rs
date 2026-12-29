@@ -75,7 +75,9 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         // Layer 5 · Editing
         ("crates/dawsu-editor", &["dawsu-foundation"]),
         ("crates/dawsu-editor-composer", &["dawsu-foundation", "dawsu-editor", "dawsu-hitsounding", "dawsu-keysounding"]),
+        ("crates/dawsu-timing", &["dawsu-foundation"]),
         // Layer 6 · Use cases
+        ("crates/dawsu-timing-session", &["dawsu-timing", "dawsu-foundation", "dawsu-osu-format", "dawsu-audio", "dawsu-media-pool"]),
         (
             "crates/dawsu-application",
             &[
@@ -101,6 +103,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
         // Layer 7 · UI
         ("apps/native", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
+        ("apps/timing", &["dawsu-timing-session"]),
         ("apps/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
     ];
 
@@ -115,6 +118,16 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
             if dep.starts_with("dawsu-") {
                 assert!(allowed.contains(&dep.as_str()), "forbidden reference '{dep}' in {crate_path}");
             }
+        }
+    }
+}
+
+#[test]
+fn timing_external_dependencies_stay_within_their_layer() {
+    for (name, allowed) in [("dawsu-timing", &["serde"][..]), ("dawsu-timing-session", &["serde", "serde_json", "sha2"][..])] {
+        let text = fs::read_to_string(workspace_root().join("crates").join(name).join("Cargo.toml")).unwrap();
+        for dep in cargo_production_dependencies(&text) {
+            assert!(dep.starts_with("dawsu-") || allowed.contains(&dep.as_str()), "forbidden external dependency '{dep}' in {name}");
         }
     }
 }

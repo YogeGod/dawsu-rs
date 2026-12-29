@@ -8,6 +8,7 @@ Repo rules for coding agents. Cross-platform (Windows, macOS, Linux), LF line en
 - **Crate boundaries & extraction.**
   - `dawsu-foundation`: zero third-party deps (stdlib only).
   - `dawsu-application`: **thin orchestrator** (session state, async job wiring, `ViewStateToken` snapshots, command dispatch). Do not add self-contained domain engines, heavy native/ML deps, or format parsers here.
+  - `apps/timing` (`dawsu-timing`): the song timing tool, an app of its own. Of our crates it uses only `dawsu-timing-session` (open song, player, undo, work file), which uses `dawsu-timing` (beat finder, pure calculation).
   - **Pre-approved extractions** (extract freely with local `AGENTS.md` + `tests/architecture.rs` update): cohesive `dawsu-application` domains (like the existing `dawsu-sound-sets` and `dawsu-songs`). Other new crates need a brief boundary rationale.
   - `dawsu-media-pool`: audio-file search and a per-folder metadata cache. The Songs index has its own formats and cache lifecycle. Application owns sample analysis and editor actions.
 - **File-size & module-split cap.** Target <=600, hard cap **800 non-test LOC** per `.rs` file (`#[cfg(test)]` excluded; standalone test files <=1,200 LOC). Never grow an existing >800-LOC file for new features — extract a focused submodule first (ratcheted in `crates/dawsu-test-support/tests/architecture.rs` with a +25 LOC hotfix margin on legacy files).
