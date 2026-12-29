@@ -16,6 +16,14 @@ With no draft, a difficulty starts with its existing red lines. **Use map timing
 4. Nudge the grid by milliseconds with **Move all → Earlier** or **Later**. Choose **Whole song** or **From here** for **Half**, **Double**, **3:2**, **2:3** or **Half a beat later**. Use **Set meter** for beats per bar.
 5. **Shift+drag** to select a passage. Choose **Make this one red line** or **Fit closer to drums** with an adjustable tolerance. Use **Worst spot** and **Next to check** to review warnings and every fourth bar. Detection can miss changes or count the wrong pulse. Timing checks cannot guarantee ranking.
 
+## Compare timing methods
+
+Choose **Re-time...** to scan the whole song. For one passage, **Shift+drag** first. The first and last beats inside the selection stay fixed. Choose **All sounds**, **Bass drum** or **Snare + hats** to scan again with a different focus. This leaves the playback filter alone.
+
+**Auto** runs S1 again and can change the beat count. **Tight** follows strong hits. **Flexible** also looks for nearby thirds and quarters of a beat. **Steady** spaces beats evenly between fixed beats. The last three keep the current count, or use Auto’s count if there’s no grid.
+
+Compare the red lines and how many distinct hits fall within 5 ms of a beat, half, third or quarter beat. A higher count doesn’t guarantee better timing. Switch between **Hear current** and a method’s **Hear** button to compare clicks over the same loop. **Stop preview** restores the previous transport. Choose a method and press **Apply** to change the grid in one undoable step, or **Cancel** to keep it.
+
 ## Keyboard and mouse
 
 | Input | Action |

@@ -36,7 +36,7 @@ impl TimingApp {
                 self.pick(ui.ctx(), Pick::Song);
             }
             let wide = ui.available_width() > 955.;
-            let width = (ui.available_width() - if wide { 855. } else { 680. }).max(60.);
+            let width = (ui.available_width() - if wide { 935. } else { 760. }).max(60.);
             let s = &mut self.session;
             let doc = s.song.as_ref().unwrap();
             let src = &doc.source;
@@ -94,6 +94,9 @@ impl TimingApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primary(ui, "Export...").on_hover_text("Preview timing   Ctrl+S").clicked() {
                     self.open_preview();
+                }
+                if ui.button(RichText::new("Re-time...").color(CYAN)).on_hover_text("Compare timing methods for the selection or whole song").clicked() {
+                    self.open_retime();
                 }
                 if wide && ui.button("Copy red lines").clicked() {
                     self.copy(ui.ctx());

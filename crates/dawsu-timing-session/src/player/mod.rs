@@ -153,6 +153,13 @@ impl Player {
             self.send();
         }
     }
+    pub(crate) fn gains(&self) -> (f32, f32) {
+        self.state.gains
+    }
+    #[cfg(test)]
+    pub(crate) fn scheduled_beats(&self) -> &[Beat] {
+        &self.state.beats
+    }
     pub fn set_gains(&mut self, song: f32, click: f32) {
         let gain = |v: f32| if v.is_finite() { v.clamp(0., 1.) } else { 0. };
         self.state.gains = (gain(song), gain(click));

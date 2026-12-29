@@ -4,6 +4,7 @@
 mod controls;
 mod export;
 mod inspector;
+mod retime;
 mod shell;
 #[cfg(test)]
 mod smoke_tests;
@@ -75,6 +76,7 @@ pub(crate) struct TimingApp {
     timeline: timeline::Timeline,
     picker: Option<Receiver<shell::Picked>>,
     preview: Option<export::Preview>,
+    retime: Option<retime::Dialog>,
     export_metadata: Option<(String, String)>,
     scope: Scope,
     speed: f64,
@@ -100,6 +102,7 @@ impl TimingApp {
             timeline: Default::default(),
             picker: None,
             preview: None,
+            retime: None,
             export_metadata: None,
             scope: Scope::FromHere,
             speed: 1.,

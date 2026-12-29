@@ -107,6 +107,7 @@ impl TimingApp {
             self.source = Arc::downgrade(&doc.source);
             self.export_metadata = None;
             self.preview = None;
+            self.retime = None;
             self.timeline = Timeline::default();
             self.shift_drag = None;
             self.tolerance = doc.sheet.tolerance_ms;
@@ -193,13 +194,16 @@ impl TimingApp {
         }
         // Suspend input and song changes while deciding which snapshot to close with.
         if self.closing.is_some() {
+            if self.retime.take().is_some() {
+                self.session.cancel_retime();
+            }
             self.close_dialog(&ctx, close);
             return;
         }
         self.session.poll();
         self.sync_song();
         self.poll_picker();
-        if self.picker.is_none() && self.preview.is_none() && !self.help {
+        if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && !self.help {
             if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
                 self.session.open(path);
             }
@@ -214,6 +218,9 @@ impl TimingApp {
             ctx.request_repaint_after(Duration::from_millis(if busy { 33 } else { 250 }));
         }
 
+        if self.retime.is_some() {
+            ui.disable();
+        }
         let top = egui::Panel::top("transport")
             .frame(Frame::NONE.fill(TOP).inner_margin(egui::Margin::symmetric(12, 7)))
             .show(ui, |ui| {
@@ -247,7 +254,7 @@ impl TimingApp {
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
             if self.session.song.is_some() {
-                if self.preview.is_some() || self.help || self.picker.is_some() {
+                if self.preview.is_some() || self.retime.is_some() || self.help || self.picker.is_some() {
                     ui.disable();
                 }
                 self.timeline.show(ui, &mut self.session);
@@ -288,6 +295,7 @@ impl TimingApp {
             }
         }
         self.show_preview(&ctx);
+        self.show_retime(&ctx);
     }
 
     fn status(&mut self, ui: &mut Ui) {

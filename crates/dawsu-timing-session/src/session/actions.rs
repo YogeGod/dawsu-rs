@@ -1,11 +1,11 @@
 use super::*;
 
 impl Session {
-    fn snapshot(&self) -> Option<Entry> {
+    pub(super) fn snapshot(&self) -> Option<Entry> {
         Some(Entry { sheet: self.song.as_ref()?.sheet.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms })
     }
 
-    fn changed(&mut self, old: Entry, status: String) {
+    pub(super) fn changed(&mut self, old: Entry, status: String) {
         let grid_changed = self.song.as_ref().is_some_and(|d| d.sheet != old.sheet);
         if grid_changed || self.shift_ms != old.shift_ms || self.baseline != old.baseline {
             self.undo.push(old);
@@ -30,6 +30,7 @@ impl Session {
         self.message = status;
     }
     fn committed(&mut self, grid_changed: bool) {
+        self.cancel_retime();
         self.dirty = self.store.is_some();
         if grid_changed {
             self.auto_apply = false;

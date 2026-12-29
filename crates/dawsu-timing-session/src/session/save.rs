@@ -17,6 +17,7 @@ impl Session {
     /// Poll only outstanding writes during close. A failed export cancels
     /// close, while a failed draft needs an explicit decision.
     pub fn poll_close(&mut self) -> Result<bool, String> {
+        self.cancel_retime();
         let _ = self.finish_save(false);
         self.start_save(true);
         self.finish_export(false)?;
@@ -64,6 +65,10 @@ impl Session {
     }
 
     fn start_export(&mut self, path: PathBuf, artist: String, title: String, osu: bool) {
+        if self.retime_progress().is_some() || self.comparison().is_some() {
+            self.error = Some("Apply or cancel the timing preview before exporting.".into());
+            return;
+        }
         if self.export_running() {
             self.error = Some("An export is already running.".into());
             return;

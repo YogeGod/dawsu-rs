@@ -10,6 +10,7 @@ use std::{
 mod actions;
 mod document;
 mod job;
+mod retime;
 mod save;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -46,6 +47,7 @@ pub struct Session {
     loading: Option<Job<Loaded>>,
     incoming: Option<Incoming>,
     analyzing: Option<Job<Analysis>>,
+    retime: retime::Preview,
     needs_analysis: bool,
     auto_apply: bool,
     store: Option<Arc<Store>>,
@@ -91,6 +93,7 @@ impl Session {
             loading: None,
             incoming: None,
             analyzing: None,
+            retime: Default::default(),
             needs_analysis: false,
             auto_apply: false,
             store: None,
@@ -112,6 +115,7 @@ impl Session {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        self.cancel_retime();
         self.cancel_open();
         self.queued = Some(path);
         self.error = None;
@@ -148,6 +152,7 @@ impl Session {
         }
     }
     pub fn cancel(&mut self) {
+        self.cancel_retime();
         if self.opening() {
             self.cancel_open()
         } else {
@@ -159,6 +164,7 @@ impl Session {
         self.message = "Cancelled. Your current timing is unchanged.".into();
     }
     pub fn demo(&mut self) {
+        self.cancel_retime();
         self.cancel_open();
         self.error = None;
         self.incoming = Some(Incoming::Demo);
@@ -209,6 +215,7 @@ impl Session {
             }
         }
         self.start_analysis();
+        self.poll_retime();
     }
 
     fn switch_when_saved(&mut self) {

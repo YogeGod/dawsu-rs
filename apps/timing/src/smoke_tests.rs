@@ -425,3 +425,132 @@ fn switching_speed_discards_the_tap_suggestion() {
     assert_eq!(h.state().hint, None);
     assert_eq!(h.state().session.message, "Saved.");
 }
+
+fn wait_for_comparison(h: &mut Harness<'_, TimingApp>) {
+    wait_for_ui(h, |a| a.session.retime_progress().is_none());
+    h.run();
+    let s = &h.state().session;
+    assert!(s.comparison().is_some(), "{:?}", s.retime_error());
+    assert!(!s.retime_playing());
+}
+
+fn retime_example(size: [f32; 2], gpu: bool, selection: Option<(f64, f64)>) -> Harness<'static, TimingApp> {
+    let mut h = harness(size, gpu);
+    h.get_by_label("Try example").click();
+    h.run();
+    h.state_mut().timeline.selection = selection;
+    let entry = h.get_by_label("Re-time...");
+    assert!(entry.rect().right() <= size[0]);
+    entry.click();
+    wait_for_comparison(&mut h);
+    for label in ["Current", "Auto", "Tight", "Flexible", "Steady", "Cancel", "Apply"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.top() >= 0. && rect.bottom() <= size[1] && rect.left() >= 0. && rect.right() <= size[0], "{label} {rect:?}");
+    }
+    h
+}
+
+#[test]
+fn retime_selection_rescans_and_cancel_keeps_the_grid() {
+    let mut h = retime_example([1000., 600.], false, Some((2400., 14950.)));
+    let before = h.state().session.song.as_ref().unwrap().sheet.clone();
+    let (a, b) = h.state().session.comparison().unwrap().range;
+    assert_eq!((a, b), (2500., 14900.));
+    h.key_press(Key::Space);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::S);
+    h.run();
+    assert!(!h.state().session.player.is_playing() && h.state().preview.is_none());
+    h.get_by_label("Scan whole song").click();
+    wait_for_comparison(&mut h);
+    assert_eq!(h.state().session.comparison().unwrap().range, (0., 16000.));
+    h.get_by_label("Scan Bass drum").click();
+    h.step();
+    assert_eq!(h.state().retime.as_ref().unwrap().focus, dawsu_timing_session::Focus::Bass);
+    h.get_by_label("Cancel").click();
+    h.run();
+    let s = &h.state().session;
+    assert!(h.state().retime.is_none() && s.comparison().is_none() && s.retime_progress().is_none());
+    assert_eq!(s.song.as_ref().unwrap().sheet, before);
+    assert!(!s.can_undo());
+}
+
+#[test]
+fn retime_short_selection_explains_refusal_and_escape_keeps_the_song() {
+    let mut h = harness([1000., 600.], false);
+    h.get_by_label("Try example").click();
+    h.run();
+    h.state_mut().timeline.selection = Some((500., 700.));
+    h.get_by_label("Re-time...").click();
+    wait_for_ui(&mut h, |a| a.session.retime_error().is_some());
+    h.run();
+    let message = h.state().session.retime_error().unwrap();
+    assert!(!message.is_empty() && h.query_by_label(message).is_some());
+    assert!(h.state().session.comparison().is_none());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().retime.is_none() && !h.state().session.can_undo());
+    h.state_mut().timeline.selection = None;
+    h.get_by_label("Re-time...").click();
+    wait_for_comparison(&mut h);
+    assert_eq!(h.state().session.comparison().unwrap().range, (0., 16000.));
+}
+
+#[test]
+fn retime_only_applies_the_chosen_grid_and_undo_restores_it() {
+    let mut h = retime_example([1440., 810.], false, Some((2400., 14950.)));
+    let s = &h.state().session;
+    let before = s.song.as_ref().unwrap().sheet.clone();
+    let steady = s.comparison().unwrap().choices.iter().find(|c| c.method == dawsu_timing_session::Method::Steady).unwrap();
+    let expected = steady.sheet.clone().unwrap_or_else(|| panic!("{}", steady.note));
+    assert_ne!(before, expected);
+    h.get_by_label("Steady").click();
+    h.run();
+    assert_eq!(h.state().session.song.as_ref().unwrap().sheet, before);
+    assert!(!h.state().session.retime_playing());
+    h.get_by_label("Hear Steady").click();
+    h.step();
+    assert!(h.state().session.retime_playing());
+    h.get_by_label("Hear current").click();
+    h.step();
+    assert!(h.state().session.retime_playing());
+    h.get_by_label("Stop preview").click();
+    h.run();
+    assert!(!h.state().session.retime_playing());
+    assert_eq!(h.state().session.song.as_ref().unwrap().sheet, before);
+    h.get_by_label("Apply").click();
+    h.run();
+    assert!(h.state().retime.is_none());
+    assert_eq!(h.state().session.song.as_ref().unwrap().sheet, expected);
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(h.state().session.song.as_ref().unwrap().sheet, before);
+    assert!(!h.state().session.can_undo());
+}
+
+#[test]
+#[ignore = "Set DAWSU_TIMING_SHOTS to a scratch directory"]
+fn render_timing_retime_kittest() {
+    let dir = PathBuf::from(env::var_os("DAWSU_TIMING_SHOTS").expect("screenshot directory"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = retime_example([1000., 600.], true, Some((2400., 14950.)));
+    h.get_by_label("Steady").click();
+    h.run();
+    h.render().unwrap().save(dir.join("retime-1000.png")).unwrap();
+    drop(h);
+
+    let mut h = harness([1280., 720.], true);
+    h.get_by_label("Try example").click();
+    h.run();
+    h.state_mut().nudge = 12;
+    h.get_by_label("Later").click();
+    h.run();
+    h.state_mut().timeline.selection = Some((2400., 14950.));
+    h.get_by_label("Re-time...").click();
+    wait_for_comparison(&mut h);
+    for (method, preview) in [("Tight", "Tight lines"), ("Flexible", "Flexible lines")] {
+        h.get_by_label(method).click();
+        h.run();
+        let _ = h.get_by_label(preview);
+    }
+    h.render().unwrap().save(dir.join("retime-1280.png")).unwrap();
+}

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 mod carry;
 mod grid;
 mod passage;
+pub(crate) mod region;
 #[cfg(test)]
 mod tests;
 
