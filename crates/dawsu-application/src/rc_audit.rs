@@ -200,7 +200,7 @@ impl Checks {
             }
             let mut checked = false;
             if let Some(Ok(plan)) = plan {
-                let output = OsuFile::read(plan.out.to_bytes()).file;
+                let output = OsuFile::from_bytes(plan.out.to_bytes());
                 if let Decompiled::Done(saved) = decompile(&output, &[], &cancelled, &mut |_, _| {}) {
                     report.findings = ranking_criteria::check(&saved, &output, hs);
                     checked = true;

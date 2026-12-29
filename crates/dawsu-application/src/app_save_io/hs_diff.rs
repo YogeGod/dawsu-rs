@@ -166,7 +166,7 @@ impl Application {
             let mode_of = |p: &PathBuf| {
                 std::fs::read(p)
                     .ok()
-                    .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
+                    .map(dawsu_osu_format::OsuFile::from_bytes)
                     .map(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0))
             };
             let chosen = diffs
@@ -192,7 +192,7 @@ impl Application {
 
         for p in &osu_paths {
             let Ok(bytes) = std::fs::read(p) else { continue };
-            let file = dawsu_osu_format::OsuFile::read(bytes).file;
+            let file = dawsu_osu_format::OsuFile::from_bytes(bytes);
             let version = file.value("Metadata", "Version");
             if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                 sibling_entries.push((name.to_string(), version));
@@ -303,7 +303,7 @@ impl Application {
                 continue;
             }
             let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
-            let version = std::fs::read(&p).ok().and_then(|bytes| dawsu_osu_format::OsuFile::read(bytes).file.value("Metadata", "Version"));
+            let version = std::fs::read(&p).ok().and_then(|bytes| dawsu_osu_format::OsuFile::from_bytes(bytes).value("Metadata", "Version"));
             sibling_entries.push((name.to_string(), version));
         }
 

@@ -1,13 +1,14 @@
 //! A `.osu` file held as its original lines (Responsibilities 1, 2, 4 to 7 and 14).
 //! A line that was not edited is written from its original bytes (invariant 2).
 
-use crate::records::{self, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER, TimingPoint};
+use crate::records::{self, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER};
 use crate::{Error, LineId};
 use dawsu_foundation::safe_write::{self, BackupPolicy, Warning as WriteWarning, WriteOutcome};
 use std::path::Path;
 
 mod changes;
 mod storyboard;
+mod with_pamuso;
 
 pub use changes::ChangeSummary;
 pub use storyboard::StoryboardSample;
@@ -141,8 +142,8 @@ pub struct OsuFile {
     original: Vec<u8>,
     removed: Vec<(String, Vec<u8>)>,
     next_id: u64,
-    /// The parsed `[HitObjects]`; every `&mut self` method clears it.
-    pub(crate) hit_objects: crate::memo::HitObjectMemo,
+    /// The parsed notes and timing lines; every `&mut self` method clears them.
+    pub(crate) memo: crate::memo::RecordMemo,
 }
 
 /// Sections in the order osu! writes them, for adding a missing one.
@@ -171,8 +172,17 @@ fn header_name(logical: &str) -> Option<&str> {
 }
 
 impl OsuFile {
-    /// Holds `bytes` as lines; lines lazer cannot read in timing points and hit objects become warnings.
+    /// Reads a map from the disk: every note and timing line once, by pamuso or by dawsu!'s own reader.
+    /// Lines lazer cannot read become warnings.
     pub fn read(bytes: Vec<u8>) -> Read {
+        let mut file = OsuFile::from_bytes(bytes);
+        let warnings = file.read_records();
+        Read { file, warnings }
+    }
+
+    /// Holds `bytes` as lines, for bytes that are in memory already or when only a setting is needed.
+    /// Notes and timing lines are read by dawsu!'s own reader when somebody asks for them.
+    pub fn from_bytes(bytes: Vec<u8>) -> OsuFile {
         let bom = bytes.starts_with(BOM);
         let body = if bom { &bytes[BOM.len()..] } else { &bytes[..] };
         let mut lines = Vec::new();
@@ -223,44 +233,22 @@ impl OsuFile {
             }
             line.section = current.clone();
         }
-        let file = OsuFile { bom, lines, original: bytes.clone(), removed: Vec::new(), next_id, hit_objects: Default::default() };
-        let warnings = file.scan_warnings();
-        Read { file, warnings }
+        OsuFile { bom, lines, original: bytes, removed: Vec::new(), next_id, memo: Default::default() }
     }
 
-    /// This file as it reads back once written: what `read(self.to_bytes())` gives, but each line keeps
+    /// This file as it reads back once written: what `from_bytes(self.to_bytes())` gives, but each line keeps
     /// its id, so ids taken from this file (an editor's references to its objects) still name the same
     /// lines after a save that inserted or removed lines. Ids are fresh only if the lines don't pair up.
     pub fn as_written(&self) -> OsuFile {
-        let mut file = OsuFile::read(self.to_bytes()).file;
+        let mut file = OsuFile::from_bytes(self.to_bytes());
         if file.lines.len() == self.lines.len() {
             for (line, before) in file.lines.iter_mut().zip(&self.lines) {
                 line.id = before.id;
             }
             file.next_id = self.next_id;
-            file.hit_objects.clear();
+            file.memo.clear();
         }
         file
-    }
-
-    fn scan_warnings(&self) -> Vec<ReadWarning> {
-        let mut out = Vec::new();
-        for (n, (line, section)) in self.lines.iter().zip(self.sections()).enumerate() {
-            let Some(section) = section else { continue };
-            let Some(text) = logical_text(&line.content, Some(&section)) else { continue };
-            if header_name(&text).is_some() {
-                continue;
-            }
-            let result = match section.as_str() {
-                "TimingPoints" => records::parse_timing_point(line.id, &text).map(|_| ()),
-                "HitObjects" => records::parse_hit_object(line.id, &text).map(|_| ()),
-                _ => Ok(()),
-            };
-            if let Err(reason) = result {
-                out.push(ReadWarning { line_number: n + 1, section, reason });
-            }
-        }
-        out
     }
 
     /// The section each line belongs to (`None` before the first header).
@@ -356,7 +344,7 @@ impl OsuFile {
     /// spacing after its colon. A missing line is added at the end of the section, and a missing
     /// section in osu!'s order (Responsibility 4).
     pub fn set_value(&mut self, section_name: &str, key: &str, text: &str) -> Result<SetOutcome, Refusal> {
-        self.hit_objects.clear();
+        self.memo.clear();
         if text.contains(['\r', '\n']) {
             return Err(Refusal::LineBreak);
         }
@@ -388,7 +376,7 @@ impl OsuFile {
     /// The index of the last non-blank line of `section` (its header when it has none), adding
     /// the section when it is missing.
     fn last_line_of(&mut self, section_name: &str) -> usize {
-        self.hit_objects.clear();
+        self.memo.clear();
         let header = self.ensure_section(section_name);
         let mut after = header;
         for (i, line) in self.lines.iter().enumerate().skip(header + 1) {
@@ -417,15 +405,10 @@ impl OsuFile {
         out
     }
 
-    /// Every timing line lazer can read, in file order.
-    pub fn timing_points(&self) -> Vec<TimingPoint> {
-        self.records_in("TimingPoints").into_iter().filter_map(|(_, id, t)| records::parse_timing_point(id, &t).ok()).collect()
-    }
-
     /// Sets field `index` (0-based, comma-separated) of a line, filling any missing fields
     /// before it with what osu! played for them (invariant 6).
     pub fn set_field(&mut self, id: LineId, index: usize, text: &str) -> Result<SetOutcome, Refusal> {
-        self.hit_objects.clear();
+        self.memo.clear();
         if text.contains(['\r', '\n']) {
             return Err(Refusal::LineBreak);
         }
@@ -517,7 +500,7 @@ impl OsuFile {
 
     /// Inserts a line after line index `after` (or at the start), copying a neighbour's ending (invariant 7).
     fn insert_after(&mut self, after: Option<usize>, text: &str) -> LineId {
-        self.hit_objects.clear();
+        self.memo.clear();
         let id = LineId(self.next_id);
         self.next_id += 1;
         let at = after.map_or(0, |a| a + 1);
@@ -541,7 +524,7 @@ impl OsuFile {
 
     /// The index of the header line of `name`, adding the section in osu!'s order when missing.
     fn ensure_section(&mut self, name: &str) -> usize {
-        self.hit_objects.clear();
+        self.memo.clear();
         let sections = self.sections();
         for (i, line) in self.lines.iter().enumerate() {
             if let Some(text) = logical_text(&line.content, sections[i].as_deref())
@@ -579,7 +562,7 @@ impl OsuFile {
     /// The index of the last record line in `section` whose time is at or before `time`,
     /// or the section's header when there is none.
     fn insertion_point(&mut self, section: &str, time: f64) -> usize {
-        self.hit_objects.clear();
+        self.memo.clear();
         let header = self.ensure_section(section);
         let mut after = header;
         for (i, _, text) in self.records_in(section) {
@@ -595,7 +578,7 @@ impl OsuFile {
 
     /// Inserts a green line after the last timing point at or before its time.
     pub fn insert_green_line(&mut self, text: &str) -> LineId {
-        self.hit_objects.clear();
+        self.memo.clear();
         let time = text.split(',').next().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(f64::MIN);
         let after = self.insertion_point("TimingPoints", time);
         self.insert_after(Some(after), text)
@@ -603,7 +586,7 @@ impl OsuFile {
 
     /// Inserts a hit-object line in time order.
     pub fn insert_hit_object(&mut self, text: &str) -> LineId {
-        self.hit_objects.clear();
+        self.memo.clear();
         let time = text.split(',').nth(2).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(f64::MIN);
         let after = self.insertion_point("HitObjects", time);
         self.insert_after(Some(after), text)
@@ -611,7 +594,7 @@ impl OsuFile {
 
     /// Removes a green line; a red line is refused (invariant 8).
     pub fn remove_green_line(&mut self, id: LineId) -> Result<(), Refusal> {
-        self.hit_objects.clear();
+        self.memo.clear();
         let tp = self.timing_points().into_iter().find(|t| t.line() == id);
         match tp {
             None => Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound }),
@@ -625,7 +608,7 @@ impl OsuFile {
 
     /// Removes a hit-object line.
     pub fn remove_hit_object(&mut self, id: LineId) -> Result<(), Refusal> {
-        self.hit_objects.clear();
+        self.memo.clear();
         if !self.hit_objects().iter().any(|o| o.line() == id) {
             return Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound });
         }
@@ -637,7 +620,7 @@ impl OsuFile {
     /// caller gives them in time order), adding the section when it is missing. For a new hitsound
     /// difficulty, whose section is empty; one pass instead of a search per line.
     pub fn append_hit_objects(&mut self, texts: &[String]) -> Vec<LineId> {
-        self.hit_objects.clear();
+        self.memo.clear();
         let mut after = self.last_line_of("HitObjects");
         texts
             .iter()
@@ -663,7 +646,7 @@ impl OsuFile {
 
     /// Removes every line added since [`OsuFile::next_line_id`] gave `mark`, a header included.
     pub fn remove_lines_added_since(&mut self, mark: LineId) {
-        self.hit_objects.clear();
+        self.memo.clear();
         let added: Vec<LineId> = self.lines.iter().filter(|l| l.id >= mark).map(|l| l.id).collect();
         for id in added.into_iter().rev() {
             // An added line is never in the change summary's removed list, so the section is unused.
@@ -673,7 +656,7 @@ impl OsuFile {
 
     /// Puts a line back as a snapshot holds it.
     pub fn restore_line(&mut self, snapshot: LineSnapshot) {
-        self.hit_objects.clear();
+        self.memo.clear();
         if let Some(i) = self.index_of(snapshot.id) {
             let line = &mut self.lines[i];
             line.content = snapshot.content;
@@ -685,14 +668,14 @@ impl OsuFile {
     /// Removes every `[HitObjects]` record line, those lazer cannot read included; blank lines,
     /// comments and the header stay. For a new hitsound difficulty, which starts from a copy.
     pub fn remove_all_hit_objects(&mut self) {
-        self.hit_objects.clear();
+        self.memo.clear();
         for (_, id, _) in self.records_in("HitObjects") {
             self.remove_line(id, "HitObjects");
         }
     }
 
     fn remove_line(&mut self, id: LineId, section: &str) {
-        self.hit_objects.clear();
+        self.memo.clear();
         let Some(i) = self.index_of(id) else {
             return;
         };

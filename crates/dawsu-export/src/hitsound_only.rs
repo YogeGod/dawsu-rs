@@ -71,7 +71,7 @@ pub fn write_hitsound_only_directory(
         files.push(copy_of(&mapset, relative)?.ok_or_else(|| format!("{name} is not in the mapset folder any more."))?);
     }
     for (_, bytes) in osu_files {
-        let Some(filename) = OsuFile::read(bytes.clone()).file.general("AudioFilename") else { continue };
+        let Some(filename) = OsuFile::from_bytes(bytes.clone()).general("AudioFilename") else { continue };
         let name = filename.trim().trim_matches('"');
         let Some(relative) = normalized_relative(name) else { continue };
         let key = relative.as_os_str().to_ascii_lowercase();

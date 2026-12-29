@@ -8,7 +8,6 @@ mod folder;
 mod memo;
 pub mod number;
 mod osz;
-#[cfg_attr(not(test), expect(dead_code, reason = "reading and writing maps use it from step 2 of the pamuso plan on"))]
 mod pamuso;
 mod project_archive;
 mod records;

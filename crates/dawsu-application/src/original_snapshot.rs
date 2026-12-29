@@ -130,8 +130,8 @@ fn format_unix_date(unix_ms: u64) -> String {
 }
 
 fn read_beatmap_ids(bytes: &[u8]) -> BeatmapIds {
-    let read = OsuFile::read(bytes.to_vec());
-    let clean = |key: &str| read.file.value("Metadata", key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let file = OsuFile::from_bytes(bytes.to_vec());
+    let clean = |key: &str| file.value("Metadata", key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
     BeatmapIds { beatmap_id: clean("BeatmapID"), beatmap_set_id: clean("BeatmapSetID") }
 }
 
@@ -153,7 +153,7 @@ fn with_uploaded_ids(bytes: Vec<u8>, current: &[u8], first: &BeatmapIds) -> Resu
     if missing.is_empty() {
         return Ok(bytes);
     }
-    let mut file = OsuFile::read(bytes).file;
+    let mut file = OsuFile::from_bytes(bytes);
     for (key, id) in missing {
         file.set_value("Metadata", key, id).map_err(|e| format!("Keeping {key}: {e:?}"))?;
     }

@@ -119,7 +119,7 @@ impl OsuFile {
 
     /// Removes one storyboard sample line (Responsibility 5).
     pub fn remove_storyboard_sample(&mut self, id: LineId) -> Result<(), Refusal> {
-        self.hit_objects.clear();
+        self.memo.clear();
         if !self.storyboard_samples().iter().any(|s| s.line == id) {
             return Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound });
         }
@@ -129,7 +129,7 @@ impl OsuFile {
 
     /// Adds a storyboard sample line at the end of `[Events]`.
     pub fn insert_storyboard_sample(&mut self, text: &str) -> LineId {
-        self.hit_objects.clear();
+        self.memo.clear();
         let after = self.last_line_of("Events");
         self.insert_after(Some(after), text)
     }

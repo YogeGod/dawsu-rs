@@ -197,7 +197,7 @@ pub(crate) fn prepare_save(
         return Err(gain_recovery_without_project(hits, pending));
     }
     let placement = Placement::GreenLines;
-    let before_save = OsuFile::read(expected.clone()).file;
+    let before_save = OsuFile::from_bytes(expected.clone());
     let mut mix_files = mixes::MixFiles::default();
     let mut final_mix_target: Option<Hitsounds> = None;
     let mut checked = false;

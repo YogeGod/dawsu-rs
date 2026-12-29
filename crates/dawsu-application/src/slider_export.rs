@@ -55,7 +55,7 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
         return Ok((Vec::new(), None));
     }
 
-    let previous_file = OsuFile::read(previous.to_vec()).file;
+    let previous_file = OsuFile::from_bytes(previous.to_vec());
     let existing: Vec<_> = previous_file.hit_objects().iter().filter_map(|obj| obj.hit_sample()?.filename.clone()).collect();
     let pending = &source.pending;
     let listing = crate::pending::listing(root, pending)?;

@@ -49,7 +49,7 @@ impl Sum {
 }
 
 /// A line as `file.rs` gives it to the own reader: without a comment, `None` when nothing is left.
-fn logical(content: &[u8]) -> Option<String> {
+pub(crate) fn logical(content: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(content);
     let text = match text.find("//") {
         Some(i) => &text[..i],
@@ -84,7 +84,7 @@ fn compare_map(sum: &mut Sum, path: &Path) {
 }
 
 /// Every map in `tests/fixtures`, folders included.
-fn fixture_maps() -> Vec<PathBuf> {
+pub(crate) fn fixture_maps() -> Vec<PathBuf> {
     let mut folders = vec![dawsu_test_support::workspace_root().join("tests/fixtures")];
     let mut maps = Vec::new();
     while let Some(folder) = folders.pop() {
@@ -228,10 +228,10 @@ fn the_real_maps_have_no_wrong_value() {
 }
 
 /// A small random number generator (xorshift), so that every run damages the same lines the same way.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -240,7 +240,7 @@ impl Rng {
 }
 
 /// The line with one to three faults: a field replaced, removed or doubled, a letter removed or added.
-fn damage(rng: &mut Rng, line: &str) -> String {
+pub(crate) fn damage(rng: &mut Rng, line: &str) -> String {
     const FIELDS: &[&str] = &[
         "",
         " 5",

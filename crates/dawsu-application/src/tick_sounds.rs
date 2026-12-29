@@ -143,7 +143,7 @@ pub(crate) fn tick_changes(document: &Document) -> Vec<TickChange> {
     if base.to_bytes() == base.original_bytes() {
         return Vec::new();
     }
-    let opened = OsuFile::read(base.original_bytes().to_vec()).file;
+    let opened = OsuFile::from_bytes(base.original_bytes().to_vec());
     let (now, then) = (base.timing_points(), opened.timing_points());
     // Both read the same bytes, so a line keeps its id unless a tick sound change added or removed it.
     // Only ticks near such a line are looked at: this runs on every recorded edit.
@@ -174,7 +174,7 @@ pub(crate) fn unsaved_tick_changes(document: &Document) -> Vec<TickChange> {
     if file.to_bytes() == file.original_bytes() {
         return Vec::new();
     }
-    let disk = OsuFile::read(file.original_bytes().to_vec()).file;
+    let disk = OsuFile::from_bytes(file.original_bytes().to_vec());
     let times = tick_times(document.composer.hitsounds());
     let now: BTreeMap<u64, TickSound> = tick_pairs_at(file, &times).into_iter().map(|(t, pair)| (t.to_bits(), pair.sound)).collect();
     let then: BTreeMap<u64, TickSound> = tick_pairs_at(&disk, &times).into_iter().map(|(t, pair)| (t.to_bits(), pair.sound)).collect();

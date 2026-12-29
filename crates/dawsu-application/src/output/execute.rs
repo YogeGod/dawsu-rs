@@ -75,7 +75,7 @@ impl WritePlan {
                         continue;
                     }
                     if let Some(original) = &previous.expected {
-                        let restore = OsuFile::read(original.clone()).file.save_over_expected(&previous.path, &previous.file.to_bytes(), &policy);
+                        let restore = OsuFile::from_bytes(original.clone()).save_over_expected(&previous.path, &previous.file.to_bytes(), &policy);
                         if !matches!(restore, Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)) {
                             kept.push(dawsu_foundation::display_path(&previous.path));
                         }

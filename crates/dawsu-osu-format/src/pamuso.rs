@@ -16,6 +16,8 @@ pub(crate) fn read(timing_points: &[(LineId, &str)], hit_objects: &[(LineId, &st
     fn texts<'a>(lines: &[(LineId, &'a str)]) -> Vec<&'a str> {
         lines.iter().map(|(_, text)| *text).collect()
     }
+    #[cfg(test)]
+    CALLS.set(CALLS.get() + 1);
     let Some(reading) = dawsu_pamuso::read(&texts(timing_points), &texts(hit_objects)) else {
         return (vec![None; timing_points.len()], vec![None; hit_objects.len()]);
     };
@@ -136,4 +138,10 @@ fn sample(field: Option<&&str>, colons: usize, values: &dawsu_pamuso::HitObject)
 }
 
 #[cfg(test)]
-mod tests;
+thread_local! {
+    /// How often this thread asked pamuso, for the tests.
+    pub(crate) static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) mod tests;
