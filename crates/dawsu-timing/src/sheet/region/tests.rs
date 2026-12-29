@@ -264,3 +264,17 @@ fn shifted_crop_keeps_internal_short_bar_and_meter_reset() {
     }
     assert!(!out.lines.iter().any(|l| l.time_ms == 5330.));
 }
+
+#[test]
+fn keep_downbeat_anchor_before_a_close_reset() {
+    for (gap, next_period) in [(50., 500.), (250., 400.)] {
+        let s = Sheet::new(vec![Line::new(0., 500., 4), Line::new(2000., 500., 4), Line::new(2000. + gap, next_period, 3)]);
+        for range in [None, Some((500., 6550.))] {
+            let w = window(&s, 7050., range).unwrap();
+            let mut times = w.times.clone();
+            *times.iter_mut().find(|t| **t >= 4050.).unwrap() += 14.;
+            let out = rebuild(&s, &w, &times, 7050., &|| false).unwrap();
+            assert_eq!(out.lines[..3], s.lines);
+        }
+    }
+}

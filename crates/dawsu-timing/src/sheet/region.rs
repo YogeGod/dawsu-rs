@@ -247,6 +247,8 @@ fn splice(sheet: &Sheet, w: &Window, beats: &[Beat], end: f64, auto: bool, cance
             let n = ((beat.time_ms - l.time_ms) / l.beat_ms).round();
             (l.time_ms + n * l.beat_ms - beat.time_ms).abs() <= EPS && l.beat_ms == period && l.meter == beat.meter
         }) && (i == 0 || interrupted[i - 1].is_none())
+            // Only an explicit anchor survives a reset within half a beat (see Sheet::beats).
+            && beats.get(i + 1).is_none_or(|next| next.time_ms - beat.time_ms > period * 0.5 + EPS)
             && first_bar.is_none_or(|t| (t - beat.time_ms).abs() > EPS)
             && (omit_first_bar || out.lines.last().is_none_or(|l| !l.omit_first_bar))
             && previous.is_some_and(|p| beat.index == (p.index + 1) % beat.meter);
