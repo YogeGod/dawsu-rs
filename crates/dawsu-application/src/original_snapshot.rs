@@ -157,7 +157,7 @@ fn with_uploaded_ids(bytes: Vec<u8>, current: &[u8], first: &BeatmapIds) -> Resu
     for (key, id) in missing {
         file.set_value("Metadata", key, id).map_err(|e| format!("Keeping {key}: {e:?}"))?;
     }
-    Ok(file.to_bytes())
+    Ok(file.bytes_to_write())
 }
 
 fn osu_entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {

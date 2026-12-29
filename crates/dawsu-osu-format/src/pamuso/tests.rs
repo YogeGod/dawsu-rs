@@ -392,6 +392,19 @@ fn a_decimal_comma_changes_no_value() {
     compare_damaged_lines("Decimal comma, damaged lines");
 }
 
+#[test]
+fn only_names_with_a_checksum_are_temp_files() {
+    let checksum = dawsu_test_support::sha256_hex(b"map");
+    for name in ["_{}.temp", "_{}_answer.temp", "_{}_9.temp", "_{}_9_answer.temp"] {
+        assert!(crate::is_temp_file(&name.replace("{}", &checksum)), "{name}");
+    }
+    for name in ["_{}", "{}.temp", "_{}.osu", "__{}.temp"] {
+        assert!(!crate::is_temp_file(&name.replace("{}", &checksum)), "{name}");
+    }
+    assert!(!crate::is_temp_file("_left.temp") && !crate::is_temp_file(&format!("_{}.temp", &checksum[1..])));
+    assert!(!crate::is_temp_file(&format!("_{}.temp", "太".repeat(30))));
+}
+
 /// In its own process, because the first folder counts for the whole process.
 #[test]
 fn the_temp_file_is_named_after_the_map_in_the_folder_that_was_set() {

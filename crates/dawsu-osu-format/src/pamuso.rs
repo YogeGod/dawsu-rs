@@ -31,6 +31,13 @@ fn temp_file(map: &[u8]) -> PathBuf {
     file
 }
 
+/// Whether a file with this name is one of pamuso's temp files: `_`, a checksum, and `.temp` at the end.
+/// Between them can be a number and `_answer`.
+pub fn is_temp_file(name: &str) -> bool {
+    let checksum = name.strip_prefix('_').and_then(|name| name.strip_suffix(".temp")).and_then(|name| name.as_bytes().get(..64));
+    checksum.is_some_and(|checksum| checksum.iter().all(u8::is_ascii_hexdigit))
+}
+
 /// One entry per line given, `None` for a line that is not pamuso's.
 type PerLine<T> = Vec<Option<T>>;
 
@@ -180,6 +187,8 @@ fn sample(field: Option<&&str>, colons: usize, values: &dawsu_pamuso::HitObject)
 thread_local! {
     /// How often this thread asked pamuso, for the tests.
     pub(crate) static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many lines this thread took over from pamuso, as values or as text, for the tests.
+    pub(crate) static TAKEN_OVER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The temp file of the last call that needed one, for the tests.
     pub(crate) static FILE: std::cell::Cell<Option<PathBuf>> = const { std::cell::Cell::new(None) };
 }

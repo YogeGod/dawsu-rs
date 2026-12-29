@@ -1,8 +1,8 @@
 //! With pamuso every map reads as with dawsu!'s own reader alone, and pamuso is asked only when it should be.
 
 use super::super::{header_name, logical_text};
-use crate::pamuso::CALLS;
 use crate::pamuso::tests::{Rng, damage, fixture_maps};
+use crate::pamuso::{CALLS, TAKEN_OVER};
 use crate::records::{self, HitObject, TimingPoint};
 use crate::{OsuFile, Read, ReadWarning};
 use std::time::Instant;
@@ -216,6 +216,21 @@ fn every_edit_is_written_as_the_file_holds_it() {
         assert_writes_the_same(file, what);
         assert_eq!(CALLS.get(), 1, "bytes_to_write asks pamuso once, after {what}");
     });
+}
+
+/// Of `MAP` pamuso holds both timing lines and three of the four notes. It is not enough to ask pamuso:
+/// what it answers has to be used.
+#[test]
+fn pamusos_values_and_texts_are_taken_over() {
+    TAKEN_OVER.set(0);
+    let file = OsuFile::read(MAP.as_bytes().to_vec()).file;
+    assert_eq!(TAKEN_OVER.replace(0), 5, "read");
+    file.bytes_to_write();
+    assert_eq!(TAKEN_OVER.replace(0), 5, "bytes_to_write");
+    file.to_bytes();
+    let in_memory = OsuFile::from_bytes(MAP.as_bytes().to_vec());
+    assert_eq!((in_memory.timing_points().len(), in_memory.hit_objects().len()), (2, 4));
+    assert_eq!(TAKEN_OVER.get(), 0, "to_bytes and from_bytes");
 }
 
 #[test]

@@ -18,16 +18,14 @@ pub(crate) fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<
     }
 }
 
-/// Gives pamuso's temp files a folder in the data folder, without those that a power cut left there. When
-/// that fails, they go to the system's temp folder.
+/// Gives pamuso's temp files a folder in the data folder, without those that a power cut left there. They go
+/// nowhere else: when the folder cannot be made, dawsu!'s own reader takes every line.
 fn prepare_temp_folder(data_root: &Path) {
     let folder = data_root.join("temp");
-    if std::fs::create_dir_all(&folder).is_err() {
-        return;
-    }
+    let _ = std::fs::create_dir_all(&folder);
     for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-        // Another dawsu! window may use one right now. Windows does not delete that one.
-        if entry.path().extension().is_some_and(|extension| extension == "temp") {
+        // One that another dawsu! window has open can go too: that window reads on.
+        if entry.file_name().to_str().is_some_and(dawsu_osu_format::is_temp_file) {
             let _ = std::fs::remove_file(entry.path());
         }
     }

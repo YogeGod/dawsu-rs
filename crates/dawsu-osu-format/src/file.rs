@@ -271,6 +271,8 @@ impl OsuFile {
         }
         for (i, line) in self.lines.iter().enumerate() {
             let start = written.get(i).filter(|text| line.content.starts_with(text)).map_or(&[][..], Vec::as_slice);
+            #[cfg(test)]
+            crate::pamuso::TAKEN_OVER.set(crate::pamuso::TAKEN_OVER.get() + usize::from(!start.is_empty()));
             out.extend_from_slice(start);
             out.extend_from_slice(&line.content[start.len()..]);
             out.extend_from_slice(line.ending.bytes());

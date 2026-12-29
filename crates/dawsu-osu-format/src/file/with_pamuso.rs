@@ -40,7 +40,13 @@ impl OsuFile {
 fn rest<T>(section: &str, lines: &Lines, held: Vec<Option<T>>, parse: fn(LineId, &str) -> Result<T, String>, warnings: &mut Vec<ReadWarning>) -> Vec<T> {
     let mut values = Vec::with_capacity(lines.len());
     for ((i, id, text), held) in lines.iter().zip(held) {
-        match held.map_or_else(|| parse(*id, text), Ok) {
+        if let Some(value) = held {
+            #[cfg(test)]
+            pamuso::TAKEN_OVER.set(pamuso::TAKEN_OVER.get() + 1);
+            values.push(value);
+            continue;
+        }
+        match parse(*id, text) {
             Ok(value) => values.push(value),
             Err(reason) => warnings.push(ReadWarning { line_number: i + 1, section: section.to_string(), reason }),
         }

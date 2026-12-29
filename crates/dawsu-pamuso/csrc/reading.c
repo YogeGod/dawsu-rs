@@ -41,7 +41,8 @@ static FILE* temp_file(const char* path, bool* taken) {
         // x: never a file that is there already. T: kept in the cache when possible. D: deleted when closed.
         // N: not handed to programs that dawsu! starts. No other program may open it meanwhile.
         file = _wfsopen(wide, L"w+bxTDN", _SH_DENYRW);
-        if (file == NULL && errno == EEXIST) *taken = true;
+        // Windows says EACCES while a file with that name is being deleted.
+        if (file == NULL && (errno == EEXIST || errno == EACCES)) *taken = true;
     }
     free(wide);
     return file;
