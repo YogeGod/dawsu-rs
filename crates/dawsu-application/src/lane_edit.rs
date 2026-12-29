@@ -358,7 +358,7 @@ impl Application {
             && let Some(doc) = self.doc_session.document.as_mut()
         {
             doc.pending.release_matching(&snap.name, &file.sha256);
-            if file.recovered_before == Some(None) {
+            if snap.returning_to_skin || file.recovered_before == Some(None) {
                 doc.composer.history.update_external(|hits| hits.forget_folder_samples(std::slice::from_ref(&snap.name)));
                 self.playback.samples.remove(&SampleIdentity::File(snap.name));
                 self.sync_audio();
@@ -382,6 +382,7 @@ impl Application {
         let mut undo_key = None;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
+            doc.prune_slot_history();
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
@@ -391,7 +392,7 @@ impl Application {
             {
                 match (&before.pending, &after.pending) {
                     (Some(file), _) => doc.pending.reclaim_slot(file, &doc.slot_overwrite_history)?,
-                    (None, Some(replacement)) => doc.pending.bring_back(replacement)?,
+                    (None, Some(replacement)) => doc.pending.bring_back(replacement, before.returning_to_skin)?,
                     (None, None) => {}
                 }
             }
@@ -437,6 +438,7 @@ impl Application {
         let mut is_apply = false;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
+            doc.prune_slot_history();
             let before_pos = doc.composer.history.position();
             let next_key = doc.composer.history.evicted().saturating_add(before_pos as u64 + 1);
             if doc.composer.history.can_redo()

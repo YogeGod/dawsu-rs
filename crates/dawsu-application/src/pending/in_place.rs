@@ -50,6 +50,9 @@ impl Pending {
             Some(before) => before,
             None => slot_digest(&store.mapset, name)?,
         };
+        if self.skin_returns.iter().any(|entry| entry.name.eq_ignore_ascii_case(name) && before.as_ref() != Some(&entry.sha256)) {
+            return Err(format!("{name} changed outside dawsu! The new file was kept."));
+        }
         let sha256 = sha256_hex(bytes);
         let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
         let path = store.samples.join(format!("{sha256}.{extension}"));
@@ -112,9 +115,11 @@ impl Pending {
 
     /// Undo of a `replacement` that a Save wrote since: the sound it took the place of waits for the
     /// next Save. Does nothing when the mapset still has that sound, or one that dawsu! did not write.
-    pub(crate) fn bring_back(&mut self, replacement: &PendingFile) -> Result<(), String> {
+    pub(crate) fn bring_back(&mut self, replacement: &PendingFile, returning_to_skin: bool) -> Result<(), String> {
         let name = &replacement.name;
         let (Some(original), Some(store)) = (&replacement.recovered_before, &self.store) else { return Ok(()) };
+        // The disk digest guards publication. Undo restores what the row actually played.
+        let original = if returning_to_skin { &None } else { original };
         let now = slot_digest(&store.mapset, name)?;
         // After several steps the mapset has the sound of a later one, which the one waiting now replaces.
         let ours =
@@ -128,6 +133,7 @@ impl Pending {
             }
             if let Some(sha256) = now {
                 self.release(name);
+                self.skin_returns.retain(|entry| !entry.name.eq_ignore_ascii_case(name));
                 self.skin_returns.push(PendingSample { name: name.clone(), sha256 });
                 self.revision = next_revision();
             }

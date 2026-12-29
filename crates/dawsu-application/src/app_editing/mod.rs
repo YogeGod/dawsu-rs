@@ -231,7 +231,7 @@ impl Application {
                 _ => self.stage_backing(&primary_lane, staged)?,
             }
         };
-        self.swap_member_lanes(&member_lanes, &replacement);
+        self.swap_member_lanes(&member_lanes, &replacement, None);
         let composer = &self.doc_session.document.as_ref().expect("open document").composer;
         self.editor_view.active_lane =
             composer.lanes.iter().position(|lane| lane == &replacement).expect("the backing lane is registered before replacing hits");
@@ -314,7 +314,7 @@ impl Application {
             Some(stem) => self.stage_backing_named(&stem, staged)?,
             None => self.stage_backing_with_policy(&logical, staged, true)?,
         };
-        self.swap_member_lanes(member_lanes, &replacement);
+        self.swap_member_lanes(member_lanes, &replacement, None);
         Ok(replacement)
     }
 
@@ -336,7 +336,7 @@ impl Application {
 
     /// Moves the hits of `member_lanes` onto `replacement` in one composer step, hiding the
     /// merged secondaries.
-    fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity) {
+    fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity, step: Option<&str>) {
         let primary_lane = member_lanes[0].clone();
         let secondaries: Vec<SampleIdentity> = member_lanes.iter().filter(|l| *l != &primary_lane).cloned().collect();
         let composer = &mut self.doc_session.document.as_mut().expect("open document").composer;
@@ -355,7 +355,7 @@ impl Application {
             })
             .collect::<Vec<_>>();
         let tx_label = if secondaries.is_empty() { "Replace lane sample" } else { "Replace drum sample" };
-        composer.apply(tx_label, |hits| {
+        composer.apply(step.unwrap_or(tx_label), |hits| {
             hits.replace_lane(&primary_lane, replacement.clone());
             for sec in &secondaries {
                 let moves: Vec<_> = hits

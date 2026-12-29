@@ -660,6 +660,78 @@ fn undo_cannot_remove_a_sample_that_changed_or_another_difficulty_uses() {
 }
 
 #[test]
+fn undoing_a_second_assignment_recovers_the_skin_even_if_the_old_file_was_still_there() {
+    for saved in [false, true] {
+        let kit = kit("slot-remix-return-second", false);
+        let (mut app, map, original) = filled_skin_slot(&kit);
+        app.command("undo");
+        let second = kit.scratch.path("second.wav");
+        fs::write(&second, tone(750.0)).unwrap();
+        let path = app.document().unwrap().path.clone();
+        app.set_active_lane(snare(&app).0);
+        app.replace_lane_sample(&path, &original, &second).unwrap();
+        assert!(app.document().unwrap().pending.get(EMPTY).is_some());
+        if saved {
+            kit.save(&mut app);
+            assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+        }
+        app.command("undo");
+        assert_eq!(app.error(), None);
+        let document = app.document().unwrap();
+        assert_eq!(document.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+        assert_eq!(document.pending.skin_returns.len(), 1);
+        kit.save(&mut app);
+        assert!(!kit.dir.join(EMPTY).exists());
+        app.command("redo");
+        kit.save(&mut app);
+        assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+        app.command("undo");
+        kit.save(&mut app);
+        close(app);
+        let mut reader = Application::headless_with_projects(kit.scratch.path("data"));
+        reader.shell.preferences.default_samples = kit.scratch.path("skin");
+        open(&mut reader, map);
+        assert_eq!(reader.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+        assert!(reader.lane_clip(&original).unwrap().samples == dawsu_audio::decode_bytes(tone(KICK), Some("wav")).unwrap().samples);
+    }
+}
+
+#[test]
+fn a_second_assignment_cannot_adopt_an_external_file_awaiting_skin_restore() {
+    let kit = kit("slot-remix-return-external", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
+    let path = app.document().unwrap().path.clone();
+    app.set_active_lane(snare(&app).0);
+    let why = app.replace_lane_sample(&path, &original, &kit.scratch.path("new.wav")).unwrap_err();
+    assert!(why.contains(EMPTY), "{why}");
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+    assert_eq!(app.document().unwrap().pending.skin_returns.len(), 1);
+}
+
+#[test]
+fn changing_volume_in_place_of_a_discarded_replacement_cannot_replay_it() {
+    let kit = kit("slot-remix-return-branch", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    assert!(app.set_moment_volume_at(2500.0, 40));
+    for command in ["undo", "redo", "undo"] {
+        app.command(command);
+        assert_eq!(app.error(), None);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.pending.skin_returns.len(), 1, "{command}");
+        assert!(doc.pending.get(EMPTY).is_none());
+        assert_eq!(doc.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    }
+    kit.save(&mut app);
+    assert!(!kit.dir.join(EMPTY).exists());
+    app.command("redo");
+    kit.save(&mut app);
+    assert!(!kit.dir.join(EMPTY).exists());
+}
+
+#[test]
 fn cancelling_after_moving_the_slot_restores_its_bytes_and_ownership() {
     let kit = kit("slot-remix-return-rollback", false);
     let (mut app, map, _) = filled_skin_slot(&kit);

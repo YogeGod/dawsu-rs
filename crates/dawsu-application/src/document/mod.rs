@@ -30,6 +30,8 @@ pub(crate) struct SlotOverwriteSnapshot {
     pub(crate) name: String,
     pub(crate) lane: dawsu_foundation::SampleIdentity,
     pub(crate) pending: Option<crate::pending::PendingFile>,
+    /// Undo can already be playing the skin while a saved file still occupies the slot.
+    pub(crate) returning_to_skin: bool,
     pub(crate) clip: Option<Arc<dawsu_audio::AudioClip>>,
 }
 

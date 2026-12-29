@@ -7,6 +7,23 @@ use crate::pending::{Seen, shared};
 use crate::{Application, layers};
 use dawsu_foundation::SampleIdentity;
 
+// Only replace_in_slot writes this step. It discards the old branch before storing its snapshot.
+const SLOT_STEP: &str = "Replace drum slot sample";
+
+impl crate::Document {
+    /// Undo followed by an unrelated edit reuses a position. Drop that position's old
+    /// sample and every discarded redo before touching a claim or a loaded clip.
+    pub(crate) fn prune_slot_history(&mut self) {
+        if self.slot_overwrite_history.is_empty() {
+            return;
+        }
+        let history = &self.composer.history;
+        let steps = history.steps();
+        let first = history.evicted() + 1;
+        self.slot_overwrite_history.retain(|&key, _| key >= first && steps.get((key - first) as usize) == Some(&SLOT_STEP));
+    }
+}
+
 impl Application {
     /// Puts `staged` on the rows of `member_lanes`, whose osu! sound is `logical` and whose file is
     /// that of `slot`, in one undoable step. Returns the lane the hits are on then.
@@ -18,7 +35,8 @@ impl Application {
         staged: StagedSample,
     ) -> Result<SampleIdentity, String> {
         let name = format!("{}.{}", crate::lane_name(slot), staged.ext);
-        let document = self.document().ok_or("Open a difficulty first.")?;
+        let document = self.doc_session.document.as_mut().ok_or("Open a difficulty first.")?;
+        document.prune_slot_history();
         let root = document.path.parent().ok_or("Missing mapset folder")?;
         let seen = document.pending.others().seen()?;
         // An earlier sound that waits for the slot can be a file of another type.
@@ -43,11 +61,11 @@ impl Application {
             (history.evicted(), history.evicted().saturating_add(history.position() as u64))
         };
         if member_lanes != [replacement.clone()] {
-            self.swap_member_lanes(member_lanes, &replacement);
+            self.swap_member_lanes(member_lanes, &replacement, Some(SLOT_STEP));
         } else {
             // The hits stay as they are: Save looks at the sound itself to find the mixes with it.
             let document = self.doc_session.document.as_mut().expect("open document");
-            let _ = document.composer.history.apply::<(), ()>("Replace sample", true, |_| Ok(()));
+            let _ = document.composer.history.apply::<(), ()>(SLOT_STEP, true, |_| Ok(()));
         }
         let after = self.slot_state(&name, slot);
         let document = self.doc_session.document.as_mut().expect("open document");
@@ -66,6 +84,7 @@ impl Application {
             name: name.to_owned(),
             lane: slot.clone(),
             pending: self.document().and_then(|document| document.pending.get(name).cloned()),
+            returning_to_skin: self.document().is_some_and(|doc| doc.pending.skin_returns.iter().any(|entry| entry.name.eq_ignore_ascii_case(name))),
             clip: self.clip_for_lane(slot).cloned(),
         }
     }
