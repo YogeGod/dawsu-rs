@@ -57,11 +57,14 @@ pub(super) fn verified<'a>(
     if cancel() || settled_record(data_root, &root).as_ref() != Some(&record) { none() } else { found }
 }
 
-/// The mixes of a finished Direct write that are Export's own, by the check that the next open makes.
+/// The published mixes that Direct Export owns, by the check that the next open makes.
 /// Reads and hashes files: only the write worker calls it.
 pub(super) fn made_by(data_root: &Path, plan: &WritePlan) -> BTreeSet<String> {
     let Some(mapset) = plan.source.parent() else { return BTreeSet::new() };
     let names: Vec<_> = plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect();
+    if names.is_empty() {
+        return BTreeSet::new();
+    }
     let lanes: Vec<_> = names.iter().map(|name| Lane { identity: identity_of(name), source: LaneSource::File(name.clone()) }).collect();
     let own = verified(data_root, mapset, &plan.folder_listing_after_writes(), &Pending::default(), &lanes, &|| false);
     names.into_iter().filter(|name| own.contains(&identity_of(name))).collect()

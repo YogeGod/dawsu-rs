@@ -193,7 +193,7 @@ pub(crate) fn load(
         // Keep verified output-only files in Add Lane. Preserve explicit layout
         // choices and bindings. restore_hidden_lanes also protects every occupied slot.
         let mut hide: Vec<_> = hidden.into_iter().flatten().filter_map(|key| project::lane_identity(key)).collect();
-        let saved_count = hide.len();
+        let saved: BTreeSet<_> = hide.iter().map(|lane| project::lane_key(lane).to_ascii_lowercase()).collect();
         let hits = document.composer.hitsounds();
         let bound = export_lanes::bound(hits);
         let by_layout = export_lanes::Kept::by_layout(document.lane_layout.as_ref());
@@ -211,8 +211,8 @@ pub(crate) fn load(
             hits.restore_hidden_lanes(hide.iter().cloned());
             // Undo of Show must still know the original choice after a session write omits it.
             // Leave occupied and remapped slots under restore_hidden_lanes' protection.
-            for lane in &hide[..saved_count] {
-                if hits.lane_slot(lane).is_none() && hits.is_lane_hidden(lane) && document.export_outputs.contains(lane) {
+            for lane in &document.export_outputs {
+                if hits.lane_slot(lane).is_none() && hits.is_lane_hidden(lane) && saved.contains(&project::lane_key(lane).to_ascii_lowercase()) {
                     hits.hide_lane_by_hand(lane);
                 }
             }

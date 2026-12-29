@@ -183,6 +183,68 @@ impl Recovery {
         recorded
     }
 
+    /// HS rebuilds a shared circle from its separate editor times even on an
+    /// unchanged Save. Keep its verified mix, including the volume at which
+    /// older versions played it. A new circle can use the same WAV at a
+    /// different volume, so this choice must stay out of the mix cache.
+    pub(super) fn keep_split_mixes(
+        &self,
+        input: &RevisionInput<'_>,
+        target: &mut Hitsounds,
+        problems: &mut Vec<dawsu_hitsounding::SaveProblem>,
+    ) -> Result<(), String> {
+        let Some((base, circles)) = input.hs_circles else { return Ok(()) };
+        let Some(previous) = self.stored(&sha256_hex(input.file.original_bytes())) else { return Ok(()) };
+        let Some(ownership) = &previous.split_ownership else { return Ok(()) };
+        let owned = ownership.verified_lines(input.file);
+        let objects = input.file.hit_objects();
+        let groups = dawsu_hitsounding::hs::hs_groups(base, input.hits);
+        let mut sources = Assets::new(input.root, input.pending, input.defaults, &[]);
+        let mut outputs = Assets::new(input.root, input.pending, input.defaults, &[]);
+        let by_place: std::collections::HashMap<_, _> = target.moments().iter().enumerate().map(|(i, m)| (m.place(), MomentId(i))).collect();
+        let mut kept = BTreeMap::new();
+        'groups: for saved in previous.moments.iter().filter(|s| !s.source_moments.is_empty()) {
+            let Some(object) = objects.get(saved.object) else { continue };
+            if !owned.contains(&object.line()) || !saved.source_moments.iter().flat_map(|m| &m.voices).any(|voice| voice.skin) {
+                continue;
+            }
+            let time = dawsu_foundation::SongTime::from_ms(f64::from_bits(saved.time_bits));
+            let at = dawsu_hitsounding::hs::hs_group_time(base, time);
+            let (Some(&line), Some(members)) = (circles.get(&at), groups.get(&at)) else { continue };
+            if members.len() != saved.source_moments.len() || saved.output.is_empty() || saved.output.iter().any(|v| v.skin) {
+                continue;
+            }
+            for (&id, old) in members.iter().zip(&saved.source_moments) {
+                let hit = input.hits.moment(id);
+                if hit.time().ms().to_bits() != old.time_bits || hit.volume() != old.default_volume || sources.voices(input.hits, hit)? != old.voices {
+                    continue 'groups;
+                }
+            }
+            let mut layers = Vec::new();
+            for voice in &saved.output {
+                let Some(lane) = lane_identity(&voice.lane) else { continue 'groups };
+                if outputs.voice(target, &lane, voice.volume).as_ref().ok() != Some(voice) {
+                    continue 'groups;
+                }
+                layers.push((lane, voice.volume));
+            }
+            kept.insert(line, (saved.output[0].volume, layers));
+        }
+        problems.retain(|problem| {
+            let Place::Circle(circle) = problem.place else { return true };
+            let Some((volume, layers)) = kept.remove(&circle.line()) else { return true };
+            // An addition alone must still follow the current Silent hitnormals setting.
+            let dawsu_hitsounding::ProblemKind::NeedsSampleMix(drawn) = &problem.kind else { return true };
+            if !dawsu_hitsounding::compile::merge_roles(drawn).has_hitnormal() {
+                return true;
+            }
+            let Some(&id) = by_place.get(&problem.place) else { return true };
+            target.set_moment_state(id, volume, layers);
+            false
+        });
+        Ok(())
+    }
+
     pub(super) fn stage(&mut self, before: &[u8], after: Revision) {
         let digest = sha256_hex(before);
         if let Some(current) = self.for_digest(&digest) {

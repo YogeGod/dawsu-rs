@@ -504,10 +504,10 @@ impl Application {
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.save_export.export.publishing = published.clone();
         let data = self.shell.data_root.clone();
-        let is_direct = direct.is_some();
         std::thread::spawn(move || {
             let result = crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), direct).map(|(count, cleanup)| {
-                let made = if is_direct { super::export_lanes::made_by(&data, &plan) } else { Default::default() };
+                // Copy and Generate can reuse files that Direct Export still owns.
+                let made = super::export_lanes::made_by(&data, &plan);
                 let published = crate::export::published::Published::list(published, &made);
                 if let Some(root) = project_root.as_deref() {
                     for path in &plan.hs_mode_targets {

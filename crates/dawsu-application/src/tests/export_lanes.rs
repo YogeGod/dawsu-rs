@@ -690,6 +690,55 @@ fn reusing_a_mix_after_ownership_expires_removes_the_rendered_label_while_open()
     assert_eq!(made.iter().filter(|lane| saved.contains(&project::lane_key(lane))).collect::<Vec<_>>(), [hidden]);
 }
 
+#[test]
+fn copy_reusing_a_direct_export_mix_keeps_the_verified_row_hidden() {
+    let (set, app, made) = exported("export-lanes-copy-reuse");
+    drop(app);
+    let mut app = set.start();
+    let before = rows(&app);
+    app.copy_hitsounds(app.export_targets(), Default::default());
+    wait(&mut app);
+    let plan = app.save_export.output_review.as_ref().expect("Copy review");
+    let reused: BTreeSet<_> = plan.reused_mix_paths().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    let lanes: Vec<_> = made.iter().filter(|lane| reused.contains(&file_of(lane))).collect();
+    assert!(!lanes.is_empty(), "expected Copy to reuse the existing mixes: {reused:?}");
+    app.apply_output();
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    let manifest = load_manifest(&set.data(), set.folder());
+    for lane in lanes {
+        assert!(manifest.owned_samples.contains_key(&file_of(lane)));
+        assert!(app.document().unwrap().export_outputs.contains(lane), "Copy forgot the owner of {lane:?}");
+        assert!(!is_shown(&app, lane));
+    }
+    assert_eq!(rows(&app), before);
+}
+
+#[test]
+fn a_manual_hide_survives_a_case_only_rename_of_an_exported_mix() {
+    let (set, app, made) = exported("export-lanes-case-hide");
+    drop(app);
+    let lane = made.iter().find(|id| matches!(id, SampleIdentity::File(_))).unwrap();
+    let mut app = set.start();
+    app.show_lane(&set.source, lane).unwrap();
+    app.delete_lane(&set.source, lane, app.document().unwrap().composer.history.version()).unwrap();
+    app.save_session().unwrap();
+    drop(app);
+
+    let name = file_of(lane);
+    let upper = name.to_ascii_uppercase();
+    std::fs::rename(set.folder().join(&name), set.folder().join(&upper)).unwrap();
+    let current = SampleIdentity::File(upper);
+    let mut app = set.start();
+    assert!(app.document().unwrap().export_outputs.contains(&current));
+    assert!(!is_shown(&app, &current));
+    assert!(app.document().unwrap().composer.hitsounds().is_lane_hidden_by_hand(&current));
+    std::fs::remove_file(manifest_path(&set.data(), set.folder())).unwrap();
+    app.start_reload_from_disk("Reloaded", false);
+    wait(&mut app);
+    assert!(!is_shown(&app, &current));
+}
+
 fn file_of(lane: &SampleIdentity) -> String {
     match lane {
         SampleIdentity::File(name) => name.clone(),
