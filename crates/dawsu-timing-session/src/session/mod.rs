@@ -9,12 +9,14 @@ use std::{
 };
 mod actions;
 mod document;
+mod drums;
 mod job;
 mod retime;
 mod save;
 #[cfg(test)]
 pub(crate) mod tests;
 pub use document::Document;
+pub use drums::DrumStatus;
 use job::Job;
 
 struct Loaded {
@@ -48,6 +50,7 @@ pub struct Session {
     incoming: Option<Incoming>,
     analyzing: Option<Job<Analysis>>,
     retime: retime::Preview,
+    drums: drums::Drums,
     needs_analysis: bool,
     auto_apply: bool,
     store: Option<Arc<Store>>,
@@ -70,6 +73,7 @@ pub struct Session {
 impl Session {
     pub fn new(data_dir: PathBuf) -> Self {
         let mut s = Self::with_player(data_dir, Player::new());
+        s.drums.editor = drums::editor_root(&s.root, |key| std::env::var_os(key).map(PathBuf::from));
         let root = s.root.clone();
         s.window = Some(Job::start(move |_| draft::window(&root)));
         s
@@ -94,6 +98,7 @@ impl Session {
             incoming: None,
             analyzing: None,
             retime: Default::default(),
+            drums: Default::default(),
             needs_analysis: false,
             auto_apply: false,
             store: None,
@@ -216,6 +221,7 @@ impl Session {
         }
         self.start_analysis();
         self.poll_retime();
+        self.poll_drums();
     }
 
     fn switch_when_saved(&mut self) {
@@ -280,6 +286,7 @@ impl Session {
         if let Some(job) = &self.analyzing {
             job.cancel()
         }
+        self.cancel_drums();
         self.needs_analysis = !doc.is_demo;
         self.auto_apply = auto;
         self.revision += 1;

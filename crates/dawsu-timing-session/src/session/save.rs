@@ -17,6 +17,7 @@ impl Session {
     /// Poll only outstanding writes during close. A failed export cancels
     /// close, while a failed draft needs an explicit decision.
     pub fn poll_close(&mut self) -> Result<bool, String> {
+        self.cancel_drums();
         self.cancel_retime();
         let _ = self.finish_save(false);
         self.start_save(true);
@@ -188,6 +189,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.cancel_drums();
         self.cancel_open();
         if let Some(job) = &self.analyzing {
             job.cancel()

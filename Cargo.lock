@@ -1428,6 +1428,7 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-media-pool",
  "dawsu-osu-format",
+ "dawsu-stems",
  "dawsu-timing",
  "serde",
  "serde_json",

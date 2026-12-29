@@ -10,12 +10,14 @@ pub struct Document {
     pub duration_ms: f64,
     pub revision: u64,
     pub is_demo: bool,
+    pub(super) monitor: Option<drums::Monitor>,
 }
 
 impl Document {
     pub(super) fn build(source: Source, waveform: WaveLevels, sheet: Sheet, analysis: Analysis, is_demo: bool) -> Self {
         let duration_ms = source.clip.duration_ms();
-        let mut d = Self { source: Arc::new(source), waveform, sheet, analysis, beats: vec![], checks: vec![], duration_ms, revision: 0, is_demo };
+        let mut d =
+            Self { source: Arc::new(source), waveform, sheet, analysis, beats: vec![], checks: vec![], duration_ms, revision: 0, is_demo, monitor: None };
         d.rebuild();
         d
     }

@@ -20,6 +20,7 @@ pub enum Filter {
 #[derive(Clone)]
 struct State {
     clip: Option<Arc<AudioClip>>,
+    monitor: Option<Arc<AudioClip>>,
     beats: Arc<[Beat]>,
     range: Option<(f64, f64)>,
     gains: (f32, f32),
@@ -35,6 +36,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             clip: None,
+            monitor: None,
             beats: Arc::default(),
             range: None,
             gains: (0.75, 0.65),
@@ -111,6 +113,7 @@ impl Player {
     }
     pub fn load(&mut self, clip: Arc<AudioClip>, beats: &[Beat]) {
         self.state.clip = Some(clip);
+        self.state.monitor = None;
         self.state.beats = beats.into();
         self.state.range = None;
         self.state.position = 0.;
@@ -118,6 +121,10 @@ impl Player {
         self.state.load_id += 1;
         self.state.seek_id += 1;
         self.state.play_id += 1;
+        self.send();
+    }
+    pub(crate) fn set_monitor(&mut self, clip: Option<Arc<AudioClip>>) {
+        self.state.monitor = clip;
         self.send();
     }
     pub fn set_beats(&mut self, beats: &[Beat]) {

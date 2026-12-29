@@ -9,6 +9,7 @@ dawsu-timing = { path = "../dawsu-timing" }
 dawsu-foundation = { path = "../dawsu-foundation" }
 dawsu-osu-format = { path = "../dawsu-osu-format" }
 dawsu-audio = { path = "../dawsu-audio" }
+dawsu-stems = { path = "../dawsu-stems" }
 dawsu-media-pool = { path = "../dawsu-media-pool" }
 serde = { workspace = true }
 serde_json = { workspace = true }

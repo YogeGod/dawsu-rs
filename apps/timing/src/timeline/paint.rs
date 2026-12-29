@@ -7,6 +7,7 @@ const MINT: C = C::from_rgb(79, 222, 167);
 
 #[derive(Default)]
 pub(super) struct Cache {
+    drum_solo: bool,
     size: [usize; 3],
     waves: HashMap<usize, TextureHandle>,
     labels: Vec<(f64, String)>,
@@ -75,7 +76,9 @@ impl Cache {
                 }
             }
         }
-        self.waves.retain(|&i, _| i == usize::MAX || (top.saturating_sub(32)..top + area.count + 32).contains(&i));
+        let changed = self.drum_solo != doc.drum_solo();
+        self.drum_solo = doc.drum_solo();
+        self.waves.retain(|&i, _| i == usize::MAX || (!changed && (top.saturating_sub(32)..top + area.count + 32).contains(&i)));
     }
 
     fn wave(&mut self, p: &Painter, doc: &Document, rect: Rect, key: usize, start: f64, end: f64) {
@@ -83,7 +86,8 @@ impl Cache {
         let texture = self.waves.entry(key).or_insert_with(|| {
             let height = ((rect.height() * p.ctx().pixels_per_point()).round() as usize).clamp(2, 256);
             let mut image = egui::ColorImage::filled([width, height], C::TRANSPARENT);
-            let pixels = doc.waveform.pixels(start, (end - start) / width as f64, width);
+            let waveform = if key == usize::MAX { &doc.waveform } else { doc.display_waveform() };
+            let pixels = waveform.pixels(start, (end - start) / width as f64, width);
             let half = height as f32 * 0.5;
             for (x, pixel) in pixels.into_iter().enumerate() {
                 let Some(v) = pixel else { continue };
@@ -92,6 +96,7 @@ impl Cache {
                     continue;
                 }
                 let (envelope, body) = wave_colors(v.rms);
+                let body = if self.drum_solo && key != usize::MAX { body.lerp_to_gamma(MINT, 0.75) } else { body };
                 // Keep low-level detail while giving dense passages more headroom than a square root.
                 let extent = |a: f32| half * (0.65 * a + 0.35 * a.sqrt());
                 let radius = extent(v.rms).max(0.55);

@@ -77,7 +77,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-editor-composer", &["dawsu-foundation", "dawsu-editor", "dawsu-hitsounding", "dawsu-keysounding"]),
         ("crates/dawsu-timing", &["dawsu-foundation"]),
         // Layer 6 · Use cases
-        ("crates/dawsu-timing-session", &["dawsu-timing", "dawsu-foundation", "dawsu-osu-format", "dawsu-audio", "dawsu-media-pool"]),
+        ("crates/dawsu-timing-session", &["dawsu-timing", "dawsu-foundation", "dawsu-osu-format", "dawsu-audio", "dawsu-media-pool", "dawsu-stems"]),
         (
             "crates/dawsu-application",
             &[

@@ -108,6 +108,7 @@ impl TimingApp {
             self.export_metadata = None;
             self.preview = None;
             self.retime = None;
+            self.drum_dialog = false;
             self.timeline = Timeline::default();
             self.shift_drag = None;
             self.tolerance = doc.sheet.tolerance_ms;
@@ -194,6 +195,7 @@ impl TimingApp {
         }
         // Suspend input and song changes while deciding which snapshot to close with.
         if self.closing.is_some() {
+            self.drum_dialog = false;
             if self.retime.take().is_some() {
                 self.session.cancel_retime();
             }
@@ -203,7 +205,7 @@ impl TimingApp {
         self.session.poll();
         self.sync_song();
         self.poll_picker();
-        if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && !self.help {
+        if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && !self.help && !self.drum_dialog {
             if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
                 self.session.open(path);
             }
@@ -211,14 +213,17 @@ impl TimingApp {
                 self.shortcuts(&ctx);
             }
         }
-        let busy = self.session.progress().is_some() || self.session.saving() || self.picker.is_some();
+        let busy = self.session.progress().is_some()
+            || self.session.saving()
+            || self.picker.is_some()
+            || matches!(self.session.drum_status(), dawsu_timing_session::DrumStatus::Running(_));
         if self.session.player.is_playing() {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(if busy { 33 } else { 250 }));
         }
 
-        if self.retime.is_some() {
+        if self.retime.is_some() || self.drum_dialog {
             ui.disable();
         }
         let top = egui::Panel::top("transport")
@@ -254,7 +259,7 @@ impl TimingApp {
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
             if self.session.song.is_some() {
-                if self.preview.is_some() || self.retime.is_some() || self.help || self.picker.is_some() {
+                if self.preview.is_some() || self.retime.is_some() || self.help || self.picker.is_some() || self.drum_dialog {
                     ui.disable();
                 }
                 self.timeline.show(ui, &mut self.session);
@@ -296,6 +301,7 @@ impl TimingApp {
         }
         self.show_preview(&ctx);
         self.show_retime(&ctx);
+        self.show_drums(&ctx);
     }
 
     fn status(&mut self, ui: &mut Ui) {

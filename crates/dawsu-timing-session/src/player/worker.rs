@@ -29,7 +29,7 @@ struct Filters {
 impl Filters {
     // At most one extra render in flight. Don't queue whole songs during
     // rapid filter changes, or hold the output worker up during either pass.
-    fn update(&mut self, state: &State) -> Result<Option<Arc<AudioClip>>, String> {
+    fn update(&mut self, state: &State, was_monitoring: bool) -> Result<Option<Arc<AudioClip>>, String> {
         let key = (state.load_id, state.filter);
         if self.ready.as_ref().is_some_and(|(k, _)| *k != key) {
             self.ready = None;
@@ -47,6 +47,9 @@ impl Filters {
             }
         }
         let Some(clip) = &state.clip else { return Ok(None) };
+        if let Some(monitor) = &state.monitor {
+            return Ok(Some(monitor.clone()));
+        }
         if state.filter == Filter::All {
             return Ok(Some(clip.clone()));
         }
@@ -63,7 +66,8 @@ impl Filters {
                 .map_err(|e| format!("Could not start the song filter. {e}"))?;
             self.job = Some(Job { key, stop, handle });
         }
-        Ok(None)
+        // Never keep playing the stem while the original filter renders.
+        Ok(was_monitoring.then(|| clip.clone()))
     }
 }
 
@@ -71,8 +75,10 @@ impl Filters {
 struct Output {
     engine: Option<AudioEngine>,
     applied: State,
-    source: Option<Arc<AudioClip>>,
+    source: Option<render::Song>,
+    monitoring: bool,
     filters: Filters,
+    fade_done: Option<Arc<AtomicBool>>,
     status: Status,
 }
 impl Output {
@@ -80,6 +86,8 @@ impl Output {
         self.applied = State::default();
         self.engine = None;
         self.source = None;
+        self.monitoring = false;
+        self.fade_done = None;
         self.status.playing = false;
         self.status.error = Some(error);
     }
@@ -104,7 +112,7 @@ impl Output {
         if self.status.error.is_some() {
             return Ok(());
         }
-        let song = self.filters.update(state)?;
+        let song = self.filters.update(state, self.monitoring && self.applied.load_id == state.load_id)?;
         if self.engine.is_none() {
             if !self.status.playing || song.is_none() {
                 return Ok(());
@@ -125,12 +133,34 @@ impl Output {
         if loaded {
             engine.clear_live_source();
             self.source = None;
+            self.monitoring = false;
+            self.fade_done = None;
         }
-        if let Some(clip) = song.or_else(|| self.source.clone())
-            && (self.source.as_ref().is_none_or(|s| !Arc::ptr_eq(s, &clip)) || old.gains.0 != state.gains.0)
+
+        let fading = self.fade_done.as_ref().is_some_and(|done| !done.load(Ordering::Relaxed));
+        let continuous = self.status.playing && old.playing && !seek && !loaded;
+        // Let a short blend finish before taking the latest request. This
+        // also bounds the number of sources if the user toggles rapidly.
+        if !(continuous && fading)
+            && let Some(clip) = song.or_else(|| self.source.as_ref().map(|s| s.0.clone()))
         {
-            engine.set_live_source(Some(Box::new(render::Song(clip.clone(), state.gains.0))));
-            self.source = Some(clip);
+            let changed = self.source.as_ref().is_none_or(|s| !Arc::ptr_eq(&s.0, &clip));
+            if changed || self.source.as_ref().is_some_and(|s| s.1 != state.gains.0) || self.fade_done.is_some() {
+                let next = render::Song(clip.clone(), state.gains.0);
+                if continuous
+                    && changed
+                    && let Some(previous) = &self.source
+                {
+                    let (fade, done) = render::crossfade(previous.clone(), next);
+                    engine.set_live_source(Some(fade));
+                    self.fade_done = Some(done);
+                } else {
+                    engine.set_live_source(Some(Box::new(next)));
+                    self.fade_done = None;
+                }
+                self.source = Some(render::Song(clip, state.gains.0));
+                self.monitoring = state.monitor.is_some();
+            }
         }
         if loaded || !Arc::ptr_eq(&state.beats, &old.beats) || state.speed != old.speed || state.gains.1 != old.gains.1 {
             let cues = render::clicks(&state.beats, state.duration(), state.gains.1, [1., 1.]);
@@ -183,6 +213,21 @@ pub(super) fn run(mailbox: Arc<Mutex<Mailbox>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn monitor_bypasses_filter_and_exits_to_mix_while_filter_pending() {
+        let clip = |v| Arc::new(AudioClip { samples: vec![v; 4800], channels: 1, sample_rate: 48000 });
+        let (mix, stem, bass) = (clip(0.1), clip(0.2), clip(0.3));
+        let mut state = State { clip: Some(mix.clone()), monitor: Some(stem.clone()), filter: Filter::Bass, ..State::default() };
+        let mut filters = Filters::default();
+        assert!(Arc::ptr_eq(&filters.update(&state, false).unwrap().unwrap(), &stem));
+        assert!(filters.job.is_none());
+        filters.ready = Some(((state.load_id, Filter::Bass), bass.clone()));
+        assert!(Arc::ptr_eq(&filters.update(&state, false).unwrap().unwrap(), &stem));
+        state.monitor = None;
+        assert!(Arc::ptr_eq(&filters.update(&state, false).unwrap().unwrap(), &bass));
+        state.filter = Filter::High;
+        assert!(Arc::ptr_eq(&filters.update(&state, true).unwrap().unwrap(), &mix));
+    }
     #[test]
     fn failed_open_stops_and_only_retries_on_request() {
         let mut output = Output::default();

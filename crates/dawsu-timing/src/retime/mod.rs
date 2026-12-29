@@ -159,9 +159,28 @@ pub fn compare(
         let choice = match propose() {
             Err(reason) if reason == CANCELLED => return Err(reason),
             Err(note) => OptionFit { method, sheet: None, stats: FitStats::default(), note },
-            Ok(candidate) => {
-                let grid = candidate.beats(end);
-                let stats = score(&candidate, &grid, &attacks, range, whole, cancel)?;
+            Ok(mut candidate) => {
+                let mut grid = candidate.beats(end);
+                let mut stats = score(&candidate, &grid, &attacks, range, whole, cancel)?;
+                if method == Method::Auto
+                    && !whole
+                    && stats.matched * 2 < stats.beats
+                    && let Some(line) = pinned_phase(&original, &grid, &window, &attacks, cancel)?
+                {
+                    match region::automatic(sheet, &window, &[line], end, cancel) {
+                        Ok(aligned) => {
+                            let projected = aligned.beats(end);
+                            let fit = score(&aligned, &projected, &attacks, range, false, cancel)?;
+                            if fit.beats == stats.beats && fit.matched >= stats.beats - 1 {
+                                grid = projected;
+                                stats = fit;
+                                candidate = aligned;
+                            }
+                        }
+                        Err(reason) if reason == CANCELLED => return Err(reason),
+                        Err(_) => {} // A join that cannot preserve surrounding accents keeps the original proposal.
+                    }
+                }
                 let same = same_clicks(&original, &grid, end);
                 let note = if same {
                     "Same clicks as current."
@@ -180,4 +199,53 @@ pub fn compare(
         check(cancel)?;
     }
     Ok(Comparison { range, current, attacks, choices })
+}
+
+// A crop can find the right period but start its clock early or late. Only
+// correct a constant phase error. Never infer a different count from the hits.
+fn pinned_phase(old: &[Beat], raw: &[Beat], window: &region::Window, attacks: &[Attack], cancel: &dyn Fn() -> bool) -> Result<Option<crate::Line>, String> {
+    let (a, b) = window.range;
+    let passage = |beats: &[Beat]| beats.partition_point(|x| x.time_ms < a)..beats.partition_point(|x| x.time_ms <= b);
+    let beats = &raw[passage(raw)];
+    let prior = &old[passage(old)];
+    if beats.len() < 9 || prior.is_empty() || window.pinned.iter().filter(|&&pin| pin).count() > 2 {
+        return Ok(None);
+    }
+    let first = prior[0];
+    let regular = |grid: &[Beat]| {
+        grid.iter().enumerate().all(|(i, x)| x.meter == first.meter && usize::from(x.index) == (usize::from(first.index) + i) % usize::from(first.meter))
+    };
+    if !regular(prior) || !regular(beats) {
+        return Ok(None);
+    }
+    let n = beats.len() - 1;
+    let period = (b - a) / n as f64;
+    let offset = beats[1].time_ms - (a + period);
+    if !(100.0..=2000.).contains(&period) || offset.abs() < 10. || offset.abs() >= period * 0.5 {
+        return Ok(None);
+    }
+    // Distinct attacks are already sorted and separated by at least 12 ms.
+    // Reject extra strong subdivisions, missing beats and drifting clocks.
+    // Either end attack can have fallen just outside the crop.
+    let mut strong = attacks.iter().filter(|h| h.strength >= 0.5).peekable();
+    let mut supported = 0;
+    for (i, beat) in beats.iter().enumerate() {
+        if i.is_multiple_of(512) {
+            check(cancel)?;
+        }
+        let target = a + i as f64 * period;
+        let interior = i != 0 && i != n;
+        if interior && (beat.time_ms - target - offset).abs() > 5. {
+            return Ok(None);
+        }
+        if strong.next_if(|h| (h.time_ms - target).abs() <= 5.).is_some() {
+            supported += 1;
+        } else if interior {
+            return Ok(None);
+        }
+    }
+    if supported < n || strong.next().is_some() {
+        return Ok(None);
+    }
+    Ok(Some(crate::Line::new(a - f64::from(first.index) * period, period, first.meter)))
 }

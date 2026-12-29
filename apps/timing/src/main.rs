@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod controls;
+mod drums;
 mod export;
 mod inspector;
 mod retime;
@@ -77,6 +78,7 @@ pub(crate) struct TimingApp {
     picker: Option<Receiver<shell::Picked>>,
     preview: Option<export::Preview>,
     retime: Option<retime::Dialog>,
+    drum_dialog: bool,
     export_metadata: Option<(String, String)>,
     scope: Scope,
     speed: f64,
@@ -103,6 +105,7 @@ impl TimingApp {
             picker: None,
             preview: None,
             retime: None,
+            drum_dialog: false,
             export_metadata: None,
             scope: Scope::FromHere,
             speed: 1.,

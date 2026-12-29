@@ -10,6 +10,9 @@ pub(super) struct Signal {
     fraction: AtomicU32,
 }
 impl Signal {
+    pub(super) fn stop(&self) -> &AtomicBool {
+        &self.stop
+    }
     pub fn cancelled(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }

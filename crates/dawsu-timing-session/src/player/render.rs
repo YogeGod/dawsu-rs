@@ -1,10 +1,14 @@
 use super::{AudioClip, Beat, Filter};
 use dawsu_audio::{LiveAudioSource, STRIP_HITSOUNDS, ScheduledSound, Shape};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 // The ordinary song strip fades away the first 5 ms after play/seek. Use the
 // mixer's timeline input instead, so even a drum at sample zero is intact.
 // Mixer splits blocks at loop boundaries and supplies the same clock as cues.
+#[derive(Clone)]
 pub(super) struct Song(pub Arc<AudioClip>, pub f32);
 impl LiveAudioSource for Song {
     fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _: u32, _: bool) {
@@ -34,6 +38,53 @@ impl LiveAudioSource for Song {
             };
             *l = sample(0);
             *r = sample(1);
+        }
+    }
+}
+
+// Blend in device time, sampling both clips at the same sound time even
+// when their sample rates differ. The worker retires the old clip off RT.
+struct Crossfade {
+    from: Song,
+    to: Song,
+    elapsed: usize,
+    done: Arc<AtomicBool>,
+}
+
+pub(super) fn crossfade(from: Song, to: Song) -> (Box<dyn LiveAudioSource>, Arc<AtomicBool>) {
+    let done = Arc::new(AtomicBool::new(false));
+    (Box::new(Crossfade { from, to, elapsed: 0, done: done.clone() }), done)
+}
+
+impl LiveAudioSource for Crossfade {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], rate: u32, playing: bool) {
+        self.to.process_block(left, right, rate, playing);
+    }
+
+    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], rate: u32, playing: bool, ms: f64, speed: f64) {
+        self.to.process_timeline_block(left, right, rate, playing, ms, speed);
+        let length = (rate as usize / 200).max(1); // 5 ms
+        if !playing || self.elapsed >= length {
+            return;
+        }
+        let count = left.len().min(right.len()).min(length - self.elapsed);
+        let mut offset = 0;
+        while offset < count {
+            let n = (count - offset).min(256);
+            let mut l = [0.; 256];
+            let mut r = [0.; 256];
+            let time = ms + offset as f64 * speed * 1000. / rate.max(1) as f64;
+            self.from.process_timeline_block(&mut l[..n], &mut r[..n], rate, true, time, speed);
+            for i in 0..n {
+                let t = (self.elapsed + offset + i) as f32 / length as f32;
+                left[offset + i] = l[i] * (1. - t) + left[offset + i] * t;
+                right[offset + i] = r[i] * (1. - t) + right[offset + i] * t;
+            }
+            offset += n;
+        }
+        self.elapsed += count;
+        if self.elapsed == length {
+            self.done.store(true, Ordering::Relaxed);
         }
     }
 }

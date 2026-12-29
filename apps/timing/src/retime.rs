@@ -52,7 +52,11 @@ impl TimingApp {
                 dialog.scan(s);
             }
             ui.separator();
-            let height = (ctx.content_rect().height() - 208.).clamp(180., 386.);
+            let monitor = s.drum_status() == dawsu_timing_session::DrumStatus::Ready;
+            if monitor {
+                super::drums::preview_monitor(ui, s, &mut self.filter);
+            }
+            let height = (ctx.content_rect().height() - if monitor { 244. } else { 208. }).clamp(180., 386.);
             egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(p) = s.retime_progress() {
                     ui.label("Finding hits and comparing grids…");

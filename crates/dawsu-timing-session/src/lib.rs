@@ -13,7 +13,7 @@ pub use dawsu_timing::{
 };
 pub use map_copy::{CopyImpact, preview_copy};
 pub use player::{Filter, Player};
-pub use session::{Document, Session};
+pub use session::{Document, DrumStatus, Session};
 pub use source::Source;
 
 /// Map time is sound time minus this shift, unless overridden by the user.

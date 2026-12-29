@@ -16,6 +16,14 @@ With no draft, a difficulty starts with its existing red lines. **Use map timing
 4. Nudge the grid by milliseconds with **Move all → Earlier** or **Later**. Choose **Whole song** or **From here** for **Half**, **Double**, **3:2**, **2:3** or **Half a beat later**. Use **Set meter** for beats per bar.
 5. **Shift+drag** to select a passage. Choose **Make this one red line** or **Fit closer to drums** with an adjustable tolerance. Use **Worst spot** and **Next to check** to review warnings and every fourth bar. Detection can miss changes or count the wrong pulse. Timing checks cannot guarantee ranking.
 
+## Hear and see the drums
+
+Open a song or map, then choose **Drums (AI)...** → **Separate drums**. Timing checks for an installed model. If it needs one, **Download and separate** downloads up to 287 MB to Timing’s own folder. The song stays on your computer. Hide the progress window to keep editing, or open it again to stop separation.
+
+Choose **Drums** to hear the isolated drums and see them in mint in the detailed rows. **Mix** restores the original sound and waveform. **Bass drum** and **Snare + hats** also return to the original mix and filter it. Switching keeps your position, speed, loop and click. The overview always shows the mix.
+
+Switch between **Mix** and **Drums** inside **Re-time** to hear the same passage without changing the scan. **Mix** clears any listening filter. Automatic timing, Re-time, snapping and export use the original mix even while you listen to drums. Choose **dawsu! → Unload isolated drums** to free the drum audio and waveform from memory while keeping the installed model.
+
 ## Compare timing methods
 
 Choose **Re-time...** to scan the whole song. For one passage, **Shift+drag** first. The first and last beats inside the selection stay fixed. Choose **All sounds**, **Bass drum** or **Snare + hats** to scan again with a different focus. This leaves the playback filter alone.

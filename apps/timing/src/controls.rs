@@ -1,5 +1,5 @@
 use super::{TimingApp, shell::Pick, theme::*};
-use dawsu_timing_session::{Edit, Filter};
+use dawsu_timing_session::Edit;
 use eframe::egui::{self, Button, Key, RichText, Ui, vec2};
 
 impl TimingApp {
@@ -21,6 +21,12 @@ impl TimingApp {
                     ui.close();
                     self.session.demo();
                     self.sync_song();
+                }
+                if self.session.drum_status() == dawsu_timing_session::DrumStatus::Ready
+                    && ui.button("Unload isolated drums").on_hover_text("Free the drum audio and waveform from memory. Keep the installed model.").clicked()
+                {
+                    ui.close();
+                    self.session.drop_drums();
                 }
                 ui.separator();
                 if ui.button("Keyboard shortcuts").clicked() {
@@ -114,6 +120,10 @@ impl TimingApp {
     pub(super) fn audition(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
+            if ui.available_width() < 1120. {
+                ui.spacing_mut().button_padding.x = 4.;
+                ui.spacing_mut().slider_width = 60.;
+            }
             ui.colored_label(DIM, "Song");
             let mut changed = ui.add(egui::Slider::new(&mut self.song_gain, 0.0..=1.0).show_value(false)).accessible_name("Song volume").changed();
             if ui.add(toggle("Click", self.click)).on_hover_text("Toggle the metronome").clicked() {
@@ -139,12 +149,7 @@ impl TimingApp {
                 }
             }
             ui.separator();
-            for (filter, label) in [(Filter::All, "All"), (Filter::Bass, "Bass drum"), (Filter::High, "Snare + hats")] {
-                if ui.add(Button::new(label).selected(self.filter == filter)).clicked() {
-                    self.filter = filter;
-                    self.session.player.set_filter(filter);
-                }
-            }
+            self.monitor_controls(ui);
             ui.separator();
             if ui.button("Tap  T").on_hover_text("Tap along to estimate the BPM").clicked() {
                 self.tap(ui.ctx());

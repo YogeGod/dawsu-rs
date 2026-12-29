@@ -554,3 +554,151 @@ fn render_timing_retime_kittest() {
     }
     h.render().unwrap().save(dir.join("retime-1280.png")).unwrap();
 }
+
+fn drum_prompt(gpu: bool) -> Harness<'static, TimingApp> {
+    let mut h = map_preview(gpu);
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().preview.is_none());
+    let button = h.get_by_label("Drums (AI)...");
+    assert!(button.rect().right() <= 1000.);
+    button.click();
+    h.run();
+    assert_eq!(h.state().session.drum_status(), dawsu_timing_session::DrumStatus::Off);
+    let _ = h.get_by_label("Separate drums");
+    h
+}
+
+#[test]
+fn drum_monitor_requires_separate_download_consent_and_blocks_shortcuts() {
+    use dawsu_timing_session::DrumStatus;
+    let mut h = drum_prompt(false);
+    let before = h.state().session.song.as_ref().unwrap().sheet.clone();
+    h.key_press(Key::Space);
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::S);
+    h.run();
+    assert!(h.state().preview.is_none() && !h.state().session.player.is_playing());
+    let separate = h.get_by_label("Separate drums");
+    let first_click = separate.rect().center();
+    separate.click();
+    wait_for_ui(&mut h, |a| a.session.drum_status() == DrumStatus::NeedsDownload);
+    h.run();
+    let download = h.get_by_label("Download and separate").rect();
+    assert!(!download.contains(first_click));
+    assert!(download.right() <= 1000. && download.bottom() <= 600.);
+    h.get_by_label("Cancel").click();
+    h.run();
+    assert!(!h.state().drum_dialog);
+    for label in ["Drum model...", "Follow", "Re-time...", "Export..."] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.right() <= 1000. && rect.bottom() <= 600., "{label} {rect:?}");
+    }
+    let doc = h.state().session.song.as_ref().unwrap();
+    assert!(!doc.drum_solo() && std::ptr::eq(doc.display_waveform(), &doc.waveform));
+    assert_eq!(doc.sheet, before);
+    assert!(!h.state().session.player.is_playing());
+}
+
+#[test]
+fn drum_monitor_is_disabled_for_the_example() {
+    let mut h = harness([1000., 600.], false);
+    h.get_by_label("Try example").click();
+    h.run();
+    h.get_by_label("Drums (AI)...").click();
+    h.run();
+    assert!(!h.state().drum_dialog);
+    assert_eq!(h.state().session.drum_status(), dawsu_timing_session::DrumStatus::Off);
+}
+
+#[test]
+#[ignore = "Set DAWSU_TIMING_SHOTS to a scratch directory"]
+fn render_timing_drums_kittest() {
+    let dir = PathBuf::from(env::var_os("DAWSU_TIMING_SHOTS").expect("screenshot directory"));
+    std::fs::create_dir_all(&dir).unwrap();
+    drum_prompt(true).render().unwrap().save(dir.join("drums-1000.png")).unwrap();
+}
+
+#[test]
+#[ignore = "Requires DAWSU_TIMING_DRUM_PROOF with a prepared local model and disposable map"]
+fn render_timing_drums_proof() {
+    use dawsu_timing_session::DrumStatus;
+    use std::time::{Duration, Instant};
+    let Some(root) = env::var_os("DAWSU_TIMING_DRUM_PROOF").map(PathBuf::from) else { return };
+    assert!(root.is_absolute() && root.parent().is_some() && root.join("prepared").is_dir());
+    let shots = PathBuf::from(env::var_os("DAWSU_TIMING_SHOTS").expect("screenshot directory"));
+    std::fs::create_dir_all(&shots).unwrap();
+    let mut h = harness_at([1280., 720.], true, root.join("prepared"));
+    open_staged(&mut h.state_mut().session, root.join("inputs/Check.osu"), true);
+    h.state_mut().session.seek(5200.);
+    h.run();
+    let position = h.state().session.player.position_ms();
+    let sheet = h.state().session.song.as_ref().unwrap().sheet.clone();
+    h.state_mut().session.start_drums(false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while matches!(h.state().session.drum_status(), DrumStatus::Running(_)) {
+        assert!(Instant::now() < deadline, "Drum separation timed out");
+        std::thread::sleep(Duration::from_millis(40));
+        h.step();
+    }
+    assert_eq!(h.state().session.drum_status(), DrumStatus::Ready);
+    h.run();
+    let check = |app: &TimingApp, solo: bool| {
+        let doc = app.session.song.as_ref().unwrap();
+        assert_eq!(doc.drum_solo(), solo);
+        assert_eq!(std::ptr::eq(doc.display_waveform(), &doc.waveform), !solo);
+        assert_eq!(doc.sheet, sheet);
+        assert_eq!(app.session.player.position_ms(), position);
+    };
+    check(h.state(), false);
+    h.render().unwrap().save(shots.join("mix-1280.png")).unwrap();
+    h.get_by_label("Bass drum").click();
+    h.run();
+    assert_eq!(h.state().filter, Filter::Bass);
+    h.get_by_label("Drums").click();
+    h.run();
+    check(h.state(), true);
+    h.render().unwrap().save(shots.join("drums-1280.png")).unwrap();
+    h.get_by_label("Re-time...").click();
+    wait_for_comparison(&mut h);
+    let stats = |app: &TimingApp| {
+        let c = app.session.comparison().unwrap();
+        (c.range, c.current, c.choices.iter().map(|o| (o.method, o.stats)).collect::<Vec<_>>())
+    };
+    let before = stats(h.state());
+    h.render().unwrap().save(shots.join("retime-drums-1280.png")).unwrap();
+    h.get_by_label("Hear current").click();
+    h.step();
+    for (label, solo) in [("Preview mix", false), ("Preview drums", true)] {
+        h.get_by_label(label).click();
+        h.step();
+        assert!(h.state().session.retime_playing());
+        check(h.state(), solo);
+        assert_eq!(h.state().filter, Filter::All);
+        assert_eq!(stats(h.state()), before);
+    }
+    h.get_by_label("Stop preview").click();
+    h.run();
+    h.get_by_label("Cancel").click();
+    h.run();
+    h.get_by_label("Snare + hats").click();
+    h.run();
+    assert_eq!(h.state().filter, Filter::High);
+    h.get_by_label("Mix").click();
+    h.run();
+    assert_eq!(h.state().filter, Filter::All);
+    check(h.state(), false);
+    h.get_by_label("Re-time...").click();
+    wait_for_comparison(&mut h);
+    assert_eq!(stats(h.state()), before);
+    h.get_by_label("Cancel").click();
+    h.run();
+    h.get_by_label("Drums").click();
+    h.run();
+    check(h.state(), true);
+    h.get_by_label("dawsu!").click();
+    h.run();
+    h.get_by_label("Unload isolated drums").click();
+    h.run();
+    assert_eq!(h.state().session.drum_status(), DrumStatus::Off);
+    check(h.state(), false);
+}

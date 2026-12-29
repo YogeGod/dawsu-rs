@@ -1,6 +1,8 @@
 use super::*;
 use dawsu_audio::RtBenchHarness;
 
+mod listen_monitor;
+
 fn beat(time_ms: f64, index: u8) -> Beat {
     Beat { time_ms, beat_ms: 250., meter: 4, bar: 1, index }
 }
@@ -172,4 +174,60 @@ fn fractional_beat_at_another_device_rate_survives_seek_and_slowdown() {
         assert!(drum.abs_diff(click) as f64 * speed < 2.);
         assert!((click as f64 * speed / 44.1 - 0.125).abs() < 0.03);
     }
+}
+
+#[test]
+fn monitor_preserves_original_clock_grid_and_loop_until_load() {
+    let (mix, beats) = fixture();
+    let mut player = Player::silent();
+    player.load(mix.clone(), &beats);
+    player.set_loop(Some((500., 1750.)));
+    player.set_speed(0.5);
+    player.seek(1250.);
+    player.play(true);
+    let before = player.state.clone();
+    let clock = player.tap_clock();
+    let short = Arc::new(AudioClip { samples: vec![0.; 44100], channels: 2, sample_rate: 44100 });
+    for monitor in [Some(short.clone()), None, Some(short)] {
+        player.set_monitor(monitor.clone());
+        assert_eq!(player.state.monitor.is_some(), monitor.is_some());
+        assert_eq!(player.tap_clock(), clock);
+        assert_eq!(player.position_ms(), 1250.);
+        assert_eq!(player.state.range, before.range);
+        assert_eq!(player.state.duration(), 2000.);
+        assert_eq!(player.state.load_id, before.load_id);
+        assert!(Arc::ptr_eq(&player.state.beats, &before.beats));
+        assert!(Arc::ptr_eq(player.state.clip.as_ref().unwrap(), &mix));
+    }
+    player.load(mix, &beats);
+    assert!(player.state.monitor.is_none());
+}
+
+#[test]
+fn switch_at_half_speed_blends_at_same_time_without_moving_clicks() {
+    let mix = Arc::new(AudioClip { samples: vec![0.4; 48000], channels: 1, sample_rate: 48000 });
+    let mut samples = vec![0.; 88200];
+    for frame in samples.as_chunks_mut::<2>().0 {
+        frame[0] = -0.4;
+    }
+    samples[22050] = 0.8; // 250 ms, left only
+    let drums = Arc::new(AudioClip { samples, channels: 2, sample_rate: 44100 });
+    let mut rt = RtBenchHarness::new(48000, 2);
+    rt.keep_pitch(false);
+    schedule(&mut rt, &[beat(250., 0)], 0.5);
+    rt.set_live_source(Some(Box::new(render::Song(mix.clone(), 0.5))));
+    rt.play(true);
+    frames(&mut rt, 19200);
+    let (fade, done) = render::crossfade(render::Song(mix.clone(), 0.5), render::Song(drums.clone(), 0.5));
+    rt.set_live_source(Some(fade));
+    let out = frames(&mut rt, 4900);
+    assert!(done.load(std::sync::atomic::Ordering::Relaxed));
+    assert!((out[0] - 0.2).abs() < 0.005);
+    assert!(out[..1600].as_chunks::<2>().0.windows(2).all(|p| (p[1][0] - p[0][0]).abs() < 0.005));
+    assert!((out[1600] + 0.2).abs() < 0.001);
+    assert!(out[9600] > 0.39 && out[9601..9609].iter().step_by(2).any(|s| s.abs() > 0.1));
+    let (back, _) = render::crossfade(render::Song(drums, 0.5), render::Song(mix, 0.5));
+    rt.set_live_source(Some(back));
+    let out = frames(&mut rt, 2400);
+    assert!((out[4798] - 0.2).abs() < 0.001);
 }

@@ -90,3 +90,89 @@ fn cancelling_during_scoring_discards_partial_counts() {
     let attacks = hits(&(0..2048).map(|i| i as f64 * 20.).collect::<Vec<_>>());
     assert_eq!(score(&sheet, &sheet.beats(42000.), &attacks, (0., 42000.), true, &cancel).unwrap_err(), CANCELLED);
 }
+
+#[test]
+fn selected_auto_aligns_a_new_count_to_the_attacks_between_both_pins() {
+    let mut pcm = vec![0f32; 25 * 48000];
+    let pulses = (500..4500).step_by(500).chain((4500..20500).step_by(400)).chain((20500..=24000).step_by(500));
+    for (i, ms) in pulses.enumerate() {
+        let hz = if i % 4 == 0 { 505. } else { 742. };
+        for (j, x) in pcm[ms * 48..][..2160].iter_mut().enumerate() {
+            let t = j as f64 / 48000.;
+            *x = (0.22 * (std::f64::consts::TAU * hz * t).cos() * (-182. * t).exp()) as f32;
+        }
+    }
+    let sheet = Sheet::new(vec![Line::new(500., 500., 4)]);
+    let result = compare(&sheet, &pcm, 1, 48000, Some((4225., 20775.)), Focus::All, &|| false, &|_| {}).unwrap();
+    assert_eq!(result.range, (4500., 20500.));
+    let auto = &result.choices[0];
+    assert_eq!(auto.stats.beats, 41);
+    assert_eq!(auto.stats.matched, result.attacks.len());
+    assert!(auto.stats.matched >= 40);
+    let grid = auto.sheet.as_ref().unwrap().beats(25000.);
+    let start = grid.partition_point(|b| b.time_ms < 4500.);
+    for i in 0..=40 {
+        assert!((grid[start + i].time_ms - (4500. + i as f64 * 400.)).abs() < 1e-6);
+    }
+    assert_eq!(grid[start - 1].time_ms, 4000.);
+    assert_eq!(grid[start + 41].time_ms, 21000.);
+}
+
+#[test]
+fn phase_correction_preserves_mid_bar_origin_at_different_tempos() {
+    for period in [312.5, 60000. / 137., 625.] {
+        let start = 2500.25;
+        let end = start + 24. * period;
+        let sheet = Sheet::new(vec![Line::new(start - period, period, 3)]);
+        let window = region::window(&sheet, end + 1000., Some((start - 1., end + 1.))).unwrap();
+        let old = sheet.beats(end + 1000.);
+        let mut raw = old.clone();
+        let mut strikes = Vec::new();
+        for beat in &mut raw {
+            if (start - 1. ..=end + 1.).contains(&beat.time_ms) {
+                strikes.push(Attack { time_ms: beat.time_ms, strength: 1. });
+                if beat.time_ms > start + 1. && beat.time_ms < end - 1. {
+                    beat.time_ms += 31.;
+                }
+            }
+        }
+        let line = pinned_phase(&old, &raw, &window, &strikes, &|| false).unwrap().unwrap();
+        assert_eq!(line.meter, 3);
+        assert!((line.time_ms - (start - period)).abs() < 1e-6);
+        assert!((line.beat_ms - period).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn ambiguous_or_changing_passages_keep_the_original_phase() {
+    let sheet = Sheet::new(vec![Line::new(0., 500., 4)]);
+    let mut window = region::window(&sheet, 9000., Some((0., 8000.))).unwrap();
+    let old = sheet.beats(9000.);
+    let mut raw = old.clone();
+    for b in &mut raw {
+        if 0. < b.time_ms && b.time_ms < 8000. {
+            b.time_ms -= 33.;
+        }
+    }
+    let strikes = hits(&window.times);
+    let aligned = |grid: &[Beat], evidence: &[Attack], w: &region::Window| pinned_phase(&old, grid, w, evidence, &|| false).unwrap().is_some();
+    assert!(aligned(&raw, &strikes, &window));
+    assert!(!aligned(&old, &strikes, &window));
+    assert!(!aligned(&raw, &[], &window));
+    assert!(!aligned(&raw, &strikes[1..16], &window));
+    let mut weak = strikes.clone();
+    weak[5].strength = 0.2;
+    assert!(!aligned(&raw, &weak, &window));
+    let mut extra = strikes.clone();
+    extra.insert(2, Attack { time_ms: 750., strength: 1. });
+    assert!(!aligned(&raw, &extra, &window));
+    let mut changing = raw.clone();
+    changing.iter_mut().find(|x| x.time_ms == 3967.).unwrap().time_ms += 25.;
+    assert!(!aligned(&changing, &strikes, &window));
+    let mut reset = raw.clone();
+    reset.iter_mut().find(|x| x.time_ms == 3967.).unwrap().index = 2;
+    assert!(!aligned(&reset, &strikes, &window));
+    assert_eq!(pinned_phase(&old, &raw, &window, &strikes, &|| true).unwrap_err(), CANCELLED);
+    window.pinned[8] = true;
+    assert!(!aligned(&raw, &strikes, &window));
+}
