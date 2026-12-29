@@ -3,7 +3,6 @@ use crate::{
     Attack, CANCELLED, Line,
     analysis::{self, Audio},
 };
-use std::borrow::Cow;
 
 #[cfg(test)]
 mod tests;
@@ -24,6 +23,29 @@ fn peak(samples: &[f32], cancel: &dyn Fn() -> bool) -> Result<f32, String> {
         }
     }
     Ok(level)
+}
+
+const NO_MEMORY: &str = "Not enough memory to scan this passage.";
+
+fn copy_pcm(source: &[f32], padding: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    check(cancel)?;
+    let len = source.len().checked_add(padding.checked_mul(2).ok_or(NO_MEMORY)?).ok_or(NO_MEMORY)?;
+    let mut pcm = Vec::new();
+    pcm.try_reserve_exact(len).map_err(|_| NO_MEMORY)?;
+    let pad_to = |pcm: &mut Vec<f32>, end: usize| -> Result<(), String> {
+        while pcm.len() < end {
+            check(cancel)?;
+            pcm.resize((pcm.len() + 32768).min(end), 0.);
+        }
+        Ok(())
+    };
+    pad_to(&mut pcm, padding)?;
+    for block in source.chunks(32768) {
+        check(cancel)?;
+        pcm.extend_from_slice(block);
+    }
+    pad_to(&mut pcm, len)?;
+    Ok(pcm)
 }
 
 pub(super) fn scan(
@@ -60,31 +82,37 @@ pub(super) fn scan(
 
     // Keep S1's noise floor local. Attenuate loud context and lift very faint
     // selections above its absolute floor. Ordinary full mixes stay borrowed.
-    let mut pcm = Cow::Borrowed(source);
     let gain = (0.1 / level).clamp(1., 1e8);
-    for part in [0..a, a..b, b..source.len()] {
-        let scale = if part == (a..b) { gain } else { gain * (level / peak(&source[part.clone()], cancel)?.max(level)) };
-        if scale != 1. {
-            for block in pcm.to_mut()[part].chunks_mut(32768) {
+    let context_gain = |part: &[f32]| -> Result<f32, String> { Ok(gain * (level / peak(part, cancel)?.max(level))) };
+    let scales = [(0..a, context_gain(&source[..a])?), (a..b, gain), (b..source.len(), context_gain(&source[b..])?)];
+    // The edge detector needs 200 ms and excludes 24 ms at either end.
+    let pad = if end - start < (rate as usize).div_ceil(5) { rate as usize / 10 + 1 } else { 0 };
+    let mut owned;
+    let pcm = if pad > 0 || focus != Focus::All || scales.iter().any(|(_, scale)| *scale != 1.) {
+        let padding = pad.checked_mul(channels).ok_or(NO_MEMORY)?;
+        owned = copy_pcm(source, padding, cancel)?;
+        // Keep padding silent even when filtering the clip in reverse.
+        let clip = &mut owned[padding..padding + source.len()];
+        for (part, scale) in scales {
+            if scale == 1. {
+                continue;
+            }
+            for block in clip[part].chunks_mut(32768) {
                 check(cancel)?;
                 for x in block {
                     *x *= scale;
                 }
             }
         }
-    }
-    if focus != Focus::All {
-        filter(pcm.to_mut(), channels, rate, focus, cancel)?;
-    }
-    // The edge detector needs 200 ms and excludes 24 ms at either end.
-    let pad = if end - start < (rate as usize).div_ceil(5) { rate as usize / 10 + 1 } else { 0 };
-    if pad > 0 {
-        let mut padded = vec![0.; pcm.len() + 2 * pad * channels];
-        padded[pad * channels..][..pcm.len()].copy_from_slice(&pcm);
-        pcm = Cow::Owned(padded);
-    }
+        if focus != Focus::All {
+            filter(clip, channels, rate, focus, cancel)?;
+        }
+        owned.as_slice()
+    } else {
+        source
+    };
     let offset = (start as f64 - pad as f64) / per_ms;
-    let mut result = analysis::run(Audio { samples: &pcm, channels, rate }, cancel, progress)?;
+    let mut result = analysis::run(Audio { samples: pcm, channels, rate }, cancel, progress)?;
     for line in &mut result.lines {
         line.time_ms += offset;
     }

@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn copy_checks_cancellation_between_blocks() {
+    let checks = std::cell::Cell::new(0);
+    let cancel = || {
+        checks.set(checks.get() + 1);
+        checks.get() == 3
+    };
+    let samples = vec![0.25; 4 * 32768];
+    assert_eq!(copy_pcm(&samples, 0, &cancel).unwrap_err(), CANCELLED);
+}
+
+#[test]
+fn copy_pads_both_ends_and_refuses_impossible_sizes() {
+    assert_eq!(copy_pcm(&[0.25, -0.5], 2, &|| false).unwrap(), [0., 0., 0.25, -0.5, 0., 0.]);
+    for pad in [usize::MAX, usize::MAX / 2, usize::MAX / 4] {
+        assert!(copy_pcm(&[1., 1.], pad, &|| false).is_err());
+    }
+}
+
+#[test]
 fn quiet_opposite_stereo_between_loud_passages() {
     let rate = 44100;
     let mut pcm = vec![0.; rate * 2 * 6];

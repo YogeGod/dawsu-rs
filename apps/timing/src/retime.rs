@@ -65,8 +65,7 @@ impl TimingApp {
                 } else if let Some(c) = s.comparison() {
                     let listen = dialog.results(ui, c, s);
                     if let Some(method) = listen {
-                        dialog.error = s.audition_retime(method).err();
-                        dialog.listening = method;
+                        dialog.audition_result(method, s.audition_retime(method));
                     }
                 } else {
                     ui.colored_label(AMBER, s.retime_error().or(dialog.error.as_deref()).unwrap_or("Timing changed. Scan again to compare."));
@@ -115,6 +114,16 @@ impl TimingApp {
 }
 
 impl Dialog {
+    fn audition_result(&mut self, method: Option<Method>, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.listening = method;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(format!("Could not preview {}: {error}", method.map_or("Current", name))),
+        }
+    }
+
     fn scan(&mut self, s: &mut Session) {
         self.chosen = None;
         self.listening = None;
@@ -230,4 +239,16 @@ fn trace(ui: &mut Ui, label: &str, lines: &[Line], (start, end): (f64, f64), col
             rest = &tail[tail.partition_point(|l| l.time_ms < line.time_ms + ms)..];
         }
     });
+}
+
+#[test]
+fn failed_audition_keeps_the_playing_grid_until_a_successful_switch() {
+    let mut dialog = Dialog::default();
+    dialog.audition_result(Some(Method::Steady), Ok(()));
+    dialog.audition_result(Some(Method::Tight), Err("Grid unavailable".into()));
+    assert_eq!(dialog.listening, Some(Method::Steady));
+    assert_eq!(dialog.error.as_deref(), Some("Could not preview Tight: Grid unavailable"));
+    dialog.audition_result(None, Ok(()));
+    assert_eq!(dialog.listening, None);
+    assert!(dialog.error.is_none());
 }

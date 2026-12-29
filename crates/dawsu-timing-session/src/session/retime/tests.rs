@@ -146,6 +146,60 @@ fn wait_for_scan(s: &mut Session) {
     }
 }
 
+fn hold_scan(s: &mut Session) -> std::sync::mpsc::Sender<()> {
+    let (release, wait) = std::sync::mpsc::channel();
+    s.retime.revision = s.song.as_ref().unwrap().revision;
+    s.retime.job = Some(Job::start(move |_| {
+        wait.recv_timeout(Duration::from_secs(30)).unwrap();
+        Err("obsolete scan".into())
+    }));
+    release
+}
+
+#[test]
+fn rapid_focus_changes_drain_one_worker_then_run_only_the_latest_request() {
+    let mut s = demo();
+    let release = hold_scan(&mut s);
+    for focus in [Focus::Bass, Focus::All, Focus::High] {
+        s.start_retime(Some((3000., 1000.)), focus).unwrap();
+        s.poll();
+        assert!(s.retime.job.as_ref().unwrap().cancelled());
+        assert_eq!(s.retime_progress(), Some(0.));
+        assert!(s.comparison().is_none() && s.retime_error().is_none());
+    }
+    s.start_retime(Some((500., 8500.)), Focus::Bass).unwrap();
+    assert_eq!(s.retime.pending.as_ref().unwrap().focus, Focus::Bass);
+    release.send(()).unwrap();
+    wait_for_scan(&mut s);
+    assert_eq!(s.comparison().unwrap().range, (500., 8500.));
+    assert!(s.retime_error().is_none() && !s.saving() && !s.can_undo());
+}
+
+#[test]
+fn edit_switch_cancel_and_close_drop_the_queued_scan_without_waiting() {
+    for action in 0..4 {
+        let mut s = demo();
+        let release = hold_scan(&mut s);
+        s.start_retime(None, Focus::High).unwrap();
+        match action {
+            0 => s.edit(Edit::Shift { delta_ms: 10 }),
+            1 => s.demo(),
+            2 => s.cancel_retime(),
+            _ => assert!(s.poll_close().unwrap()),
+        }
+        assert!(s.retime_progress().is_none());
+        release.send(()).unwrap();
+        let start = Instant::now();
+        while s.retime.job.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            s.poll();
+            std::thread::yield_now();
+        }
+        assert!(s.comparison().is_none() && s.retime_error().is_none());
+        assert_eq!(s.can_undo(), action == 0);
+    }
+}
+
 #[test]
 fn real_demo_scan_only_publishes_a_comparison() {
     let mut s = demo();

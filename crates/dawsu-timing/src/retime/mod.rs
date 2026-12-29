@@ -57,9 +57,12 @@ fn check(cancel: &dyn Fn() -> bool) -> Result<(), String> {
 
 fn steady(times: &[f64], pinned: &[bool]) -> Vec<f64> {
     let mut result = times.to_vec();
+    // A red line may truncate a beat or suppress a click. Keep both
+    // endpoints of such a gap out of the surrounding tempo fits.
+    let interrupted = |i: usize| !(99.999999..=2000.000001).contains(&(times[i + 1] - times[i]));
     let mut start = 0;
     for (end, &fixed) in pinned.iter().enumerate().skip(1) {
-        if fixed {
+        if fixed || interrupted(end - 1) || (end + 1 < times.len() && interrupted(end)) {
             let period = (times[end] - times[start]) / (end - start) as f64;
             for (i, t) in result[start + 1..end].iter_mut().enumerate() {
                 *t = times[start] + period * (i + 1) as f64;
@@ -68,6 +71,20 @@ fn steady(times: &[f64], pinned: &[bool]) -> Vec<f64> {
         }
     }
     result
+}
+
+// The first line counts backwards. Compare the meter at zero and the
+// times it changes, independent of tempo lines and the number of clicks.
+fn meters(sheet: &Sheet, end: f64) -> impl Iterator<Item = (f64, u8)> {
+    let start = sheet.lines.partition_point(|line| line.time_ms <= 0.).saturating_sub(1);
+    let lines = &sheet.lines[start..];
+    lines.first().map(|line| (0., line.meter)).into_iter().chain(
+        lines
+            .windows(2)
+            .take_while(move |pair| pair[1].time_ms <= end)
+            .filter(|pair| pair[0].meter != pair[1].meter)
+            .map(|pair| (pair[1].time_ms, pair[1].meter)),
+    )
 }
 
 /// Run one fresh scan. Auto can choose a new count. The other methods keep
@@ -185,7 +202,11 @@ pub fn compare(
                 let note = if same {
                     "Same clicks as current."
                 } else if method == Method::Auto {
-                    "Fresh count."
+                    if !sheet.lines.is_empty() && meters(sheet, end).ne(meters(&candidate, end)) {
+                        "Fresh count. Changes beats per bar."
+                    } else {
+                        "Fresh count."
+                    }
                 } else if sheet.lines.is_empty() {
                     "Keeps Auto’s count."
                 } else {

@@ -8,9 +8,15 @@ pub(super) struct Preview {
     revision: u64,
     selected: bool,
     job: Option<Job<Comparison>>,
+    pending: Option<Request>,
     comparison: Option<Comparison>,
     error: Option<String>,
     transport: Option<Transport>,
+}
+
+struct Request {
+    range: Option<(f64, f64)>,
+    focus: Focus,
 }
 
 struct Transport {
@@ -33,35 +39,44 @@ impl Session {
             return Err("Wait for the export to finish.".into());
         }
         let doc = self.song.as_ref().ok_or("Open a song first.")?;
-        let clip = doc.source.clip.clone();
-        let sheet = doc.sheet.clone();
         self.retime.revision = doc.revision;
         self.retime.selected = range.is_some();
-        self.retime.job = Some(Job::start(move |signal| {
-            dawsu_timing::retime::compare(&sheet, &clip.samples, clip.channels, clip.sample_rate, range, focus, &|| signal.cancelled(), &|p| signal.progress(p))
-        }));
+        self.retime.pending = Some(Request { range, focus });
+        self.poll_retime();
         Ok(())
     }
 
     pub(super) fn poll_retime(&mut self) {
-        if self.retime.job.is_some() || self.retime.comparison.is_some() {
-            if self.song.as_ref().is_none_or(|d| d.revision != self.retime.revision) {
-                self.cancel_retime();
-                return;
-            }
-            if self.retime.transport.is_some() && !self.player.is_playing() {
-                self.stop_retime_audio();
-            }
-            match Job::take(&mut self.retime.job, false) {
-                Some(Ok(comparison)) => self.retime.comparison = Some(comparison),
-                Some(Err(e)) => self.retime.error = Some(e),
-                None => {}
-            }
+        if (self.retime_progress().is_some() || self.retime.comparison.is_some()) && self.song.as_ref().is_none_or(|d| d.revision != self.retime.revision) {
+            self.cancel_retime();
         }
+        if self.retime.transport.is_some() && !self.player.is_playing() {
+            self.stop_retime_audio();
+        }
+        // A cancelled job keeps its slot until the worker releases its PCM.
+        // Job::take suppresses even a result sent just before cancellation.
+        match Job::take(&mut self.retime.job, false) {
+            Some(Ok(comparison)) => self.retime.comparison = Some(comparison),
+            Some(Err(e)) => self.retime.error = Some(e),
+            None => {}
+        }
+        if self.retime.job.is_some() {
+            return;
+        }
+        let Some(Request { range, focus }) = self.retime.pending.take() else { return };
+        let Some(doc) = &self.song else { return };
+        let clip = doc.source.clip.clone();
+        let sheet = doc.sheet.clone();
+        self.retime.job = Some(Job::start(move |signal| {
+            dawsu_timing::retime::compare(&sheet, &clip.samples, clip.channels, clip.sample_rate, range, focus, &|| signal.cancelled(), &|p| signal.progress(p))
+        }));
     }
 
     pub fn retime_progress(&self) -> Option<f32> {
-        self.retime.job.as_ref().map(Job::fraction)
+        if self.retime.pending.is_some() {
+            return Some(0.);
+        }
+        self.retime.job.as_ref().filter(|j| !j.cancelled()).map(Job::fraction)
     }
 
     pub fn comparison(&self) -> Option<&Comparison> {
@@ -137,8 +152,9 @@ impl Session {
 
     pub fn cancel_retime(&mut self) {
         self.stop_retime_audio();
-        // Dropping the job signals cancellation and disconnects its private receiver,
-        // including any completed result queued before the next poll.
-        self.retime = Preview::default();
+        if let Some(job) = &self.retime.job {
+            job.cancel();
+        }
+        self.retime = Preview { job: self.retime.job.take(), ..Default::default() };
     }
 }

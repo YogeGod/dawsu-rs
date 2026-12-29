@@ -106,6 +106,7 @@ fn selected_auto_aligns_a_new_count_to_the_attacks_between_both_pins() {
     let result = compare(&sheet, &pcm, 1, 48000, Some((4225., 20775.)), Focus::All, &|| false, &|_| {}).unwrap();
     assert_eq!(result.range, (4500., 20500.));
     let auto = &result.choices[0];
+    assert_eq!(auto.note, "Fresh count.");
     assert_eq!(auto.stats.beats, 41);
     assert_eq!(auto.stats.matched, result.attacks.len());
     assert!(auto.stats.matched >= 40);
@@ -175,4 +176,74 @@ fn ambiguous_or_changing_passages_keep_the_original_phase() {
     assert_eq!(pinned_phase(&old, &raw, &window, &strikes, &|| true).unwrap_err(), CANCELLED);
     window.pinned[8] = true;
     assert!(!aligned(&raw, &strikes, &window));
+}
+
+#[test]
+fn auto_warns_before_replacing_a_mixed_meter() {
+    let mut pcm = vec![0f32; 16 * 16000];
+    for i in (0..pcm.len()).step_by(8000) {
+        pcm[i] = 1.;
+    }
+    let sheet = Sheet::new(vec![Line::new(0., 600., 4), Line::new(4800., 600., 3), Line::new(12000., 600., 4)]);
+    for range in [None, Some((2400., 14400.))] {
+        let result = compare(&sheet, &pcm, 1, 16000, range, Focus::All, &|| false, &|_| {}).unwrap();
+        let auto = &result.choices[0];
+        assert!(auto.sheet.is_some(), "{}", auto.note);
+        assert_eq!(auto.note, "Fresh count. Changes beats per bar.", "{range:?}");
+    }
+}
+
+#[test]
+fn meter_warning_tracks_entry_and_exit_only_in_playable_time() {
+    let passage = |entry, exit| Sheet::new(vec![Line::new(-500., 500., 4), Line::new(entry, 500., 3), Line::new(exit, 500., 4)]);
+    let old = passage(2000., 5000.);
+    let changed = |other: Sheet| meters(&old, 6000.).ne(meters(&other, 6000.));
+    assert!(changed(passage(2100., 5000.)));
+    assert!(changed(passage(2000., 4900.)));
+    assert!(!changed(Sheet::new(vec![
+        Line::new(-1000., 500., 5),
+        Line::new(-100., 400., 4),
+        Line::new(2000., 400., 3),
+        Line::new(3000., 300., 3),
+        Line::new(5000., 400., 4),
+        Line::new(6100., 400., 5),
+    ])));
+    assert!(meters(&passage(-250., 5000.), 6000.).ne(meters(&old, 6000.)));
+}
+
+#[test]
+fn selected_phase_recovers_from_any_regular_crop_bar_origin() {
+    let sheet = Sheet::new(vec![Line::new(500., 500., 4)]);
+    let window = region::window(&sheet, 25000., Some((4500., 20500.))).unwrap();
+    let old = sheet.beats(25000.);
+    let targets: Vec<_> = (0..=40).map(|i| 4500. + f64::from(i) * 400.).collect();
+    let attacks = hits(&targets);
+    for origin in [3730., 3330., 4130., 4530.] {
+        let project = |line| region::automatic(&sheet, &window, &[line], 25000., &|| false).unwrap().beats(25000.);
+        let raw = project(Line::new(origin, 400., 4));
+        let aligned = pinned_phase(&old, &raw, &window, &attacks, &|| false).unwrap();
+        assert_eq!(aligned, Some(Line::new(4500., 400., 4)), "origin {origin}");
+        let grid = project(aligned.unwrap());
+        let passage: Vec<_> = grid.iter().map(|b| b.time_ms).filter(|t| (4500.0..=20500.).contains(t)).collect();
+        assert_eq!(passage, targets);
+    }
+}
+
+#[test]
+fn steady_preserves_both_sides_of_reset_gaps() {
+    for gap in [50., 2050.] {
+        let reset = 1000. + gap;
+        let times = [0., 480., 1000., reset, reset + 520., reset + 1000.];
+        assert_eq!(steady(&times, &[true, false, false, false, false, true]), [0., 500., 1000., reset, reset + 500., reset + 1000.]);
+    }
+}
+
+#[test]
+fn steady_keeps_a_short_bar_reset_between_different_meters() {
+    let sheet = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1000., 500., 4), Line::new(1050., 500., 3)]);
+    let w = region::window(&sheet, 3050., None).unwrap();
+    let times = steady(&w.times, &w.pinned);
+    assert_eq!(times, w.times);
+    let projected = region::rebuild(&sheet, &w, &times, 3050., &|| false).unwrap();
+    assert_eq!(projected.lines, sheet.lines);
 }

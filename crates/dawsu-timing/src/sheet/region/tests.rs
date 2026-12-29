@@ -114,3 +114,153 @@ fn irregular_join_and_end_of_song() {
     let out = rebuild(&s, &w, &t, 4070., &|| false).unwrap();
     assert!(out.beats(4070.).iter().any(|b| b.time_ms == 1550. && b.index == 0));
 }
+
+#[test]
+fn unchanged_partial_beat_keeps_its_subdivisions() {
+    for mark in [None, Some(1250.), Some(1000. + 500. / 3. + 0.49)] {
+        let mut s = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1350., 500., 3)]);
+        if let Some(time_ms) = mark {
+            s.marks.push(Mark { time_ms, locked: true });
+        }
+        let w = window(&s, 9800., Some((500., 6350.))).unwrap();
+        let mut t = w.times.clone();
+        t[8] += 10.;
+        let out = rebuild(&s, &w, &t, 9800., &|| false).unwrap();
+        assert_eq!(out.lines[..2], s.lines);
+        assert_eq!(out.marks, s.marks);
+        assert_eq!(out.beats(9800.).iter().find(|x| x.time_ms == 1000.).unwrap().beat_ms, 500.);
+    }
+}
+
+#[test]
+fn restore_midbar_for_export_only_when_needed() {
+    for next in [4000., 4200., 4500., 7900.] {
+        let s = Sheet::new(vec![Line::new(0., 500., 4), Line::new(next, 410., 3)]);
+        let w = window(&s, 10000., Some((500., 3000.))).unwrap();
+        let mut t = w.times.clone();
+        for v in &mut t[1..5] {
+            *v += 12.;
+        }
+        let out = rebuild(&s, &w, &t, 10000., &|| false).unwrap();
+        assert!(out.lines.contains(&Line { omit_first_bar: true, ..Line::new(3000., 500., 4) }));
+        assert_eq!(out.lines.contains(&Line::new(4000., 500., 4)), next >= 4500.);
+        assert_eq!(out.lines.last(), s.lines.last());
+        let outside = |sheet: &Sheet| sheet.beats(10000.).into_iter().filter(|b| b.time_ms < 500. || b.time_ms >= 3000.).collect::<Vec<_>>();
+        assert_eq!(outside(&out), outside(&s));
+        let mut t = w.times.clone();
+        t[2] += 12.;
+        let out = rebuild(&s, &w, &t, 10000., &|| false).unwrap();
+        assert!(!out.lines.iter().any(|l| l.time_ms == 3000.));
+    }
+}
+
+#[test]
+fn fresh_count_cannot_relabel_a_marked_downbeat() {
+    for locked in [false, true] {
+        let mut s = grid();
+        s.apply(Edit::Downbeat { at_ms: 2000. }, &Analysis::default(), 9000.).unwrap();
+        if locked {
+            s.apply(Edit::Lock { at_ms: 2000. }, &Analysis::default(), 9000.).unwrap();
+        }
+        for range in [Some((0., 4000.)), None] {
+            let w = window(&s, 9000., range).unwrap();
+            assert!(automatic(&s, &w, &[Line::new(0., 400., 4)], 9000., &|| false).is_err());
+            assert!(automatic(&s, &w, &[Line::new(0., 250., 4)], 9000., &|| false).is_ok());
+        }
+    }
+}
+
+#[test]
+fn automatic_preserves_locked_meter_and_fraction() {
+    for time_ms in [2000., 250.49, 500. / 3. - 0.49] {
+        let mut s = grid();
+        s.marks.push(Mark { time_ms, locked: true });
+        for range in [None, Some((0., 4000.))] {
+            let w = window(&s, 9000., range).unwrap();
+            let line = if time_ms == 2000. { Line::new(0., 250., 3) } else { Line::new(0., 250., 4) };
+            assert!(automatic(&s, &w, &[line], 9000., &|| false).is_err());
+        }
+    }
+}
+
+#[test]
+fn fresh_count_after_an_unchanged_partial_beat_keeps_its_lock() {
+    let mut s = Sheet::new(vec![Line::new(0., 500., 4), Line::new(1350., 500., 3)]);
+    s.marks.push(Mark { time_ms: 1250., locked: true });
+    let w = window(&s, 9800., Some((0., 5850.))).unwrap();
+    let fresh = [Line::new(0., 500., 4), Line::new(1350., 250., 3)];
+    let out = automatic(&s, &w, &fresh, 9800., &|| false).unwrap();
+    assert_eq!(out.lines[..2], fresh);
+    assert_eq!(out.marks, s.marks);
+}
+
+#[test]
+fn first_period_change_does_not_export_display_beats() {
+    for start in [0., 477., 2000., -500.] {
+        let mut s = Sheet::new(vec![Line::new(start, 500., 4)]);
+        s.marks.push(Mark { time_ms: start.max(0.) + 2500., locked: true });
+        for range in [None, Some((0., 3500.))] {
+            let w = window(&s, 6000., range).unwrap();
+            let mut t = w.times.clone();
+            t[1] += 10.;
+            let out = rebuild(&s, &w, &t, 6000., &|| false).unwrap();
+            assert_eq!(out.lines[0].time_ms, start.min(0.) + start.max(0.) % 500.);
+            assert_eq!(out.marks, s.marks);
+        }
+    }
+}
+
+#[test]
+fn unchanged_playable_pickup_needs_no_extra_anchor() {
+    let s = Sheet::new(vec![Line::new(1750., 500., 4)]);
+    for range in [None, Some((750., 4750.))] {
+        let w = window(&s, 6000., range).unwrap();
+        let mut t = w.times.clone();
+        *t.iter_mut().find(|t| **t == 3750.).unwrap() += 10.;
+        let out = rebuild(&s, &w, &t, 6000., &|| false).unwrap();
+        assert_eq!(out.lines[0], s.lines[0]);
+        assert_eq!(out.beats(6000.)[..w.start + 2], s.beats(6000.)[..w.start + 2]);
+    }
+}
+
+#[test]
+fn whole_song_tail_only_restores_when_needed() {
+    let s = grid();
+    for end in [6000., 6495.] {
+        let w = window(&s, end, None).unwrap();
+        let mut t = w.times.clone();
+        t[11] += 10.;
+        let out = rebuild(&s, &w, &t, end, &|| false).unwrap();
+        assert_eq!(out.lines.last().unwrap().time_ms, if end == 6000. { 5510. } else { 6000. });
+        assert_eq!(out.beats(end).iter().filter(|x| x.time_ms >= 0. && x.time_ms <= end).count(), t.len());
+    }
+}
+
+#[test]
+fn changed_count_uses_anchor_phase_across_crop_origins() {
+    let s = Sheet::new(vec![Line::new(500., 500., 4)]);
+    for a in [4500., 5000.] {
+        let w = window(&s, 25000., Some((a, a + 16000.))).unwrap();
+        for offset in [0., 400., 800., 1200.] {
+            let out = automatic(&s, &w, &[Line::new(a + 30. - offset, 400., 4)], 25000., &|| false).unwrap();
+            let passage = out.beats(25000.).into_iter().filter(|b| b.time_ms >= a && b.time_ms <= a + 16000.).collect::<Vec<_>>();
+            assert_eq!(passage.len(), 41);
+            for (i, b) in passage.iter().enumerate() {
+                assert_eq!(b.index, (w.grid[w.start].index + i as u8) % 4);
+            }
+            assert!(!out.lines.iter().any(|l| l.time_ms == a + 830.));
+        }
+    }
+}
+
+#[test]
+fn shifted_crop_keeps_internal_short_bar_and_meter_reset() {
+    let s = Sheet::new(vec![Line::new(500., 500., 4)]);
+    let w = window(&s, 25000., Some((4500., 20500.))).unwrap();
+    let local = [Line::new(3730., 400., 4), Line::new(6530., 400., 4), Line::new(8530., 400., 3), Line::new(10930., 400., 4)];
+    let out = automatic(&s, &w, &local, 25000., &|| false).unwrap();
+    for line in &local[1..] {
+        assert!(out.lines.contains(line));
+    }
+    assert!(!out.lines.iter().any(|l| l.time_ms == 5330.));
+}

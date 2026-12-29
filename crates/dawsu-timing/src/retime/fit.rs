@@ -7,6 +7,7 @@ mod tests;
 // Search corrections in steps of 2 ms. Keep the fractional part of the original
 // clock, including at the pins. Both models use the same path search.
 const MID: usize = 17;
+const BEAT_MS: std::ops::RangeInclusive<f64> = 99.999999..=2000.000001;
 const N: usize = 2 * MID + 1;
 const UNREACHABLE: f64 = f64::NEG_INFINITY;
 
@@ -112,8 +113,7 @@ fn observations(method: Method, times: &[f64], hits: &[Attack], cancel: &dyn Fn(
         if method == Method::Tight {
             attach(times, &mut groups, hit);
         } else if hit.strength >= 0.16 {
-            // At most two intervals can reach this hit. Check the original
-            // snaps plus the full movement and match allowance.
+            // Check the original snaps plus the full movement and match allowance.
             let start = times.partition_point(|&t| t < last - 44.).saturating_sub(1);
             let mut used = false;
             for j in start..groups.len() {
@@ -145,7 +145,7 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
         || !pinned[0]
         || !pinned[n - 1]
         || !times[0].is_finite()
-        || times.windows(2).any(|p| !(99.999999..=2000.000001).contains(&(p[1] - p[0])))
+        || times.windows(2).any(|p| !(p[1] - p[0]).is_finite() || p[1] - p[0] < 1.)
     {
         return Err("Choose at least two complete beats with fixed ends".into());
     }
@@ -168,7 +168,10 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
             return Err("Cancelled".into());
         }
         let period = times[i + 1] - times[i];
-        let fixed = pinned[i + 1] || (group.is_empty() && groups[i + 1].is_empty());
+        // A red line can interrupt a beat or suppress the previous click.
+        // Freeze both endpoints and never score this gap as a tempo.
+        let interrupted = !BEAT_MS.contains(&period);
+        let fixed = pinned[i + 1] || interrupted || !BEAT_MS.contains(&(times[i + 2] - times[i + 1])) || (group.is_empty() && groups[i + 1].is_empty());
         let radius = if fixed { 0 } else { width };
         let mut back = [0u8; N * N];
         next.fill(UNREACHABLE);
@@ -200,7 +203,7 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
                 let b = shift(j);
                 let d = period + (b - a);
                 let change = (b - a) / period;
-                if change.abs() > cap || !(99.999999..=2000.000001).contains(&d) {
+                if change.abs() > cap || (!interrupted && !BEAT_MS.contains(&d)) {
                     continue;
                 }
                 let h = (2 * k).saturating_sub(j).min(N - 1);
@@ -211,7 +214,13 @@ pub(super) fn optimize(method: Method, times: &[f64], pinned: &[bool], hits: &[A
                     prev = peak;
                 }
                 back[j * N + k] = prev as u8;
-                let local = if method == Method::Tight { tight(group, times[i] + a, d, change) } else { flexible(group, times[i] + a, d, change) };
+                let local = if interrupted {
+                    0.
+                } else if method == Method::Tight {
+                    tight(group, times[i] + a, d, change)
+                } else {
+                    flexible(group, times[i] + a, d, change)
+                };
                 next[j * N + k] = value + local - 0.5 * center * (a * a + b * b);
             }
         }

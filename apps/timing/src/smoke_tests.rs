@@ -97,14 +97,7 @@ fn show_shifted_copy(h: &mut Harness<'_, TimingApp>, delta: f64) {
     s.set_shift(s.shift_ms + delta);
     h.run();
     h.get_by_label("Export...").click();
-    h.run();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while h.state().preview.as_ref().unwrap().impact.is_none() {
-        assert!(std::time::Instant::now() < deadline);
-        h.step();
-    }
-    let _ = h.state().preview.as_ref().unwrap().impact.as_ref().unwrap().as_ref().unwrap();
-    h.run();
+    wait_for_copy_preview(h);
 }
 
 #[test]
@@ -255,11 +248,15 @@ fn open_via_picker(profile: PathBuf, path: PathBuf, expected: [f64; 2]) -> Harne
     h
 }
 
-fn save_via_picker(h: &mut Harness<'_, TimingApp>, kind: shell::Pick, path: &std::path::Path, label: &str) {
-    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::S);
+fn wait_for_copy_preview(h: &mut Harness<'_, TimingApp>) {
     wait_for_ui(h, |app| app.preview.as_ref().is_some_and(|p| p.impact.is_some()));
     h.state().preview.as_ref().unwrap().impact.as_ref().unwrap().as_ref().unwrap();
     h.run();
+}
+
+fn save_via_picker(h: &mut Harness<'_, TimingApp>, kind: shell::Pick, path: &std::path::Path, label: &str) {
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::CTRL, Key::S);
+    wait_for_copy_preview(h);
     assert!(!h.get_by_label(label).accesskit_node().is_disabled());
     // Supply the native dialog's result without opening a window.
     h.state_mut().reply_to_picker(kind, path.to_owned());
@@ -365,7 +362,7 @@ fn failed_archive_keeps_metadata_until_the_same_path_is_reopened() {
     h.run();
     let source = h.state().session.song.as_ref().unwrap().source.clone();
     h.state_mut().open_preview();
-    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
+    wait_for_copy_preview(&mut h);
     let p = h.state_mut().preview.as_mut().unwrap();
     p.artist = "Retry artist".into();
     p.title = "Retry title".into();
@@ -386,9 +383,8 @@ fn failed_archive_keeps_metadata_until_the_same_path_is_reopened() {
     assert!(h.state().session.error.is_none(), "Dismiss left the export error active");
     assert!(h.query_by_label("Dismiss").is_none());
     h.get_by_label("Export...").click();
-    h.run();
+    wait_for_copy_preview(&mut h);
     assert!(h.state().preview.is_some(), "Export did not reopen the preview");
-    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
     let p = h.state().preview.as_ref().unwrap();
     assert_eq!((p.artist.as_str(), p.title.as_str()), ("Retry artist", "Retry title"));
     h.get_by_label("Close").click();
@@ -397,7 +393,7 @@ fn failed_archive_keeps_metadata_until_the_same_path_is_reopened() {
     wait_for_ui(&mut h, |app| app.session.song.as_ref().is_some_and(|doc| !Arc::ptr_eq(&source, &doc.source)));
     h.state_mut().session.cancel();
     h.state_mut().open_preview();
-    wait_for_ui(&mut h, |app| app.preview.as_ref().unwrap().impact.is_some());
+    wait_for_copy_preview(&mut h);
     let p = h.state().preview.as_ref().unwrap();
     assert_eq!((&p.artist, &p.title), (&source.artist, &source.title));
     drop(h);

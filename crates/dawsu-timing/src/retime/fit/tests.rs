@@ -101,3 +101,21 @@ fn full_velocity_budget_is_exclusive_to_flexible() {
     assert!(tight[1] - x[1] <= 19.2);
     assert!((flex[1] - 352.).abs() <= 5.);
 }
+
+#[test]
+fn interrupted_beats_keep_both_ends_and_allow_fitting_on_each_side() {
+    for gap in [1., 50., 2400.] {
+        let times: Vec<_> = (0..14).map(|i| i as f64 * 500. + if i > 6 { gap - 500. } else { 0. }).collect();
+        let hits: Vec<_> = times.iter().map(|&t| hit(t + 14., 1.)).collect();
+        let mut pinned = [false; 14];
+        pinned[0] = true;
+        pinned[13] = true;
+        for method in [Method::Tight, Method::Flexible] {
+            let fit = optimize(method, &times, &pinned, &hits, &|| false).unwrap();
+            assert_eq!(fit[6..=7], times[6..=7]);
+            for i in [3, 10] {
+                assert!((fit[i] - times[i] - 14.).abs() <= 5., "{method:?} {fit:?}");
+            }
+        }
+    }
+}
