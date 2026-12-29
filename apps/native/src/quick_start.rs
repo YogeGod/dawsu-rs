@@ -1,6 +1,8 @@
-//! Draws the Guided Tour and the Extended Deep-Dive Tour; `tour_catalog` holds their steps. The
-//! Guided Tour opens once by itself on the first opened map and cannot be skipped then; opened from
-//! Help, both can be closed.
+//! Draws the short introduction, the Guided Tour and the Extended Deep-Dive Tour. The introduction
+//! (`intro`) opens once by itself on the first opened map and cannot be skipped. The two tours
+//! (`tour_catalog` has their steps) open from Help and can be closed.
+
+pub(crate) mod intro;
 
 use crate::tour_catalog::{self, CardSide, TourKind, TourStage, TourStep};
 use crate::tour_targets;
@@ -22,6 +24,21 @@ pub fn should_auto_open(has_document: bool, show_home: bool, done: bool) -> bool
 
 fn done_marker(data_root: &std::path::Path) -> std::path::PathBuf {
     data_root.join("quick-start-done")
+}
+
+/// Remembers that the introduction is over. When that fails, the mapper hears that it comes again.
+fn write_done(data_root: &std::path::Path) {
+    let written = std::fs::create_dir_all(data_root)
+        .map_err(|e| e.to_string())
+        .and_then(|()| dawsu_foundation::safe_write::write_new(&done_marker(data_root), b"1").map_err(|e| e.to_string()));
+    if let Err(error) = written {
+        crate::toasts::show(crate::toasts::Input {
+            tone: "warning",
+            title: "Could not remember this".into(),
+            body: format!("The introduction will show again the next time you start dawsu!. {error}"),
+            ..Default::default()
+        });
+    }
 }
 
 /// Snapshot of user workspace/screen state saved before a tour stages panels/modes so finishing or
@@ -53,7 +70,7 @@ pub struct QuickStart {
     pub kind: TourKind,
     /// Active 1-based step, or `0` when closed.
     pub step: usize,
-    /// `true` on automatic first-run Guided Tour (un-skippable); `false` on Help re-open & Extended Tour.
+    /// `true` for the introduction on the first map (it cannot be skipped); `false` for the tours in Help.
     pub mandatory: bool,
     /// The one automatic first-run check has happened.
     checked: bool,
@@ -61,6 +78,8 @@ pub struct QuickStart {
     staged: Option<(TourKind, usize)>,
     /// Saved panel/workspace state captured on tour start and restored on finish.
     pub saved_layout: Option<SavedTourLayout>,
+    /// The screen and the Keysounds mode before the introduction.
+    pub(crate) intro_came_from: Option<(crate::overview_screen::Screen, bool)>,
 }
 
 impl QuickStart {
@@ -72,9 +91,9 @@ impl QuickStart {
         self.staged = None;
     }
 
-    /// Opens the 24-step Guided Tour in mandatory first-run mode (cannot be skipped or closed with `Esc`).
+    /// Opens the introduction (it cannot be skipped or closed with `Esc`).
     pub fn open_mandatory(&mut self) {
-        self.kind = TourKind::Guided;
+        self.kind = TourKind::Intro;
         self.step = 1;
         self.mandatory = true;
         self.staged = None;
@@ -95,7 +114,7 @@ impl QuickStart {
     /// Closed with automatic check already done so headless unit/smoke tests stay unobstructed.
     #[cfg(test)]
     pub(crate) fn without_auto_open() -> Self {
-        Self { kind: TourKind::Guided, step: 0, mandatory: false, checked: true, staged: None, saved_layout: None }
+        Self { kind: TourKind::Guided, step: 0, mandatory: false, checked: true, staged: None, saved_layout: None, intro_came_from: None }
     }
 
     /// Directly jumps to a `(kind, 1-based step)` in tests and screenshot capture.
@@ -108,14 +127,29 @@ impl QuickStart {
         self.staged = None;
     }
 
-    fn finish(&mut self, data_root: &std::path::Path, mark_guided_done: bool) {
-        if mark_guided_done {
-            let _ = dawsu_foundation::safe_write::write_new(&done_marker(data_root), b"1");
+    /// `mark_done`: the introduction does not come again after this.
+    fn finish(&mut self, data_root: &std::path::Path, mark_done: bool) {
+        if mark_done {
+            write_done(data_root);
         }
         self.step = 0;
         self.mandatory = false;
         self.staged = None;
     }
+}
+
+/// Takes the presses of `key` out of the frame, so nothing under the tour gets them. `true` for a
+/// new press: a key that stays down goes one step.
+fn take_press(input: &mut egui::InputState, key: egui::Key) -> bool {
+    let mut new = false;
+    input.events.retain(|event| match event {
+        egui::Event::Key { key: k, pressed: true, repeat, .. } if *k == key => {
+            new |= !*repeat;
+            false
+        }
+        _ => true,
+    });
+    new
 }
 
 /// Computes the four dark scrim rectangles surrounding `hole` inside `screen`.
@@ -203,10 +237,12 @@ fn paint_pointer_arrow(painter: &egui::Painter, card: Rect, hole: Rect, side: Ca
     painter.line_segment([tip, base_b], stroke);
 }
 
-/// Auto-opens the Guided Tour on first map load, renders the dimmed spotlight scrim + pointer card
-/// for either the Guided or Extended tour, and returns any layout transition for `editor_screen.rs`.
+/// Opens the introduction on the first map, renders the dimmed spotlight scrim + pointer card of
+/// the introduction or a tour, and returns any layout transition for `editor_screen.rs`.
 pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: bool, draw_key: Option<&str>, tour: &mut QuickStart) -> Option<TourTransition> {
-    if !tour.checked && tour.step == 0 && app.document().is_some() && !home && !app.first_launch() {
+    // Not over a question of the app: its keys would answer that too.
+    let asked = ctx.memory(|m| m.top_modal_layer().is_some());
+    if !tour.checked && !asked && tour.step == 0 && app.document().is_some() && !home && !app.first_launch() {
         tour.checked = true;
         if should_auto_open(true, false, done_marker(app.data_root()).is_file()) {
             tour.open_mandatory();
@@ -235,6 +271,8 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     let hole = raw_target
         .map(|r| r.expand(5.0).intersect(screen))
         .filter(|r| r.is_positive())
+        // The introduction waits in the middle until the difficulties are read.
+        .or_else(|| (tour.kind == TourKind::Intro).then_some(Rect::NOTHING))
         .unwrap_or_else(|| Rect::from_center_size(Pos2::new(screen.center().x, screen.top() + 72.0), vec2(120.0, 36.0)));
 
     // 1. Dimmed backdrop scrim with a bright spotlight cutout + input blocker over the whole editor.
@@ -256,13 +294,19 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     });
 
     let skippable = !tour.mandatory || tour.kind == TourKind::Extended;
-    let (kb_back, kb_next, kb_esc) = ctx.input(|i| {
-        (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight) || i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape))
+    let (kb_back, kb_next, kb_esc) = ctx.input_mut(|i| {
+        let mut take = |key| take_press(i, key);
+        let next = take(egui::Key::ArrowRight) | take(egui::Key::Enter);
+        (take(egui::Key::ArrowLeft), next, take(egui::Key::Escape))
     });
 
     let card_w = 384.0_f32.min((screen.width() - 28.0).max(260.0));
     let est_h = 186.0;
-    let (card_rect, resolved_side) = place_card(screen, hole, current.side, card_w, est_h);
+    let (card_rect, resolved_side) = if hole.is_positive() {
+        place_card(screen, hole, current.side, card_w, est_h)
+    } else {
+        (Rect::from_center_size(screen.center(), vec2(card_w, est_h)), current.side)
+    };
 
     let card_fill = p.panel;
     let card_stroke = Stroke::new(1.25, p.accent);
@@ -272,6 +316,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     let mut start_extended = false;
 
     let kicker = match tour.kind {
+        TourKind::Intro => format!("{} · {step} OF {total}", current.chapter.to_uppercase()),
         TourKind::Guided => format!("GUIDED TOUR · {} · {step} OF {total}", current.chapter.to_uppercase()),
         TourKind::Extended => format!("EXTENDED TOUR · {} · {step} OF {total}", current.chapter.to_uppercase()),
     };
@@ -324,7 +369,11 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                         go_back = true;
                     }
 
-                    let next_label = if last { "Finish tour" } else { "Next" };
+                    let next_label = match (last, tour.kind) {
+                        (false, _) => "Next",
+                        (true, TourKind::Intro) => "Finish",
+                        (true, _) => "Finish tour",
+                    };
                     let ng = ui.painter().layout_no_wrap(next_label.into(), crate::theme::semibold(12.0), p.accent_ink);
                     let (nr, next) = ui.allocate_exact_size(vec2(ng.size().x + 26.0, 30.0), Sense::click());
                     next.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, next_label));
@@ -369,13 +418,16 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
             });
         });
 
+    // Tab stays on the card: Enter on a button under it would press that one.
+    ctx.memory_mut(|m| m.set_modal_layer(card_area.response.layer_id));
+
     if raw_target.is_some() {
         let arrow_painter = ctx.layer_painter(card_area.response.layer_id);
         paint_pointer_arrow(&arrow_painter, card_area.response.rect, hole, resolved_side, card_fill, card_stroke);
     }
 
     if start_extended {
-        let _ = dawsu_foundation::safe_write::write_new(&done_marker(app.data_root()), b"1");
+        write_done(app.data_root());
         tour.open_extended();
         let next_steps = tour_catalog::steps_for(TourKind::Extended, draw_key);
         tour.staged = Some((TourKind::Extended, 1));
@@ -383,7 +435,8 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
         return Some(TourTransition::Stage(next_steps[0].stage));
     }
     if close_now {
-        tour.finish(app.data_root(), tour.kind == TourKind::Guided);
+        // Closed early: the introduction still comes with the first map.
+        tour.finish(app.data_root(), false);
         ctx.request_repaint();
         return Some(TourTransition::Finished);
     }
@@ -396,7 +449,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
     }
     if go_next {
         if last {
-            tour.finish(app.data_root(), tour.kind == TourKind::Guided);
+            tour.finish(app.data_root(), tour.kind != TourKind::Extended);
             ctx.request_repaint();
             return Some(TourTransition::Finished);
         }

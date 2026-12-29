@@ -1,6 +1,6 @@
 # Guided Tour — Every Button & Mode in dawsu!
 
-This 24-step walkthrough matches the exact in-app **Guided Tour** shown on your first map (covering Hitsounds, Drums, and Keysounds; re-openable anytime via **Help → Quick start tour**).
+This 24-step walkthrough matches the in-app tour in **Help → Quick start tour**, which covers Hitsounds, Drums, and Keysounds. The tour is optional, and you can close it at any step. Your first map only shows a three-step introduction.
 
 Want the full deep dive across every screen, tab, and workflow? See the **[32-Step Extended Deep-Dive Tour](Extended-Tour.md)**.
 

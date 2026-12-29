@@ -151,6 +151,13 @@ impl Application {
         self.bump_view_revision();
     }
 
+    /// Whether the preview has the sound the lane at `lane_row` plays now.
+    pub fn media_preview_plays_lane(&self, lane_row: usize) -> bool {
+        let lane = self.document().and_then(|d| d.composer.lanes.get(lane_row));
+        let now = lane.and_then(|lane| self.listen_clip_for_lane(lane));
+        now.map(Arc::as_ptr) == self.playback.media_preview.active_clip.as_ref().map(Arc::as_ptr)
+    }
+
     /// Requests non-blocking background preview decode (and optional playback) for an audio file.
     pub fn request_media_preview_file(&mut self, key: String, label: String, path: PathBuf, metadata: Option<AudioFileMetadata>, auto_play: bool) {
         self.playback.media_preview.cancel_pending_job();

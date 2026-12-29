@@ -1,3 +1,4 @@
+mod named_backing;
 mod pointer;
 mod strokes;
 mod target;
@@ -13,6 +14,14 @@ use dawsu_hitsounding::LaneSource;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use target::{SamplesRowTarget, resolve_volume_lanes};
+
+/// The sound to put on a lane: the unsaved one of the map, else the picked file.
+fn stage(unsaved: Option<crate::unsaved_sample::UnsavedSample>, source: &Path) -> Result<crate::lane_edit::StagedSample, String> {
+    match unsaved {
+        Some(unsaved) => unsaved.staged(),
+        None => crate::lane_edit::stage_sample_source(source).map(|(ext, bytes, clip)| crate::lane_edit::StagedSample { ext, bytes, clip }),
+    }
+}
 
 impl Application {
     pub fn set_lane_layout(&mut self, mut layout: LaneLayout) -> Result<(), String> {
@@ -141,7 +150,11 @@ impl Application {
         let d = self.doc_session.document.as_ref().expect("checked above");
 
         let root = d.path.parent().ok_or("Missing mapset folder")?;
-        let source = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
+        let unsaved = self.unsaved_from(source)?;
+        let source = match &unsaved {
+            Some(_) => source.to_path_buf(),
+            None => source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?,
+        };
         let raw_ext = source
             .extension()
             .and_then(|ext| ext.to_str())
@@ -154,7 +167,11 @@ impl Application {
             LaneSource::File(name) => safe_child(root, name).ok(),
             LaneSource::Skin => None,
         };
-        if single && raw_ext != "flac" && file_path(&primary_lane).as_ref() == Some(&source) {
+        let plays_source = |lane: &SampleIdentity| match &unsaved {
+            Some(unsaved) => unsaved.lane == *lane,
+            None => file_path(lane).as_ref() == Some(&source),
+        };
+        if single && raw_ext != "flac" && plays_source(&primary_lane) {
             return Ok(());
         }
         let in_drums_mode = self.editor_view.drum_row_groups.is_some();
@@ -167,20 +184,20 @@ impl Application {
             if single
                 && raw_ext != "flac"
                 && primary_lane == target_lane
-                && file_path(&target_lane).as_ref() == Some(&source)
-                && d.pending.get(&target_file).is_none()
+                && plays_source(&target_lane)
+                && (unsaved.is_some() || d.pending.get(&target_file).is_none())
             {
                 return Ok(());
             }
-            let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
-            let target_name = format!("{}.{ext}", crate::lane_name(&target_lane));
+            let staged = stage(unsaved, &source)?;
+            let target_name = format!("{}.{}", crate::lane_name(&target_lane), staged.ext);
             let before_snap = crate::document::SlotOverwriteSnapshot {
                 name: target_name.clone(),
                 lane: target_lane.clone(),
                 pending: self.doc_session.document.as_ref().and_then(|d| d.pending.get(&target_name).cloned()),
                 clip: self.clip_for_lane(&target_lane).cloned(),
             };
-            let replacement = self.stage_backing_in_slot(&target_lane, crate::lane_edit::StagedSample { ext, bytes, clip })?;
+            let replacement = self.stage_backing_in_slot(&target_lane, staged)?;
             let after_snap = crate::document::SlotOverwriteSnapshot {
                 name: target_name,
                 lane: replacement.clone(),
@@ -219,7 +236,7 @@ impl Application {
             self.bump_view_revision();
             return Ok(());
         }
-        let existing = (raw_ext != "flac" && source.starts_with(root))
+        let existing = (raw_ext != "flac" && (unsaved.is_some() || source.starts_with(root)))
             .then(|| {
                 hits.lanes().iter().find(|candidate| {
                     let lane = &candidate.identity;
@@ -236,7 +253,7 @@ impl Application {
                         && (lane == logical || hits.lane_slot(lane).is_none())
                         && !hits.lane_slots().any(|(_, slot)| slot == lane)
                         && !hits.moments().iter().any(|moment| moment.hits().any(|used| used == lane))
-                        && file_path(lane).as_ref() == Some(&source)
+                        && plays_source(lane)
                 })
             })
             .flatten()
@@ -244,8 +261,11 @@ impl Application {
         let replacement = if let Some(lane) = existing {
             lane
         } else {
-            let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&source)?;
-            self.stage_backing(&primary_lane, crate::lane_edit::StagedSample { ext, bytes, clip })?
+            let staged = stage(unsaved, &source)?;
+            match source.file_stem().and_then(|stem| stem.to_str()) {
+                Some(stem) if matches!(primary_lane, SampleIdentity::File(_)) => self.stage_backing_named(stem, staged)?,
+                _ => self.stage_backing(&primary_lane, staged)?,
+            }
         };
         self.swap_member_lanes(&member_lanes, &replacement);
         let composer = &self.doc_session.document.as_ref().expect("open document").composer;
@@ -268,23 +288,37 @@ impl Application {
         groups: Option<&crate::drum_view::DrumRowGroups>,
     ) -> Result<SampleIdentity, String> {
         let member_lanes = self.lane_members(lane_row, groups)?;
-        let doc = self.document().ok_or("Open a difficulty first.")?;
-        let primary = &member_lanes[0];
-        if member_lanes.len() == 1
-            && let Some(dawsu_hitsounding::LaneSource::File(name)) = doc.composer.hitsounds().lane(primary).map(|lane| &lane.source)
-        {
-            let same = if let Some(file) = doc.pending.get(name) {
-                file.sha256 == dawsu_foundation::digest::sha256_hex(&staged.bytes)
-            } else {
-                doc.path.parent().and_then(|root| crate::safe_child(root, name).ok()).is_some_and(|path| {
-                    std::fs::metadata(&path).is_ok_and(|m| m.len() == staged.bytes.len() as u64) && std::fs::read(path).is_ok_and(|bytes| bytes == staged.bytes)
-                })
-            };
-            if same {
-                return Ok(primary.clone());
-            }
+        if member_lanes.len() == 1 && self.lane_plays_bytes(&member_lanes[0], &staged.bytes) {
+            return Ok(member_lanes[0].clone());
         }
-        self.replace_members(&member_lanes, staged)
+        self.replace_members(&member_lanes, staged, None)
+    }
+
+    /// `replace_lane_with_staged` for an edited version of the sound the lane has: a file row keeps
+    /// the name of that sound.
+    pub(crate) fn replace_lane_with_edited(
+        &mut self,
+        lane_row: usize,
+        staged: crate::lane_edit::StagedSample,
+        groups: Option<&crate::drum_view::DrumRowGroups>,
+    ) -> Result<SampleIdentity, String> {
+        let member_lanes = self.lane_members(lane_row, groups)?;
+        if member_lanes.len() == 1 && self.lane_plays_bytes(&member_lanes[0], &staged.bytes) {
+            return Ok(member_lanes[0].clone());
+        }
+        let name = self.version_stem(&member_lanes[0]);
+        self.replace_members(&member_lanes, staged, name)
+    }
+
+    fn lane_plays_bytes(&self, lane: &SampleIdentity, bytes: &[u8]) -> bool {
+        let Some(doc) = self.document() else { return false };
+        let Some(LaneSource::File(name)) = doc.composer.hitsounds().lane(lane).map(|lane| &lane.source) else { return false };
+        if let Some(file) = doc.pending.get(name) {
+            return file.sha256 == dawsu_foundation::digest::sha256_hex(bytes);
+        }
+        doc.path.parent().and_then(|root| safe_child(root, name).ok()).is_some_and(|path| {
+            std::fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) && std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes)
+        })
     }
 
     /// Replaces the lane at `lane_row` with a new version of its sound that has the Mixer's fader or
@@ -297,15 +331,25 @@ impl Application {
     ) -> Result<SampleIdentity, String> {
         let member_lanes = self.lane_members(lane_row, groups)?;
         let old: Vec<_> = member_lanes.iter().map(|lane| self.lane_plays(lane)).collect();
-        let replacement = self.replace_members(&member_lanes, staged)?;
+        let name = self.version_stem(&member_lanes[0]);
+        let replacement = self.replace_members(&member_lanes, staged, name)?;
         self.remember_versions(old, self.lane_plays(&replacement));
         Ok(replacement)
     }
 
-    fn replace_members(&mut self, member_lanes: &[SampleIdentity], staged: crate::lane_edit::StagedSample) -> Result<SampleIdentity, String> {
+    /// `name` is what the new file of a file row is called; without it the file gets a made-up name.
+    fn replace_members(
+        &mut self,
+        member_lanes: &[SampleIdentity],
+        staged: crate::lane_edit::StagedSample,
+        name: Option<String>,
+    ) -> Result<SampleIdentity, String> {
         let model = self.document().ok_or("Open a difficulty first.")?.composer.hitsounds();
         let logical = model.lane_slot(&member_lanes[0]).unwrap_or(&member_lanes[0]).clone();
-        let replacement = self.stage_backing_with_policy(&logical, staged, true)?;
+        let replacement = match name.filter(|_| matches!(logical, SampleIdentity::File(_))) {
+            Some(stem) => self.stage_backing_named(&stem, staged)?,
+            None => self.stage_backing_with_policy(&logical, staged, true)?,
+        };
         self.swap_member_lanes(member_lanes, &replacement);
         Ok(replacement)
     }
@@ -368,7 +412,7 @@ impl Application {
                         }
                     }
                 }
-                hits.set_lane_hidden(sec, true);
+                hits.hide_lane_by_hand(sec);
             }
         });
         composer.selected.replace(selected);

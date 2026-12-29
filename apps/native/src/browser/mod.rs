@@ -19,8 +19,8 @@ use crate::browser_preview::PreviewFooterState;
 use crate::browser_table::{DragContext, RowData, TableEvent, TableState};
 use dawsu_application::browser_query::BrowserFilters;
 use dawsu_application::media_facets::{Role, RoleSource};
-use dawsu_application::media_pool::{AudioCodec, MediaLocation, resolve_importable_sample};
-use dawsu_application::media_pool_query::MediaQuery;
+use dawsu_application::media_pool::{AudioCodec, MediaLocation};
+use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection};
 use dawsu_application::media_pool_wave::MAX_MEDIA_POOL_FILES;
 use dawsu_application::sample_tags::TagsState;
 use dawsu_application::sample_trim::ImportSource;
@@ -108,8 +108,8 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
 pub fn apply_drop(app: &mut Application, browser: &mut Browser, map: &Path, drop: SampleDrop) -> Result<(), String> {
     match drop {
         SampleDrop::Mapset { lane, path } => {
-            let canonical = resolve_importable_sample(app, &MediaLocation::Mapset, &path)?;
-            dawsu_application::presentation::assign_sample(app, map, &lane, canonical, false)
+            let source = actions::import_source(app, &MediaLocation::Mapset, &path)?;
+            dawsu_application::presentation::assign_sample(app, map, &lane, source.path, false)
         }
         SampleDrop::Library { lane, root, path } => {
             let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, &root)?;
@@ -161,6 +161,46 @@ pub(crate) struct ListView {
     scroll_to_row: Option<usize>,
     scroll_offset_y: f32,
     viewport_h: f32,
+    /// A new search or filter: the next rows show from the top, and no row keeps the keyboard.
+    to_top: bool,
+}
+
+impl ListView {
+    fn scroll_to_top(&mut self) {
+        *self = Self { to_top: true, viewport_h: self.viewport_h, ..Self::default() };
+    }
+}
+
+/// After a change of the search or a filter: both lists start at the top again. A new search text
+/// also drops the picked file and its sound, so Add and Assign never mean a file of the search
+/// before. Files collected with Ctrl or Shift stay picked. A new sort order changes none of this.
+pub(crate) fn note_new_query(app: &mut Application, state: &mut Browser) {
+    let (query, filters) = &state.seen;
+    if *query == state.query && *filters == state.filters {
+        return;
+    }
+    let new_text = query.search.trim() != state.query.search.trim();
+    let same_order = MediaQuery { sort_column: state.query.sort_column, sort_direction: state.query.sort_direction, ..query.clone() };
+    if *query != same_order {
+        state.name_order = state.query.sort_column == SortColumn::Name && state.query.sort_direction == SortDirection::Asc;
+    }
+    if same_order != state.query || *filters != state.filters {
+        state.docked.scroll_to_top();
+        state.wide.scroll_to_top();
+        state.confirm_delete_mapset = None;
+    }
+    state.seen = (state.query.clone(), state.filters.clone());
+    if new_text {
+        state.selected_key = None;
+        state.primary_index = None;
+        state.selection_anchor = None;
+        if state.selected_keys.len() < 2 {
+            state.selected_keys.clear();
+            state.visible_picks = 0;
+            state.missing_pick = false;
+        }
+        app.cancel_media_preview();
+    }
 }
 
 #[derive(Default)]
@@ -186,6 +226,16 @@ pub struct Browser {
     pub(crate) watch: dawsu_application::media_pool::FolderWatch,
     pub(crate) last_mapset_stamp: Option<(PathBuf, u64)>,
     pub(crate) source: Option<state::SourceCache>,
+    /// The place the last frame asked for; `source` can still be the one before.
+    pub(crate) wanted: Option<state::SourceKey>,
+    /// The search and filters the lists were last reset for.
+    pub(crate) seen: (MediaQuery, BrowserFilters),
+    /// Name ascending was chosen explicitly. The initial Name order puts exact search matches first.
+    pub(crate) name_order: bool,
+    /// Puts the cursor in the docked search field on the next frame.
+    pub(crate) focus_search: bool,
+    /// Add lane opened this library for this document. Changing places or reopening ends the visit.
+    pub(crate) adding: Option<u64>,
     pub(crate) source_gen: u64,
     pub(crate) query_cache: Option<state::QueryCache>,
     #[cfg(test)]
@@ -217,8 +267,13 @@ pub struct Browser {
 }
 
 impl Browser {
+    fn adding_lanes(&self, app: &Application) -> bool {
+        self.adding == Some(app.document_generation()) && matches!(self.location, MediaLocation::HitsoundLibrary)
+    }
+
     pub(crate) fn switch_location(&mut self, next: MediaLocation) {
         self.location = next;
+        self.adding = None;
         self.selected_key = None;
         self.selected_keys.clear();
         self.visible_picks = 0;
@@ -235,6 +290,11 @@ impl Browser {
         self.docked = ListView::default();
         self.wide = ListView::default();
         self.tree_expanded.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn docked_offset(&self) -> f32 {
+        self.docked.scroll_offset_y
     }
 
     #[cfg(test)]
@@ -261,7 +321,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
         kit_switch(ui, state, scene);
         entry_ui::show(ui, app, state, place.root.as_deref());
-        search_row(ui, state, false);
+        let focus = std::mem::take(&mut state.focus_search);
+        search_row(ui, state, focus);
         if state.filters_open {
             crate::browser_filters::show(ui, &mut state.query);
         }
@@ -294,6 +355,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 /// Measure the footer from the bottom before allocating the virtual list. On very short
 /// screens the outer scroll area keeps the last row of actions reachable.
 fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, place: &state::Place, wide: bool) {
+    // The search field and filters above may have changed this frame.
+    note_new_query(app, state);
     let h = ui.available_height();
     // The largest stacked footer uses 274 points, plus a table and its 10-point gap.
     let min_height = if state.confirm_delete_mapset.is_some() { 470. } else { 364. };
@@ -456,9 +519,11 @@ pub(crate) fn list(
         }
         return None;
     }
+    let live = state::rows_current(app, state);
     let truncated = source.truncated;
     let budget = if truncated { budget - 18.0 } else { budget };
     let display_names = &source.names;
+    let adding = state.adding_lanes(app);
     let view = if wide { &mut state.wide } else { &mut state.docked };
     let focused = if wide { &mut state.window_row_focused } else { &mut state.row_focused };
     let event = crate::browser_table::show(
@@ -478,9 +543,12 @@ pub(crate) fn list(
             scroll_to_row: &mut view.scroll_to_row,
             scroll_offset_y: &mut view.scroll_offset_y,
             viewport_h: &mut view.viewport_h,
+            to_top: &mut view.to_top,
+            live,
             row_focused: focused,
             wide,
             data: RowData {
+                adding,
                 facets: &source.facets,
                 tags: &cache.tags,
                 roles: &cache.result.roles,
@@ -542,11 +610,11 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let secondary = if selected_count > 1 {
         facets_ui::group_label(selected_count, state.auto_fit_pack)
     } else if !matches!(state.location, MediaLocation::Mapset) || selected.as_ref().is_some_and(|s| s.flac) || key.is_none() {
-        "Add lane".into()
+        format!("Add {}", file.unwrap_or("lane"))
     } else if state.source.as_ref().is_some_and(|s| key.is_some_and(|k| s.lane_rows.contains_key(k))) {
         "Show lane".into()
     } else {
-        "Add or show lane".into()
+        format!("Add or show {}", file.unwrap_or("lane"))
     };
     let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
     let tags_ready = state.services.tags.as_ref().is_some_and(|t| t.state() == TagsState::Ready);
@@ -591,7 +659,19 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
 
         notes,
     };
-    if let Some(action) = crate::browser_preview::show(ui, preview_snap.as_ref(), footer) {
+    let card = if selected_count == 1
+        && matches!(state.location, MediaLocation::Mapset)
+        && let Some(row) = key.and_then(|key| state::lane_row(app, state, key))
+        && let Some(doc) = app.document()
+        && doc.composer.hitsounds().lane_slots().any(|(_, slot)| slot == &doc.composer.lanes[row])
+    {
+        crate::browser_preview::show_replaced
+    } else if state.adding_lanes(app) {
+        crate::browser_preview::show_add_first
+    } else {
+        crate::browser_preview::show
+    };
+    if let Some(action) = card(ui, preview_snap.as_ref(), footer) {
         actions::handle_preview_action(app, scene, state, action);
     }
 }

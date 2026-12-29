@@ -170,3 +170,150 @@ fn the_closed_hint_stays_closed_after_a_restart() {
     let again = Application::headless_persistent(data);
     assert!(again.preferences().sample_browser_hint_seen, "the closed hint is saved");
 }
+
+/// Draws until the library's rows and the tags file are in, then leaves the workers unawaited.
+fn settle(ctx: &egui::Context, app: &mut Application, browser: &mut Browser, rows: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while browser.cached_row_count() != rows
+        || browser.services.tags.as_ref().is_none_or(|t| t.state() != dawsu_application::sample_tags::TagsState::Ready)
+        || browser.jobs.busy()
+    {
+        draw(ctx, app, browser);
+        assert!(std::time::Instant::now() < deadline, "the list never filled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    draw(ctx, app, browser);
+    browser.jobs.no_wait = true;
+}
+
+fn event(app: &mut Application, browser: &mut Browser, ev: TableEvent) {
+    let root = dawsu_application::media_pool::resolve_location_root(app, &browser.location).unwrap();
+    actions::handle_table_event(app, None, browser, Some(&root), "", ev);
+}
+
+#[test]
+fn rows_of_the_last_search_do_nothing_until_the_new_ones_are_in() {
+    let (scratch, mut app, mut browser) = browser_on_library("browser-stale-rows", ["kick.wav", "snare_tight.wav", "whistle.wav"]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app, &mut browser, 3);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    for (search, want) in [("kick", "kick.wav"), ("snare", "snare_tight.wav"), ("whistle", "whistle.wav"), ("kick", "kick.wav")] {
+        browser.query.search = search.into();
+        let held = browser.selected_keys.clone();
+        for ev in [TableEvent::Pick { idx: 0, ctrl: false, shift: false }, TableEvent::MoveFocus(0), TableEvent::Assign(0), TableEvent::DeleteMapset(0)] {
+            event(&mut app, &mut browser, ev);
+            assert_eq!(browser.selected_keys, held, "{search}: an old row was picked");
+        }
+        loop {
+            draw(&ctx, &mut app, &mut browser);
+            event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+            assert!(browser.selected_key.as_deref().is_none_or(|k| k == want), "{search}: picked {:?}", browser.selected_key);
+            if browser.selected_key.is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the new rows never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // A rescan that began before the search changed brings rows of the old search.
+    browser.query.search.clear();
+    while browser.cached_row_count() != 3 || browser.jobs.busy() {
+        draw(&ctx, &mut app, &mut browser);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::fs::remove_file(scratch.path("library/kick.wav")).unwrap();
+    let root = scratch.path("library");
+    browser.services.pool.as_ref().unwrap().refresh(root);
+    for i in 0.. {
+        browser.query.search = if i % 2 == 0 { "snare".into() } else { "whistle".into() };
+        draw(&ctx, &mut app, &mut browser);
+        event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+        assert!(browser.selected_key.as_ref().is_none_or(|k| k.contains(&browser.query.search)), "{} gave {:?}", browser.query.search, browser.selected_key);
+        if browser.source.as_ref().unwrap().entries.as_slice().len() == 2 && i > 20 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the rescan never landed");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    // The library folder changed under the shown rows: the same name there is another file.
+    let other = scratch.path("other");
+    std::fs::create_dir_all(&other).unwrap();
+    while browser.cached_row_count() != 1 || browser.jobs.busy() {
+        draw(&ctx, &mut app, &mut browser);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    browser.selected_key = None;
+    browser.selected_keys.clear();
+    app.update_preferences(|p| p.hitsound_library = Some(other));
+    event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+    assert!(browser.selected_key.is_none(), "a row of the old folder was picked");
+}
+
+#[test]
+fn explicitly_sorting_by_name_takes_precedence_over_a_search_match() {
+    use dawsu_application::media_pool_query::SortColumn;
+    let (_scratch, mut app, mut browser) = browser_on_library("browser-sort-order", ["a_kick.wav", "kick.wav", "kick2.wav"]);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app, &mut browser, 3);
+    browser.jobs.no_wait = false;
+    browser.query.search = "kick".into();
+    for (sort, first) in [(false, "kick.wav"), (true, "kick2.wav"), (true, "a_kick.wav")] {
+        if sort {
+            browser.query.toggle_sort(SortColumn::Name);
+        }
+        draw(&ctx, &mut app, &mut browser);
+        event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+        assert_eq!(browser.selected_key.as_deref(), Some(first));
+    }
+}
+
+#[test]
+fn a_new_search_drops_the_old_pick_and_its_sound_but_keeps_a_multi_selection() {
+    let (_scratch, mut app, mut browser) = browser_on_library("browser-new-search", ["kick.wav", "kick_whistle.wav", "snare.wav"]);
+    app.update_preferences(|p| p.media_auto_play = true);
+    let ctx = egui::Context::default();
+    settle(&ctx, &mut app, &mut browser, 3);
+    browser.jobs.no_wait = false;
+    event(&mut app, &mut browser, TableEvent::Pick { idx: 1, ctrl: false, shift: false });
+    assert_eq!(browser.selected_key.as_deref(), Some("kick_whistle.wav"));
+    assert!(app.media_preview_snapshot().is_some_and(|s| s.loading || s.playing));
+
+    // The whistle is in the new result too, lower down: Add must not still mean it.
+    browser.query.search = "kick".into();
+    draw(&ctx, &mut app, &mut browser);
+    assert_eq!(browser.cached_row_count(), 2);
+    assert_eq!((browser.selected_key.as_deref(), browser.selected_keys.len()), (None, 0), "the pick of the last search is gone");
+    assert!(app.media_preview_snapshot().is_none_or(|s| !s.loading && !s.playing), "its sound stops");
+
+    // A redraw, a favorite or a new sort is no new search.
+    event(&mut app, &mut browser, TableEvent::Pick { idx: 1, ctrl: false, shift: false });
+    browser.query.sort_direction = dawsu_application::media_pool_query::SortDirection::Desc;
+    draw(&ctx, &mut app, &mut browser);
+    assert_eq!(browser.selected_key.as_deref(), Some("kick_whistle.wav"));
+
+    // Files collected with Ctrl stay, and nothing plays by itself when they show again.
+    event(&mut app, &mut browser, TableEvent::Pick { idx: 1, ctrl: true, shift: false });
+    assert_eq!(browser.selected_keys.len(), 2);
+    browser.query.search = "snare".into();
+    draw(&ctx, &mut app, &mut browser);
+    assert_eq!((browser.selected_key.as_deref(), browser.visible_picks), (None, 0));
+    browser.query.search.clear();
+    draw(&ctx, &mut app, &mut browser);
+    assert_eq!((browser.selected_keys.len(), browser.visible_picks), (2, 2));
+    assert!(app.media_preview_snapshot().is_none_or(|s| !s.playing));
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while app.media_preview_snapshot().is_some_and(|s| s.loading) {
+        app.poll();
+        assert!(std::time::Instant::now() < deadline);
+    }
+    assert!(app.media_preview_snapshot().is_none_or(|s| !s.playing), "typing never starts a sound");
+
+    // No match: nothing to add.
+    browser.query.search = "no such file".into();
+    draw(&ctx, &mut app, &mut browser);
+    assert_eq!(browser.cached_row_count(), 0);
+    event(&mut app, &mut browser, TableEvent::Pick { idx: 0, ctrl: false, shift: false });
+    assert!(browser.selected_key.is_none());
+}

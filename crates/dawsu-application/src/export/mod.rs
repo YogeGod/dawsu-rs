@@ -9,6 +9,7 @@ mod osz;
 pub(crate) mod published;
 mod slot;
 pub(crate) mod transaction;
+mod unsaved_source;
 pub(crate) mod volume_curves;
 
 #[allow(unused_imports)]
@@ -75,8 +76,10 @@ mod tests {
     mod last_export_tests;
     mod left_out_tests;
     mod osz_tests;
+    mod sample_notes_tests;
     mod slider_start_tests;
     mod transaction_tests;
+    mod unsaved_source_tests;
 
     fn wait_main(app: &mut Application) {
         // A Direct write's clean-up reports after the write, from its worker.

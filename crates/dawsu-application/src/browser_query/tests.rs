@@ -202,3 +202,38 @@ fn facets_tree_and_query_each_answer_quickly_at_the_file_cap() {
         }
     }
 }
+
+/// Searching "kick" listed the claps and whistles of a kick folder before `Kick.wav`.
+#[test]
+fn a_plain_search_lists_the_named_file_before_folder_and_alias_matches() {
+    let mut titled = entry("Pack/drum-hitnormal.wav", 100.0);
+    titled.file_name = "Kick - drum-hitnormal.wav".into();
+    let lib = vec![
+        entry("Kick Kit/drum-hitclap.wav", 100.0),
+        entry("Kick Kit/drum-hitwhistle.wav", 100.0),
+        entry("Other/BD_hard.wav", 100.0),
+        entry("Other/Kick.wav", 300.0),
+        entry("Other/kick_punchy.wav", 200.0),
+        entry("Other/a_kick.wav", 50.0),
+        titled,
+    ];
+    let facets = build_facets(&lib, "Hitsounds");
+    let run = |media: &MediaQuery| {
+        let r = query_browser(&lib, &facets, media, &BrowserFilters::default(), &HashMap::new(), None, 0);
+        r.rows.iter().map(|row| lib[row.entry_index].rel_path.rsplit('/').next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let search = |s: &str| MediaQuery { search: s.into(), ..Default::default() };
+    let kick = run(&search(" kick "));
+    assert_eq!(kick[..2], ["Kick.wav", "kick_punchy.wav"], "the exact name, then names that start with it");
+    assert_eq!(kick[2..4], ["a_kick.wav", "drum-hitnormal.wav"], "then names and instruments with it inside");
+    assert_eq!(kick[4..], ["BD_hard.wav", "drum-hitclap.wav", "drum-hitwhistle.wav"], "folder and alias matches stay, last");
+    assert_eq!(run(&search("KICK.WAV"))[0], "Kick.wav", "the whole file name counts as exact");
+
+    // A picked order, a path and a wildcard keep the order they had.
+    let sorted = MediaQuery { sort_column: SortColumn::Length, ..search("kick") };
+    assert_eq!(run(&sorted)[0], "a_kick.wav");
+    let down = MediaQuery { sort_direction: SortDirection::Desc, ..search("kick") };
+    assert_eq!(run(&down)[0], "kick_punchy.wav");
+    assert_eq!(run(&search("Kick Kit/")), ["drum-hitclap.wav", "drum-hitwhistle.wav"]);
+    assert_eq!(run(&search("*kick*")), ["a_kick.wav", "drum-hitnormal.wav", "Kick.wav", "kick_punchy.wav"]);
+}

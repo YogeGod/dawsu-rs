@@ -81,6 +81,14 @@ pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     parts
 }
 
+/// Why some hits are not copied, for the open row. A difficulty with fewer objects is no mistake.
+pub(super) fn no_object(hits: &HitCounts) -> Option<String> {
+    let count = |n: usize| crate::start::grouped(n);
+    let (has, is) = if hits.no_object == 1 { ("has", "is") } else { ("have", "are") };
+    let (part, all) = (count(hits.no_object), counted(hits.total(), "hit", "hits"));
+    (hits.no_object > 0).then(|| format!("{part} of {all} {has} no object in this difficulty and {is} not copied. That is normal when it has fewer objects."))
+}
+
 /// "12 changes of yours kept"
 pub(super) fn own_kept(count: usize) -> String {
     counted(count, "change of yours kept", "changes of yours kept")
@@ -216,6 +224,13 @@ mod tests {
         assert_eq!(status(&Found { failed: Some("a clap is gone".into()), ..found(18, 0, 0) }), [(Error, MISTAKE.into())]);
         let later = Found { hits: HitCounts { written: 4, replaced: 2, ..HitCounts::default() }, ..Found::default() };
         assert_eq!(status(&later), [(Good, "✓ 4 hits".into()), (Quiet, "2 gave way to later hits".into())]);
+    }
+
+    #[test]
+    fn missing_objects_are_counted_from_every_hit() {
+        assert_eq!(no_object(&HitCounts { written: 4, ..HitCounts::default() }), None);
+        let hits = HitCounts { written: 300, left_out: 10, kept: 12, replaced: 6, no_object: 640, others_left_out: 99 };
+        assert!(no_object(&hits).unwrap().starts_with("640 of 968 hits have no object in this difficulty and are not copied."), "other objects are not hits");
     }
 
     #[test]

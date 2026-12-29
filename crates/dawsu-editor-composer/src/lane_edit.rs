@@ -12,7 +12,7 @@ impl Composer {
             for moment in moments {
                 hits.remove_hit(moment, lane);
             }
-            hits.set_lane_hidden(lane, true);
+            hits.hide_lane_by_hand(lane);
             Ok::<_, Infallible>(())
         });
         self.selected.retain(|key| &key.lane != lane);
@@ -40,7 +40,7 @@ impl Composer {
                 for moment in moments {
                     hits.remove_hit(*moment, lane);
                 }
-                hits.set_lane_hidden(lane, true);
+                hits.hide_lane_by_hand(lane);
             }
             Ok::<_, Infallible>(())
         });

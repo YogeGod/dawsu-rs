@@ -97,6 +97,7 @@ pub(crate) fn fit(ui: &egui::Ui, value: &str, font: &FontId, width: f32) -> Stri
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Style {
+    /// The bright button.
     Assign,
     Group,
     Other,
@@ -194,6 +195,25 @@ fn play_reason(snap: Option<&MediaPreviewSnapshot>) -> Option<&'static str> {
 }
 
 pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
+    card(ui, snapshot, footer, false, None)
+}
+
+/// `show` for a visit from Add lane: Add is the bright button, not Assign, which replaces a sound.
+pub fn show_add_first(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
+    card(ui, snapshot, footer, true, None)
+}
+
+pub fn show_replaced(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: PreviewFooterState<'_>) -> Option<PreviewAction> {
+    card(ui, snapshot, footer, false, Some("This lane now plays another sound. Choose Assign to use this sample on the active lane."))
+}
+
+fn card(
+    ui: &mut egui::Ui,
+    snapshot: Option<&MediaPreviewSnapshot>,
+    footer: PreviewFooterState<'_>,
+    add_first: bool,
+    show_block: Option<&str>,
+) -> Option<PreviewAction> {
     let p = crate::theme::palette();
     let mut action = None;
     let w = ui.available_width();
@@ -201,7 +221,11 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     let target = footer.target.as_deref();
     let assign = target.map_or_else(|| "Assign".into(), |t| format!("Assign to {t}"));
     let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), crate::theme::semibold(if wide { 13. } else { 12.5 }), p.text).size().x;
-    let inline = wide && measure(&assign) <= 141. && matches!(footer.secondary.as_str(), "Add lane" | "Show lane");
+    // The window has room for both buttons on one line. In the dock a file name gets its own line, also
+    // before a pick, so the list keeps its height under a double-click.
+    let roomy = w >= 400. && footer.selected_count <= 1;
+    let second_w = if roomy { (measure(&footer.secondary) + 24.).clamp(75., w / 2. - 8.) } else { 75. };
+    let inline = if roomy { measure(&assign) <= w / 2. - 18. } else { wide && measure(&assign) <= 141. && footer.secondary == "Show lane" };
     let wrap = measure(&assign) > w - 18.;
     let assignment = if wrap { assign.replacen("Assign to ", "Assign to\n", 1) } else { assign };
     let assign_h = if wrap { 48. } else { 32. };
@@ -306,26 +330,32 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
         };
         let secondary_tip = match footer.secondary.as_str() {
             "Show lane" => "Reveal and activate the existing lane.",
-            "Add lane" => "Add this sample as a new lane.",
-            "Add or show lane" => "Use the existing lane if found, or add a new one.",
+            _ if !batch && footer.secondary.starts_with("Add or show ") => "Use the existing lane if found, or add a new one.",
+            _ if !batch => "Add this sample as a new lane.",
             _ if footer.auto_fit_pack => crate::browser::facets_ui::AUTO_FIT_TOOLTIP,
             _ => "Add or reveal lanes for the selected files.",
         };
+        let (assign_style, add_style) = match (add_first, batch) {
+            (true, _) => (Style::Other, Style::Assign),
+            (false, true) => (Style::Assign, Style::Group),
+            (false, false) => (Style::Assign, Style::Other),
+        };
+        let add_block = footer.blocked.or(show_block);
         let secondary = |ui: &mut egui::Ui, width| {
-            button(ui, &footer.secondary, egui::vec2(width, 32.), if batch { Style::Group } else { Style::Other }, footer.blocked, secondary_tip).clicked()
+            button(ui, &footer.secondary, egui::vec2(width, 32.), add_style, add_block, secondary_tip).clicked() && add_block.is_none()
         };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.;
-            if button(ui, &assignment, egui::vec2(if inline { w - 83. } else { w }, assign_h), Style::Assign, lane_block, &tip).clicked()
+            if button(ui, &assignment, egui::vec2(if inline { w - second_w - 8. } else { w }, assign_h), assign_style, lane_block, &tip).clicked()
                 && lane_block.is_none()
             {
                 action = Some(PreviewAction::Select);
             }
-            if inline && secondary(ui, 75.) && footer.blocked.is_none() {
+            if inline && secondary(ui, second_w) {
                 action = Some(PreviewAction::Import);
             }
         });
-        if !inline && secondary(ui, w) && footer.blocked.is_none() {
+        if !inline && secondary(ui, w) {
             action = Some(PreviewAction::Import);
         }
         ui.add_space(2.);

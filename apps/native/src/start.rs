@@ -197,9 +197,19 @@ impl Start {
         read && self.library.result.is_some() && !self.library.is_searching() && !app.mapset_peeks_in_flight() && !app.listed_song().loading
     }
 
-    /// dawsu! made a new difficulty: the song list looks for it.
-    pub(crate) fn difficulty_created(&mut self) {
+    /// dawsu! made a new difficulty and opened it: the song list looks for it, and a message has the
+    /// name it got.
+    pub(crate) fn difficulty_created(&mut self, app: &Application) {
         self.library.expire();
+        let Some(made) = app.document() else { return };
+        let name = made.file.value("Metadata", "Version").unwrap_or_default();
+        let folder = made.path.parent().map(dawsu_foundation::display_path).unwrap_or_default();
+        crate::toasts::show(crate::toasts::Input {
+            tone: "success",
+            title: format!("Created [{}]", name.trim()),
+            body: format!("The new difficulty is in {folder}"),
+            ..Default::default()
+        });
     }
 
     /// The Songs index cache the Songs list filled, or `None` when the Start screen never searched

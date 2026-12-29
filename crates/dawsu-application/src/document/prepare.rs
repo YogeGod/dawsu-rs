@@ -197,6 +197,7 @@ pub(crate) fn prepare_save(
         return Err(gain_recovery_without_project(hits, pending));
     }
     let placement = Placement::GreenLines;
+    let before_save = OsuFile::read(expected.clone()).file;
     let mut mix_files = mixes::MixFiles::default();
     let mut final_mix_target: Option<Hitsounds> = None;
     let mut checked = false;
@@ -207,7 +208,7 @@ pub(crate) fn prepare_save(
     let rolled = roll_back::compile_with_roll_back(
         &inputs_for_compile,
         &|problem| mixes::can_render(problem, placement),
-        &mut |pass, effective, mixable| {
+        &mut |pass, effective, mut mixable| {
             mix_files = mixes::MixFiles::default();
             final_mix_target = None;
             if mixable.is_empty() {
@@ -228,8 +229,24 @@ pub(crate) fn prepare_save(
                 Decompiled::UnsupportedMode { .. } => return Err("Cannot mix this difficulty".into()),
             };
             target.set_body_volumes_beside_mixes(effective, &mixable);
-            if let Err(error) =
-                mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel)
+            if !pass.circles.is_empty()
+                && let Some(record) = project.and_then(|p| p.settings.gain_recovery.as_ref()).filter(|r| r.has_collisions())
+            {
+                let circles = pass.circles.iter().map(|(&line, &time)| (time, line)).collect();
+                let input = gain_recovery::RevisionInput {
+                    hits: effective,
+                    file: &before_save,
+                    root,
+                    pending,
+                    defaults,
+                    staged: &[],
+                    hs_circles: Some((&file, &circles)),
+                };
+                record.keep_split_mixes(&input, &mut target, &mut mixable)?;
+            }
+            if !mixable.is_empty()
+                && let Err(error) =
+                    mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, silent_hitnormals, cancel)
             {
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
@@ -263,7 +280,6 @@ pub(crate) fn prepare_save(
         inputs = sound_digests(hits, root, pending, defaults, cancel)?;
     }
     // Drop earlier green lines at the exact same millisecond superseded by green lines this Save added.
-    let before_save = OsuFile::read(expected.clone()).file;
     let dedup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&before_save, &out);
     out = dedup.file;
     // The green lines this Save adds to the difficulty on disk, before any redundant ones go.

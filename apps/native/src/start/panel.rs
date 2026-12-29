@@ -1,6 +1,6 @@
 //! The mapset panel: continue its hitsound difficulty, start one, or open any difficulty.
 
-use super::open_song::STARTERS;
+use super::open_song::{STARTERS, creates};
 use super::{Start, is_hitsound_version};
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
@@ -67,6 +67,7 @@ pub(super) fn mapset_panel(
                 });
             });
         }
+        ui.label(RichText::new(creates(diffs.iter().map(|d| d.version.as_str()), std::path::Path::new(&set.folder))).small().color(p.secondary));
         let enabled = !busy && reference.is_some();
         for (mode, name, explanation) in STARTERS {
             let button = egui::Button::new(format!("{name}\n{explanation}")).wrap();

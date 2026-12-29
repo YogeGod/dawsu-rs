@@ -117,6 +117,7 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 mod tick_sounds;
+mod unsaved_sample;
 pub mod verdict;
 pub mod view;
 mod view_token;
@@ -206,7 +207,7 @@ use dawsu_editor::keys::KeyChord;
 /// The song's min/max/RMS columns per zoom level (Song row waveform, R-SONG-WAVE-CUBASE).
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
-pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
+pub use edit_workflows::{MAX_REPEAT_GAP, RangeOperation, RepeatCounts, RepeatPreview, RepeatSuggestion, RepeatView, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
 pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin};
 pub use export_settings::{ExportCombination, ExportSettings};

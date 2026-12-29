@@ -5,6 +5,8 @@
 use dawsu_application::Application;
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Stroke};
 
+pub(crate) mod card;
+
 /// A Save problem: the file it is for, its time and what is wrong.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
@@ -149,17 +151,20 @@ pub struct Diagnostics {
     pub points: Vec<Point>,
 }
 
-/// `consolidateDiagnostics`: every Save problem, hit with no object and empty object, by time.
+/// The timeline can only navigate timed issues. The Save bar also counts untimed warnings.
 pub fn consolidate(problems: &[Problem], orphaned: &[f64], empty: &[f64]) -> Diagnostics {
-    let mut points: Vec<Point> = problems
-        .iter()
-        .filter(|p| p.time.is_finite())
-        .map(|p| Point { time: p.time, kind: "problem", label: if p.message.is_empty() { "Save conflict".into() } else { p.message.clone() }, fixable: false })
-        .chain(orphaned.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "orphaned", label: "Hit with no object".into(), fixable: true }))
-        .chain(empty.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "empty", label: "Empty object".into(), fixable: true }))
-        .collect();
+    let mut points = Vec::with_capacity(problems.len() + orphaned.len() + empty.len());
+    for p in problems.iter().filter(|p| p.time.is_finite()) {
+        let label = if p.message.is_empty() { "Save conflict".into() } else { p.message.clone() };
+        points.push(Point { time: p.time, kind: "problem", label, fixable: false });
+    }
+    let problem_count = points.len();
+    points.extend(orphaned.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "orphaned", label: "Hit with no object".into(), fixable: true }));
+    let orphaned_count = points.len() - problem_count;
+    points.extend(empty.iter().filter(|t| t.is_finite()).map(|&time| Point { time, kind: "empty", label: "Empty object".into(), fixable: true }));
+    let empty_count = points.len() - problem_count - orphaned_count;
     points.sort_by(|a, b| a.time.total_cmp(&b.time));
-    Diagnostics { problem_count: problems.len(), orphaned_count: orphaned.len(), empty_count: empty.len(), points }
+    Diagnostics { problem_count, orphaned_count, empty_count, points }
 }
 
 /// `stepDiagnostic`: the next issue after the playhead (or the one before), wrapping round.
@@ -176,6 +181,7 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
         problems: app
             .output_problems()
             .iter()
+            .filter(|p| p.time.is_finite())
             .map(|p| Problem { target: p.target.to_string_lossy().into_owned(), time: p.time, message: p.message.clone() })
             .collect(),
         orphaned: scene.orphaned_hits.clone(),
@@ -231,7 +237,18 @@ pub fn mark_key(key: egui::Key, index: usize, count: usize) -> Option<usize> {
     Some(next.min(count - 1))
 }
 
-pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
+/// Only a Save problem owns a details card. An orphan or empty object must
+/// never leave the explanation for the previous hit on screen.
+pub(crate) fn go_to_issue(app: &mut Application, time: f64, save_index: Option<usize>) {
+    if let Some(index) = save_index {
+        app.show_problem(index);
+    } else {
+        app.close_problem();
+        app.seek(time);
+    }
+}
+
+pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<Mark> {
     let p = &crate::theme::palette();
     let width = ui.available_width();
     let strip = problem_strip(Some(data), f64::from(width));
@@ -270,7 +287,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
             painter.rect_stroke(square.expand(2.0), crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
         }
         if response.clicked() {
-            jump = Some(mark.time);
+            jump = Some(mark.clone());
         }
     }
     // The strip is one Tab stop; Left, Right, Home and End move between its marks.

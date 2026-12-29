@@ -30,7 +30,7 @@ pub fn lane_count(hits: &[OverviewHit]) -> usize {
     MASK_LANES - all.leading_zeros() as usize
 }
 
-/// `(time ms, volume clamped to 0-100, lane slots)` per moment, in `moments()` order, and the
+/// `(time ms, volume clamped to 0-100, lane slots)` per nonempty moment, in `moments()` order, and the
 /// lanes' sounds in slot order. Past `MASK_LANES` lanes the last slot names its first lane only.
 pub(crate) fn hits_and_lanes_of(h: &Hitsounds) -> (Vec<OverviewHit>, Vec<SampleIdentity>) {
     let moments = h.moments();
@@ -52,9 +52,9 @@ pub(crate) fn hits_and_lanes_of(h: &Hitsounds) -> (Vec<OverviewHit>, Vec<SampleI
     }
     let hits = moments
         .iter()
-        .map(|m| {
+        .filter_map(|m| {
             let mask = m.hits().filter_map(|lane| slots.get(lane)).fold(0u64, |acc, &slot| acc | 1u64 << slot.min(MASK_LANES - 1));
-            OverviewHit(m.time().ms(), m.volume().clamp(0, 100) as u8, mask)
+            (mask != 0).then(|| OverviewHit(m.time().ms(), m.volume().clamp(0, 100) as u8, mask))
         })
         .collect();
     (hits, lanes)

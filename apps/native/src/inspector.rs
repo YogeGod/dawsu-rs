@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Generate,
+    SwitchDifficulty(std::path::PathBuf),
     NewDifficulty,
     Copy,
     MergeSettings,

@@ -70,6 +70,7 @@ pub enum Place {
 
 mod lane_slots;
 mod strike;
+mod visibility;
 pub use strike::DrumStrike;
 
 /// A moment: one time, a default volume and the lanes sounding there.
@@ -293,14 +294,6 @@ pub(crate) fn with_set(identity: &SampleIdentity, set: SampleSet) -> SampleIdent
     }
 }
 
-/// How `hidden_lanes` names a lane that does not play in another one's place.
-fn own_visibility_key(lane: &SampleIdentity) -> SampleIdentity {
-    match lane {
-        SampleIdentity::File(name) => SampleIdentity::File(name.replace('\\', "/").to_ascii_lowercase()),
-        _ => lane.clone(),
-    }
-}
-
 fn set_of(identity: &SampleIdentity) -> Option<SampleSet> {
     match identity {
         SampleIdentity::Standard { set, .. } => Some(*set),
@@ -320,7 +313,7 @@ pub struct Hitsounds {
     pub(crate) bodies: Vec<SliderBody>,
     pub(crate) folder_files: Vec<String>,
     pub(crate) lane_slots: BTreeMap<SampleIdentity, SampleIdentity>,
-    pub(crate) hidden_lanes: BTreeSet<SampleIdentity>,
+    pub(crate) hidden_lanes: BTreeSet<visibility::HiddenLane>,
     /// Sound set placements: the link from a set to the hits it placed, kept here so undo carries it.
     pub(crate) placements: Vec<crate::sound_sets::SoundSetPlacement>,
     /// Custom track/lane colors (`visibility_key -> #rrggbb`), kept here so undo carries them.
@@ -340,39 +333,6 @@ impl Hitsounds {
     /// The logical slot originally occupied by this lane's hits.
     pub fn lane_slot(&self, lane: &SampleIdentity) -> Option<&SampleIdentity> {
         self.lane_slots.get(lane)
-    }
-
-    pub(crate) fn visibility_key(&self, lane: &SampleIdentity) -> SampleIdentity {
-        own_visibility_key(self.lane_slot(lane).unwrap_or(lane))
-    }
-
-    pub fn is_lane_hidden(&self, lane: &SampleIdentity) -> bool {
-        !self.hidden_lanes.is_empty() && self.hidden_lanes.contains(&self.visibility_key(lane))
-    }
-
-    pub fn hidden_lanes(&self) -> impl Iterator<Item = &SampleIdentity> {
-        self.hidden_lanes.iter()
-    }
-
-    pub fn set_lane_hidden(&mut self, lane: &SampleIdentity, hidden: bool) {
-        let slot = self.visibility_key(lane);
-        if hidden {
-            self.hidden_lanes.insert(slot);
-        } else {
-            self.hidden_lanes.remove(&slot);
-        }
-    }
-
-    /// A saved hide only applies to empty lanes. Hits in the map may have come back by discarding
-    /// an edit or from another mapper's changes. A sound that plays in the place of another lane
-    /// stays marked: it hides again when that lane gets its next sound.
-    pub fn restore_hidden_lanes(&mut self, lanes: impl IntoIterator<Item = SampleIdentity>) {
-        let occupied: BTreeSet<_> = self.moments.iter().flat_map(Moment::hits).map(|lane| self.visibility_key(lane)).collect();
-        let key = |lane: SampleIdentity| match self.lane_slot(&lane) {
-            Some(_) => Some(own_visibility_key(&lane)),
-            None => Some(self.visibility_key(&lane)).filter(|slot| !occupied.contains(slot)),
-        };
-        self.hidden_lanes = lanes.into_iter().filter_map(key).collect();
     }
 
     /// The sound set placements, in the order they were made.

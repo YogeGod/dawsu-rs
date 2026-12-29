@@ -803,7 +803,7 @@ fn main_row_shows_its_moment_count() {
     let app = &harness.state().app;
     let open_path = app.document().expect("a map is open").path.clone();
     let open_row = app.mapset_overview().rows.iter().find(|r| r.path == open_path).expect("the open difficulty's row");
-    assert_eq!(open_row.hits.len(), crate::status::moment_count(app), "Overview and the status bar count the same moments");
+    assert_eq!(open_row.hits.len(), crate::status::source_counts(&harness.ctx, app).moments, "Overview and the status bar count the same moments");
     // The count comes first and is drawn whole, in the names column.
     let names = egui::Rect::from_min_max(rect.min, egui::pos2(rect.left() + names_w(&harness), rect.bottom()));
     let shown = harness.output().shapes.iter().find_map(|c| match &c.shape {
@@ -845,7 +845,7 @@ fn overview_edit_primary_contrast_in_every_scheme() {
     for (scheme, _, _) in SCHEMES {
         let p = native_palette(&ColorConfig { scheme: scheme.into(), ..Default::default() });
         crate::theme::set_palette(&harness.ctx, p);
-        let button = harness.get_by_label_contains("Open [").rect();
+        let button = harness.get_by_label(crate::overview_screen::row::OPEN).rect();
         for (pointer, fill) in [(egui::Pos2::ZERO, p.accent), (button.center(), p.focus)] {
             harness.input_mut().events.push(egui::Event::PointerMoved(pointer));
             harness.run_steps(2);
@@ -858,7 +858,7 @@ fn overview_edit_primary_contrast_in_every_scheme() {
             let ink = painted
                 .iter()
                 .find_map(|s| match s {
-                    egui::Shape::Text(t) if t.galley.text().starts_with("Open [") && button.contains(t.pos) => {
+                    egui::Shape::Text(t) if t.galley.text() == crate::overview_screen::row::OPEN && button.contains(t.pos) => {
                         Some(t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color))
                     }
                     _ => None,

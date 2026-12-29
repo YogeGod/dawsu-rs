@@ -2,11 +2,14 @@
 //! mapset folder watch, and MIDI and instrument loading.
 
 pub(crate) mod cut_off;
+mod export_lanes;
 mod folder_watch;
 mod follow;
 mod hs_diff;
 mod keep_edits;
 pub(crate) use keep_edits::{KeepEdits, LostSliders, Merged};
+mod last_save;
+pub(crate) use last_save::{CheckedSave, LastSaves};
 mod load;
 mod midi_and_instruments;
 mod moved;
@@ -17,6 +20,7 @@ mod save;
 pub(crate) use save::loose_rows;
 mod save_done;
 mod session;
+pub(crate) mod switch;
 
 pub use load::problem_description;
 #[cfg(test)]

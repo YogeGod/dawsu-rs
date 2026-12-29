@@ -1,6 +1,7 @@
 //! Export preview slot, running worker handle, status projection, and deferred manifest commit.
 
 use super::check::Worker;
+use super::unsaved_source::ExportedFrom;
 use super::{ExportOptions, PreviewOrigin, hitsound_only, osz};
 use crate::{OutputProblem, export_manifest, output};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,6 +92,10 @@ pub(crate) struct Slot {
     pub(crate) copies: crate::default_copies::Choices,
     /// What the running Direct write does, for its message.
     pub(crate) exported: Option<crate::output::Exported>,
+    /// What the running Direct write was made from.
+    pub(super) direct_from: Option<ExportedFrom>,
+    /// The same of the last one that succeeded, until the next write starts.
+    pub(super) landed: Option<ExportedFrom>,
     /// What the last Direct write's clean-up moved, or why it stopped.
     pub(super) cleanup: Option<export_manifest::StaleCleanupReport>,
     /// The last Direct write's clean-up until a worker takes it (`take_cleanup_work`).
@@ -176,6 +181,8 @@ impl Slot {
     /// Takes a finished write's result for the Export window. False when the window closed
     /// during the write, so main reports it instead.
     pub(crate) fn take_write(&mut self, result: &Result<usize, String>) -> bool {
+        // Also when the window closed during the write.
+        self.landed = self.direct_from.take().filter(|_| result.is_ok());
         if !std::mem::take(&mut self.writing) {
             return false;
         }
@@ -198,6 +205,7 @@ impl Slot {
         self.written = None;
         self.write_error = None;
         self.cleanup = None;
+        (self.direct_from, self.landed) = (None, None);
         let id = self.write_id.map_or(1, |last| last + 1);
         self.write_id = Some(id);
         id

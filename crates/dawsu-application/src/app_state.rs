@@ -22,6 +22,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, mpsc};
 
 pub(crate) struct Loaded {
+    pub(crate) checked_save: Option<crate::app_save_io::CheckedSave>,
     pub(crate) snapshot_ready: bool,
     pub(crate) undo_legacy: Option<bool>,
     pub(crate) document: Document,
@@ -82,11 +83,17 @@ pub(crate) struct ReloadPreserve {
     pub(crate) snap_mode: dawsu_editor::tempo::SnapMode,
     pub(crate) snap_enabled: bool,
     pub(crate) spacing: dawsu_editor::tempo::SnapSpacing,
+    /// The lanes that stay hidden, and those of them that the mapper hid. Rows that only a check of
+    /// the export record hid are in none of these three: the reload checks them again.
     pub(crate) hidden_lanes: BTreeSet<SampleIdentity>,
+    pub(crate) hidden_by_hand: BTreeSet<SampleIdentity>,
+    /// The lanes that stay as they are.
+    pub(crate) lanes: BTreeSet<SampleIdentity>,
 }
 
 pub(crate) type DrumVstSource = (usize, SampleIdentity, i32);
-pub(crate) type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>, Option<export_manifest::CommitCleanup>);
+pub(crate) type OutputJobResult =
+    (usize, Option<String>, Vec<crate::export::published::Published>, Option<std::collections::BTreeMap<String, u32>>, Option<export_manifest::CommitCleanup>);
 
 /// What tells whether the mapper went on with the outgoing difficulty while the next one loaded.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -186,6 +193,7 @@ pub(crate) struct DocSessionState {
     pub(crate) revert_requested: bool,
     pub(crate) external_osu_changed: bool,
     pub(crate) keep_edits: Option<crate::app_save_io::KeepEdits>,
+    pub(crate) switch: Option<crate::app_save_io::switch::Switch>,
     pub(crate) lost_sliders: Option<crate::app_save_io::LostSliders>,
     pub(crate) sample_watch: sample_watch::Watch,
     pub(crate) osu_watch: osu_watch::OsuWatch,
@@ -286,6 +294,9 @@ pub(crate) struct SaveExportState {
     pub(crate) pending_save_review: Option<PendingSave>,
     pub(crate) output_problems: Vec<OutputProblem>,
     pub(crate) output_problem_revision: Option<(u64, bool)>,
+    /// `output_problems` are of the last Save, and nothing shows that they still hold.
+    pub(crate) old_output_problems: bool,
+    pub(crate) last_saves: crate::app_save_io::LastSaves,
     /// Where F8 / Shift+F8 last stopped in `output_problems()`.
     pub(crate) problem_cursor: problems::ProblemCursor,
     pub(crate) save_problem_review: bool,
@@ -355,6 +366,8 @@ pub(crate) struct JobsState {
     pub(crate) song_job: Option<mpsc::Receiver<JobResult>>,
     pub(crate) song_cancel: Arc<AtomicBool>,
     pub(crate) song_generation: u64,
+    /// The song's length after a switch to another difficulty with it, while it loads again.
+    pub(crate) switched_song_ms: Option<f64>,
     pub(crate) jobs: Option<mpsc::Receiver<JobResult>>,
     /// The running cleanup of unused sample files, which keeps `busy` set until close or open
     /// stops waiting for it.

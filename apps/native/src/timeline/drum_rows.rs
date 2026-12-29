@@ -2,7 +2,7 @@
 //! lane that unfolds: folded, one row shows every sound's hits; unfolded, a row of its own stands
 //! above a lane for each sound.
 
-use super::{Action, Lanes, Row, header_layout, lane_rows, others_folded, overview_moments};
+use super::{Action, Lanes, Row, header_layout, lane_rows, others_folded};
 use crate::lanes::HeaderRow;
 use dawsu_application::{
     Application,
@@ -105,7 +105,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         }
         rows.push(row);
     }
-    Lanes { rows, header, pieces, hidden_skin: 0, folder_colours: Default::default(), others, overview: overview_moments(scene) }
+    Lanes { rows, header, pieces, others, ..Lanes::from_scene(scene) }
 }
 
 /// One drum's row with the hits of its lanes; `None` for a drum with no lane.
@@ -117,7 +117,12 @@ fn drum_row(all: &[Row], drum: &DrumRowSnapshot) -> Option<Row> {
     // lanes" keep their osu! lane color, so Ctrl+Alt+wheel stays visible on them too.
     let colour = if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() };
     let lanes: Vec<&Row> = members.iter().map(|&m| &all[m]).collect();
-    Some(Row { name: drum.name.clone().unwrap_or_else(|| lane.name.clone()), colour, ..joined(lane, &lanes).0 })
+    // A drum's name says nothing about the osu! sound under it, so the name's tip does.
+    let caption = drum.name.as_ref().map(|_| match &lane.caption {
+        Some(sample) => format!("{} · {} · {sample}", lane.set, lane.name),
+        None => format!("{} · {}", lane.set, lane.name),
+    });
+    Some(Row { name: drum.name.clone().unwrap_or_else(|| lane.name.clone()), colour, caption, ..joined(lane, &lanes).0 })
 }
 
 /// `lane` with the hits of `lanes` on it in time order, and which of `lanes` each hit came from.

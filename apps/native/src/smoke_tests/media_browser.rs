@@ -155,7 +155,7 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     assert!(!harness.state().app.preferences().media_auto_play);
 
     // Add lane adds a new lane and becomes visible in Mapset Folder even before Save.
-    harness.get_by_label("Add lane").click();
+    harness.get_by_label("Add snare_tight_04.wav").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
     assert_eq!(harness.state().scene.as_ref().unwrap().lanes.len(), initial_lanes + 1, "Add lane must add a new timeline lane");
@@ -174,7 +174,7 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key.as_deref(), Some("pad_loop.flac"));
     assert!(harness.query_by_label("FLAC converts to WAV.").is_some());
-    assert!(!harness.get_by_label("Add lane").accesskit_node().is_disabled(), "Add lane is enabled for FLAC now");
+    assert!(!harness.get_by_label("Add pad_loop.flac").accesskit_node().is_disabled(), "Add lane is enabled for FLAC now");
 }
 
 #[test]

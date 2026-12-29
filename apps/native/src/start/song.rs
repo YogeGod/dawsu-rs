@@ -81,7 +81,7 @@ impl Facts {
         [self.artist.trim(), creator].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 
-    /// How long the song is, without decoding it.
+    /// How long the song is, without decoding it: a guess.
     pub(super) fn length(&self, peek: Option<&MapsetPeek>) -> Option<f64> {
         let last_hit = || peek.and_then(|p| p.rows.iter().filter_map(|row| row.hits.last()).map(|hit| hit.0).max_by(f64::total_cmp));
         self.length_ms.or_else(|| last_hit().map(|ms| ms + AFTER_LAST_HIT_MS)).filter(|ms| ms.is_finite() && *ms > 0.0)
@@ -93,6 +93,11 @@ impl Facts {
         let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().to_lowercase());
         let known: HashMap<_, f64> = self.difficulties.iter().filter(|d| d.stars > 0.0).map(|d| (name(&d.path), d.stars)).collect();
         rows.iter().map(|row| (row.path.clone(), known.get(&name(&row.path)).copied())).collect()
+    }
+
+    /// osu!'s song list has this difficulty (with or without a rating).
+    pub(super) fn lists(&self, map: &Path) -> bool {
+        self.difficulties.iter().any(|d| same_name(&d.path, map))
     }
 
     /// The colors of the difficulty bars on a closed row, easiest first. `true`: a mode dawsu!

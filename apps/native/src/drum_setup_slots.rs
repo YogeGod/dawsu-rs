@@ -42,7 +42,8 @@ pub(crate) fn scene_slot_stem(lane: &dawsu_application::view::SceneLane) -> Stri
     match lane.index {
         Some(1) if is_osu_sound(&name) => format!("{name}1"),
         Some(_) => name,
-        None => name.rsplit_once('.').map_or(name.clone(), |(stem, _)| stem.to_owned()),
+        // By what the row stands for: its name follows the sample that is on it.
+        None => lane_slot_stem(&lane.colour_key).unwrap_or(name),
     }
 }
 

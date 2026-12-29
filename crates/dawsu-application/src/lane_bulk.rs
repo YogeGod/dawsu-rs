@@ -152,8 +152,7 @@ impl Application {
         }
         let hits = doc.composer.hitsounds();
         let count = |lane: &SampleIdentity| hits.moments().iter().filter(|m| m.has_hit(lane)).count();
-        let names: Vec<(SampleIdentity, String, usize)> =
-            lanes.iter().map(|lane| (lane.clone(), lane_label(doc, hits.lane_slot(lane).unwrap_or(lane)), count(lane))).collect();
+        let names: Vec<(SampleIdentity, String, usize)> = lanes.iter().map(|lane| (lane.clone(), lane_label(doc, lane), count(lane))).collect();
         let doc = self.doc_session.document.as_mut().expect("open map was just validated");
         let skipped = doc.composer.delete_lanes(lanes);
         self.restore_active_lane(slot);

@@ -41,6 +41,145 @@ fn wait_save(app: &mut Application) {
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
+#[test]
+fn a_mixed_skin_hitnormal_makes_up_the_slider_head_without_changing_the_body_or_the_edit() {
+    let scratch = Scratch::new("mixed-skin-slider-head");
+    let map = scratch.path("mapset/Aleph.osu");
+    let defaults = scratch.path("skin");
+    std::fs::create_dir(map.parent().unwrap()).unwrap();
+    std::fs::create_dir(&defaults).unwrap();
+    std::fs::write(
+        &map,
+        concat!(
+            "osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\n",
+            "[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n",
+            "100,100,1000,2,0,L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:\n",
+            "256,192,3000,1,0,0:0:0:0:\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(defaults.join("normal-hitnormal.wav"), sound(0, 4800, 0.8)).unwrap();
+    std::fs::write(map.with_file_name("kick.wav"), sound(0, 4800, 0.8)).unwrap();
+    let opened = || {
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.shell.preferences.default_samples = defaults.clone();
+        open(&mut app, map.clone());
+        app
+    };
+    let kick = SampleIdentity::File("kick.wav".into());
+    let mut app = opened();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Add kick", |hits| {
+        hits.add_hit_with_volume(dawsu_hitsounding::MomentId(0), kick.clone(), 40);
+    });
+    app.save_with_backups(scratch.path("backups"));
+    wait_save(&mut app);
+    assert!(!app.is_dirty());
+    drop(app);
+
+    let written = Document::read(&map).unwrap();
+    let hits = written.composer.hitsounds();
+    assert_eq!(hits.moments()[0].volume(), 91, "level of the rendered file at the head");
+    assert_eq!(hits.bodies()[0].volume(), 70);
+    assert_eq!(hits.moments()[1].volume(), 70, "slider end");
+    assert_eq!(hits.moments()[2].volume(), 70, "next circle");
+    let saved = std::fs::read(&map).unwrap();
+    let mut reopened = opened();
+    let head = &reopened.document().unwrap().composer.hitsounds().moments()[0];
+    assert_eq!(head.hits().count(), 2);
+    assert_eq!(head.hit_volume(&kick), 40);
+    assert_eq!(head.hit_volume(head.hits().find(|lane| **lane != kick).unwrap()), 70);
+    reopened.save_with_backups(scratch.path("backups"));
+    wait_save(&mut reopened);
+    assert_eq!(std::fs::read(&map).unwrap(), saved);
+}
+
+/// Older builds wrote the same WAV at the inherited 70%. HS rebuilds this circle
+/// on every Save because two editable times share its file millisecond.
+#[test]
+fn an_unchanged_split_hs_mix_keeps_its_saved_level_beside_a_new_mix_with_the_same_layers() {
+    use dawsu_foundation::{CustomIndex, SongTime, digest::sha256_hex};
+    use std::fs;
+
+    let scratch = Scratch::new("hs-previous-mixed-level");
+    let map = scratch.path("mapset/Example [Hitsounds].osu");
+    let data = scratch.path("data");
+    let defaults = scratch.path("skin");
+    fs::create_dir(map.parent().unwrap()).unwrap();
+    fs::create_dir(&defaults).unwrap();
+    fs::write(&map, b"osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n[HitObjects]\r\n").unwrap();
+    fs::write(defaults.join("normal-hitnormal.wav"), sound(0, 4800, 0.8)).unwrap();
+    // A shorter kick makes a change in its relative level audible after peak limiting.
+    fs::write(map.with_file_name("kick.wav"), sound(0, 2400, 0.8)).unwrap();
+    let opened = || {
+        let mut app = Application::headless_with_projects(data.clone());
+        app.shell.preferences.default_samples = defaults.clone();
+        open(&mut app, map.clone());
+        app
+    };
+    let draw = |app: &mut Application, at: f64| {
+        app.doc_session.document.as_mut().unwrap().composer.apply("Two close hits", |hits| {
+            let a = hits.add_moment(SongTime::from_ms(at), 70);
+            hits.add_hit(a, SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) });
+            let b = hits.add_moment(SongTime::from_ms(at + 0.2), 40);
+            hits.add_hit(b, SampleIdentity::File("kick.wav".into()));
+        });
+    };
+    let save = |app: &mut Application| {
+        app.save_with_backups(scratch.path("backups"));
+        wait_save(app);
+        assert!(!app.is_dirty());
+    };
+    let mut app = opened();
+    app.set_hs_mode(true);
+    draw(&mut app, 1000.0);
+    save(&mut app);
+    drop(app);
+
+    // Recreate a verified project from before compensation for a baked-in skin sound.
+    let previous = fs::read_to_string(&map).unwrap().replace("1:0:2:91:", "1:0:2:0:");
+    assert!(previous.contains("1:0:2:0:"), "{previous}");
+    let path = data.join("projects").join(format!("{}.json", crate::project::path_digest(&map.canonicalize().unwrap())));
+    let mut project: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let digest = serde_json::Value::from(sha256_hex(previous.as_bytes()));
+    let settings = &mut project["settings"];
+    settings["hs_circle_ownership"]["map_digest"] = digest.clone();
+    let current = &mut settings["gain_recovery"]["current"];
+    current["map_digest"] = digest.clone();
+    current["split_ownership"]["map_digest"] = digest;
+    current["moments"][0]["output"][0]["volume"] = 70.into();
+    fs::write(&map, &previous).unwrap();
+    fs::write(path, serde_json::to_vec(&project).unwrap()).unwrap();
+    let mut app = opened();
+    save(&mut app);
+    assert_eq!(fs::read_to_string(&map).unwrap(), previous);
+
+    draw(&mut app, 2000.0);
+    save(&mut app);
+    drop(app);
+    let disk = Document::read(&map).unwrap();
+    let moments = disk.composer.hitsounds().moments();
+    assert_eq!((moments[0].volume(), moments[1].volume()), (70, 91));
+    assert!(moments[0].hits().eq(moments[1].hits()), "same file, separate playback levels");
+    let mut app = opened();
+    let hits = app.document().unwrap().composer.hitsounds();
+    let layers: Vec<_> = hits.moments().iter().flat_map(|m| m.hits().map(|lane| (m.time().ms(), m.hit_volume(lane)))).collect();
+    assert_eq!(layers, [(1000.0, 70), (1000.2, 40), (2000.0, 70), (2000.2, 40)]);
+    let both = fs::read(&map).unwrap();
+    save(&mut app);
+    assert_eq!(fs::read(&map).unwrap(), both);
+
+    // An actual edit to the restored group must use the current rendering rule.
+    let kick = SampleIdentity::File("kick.wav".into());
+    let moment = app.document().unwrap().composer.hitsounds().moments().iter().position(|m| m.time().ms() == 1000.2).unwrap();
+    app.select_hit(HitKey { moment, lane: kick }, false);
+    app.set_selected_hits_volume(60);
+    save(&mut app);
+    let disk = Document::read(&map).unwrap();
+    let moments = disk.composer.hitsounds().moments();
+    assert_eq!((moments[0].volume(), moments[1].volume()), (100, 91));
+    assert!(!moments[0].hits().eq(moments[1].hits()));
+}
+
 /// A hit sample volume over 100 in the `.osu` (osu! reads it, dawsu! keeps it) on a mix that is
 /// turned down: Save makes the mix and plays it at 100 instead of stopping.
 #[test]

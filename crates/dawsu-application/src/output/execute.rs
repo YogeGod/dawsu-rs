@@ -348,6 +348,7 @@ pub(super) fn copy_after(
         starter: None,
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
+        sample_notes: Vec::new(),
         export_index_schema: Some(source.export_index_schema.clone()),
         tick_writes: Default::default(),
         verification: Default::default(),

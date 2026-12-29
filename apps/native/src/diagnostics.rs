@@ -81,18 +81,41 @@ struct BarOutcome {
     widget_rects: Vec<(&'static str, egui::Rect)>,
 }
 
-/// Paints the Objects overview header cell (`cell`): `"Objects overview"` + `"All clear"` when
-/// there are 0 issues, or the full-width compact diagnostics bar (`N issues ◀ ▶ Fix [Diffs]`) when
-/// issues exist, clipped strictly inside `cell` so nothing ever overflows onto the overview strip.
+/// The timeline can include issues outside the Save check. Show what adds up to the badge.
+fn issue_sources(diag: &crate::problems::Diagnostics) -> String {
+    let mut parts = Vec::new();
+    if diag.problem_count > 0 {
+        parts.push(format!("{} from Save", diag.problem_count));
+    }
+    if diag.orphaned_count > 0 {
+        let hits = if diag.orphaned_count == 1 { "hit" } else { "hits" };
+        parts.push(format!("{} {hits} with no object", diag.orphaned_count));
+    }
+    if diag.empty_count > 0 {
+        let objects = if diag.empty_count == 1 { "object" } else { "objects" };
+        parts.push(format!("{} {objects} with no hit", diag.empty_count));
+    }
+    parts.join(" · ")
+}
+
+/// Keep the diagnostics and their controls inside the overview header cell.
 fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::problems::Diagnostics, state: BarState) -> BarOutcome {
     let p = crate::theme::palette();
-    let inner =
+    let mut inner =
         egui::Rect::from_min_max(egui::pos2(cell.left() + 4.0, cell.top() + 1.0), egui::pos2((cell.right() - 4.0).max(cell.left() + 4.0), cell.bottom()));
     if inner.width() <= 1.0 || inner.height() <= 1.0 {
         return BarOutcome::default();
     }
     let total = diag.points.len();
     let mut outcome = BarOutcome::default();
+    if total > 0 && inner.height() >= 38.0 {
+        let caption = egui::Rect::from_min_max(egui::pos2(inner.left() + 2.0, inner.bottom() - 19.0), inner.max);
+        inner.max.y = caption.top();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(caption).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+            ui.shrink_clip_rect(caption);
+            ui.add(egui::Label::new(RichText::new(issue_sources(diag)).size(11.0).color(p.secondary)).truncate());
+        });
+    }
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.set_clip_rect(ui.clip_rect().intersect(inner));
         let spacing = ui.spacing_mut();
@@ -109,8 +132,9 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
         let diffs_full_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_full, 0.0) } else { 0.0 };
         let diffs_short_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_short, 0.0) } else { 0.0 };
 
+        const CLEAR: &str = "No timeline issues";
         if total == 0 {
-            let clear_w = ui.painter().layout_no_wrap("All clear".to_owned(), crate::theme::semibold(10.0), p.play).size().x + 12.0;
+            let clear_w = ui.painter().layout_no_wrap(CLEAR.to_owned(), crate::theme::semibold(10.0), p.play).size().x + 12.0;
             let reserve = clear_w + if state.siblings > 0 { diffs_full_w + 4.0 } else { 2.0 };
             let budget = (inner.width() - reserve).max(0.0);
             for title in ["Objects overview", "Overview"] {
@@ -128,7 +152,7 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
 
         let colour = if total == 0 { p.play } else { p.warning };
         let full_badge = match total {
-            0 => "All clear".to_owned(),
+            0 => CLEAR.to_owned(),
             1 => "1 issue".to_owned(),
             n => format!("{n} issues"),
         };
@@ -138,17 +162,31 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
         } else {
             0.0
         };
-        let mut galley = ui.painter().layout_no_wrap(full_badge, crate::theme::semibold(10.0), colour);
+        let mut galley = ui.painter().layout_no_wrap(full_badge.clone(), crate::theme::semibold(10.0), colour);
         if total > 0 && galley.size().x + 10.0 + nav_reserve > ui.available_width() {
             galley = ui.painter().layout_no_wrap(format!("{total}"), crate::theme::semibold(10.0), colour);
         }
         let pill_w = (galley.size().x + 10.0).min(ui.available_width().max(0.0));
         if pill_w > 4.0 {
             let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
-            let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), egui::Sense::hover());
+            let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), if total > 0 { egui::Sense::click() } else { egui::Sense::hover() });
             ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
+            if total > 0 {
+                crate::controls::focus_ring(ui, pill, &response);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &full_badge));
+                // The same step as Next issue.
+                if response.clicked() {
+                    outcome.step = Some(true);
+                }
+            } else {
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, CLEAR));
+            }
             ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
-            response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+            response.on_hover_text(if total > 0 {
+                "Click for the next issue on the timeline. The bottom bar counts all Save warnings, including those without a time."
+            } else {
+                "No issues on this timeline. Export checks the files it writes separately."
+            });
             #[cfg(test)]
             outcome.widget_rects.push(("badge", pill));
         }
@@ -216,7 +254,7 @@ fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::proble
                     .stroke(egui::Stroke::new(1.0, p.border))
                     .corner_radius(crate::theme::RADIUS_SMALL)
                     .min_size(egui::vec2(0.0, 18.0));
-                let resp = ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties");
+                let resp = ui.add(diffs).on_hover_text("How many objects in up to 4 other difficulties have a hit of this one. Export counts hits instead.");
                 #[cfg(test)]
                 outcome.widget_rects.push(("diffs", resp.rect));
                 if resp.clicked() {
@@ -264,7 +302,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     if let Some(forward) = outcome.step
         && let Some(p) = crate::problems::step(&diag.points, now, forward)
     {
-        app.seek(p.time);
+        // The sort is stable. At a shared time the left arrow reaches the last
+        // warning, the right arrow the first. Keep untimed entries in the F8 index.
+        let is_here = |problem: &crate::problems::Problem| problem.time == p.time;
+        let index = match p.kind {
+            "problem" if forward => problems.iter().position(is_here),
+            "problem" => problems.iter().rposition(is_here),
+            _ => None,
+        };
+        crate::problems::go_to_issue(app, p.time, index);
     }
     if let Some((time, seek)) = outcome.fix {
         // An issue away from the playhead may be off screen: go there so the fix is seen.
@@ -299,7 +345,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         .fixed_pos(egui::pos2(cell.left(), cell.top() - 4.0))
         .show(ui.ctx(), |ui| {
             crate::theme::popover().show(ui, |ui| {
-                ui.label(RichText::new("Sibling difficulty coverage").weak().small());
+                let (shown, others) = (ribbon.rows.len(), scene.difficulties.iter().filter(|path| **path != scene.path).count());
+                ui.label(RichText::new("Objects with a hit of this difficulty within 5 ms").weak().small());
+                let scope = format!("{shown} of {others} other difficulties. Export counts your hits instead, in every difficulty it writes.");
+                ui.label(RichText::new(scope).weak().small());
                 for (row, (_, height)) in ribbon.rows.iter().zip(&rects) {
                     let text = summary(row);
                     ui.horizontal(|ui| {

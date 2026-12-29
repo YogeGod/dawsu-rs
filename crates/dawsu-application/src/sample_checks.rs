@@ -82,7 +82,7 @@ impl SampleHealthIssue {
             Self::TooSmallForStable { bytes } => format!("{name} is only {bytes} bytes (under 1024 bytes) — osu!stable may silently drop it."),
             Self::NonStandardSilence { bytes } => format!("{name} is silent audio ({bytes} bytes) — replace with a standard 44-byte blank WAV."),
             Self::TruePeakHot { true_peak_dbtp } => {
-                format!("{name} reaches {true_peak_dbtp:+.1} dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.")
+                format!("{name} peaks {}. Lower the level slightly to reduce the risk of clipping during playback.", peak_words(true_peak_dbtp))
             }
             Self::Mp3ActiveHitsound => {
                 format!("{name} is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG.")
@@ -96,6 +96,11 @@ impl SampleHealthIssue {
             }
         }
     }
+}
+
+/// How far a peak over the limit is over it.
+pub(crate) fn peak_words(true_peak_dbtp: f32) -> String {
+    if true_peak_dbtp < -0.29 { "just above -0.3 dBTP".to_owned() } else { format!("at {true_peak_dbtp:+.2} dBTP (above -0.3 dBTP)") }
 }
 
 /// Health check summary for a single hitsound sample file or staged WAV.
@@ -635,6 +640,21 @@ mod tests {
         .unwrap();
         assert_eq!(plan_fixed.mixes.len(), 1);
         assert!(plan_fixed.sample_warnings.is_empty(), "auto-fixed staged mix should be healthy, got {:?}", plan_fixed.sample_warnings);
+    }
+
+    #[test]
+    fn true_peak_warning_distinguishes_a_barely_hot_sample_from_the_limit() {
+        let warning = |amplitude| {
+            let report = inspect_pcm("snare.wav", &[amplitude], RATE, 1, 2048, true);
+            report.issues.iter().find(|i| matches!(i, SampleHealthIssue::TruePeakHot { .. })).map(|i| i.plain_english("snare.wav"))
+        };
+        assert!(warning(MAX_TRUE_PEAK_LINEAR.next_down()).is_none());
+        assert!(warning(MAX_TRUE_PEAK_LINEAR).is_none());
+        let near = warning(MAX_TRUE_PEAK_LINEAR.next_up()).expect("one step above the limit");
+        assert!(near.contains("just above -0.3 dBTP"), "{near}");
+        assert!(!near.contains("-0.3 dBTP (above -0.3 dBTP)"), "{near}");
+        let loud = warning(1.0).expect("a full-scale peak");
+        assert!(loud.contains("snare.wav") && loud.contains("+0.00 dBTP") && loud.contains("-0.3 dBTP"), "{loud}");
     }
 
     #[test]

@@ -25,7 +25,35 @@ pub(crate) struct Song {
     pub(crate) creator: String,
     /// "174 BPM" or "120-180 BPM"; empty when unknown.
     pub(crate) bpm: String,
-    pub(crate) length_ms: f64,
+    pub(crate) length: Length,
+}
+
+/// How long a song is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Length {
+    pub(crate) ms: f64,
+    /// From osu!'s song list or the last object. The sound file is not read, or can't be.
+    pub(crate) guessed: bool,
+}
+
+impl Length {
+    /// "2:18", "~2:20" for a guess, nothing when unknown.
+    pub(crate) fn text(self) -> String {
+        match self {
+            Length { ms, .. } if ms <= 0.0 => String::new(),
+            Length { ms, guessed: true } => format!("~{}", minutes(ms)),
+            Length { ms, .. } => minutes(ms),
+        }
+    }
+}
+
+/// Why a difficulty has no star rating. `listed`: osu!'s song list has this difficulty.
+pub(crate) fn no_stars(listed: bool) -> &'static str {
+    if listed {
+        "No star rating is available for this difficulty in osu!'s song list."
+    } else {
+        "No star rating is available. Check the Songs folder in Preferences and open this mapset in osu! so it appears in the song list."
+    }
 }
 
 /// "3:42".
@@ -68,7 +96,7 @@ pub(crate) fn song_title(painter: &Painter, rect: Rect, song: &Song, p: &Palette
     painter.galley(pos2(left, y), title, p.text);
     y += title_h + 1.0;
     let mapper = if song.creator.is_empty() { String::new() } else { format!("mapped by {}", song.creator) };
-    let length = if song.length_ms > 0.0 { minutes(song.length_ms) } else { String::new() };
+    let length = song.length.text();
     let mut x = left;
     let mut bottom = y;
     for (text, mono) in [(&song.artist, false), (&mapper, false), (&song.bpm, true), (&length, true)] {
@@ -111,6 +139,10 @@ pub(crate) struct Places {
     pub(crate) note: Rect,
     /// The left edge of the lane names.
     pub(crate) lanes_left: f32,
+    /// The star rating; `None` for the main difficulty.
+    pub(crate) badge: Option<Rect>,
+    /// The bottom of the name and the line under it.
+    pub(crate) names_bottom: f32,
 }
 
 /// The rim and edge color of a difficulty.
@@ -150,6 +182,7 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
         at
     });
     free = note.left() - 10.0;
+    let mut badge_at = None;
     let name_x = if n.main {
         diamond(painter, pos2(rect.left() + INSET + 6.0, y - 8.0 * second), 5.5, p.warning, Stroke::NONE);
         rect.left() + INSET + 20.0
@@ -159,6 +192,7 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
         painter.rect_filled(badge, theme::RADIUS_SMALL, fill);
         let text = n.stars.map_or_else(|| "–".to_string(), |s| format!("{s:.2}★"));
         painter.text(badge.center(), Align2::CENTER_CENTER, text, theme::semibold(11.0), ink);
+        badge_at = Some(badge);
         badge.right() + 10.0
     };
     let width = free - name_x;
@@ -170,7 +204,7 @@ pub(crate) fn names(painter: &Painter, rect: Rect, n: &Names<'_>, p: &Palette) -
         let detail = one_line(painter, n.detail, FontId::proportional(12.0), ink, width);
         painter.galley(pos2(name_x, y + 9.0 - detail.size().y * 0.5), detail, ink);
     }
-    Places { listen, note, lanes_left: rect.right() - lanes_w }
+    Places { listen, note, lanes_left: rect.right() - lanes_w, badge: badge_at, names_bottom: y + 17.0 }
 }
 
 /// The lane names at the right of an unfolded row, each beside its lane (`centre(i)`). Hidden
@@ -188,6 +222,13 @@ pub(crate) fn lane_names(painter: &Painter, right: f32, lanes: &[String], lane_h
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guessed_length_is_marked_and_both_round_the_same_way() {
+        let text = |ms, guessed| Length { ms, guessed }.text();
+        assert_eq!((text(138_900.0, false), text(140_100.0, true)), ("2:18".into(), "~2:20".into()));
+        assert_eq!((text(138_900.0, true), text(0.0, true)), ("~2:18".into(), String::new()));
+    }
 
     #[test]
     fn length_in_minutes() {

@@ -37,9 +37,31 @@ pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> 
     format!("{} · {} · {} shown", n(sounds, "sound", "sounds"), n(moments, "moment", "moments"), n(lanes, "lane", "lanes"))
 }
 
-/// The open difficulty's moments: the one count the status bar and Export say "moments" for.
-pub fn moment_count(app: &Application) -> usize {
-    app.document().map_or(0, |document| document.composer.hitsounds().moments().len())
+#[derive(Clone, Copy, Default)]
+pub(crate) struct SourceCounts {
+    pub(crate) sounds: usize,
+    pub(crate) moments: usize,
+}
+
+/// Count the same nonempty moments as Export, once per edit. Separate objects at the same
+/// time are separate moments. A stack of sounds on one object is still one moment.
+pub(crate) fn source_counts(ctx: &egui::Context, app: &Application) -> SourceCounts {
+    let Some(doc) = app.document() else { return SourceCounts::default() };
+    let id = egui::Id::unique("source-sound-counts");
+    let key = (app.document_generation(), doc.composer.history.version());
+    if let Some((cached, counts)) = ctx.data(|d| d.get_temp::<((u64, u64), SourceCounts)>(id))
+        && cached == key
+    {
+        return counts;
+    }
+    let mut counts = SourceCounts::default();
+    for moment in doc.composer.hitsounds().moments() {
+        let sounds = moment.hits().count();
+        counts.sounds += sounds;
+        counts.moments += usize::from(sounds > 0);
+    }
+    ctx.data_mut(|d| d.insert_temp(id, (key, counts)));
+    counts
 }
 
 /// `audioLabel`: the device's name, or "Audio output".
@@ -212,7 +234,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let bar = ui.max_rect();
     let compact = bar.width() < 1080.;
     let tight = bar.width() < 740.;
-    let needs_attention = app.external_osu_changed() || !app.output_problems().is_empty() || busy || app.error().is_some();
+    let review = crate::problems::card::review(ui.ctx(), app);
+    let needs_attention = app.external_osu_changed() || review.count > 0 || busy || app.error().is_some();
     let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 12.0, bar.top()), egui::pos2(bar.right() + 12.0, bar.bottom()));
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::OverviewAndStatus, full);
     ui.painter().rect_filled(full, 0.0, p.status_bar_bg());
@@ -263,8 +286,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     }
                 }
                 if !compact || !needs_attention {
-                    let sounds = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                    let counts = sound_moment_lane_counts(sounds, moment_count(app), scene.lane_order.len());
+                    let SourceCounts { sounds, moments } = source_counts(ui.ctx(), app);
+                    let counts = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
                     let short = format!("{sounds} sounds · {} lanes", scene.lane_order.len());
                     ui.label(RichText::new(if tight { &short } else { &counts }).size(12.5).color(p.secondary)).on_hover_text(counts);
                 }
@@ -344,11 +367,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.keep_my_edits();
                     }
                 }
-                let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
-                if !problems.is_empty() {
-                    let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
-                    ui.label(RichText::new(format!("⚠ {}", issue_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
-                    if crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
+                if review.count > 0 {
+                    let from = match (app.problems_are_from_last_save(), compact) {
+                        (true, _) => "Last Save · ",
+                        (_, true) => "",
+                        _ => "Save check · ",
+                    };
+                    let count = egui::Button::new(RichText::new(format!("⚠ {from}{}", issue_label(review.count))).color(p.warning)).frame(false);
+                    let count = crate::controls::add_enabled(ui, !busy, count);
+                    crate::controls::focus_ring(ui, count.rect, &count);
+                    let tip = |ui: &mut egui::Ui| {
+                        ui.label("The last Save check found these issues. Click or press F8 to go to the next one.");
+                        ui.label(&review.tip);
+                    };
+                    let count = count.on_hover_ui(tip).on_disabled_hover_ui(tip);
+                    let next = crate::controls::add_enabled(ui, !busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back");
+                    if count.clicked() || next.clicked() {
                         // The same command F8 runs: the next one, wrapping, at its time.
                         app.command("nextProblem");
                     }
@@ -391,7 +425,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     };
                     ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(ink)).truncate()).on_hover_text(&status);
                 } else {
-                    if !warnings.is_empty() || !problems.is_empty() || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
+                    if !warnings.is_empty() || review.count > 0 || app.external_osu_changed() || (selected > 0 && !(tight && needs_attention)) {
                         ui.label(RichText::new("·").small().color(p.muted));
                     }
                     for (i, (keys, action)) in hints.into_iter().enumerate() {
@@ -491,14 +525,14 @@ mod tests {
         open_copied_map(&mut harness, source);
         harness.run_steps(2);
         let n = harness.state();
-        let moments = moment_count(&n.app);
+        let moments = source_counts(&harness.ctx, &n.app).moments;
         let scene = n.scene.as_ref().expect("a scene");
         let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
         assert!(moments > 0 && sounds > moments, "the map has a stacked moment: {sounds} sounds, {moments} moments");
         let label = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
         assert!(harness.query_by_label(&label).is_some(), "the status bar says {label}");
 
-        // Delete lanes until one object's moment has no sound left: it is still a moment.
+        // An empty object stays editable, but has no hit for Export to count.
         let lanes: Vec<_> = n.app.document().unwrap().composer.hitsounds().lanes().iter().map(|l| l.identity.clone()).collect();
         let has_empty = |n: &crate::Native| n.app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.hits().count() == 0);
         for lane in lanes {
@@ -514,10 +548,15 @@ mod tests {
         }
         let n = harness.state();
         assert!(has_empty(n), "a moment with no sound");
-        let export_moments = n.app.document().unwrap().composer.hitsounds().moments().len();
+        let model = n.app.document().unwrap().composer.hitsounds();
+        let export_moments = model.moments().iter().filter(|m| m.hits().next().is_some()).count();
+        assert!(export_moments < model.moments().len());
+        let counts = source_counts(&harness.ctx, &n.app);
+        assert_eq!(counts.moments, export_moments, "empty objects do not appear in Export's target counts");
         let scene = n.scene.as_ref().expect("a scene");
         let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-        assert!(sounds < export_moments, "{sounds} sounds, {export_moments} moments");
+        assert!(sounds >= export_moments, "{sounds} sounds, {export_moments} moments");
+        assert_eq!(counts.sounds, sounds);
         let label = sound_moment_lane_counts(sounds, export_moments, scene.lane_order.len());
         assert!(harness.query_by_label(&label).is_some(), "the status bar says Export's {export_moments} moments: {label}");
     }

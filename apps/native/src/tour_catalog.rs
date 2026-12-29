@@ -1,6 +1,7 @@
-//! Step catalogs for dawsu!'s two separate tours:
-//! 1. **Guided Tour (`TourKind::Guided`, 24 steps):** un-skippable on first run (closable when
-//!    re-opened from Help), covering core Hitsounds, Drums, and Keysounds controls.
+//! Step catalogs for dawsu!'s two tours in Help (the short introduction on the first map has its
+//! own steps, `quick_start/intro.rs`):
+//! 1. **Guided Tour (`TourKind::Guided`, 24 steps):** closable, covering core Hitsounds, Drums,
+//!    and Keysounds controls.
 //! 2. **Extended Deep-Dive Tour (`TourKind::Extended`, 32 steps):** always skippable, organized into
 //!    8 chapters covering every screen, panel, and workflow in depth.
 //!
@@ -19,6 +20,8 @@ pub enum TourKind {
     #[default]
     Guided,
     Extended,
+    /// The short introduction on the first map.
+    Intro,
 }
 
 #[cfg(test)]
@@ -27,6 +30,7 @@ impl TourKind {
         match self {
             Self::Guided => GUIDED_STEP_COUNT,
             Self::Extended => EXTENDED_STEP_COUNT,
+            Self::Intro => crate::quick_start::intro::steps().len(),
         }
     }
 }
@@ -70,7 +74,7 @@ impl TourStage {
     const fn keysounds() -> Self {
         Self { mode: TourMode::Keysounds, inspector: true, controller: false, mixer: false, browser_tab: None, slider_lanes: false }
     }
-    const fn overview() -> Self {
+    pub(crate) const fn overview() -> Self {
         Self { mode: TourMode::Overview, inspector: false, controller: false, mixer: false, browser_tab: None, slider_lanes: false }
     }
 }
@@ -91,10 +95,11 @@ pub fn steps_for(kind: TourKind, draw_key: Option<&str>) -> Vec<TourStep> {
     match kind {
         TourKind::Guided => guided_steps(draw_key),
         TourKind::Extended => extended_steps(draw_key),
+        TourKind::Intro => crate::quick_start::intro::steps(),
     }
 }
 
-/// 24-step first-run Guided Tour (Hitsounds + Drums + Keysounds).
+/// 24-step Guided Tour (Hitsounds + Drums + Keysounds).
 pub fn guided_steps(draw_key: Option<&str>) -> Vec<TourStep> {
     let draw = draw_key.map_or_else(|| "Draw".to_string(), |k| format!("Draw ({k})"));
     vec![

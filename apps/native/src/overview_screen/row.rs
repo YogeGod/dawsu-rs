@@ -127,18 +127,25 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
         }
     }
     if place.open > 0.5 {
-        let area = Rect::from_min_max(names.min, pos2(places.lanes_left, names.bottom()));
+        let area = Rect::from_min_max(pos2(names.left(), places.names_bottom), pos2(places.lanes_left, names.bottom()));
+        if st.selected.as_ref() == Some(&diff.path) {
+            // The first step points at the name. Keep the buttons below it dim until their own step.
+            let shown = Rect::from_min_max(names.min, pos2(area.right(), area.top() - 4.0)).intersect(ui.clip_rect());
+            crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::OverviewSelected, shown);
+        }
         ask = buttons(ui, cx, st, diff, &integrity, area).or(ask);
     }
     if place.volume_h > 1.0 && volume_lane::supported(diff) {
         ask = volume(ui, cx, st, diff, Rect::from_min_max(pos2(rect.left(), rect.bottom()), place.rect.max), is_main).or(ask);
     }
+    let no_stars = stars.is_none() && places.badge.zip(response.hover_pos()).is_some_and(|(badge, at)| badge.contains(at));
     // Hover: the nearest hit within 6 px names its time and volume.
     let near = response
         .hover_pos()
         .filter(|at| at.x >= lane.left() && m.valid())
         .and_then(|at| view::nearest(st.hits.sorted(diff), m.ms_at(at.x), f64::from(view::HOVER_PX) * m.ms_per_px()));
     let response = match near {
+        _ if no_stars => response.on_hover_text(paint::no_stars(cx.stars.contains_key(&diff.path))),
         Some(hit) if openable(diff) => {
             response.show_tooltip_text(hover_text(hit));
             response
@@ -159,27 +166,25 @@ pub(super) fn show(ui: &mut egui::Ui, cx: &Cx<'_>, st: &mut State, tex: &mut row
     ask
 }
 
-/// "Open in editor", "Volume" and "Differences", at the bottom left of the unfolded row; the last
-/// two under the first when the column is narrow.
+/// "Open in editor" under the name of the unfolded row, "Volume" and "Differences" at its bottom.
+/// `area` starts under the name.
 fn buttons(ui: &egui::Ui, cx: &Cx<'_>, st: &mut State, diff: &DiffSummary, integrity: &RowIntegrity, area: Rect) -> Option<Ask> {
     let p = &cx.p;
     let id = |what: &str| egui::Id::unique(("overview-row-button", what));
     let mut ask = None;
     let label = format!("Vol: {}", diff.version);
     let on = |on: bool| if on { Style::On } else { Style::Plain };
-    let open = Button { enabled: openable(diff), height: BUTTON_H, ..Button::new(OPEN) };
+    let open = Button { enabled: openable(diff), style: Style::Primary, height: BUTTON_H, ..Button::new(OPEN) };
     let volume = Button { label: Some(&label), style: on(st.vol.on), height: BUTTON_H, ..Button::new("Volume") };
     let differences = Button { style: on(st.differences.open), enabled: integrity.report().is_some(), height: BUTTON_H, ..Button::new("Differences") };
     let compared = !matches!(integrity, RowIntegrity::Master);
-    let second = volume.width(ui) + if compared { differences.width(ui) + 8.0 } else { 0.0 };
-    let one_line = INSET + open.width(ui) + 8.0 + second <= area.width();
     let bottom = area.bottom() - 12.0 - BUTTON_H;
-    let at = pos2(area.left() + INSET, if one_line { bottom } else { bottom - BUTTON_H - 6.0 });
-    let response = open.show(ui, id("open"), at, p);
+    let response = open.show(ui, id("open"), pos2(area.left() + INSET, area.top() + 2.0), p);
+    crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::OverviewOpen, response.rect.intersect(ui.clip_rect()));
     if response.on_hover_text("Open this difficulty in the editor (Enter)").clicked() {
         ask = Some(Ask::Open { path: diff.path.clone(), ms: cx.playhead });
     }
-    let mut x = if one_line { at.x + open.width(ui) + 8.0 } else { at.x };
+    let mut x = area.left() + INSET;
     if volume_lane::supported(diff) {
         let tip = if st.vol.on { "Hide the volume curves" } else { "Draw this difficulty's volume" };
         let response = volume.show(ui, id("volume"), pos2(x, bottom), p);

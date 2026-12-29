@@ -714,6 +714,7 @@ impl Native {
         // not the timeline behind it; Space still plays.
         let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| {
             layer.order != egui::Order::Background
+                && layer.id != toasts::area_id()
                 && !(self.keys_mode && layer.id == roll::piano_window_id())
                 && !(self.musical_typing && !self.keys_mode && layer.id == drum_typing_window::window_id())
         });
@@ -1123,6 +1124,13 @@ impl Native {
         {
             match asked {
                 Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
+                Some(menus::Ask::SwitchDifficulty(path)) if editor && !showing_start => {
+                    self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip());
+                }
+                Some(menus::Ask::SwitchDifficulty(path)) => {
+                    self.overview.arm_origin();
+                    self.app.request_open(path);
+                }
                 Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
                 Some(menus::Ask::Window("exportOsz")) => self.export_osz.open(&mut self.app),
                 Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
@@ -1336,7 +1344,7 @@ impl Native {
         // Dialogs that change the map stay closed on the Overview (§ 8.1 C1); they come back in the editor.
         let editing = self.overview.is_editor();
         if editing {
-            self.add_lane.show(&ctx, &mut self.app);
+            self.add_lane.show(&ctx, &mut self.app, &mut self.browser);
             self.time_sig.show(&ctx, &mut self.app);
         }
         if self.app.take_shortcut_open_request() {

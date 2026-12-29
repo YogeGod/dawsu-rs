@@ -273,7 +273,7 @@ fn first_launch_keyboard_and_studio_toolbar_persist_and_fit_1024px() {
 }
 
 #[test]
-fn guided_tour_is_unskippable_on_first_run_closable_from_help_and_spotlights_all_24_steps() {
+fn guided_tour_from_help_is_closable_and_spotlights_all_24_steps() {
     let scratch = Scratch::new("kittest-w3-quick-start");
     let hard_path =
         dawsu_application::practice::materialize_practice_mapset_in(&scratch.path("practice"), None, dawsu_application::practice::PRACTICE_SESSION_MAX_AGE)
@@ -283,19 +283,12 @@ fn guided_tour_is_unskippable_on_first_run_closable_from_help_and_spotlights_all
     open_copied_map_to_overview(&mut harness, hard_path);
     assert!(!harness.state().overview.is_editor(), "starts on Overview");
 
-    // 1. Mandatory first-run tour cannot be skipped or dismissed with Esc, stages panels per step,
-    //    spotlights every target across all 24 steps, and restores layout on Finish tour.
-    harness.state_mut().quick.open_mandatory();
+    // 1. The tour from Help stages panels per step, spotlights every target across all 24 steps, and
+    //    restores the Overview on Finish tour (`first_use.rs` has the introduction on the first map).
+    click_menu_item(&mut harness, "Help", "Quick start tour");
     harness.run_steps(4);
     assert_eq!(harness.state().quick.step, 1);
-    assert!(harness.state().quick.mandatory);
     assert!(harness.state().overview.is_editor(), "Tour must enter the Editor from Overview");
-    assert!(harness.query_by_label("Skip tour").is_none(), "Mandatory tour must not show Skip tour");
-    assert!(harness.query_by_label("Close tour").is_none(), "Mandatory tour must not show Close tour");
-
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(2);
-    assert_eq!(harness.state().quick.step, 1, "Esc must not dismiss mandatory first-run tour");
 
     let guided = crate::tour_catalog::guided_steps(Some("3"));
     assert_eq!(guided.len(), crate::quick_start::GUIDED_STEP_COUNT);
@@ -323,7 +316,8 @@ fn guided_tour_is_unskippable_on_first_run_closable_from_help_and_spotlights_all
         harness.get_by_role_and_label(egui::accesskit::Role::Button, btn_label).click();
         harness.run_steps(4);
     }
-    assert_eq!(harness.state().quick.step, 0, "Finish tour closes the mandatory tour");
+    assert_eq!(harness.state().quick.step, 0, "Finish tour closes the tour");
+    assert!(!harness.state().overview.is_editor(), "Finish tour goes back to the Overview");
     assert!(scratch.path("data").join("quick-start-done").is_file(), "Finish tour writes quick-start-done marker");
 
     // 2. Re-opening from Help › Quick start tour is non-mandatory and allows closing early.

@@ -44,6 +44,7 @@ pub struct DragContext<'a> {
 /// What a row shows besides its file: facets, favorites, thumbnails, and optional drum-lane display names.
 #[derive(Clone, Copy)]
 pub struct RowData<'a> {
+    pub adding: bool,
     pub facets: &'a FacetIndex,
     pub tags: &'a HashMap<String, FileTags>,
     /// Each row's role, as the query filtered it (by entry index).
@@ -88,6 +89,10 @@ pub struct TableState<'a> {
     pub scroll_to_row: &'a mut Option<usize>,
     pub scroll_offset_y: &'a mut f32,
     pub viewport_h: &'a mut f32,
+    /// Show the list from the top and take the keyboard off its rows; cleared once live rows show.
+    pub to_top: &'a mut bool,
+    /// False while newer rows are being built: these are only drawn.
+    pub live: bool,
     pub row_focused: &'a mut bool,
     /// The window's layout: taller rows, star, slot and date columns, no drag payload (a drag
     /// cannot leave its OS window).
@@ -230,6 +235,9 @@ pub fn show(
     if state.focus_next.is_some() {
         scroll = scroll.vertical_scroll_offset(*state.scroll_offset_y);
     }
+    if *state.to_top {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
     let layout = RowLayout { name_w, wave_w, wide: state.wide };
 
     let output = ui
@@ -246,6 +254,19 @@ pub fn show(
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
                     let (resp, star_clicked) =
                         sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected, state.selected_key == Some(entry.rel_path.as_str()));
+                    // Route delivered keys by the same widget focus as egui buttons. Native
+                    // window activation can arrive after the focused row receives Enter.
+                    let mut has_focus = ui.memory(|m| m.has_focus(resp.id));
+                    if *state.to_top && has_focus {
+                        resp.surrender_focus();
+                        has_focus = false;
+                    }
+                    if !state.live {
+                        if has_focus {
+                            focused = Some(idx);
+                        }
+                        continue;
+                    }
                     if !state.wide {
                         set_drag_payload(ui, table_id, &resp, entry, entries, rows, &state);
                     }
@@ -253,7 +274,7 @@ pub fn show(
                     if want_focus || primary_click {
                         resp.request_focus();
                     }
-                    if resp.has_focus() || want_focus || primary_click {
+                    if has_focus || want_focus || primary_click {
                         ui.memory_mut(|m| {
                             m.set_focus_lock_filter(resp.id, egui::EventFilter { vertical_arrows: true, ..Default::default() });
                         });
@@ -267,7 +288,8 @@ pub fn show(
                         event = Some(TableEvent::DeleteMapset(idx));
                     } else if star_clicked {
                         event = Some(TableEvent::ToggleFavorite(idx));
-                    } else if resp.double_clicked() {
+                    } else if resp.double_clicked() && state.selected_key == Some(entry.rel_path.as_str()) {
+                        // Only on the row the first click picked: the list may have changed between them.
                         event = Some(TableEvent::Assign(idx));
                     } else if primary_click {
                         let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
@@ -281,6 +303,9 @@ pub fn show(
     *state.viewport_h = output.inner_rect.height();
     *state.row_focused = focused.is_some();
     *state.focus_next = None;
+    if state.live {
+        *state.to_top = false;
+    }
 
     if let Some(at) = focused {
         // Consume plain navigation/action keys so egui's built-in directional focus traversal
@@ -301,7 +326,7 @@ pub fn show(
         } else {
             None
         };
-        if event.is_none() {
+        if event.is_none() && state.live {
             if enter_hit {
                 event = Some(TableEvent::Assign(at));
             } else if space_hit {
@@ -638,8 +663,11 @@ fn sample_table_row(
     if entry.duration_ms > (THUMB_MAX_SECONDS * 1000) as f64 {
         tip.push_str(&format!("\nThe waveform shows the first {THUMB_MAX_SECONDS} s."));
     }
-    tip.push_str(if entry.codec == AudioCodec::Flac {
-        "\nFLAC converts to WAV."
+    if entry.codec == AudioCodec::Flac {
+        tip.push_str("\nFLAC converts to WAV.");
+    }
+    tip.push_str(if data.adding {
+        "\nClick to preview. Double-click or Enter adds this sound as a new lane."
     } else {
         "\nClick to preview. Double-click or Enter puts it on the active lane."
     });

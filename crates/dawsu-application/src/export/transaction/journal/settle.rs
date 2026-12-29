@@ -87,6 +87,11 @@ fn marker_path(data: &Path, key: &str) -> PathBuf {
     lock_path(data, key).with_extension("journal")
 }
 
+/// Whether a write to the canonical `folder` is running or was cut off, or that cannot be told.
+pub(crate) fn is_unsettled(data: &Path, folder: &Path) -> bool {
+    marker_path(data, &key(data, folder)).try_exists().unwrap_or(true)
+}
+
 fn is_in(folder: &Path, step: &Step) -> bool {
     step.path.parent().and_then(|parent| parent.canonicalize().ok()).is_some_and(|parent| parent == folder)
 }

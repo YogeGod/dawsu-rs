@@ -5,7 +5,7 @@ use dawsu_foundation::SampleIdentity;
 impl Application {
     /// Takes the result of a Save. True when the map and all its records are written.
     pub(super) fn finish_save(&mut self, job: SaveJob, result: Result<Box<SaveReport>, String>) -> bool {
-        let SaveJob { document_generation, version, path, then_export, keysound, hs_mode, settings, project, diagnostics } = job;
+        let SaveJob { document_generation, version, path, then_export, keysound, hs_mode, settings, project, diagnostics, checked_save } = job;
         if document_generation != self.doc_session.document_generation || !self.doc_session.document.as_ref().is_some_and(|d| d.path == path) {
             return false;
         }
@@ -80,6 +80,7 @@ impl Application {
                         }
                     }
                 }
+                self.keep_save_warnings(&path, checked_save);
                 let exports = then_export.by_hand && self.export_on_save();
                 let with_save_warnings = |mut error: String| {
                     if let Some(reason) = &keysound_error {

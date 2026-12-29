@@ -268,6 +268,7 @@ impl Application {
     pub fn clear_pending_open(&mut self) {
         if self.shell.pending_open.is_some() {
             self.shell.pending_open = None;
+            self.doc_session.switch = None;
             self.bump_view_revision();
         }
     }

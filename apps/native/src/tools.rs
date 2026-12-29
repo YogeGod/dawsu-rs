@@ -542,11 +542,7 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, ma
     const PRESETS: [(i32, &str); 4] = [(35, "35% Ghost"), (70, "70% Mid"), (85, "85% Loud"), (100, "100% Hard")];
     let p = crate::theme::palette();
     let label = if !compact && ui.ctx().content_rect().width() >= 2040.0 { "Insert Vol" } else { "Vol" };
-    let tip = if match_hit {
-        "Insert volume: Auto-matching each hit's current volume (5–100% on empty slots) so Save writes no extra WAV mixes"
-    } else {
-        "Insert volume for new hits (5–100%)"
-    };
+    let tip = if match_hit { format!("Match the volume of the hit you draw on. Empty spots use {current}%.") } else { "Volume for new hits (5–100%)".into() };
     let mut vol = current.clamp(5, 100);
     crate::ribbon::group_row(ui, |ui| {
         if compact {
@@ -559,14 +555,25 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, ma
             }
         } else {
             ui.add_space(if compact { 3.0 } else { 5.0 });
-            ui.label(egui::RichText::new(label).size(13.0).color(if match_hit { p.accent_text_on(p.toolbar_bg()) } else { p.muted })).on_hover_text(tip);
+            ui.label(egui::RichText::new(label).size(13.0).color(if match_hit { p.accent_text_on(p.toolbar_bg()) } else { p.muted })).on_hover_text(&tip);
             ui.add_space(if compact { 2.0 } else { 3.0 });
         }
-        let drag = ui.add(egui::DragValue::new(&mut vol).range(5..=100).suffix("%").speed(0.5)).on_hover_text(tip);
-        if vol != current {
+        let drag = egui::DragValue::new(&mut vol).range(5..=100).speed(0.5);
+        let typed = std::cell::Cell::new(false);
+        let drag = if match_hit {
+            drag.update_while_editing(false).custom_formatter(|_, _| "Auto".to_owned()).custom_parser(|text| {
+                let value = crate::volume_bubble::parse_volume_input(text).map(f64::from);
+                typed.set(value.is_some());
+                value
+            })
+        } else {
+            drag.suffix("%")
+        };
+        let response = ui.add(drag).on_hover_text(tip);
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_label("Insert volume"));
+        if vol != current || typed.get() {
             app.set_insert_volume(vol);
         }
-        let _ = drag;
         let more = crate::chrome::pill(ui, crate::chrome::Pill { font: 11.0, height: 24.0, ..crate::chrome::Pill::new(None, "▾", false) });
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
         let more = more.on_hover_text("Insert volume presets");

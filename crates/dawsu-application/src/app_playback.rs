@@ -34,7 +34,8 @@ impl Application {
         if self.is_playing() { self.playback.return_position } else { self.position_ms() }
     }
     pub fn duration_ms(&self) -> f64 {
-        self.playback.song.as_ref().map(|s| s.duration_ms()).unwrap_or_else(|| self.doc_session.document.as_ref().map(|d| d.duration_ms()).unwrap_or(10000.0))
+        let document_ms = || self.doc_session.document.as_ref().map_or(10000.0, |d| d.duration_ms().max(self.loading_song_ms()));
+        self.playback.song.as_ref().map_or_else(document_ms, |s| s.duration_ms())
     }
     pub fn device_name(&self) -> &str {
         self.playback.audio.as_ref().map(|a| a.device_name.as_str()).unwrap_or("Audio unavailable")
@@ -176,6 +177,7 @@ impl Application {
             self.cycle_changed();
         }
         self.sync_audio();
+        self.switched_song_settled();
         if std::mem::take(&mut self.jobs.pending_play_on_song) {
             let start = self.playback.playback_start;
             self.set_playback_position(start);

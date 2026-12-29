@@ -9,9 +9,9 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 ## 1. Open the Practice Mapset or Your Own Map
 
 1. Launch **dawsu!**.
-2. To experiment with zero risk, click **Practice mapset** at the top of the start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
+2. To experiment with zero risk, click **Open practice map** at the top of the start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
-   - Click a song on the start screen to see its difficulties and how far it is hitsounded, then click **Open mapset**. You can also drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open file…** / **Open from osu!** at the top.
+   - Click a song on the start screen to see its difficulties and how far it is hitsounded, then click a difficulty or **Open mapset**. You can also drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open file…** / **Open from osu!** at the top.
    - Choose one of the four ways to open it:
 
 | Option | Starting state |
@@ -21,8 +21,15 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 | **Drum VST3 kit** *(new `[Hitsounds]` diff)* | Starts a blank `[Hitsounds]` diff ready for a drum plugin and auto-builds the full kit map. |
 | **Or edit a difficulty directly** | Opens an existing osu!standard difficulty with **Objects** snap and its existing sample lanes. |
 
+The first three options create a new `.osu` file in the mapset folder as soon as you click one. The line above them shows the name and folder.
+
+4. On your first map, finish the three-step introduction. You'll land in **Overview** with your difficulty selected.
+5. Click **Open in editor** or press <kbd>Enter</kbd> to edit the selected difficulty. If you picked Aleph-1, that opens Aleph-1.
+
+**Continue** takes you back to where you stopped. If that was in another difficulty, the button shows its name.
+
 > [!TIP]
-> Need a quick refresher on every button and panel? Read the [24-Step Guided Tour](Guided-Tour.md) or the [32-Step Extended Deep-Dive Tour](Extended-Tour.md), or open **Help → Quick start tour** / **Help → Extended deep-dive tour** anytime inside the editor.
+> Need a quick refresher on every button and panel? Read the [24-Step Guided Tour](Guided-Tour.md) or the [32-Step Extended Deep-Dive Tour](Extended-Tour.md), or open **Help → Quick start tour** / **Help → Extended deep-dive tour** anytime. Both tours are optional.
 
 ---
 

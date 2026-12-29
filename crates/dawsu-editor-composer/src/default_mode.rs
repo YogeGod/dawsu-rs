@@ -81,6 +81,14 @@ fn set_skin_volume(hits: &mut Hitsounds, id: MomentId, vol: i32, kept: Vec<(Samp
     }
 }
 
+/// Before the first skin hit goes on moment `id`: `volume` becomes the volume of its skin hits.
+pub(crate) fn prepare_skin_volume(hits: &mut Hitsounds, id: MomentId, volume: i32) {
+    if !hits.moment(id).hits().any(|lane| is_default_skin_lane(hits, lane)) {
+        let kept = other_lane_volumes(hits, id);
+        set_skin_volume(hits, id, volume, kept);
+    }
+}
+
 /// Sets a Default-mode volume edit on moment `id` (owner rule, 2026-12-11). `lane` is the hit the
 /// edit is on (`None`: the whole moment). An edit on a skin hit or on the moment sets the skin hits
 /// only, so a kept hit on another lane keeps its own volume; an edit on a kept hit sets only that

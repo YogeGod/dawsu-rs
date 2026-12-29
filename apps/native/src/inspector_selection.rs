@@ -121,14 +121,18 @@ impl Default for ChangeVolumeState {
 pub(crate) struct SliderKey {
     pub count: usize,
     pub start_bits: u64,
+    /// Which selection it is: other hits can have the same count, start and volumes.
+    pub selection: (u64, u64),
+    pub scope: VolumeScopeMode,
     pub range: (i32, i32),
+    pub first: i32,
 }
 
 /// Draft state kept across frames for the Selection Inspector.
 #[derive(Default)]
 pub struct SelectionState {
     pub(crate) start: Option<String>,
-    pub(crate) start_key: Option<(Option<PathBuf>, u64)>,
+    pub(crate) start_key: Option<(Option<PathBuf>, u64, (u64, u64))>,
     pub(crate) slider_draft: Option<i32>,
     pub(crate) slider_key: Option<SliderKey>,
     /// The Volume field's text while it is being typed, and the selection it belongs to.
@@ -204,7 +208,7 @@ fn volume_entry(
     busy: bool,
     label: egui::Id,
 ) {
-    let Some(shown) = earliest_selected_volume(lanes) else { return };
+    let shown = earliest_selected_volume(lanes).unwrap_or(key.first);
     if state.vol_key != Some(key) {
         state.vol_key = Some(key);
         state.vol_text = None;
@@ -212,7 +216,11 @@ fn volume_entry(
     let text = state.vol_text.get_or_insert_with(|| shown.to_string());
     let edit = crate::controls::add_enabled(ui, !busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
         .labelled_by(label)
-        .on_hover_text("Volume of the first selected hit.\nEnter: shift all · Ctrl+Enter: set all");
+        .on_hover_text(if scope_mode == VolumeScopeMode::SelectedHits {
+            "Volume of the first selected hit.\nEnter shifts the selected hits. Ctrl+Enter sets them all."
+        } else {
+            "The first selected hit sets the starting value.\nEnter shifts the chosen lanes. Ctrl+Enter sets their volume at the selected times."
+        });
     let ctrl_enter = !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
     let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     if ctrl_enter {
@@ -238,6 +246,7 @@ fn volume_entry(
 }
 
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
+#[cfg(test)]
 pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
     let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
     volumes.fold(None, |range, v| Some(range.map_or((v, v), |(lo, hi): (i32, i32)| (lo.min(v), hi.max(v)))))
@@ -284,6 +293,33 @@ fn apply_volume_scope(app: &mut Application, lanes: &Lanes, mode: VolumeScopeMod
     }
 }
 
+/// Batch Volume's choice also governs the Inspector when that section is closed.
+fn scope_notice(ui: &mut egui::Ui, app: &Application, lanes: &Lanes, mode: VolumeScopeMode, busy: bool) -> bool {
+    let id = ui.make_persistent_id("volume-scope-notice");
+    let key = app.view_state_token().without_transport();
+    let cached = ui.data(|d| d.get_temp::<(dawsu_application::ViewStateToken, String)>(id));
+    let label = cached.filter(|(k, _)| *k == key).map(|(_, label)| label).unwrap_or_else(|| {
+        let label = if mode == VolumeScopeMode::AllLanes {
+            "Volume on all lanes".to_owned()
+        } else {
+            match app.selected_lanes().as_slice() {
+                [] => "Volume on lanes with selected hits".to_owned(),
+                [lane] => {
+                    let index = app.document().and_then(|d| d.composer.lanes.iter().position(|l| l == lane));
+                    let shown = lanes.rows.iter().find(|row| row.members.len() == 1 && Some(row.scene_row) == index);
+                    shown.map_or_else(|| "Volume on one selected lane".to_owned(), |row| format!("Volume on {}", row.name))
+                }
+                picked => format!("Volume on {} selected lanes", picked.len()),
+            }
+        };
+        ui.data_mut(|d| d.insert_temp(id, (key, label.clone())));
+        label
+    });
+    ui.add(egui::Label::new(RichText::new(&label).size(11.5).color(theme::palette().warning)).truncate())
+        .on_hover_text(format!("{label} at the selected times. This also applies to Batch Volume."));
+    crate::controls::add_enabled(ui, !busy, egui::Button::new("Use selected hits").small()).clicked()
+}
+
 fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScopeMode, lo: i32, hi: i32, target: i32) {
     if scope == VolumeScopeMode::SelectedLanes {
         apply_volume_scope(app, lanes, scope);
@@ -314,7 +350,7 @@ pub fn show(
     let p = theme::palette();
     let busy = app.is_busy() || app.is_stroke_open();
     let selection = scene.selection.as_ref().filter(|s| s.count > 0);
-    let scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
+    let mut scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
 
     let core_title = match (selection, selected_slider_bodies.len()) {
         (Some(sel), _) if sel.count == 1 => "Selection · 1 hit".to_string(),
@@ -373,7 +409,7 @@ pub fn show(
                 ui.add_space(if spacious { 17. } else { 12. });
             }
             // Start timestamp + Move.
-            let start_key = (path.clone(), selection.start.to_bits());
+            let start_key = (path.clone(), selection.start.to_bits(), selection.id);
             if state.start_key.as_ref() != Some(&start_key) {
                 state.start_key = Some(start_key);
                 state.start = Some(clock(selection.start));
@@ -414,6 +450,10 @@ pub fn show(
                 }
             });
 
+            if scope_mode != VolumeScopeMode::SelectedHits && scope_notice(ui, app, lanes, scope_mode, busy) {
+                scope_mode = VolumeScopeMode::SelectedHits;
+                apply_volume_scope(app, lanes, scope_mode);
+            }
             let volume_controls = |ui: &mut egui::Ui, app: &mut Application, state: &mut SelectionState, key: SliderKey, label: egui::Id| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 3.0;
@@ -441,49 +481,53 @@ pub fn show(
                 });
             };
             // Volume row: readout (+ MIDI velocity in Drums), inline Audition, −5 / +5, and volume slider.
-            let volume_range = selected_volume_range(lanes);
-            if let Some((lo, hi)) = volume_range {
-                let key = SliderKey { count: selection.count, start_bits: selection.start.to_bits(), range: (lo, hi) };
-                if state.slider_key != Some(key) {
-                    state.slider_key = Some(key);
-                    state.slider_draft = None;
-                }
-                let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
-                let shown = format_volume_readout(lo, hi, state.slider_draft);
-                let inline = spacious && !slim && !drums && ui.available_width() >= 208.;
-                let label = ui
-                    .horizontal(|ui| {
-                        let title = RichText::new("Hit volume").size(12.0).color(p.secondary);
-                        let label = if inline { ui.add_sized(vec2(60., 24.), egui::Label::new(title).halign(egui::Align::Min)) } else { ui.label(title) };
-                        if inline {
-                            volume_controls(ui, app, state, key, label.id);
-                        } else {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if drums {
-                                    let velocity = osu_volume_to_midi_velocity(slider_val);
-                                    ui.monospace(format!("{shown} · V{velocity}"))
-                                        .on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
-                                } else {
-                                    ui.label(RichText::new(&shown).font(egui::FontId::monospace(12.)).color(p.text));
-                                }
-                            });
-                        }
-                        label.id
-                    })
-                    .inner;
-                if inline && lo != hi {
-                    ui.monospace(shown);
-                } else if !inline && !slim {
-                    ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
-                }
-                let ev = hit_volume_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
-                if ev.dragging {
-                    state.slider_draft = Some(ev.value);
-                }
-                if ev.committed {
-                    state.slider_draft = None;
-                    commit_volume_slider(app, lanes, scope_mode, lo, hi, ev.value);
-                }
+            let (lo, hi) = selection.volumes;
+            let key = SliderKey {
+                count: selection.count,
+                start_bits: selection.start.to_bits(),
+                selection: selection.id,
+                scope: scope_mode,
+                range: (lo, hi),
+                first: selection.first_volume,
+            };
+            if state.slider_key != Some(key) {
+                state.slider_key = Some(key);
+                state.slider_draft = None;
+            }
+            let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
+            let shown = format_volume_readout(lo, hi, state.slider_draft);
+            let inline = spacious && !slim && !drums && ui.available_width() >= 208.;
+            let label = ui
+                .horizontal(|ui| {
+                    let title = RichText::new("Hit volume").size(12.0).color(p.secondary);
+                    let label = if inline { ui.add_sized(vec2(60., 24.), egui::Label::new(title).halign(egui::Align::Min)) } else { ui.label(title) };
+                    if inline {
+                        volume_controls(ui, app, state, key, label.id);
+                    } else {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if drums {
+                                let velocity = osu_volume_to_midi_velocity(slider_val);
+                                ui.monospace(format!("{shown} · V{velocity}")).on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
+                            } else {
+                                ui.label(RichText::new(&shown).font(egui::FontId::monospace(12.)).color(p.text));
+                            }
+                        });
+                    }
+                    label.id
+                })
+                .inner;
+            if inline && lo != hi {
+                ui.monospace(shown);
+            } else if !inline && !slim {
+                ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
+            }
+            let ev = hit_volume_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
+            if ev.dragging {
+                state.slider_draft = Some(ev.value);
+            }
+            if ev.committed {
+                state.slider_draft = None;
+                commit_volume_slider(app, lanes, scope_mode, lo, hi, ev.value);
             }
 
             // Separate, aligned rows for the sample set and the three additions.
@@ -526,6 +570,10 @@ pub fn show(
             if let Some(playback) = selection.playback_summary.as_ref() {
                 crate::inspector_playback_summary::show_playback_summary(ui, playback);
             }
+            if selection.rendered {
+                ui.label(RichText::new("100% plays the saved mix as it is. Edit individual sounds in the source difficulty.").size(10.5).color(p.secondary))
+                    .on_hover_text(crate::timeline_info_line::RENDERED_TIP);
+            }
 
             // Subtle divider + core selection actions: Quantize… | Repeat… | Dup | Delete.
             let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -545,7 +593,7 @@ pub fn show(
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show(|ui| {
                             ui.set_width(178.);
-                            if let Some(key) = state.slider_key.filter(|_| volume_range.is_some()) {
+                            if let Some(key) = state.slider_key {
                                 let label = ui.label("Hit volume").id;
                                 ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
                             }
@@ -628,6 +676,9 @@ pub fn show(
                     }
                 }
                 ui.label(RichText::new(active_scope.hint(has_selected_lanes)).size(11.0).color(p.muted));
+                if scene.range.is_none() {
+                    ui.label(RichText::new("To edit a range, mark it with the Range tool first.").size(11.0).color(p.secondary));
+                }
 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);

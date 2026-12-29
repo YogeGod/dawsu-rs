@@ -128,7 +128,7 @@ impl Application {
             .enumerate()
             .filter(|(_, lane)| played.contains(lane) && !crate::sound_groups::is_slider_identity(lane) && !by_instrument(lane))
             .filter_map(|(row, lane)| {
-                let label = crate::lane_edit::lane_label(document, hits.lane_slot(lane).unwrap_or(lane));
+                let label = crate::lane_edit::lane_label(document, lane);
                 Some((row, lane.clone(), hits.lane(lane)?.plays_as(), label))
             })
             .collect();

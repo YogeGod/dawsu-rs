@@ -483,7 +483,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
                         if problem.target != map {
                             ui.label(RichText::new(name_of(&problem.target)).small().color(p.muted));
                         }
-                        let time = format!("{}{}", if problem.time < 0.0 { "−" } else { "" }, crate::transport::clock(problem.time.abs()));
+                        let time = if problem.time.is_finite() { crate::problems::signed_clock(problem.time) } else { "no time".into() };
                         ui.label(RichText::new(&time).monospace());
                         let btn_label = if count > 1 { "Show first" } else { "Show" };
                         if ui.small_button(btn_label).on_hover_text(format!("Show the problem at {time}")).clicked() {
@@ -496,9 +496,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         );
         let first = |app: &mut Application, index: usize| {
             app.dismiss_save_problem_review();
-            if let Some(problem) = app.output_problems().get(index) {
-                app.seek(problem.time.max(0.0));
-            }
+            app.show_problem(index);
         };
         match (picked, reviewed) {
             (Some(2), true) => app.answer_save_review(true),

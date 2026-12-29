@@ -93,6 +93,11 @@ impl Application {
 
     pub fn show_lane(&mut self, expected_map: &Path, lane: &SampleIdentity) -> Result<(), String> {
         let doc = self.lane_edit_document(expected_map)?;
+        // A replaced sample can still be auditioned. Following its original slot would select
+        // the replacement instead, even if an earlier Show request was already queued.
+        if doc.composer.hitsounds().lane_slots().any(|(_, slot)| slot == lane) {
+            return Err(format!("{} no longer has a lane. Choose Assign to use it on the active lane.", crate::lane_name(lane)));
+        }
         if doc.composer.hitsounds().lane(lane).is_none() {
             let (_, name) = fresh_lane_files(doc)?.remove(lane).ok_or("This lane is no longer available")?;
             let root = doc.path.parent().ok_or("Missing mapset folder")?;
@@ -164,6 +169,12 @@ impl Application {
     pub fn add_lane_from_file(&mut self, expected_map: &Path, source: &Path) -> Result<SampleIdentity, String> {
         let doc = self.lane_edit_document(expected_map)?;
         let root = doc.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| format!("Opening mapset folder: {e}"))?;
+        // An unsaved sound has its lane already: nothing to read.
+        if let Some(unsaved) = self.unsaved_from(source)? {
+            self.show_lane(expected_map, &unsaved.lane)?;
+            self.shell.status = format!("Added {}", source.file_name().unwrap_or_default().to_string_lossy());
+            return Ok(unsaved.lane);
+        }
         let canonical = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
         let raw_ext = canonical
             .extension()
@@ -185,10 +196,7 @@ impl Application {
                 })
                 .map(|lane| lane.identity.clone());
             if let Some(identity) = existing {
-                let doc = self.doc_session.document.as_mut().expect("open map was just validated");
-                doc.composer.show_lane(&identity);
-                let slot = doc.composer.hitsounds().lane_slot(&identity).unwrap_or(&identity).clone();
-                self.restore_active_lane(Some(slot));
+                self.show_lane(expected_map, &identity)?;
                 self.shell.status = format!("Added {}", canonical.file_name().unwrap_or_default().to_string_lossy());
                 return Ok(identity);
             }
@@ -508,7 +516,7 @@ impl Application {
             return Err("The hits changed before deletion. Review the lane again".into());
         }
         let hits = doc.composer.hitsounds();
-        let name = lane_label(doc, hits.lane_slot(lane).unwrap_or(lane));
+        let name = lane_label(doc, lane);
         let count = hits.moments().iter().filter(|moment| moment.has_hit(lane)).count();
         let links = super::sound_sets::live_placements(hits);
         let doc = self.doc_session.document.as_mut().expect("open map was just validated");
@@ -635,13 +643,15 @@ fn set_orders(layout: &mut crate::project::LaneLayout, (lanes, folders, folder_c
     layout.folder_colours = folder_colours;
 }
 
-pub(crate) fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
+pub(crate) fn lane_label(document: &Document, source: &SampleIdentity) -> String {
     use dawsu_foundation::{Hitsound, SliderSound, Sound};
+    let hits = document.composer.hitsounds();
+    let lane = hits.lane_slot(source).unwrap_or(source);
     if let Some(name) = document.lane_layout().and_then(|layout| layout.lane_names.get(&super::project::lane_key(lane))) {
         return name.clone();
     }
     match lane {
-        SampleIdentity::File(name) => name.clone(),
+        SampleIdentity::File(_) => crate::presentation::automatic_lane_name(hits, source, lane),
         SampleIdentity::Standard { sound, index, .. } => {
             let sound = match sound {
                 Sound::Hit(Hitsound::Normal) => "Normal",

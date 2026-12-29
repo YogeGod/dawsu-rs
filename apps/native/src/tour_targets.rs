@@ -30,6 +30,10 @@ pub enum TourTarget {
     FolderAndTimeline,
     KeysoundRoll,
     OverviewCanvas,
+    /// The name and buttons of the selected difficulty on the Overview.
+    OverviewSelected,
+    /// Its Open in editor button.
+    OverviewOpen,
     LeftInspector,
     BottomDrawer,
     RightBrowser,

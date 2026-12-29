@@ -202,7 +202,7 @@ impl Native {
                     let read = at > since && !overview.rows.is_empty() && !self.app.mapset_overview_in_flight();
                     if zoom.clock.is_done(at) && (read || at - since > ROWS_WAIT_S) {
                         self.start.home = false;
-                        self.overview.length_hint = Some(zoom.scene.duration);
+                        self.overview.length_hint = Some(zoom.scene.song.length);
                         zoom.way = Way::Fade { since: at };
                     }
                     true

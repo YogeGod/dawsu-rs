@@ -2,14 +2,14 @@
 ;
 ; Installs into %LOCALAPPDATA%\Programs\dawsu by default — no admin rights required.
 ; Override defaults from tools/package-release.ps1 via:
-;   ISCC.exe /DMyAppVersion=2.5.0-beta.4 /DMyAppNumericVersion=2.5.0.10004 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
+;   ISCC.exe /DMyAppVersion=2.5.0-beta.5 /DMyAppNumericVersion=2.5.0.10005 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.5.0-beta.4"
+  #define MyAppVersion "2.5.0-beta.5"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "2.5.0.10004"
+  #define MyAppNumericVersion "2.5.0.10005"
 #endif
 
 #ifndef SourceDir

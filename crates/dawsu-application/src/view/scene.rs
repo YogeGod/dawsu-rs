@@ -1,6 +1,6 @@
 use crate::{
     Application, EditorTimeSignature, LaneLayout, drum_view, lane_name,
-    presentation::{ComboOverlay, GameplayOverlay, combo_overlay, gameplay_overlay, lane_header_rows, sample_set_name, scene_lane_key},
+    presentation::{ComboOverlay, GameplayOverlay, automatic_lane_name, combo_overlay, gameplay_overlay, lane_header_rows, sample_set_name, scene_lane_key},
     selection,
 };
 use dawsu_editor::{tempo::SnapMode, tools::ToolPreview, volume_ramp::ramp_at};
@@ -23,7 +23,11 @@ pub struct SceneLane {
     pub index: Option<u32>,
     pub key: String,
     pub muted: bool,
+    /// The row's automatic name: its sound, or the file a file row plays now.
     pub name: String,
+    /// Whether dawsu! made the row's file on a Save or an Export, checked by its content.
+    #[serde(skip)]
+    pub rendered: bool,
     pub sample: Option<String>,
     pub solo: bool,
     pub source_key: String,
@@ -346,7 +350,8 @@ pub(super) fn build_scene(app: &Application, include_sections: bool, include_ove
                     index,
                     key: scene_lane_key(slot),
                     muted: app.is_muted(lane),
-                    name: lane_name(slot),
+                    name: automatic_lane_name(model, lane, slot),
+                    rendered: d.is_rendered_lane(lane),
                     sample,
                     solo: app.is_solo(lane),
                     source_key: scene_lane_key(lane),

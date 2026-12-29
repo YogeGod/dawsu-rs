@@ -29,9 +29,9 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 | Item | What helps most |
 | :--- | :--- |
-| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v2.5.0-beta.4`). |
+| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v2.5.0-beta.5`). |
 | **Install method & OS** | Windows Setup installer, Portable ZIP or Linux package, your Windows or Linux version (on Linux also your graphics card), and osu! client (**osu!stable**, **osu!lazer**, or both). |
-| **Steps to reproduce** | Numbered steps from opening dawsu!. Note whether it also happens on **Practice mapset** — that makes reproducing it instant. |
+| **Steps to reproduce** | Numbered steps from opening dawsu!. Note whether it also happens on the practice map (**Open practice map** on the start screen) — that makes reproducing it instant. |
 | **Expected vs. actual** | What you expected vs. what happened (include the exact text from any error popup, status bar notice, or **Read-back check failed** message). |
 | **Audio / VST3 / MIDI** | Selected **Backend** (`WASAPI`, `DirectSound` or `MME`; `System` on Linux), **Device**, and **Buffer (ms)** from **Preferences → Audio output**, plus the exact VST3 plugin or MIDI controller model. |
 | **Screenshots / `.osu`** | Dragging in a screenshot or pasting the affected `[TimingPoints]` / `[HitObjects]` lines helps tremendously. |

@@ -6,6 +6,8 @@ use dawsu_application::{Application, RangeOperation, TimelineEdit, VolumeScope, 
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
 
+#[path = "repeat_dialog.rs"]
+mod repeat_dialog;
 #[path = "unused_sounds.rs"]
 mod unused_sounds;
 
@@ -23,6 +25,7 @@ pub struct EditDialog {
     high: u32,
     percent: f64,
     fail: String,
+    repeat: repeat_dialog::RepeatPart,
     /// Remove unused sounds….
     pub unused: unused_sounds::UnusedSoundsDialog,
 }
@@ -37,7 +40,11 @@ impl EditDialog {
         let base = EditDialog { kind: Some(kind), path, ..EditDialog::default() };
         Some(match kind {
             "quantize" => EditDialog { strength: app.quantize_strength(), ..base },
-            "repeat" => EditDialog { copies: 1, gap: scene.repeat_gap.unwrap_or(1), ..base },
+            // Asked of the map as it is now: `scene` can be from before the command.
+            "repeat" => {
+                let (repeat, gap) = repeat_dialog::RepeatPart::start(app);
+                EditDialog { copies: 1, gap, repeat, ..base }
+            }
             "range" => {
                 let [start, end] = scene.range?;
                 EditDialog { offset: ((end - start) * 1000.0).round() / 1000.0, ..base }
@@ -85,6 +92,11 @@ impl EditDialog {
                 None => app.cancel_timeline_edit(),
             }
         }
+        // Another map is open: the copies this dialog shows are not of this one.
+        if self.kind == Some("repeat") && app.document().is_none_or(|d| d.path != self.path) {
+            *self = EditDialog::default();
+            app.cancel_timeline_edit();
+        }
         let Some(kind) = self.kind else { return };
         let (title, button) = match kind {
             "quantize" => ("Quantize", "Quantize"),
@@ -108,14 +120,7 @@ impl EditDialog {
                         ui.add(egui::DragValue::new(&mut self.strength).range(1.0..=100.0).speed(0.5).fixed_decimals(0).suffix("%"))
                             .labelled_by(label_id);
                     }),
-                    "repeat" => {
-                        row(ui, "Copies", &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.copies).range(1..=64)).labelled_by(label_id);
-                        });
-                        row(ui, "Gap in snap steps", &mut |ui, label_id| {
-                            ui.add(egui::DragValue::new(&mut self.gap).range(1..=1024)).labelled_by(label_id);
-                        });
-                    }
+                    "repeat" => self.repeat.show(ui, app, &row, &mut self.copies, &mut self.gap),
                     "range" => {
                         row(ui, "Operation", &mut |ui, label_id| {
                             crate::controls::combo("range-operation").selected_text(OPERATIONS[self.operation].0).show_ui(ui, |ui| {
@@ -158,7 +163,7 @@ impl EditDialog {
             });
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    apply = crate::chrome::primary_button(ui, button, !app.is_busy()).clicked();
+                    apply = crate::chrome::primary_button(ui, button, !app.is_busy() && (kind != "repeat" || self.repeat.adds_hits())).clicked();
                     cancel = crate::chrome::secondary_button(ui, "Cancel", true).clicked();
                 });
             });

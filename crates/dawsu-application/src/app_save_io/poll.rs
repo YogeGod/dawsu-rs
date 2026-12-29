@@ -74,6 +74,7 @@ impl Application {
                 self.jobs.song_loading = false;
                 self.jobs.pending_play_on_song = false;
                 self.editor_view.pending_locators = None;
+                self.switched_song_settled();
                 self.bump_view_revision();
             }
             None => {}
@@ -119,6 +120,7 @@ impl Application {
                 self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
                 self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
                 self.project_open_stopped();
+                self.doc_session.switch = None;
                 self.bump_view_revision();
                 None
             }
@@ -222,6 +224,7 @@ impl Application {
                     // An external edit can reorder the sample lanes. Preserve the
                     // logical slot, not the outgoing document's row number.
                     let reload_slot = preserve.as_ref().and_then(|_| self.active_lane_slot());
+                    let passage = if preserve.is_none() && !same { self.take_passage(&path, loaded.song_path.as_deref()) } else { None };
                     self.doc_session.document = Some(loaded.document);
                     if let Some(document) = &mut self.doc_session.document {
                         document.silent_hitnormals = self.shell.preferences.silent_hitnormals;
@@ -241,6 +244,7 @@ impl Application {
                     }
                     self.save_export.output_problems.clear();
                     self.save_export.output_problem_revision = None;
+                    self.save_export.old_output_problems = false;
                     self.save_export.save_problem_review = false;
                     self.doc_session.external_osu_changed = false;
                     self.doc_session.sample_watch = sample_watch::Watch::default();
@@ -253,8 +257,18 @@ impl Application {
                             d.composer.snap_mode = keep_view.snap_mode;
                             d.composer.snap_enabled = keep_view.snap_enabled;
                             d.composer.spacing = keep_view.spacing;
+                            // A lane that only this load found, or checked again, stays as it left it.
+                            let hits = d.composer.hitsounds();
+                            let new =
+                                hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| hits.is_lane_hidden(lane) && !keep_view.lanes.contains(lane));
+                            let hidden: Vec<_> = keep_view.hidden_lanes.iter().chain(new).cloned().collect();
                             d.composer.history.update_external(|hits| {
-                                hits.restore_hidden_lanes(keep_view.hidden_lanes.iter().cloned());
+                                hits.restore_hidden_lanes(hidden.iter().cloned());
+                                for lane in &keep_view.hidden_by_hand {
+                                    if hits.lane_slot(lane).is_none() && hits.is_lane_hidden(lane) {
+                                        hits.hide_lane_by_hand(lane);
+                                    }
+                                }
                             });
                         }
                     }
@@ -266,6 +280,7 @@ impl Application {
                         self.jobs.song_cancel.store(true, Ordering::Relaxed);
                         self.jobs.song_job = None;
                         self.jobs.song_loading = false;
+                        self.jobs.switched_song_ms = None;
                         self.jobs.pending_play_on_song = false;
                         self.editor_view.pending_locators = None;
                         self.playback.song = None;
@@ -436,6 +451,9 @@ impl Application {
                         }
                         self.spawn_song_decode(song_path);
                     }
+                    if let Some(passage) = passage {
+                        self.land_on(passage);
+                    }
                     if let Some(stem_path) = loaded.stem_path
                         && self.playback.drum_stem_path.as_ref() != Some(&stem_path)
                     {
@@ -470,6 +488,7 @@ impl Application {
                     {
                         self.shell.warnings.push(error);
                     }
+                    self.restore_save_warnings(loaded.checked_save);
                     if std::mem::take(&mut self.jobs.sweep_after_open) {
                         self.start_sweep(false);
                     }
@@ -485,6 +504,7 @@ impl Application {
                 }
                 JobResult::Open(_, _, _, Err(failed)) => {
                     let Some(e) = self.project_open_failed(failed) else { return };
+                    self.doc_session.switch = None;
                     if self.doc_session.restore.reopening {
                         self.restore_failed_open(e);
                         return;
@@ -497,6 +517,7 @@ impl Application {
                     }
                 }
                 JobResult::Review(result, diagnostics) => {
+                    self.save_export.old_output_problems = false;
                     self.save_export.output_problems = diagnostics;
                     self.save_export.save_problem_review = false;
                     match result {
@@ -556,6 +577,8 @@ impl Application {
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
                         self.save_export.export.take_write(&Ok(count));
+                        self.note_exported_lanes(&published);
+                        let published: Vec<_> = published.into_iter().map(|file| file.name).collect();
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
                         self.load_published_clips(&published);

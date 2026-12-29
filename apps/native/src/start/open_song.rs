@@ -4,7 +4,7 @@
 use super::song::{self, Facts};
 use crate::map_scene::background::Picture;
 use crate::map_scene::layout::{self, Inputs, Layout, RowIn};
-use crate::map_scene::paint::{self, INSET, Song};
+use crate::map_scene::paint::{self, INSET, Length, Song};
 use crate::map_scene::row::{self, Wave};
 use crate::map_scene::time_ruler;
 use crate::overview_screen::button::{Button, Style};
@@ -24,7 +24,7 @@ use std::sync::Arc;
 /// The picture with the title and the actions.
 pub(crate) const PICTURE_H: f32 = 158.0;
 /// The empty Hitsounds row of a mapset without hitsounds.
-pub(crate) const SLOT_H: f32 = 84.0;
+pub(crate) const SLOT_H: f32 = 108.0;
 
 /// What a click in the open song asks.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,7 +127,7 @@ pub(super) fn show(
     // Not a button: a click on nothing must not reach the list under it.
     let _ = ui.interact(l.area, egui::Id::unique("open-song"), Sense::hover());
     let mut click = picture(ui, l, song, p);
-    let length = length(song);
+    let length = length(song).ms;
     let time_left = l.time_left();
     let m = View::default().mapping(time_left, l.ruler.right() - time_left, length);
     let ruler = Rect::from_min_max(pos2(time_left, l.ruler.top()), l.ruler.max);
@@ -173,12 +173,13 @@ pub(super) fn title(song: &Open<'_>) -> Song {
         artist: facts.artist.clone(),
         creator: if facts.creator.is_empty() { read() } else { facts.creator.clone() },
         bpm: facts.bpm.map_or_else(String::new, |bpm| format!("{bpm:.0} BPM")),
-        length_ms: length(song),
+        length: length(song),
     }
 }
 
-fn length(song: &Open<'_>) -> f64 {
-    song.sound.song.map(|s| s.duration_ms).or_else(|| song.facts.length(song.peek)).unwrap_or(0.0)
+fn length(song: &Open<'_>) -> Length {
+    let read = song.sound.song.map(|s| Length { ms: s.duration_ms, guessed: false });
+    read.unwrap_or_else(|| Length { ms: song.facts.length(song.peek).unwrap_or(0.0), guessed: true })
 }
 
 fn picture(ui: &egui::Ui, l: &Layout, song: &Open<'_>, p: &Palette) -> Option<Click> {
@@ -339,11 +340,18 @@ fn difficulty(
         snap: true,
         pixels_per_point: ui.ctx().pixels_per_point(),
     };
-    row::paint(ui.painter(), tex, rect, song.names_w, m, &look, p);
+    let places = row::paint(ui.painter(), tex, rect, song.names_w, m, &look, p);
     if can_open && response.hovered() {
         ui.painter().rect_filled(rect, 0.0, p.text.gamma_multiply(0.05));
     }
-    let tip = if ready { format!("Open [{}]", diff.version) } else { format!("{} can't be opened: {}", diff.version, status_note(&diff.status)) };
+    let no_stars = look.stars.is_none() && places.badge.zip(response.hover_pos()).is_some_and(|(badge, at)| badge.contains(at));
+    let tip = if no_stars && ready {
+        paint::no_stars(song.facts.lists(&diff.path)).to_string()
+    } else if ready {
+        format!("Open [{}]", diff.version)
+    } else {
+        format!("{} can't be opened: {}", diff.version, status_note(&diff.status))
+    };
     response.on_hover_text(tip).clicked().then(|| Click::Open(diff.path.clone()))
 }
 
@@ -353,6 +361,17 @@ pub(super) const STARTERS: [(HsStarterMode, &str, &str); 3] = [
     (HsStarterMode::Default12, "12 osu! default lanes", "Starts with osu!'s 12 default skin sounds in Drum Map order."),
     (HsStarterMode::Vst3Kit, "Drum VST3 kit", "Blank [Hitsounds] diff ready for a drum plugin like GGD P5. Auto-builds the full kit map."),
 ];
+
+/// What a click on a starter does. It names the first free difficulty name; the worker that writes the
+/// file looks again, so the name can still go up.
+pub(super) fn creates<'a>(versions: impl Iterator<Item = &'a str> + Clone, folder: &Path) -> String {
+    let base = dawsu_hitsounding::generate::HITSOUNDS_VERSION;
+    let names = std::iter::once(base.to_string()).chain((2..).map(|n| format!("{base} {n}")));
+    let free = |name: &String| !versions.clone().any(|v| v.trim().eq_ignore_ascii_case(name));
+    let name = names.into_iter().find(free).unwrap_or_default();
+    let folder = folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("A click creates [{name}] in \"{folder}\" right away, or the next free number if that name is taken.")
+}
 
 /// The empty Hitsounds row: how to start them, and which difficulty gives the timing.
 fn slot(ui: &mut egui::Ui, rect: Rect, song: &Open<'_>, sorted: &Sorted, timing: &mut Option<PathBuf>, p: &Palette) -> Option<Click> {
@@ -368,7 +387,12 @@ fn slot(ui: &mut egui::Ui, rect: Rect, song: &Open<'_>, sorted: &Sorted, timing:
     }
     let mut click = None;
     let mut x = rect.left() + song.names_w;
-    let y = rect.top() + 12.0;
+    let line = Rect::from_min_max(pos2(x, rect.top() + 9.0), pos2(rect.right() - 12.0, rect.top() + 25.0));
+    let words = creates(sorted.rows.iter().map(|row| row.version.as_str()), &song.facts.folder);
+    let label = egui::Label::new(egui::RichText::new(words).size(12.0).color(p.secondary)).truncate().selectable(false);
+    let mut words_ui = ui.new_child(egui::UiBuilder::new().id_salt("open-song-creates").max_rect(line));
+    words_ui.add(label).on_hover_text(dawsu_foundation::display_path(&song.facts.folder));
+    let y = line.bottom() + 8.0;
     for (mode, text, tip) in STARTERS {
         let button = Button { enabled: !song.busy && timing.is_some(), ..Button::new(text) };
         let response = button.show(ui, egui::Id::unique(("open-song-starter", text)), pos2(x, y), p);

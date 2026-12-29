@@ -3,7 +3,22 @@
 
 use crate::{Application, output, safe_child};
 use dawsu_foundation::SampleIdentity;
+use std::collections::BTreeSet;
 use std::path::Path;
+
+/// A sample file that a finished write put in the mapset or used again there.
+pub(crate) struct Published {
+    pub(crate) name: String,
+    /// Export made it, by the export record. False for the mapper's own sample, also when a mix
+    /// sounds the same and uses it again.
+    pub(crate) made: bool,
+}
+
+impl Published {
+    pub(crate) fn list(names: Vec<String>, made: &BTreeSet<String>) -> Vec<Self> {
+        names.into_iter().map(|name| Self { made: made.contains(&name), name }).collect()
+    }
+}
 
 /// The pending files and mixes a reviewed write puts in the mapset, by file name.
 pub(crate) fn names(plan: &output::WritePlan) -> Vec<String> {

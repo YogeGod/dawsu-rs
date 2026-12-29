@@ -6,6 +6,19 @@
 
 Nothing yet.
 
+## 2.5.0-beta.5 (2026-12-29)
+
+- **Your lanes stay in place after Export.** When you come back to the source difficulty, dawsu! hides unused files it can verify it made for the other difficulties. You can still add them with **Add lane**. Rows you showed or hid yourself keep that choice.
+- **Repeat** suggests whole bars when the pattern fits. Select bars 5–8 and the first copy starts at bar 9, even if the first hit is a millisecond before a snap line. The preview shows where the copies start and end. Repeat skips hits that are already there and leaves Undo alone if it adds nothing.
+- **Hit volume** follows the selected hits. Different volumes read **Mixed**. If the Inspector is set to change whole lanes, it names them and offers **Use selected hits**. An exported mix shows **File playback** because the individual sounds already have their levels mixed in.
+- **Save and Export agree on the level** when dawsu! mixes a skin hitnormal into another sound. Saving an older Hitsounds difficulty also keeps the original volume of unchanged hits that share a circle.
+- **Add lane → Browse supplied sounds** opens the Hitsound Library. Search for `kick` and an exact match comes first. Changing the search clears the old pick. Replacing a sample updates its name on the lane and keeps any label you gave it.
+- **Export** keeps the destination and backup details in view. If the source still has unsaved edits after you export, the message offers to save that difficulty. Overview and Export count the same moments, even when several sounds play together.
+- **F8 and the timeline arrows** show where a warning comes from and what you can do. The timeline explains which issues came from Save and which hits have no object. Export groups repeated warnings and points to the first affected hit when known.
+- **Switch difficulties** in the same mapset with the same song and you keep your place and zoom. This works from the tabs, the Inspector and **Map → Difficulty**.
+- **The first map opens with a three-step introduction.** Overview puts **Open in editor** beside the difficulty you picked. The full tours are in **Help**. Before you create a Hitsounds difficulty, you can see its name and folder.
+- A failed or cancelled open no longer starts cleanup of archived samples. Listing tests with `--list` leaves the editor profile alone.
+
 ## 2.5.0-beta.4 (2026-12-27)
 
 - **Revert mapset to original… works after you uploaded the map.** The old hits come back, and the map keeps the ids that osu! gave it. Before, dawsu! said that the mapset looks like a different download.

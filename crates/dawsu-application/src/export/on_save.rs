@@ -190,7 +190,7 @@ impl Application {
                     Err(error) => self.finish_export_on_save(saved, open_next, Err(error)),
                 }
             }
-            Step::Opening(path) if free => self.request_open(path),
+            Step::Opening(path) if free => self.resume_open(path),
             step => self.save_export.on_save = Some(OnSave { saved, options, step, open_next }),
         }
     }

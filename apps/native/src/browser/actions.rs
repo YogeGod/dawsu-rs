@@ -3,6 +3,7 @@
 
 use super::Browser;
 use super::imports::{self, ImportThen};
+use super::state;
 use crate::browser_preview::PreviewAction;
 use crate::browser_table::TableEvent;
 use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_location_root, resolve_media_path};
@@ -40,7 +41,8 @@ pub(crate) fn selected_visible(state: &Browser) -> Vec<String> {
 }
 
 /// Keep hidden selections for when the filter clears, but never audition or assign a hidden primary.
-pub(crate) fn sync_primary(app: &mut Application, state: &mut Browser, root: Option<&Path>) {
+/// `play`: a click may start the sound; rows that only came in never do.
+pub(crate) fn sync_primary(app: &mut Application, state: &mut Browser, root: Option<&Path>, mut play: bool) {
     let keys = selected_visible(state);
     state.visible_picks = keys.len();
     state.missing_pick = keys.is_empty()
@@ -53,11 +55,16 @@ pub(crate) fn sync_primary(app: &mut Application, state: &mut Browser, root: Opt
     }
     state.primary_index = state.selected_key.as_ref().and_then(|k| state.source.as_ref()?.entries.as_slice().iter().position(|e| &e.rel_path == k));
     if !changed {
-        return;
+        // The lane of the picked file can have a new version of its sound: Play means what Assign takes.
+        let lane = state.selected_key.as_deref().and_then(|key| state::lane_row(app, state, key));
+        if lane.is_none_or(|row| app.media_preview_plays_lane(row)) || app.media_preview_playback().is_some() {
+            return;
+        }
+        play = false;
     }
     app.cancel_media_preview();
     if let Some(entry) = state.primary_index.and_then(|i| state.source.as_ref()?.entries.as_slice().get(i)).cloned() {
-        trigger_preview(app, state, root, &entry, app.preferences().media_auto_play);
+        trigger_preview(app, state, root, &entry, play && app.preferences().media_auto_play);
     }
 }
 
@@ -81,6 +88,9 @@ pub(crate) fn handle_table_event(
     root_key: &str,
     ev: TableEvent,
 ) {
+    if !state::rows_current(app, state) {
+        return;
+    }
     let auto_play = app.preferences().media_auto_play;
     match ev {
         TableEvent::Pick { idx, ctrl, shift } => {
@@ -136,7 +146,13 @@ pub(crate) fn handle_table_event(
                     select_one(state, entry.rel_path.clone());
                     trigger_preview(app, state, root, &entry, false);
                 }
-                assign_to_active_lane(app, scene, state, &entry.rel_path);
+                // Enter and double-click follow the primary action of this visit. Activating one row
+                // never auto-fits a pack or replaces a lane when the mapper came through Add lane.
+                if state.adding_lanes(app) && super::lane_block(app, state).is_none() {
+                    import_as_lanes(app, state, &[entry.rel_path]);
+                } else {
+                    assign_to_active_lane(app, scene, state, &entry.rel_path);
+                }
             }
         }
         TableEvent::ToggleFavorite(idx) => {
@@ -169,7 +185,7 @@ pub(crate) fn handle_table_event(
             }
         }
     }
-    sync_primary(app, state, root);
+    sync_primary(app, state, root, true);
 }
 
 /// Starts the preview of `entry` (decoded in the background).
@@ -181,7 +197,7 @@ pub(crate) fn trigger_preview(app: &mut Application, state: &mut Browser, root: 
         bit_depth: entry.bit_depth,
         codec: entry.codec,
     });
-    if let Some(&lane_row) = state.source.as_ref().and_then(|s| s.lane_rows.get(&entry.rel_path)) {
+    if let Some(lane_row) = state::lane_row(app, state, &entry.rel_path) {
         app.request_media_preview_lane(entry.rel_path.clone(), entry.file_name.clone(), lane_row, meta, auto_play);
         return;
     }
@@ -204,8 +220,14 @@ pub(crate) fn trigger_preview(app: &mut Application, state: &mut Browser, root: 
 }
 
 /// The file to put in the map for `rel_key`: checked against the place, and marked to be cut to its
-/// attack when "Start at hit" is on. A Mapset sample is already the map's own file and stays as it is.
+/// attack when "Start at hit" is on. A Mapset sample is already the map's own file and stays as it is;
+/// one that is not saved yet is the sound its lane plays, as in the preview.
 pub(crate) fn import_source(app: &Application, location: &MediaLocation, rel_key: &str) -> Result<ImportSource, String> {
+    if matches!(location, MediaLocation::Mapset)
+        && let Some(path) = app.unsaved_sample(rel_key)
+    {
+        return Ok(ImportSource { path, trim: false });
+    }
     let canonical = resolve_importable_sample(app, location, rel_key)?;
     Ok(dawsu_application::sample_trim::import_source(app, canonical, matches!(location, MediaLocation::Mapset)))
 }
@@ -270,7 +292,7 @@ pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: 
 /// Imports every currently shown row (a filtered pack or folder) as lanes, or auto-fits matching
 /// osu! slots in place when `state.auto_fit_pack` is on.
 pub(crate) fn import_visible_pack(app: &mut Application, state: &mut Browser) {
-    if super::lane_block(app, state).is_some() {
+    if super::lane_block(app, state).is_some() || !state::rows_current(app, state) {
         return;
     }
     let keys = visible_keys(state);
@@ -283,6 +305,11 @@ pub(crate) fn import_visible_pack(app: &mut Application, state: &mut Browser) {
 
 /// Applies a preview-card action from either view.
 pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, action: PreviewAction) {
+    let settings =
+        matches!(action, PreviewAction::ToggleAutoPlay | PreviewAction::ToggleTrimToAttack | PreviewAction::ToggleAutoFitPack | PreviewAction::ToggleSimilar);
+    if !settings && !state::rows_current(app, state) {
+        return;
+    }
     match action {
         PreviewAction::TogglePlay => app.toggle_media_preview_playback(),
         PreviewAction::PlayOrRestart => app.play_media_preview(),
@@ -306,8 +333,7 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
         }
         PreviewAction::EditSample => {
             if let Some(key) = state.selected_key.clone() {
-                let lane_row = state.source.as_ref().and_then(|s| s.lane_rows.get(&key).copied());
-                let res = match lane_row {
+                let res = match state::lane_row(app, state, &key) {
                     Some(row) => app.open_sample_editor_for_lane(row),
                     None => resolve_importable_sample(app, &state.location, &key).and_then(|path| app.open_sample_editor_for_file(&path)),
                 };

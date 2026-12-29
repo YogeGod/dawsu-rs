@@ -2,6 +2,7 @@ use crate::*;
 use dawsu_test_support::Scratch;
 use std::time::{Duration, Instant};
 
+mod assigned_names;
 mod async_song_decode;
 mod autosave;
 pub(crate) mod cut_off;
@@ -11,6 +12,7 @@ mod drum_rebuild;
 mod drum_row_colors;
 mod drum_velocity;
 mod drum_vst_routing;
+mod export_lanes;
 mod export_unsaved;
 mod greenline_cleanup;
 mod keysound_recovery;
@@ -37,7 +39,9 @@ pub(crate) fn interrupt_save(point: &str) {
 }
 mod ruler_gesture;
 mod samples_and_stems;
+mod save_warnings;
 mod scene_snapshot_perf;
+mod switch_difficulty;
 mod tick_sound_saves;
 mod track_event_colors;
 mod undo_and_notes;
