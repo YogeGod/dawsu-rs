@@ -203,6 +203,21 @@ pub(crate) fn prepare_save(
     {
         return Err(gain_recovery_without_project(hits, pending));
     }
+    if project.is_none() && !hits.choke_rules().is_empty() {
+        return Err("Sample stop rules need a writable editor project.".into());
+    }
+    let baked = crate::choke_bake::prepare(hits, pending, root, cancel)?;
+    let (render, pending) = baked.as_ref().map_or((hits, pending), |b| (&b.hits, &b.pending));
+    let mut render_silence = silent_hitnormals.clone();
+    if let Some(baked) = &baked
+        && let crate::SilentHitnormals::Selected(lanes) = &mut render_silence
+    {
+        for ((_, source), variant) in &baked.remaps {
+            if lanes.contains(source) {
+                lanes.insert(variant.clone());
+            }
+        }
+    }
     let placement = Placement::GreenLines;
     let before_save = OsuFile::from_bytes(expected.clone());
     let mut mix_files = mixes::MixFiles::default();
@@ -210,8 +225,16 @@ pub(crate) fn prepare_save(
     let mut checked = false;
     // A part that can't be written as drawn is rolled back first; the mixes the rest needs are
     // then rendered afresh each round. Without a project nothing could keep a left-out part.
-    let inputs_for_compile =
-        roll_back::Inputs { base: &file, drawn: hits, written, hs, owned, loose_in_project: project.is_some(), roll_back: project.is_some() };
+    let inputs_for_compile = roll_back::Inputs {
+        base: &file,
+        drawn: render,
+        written,
+        hs,
+        owned,
+        loose_in_project: project.is_some(),
+        // Never drop a trigger or target after resolving the shortened samples.
+        roll_back: project.is_some() && baked.is_none() && written.choke_rules().is_empty(),
+    };
     let rolled = roll_back::compile_with_roll_back(
         &inputs_for_compile,
         &|problem| mixes::can_render(problem, placement),
@@ -253,7 +276,7 @@ pub(crate) fn prepare_save(
             }
             if !mixable.is_empty()
                 && let Err(error) =
-                    mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, &silent_hitnormals, cancel)
+                    mix_files.prepare_by_role(effective, &mut target, &pass.out, &mixable, root, defaults, &expected, pending, &render_silence, cancel)
             {
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
@@ -282,6 +305,12 @@ pub(crate) fn prepare_save(
     }
     let (mut out, owned, effective, left_out, circles, removed_circles) =
         (rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles);
+    let (effective, projected) = if let Some(b) = &baked {
+        inputs.extend(b.inputs.iter().cloned());
+        (hits.clone(), (!b.remaps.is_empty()).then_some(effective))
+    } else {
+        (effective, None)
+    };
     // This Save waits for an answer, and a sound can change meanwhile.
     if !review && !left_out.is_empty() {
         inputs = sound_digests(hits, root, pending, defaults, cancel)?;
@@ -343,6 +372,17 @@ pub(crate) fn prepare_save(
     if project.is_some() {
         mixed.extend(gain_recovery::drawn_alone(&effective));
     }
+    if let Some(baked) = &baked {
+        for (index, _) in baked.remaps.keys() {
+            let moment = &effective.moments()[*index];
+            if let Some(place) = gain_recovery::location(moment.place()) {
+                mixed.insert(place);
+            } else if hs {
+                let time = dawsu_hitsounding::hs::hs_group_time(&file, moment.time());
+                mixed.insert((*circles.get(&time).ok_or("Missing circle for a shortened hit.")?, None));
+            }
+        }
+    }
     let hs_circles = if hs { Some((&file, &circles)) } else { None };
     let revision_input = gain_recovery::RevisionInput { hits: &effective, file: &out, root, pending, defaults, staged: &mix_files.staged, hs_circles };
     let remapped = if project.is_some() && hs && !owned.is_empty() {
@@ -358,7 +398,9 @@ pub(crate) fn prepare_save(
         return Err(gain_recovery_without_project(&effective, pending));
     }
     let mut source_audio = std::collections::BTreeMap::new();
-    let recovery_revision = if recovery.needs_recovery()
+    let rules_changed = project.is_some_and(|p| &p.settings.choke_rules != hits.choke_rules());
+    let recovery_revision = if rules_changed
+        || recovery.needs_recovery()
         || project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_replaced_by_a_save_of(&expected))
     {
         Some(recovery.revision(&revision_input, cancel, &mut source_audio)?)
@@ -390,7 +432,8 @@ pub(crate) fn prepare_save(
     {
         return Err("Save stopped because the project records do not match the final difficulty.".into());
     }
-    let verify_expected = build_verify_expected(&file, &effective, hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
+    let verify_expected =
+        build_verify_expected(&file, projected.as_ref().unwrap_or(&effective), hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
     dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor).map_err(|mismatch| mismatch.to_string())?;
     let ownership = project::HsCircleOwnership::capture(&out, &bytes, &owned);
     let map_changed = bytes != expected;
@@ -402,7 +445,9 @@ pub(crate) fn prepare_save(
     }
     let ownership = ownership.map(|ownership| ownership.with_times(&out));
     let recovery_revision = recovery_revision.filter(|revision| {
-        map_changed || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
+        rules_changed
+            || map_changed
+            || !project.and_then(|project| project.settings.gain_recovery.as_ref()).is_some_and(|record| record.is_current(&expected, revision))
     });
     let silent_hits = silent_hitnormals.count(&written, &file, hs);
     let plan = PreparedSave {
@@ -429,6 +474,7 @@ pub(crate) fn prepare_save(
         loose,
         drawn: hits.clone(),
         mixed: final_mix_target,
+        projected,
         pending_writes,
         skin_returns: pending.skin_returns.clone(),
         slots,
@@ -437,6 +483,7 @@ pub(crate) fn prepare_save(
         ledger: pending.ledger(),
         verify_expected,
         verify_folder_files: editor,
+        variants: baked.map(|b| b.pending),
     };
     plan.check_current(project, cancel)?;
     // Left-out parts are listed for the Save hitsounds summary, which every Save shows first.

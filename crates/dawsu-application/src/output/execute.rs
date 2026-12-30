@@ -27,7 +27,7 @@ impl WritePlan {
             }
         }
         self.ledger = source.pending.ledger();
-        self.pending_snapshot = Some(source.pending.clone());
+        self.pending_snapshot = Some(super::choke::Snapshot::new(source));
         self.pending = used
             .into_values()
             .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, &source.pending, &name, bytes, overwrite))
@@ -203,9 +203,12 @@ pub(crate) fn copy_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    let copies = plan_copies(source, targets, options, options.addition_only_normal, cancel, progress)?;
+    let prepared = source.prepare_output(cancel)?;
+    let source = prepared.source();
+    let copies = plan_copies(&prepared, targets, options, options.addition_only_normal, cancel, progress)?;
     let single_format = crate::export_manifest::SingleSampleFormat::default();
-    copy_after(source, defaults, copies, Vec::new(), Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
+    let plan = copy_after(source, defaults, copies, Vec::new(), Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)?;
+    prepared.finish(plan)
 }
 
 /// The Copy targets as the copy engine plans them, before any sound file is made for them.
@@ -234,7 +237,7 @@ impl PlannedCopies {
 }
 
 pub(super) fn plan_copies(
-    source: &Source,
+    prepared: &super::choke::Prepared<'_>,
     targets: &[PathBuf],
     options: &CopyOptions,
     addition_only_normal: AdditionOnlyNormal,
@@ -244,8 +247,9 @@ pub(super) fn plan_copies(
     if targets.is_empty() {
         return Err("Choose at least one target difficulty".into());
     }
+    let source = prepared.source();
     let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
-    let mut copy_opts = options.clone();
+    let mut copy_opts = prepared.copy_options(options)?;
     copy_opts.addition_only_normal = addition_only_normal;
     let mut seen = HashSet::new();
     let mut read = Vec::new();

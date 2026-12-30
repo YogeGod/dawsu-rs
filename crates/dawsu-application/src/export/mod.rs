@@ -73,6 +73,7 @@ mod tests {
         app
     }
 
+    mod choke_tests;
     mod cycle_tests;
     mod hitsound_only_tests;
     mod last_export_tests;

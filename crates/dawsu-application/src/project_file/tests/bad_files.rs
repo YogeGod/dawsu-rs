@@ -77,7 +77,7 @@ fn the_good_file_opens_so_each_refusal_has_one_cause() {
 fn a_newer_format_or_a_newer_record_asks_for_an_update() {
     let case = Case::new("project-file-newer");
     let newer = case.refused("format", |e| {
-        e.insert(MANIFEST.into(), br#"{"format":4,"something":"else"}"#.to_vec());
+        e.insert(MANIFEST.into(), br#"{"format":5,"something":"else"}"#.to_vec());
     });
     assert_eq!(newer, NEWER);
     let versioned =

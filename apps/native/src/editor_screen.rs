@@ -6,7 +6,7 @@ use crate::*;
 impl Native {
     /// Draws the editor body under the top bar and runs its asks.
     pub(crate) fn show_editor(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, path: &Option<PathBuf>, other_modal: bool) {
-        crate::hit_tail::show(ctx, &mut self.app);
+        crate::hit_tail::show(ctx, &mut self.app, &self.lanes);
         // Edge-pinned compact/full workspace ribbon (Wave 2 W2-Q4).
         let drawer_active = self.app.preferences().show_controller;
         crate::perf_probe::probe!(ribbon_probe = "editor.ribbon");

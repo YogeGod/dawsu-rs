@@ -49,6 +49,7 @@ mod keysounds_wave_a;
 mod keysounds_wave_b;
 mod keysounds_wave_c_export;
 mod kiai;
+mod lane_background;
 mod lane_scroll_partial;
 mod lane_select;
 mod live_sync;

@@ -1,11 +1,13 @@
 //! One selected one-shot. The worker owns each claim until the history edit succeeds.
 pub(crate) mod files;
+mod rules;
 use crate::{Application, mixer_fx::lane_strip, pending::Pending};
 use dawsu_audio::AudioClip;
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{listen, rules::read_sample_file_name};
 use dawsu_sample_editor::{WaveformSummary, build_waveform_summary, hit_tail::cut};
+pub use rules::{CutoffDraft, Example};
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
@@ -88,6 +90,16 @@ impl HitTail {
 }
 
 impl Application {
+    pub(crate) fn focus_shortened_hit(&mut self, lane: SampleIdentity) {
+        self.restore_active_lane(Some(lane));
+        self.editor_view.tail_focus = Some((self.document_generation(), self.active_lane()));
+    }
+
+    pub fn take_tail_focus(&mut self) -> Option<usize> {
+        let (generation, row) = self.editor_view.tail_focus.take()?;
+        (generation == self.document_generation() && self.active_lane() == row).then_some(row)
+    }
+
     fn tail_input(&self) -> Result<Input, String> {
         let doc = self.document().ok_or("Open a map first.")?;
         let composer = &doc.composer;
@@ -113,7 +125,7 @@ impl Application {
             || !(1..=2).contains(&original.channels)
             || !(1 + (rate * 12 + 500) / 1000..=rate * 30).contains(&(original.samples.len() / original.channels))
         {
-            return Err("Choose a mono or stereo sample longer than 12 ms, up to 30 seconds at 8–48 kHz.".into());
+            return Err("Choose a mono or stereo sample longer than 12 ms, up to 30 seconds at 8\u{2013}48 kHz.".into());
         }
         Ok(Input {
             generation: self.document_generation(),
@@ -136,7 +148,7 @@ impl Application {
             return Err("Choose a one-shot without a velocity route.".into());
         }
         if self.is_muted(lane) || self.is_muted(played) || self.is_solo(lane) || self.is_solo(played) {
-            return Err("Clear this lane’s mute or solo first.".into());
+            return Err("Clear this lane\u{2019}s mute or solo first.".into());
         }
         if self.plugins.mixer_fx.session().strips.contains_key(&lane_strip(played)) {
             return Err("Bounce the lane effects first to keep their sound.".into());
@@ -295,8 +307,8 @@ impl Application {
                 if input.fader != 1.0 {
                     self.playback.lane_gains.insert(file, input.fader);
                 }
-                self.restore_active_lane(Some(lane));
-                self.shell.status = format!("Shortened one hit · {}", tail.name);
+                self.focus_shortened_hit(lane);
+                self.shell.status = format!("Shortened one hit \u{b7} {}", tail.name);
                 self.record_shared_base_overrides_if_needed();
                 self.sync_audio();
                 self.refresh_recovery_edit();

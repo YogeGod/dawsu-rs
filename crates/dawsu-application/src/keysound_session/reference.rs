@@ -19,6 +19,7 @@ struct Request {
 pub(crate) struct State {
     loaded: Option<(u64, Reference, OsuFile)>,
     pending: Option<Request>,
+    listing: Option<Listing>,
     failed: Option<(u64, Reference, String)>,
 }
 
@@ -149,4 +150,73 @@ pub(crate) fn poll(app: &mut Application) {
         }
     }
     app.bump_view_revision();
+}
+
+// The overview has mode and version but no AudioFilename. Check the same
+// bounded file as selection on a worker, never on the inspector thread.
+struct Listing {
+    generation: u64,
+    rx: mpsc::Receiver<Option<serde_json::Value>>,
+    rows: Vec<serde_json::Value>,
+    next: usize,
+}
+
+pub(super) fn list(app: &mut Application, cancel: bool) -> Result<serde_json::Value, String> {
+    use serde_json::{Value, json};
+    const LIMIT: usize = 64;
+    if cancel {
+        app.keysound.reference.listing = None;
+        return Ok(Value::Null);
+    }
+    let generation = app.document_generation();
+    let mut next = 0;
+    let mut rows = Vec::new();
+    if let Some(mut job) = app.keysound.reference.listing.take().filter(|job| job.generation == generation) {
+        loop {
+            match job.rx.try_recv() {
+                Ok(Some(row)) => job.rows.push(row),
+                Ok(None) => {}
+                Err(mpsc::TryRecvError::Empty) => {
+                    app.keysound.reference.listing = Some(job);
+                    return Ok(Value::Null);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+        next = job.next;
+        rows = job.rows;
+    }
+    let d = app.document().ok_or("Open a difficulty first.")?;
+    let song = d.file.value("General", "AudioFilename").filter(|s| !s.trim().is_empty()).ok_or("This difficulty has no song.")?;
+    if next >= d.difficulties.len() {
+        return Ok(Value::Array(rows));
+    }
+    let batch = &d.difficulties[next..];
+    let paths = batch.iter().take(LIMIT).filter_map(|path| sibling(app, path.file_name()?.to_str()?).ok()).collect::<Vec<_>>();
+    next += batch.len().min(LIMIT);
+    // A message for every candidate lets closing the picker cancel even
+    // a folder full of standard maps. The candidate limit bounds the queue.
+    let (tx, rx) = mpsc::sync_channel(LIMIT);
+    std::thread::Builder::new()
+        .name("mania-references".into())
+        .spawn(move || {
+            for path in paths {
+                let row = read(&path).ok().and_then(|(reference, map)| {
+                    if map.value("General", "AudioFilename").as_deref() != Some(song.as_str()) {
+                        return None;
+                    }
+                    let columns =
+                        map.value("Difficulty", "CircleSize").and_then(|s| s.trim().parse::<f32>().ok()).unwrap_or(4.).round().clamp(1., 18.) as usize;
+                    let version = map.value("Metadata", "Version").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| reference.name.clone());
+                    let version = version.chars().take(48).collect::<String>();
+                    Some(json!({"name":reference.name, "version":version, "columns":columns}))
+                });
+                if tx.send(row).is_err() {
+                    return;
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    app.keysound.reference.listing = Some(Listing { generation, rx, rows, next });
+    Ok(Value::Null)
 }

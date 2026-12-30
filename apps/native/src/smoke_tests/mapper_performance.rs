@@ -131,3 +131,37 @@ fn mapper_29_reset_only_the_selected_older_chord() {
     assert_eq!(h.state().roll.summary.as_ref().unwrap().performance["groups"].as_array().unwrap(), &expected);
     assert!(h.query_by_label_contains("Reset to automatic at").is_none());
 }
+
+#[test]
+fn mapper_29_reference_picker_only_offers_mania_for_this_song() {
+    let scratch = Scratch::new("mapper-29-reference-picker");
+    let (standard, host) = copy_synthetic_multi_diff(&scratch);
+    let source = std::fs::read_to_string(&standard).unwrap();
+    let mania = source.replace("Mode: 0", "Mode: 3").replace("Version:Hitsounds", "Version:Study");
+    let name = "Journey [Study].osu";
+    std::fs::write(host.with_file_name(name), &mania).unwrap();
+    std::fs::write(host.with_file_name("Journey [Other].osu"), mania.replace("audio.mp3", "other.mp3").replace("Version:Study", "Version:Other")).unwrap();
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1600., 900.));
+    open_copied_map(&mut h, host);
+    perform(&mut h, "Keysounds");
+    let n = h.state_mut();
+    n.roll.run(&mut n.app, crate::roll::Ask::AddTrack);
+    h.run_steps(3);
+    perform(&mut h, "Key assignments & styles");
+    h.get_by_value("Choose mania reference").click();
+    h.run_steps(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while h.query_by_label("Checking difficulties…").is_some() {
+        assert!(std::time::Instant::now() < deadline);
+        h.step();
+    }
+    assert!(h.query_by_label_contains("[Hitsounds].osu").is_none());
+    assert!(h.query_by_label("4K · Hitsounds").is_none());
+    assert!(h.query_by_label("4K · Other").is_none());
+    perform(&mut h, "4K · Study");
+    super::step_until(&mut h, std::time::Duration::from_secs(10), |s| {
+        s.roll.summary.as_ref().is_some_and(|summary| summary.performance["reference"] == name) || s.app.error().is_some()
+    });
+    assert!(h.state().app.error().is_none(), "{:?}", h.state().app.error());
+    assert_eq!(h.state().roll.summary.as_ref().unwrap().performance["columns"], 4);
+}

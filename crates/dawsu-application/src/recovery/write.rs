@@ -69,7 +69,14 @@ impl Checkpoint {
         };
         let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
         let legacy = self.lane_moves.is_empty() && self.skin_returns.is_empty();
-        let record = Record { version: if legacy { VERSION } else { LANE_MOVES_VERSION }, offer, checkpoint };
+        let version = if has_choke_data(&checkpoint.working, checkpoint.last_save) {
+            CHOKE_VERSION
+        } else if legacy {
+            VERSION
+        } else {
+            LANE_MOVES_VERSION
+        };
+        let record = Record { version, offer, checkpoint };
         let directory = root.join("recovery");
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         let bytes = serde_json::to_vec(&record).map_err(|error| error.to_string())?;

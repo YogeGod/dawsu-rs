@@ -278,6 +278,8 @@ pub(crate) struct EditorViewState {
     pub(crate) drum_parts: (u64, HashMap<SampleIdentity, dawsu_hitsounding::model::DrumStrike>),
     pub(crate) drum_row_groups: Option<drum_view::DrumRowGroups>,
     pub(crate) drum_move_stroke: Option<drum_editing::DrumMoveStroke>,
+    pub(crate) cutoff: Option<crate::hit_tail::CutoffDraft>,
+    pub(crate) tail_focus: Option<(u64, usize)>,
     pub(crate) hit_tail: Option<crate::hit_tail::HitTail>,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
     /// The session set aside while the pack maker uses the Sample Editor.

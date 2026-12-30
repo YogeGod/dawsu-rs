@@ -109,11 +109,12 @@ mod tests {
             lanes: Vec::new(),
             moments: Vec::new(),
             bodies: Vec::new(),
-            folder_files: Vec::new(),
+            folder_files: Default::default(),
             lane_slots: BTreeMap::new(),
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            choke_rules: Default::default(),
             object_xs: Default::default(),
         };
         let [kick, other_capitals] = ["Drums/Kick.wav", "drums\\kick.WAV"].map(|name| SampleIdentity::File(name.into()));

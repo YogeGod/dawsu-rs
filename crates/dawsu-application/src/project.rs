@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(crate) mod choke;
 mod ownership;
 mod source_backup;
 
@@ -21,8 +22,12 @@ const VERSION: u32 = 1;
 const SOURCE_MOMENTS_VERSION: u32 = 2;
 /// The drums picked for Silent hitnormals: an older build would drop them with its next save.
 const SILENT_ROWS_VERSION: u32 = 3;
+const CHOKE_RULES_VERSION: u32 = 4;
 
 fn file_version(settings: &SessionSettings) -> u32 {
+    if settings.has_stop_rules() {
+        return CHOKE_RULES_VERSION;
+    }
     if settings.silent_rows.is_some() {
         return SILENT_ROWS_VERSION;
     }
@@ -80,6 +85,8 @@ impl From<SavedSnapMode> for SnapMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct SessionSettings {
+    #[serde(default, with = "choke", skip_serializing_if = "BTreeMap::is_empty")]
+    pub choke_rules: dawsu_hitsounding::choke::Rules,
     pub song_offset: f64,
     /// `Some(true)` once saved by a build after the retired `-22.0` default (older projects with
     /// it get [`crate::DEFAULT_SONG_OFFSET_MS`] on load; later `-22.0` values persist).
@@ -194,6 +201,7 @@ pub struct DrumVstSession {
 impl Default for SessionSettings {
     fn default() -> Self {
         Self {
+            choke_rules: Default::default(),
             song_offset: crate::DEFAULT_SONG_OFFSET_MS,
             song_offset_v2: None,
             song_offset_v3: None,
@@ -336,6 +344,14 @@ struct FileData {
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<SessionSettings, String> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u64,
+    }
+    let header: Header = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if header.version > u64::from(CHOKE_RULES_VERSION) {
+        return Err(format!("Unsupported session file version {}", header.version));
+    }
     let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if data.version != file_version(&data.settings) {
         return Err(format!("Unsupported session file version {}", data.version));
@@ -435,6 +451,9 @@ impl Project {
         let offset_saved_before = OFFSET_MARKERS.map(|marker| path.with_extension(marker).exists());
         let (settings, has_saved_file) = if let Some(bytes) = &expected {
             let mut settings = parse(bytes)?;
+            if let Some(record) = &mut settings.gain_recovery {
+                record.resolve_rules(map, &mut settings.choke_rules)?;
+            }
             migrate_song_offset(&mut settings, offset_saved_before);
             if let Some(root) = legacy_root
                 && (settings.unanchored.is_none()

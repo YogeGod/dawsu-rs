@@ -371,3 +371,68 @@ fn mapper_27_capture_is_transparent_and_allocation_free() {
         }
     }
 }
+
+#[test]
+fn choke_rt_and_inspection_match_baked_audio_without_allocating() {
+    use dawsu_audio::{Passage, Shape};
+    let source = sine_clip(44100, 4410, 2, 1700.);
+    let end = 220;
+    let mut baked = (*source).clone();
+    baked.samples.truncate(end * 2);
+    for (i, s) in baked.samples.iter_mut().enumerate() {
+        *s *= (end - 1 - i / 2) as f32 / (end - 1) as f32;
+    }
+    let cue = |clip, choke_frames| ScheduledSound {
+        at_ms: 20.,
+        end_ms: None,
+        clip,
+        gain: 0.6,
+        strip_id: STRIP_DRY,
+        shape: Shape { sides: [1., 0.4], cut_ms: None, choke_frames },
+    };
+    let scheduled = cue(source, Some(end));
+    let baked = cue(Arc::new(baked), None);
+    let inspect = |sound| {
+        Passage { song: Some(sine_clip(48000, 4800, 1, 440.)), offset_ms: -5., song_gain: 1., hits_gain: 1., sounds: vec![sound], selected: 0 }
+            .render(&AtomicBool::new(false))
+            .unwrap()[0]
+            .samples
+            .clone()
+    };
+    assert_eq!(inspect(scheduled.clone()), inspect(baked.clone()));
+    for fx in [false, true] {
+        for speed in [1., 0.5] {
+            for elapsed in [0., 2., 6.] {
+                let render = |sound| {
+                    let mut h = RtBenchHarness::new(48000, 2);
+                    let load = h.prepare_load(None, vec![sound], speed);
+                    h.push_prepared_load(load);
+                    if fx {
+                        let graph = MixerFxGraph::new(
+                            48000,
+                            vec![
+                                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.)] },
+                                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+                            ],
+                        )
+                        .unwrap();
+                        h.set_fx_graph(Some(Box::new(graph)));
+                    }
+                    h.seek(20. + elapsed * speed);
+                    h.play(true);
+                    let mut out = [0.; 1024];
+                    let guard = AllocCountGuard::start();
+                    h.fill(&mut out);
+                    assert_eq!(guard.finish(), (0, 0));
+                    out
+                };
+                let actual = render(scheduled.clone());
+                assert_eq!(actual, render(baked.clone()));
+                assert_eq!(actual.iter().any(|&x| x != 0.), elapsed < 5.);
+                assert!(actual[480..].iter().all(|&x| x == 0.));
+            }
+        }
+    }
+}

@@ -388,6 +388,7 @@ impl Native {
             perf_probe::probe!("drums.sync");
             self.drums.sync_on_document_open(&mut self.app);
         }
+        let tail_row = hit_tail::take_cut_row(&mut self.app);
         let scene_token = self.app.view_state_token().without_transport();
         let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
         if scene_changed {
@@ -403,12 +404,14 @@ impl Native {
             if let (Some(scene), Some(rows)) = (self.scene.as_mut(), decorated.and_then(|d| d.drum_rows)) {
                 scene.drum_rows = Some(rows);
             }
+            hit_tail::include_cut_lane(tail_row, self.scene.as_ref(), &mut self.lane_options);
             let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_ref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
             self.lanes = match (self.scene.as_ref(), drum_rows) {
                 (Some(scene), Some(rows)) => timeline::drum_lanes_with(scene, rows, &self.lane_options),
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
+            hit_tail::reveal_cut_lane(tail_row, &self.lanes, &mut self.view, self.app.row_height());
             self.app.set_folded_lanes(&self.scene.as_ref().map_or_else(Vec::new, |scene| self.lanes.folded(scene)));
             self.view.clear_cache();
         }
@@ -518,7 +521,11 @@ impl Native {
             || self.quick.is_open()
             || self.start.copies.open
             || closing;
-        let other_modal = blocking_dialog || self.prompt_open || self.inspector.selection.performance.open();
+        let other_modal = blocking_dialog
+            || self.prompt_open
+            || self.inspector.selection.performance.open()
+            || self.app.hit_tail().is_some()
+            || self.app.cutoff_draft().is_some();
         // A popup or the field losing focus owns Escape before the overlay and editor shortcuts.
         let text_focus = egui::Id::unique("editor-text-focus");
         let widget_escape = ctx.input(|i| i.key_pressed(egui::Key::Escape))

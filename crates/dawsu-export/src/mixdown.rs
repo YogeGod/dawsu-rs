@@ -480,7 +480,7 @@ pub fn mix(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Result<Vec<f
             }
             at_frame(end_ms)
         } else {
-            let source_frames = (cue.clip.samples.len() / cue.clip.channels) as u64;
+            let source_frames = cue.source_frames() as u64;
             let resampled = (source_frames * u64::from(MIX_SAMPLE_RATE)).div_ceil(u64::from(cue.clip.sample_rate));
             start.saturating_add(resampled)
         };
@@ -588,6 +588,27 @@ pub fn encode_sample_wav32f(samples: &[f32], rate: u32, channels: usize) -> Resu
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn choke_wav_matches_baked_short_clip_and_offset() {
+        let sound = |samples, choke_frames| ScheduledSound {
+            at_ms: 2.,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples, channels: 1, sample_rate: 44100 }),
+            gain: 0.5,
+            strip_id: 0,
+            shape: dawsu_audio::Shape { choke_frames, ..Default::default() },
+        };
+        let wav = |s| render_format(vec![s], MixFormat::Wav32f, &|| false).unwrap();
+        let actual = wav(sound(vec![1.; 4410], Some(220)));
+        let control = wav(sound((0..220).map(|i| (219 - i) as f32 / 219.).collect(), None));
+        assert_eq!(actual, control);
+        let decoded = dawsu_audio::decode_bytes(actual, Some("wav")).unwrap();
+        assert_eq!(decoded.samples.len(), (96 + 240) * 2);
+        assert!(decoded.samples[..192].iter().all(|&x| x == 0.));
+        assert!(decoded.samples[192..].iter().any(|&x| x > 0.45));
+        assert_eq!(&decoded.samples[670..], &[0., 0.]);
+    }
 
     #[test]
     fn mix_rejects_zero_channels_or_zero_sample_rate() {

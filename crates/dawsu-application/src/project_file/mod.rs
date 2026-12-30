@@ -35,7 +35,8 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "dawsuhs";
 /// Raised whenever an older dawsu! would lose something by opening and saving the file.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
+const PERFORMANCE_FORMAT: u32 = 3;
 const SECOND_FORMAT: u32 = 2;
 /// The format of a project without anything that only the newer ones hold, so that an older dawsu!
 /// still opens it.
@@ -183,10 +184,9 @@ fn read_manifest(archive: &mut ProjectArchive, cancel: &dyn Fn() -> bool) -> Res
     Ok(manifest)
 }
 
-/// Format 3 is required exactly when at least one difficulty uses the second keysound format.
-/// Other difficulties in the same project may still use the first format.
-fn check_keysound_format(format: u32, has_second: bool) -> Result<(), String> {
-    if (format == FORMAT) != has_second {
+/// A session with stop rules takes precedence over performance keysounds.
+fn check_edit_format(format: u32, has_performance: bool, has_rules: bool) -> Result<(), String> {
+    if (format == FORMAT) != has_rules || !has_rules && (format == PERFORMANCE_FORMAT) != has_performance {
         return Err(damaged(MANIFEST));
     }
     Ok(())

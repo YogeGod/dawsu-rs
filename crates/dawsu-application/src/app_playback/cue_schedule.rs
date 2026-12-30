@@ -95,12 +95,17 @@ fn build(
         }
         // By clip: with skin sounds only, many files of the map play one sound.
         let mut ringing: HashMap<*const AudioClip, VecDeque<usize>> = HashMap::new();
-        for (cue, selected) in tagged_cues(
+        let cuts = dawsu_hitsounding::choke::index(hits);
+        for (cue, (selected, after_ms)) in tagged_cues(
             hits,
             muted,
             solo,
             |moment, lane| is_listen_muted(moment, lane) || routed_vst_note(lane).is_some(),
-            |moment, lane| inspect.as_ref().is_some_and(|(key, _)| key.moment == moment && key.lane == *lane),
+            |moment, lane| {
+                let selected = inspect.as_ref().is_some_and(|(key, _)| key.moment == moment && key.lane == *lane);
+                let after_ms = if cuts.is_empty() { None } else { cuts.get(&(moment, lane.clone())).map(|cut| cut.after_ms) };
+                (selected, after_ms)
+            },
         ) {
             let lane_gain = gain_of(cue.sample());
             if let Some(clip) = clip_for(cue.sample()) {
@@ -116,13 +121,15 @@ fn build(
                 if selected && let Some((_, index)) = inspect.as_mut() {
                     **index = Some(sounds.len());
                 }
+                let choke_frames =
+                    after_ms.map(|ms| dawsu_audio::choke::frames(ms, clip.sample_rate)).filter(|&end| end < clip.samples.len() / clip.channels.max(1));
                 sounds.push(ScheduledSound {
                     at_ms: cue.time().ms(),
                     end_ms: cue.loop_end().map(|t| t.ms()),
                     clip,
                     gain: cue.gain() as f32 * lane_gain,
                     strip_id: strip_id(cue.sample()),
-                    shape: Shape { sides: cue.sides(), cut_ms: None },
+                    shape: Shape { sides: cue.sides(), cut_ms: None, choke_frames },
                 });
             }
         }
@@ -270,6 +277,31 @@ mod tests {
         assert_eq!((finish.len(), finish[0].gain, finish[0].shape.cut_ms), (1, 0.5, None), "another file counts for itself");
         let slide = of(&app, &sounds, std_lane(Sound::Slider(dawsu_foundation::SliderSound::Slide)));
         assert_eq!((slide[0].gain, slide[0].shape), (0.5, Shape::default()));
+    }
+
+    #[test]
+    fn choke_preserves_comparison_tags_and_uses_muted_triggers() {
+        use dawsu_hitsounding::choke::Rule;
+        let scratch = Scratch::new("cue-schedule-choke");
+        let mut app = Application::headless();
+        open(&mut app, &scratch, "Map.osu", MAP);
+        let mut hits = app.document().unwrap().composer.hitsounds().clone();
+        hits.add_folder_samples(&["hat.wav".into(), "pedal.wav".into()]);
+        let hat = SampleIdentity::File("hat.wav".into());
+        let pedal = SampleIdentity::File("pedal.wav".into());
+        for (ms, lane) in [(105., &hat), (100., &hat), (109., &pedal), (130., &hat)] {
+            let m = hits.add_moment(dawsu_foundation::SongTime::from_ms(ms), 100);
+            hits.add_hit(m, lane.clone());
+        }
+        hits.set_choke_rules([("hat.wav".into(), Rule { digest: "a".repeat(64), triggers: [pedal.clone()].into() })].into());
+        app.playback.muted.push(pedal);
+        let clip = Arc::new(AudioClip { samples: vec![0.5; 4410], channels: 1, sample_rate: 44100 });
+        let key = HitKey { moment: hits.moments().iter().position(|m| m.time().ms() == 105.).unwrap(), lane: hat.clone() };
+        let mut index = None;
+        let (sounds, _) = super::build(&app, &hits, &[], |id| (id == &hat).then(|| clip.clone()), true, Some((&key, &mut index)));
+        assert_eq!(index, Some(1));
+        assert_eq!(sounds.iter().map(|s| s.shape.choke_frames).collect::<Vec<_>>(), [Some(396), Some(176), None]);
+        assert!(sounds.iter().all(|s| s.end_ms.is_none() && s.shape.cut_ms.is_none()));
     }
 
     #[test]

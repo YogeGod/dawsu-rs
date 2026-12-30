@@ -108,6 +108,9 @@ pub(super) struct Recovery {
     current: Option<Revision>,
     pending: Option<Revision>,
     before: Option<String>,
+    /// Only present between staging and committing a rule edit. A clear is an explicit empty set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) staged_rules: Option<crate::project::choke::Staged>,
     /// The record of the opened map when osu! saved it since, made out of `current`. It is never
     /// stored: `current` stays until the next Save.
     #[serde(skip)]
@@ -124,6 +127,20 @@ impl Revision {
 }
 
 impl Recovery {
+    pub(crate) fn resolve_rules(&mut self, map: &Path, rules: &mut dawsu_hitsounding::choke::Rules) -> Result<(), String> {
+        let Some(staged) = self.staged_rules.take() else { return Ok(()) };
+        let (Some(before), Some(after)) = (&self.before, &self.pending) else { return Err("Incomplete staged sample stop rules.".into()) };
+        let digest = crate::document::sample_digest(map)?;
+        // An unchanged map can commit the new editor state only with the session write.
+        if &digest != before {
+            if digest != after.map_digest {
+                return Err("The difficulty changed during a Save of sample stop rules.".into());
+            }
+            *rules = staged.0;
+        }
+        Ok(())
+    }
+
     pub(super) fn split_for(&self, bytes: &[u8]) -> bool {
         self.has_collisions() && self.for_digest(&sha256_hex(bytes)).is_some_and(Revision::split)
     }
@@ -256,12 +273,13 @@ impl Recovery {
         let digest = sha256_hex(written);
         if self.pending.as_ref().is_some_and(|pending| pending.map_digest == digest) {
             self.current = self.pending.take();
+            self.staged_rules = None;
             self.before = None;
         }
     }
 }
 
-fn location(place: Place) -> Option<(LineId, Option<usize>)> {
+pub(super) fn location(place: Place) -> Option<(LineId, Option<usize>)> {
     match place {
         Place::Circle(id) | Place::SpinnerEnd(id) => Some((id.line(), None)),
         Place::SliderNode { object, node } => Some((object.line(), Some(node))),
@@ -692,6 +710,16 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
             }
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        // The compiler starts with the actual .osu, whose hit may still point to a cut.
+        // Leave that baseline in place so removing a rule or its final trigger writes the
+        // full sample again even when nobody edited this particular hit.
+        if restored
+            .moment(id)
+            .hits()
+            .any(|lane| matches!(restored.lane(lane).map(|l| l.plays_as()), Some(SampleIdentity::File(name)) if restored.choke_rules().contains_key(&name)))
+        {
+            restored.compare_with(id, moment);
+        }
         if !saved.same_sounds(&sources, &saved.sources, &new) {
             return Err(changed_sample(&sources, &saved.sources, moment.time().ms()));
         }

@@ -217,6 +217,8 @@ impl Application {
                 drum_parts: Default::default(),
                 drum_row_groups: None,
                 drum_move_stroke: None,
+                cutoff: None,
+                tail_focus: None,
                 hit_tail: None,
                 sample_editor: Default::default(),
                 sample_editor_aside: None,

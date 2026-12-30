@@ -4,6 +4,7 @@ mod diagram;
 #[derive(Default)]
 pub(crate) struct Panel {
     open: bool,
+    references: Option<(u64, usize, Value)>,
     awaiting: bool,
     pub(crate) peaks: Vec<f32>,
     drag: Option<(f64, bool, u64, u64, Option<u64>)>,
@@ -175,15 +176,42 @@ pub(super) fn panel(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, s
             if ui.selectable_label(data["reference"].is_null(), "Use open difficulty").clicked() {
                 reference_change = Some(json!({"kind":"clear_reference"}));
             }
-            ui.label("Use a mania difficulty");
-            if let Some(d) = app.document() {
-                for name in d.difficulties.iter().filter(|p| **p != d.path).filter_map(|p| p.file_name()?.to_str()) {
-                    if ui.selectable_label(data["reference"] == name, name).clicked() {
+            let generation = app.document_generation();
+            let count = app.document().map_or(0, |d| d.difficulties.len());
+            let cache = &mut roll.performance.references;
+            if cache.as_ref().is_some_and(|(g, n, _)| (*g, *n) != (generation, count)) {
+                *cache = None;
+                let _ = app.keysounds_action(&json!({"kind":"list_references","cancel":true}));
+            }
+            let (_, _, result) = cache.get_or_insert((generation, count, Value::Null));
+            if result.is_null() {
+                *result = app.keysounds_action(&json!({"kind":"list_references"})).unwrap_or_else(Value::String);
+            }
+            if result.is_null() {
+                ui.label("Checking difficulties…");
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+            } else if let Some(error) = result.as_str() {
+                ui.label(error);
+            } else if let Some(rows) = result.as_array() {
+                if rows.is_empty() {
+                    ui.label("No mania difficulties for this song.");
+                }
+                for row in rows {
+                    let Some(name) = row["name"].as_str() else { continue };
+                    let size = format!("{}K", row["columns"]);
+                    let version = row["version"].as_str().unwrap_or(name);
+                    let label = if version.eq_ignore_ascii_case(&size) { size } else { format!("{size} · {version}") };
+                    if ui.selectable_label(data["reference"] == name, label).on_hover_text(name).clicked() {
                         reference_change = Some(json!({"kind":"choose_reference","name":name}));
                     }
                 }
             }
         });
+    if picker.inner.is_none()
+        && let Some((_, _, Value::Null)) = roll.performance.references.take()
+    {
+        let _ = app.keysounds_action(&json!({"kind":"list_references","cancel":true}));
+    }
     if let Some(name) = data["reference"].as_str() {
         picker.response.on_hover_text(name);
     }

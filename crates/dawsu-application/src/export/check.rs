@@ -99,7 +99,8 @@ impl Check {
         let (envelopes, mut options) = volume_curves::read_levels(envelopes, options);
         options.copy.own_changes = envelopes.leave_volumes(&options, own.changes);
         let config = output::ExportConfig { defaults: &defaults, settings: settings.as_ref(), projects: projects.as_deref(), options: &options };
-        let mut plan = output::export_report(&source, &config, cancel, problems, progress).map_err(|error| envelopes.refused(error))?;
+        let prepared = source.prepare_output(cancel)?;
+        let mut plan = output::export_prepared(&prepared, &config, cancel, problems, progress).map_err(|error| envelopes.refused(error))?;
         for (path, hits) in own.unknown {
             plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.unknown = hits);
         }
@@ -117,8 +118,9 @@ impl Check {
             plan.details.push(format!("Addition-only hitnormal policy: {:?}.", options.addition_only_normal));
         }
         if options.tick_policy == TickPolicy::Render {
-            render_slider_ticks(&mut plan, &source, root, &defaults, &options, &manifest.slider_history, cancel)?;
+            render_slider_ticks(&mut plan, prepared.source(), root, &defaults, &options, &manifest.slider_history, cancel)?;
         }
+        let mut plan = prepared.finish(plan)?;
         let hitsound_only = options.write_mode == ExportWriteMode::HitsoundOnly;
         if hitsound_only {
             plan.details.push("Hitsound-only folder export: real mapset files will not be modified.".into());
@@ -230,6 +232,7 @@ fn render_slider_ticks(
                     options.auto_fix_staged_mixes,
                     options.single_format,
                     cancel,
+                    (&layers, max_vol),
                 )?;
                 let digest = dawsu_foundation::digest::sha256_hex(&bytes);
                 let custom_index = if let Some(&existing_idx) = tick_idx_by_digest.get(&digest) {

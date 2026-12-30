@@ -20,6 +20,7 @@ mod song_row;
 #[cfg(test)]
 mod ux_smoke;
 mod velocity_hints;
+mod view_default;
 pub(crate) mod volume_line;
 
 /// What part of the song the timeline shows: its left edge and its zoom, and whether a press that
@@ -117,53 +118,6 @@ pub(crate) struct RenderCache {
     overview_bins: Option<(u64, usize, u64, u64, Vec<OverviewBin>)>,
     pub(crate) wave_mipmap: crate::timeline_paint::WaveMipmapSlot,
     set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
-}
-
-impl Default for View {
-    fn default() -> Self {
-        View {
-            start_ms: 0.0,
-            ms_per_px: 5.0,
-            pressing: false,
-            last_pointer: None,
-            press_at: None,
-            last_row: None,
-            press_slot: None,
-            mixer: false,
-            mixer_expanded: false,
-            mixer_rect: None,
-            snap_group: None,
-            row_scroll: 0.0,
-            middle_panning: false,
-            card: Default::default(),
-            show_waveform: true,
-            sound_first: false,
-            header_rects: Vec::new(),
-            press_right: false,
-            volume_stroke: false,
-            vol_handles: Default::default(),
-            volume_line: Default::default(),
-            last_lane_click: None,
-            drop_geom: Default::default(),
-            lane_reorder: None,
-            folder_drag: None,
-            song_height: crate::timeline_ux::SONG_H_DEFAULT,
-            song_resizing: false,
-            ruler_scrubbing: false,
-            last_scrub_ms: None,
-            ruler_axis: Default::default(),
-            cycle_drag: None,
-            zero_rect_retried: false,
-            center_on_playhead: false,
-            zoom_steps: 0,
-            slider_lanes: Default::default(),
-            selected_song_points: Default::default(),
-            clicked_slider_part: None,
-            cache: RenderCache::default(),
-            motion: Default::default(),
-            sizes: Default::default(),
-        }
-    }
 }
 
 impl View {
@@ -264,6 +218,8 @@ impl Row {
 pub struct Lanes {
     pub rows: Vec<Row>,
     pub header: Vec<HeaderRow>,
+    /// Display rows whose default Other swatch belongs to the drum header only.
+    pub(crate) neutral_drums: std::collections::BTreeSet<usize>,
     /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
     pub hidden_skin: usize,
     /// Custom sample-set folder header colours (`normal`, `soft`, `drum` -> `#rrggbb`).
@@ -1432,6 +1388,7 @@ pub fn show(
             }
             let fill = match header_row {
                 HeaderRow::Folder { .. } => p.group,
+                HeaderRow::Lane(lane) if lanes_data.grid_colour(*lane).is_none() => editor.grid_bg,
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => editor.active_row,
                 HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => editor.alternate_row,
                 _ => editor.grid_bg,
@@ -1723,7 +1680,7 @@ pub fn show(
         }
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3),
         // or a softer tint inherited from its coloured sample-set folder when uncoloured.
-        if let Some(tint) = crate::folder_dnd::resolved_lane_timeline_tint(row.colour.as_deref(), row.group, lanes_data, active) {
+        if let Some(tint) = crate::folder_dnd::resolved_lane_timeline_tint(lanes_data.grid_colour(lane_index), row.group, lanes_data, active) {
             painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, tint);
             object_lines(top, top + ROW_H);
         }

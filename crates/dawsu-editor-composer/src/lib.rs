@@ -11,10 +11,12 @@ use std::{
 };
 
 mod batch;
+mod choke;
 mod colors;
 pub mod default_mode;
 mod drag_index;
 mod exact_volumes;
+mod history;
 mod lane_edit;
 mod move_selection;
 mod paint;
@@ -159,28 +161,6 @@ impl Composer {
             self.selected_keys_in_order().into_iter().filter_map(there).collect()
         };
         self.selected.replace(kept);
-    }
-    pub fn undo(&mut self) {
-        self.move_stroke = None;
-        let changed = self.history.undo();
-        if changed {
-            self.move_selection.follow(&self.history, &mut self.selected, false);
-        }
-        self.sync_edit_lanes();
-        if !changed || !self.follow_replaced_step(false) {
-            self.prune_selection();
-        }
-    }
-    pub fn redo(&mut self) {
-        self.move_stroke = None;
-        let changed = self.history.redo();
-        if changed {
-            self.move_selection.follow(&self.history, &mut self.selected, true);
-        }
-        self.sync_edit_lanes();
-        if !changed || !self.follow_replaced_step(true) {
-            self.prune_selection();
-        }
     }
     pub fn apply(&mut self, label: &str, edit: impl FnOnce(&mut Hitsounds)) {
         self.move_stroke = None;

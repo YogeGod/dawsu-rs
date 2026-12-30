@@ -27,8 +27,9 @@ impl Panel {
             if button(ui, stopped, "Rotate accents").on_disabled_hover_text("Stop playback and recording first.").clicked() {
                 self.request = Some(Gesture::Accents);
             }
+            crate::hit_tail::rules_button(ui, app, busy);
             if single
-                && button(ui, stopped && app.hit_tail().is_none(), "Shorten hit…").clicked()
+                && button(ui, stopped && app.hit_tail().is_none() && app.cutoff_draft().is_none(), "Shorten hit…").clicked()
                 && let Err(error) = app.open_hit_tail()
             {
                 app.set_error(Some(error));

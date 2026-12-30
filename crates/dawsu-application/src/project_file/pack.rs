@@ -112,6 +112,7 @@ fn write_entries(
     let (mut listed, mut sounds) = (Vec::new(), BTreeSet::new());
     let mut made = created::proven(request.roots.data, folder, &hashes, working::is_inside(request.roots.data, folder));
     let mut has_picked_drums = false;
+    let mut has_rules = false;
     let mut has_performance = false;
     for (n, name) in difficulties.into_iter().enumerate() {
         let path = folder.join(name);
@@ -121,6 +122,7 @@ fn write_entries(
         let project = Project::load(request.roots.projects, request.roots.legacy, &path).map_err(|e| reading("The session", e))?;
         if project.has_saved_file {
             let mut settings = project.settings;
+            has_rules |= settings.has_stop_rules();
             has_picked_drums |= settings.silent_rows.is_some();
             sounds.extend(settings.pending_samples.iter().flatten().map(|PendingSample { name, sha256 }| (sha256.to_ascii_lowercase(), name.clone())));
             cleaner.session(&mut settings);
@@ -189,8 +191,10 @@ fn write_entries(
     };
     let needs_second = has_picked_drums || !empty_folders.is_empty() || listed.iter().any(|entry| entry.created.is_some());
     let manifest = Manifest {
-        format: if has_performance {
+        format: if has_rules {
             FORMAT
+        } else if has_performance {
+            super::PERFORMANCE_FORMAT
         } else if needs_second {
             super::SECOND_FORMAT
         } else {
@@ -286,30 +290,12 @@ impl Finished {
     }
 }
 
-/// Check even a Save As destination. A current manifest can still contain newer keysounds.
+/// Reuse Open's checks so Save As cannot overwrite a damaged session or a newer embedded record.
 fn replaceable_save(target: &Path) -> Result<String, String> {
     let mut archive = ProjectArchive::open(target, OszLimits::default()).map_err(text)?;
-    let manifest = super::read_manifest(&mut archive, &|| false)
-        .map_err(|error| error.replacen("This project", &target.file_name().unwrap_or_default().to_string_lossy(), 1))?;
-    let mut has_second = false;
-    let mut seen = BTreeSet::new();
-    for entry in manifest.difficulties.iter().filter_map(|d| d.keysounds.as_deref()) {
-        if !seen.insert(entry) {
-            return Err(super::damaged(entry));
-        }
-        let bytes = archive.read(entry, super::MAX_DATA_BYTES).map_err(text)?;
-        let json = std::str::from_utf8(&bytes).map_err(|_| super::damaged(entry))?;
-        let project = KeysoundProject::from_json(json).map_err(|e| {
-            if e.is_newer() {
-                format!("{} was saved by a newer dawsu!. Choose another name.", target.file_name().unwrap_or_default().to_string_lossy())
-            } else {
-                super::damaged(entry)
-            }
-        })?;
-        has_second |= project.version == 2;
-    }
-    super::check_keysound_format(manifest.format, has_second)?;
-    Ok(manifest.save_id)
+    super::open::inspect(&mut archive, &|| false)
+        .map(|summary| summary.save_id)
+        .map_err(|error| error.replacen("This project", &target.file_name().unwrap_or_default().to_string_lossy(), 1))
 }
 
 /// Packs into a new file beside `target`, which stays as it is.

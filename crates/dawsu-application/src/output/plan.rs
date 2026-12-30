@@ -77,8 +77,14 @@ pub(crate) fn generate_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    generate_report_for_version(
-        source,
+    let prepared = source.prepare_output(cancel)?;
+    let selected = match silence.rule {
+        mixes::Rule::Sounds(SilentHitnormals::Selected(lanes)) => Some(SilentHitnormals::Selected(prepared.selected(lanes))),
+        _ => None,
+    };
+    let silence = selected.as_ref().map_or(silence, |s| Silence { rule: mixes::Rule::Sounds(s), ..silence });
+    let plan = generate_report_for_version(
+        prepared.source(),
         dawsu_hitsounding::generate::HITSOUNDS_VERSION,
         defaults,
         settings,
@@ -91,7 +97,8 @@ pub(crate) fn generate_report(
         cancel,
         diagnostics,
         progress,
-    )
+    )?;
+    prepared.finish(plan)
 }
 
 /// With `leave_out`, a hit no circle can hold gets no circle and the rest is planned without it.
@@ -291,6 +298,7 @@ pub(crate) struct ExportConfig<'a> {
     pub options: &'a crate::ExportOptions,
 }
 
+#[cfg(test)]
 pub(crate) fn export_report(
     source: &Source,
     config: &ExportConfig<'_>,
@@ -298,6 +306,19 @@ pub(crate) fn export_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
+    let prepared = source.prepare_output(cancel)?;
+    let plan = export_prepared(&prepared, config, cancel, diagnostics, progress)?;
+    prepared.finish(plan)
+}
+
+pub(crate) fn export_prepared(
+    prepared: &super::choke::Prepared<'_>,
+    config: &ExportConfig<'_>,
+    cancel: &dyn Fn() -> bool,
+    diagnostics: &mut Vec<OutputProblem>,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<WritePlan, String> {
+    let source = prepared.source();
     let ExportConfig { defaults, settings, projects, options } = *config;
     if options.base && options.copy.range.is_some() {
         return Err("A cycle export writes only into difficulties that are there already. Choose Whole song for a new hitsound difficulty.".into());
@@ -313,7 +334,7 @@ pub(crate) fn export_report(
             progress(done, total);
         };
         let copy = CopyOptions { leave_out: true, ..options.copy.clone() };
-        Some(plan_copies(source, &options.targets, &copy, options.addition_only_normal, cancel, progress)?)
+        Some(plan_copies(prepared, &options.targets, &copy, options.addition_only_normal, cancel, progress)?)
     };
     let stage_copies = |copies, already_staged, base_plays, diagnostics: &mut Vec<OutputProblem>| {
         let (auto_fix, format, single_format) = (options.auto_fix_staged_mixes, options.mix_format, options.single_format);
@@ -332,7 +353,8 @@ pub(crate) fn export_report(
         copies => copies,
     };
     let hitnormals = copies.as_ref().map(|copies| copies.hitnormals()).unwrap_or_default();
-    let silent = SilentHitnormals::asked(options.addition_only_normal, options.copy.silent_lanes.as_ref());
+    let selected = options.copy.silent_lanes.as_ref().map(|lanes| prepared.selected(lanes));
+    let silent = SilentHitnormals::asked(options.addition_only_normal, selected.as_ref());
     let others: &[SampleIdentity] = if silent == SilentHitnormals::Off { &[] } else { &hitnormals };
     let mut base = generate_report_for_version(
         source,

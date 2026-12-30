@@ -66,6 +66,13 @@ impl Row {
 pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options: &crate::popovers::LaneOptions) -> Lanes {
     let all = lane_rows(scene, false);
     let (mut rows, mut header) = (Vec::new(), Vec::new());
+    let mut neutral_drums = std::collections::BTreeSet::new();
+    let mut record_swatch = |index, drum: &DrumRowSnapshot| {
+        let other = dawsu_hitsounding::colors::drum_kind_color(dawsu_hitsounding::drums::DrumKind::Other);
+        if drum.drum_row_index.is_some() && drum.color.is_none() && drum.standard_color.as_deref() == Some(other) {
+            neutral_drums.insert(index);
+        }
+    };
     let mut others = crate::lanes::OtherLanes { count: 0, folded: others_folded(scene) };
     let shows = |drum: &DrumRowSnapshot| {
         let members: Vec<usize> = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
@@ -82,11 +89,13 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
                 let sounds = sound_rows(&all, drums, piece);
                 if scene.lane_layout.as_ref().is_some_and(|l| l.family_collapsed(&piece_fold_key(&piece.name))) {
                     header.push(HeaderRow::Lane(rows.len()));
+                    record_swatch(rows.len(), drum);
                     rows.push(piece_row(piece, &sounds));
                 } else {
                     for (place, (&r, sound)) in piece.rows.iter().zip(sounds).enumerate().filter(|(place, (r, _))| *place == 0 || shows(&drums[**r])) {
                         debug_assert!(drums[r].row.is_some());
                         header.push(HeaderRow::Lane(rows.len()));
+                        record_swatch(rows.len(), &drums[r]);
                         rows.push(if place == 0 { Row { name: piece.name.clone(), family_head: true, layer: false, ..sound } } else { sound });
                     }
                 }
@@ -109,9 +118,16 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         if !(other && others.folded) {
             header.push(HeaderRow::Lane(rows.len()));
         }
+        record_swatch(rows.len(), drum);
         rows.push(row);
     }
-    Lanes { rows, header, others, ..Lanes::from_scene(scene) }
+    Lanes { rows, header, others, neutral_drums, ..Lanes::from_scene(scene) }
+}
+
+impl Lanes {
+    pub(super) fn grid_colour(&self, index: usize) -> Option<&str> {
+        self.rows[index].colour.as_deref().filter(|_| !self.neutral_drums.contains(&index))
+    }
 }
 
 /// One drum's row with the hits of its lanes; `None` for a drum with no lane.

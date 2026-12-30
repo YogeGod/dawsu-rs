@@ -31,7 +31,7 @@ impl Passage {
             if stop.load(Ordering::Relaxed) {
                 return None;
             }
-            let end = cue.end_ms.unwrap_or_else(|| cue.shape.cut_ms.unwrap_or(f64::INFINITY).min(cue.at_ms + cue.clip.duration_ms()));
+            let end = crate::mixer::cue_end(cue, 1.);
             if cue.at_ms >= start + 40. || end <= start {
                 continue;
             }
@@ -50,7 +50,7 @@ impl Passage {
                     at %= len as f64;
                 }
                 for (side, x) in pair.iter_mut().enumerate() {
-                    *x += cue.clip.sample(at, side) * cue.gain * cue.shape.sides[side] * self.hits_gain;
+                    *x += cue.sample(at, side) * cue.gain * cue.shape.sides[side] * self.hits_gain;
                 }
             }
         }
@@ -79,7 +79,7 @@ mod tests {
                 at_ms,
                 end_ms: None,
                 gain: 0.5,
-                shape: crate::Shape { sides: [1., 0.5], cut_ms: None },
+                shape: crate::Shape { sides: [1., 0.5], cut_ms: None, choke_frames: None },
                 strip_id: 0,
             };
             let mut earlier = cue(60.);

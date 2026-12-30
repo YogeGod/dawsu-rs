@@ -97,7 +97,55 @@ fn occurrence(ui: &mut egui::Ui, tail: &HitTail, end: &mut usize, selected: bool
     });
 }
 
-pub(crate) fn show(ctx: &egui::Context, app: &mut Application) {
+mod rules;
+
+pub(crate) fn rules_button(ui: &mut egui::Ui, app: &mut Application, busy: bool) {
+    let available =
+        !busy && !app.is_playing() && !app.tap_recording_armed() && !app.midi_recorder_armed() && app.cutoff_draft().is_none() && app.hit_tail().is_none();
+    if crate::inspector::button(ui, available, "Cutoff rules…").on_hover_text("Stop a sample whenever another lane plays.").clicked()
+        && let Err(e) = app.open_cutoff_rules(None)
+    {
+        app.set_error(Some(e));
+    }
+}
+
+pub(crate) fn take_cut_row(app: &mut Application) -> Option<usize> {
+    let row = app.take_tail_focus()?;
+    if let Some(mut layout) = app.document().and_then(|d| d.lane_layout().cloned())
+        && layout.collapsed_folders.remove(crate::lanes::OTHER_LANES_FOLDER)
+        && let Err(error) = app.set_lane_layout(layout)
+    {
+        app.set_error(Some(error));
+    }
+    Some(row)
+}
+
+pub(crate) fn include_cut_lane(row: Option<usize>, scene: Option<&dawsu_application::view::SceneSnapshot>, options: &mut crate::popovers::LaneOptions) {
+    let Some(lane) = row.and_then(|i| scene?.lanes.get(i)) else { return };
+    // Used only is a snapshot. Add this one new sound without discarding the user's existing rows.
+    if let Some(keys) = &mut options.used
+        && !keys.contains(&lane.key)
+    {
+        keys.push(lane.key.clone());
+    }
+    options.kit_only = false;
+    if !crate::popovers::lane_matches(&[&lane.name, lane.sample.as_deref().unwrap_or("")], &options.filter) {
+        options.filter.clear();
+    }
+}
+
+pub(crate) fn reveal_cut_lane(row: Option<usize>, lanes: &crate::timeline::Lanes, view: &mut crate::timeline::View, height: f32) {
+    let Some(row) = row else { return };
+    if let Some(index) = lanes.header.iter().position(|h| matches!(h,crate::lanes::HeaderRow::Lane(i) if lanes.rows[*i].members.contains(&row))) {
+        view.row_scroll = index.saturating_sub(1) as f32 * height;
+    }
+}
+
+pub(crate) fn show(ctx: &egui::Context, app: &mut Application, lanes: &crate::timeline::Lanes) {
+    if app.cutoff_draft().is_some() {
+        rules::show(ctx, app, lanes);
+        return;
+    }
     if app.hit_tail().is_none() {
         return;
     }
@@ -109,6 +157,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut Application) {
     let mut open = true;
     let mut cancel = false;
     let mut action = None;
+    let mut every = false;
     let mut end = tail.end();
     let width = (ctx.content_rect().width() - 48.).clamp(240., 760.);
     egui::Window::new("Shorten one hit")
@@ -123,6 +172,7 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut Application) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Fade one occurrence").strong().size(16.));
                 ui.label("Other hits keep the original sample.");
+                every = chrome::secondary_button(ui, "Every use…", !tail.loading()).clicked();
             });
             ui.add_space(5.);
             if tail.loading() {
@@ -183,6 +233,12 @@ pub(crate) fn show(ctx: &egui::Context, app: &mut Application) {
         });
     if !open || cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         app.cancel_hit_tail();
+        return;
+    }
+    if every {
+        if let Err(e) = app.open_cutoff_rules(Some(tail.source().to_owned())) {
+            app.set_error(Some(e));
+        }
         return;
     }
     if end != tail.end() {

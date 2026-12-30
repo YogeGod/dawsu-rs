@@ -76,8 +76,9 @@ impl Application {
                     d.silent_rows.mark_written(settings.as_ref());
                     d.unsaved_lanes.save_wrote();
                     // The difficulty is written, even when a step below returns early.
-                    self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
-                        .then(|| recovery::Checkpoint::after_save(d, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));
+                    self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path)).then(|| {
+                        recovery::Checkpoint::after_save_projected(d, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode, report.projected.as_ref())
+                    });
                     if let Some(id) = &self.recovery.restored_recovery {
                         match recovery::archive(&self.shell.data_root, id) {
                             Ok(()) => self.recovery.restored_recovery = None,
@@ -160,8 +161,17 @@ impl Application {
                 if self.save_export.output_problem_revision == Some((version, hs_mode)) {
                     self.save_export.output_problem_revision = Some((saved_version, hs_mode));
                 }
-                self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
-                    .then(|| recovery::Checkpoint::after_save(document, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));
+                self.recovery.checkpoint = (!crate::practice::is_practice_mapset_path(&path)).then(|| {
+                    recovery::Checkpoint::after_save_projected(
+                        document,
+                        &compiled,
+                        &drawn,
+                        mixed.as_ref(),
+                        cleaned_greenlines,
+                        hs_mode,
+                        report.projected.as_ref(),
+                    )
+                });
                 let left_out = document.left_out.len();
                 let cleaned = report.cleaned_greenlines;
                 let added = report.added_greenlines;

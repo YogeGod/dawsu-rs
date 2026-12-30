@@ -198,11 +198,12 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
         lanes,
         moments,
         bodies,
-        folder_files: folder_files.to_vec(),
+        folder_files: std::sync::Arc::new(folder_files.to_vec()),
         lane_slots: BTreeMap::new(),
         hidden_lanes: BTreeSet::new(),
         placements: Vec::new(),
         lane_colors: BTreeMap::new(),
+        choke_rules: Default::default(),
         object_xs: std::sync::Arc::new(object_xs),
     })
 }

@@ -81,9 +81,20 @@ pub(crate) fn copies_play(data_root: &Path, mapset: &Path) -> Result<Vec<SampleI
 fn samples_of(copy: &RecoveryCopy) -> Vec<SampleIdentity> {
     let data = &copy.checkpoint;
     let saved = data.last_save.iter().flat_map(|save| {
-        save.hits.samples().chain(save.drawn.iter().flat_map(WorkingHits::samples)).chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
+        save.hits
+            .samples()
+            .chain(save.projected.iter().flat_map(WorkingHits::samples))
+            .chain(save.drawn.iter().flat_map(WorkingHits::samples))
+            .chain(save.mixed.iter().flat_map(|m| m.hits.iter().map(|s| &s.0)))
     });
     let mut out: Vec<_> = data.working.hits.samples().chain(saved).cloned().collect();
+    let saved_hits = data.last_save.iter().flat_map(|s| std::iter::once(&s.hits).chain(&s.drawn).chain(&s.projected));
+    for hits in std::iter::once(&data.working.hits).chain(saved_hits) {
+        if let Some(SavedRules(rules)) = &hits.choke_rules {
+            out.extend(rules.keys().cloned().map(SampleIdentity::File));
+            out.extend(rules.values().flat_map(|r| r.triggers.iter().cloned()));
+        }
+    }
     out.extend(data.pending.iter().map(|file| SampleIdentity::File(file.name.clone())));
     out
 }

@@ -2,6 +2,7 @@
 
 pub(crate) mod keep;
 mod publish;
+mod shortened;
 mod silent;
 mod stage;
 
@@ -226,9 +227,15 @@ pub(crate) fn render_tick_sample(
     auto_fix: bool,
     single_format: crate::export_manifest::SingleSampleFormat,
     cancel: &dyn Fn() -> bool,
+    original: (&[(SampleIdentity, i32)], i32),
 ) -> Result<(String, Vec<u8>), String> {
     let defaults_list = crate::pending::sample_folder(defaults);
     let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
+    if shortened::contains(source, pending, original.0) {
+        let gain = f64::from(original.1.clamp(8, 100)) / 100.;
+        let wave = shortened::layers(source, None, original.0, gain, &resolve, &mut HashMap::new(), cancel)?;
+        return Ok((wave.extension.to_owned(), wave.bytes));
+    }
     let passthrough = || passthrough_single_layer(source, None, layers, root, pending, defaults, &defaults_list, single_format);
     export_render_tick_sample(source, layers, &resolve, &passthrough, format, auto_fix, cancel)
 }

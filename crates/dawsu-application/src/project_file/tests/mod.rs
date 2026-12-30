@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 mod bad_files;
+mod choke_sessions;
 mod discovery;
 mod keysound_versions;
 mod local_notes;

@@ -202,6 +202,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
 
     match kind {
         "view" => {}
+        "list_references" => return reference::list(app, payload["cancel"] == true),
         "poll_key_waveform" => return performance::poll_waveform(app),
         "choose_reference" => reference::request(app, payload["name"].as_str().ok_or("Choose a sibling.")?, None)?,
         "clear_reference" => {

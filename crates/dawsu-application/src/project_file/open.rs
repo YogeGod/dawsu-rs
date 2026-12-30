@@ -127,7 +127,8 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         }
         difficulties.push(data);
     }
-    super::check_keysound_format(manifest.format, has_second)?;
+    let has_rules = difficulties.iter().any(|d| d.session.as_ref().is_some_and(SessionSettings::has_stop_rules));
+    super::check_edit_format(manifest.format, has_second, has_rules)?;
     if !difficulties.iter().any(|d| d.file == manifest.open_difficulty) {
         return Err(damaged(MANIFEST));
     }

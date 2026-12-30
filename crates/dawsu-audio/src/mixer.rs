@@ -22,11 +22,13 @@ pub struct Shape {
     pub sides: [f32; 2],
     /// When a later start of the same file stops this one. A sound with an end of its own ignores it.
     pub cut_ms: Option<f64>,
+    /// Exclusive source frame of an authored one-shot release, before resampling.
+    pub choke_frames: Option<usize>,
 }
 
 impl Default for Shape {
     fn default() -> Self {
-        Self { sides: [1.0, 1.0], cut_ms: None }
+        Self { sides: [1.0, 1.0], cut_ms: None, choke_frames: None }
     }
 }
 
@@ -456,7 +458,7 @@ impl Mixer {
                                 }
                                 let source = active.source_frame;
                                 let [left, right] = cue.shape.sides.map(|side| cue.gain * side);
-                                graph.add_strip_frame(cue.strip_id, frame_idx, cue.clip.sample(source, 0) * left, cue.clip.sample(source, 1) * right);
+                                graph.add_strip_frame(cue.strip_id, frame_idx, cue.sample(source, 0) * left, cue.sample(source, 1) * right);
                             }
                         }
                         for voice in self.voices.iter().chain(&self.listen) {
@@ -561,7 +563,7 @@ impl Mixer {
                 if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
                     continue;
                 }
-                hs_mix += cue.clip.sample(active.source_frame, side) * cue.gain * cue.shape.sides[side] * self.hitsound_gain;
+                hs_mix += cue.sample(active.source_frame, side) * cue.gain * cue.shape.sides[side] * self.hitsound_gain;
             }
         }
         for voice in self.voices.iter().chain(&self.listen) {
@@ -698,15 +700,15 @@ impl Schedule {
     }
 }
 
-fn cue_end(cue: &ScheduledSound, speed: f64) -> f64 {
-    let whole = cue.at_ms + cue.clip.duration_ms() * speed;
+pub(crate) fn cue_end(cue: &ScheduledSound, speed: f64) -> f64 {
+    let whole = cue.at_ms + cue.source_frames() as f64 * 1000. / cue.clip.sample_rate.max(1) as f64 * speed;
     cue.end_ms.unwrap_or(cue.shape.cut_ms.map_or(whole, |cut| cut.min(whole)))
 }
 
 fn still_plays(cue: &ScheduledSound, active: &ActiveCue, position: f64) -> bool {
     match cue.end_ms {
         Some(end) => position < end,
-        None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64 && cue.shape.cut_ms.is_none_or(|cut| position < cut),
+        None => active.source_frame < cue.source_frames() as f64 && cue.shape.cut_ms.is_none_or(|cut| position < cut),
     }
 }
 
@@ -1196,7 +1198,14 @@ pub(crate) mod tests {
         }
         type Start<'a> = &'a dyn Fn(&mut Mixer, Arc<AudioClip>);
         let hit = |mixer: &mut Mixer, clip, sides| {
-            mixer.cues = vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: STRIP_DRY, shape: Shape { sides, cut_ms: None } }];
+            mixer.cues = vec![ScheduledSound {
+                at_ms: 0.0,
+                end_ms: None,
+                clip,
+                gain: 1.0,
+                strip_id: STRIP_DRY,
+                shape: Shape { sides, cut_ms: None, choke_frames: None },
+            }];
         };
         let play = |start: Start, frame: &[f32], with_effect: bool| {
             let mut mixer = Mixer::new(1000);

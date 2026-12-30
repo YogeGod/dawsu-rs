@@ -17,6 +17,7 @@ pub mod base_layer;
 mod bookmarks;
 pub mod bounce_plan;
 pub mod browser_query;
+pub(crate) mod choke_bake;
 pub mod chord_check;
 mod colors;
 mod commands;

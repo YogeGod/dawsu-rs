@@ -378,6 +378,7 @@ pub fn show(
         dock.as_deref_mut(),
         |ui| {
             let Some(selection) = selection else {
+                crate::hit_tail::rules_button(ui, app, busy);
                 state.start = None;
                 state.start_key = None;
                 state.slider_draft = None;
