@@ -245,7 +245,8 @@ impl TimingApp {
                 self.shortcuts(&ctx);
             }
         }
-        let busy = self.session.progress().is_some()
+        let progress = self.session.progress();
+        let busy = progress.is_some()
             || self.session.saving()
             || self.picker.is_some()
             || matches!(self.session.drum_status(), dawsu_timing_session::DrumStatus::Running(_));
@@ -285,7 +286,7 @@ impl TimingApp {
         }
         let status = egui::Panel::bottom("status")
             .frame(Frame::NONE.fill(STATUS).inner_margin(egui::Margin::symmetric(12, 4)))
-            .show(ui, |ui| self.status(ui))
+            .show(ui, |ui| self.status(ui, progress))
             .response
             .rect;
         ui.painter().hline(status.x_range(), status.top() + 0.5, (1., STATUS_EDGE));
@@ -293,9 +294,33 @@ impl TimingApp {
             egui::Panel::right("details")
                 .resizable(false)
                 .exact_size(if ui.available_width() >= 1400. { 310. } else { 288. })
-                .frame(Frame::NONE.fill(PANEL).inner_margin(10))
+                .frame(Frame::NONE.fill(PANEL).inner_margin(egui::Margin { right: 2, ..egui::Margin::same(10) }))
                 .show(ui, |ui| {
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.inspector(ui));
+                    // Use the outer padding for the thumb. Keep nested lists on their own style.
+                    let original = ui.spacing().scroll;
+                    let inactive = ui.visuals().widgets.inactive.bg_fill;
+                    ui.visuals_mut().widgets.inactive.bg_fill = DIM;
+                    let scroll = &mut ui.spacing_mut().scroll;
+                    scroll.floating = false;
+                    scroll.foreground_color = false;
+                    scroll.bar_width = 5.;
+                    scroll.bar_inner_margin = 3.;
+                    scroll.bar_outer_margin = 0.;
+                    // Clear any in-flight passage scroll as well as the offset when the song changes.
+                    let salt = "inspector";
+                    let id = ui.make_persistent_id(egui::IdSalt::new(salt));
+                    ui.data_mut(|data| {
+                        let source = data.get_temp_mut_or_default::<std::sync::Weak<crate::Source>>(id);
+                        if !source.ptr_eq(&self.source) {
+                            source.clone_from(&self.source);
+                            data.remove::<egui::scroll_area::State>(id);
+                        }
+                    });
+                    egui::ScrollArea::vertical().id_salt(salt).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.spacing_mut().scroll = original;
+                        ui.visuals_mut().widgets.inactive.bg_fill = inactive;
+                        self.inspector(ui);
+                    });
                 });
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
@@ -360,16 +385,7 @@ impl TimingApp {
         self.show_drums(&ctx);
     }
 
-    fn status(&mut self, ui: &mut Ui) {
-        if let Some((label, fraction)) = self.session.progress() {
-            ui.horizontal(|ui| {
-                ui.add(egui::ProgressBar::new(fraction).desired_width(165.).show_percentage());
-                if ui.button("Cancel").clicked() {
-                    self.session.cancel();
-                }
-                ui.add(egui::Label::new(label).truncate());
-            });
-        }
+    fn status(&mut self, ui: &mut Ui, progress: Option<(String, f32)>) {
         if let Some(error) = self.session.error.as_deref() {
             let dismiss = ui
                 .horizontal(|ui| {
@@ -387,16 +403,16 @@ impl TimingApp {
                 let width = ui.available_width() - 260. - ui.spacing().item_spacing.x;
                 ui.allocate_ui_with_layout(egui::vec2(width, 24.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.set_min_width(width);
-                    self.status_message(ui);
+                    self.status_message(ui, progress);
                 });
                 self.playback_speed(ui);
             } else {
-                self.status_message(ui);
+                self.status_message(ui, progress);
             }
         });
     }
 
-    fn status_message(&mut self, ui: &mut Ui) {
+    fn status_message(&mut self, ui: &mut Ui, progress: Option<(String, f32)>) {
         if let Some(error) = self.session.player.error() {
             ui.colored_label(AMBER, "Audio unavailable").on_hover_text(error);
             ui.separator();
@@ -408,6 +424,15 @@ impl TimingApp {
             }
         } else if self.session.saving() {
             ui.colored_label(CYAN, "Saving...");
+        }
+        if let Some((label, fraction)) = progress {
+            ui.label(label);
+            ui.add(egui::ProgressBar::new(fraction).desired_width(140.).desired_height(6.).fill(CYAN));
+            ui.colored_label(CYAN, format!("{:.0}% complete", fraction * 100.));
+            if ui.button("Cancel").clicked() {
+                self.session.cancel();
+            }
+            return;
         }
         let text =
             if self.session.message.is_empty() { "Drag a beat onto a drum. Alt locks it in place. Shift selects a passage." } else { &self.session.message };

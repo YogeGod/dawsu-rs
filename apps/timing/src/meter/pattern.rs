@@ -25,7 +25,7 @@ pub(super) fn radius(width: f32, height: f32) -> f32 {
 }
 
 impl Pad {
-    pub(super) fn show(&mut self, ui: &mut Ui, levels: &mut [u8]) {
+    pub(super) fn show(&mut self, ui: &mut Ui, numerator: u8, levels: &mut [u8]) {
         let count = levels.len();
         self.step = self.step.min(count - 1);
         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 166.), Sense::click_and_drag());
@@ -72,6 +72,22 @@ impl Pad {
         let x_at = |i: usize| area.left() + (i as f32 + 0.5) * width;
         let selected = Rect::from_center_size(pos2(x_at(self.step), area.center().y), vec2((width - 2.).min(44.), area.height()));
         p.rect_filled(selected, 4, BG.lerp_to_gamma(CYAN, 0.10));
+        let grouped = matching_group(numerator, levels);
+        if let Some(starts) = grouped {
+            let y = rect.top() + 3.;
+            let inset = (width * 0.14).min(12.);
+            let mut first = 0;
+            for end in starts.iter().copied().chain([count]) {
+                let stroke = Stroke::new(1.5, EDGE.lerp_to_gamma(accent_color(levels[first]), 0.60));
+                let left = area.left() + first as f32 * width + inset;
+                let right = area.left() + end as f32 * width - inset;
+                p.hline(left..=right, y, stroke);
+                for x in [left, right] {
+                    p.vline(x, y..=y + 4., stroke);
+                }
+                first = end;
+            }
+        }
         for level in 0..=4u8 {
             let y = center(level);
             p.text(pos2(area.left() - 9., y), Align2::RIGHT_CENTER, LEVELS[usize::from(level)], semibold(12.), accent_color(level));
@@ -113,8 +129,8 @@ impl Pad {
                 semibold(11.),
                 if i == self.step {
                     BG
-                } else if i == 0 {
-                    BRIGHT
+                } else if i == 0 && value == 4 || grouped.is_some_and(|starts| starts.contains(&i)) {
+                    accent_color(value)
                 } else {
                     INK
                 },

@@ -221,6 +221,39 @@ fn converted_actions_wait_for_success_and_map_still_allows_copy() {
 }
 
 #[test]
+fn split_summary_distinguishes_mixed_output_from_an_unfinished_first_bar() {
+    let mut lines = vec![Line::new(0., 500., 3), Line::new(500., 400., 3)];
+    lines[1].omit_first_bar = true;
+    assert_eq!(output_summary(&lines, MeterExport::Split7), "3/4");
+    lines.push(Line::new(1300., 400., 4));
+    assert_eq!(output_summary(&lines, MeterExport::Split7), "3/4\u{a0}+\u{a0}4/4 …");
+    lines.push(Line::new(2900., 400., 5));
+    assert_eq!(output_summary(&lines, MeterExport::Split7), "3/4\u{a0}+\u{a0}4/4 …");
+    assert_eq!(output_summary(&lines, MeterExport::Map), "3/4 …");
+    lines[2].omit_first_bar = true;
+    assert_eq!(output_summary(&lines, MeterExport::Split7), "3/4 …");
+}
+
+#[test]
+fn pair_delta_uses_the_two_actual_starts_and_skips_a_cut_short_pair() {
+    let mut app = example();
+    let d = app.session.song.as_mut().unwrap();
+    let delta = |d: &Document| {
+        let lines = export_lines(&d.sheet.lines, &d.track, d.duration_ms, MeterExport::Split7).unwrap();
+        Pair::local(d).unwrap().with_split(&lines).difference()
+    };
+    assert_eq!(delta(d).as_deref(), Some("250.00 ms earlier"));
+    d.track.whole = None;
+    d.track.changes = vec![MeterChange { time_ms: 7500., signature: Signature::plain(7, 8) }];
+    d.count = dawsu_timing_session::MeterPlan::project(&d.track, &d.sheet.lines, &d.beats, d.duration_ms);
+    assert_eq!(delta(d).as_deref(), Some("200.00 ms earlier"));
+    d.duration_ms = 9750.;
+    assert_eq!(delta(d), None);
+    d.duration_ms = 8800.;
+    assert_eq!(delta(d), None);
+}
+
+#[test]
 fn meter_summary_requires_complete_alternating_pairs() {
     let summary = |meters: &[u8]| {
         let lines: Vec<_> = meters.iter().enumerate().map(|(i, &meter)| Line::new(i as f64 * 1500., 500., meter)).collect();

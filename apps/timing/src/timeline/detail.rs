@@ -108,7 +108,7 @@ impl Timeline {
         let rect = Rect::from_min_size(strip.min + vec2(12., 28.), vec2(270., 26.));
         let mut row = ui.new_child(egui::UiBuilder::new().id_salt("detail-controls").max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
         row.spacing_mut().item_spacing.x = 4.;
-        if self.detail_drag.is_some() || self.gesture.is_some() {
+        if self.detail_drag.is_some() || self.gesture.is_some() || self.resize.is_some() || egui::Popup::is_any_open(ui.ctx()) {
             row.disable();
         }
         for (section, icon, label, help) in [
@@ -128,12 +128,33 @@ impl Timeline {
         if icon_button(&mut row, Symbol::Fit, "Reset detail zoom", reset, true, false, false, 28., 26.).clicked() {
             self.reset_view(View::Detail);
         }
+        let expanded = self.detail_height.is_some();
+        let label = if expanded { "Collapse beat detail" } else { "Expand beat detail" };
+        let (button, response) = row.allocate_exact_size(vec2(28., 26.), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, row.is_enabled(), label));
+        let hot = response.hovered() || response.has_focus();
+        let painter = row.painter();
+        painter.rect_filled(button, 4, if hot { MAJOR } else { EDGE });
+        for side in [-1., 1.] {
+            let tip = button.center() + vec2(0., side * if expanded { 2. } else { 7. });
+            let dy = side * if expanded { 5. } else { -5. };
+            for dx in [-5., 5.] {
+                painter.line_segment([tip, tip + vec2(dx, dy)], (1.6, if hot || expanded { CYAN } else { INK }));
+            }
+        }
+        if response.on_hover_text(format!("{label} · Drag the divider to adjust height")).clicked() {
+            self.detail_height = (!expanded).then_some(EXPANDED);
+            ui.ctx().request_repaint();
+        }
     }
 
     pub(super) fn detail(&mut self, ui: &mut egui::Ui, strip: Rect, doc: &Document, now: f64, hover: Option<Pos2>) -> Option<Edit> {
         let p = ui.painter_at(strip);
         p.rect_filled(strip, 0, PANEL);
         p.hline(strip.x_range(), strip.top(), (1., MAJOR));
+        let grip = Rect::from_center_size(strip.center_top() + vec2(0., 3.), vec2(48., 3.));
+        let hot = self.resize.is_some() || ui.rect_contains_pointer(divider(strip));
+        p.rect_filled(grip, 2, if hot { CYAN } else { DIM });
         let Some(beat) = edit_beat(doc, now) else {
             self.detail_drag = None;
             p.text(strip.center(), Align2::CENTER_CENTER, "Beat detail unavailable · No beat in the song", semibold(14.), DIM);
@@ -229,7 +250,8 @@ impl Timeline {
         }
 
         let y = strip.top() + 16.;
-        p.text(pos2(strip.left() + 12., y), Align2::LEFT_CENTER, "Beat detail", semibold(14.), INK);
+        let title = if doc.track.at(now).is_some() { "Map beat" } else { "Beat detail" };
+        p.text(pos2(strip.left() + 12., y), Align2::LEFT_CENTER, title, semibold(14.), INK);
         p.text(pos2(strip.left() + 96., y), Align2::LEFT_CENTER, format!("{}.{}   {}", beat.bar, beat.index + 1, clock(at)), FontId::monospace(13.), CYAN);
         let label = match delta {
             None if doc.analysis.attacks.is_empty() => "No attack data".to_owned(),
@@ -246,7 +268,9 @@ impl Timeline {
         p.text(pos2(strip.right() - 12., strip.top() + 41.), Align2::RIGHT_CENTER, hint, semibold(12.), if warn { AMBER } else { DIM });
 
         let gain = self.wave_gain(View::Detail);
-        ruler(&p, wave, scale, self.time_zoom(View::Detail), gain);
+        let zoom = self.time_zoom(View::Detail);
+        p.text(pos2(strip.left() + 244., y), Align2::LEFT_CENTER, format!("X{zoom}× Y{gain}×"), FontId::monospace(11.), DIM);
+        ruler(&p, wave, scale);
         grid_marks(doc, wave, scale, at, self.divisor(), |rect, color| {
             p.rect_filled(rect, 0, color);
         });
@@ -298,7 +322,7 @@ fn grid_marks(doc: &Document, wave: Rect, scale: Scale, at: f64, divisor: u8, mu
     }
 }
 
-fn ruler(p: &Painter, wave: Rect, scale: Scale, zoom: u32, gain: f32) {
+fn ruler(p: &Painter, wave: Rect, scale: Scale) {
     p.rect_filled(wave, 0, BG);
     p.hline(wave.x_range(), wave.center().y, (1., MAJOR));
     for n in -12..=12 {
@@ -306,7 +330,7 @@ fn ruler(p: &Painter, wave: Rect, scale: Scale, zoom: u32, gain: f32) {
         let column = scale.x(wave, ms);
         if n % 4 == 0 {
             p.vline(column, wave.y_range(), (1., EDGE));
-            let label = if n == 0 { format!("0 ms · X{zoom}× Y{gain}×") } else { format!("{ms:+}") };
+            let label = if n == 0 { "0 ms".to_owned() } else { format!("{ms:+}") };
             p.text(pos2(column, wave.bottom() + 11.), Align2::CENTER_CENTER, label, FontId::monospace(11.), if n == 0 { INK } else { DIM });
         } else {
             p.vline(column, wave.bottom() - 4. ..=wave.bottom(), (1., MAJOR));

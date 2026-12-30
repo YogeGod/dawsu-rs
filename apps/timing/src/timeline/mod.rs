@@ -38,7 +38,20 @@ pub(crate) struct Timeline {
     requested: Option<usize>,
     gesture: Option<Gesture>,
     detail_drag: Option<detail::Drag>,
+    detail_height: Option<f32>,
+    resize: Option<Resize>,
     cache: paint::Cache,
+}
+
+struct Resize {
+    start_y: f32,
+    height: f32,
+}
+
+const EXPANDED: f32 = 232.;
+
+fn divider(strip: Rect) -> Rect {
+    Rect::from_min_size(strip.min, egui::vec2(strip.width(), 7.))
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +101,17 @@ impl Area {
         Self { rect, overview, rows, detail, count, height }
     }
 
+    fn resized(mut self, requested: Option<f32>) -> Self {
+        if let (Some(strip), Some(height)) = (&mut self.detail, requested) {
+            let limit = self.rect.bottom() - self.rows.top() - self.height * 2.;
+            let target = height.min(limit).max(strip.height());
+            strip.min.y = self.rect.bottom() - target;
+            self.count = ((strip.top() - self.rows.top() + 0.001) / self.height).floor().max(1.) as usize;
+            self.rows.max.y = self.rows.top() + self.count as f32 * self.height;
+        }
+        self
+    }
+
     fn lane(self, i: usize) -> Rect {
         let y = self.rows.top() + i as f32 * self.height;
         Rect::from_min_max(pos2(self.rows.left(), y), pos2(self.rows.right(), y + self.height))
@@ -120,6 +144,7 @@ impl Timeline {
             requested: Some(self.time_zoom(View::Rows) as usize),
             plain_waves: self.plain_waves,
             detail_zoom: self.detail_zoom,
+            detail_height: self.detail_height,
             snap_enabled: self.snap_enabled,
             snap_divisor: self.snap_divisor,
             ..Self::default()
@@ -162,6 +187,7 @@ impl Timeline {
         }
         self.revision = Some(doc.revision);
         self.cache = paint::Cache::default();
+        self.resize = None;
         self.gesture = None;
         self.detail_drag = None;
     }
@@ -195,12 +221,14 @@ impl Timeline {
             return;
         };
         if rect.width() < 160. || rect.height() < 120. || doc.duration_ms <= 0. {
+            self.resize = None;
             self.gesture = None;
             self.detail_drag = None;
             return;
         }
         self.refresh(doc);
-        let area = Area::with_height(rect, self.row_height() as f32);
+        let base = Area::with_height(rect, self.row_height() as f32);
+        let mut area = base.resized(self.detail_height);
         let now = session.player.position_ms();
         let (pointer, pressed, down, released, mods, escape) = ui.input(|s| {
             (
@@ -217,7 +245,34 @@ impl Timeline {
             self.gesture = None;
             self.detail_drag = None;
         }
-        let hover = pointer.filter(|_| response.contains_pointer() && !blocked);
+        let mut hover = pointer.filter(|_| response.contains_pointer() && !blocked);
+        let grip = area.detail.filter(|r| self.gesture.is_none() && self.detail_drag.is_none() && hover.is_some_and(|p| divider(*r).contains(p)));
+        if pressed && let (Some(strip), Some(p)) = (grip, hover) {
+            self.resize = Some(Resize { start_y: p.y, height: strip.height() });
+        }
+        if self.resize.is_some() || grip.is_some() {
+            hover = None;
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        }
+        let mut keep_resize = false;
+        if let Some(drag) = &self.resize
+            && !blocked
+            && !escape
+            && (down || released)
+            && let Some(p) = ui.input(|s| s.pointer.hover_pos())
+            && let Some(strip) = base.detail
+        {
+            keep_resize = down && !released;
+            let delta = drag.start_y - p.y;
+            if delta.abs() >= 1. {
+                let height = (drag.height + delta).min(EXPANDED);
+                let requested = (height > strip.height()).then_some(height);
+                area = base.resized(requested);
+                if released {
+                    self.detail_height = requested;
+                }
+            }
+        }
         let timeline_hover = hover.filter(|p| area.detail.is_none_or(|r| !r.contains(*p)));
         self.navigate(ui, area, hover, now, doc.duration_ms, session.player.is_playing());
         let divisor = self.divisor();
@@ -295,6 +350,9 @@ impl Timeline {
             }
         } else {
             self.detail_drag = None;
+        }
+        if !keep_resize {
+            self.resize = None;
         }
         if let Some(t) = seek {
             session.seek(t);

@@ -145,6 +145,65 @@ fn reopen(s: &mut Session, name: &str, lines: Vec<Line>) {
 }
 
 #[test]
+fn fresh_map_inherits_only_same_audio_clicks_and_classic_reset_persists() {
+    let root = tests::folder();
+    let mut song = painted();
+    song.click_setup = ClickSetup::preset(ClickKit::Block);
+    song.click_setup.slots[1].volume = 49;
+    Store::open(&root, &"c".repeat(64)).unwrap().save("song".into(), song.clone()).unwrap();
+    let mut s = Session::silent(root.clone());
+    reopen(&mut s, "Riff.osu", copy_lines());
+    assert_eq!(s.snapshot().unwrap().click_setup, ClickSetup::default());
+    drop(s);
+
+    let hash = "a".repeat(64);
+    Store::open(&root, &hash).unwrap().save("song".into(), song.clone()).unwrap();
+    let path = root.join("timing").join(format!("{hash}.json"));
+    let before = std::fs::read(&path).unwrap();
+    let mut s = Session::silent(root.clone());
+    reopen(&mut s, "Riff.osu", copy_lines());
+    let mut expected = Entry {
+        sheet: Sheet::new(source::to_sound(&copy_lines(), DEFAULT_SHIFT_MS)),
+        track: MeterTrack::default(),
+        click_setup: song.click_setup,
+        shift_ms: DEFAULT_SHIFT_MS,
+        baseline: copy_lines(),
+    };
+    assert_eq!(s.snapshot().unwrap(), expected);
+    assert!(!s.saving() && !s.can_undo() && !s.draft_conflict());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+
+    expected.click_setup = ClickSetup::default();
+    s.set_meter_and_sound(MeterTrack::default(), expected.click_setup).unwrap();
+    s.flush().unwrap();
+    drop(s);
+    let mut s = Session::silent(root);
+    reopen(&mut s, "Riff.osu", copy_lines());
+    assert_eq!(s.snapshot().unwrap(), expected);
+    assert_eq!(s.store.as_ref().unwrap().get("song"), Some(&song));
+}
+
+#[test]
+fn difficulty_classic_reset_wins_over_folder_and_song_clicks() {
+    let mut folder = painted();
+    folder.click_setup = ClickSetup::preset(ClickKit::Stick);
+    let mut s = restored(folder.clone(), copy_lines());
+    let root = s.root.clone();
+    s.use_map();
+    s.set_meter_and_sound(MeterTrack::default(), ClickSetup::default()).unwrap();
+    s.flush().unwrap();
+    drop(s);
+    let mut song = draft();
+    song.click_setup = ClickSetup::preset(ClickKit::Block);
+    Store::open(&root, &"a".repeat(64)).unwrap().save("song".into(), song).unwrap();
+    let mut s = Session::silent(root);
+    reopen(&mut s, "Copy.osu", copy_lines());
+    assert_eq!(s.snapshot().unwrap().click_setup, ClickSetup::default());
+    reopen(&mut s, "Start.osu", folder.baseline.clone());
+    assert_eq!(s.snapshot().unwrap(), folder);
+}
+
+#[test]
 fn converted_maps_keep_separate_drafts_across_saves_switches_and_reopen() {
     for mode in [MeterExport::Exact, MeterExport::Split7] {
         let original = painted();

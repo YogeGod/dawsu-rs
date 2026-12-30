@@ -85,12 +85,17 @@ impl Sheet {
             {
                 issue = Some((if m.count <= m.phase { "Try another count" } else { "Check which beat starts the bar" }, 4.));
             }
-            if b.index == 0 && !found.attacks.is_empty() {
-                match attack(&found.attacks, t, 35.) {
-                    Some(a) if (a - t).abs() > self.tolerance_ms => {
-                        if issue.is_none_or(|(_, s)| s < 2.) {
-                            issue = Some(("Drum beside the beat", 2.))
-                        }
+            let offset_reason;
+            if b.index == 0 && !found.attacks.is_empty() && issue.is_none_or(|(_, s)| s < 2.) {
+                let nearest = closest(&found.attacks, t, |a| a.time_ms).map(|i| &found.attacks[i]);
+                match nearest.filter(|a| (a.time_ms - t).abs() <= 35.) {
+                    Some(a) if (a.time_ms - t).abs() > self.tolerance_ms => {
+                        let delta = a.time_ms - t;
+                        let direction = if delta < 0. { "early" } else { "late" };
+                        offset_reason = format!("Attack {:.1} ms {direction}", delta.abs());
+                        let strength = if a.strength.is_finite() { a.strength.max(0.) } else { 0. };
+                        let severity = 2. + 0.49 * (strength / (1. + strength));
+                        issue = Some((offset_reason.as_str(), severity));
                     }
                     None if issue.is_none() => issue = Some(("No nearby attack", 1.5)),
                     _ => {}
@@ -127,4 +132,28 @@ fn pickup_positions(lines: &[Line]) -> Vec<(i32, i32)> {
         positions[i] = (bar, index);
     }
     positions
+}
+
+#[test]
+fn offset_checks_explain_and_rank_the_nearest_attack() {
+    let sheet = Sheet::new(vec![Line::new(100., 500., 4)]);
+    let found = Analysis {
+        attacks: vec![Attack { time_ms: 92.2, strength: 8. }, Attack { time_ms: 2080., strength: 10. }, Attack { time_ms: 2105.9, strength: 0.01 }],
+        ..Analysis::default()
+    };
+    let checks = sheet.checks(&found, 4100.);
+    assert_eq!(checks.len(), 3);
+    assert_eq!((checks[0].time_ms, checks[0].reason.as_str()), (100., "Attack 7.8 ms early"));
+    assert_eq!((checks[1].time_ms, checks[1].reason.as_str()), (2100., "Attack 5.9 ms late"));
+    assert!(checks[0].severity > checks[1].severity);
+    assert_eq!((checks[2].severity, checks[2].reason.as_str()), (1.5, "No nearby attack"));
+}
+
+#[test]
+fn offset_priority_stays_below_pulse_changes() {
+    let sheet = Sheet::new(vec![Line::new(0., 500., 4)]);
+    for strength in [f64::NAN, f64::NEG_INFINITY, -1., 0., f64::MAX, f64::INFINITY] {
+        let found = Analysis { attacks: vec![Attack { time_ms: 35., strength }], ..Analysis::default() };
+        assert!((2.0..2.5).contains(&sheet.checks(&found, 500.)[0].severity));
+    }
 }

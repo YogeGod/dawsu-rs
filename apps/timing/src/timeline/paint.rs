@@ -13,6 +13,18 @@ impl Row {
     fn label_ms(self) -> f64 {
         self.start + 1e-5
     }
+
+    // The padded waveform can show a neighbouring bar. Only label a downbeat
+    // strictly inside the row, using the same count that laid out the rows.
+    fn wrapped_bar(self, doc: &Document) -> Option<(f64, i32)> {
+        let end = (self.end - 1e-5).min(doc.duration_ms);
+        if !doc.count.bars.is_empty() {
+            let bar = doc.count.bar_at(end)?;
+            return (bar.start_ms > self.label_ms().max(0.)).then_some((bar.start_ms, bar.number));
+        }
+        let first = doc.beats.partition_point(|b| b.time_ms <= self.label_ms());
+        doc.beats[first..].iter().take_while(|b| b.time_ms <= end).find(|b| b.index == 0).map(|b| (b.time_ms, b.bar))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -65,6 +77,11 @@ fn stamp(ms: f64) -> String {
 fn bpm(period: f64) -> String {
     let number = format!("{:.3}", 60000. / period);
     format!("{} BPM", number.trim_end_matches('0').trim_end_matches('.'))
+}
+
+fn row_bpm(period: f64) -> String {
+    let text = bpm(period);
+    if text.len() > 8 { text.trim_end_matches(" BPM").to_owned() } else { text }
 }
 
 fn flag(p: &Painter, at: Pos2, text: &str, color: C, next_x: &mut f32) {
@@ -124,8 +141,9 @@ fn raster(columns: &[wave::Column], height: usize, drums: bool) -> egui::ColorIm
             body = body.lerp_to_gamma(TEAL, 0.77);
         }
         if let Some((hue, strength)) = col.tint {
-            envelope = envelope.lerp_to_gamma(hue, strength * 0.76);
-            body = body.lerp_to_gamma(hue, strength);
+            let tint = if col.onset { 0.58 + 0.42 * strength } else { strength };
+            envelope = envelope.lerp_to_gamma(hue, tint * 0.92);
+            body = body.lerp_to_gamma(hue, tint);
         }
         // Join steep jumps halfway. Keep each side's color so an attack
         // never tints the preceding sample or crosses a silent gap.
@@ -154,7 +172,7 @@ fn raster(columns: &[wave::Column], height: usize, drums: bool) -> egui::ColorIm
             let cap = if col.max.abs() >= col.min.abs() { top } else { bottom };
             let outer = if cap as f32 <= half { cap.saturating_sub(1) } else { (cap + 1).min(height - 1) };
             image[(x, cap)] = body.lerp_to_gamma(hue, strength);
-            image[(x, outer)] = body.lerp_to_gamma(hue.lerp_to_gamma(C::WHITE, 0.8), strength);
+            image[(x, outer)] = body.lerp_to_gamma(hue.lerp_to_gamma(C::WHITE, 0.8), 0.55 + 0.45 * strength);
         }
     }
     image
@@ -249,15 +267,15 @@ fn accents(doc: &Document, row: Row) -> impl Iterator<Item = &dawsu_timing_sessi
 fn rail_hits(lane: Rect, clicks: impl Iterator<Item = (f32, u8)>) -> impl Iterator<Item = (Pos2, f32, u8)> {
     let mut clicks = clicks.peekable();
     let mut previous = f32::NEG_INFINITY;
-    let size = (lane.height() / 7.).clamp(4., 7.);
+    let size = (lane.height() / 7.).clamp(4., 6.5);
     std::iter::from_fn(move || {
         let (x, level) = clicks.next()?;
         let next = clicks.peek().map_or(f32::INFINITY, |&(x, _)| x);
         // A tempo change can compress only one side of the hit.
         let spacing = (x - previous).min(next - x);
         previous = x;
-        let radius = size.min(spacing * 0.35);
-        Some((pos2(x, lane.top() + 4. + size), radius, level))
+        let radius = (size + if level == 4 { 0.75 } else { 0. }).min(spacing * 0.35);
+        Some((pos2(x, lane.top() + 4.75 + size), radius, level))
     })
 }
 
@@ -265,8 +283,8 @@ fn accent_rail(p: &Painter, doc: &Document, row: Row, lane: Rect) {
     let clicks = accents(doc, row).map(|cue| (x_at(lane, row, cue.time_ms), cue.level));
     for (center, radius, level) in rail_hits(lane, clicks) {
         let color = crate::theme::accent_color(level);
-        let (fill, edge) = if level == 0 { (BG, color) } else { (color, BG) };
-        crate::theme::hit_diamond(p, center, radius, fill, egui::Stroke::new(radius.min(1.), edge));
+        let (fill, edge) = if level == 0 { (BG, WHITE) } else { (color, BG) };
+        crate::theme::hit_diamond(p, center, radius, fill, egui::Stroke::new(radius.min(0.85), edge));
     }
 }
 
@@ -393,26 +411,53 @@ impl Timeline {
         } else {
             "Beat"
         };
+        let reference_row = self.grid.row(reference);
+        let wrapped = if zoomed { reference_row.wrapped_bar(doc) } else { None };
         let bar = bar_number(reference);
         let label = |text| p.layout_no_wrap(text, semibold(11.), DIM);
-        let mut title = label(format!("Bar {bar} · {unit}"));
         let right = area.rows.left() - 9.;
-        if title.size().x > right - scale.right() - 4. {
+        let available = right - scale.right() - 4.;
+        let mut title = label(format!("Bar {bar} · {unit}"));
+        if let Some((_, number)) = wrapped {
+            title = label(format!("{bar}–{number} · {unit}"));
+            if title.size().x > available {
+                title = label(format!("{bar}–\n{number} · {unit}"));
+            }
+        } else if title.size().x > available {
             title = label(format!("{bar} · {unit}"));
-        }
-        if title.size().x > right - scale.right() - 4. {
-            title = label(format!("{bar}\n{unit}"));
+            if title.size().x > available {
+                title = label(format!("{bar}\n{unit}"));
+            }
         }
         p.galley(pos2(right - title.size().x, ruler_y - title.size().y / 2.), title, DIM);
         if zoomed {
+            // Keep the flag above the tick strip, clear of the lane's pins and accents.
+            let flag = wrapped.and_then(|(ms, number)| {
+                let x = x_at(area.rows, reference_row, ms);
+                let text = p.layout_no_wrap(number.to_string(), semibold(10.), ACCENT_INK);
+                let rect = Rect::from_center_size(pos2(x, area.rows.top() - 18.), text.size() + vec2(7., 1.));
+                if !clear(x, rect.width() / 2.) || rect.left() < area.rows.left() || rect.right() > area.rows.right() {
+                    return None;
+                }
+                let color = if doc.track.at(ms).is_some() { TEAL } else { CYAN };
+                p.rect_filled(rect, RADIUS_MARK, color);
+                p.galley(rect.center() - text.size() / 2., text, ACCENT_INK);
+                p.add(egui::Shape::convex_polygon(
+                    vec![pos2(x - 3., rect.bottom()), pos2(x + 3., rect.bottom()), pos2(x, area.rows.top() - 8.)],
+                    color,
+                    egui::Stroke::NONE,
+                ));
+                Some(rect.expand(4.))
+            });
             let mut next = area.rows.left();
-            for (tx, ms) in ruler_ticks(self.grid.row(reference), area.rows) {
+            for (tx, ms) in ruler_ticks(reference_row, area.rows) {
                 p.vline(tx, area.rows.top() - 4. ..=area.rows.top() - 1., (1., DIM));
                 let text = format!("{ms:.3}").trim_end_matches('0').trim_end_matches('.').to_owned();
                 let galley = p.layout_no_wrap(text, FontId::monospace(11.), WHITE);
                 let left = tx - galley.size().x / 2.;
-                if left >= next && left + galley.size().x <= area.rows.right() && clear(tx, galley.size().x / 2.) {
-                    next = left + galley.size().x + 5.;
+                let right = left + galley.size().x;
+                if left >= next && right <= area.rows.right() && clear(tx, galley.size().x / 2.) && flag.is_none_or(|r| right < r.left() || left > r.right()) {
+                    next = right + 5.;
                     p.galley(pos2(left, ruler_y - 2. - galley.size().y / 2.), galley, WHITE);
                 }
             }
@@ -446,7 +491,7 @@ impl Timeline {
             signal.max.y -= tick_strip;
             let signature = local(i).filter(|_| doc.track.at(row.label_ms().max(0.)).is_some());
             if signature.is_some() {
-                signal.min.y += 5.;
+                signal.min.y += 8.;
             }
             let y = lane.center().y;
             let bar = bar_number(i);
@@ -454,33 +499,44 @@ impl Timeline {
             let lines = doc.sheet.lines[first_line..].iter().take_while(|l| l.time_ms < row.end - 1e-5);
             let change = lines.clone().next();
             let ink = if active || hovered.is_some() { WHITE } else { DIM };
+            let divider = lane.left() - 70.;
+            let left = p.with_clip_rect(Rect::from_x_y_ranges(band.left() + 3. ..=divider - 3., band.y_range()));
+            let right = p.with_clip_rect(Rect::from_x_y_ranges(divider + 3. ..=lane.left() - 3., band.y_range()));
             let number_y = if let Some(sig) = signature {
-                p.text(pos2(lane.left() - 74., y + 6.), Align2::RIGHT_CENTER, format!("{}/{}", sig.numerator, sig.denominator), semibold(10.), TEAL);
+                left.text(pos2(divider - 4., y + 6.), Align2::RIGHT_CENTER, format!("{}/{}", sig.numerator, sig.denominator), semibold(10.), TEAL);
                 y - 6.
             } else {
                 y
             };
-            p.text(pos2(lane.left() - 74., number_y), Align2::RIGHT_CENTER, bar, semibold(13.), if active { CYAN } else { ink });
-            let time_y = if change.is_some() { y - 6. } else { y };
-            p.text(pos2(lane.left() - 7., time_y), Align2::RIGHT_CENTER, stamp(row.start), FontId::monospace(10.5), ink);
-            if let Some(line) = change {
-                p.text(pos2(lane.left() - 7., y + 6.), Align2::RIGHT_CENTER, bpm(line.beat_ms), semibold(11.), VIOLET);
-            }
-            if let Some((a, b)) = self.selection
-                && a < end
-                && b > start
+            let mut number = semibold(if bar.len() > 4 { 10. } else { 13. });
+            if zoomed
+                && let Some((a, b)) = doc.bar_range(row.label_ms())
+                && row.label_ms() >= a
+                && row.start < b
             {
+                if row.start > a + 1e-5 {
+                    number = semibold(10.);
+                    left.vline(band.left() + 5., band.y_range(), (1., BORDER));
+                    left.hline(band.left() + 5. ..=band.left() + 8., number_y, (1., DIM));
+                } else {
+                    left.hline(left.clip_rect().x_range(), lane.top(), (1., DIM));
+                }
+            }
+            left.text(pos2(divider - 4., number_y), Align2::RIGHT_CENTER, bar, number, if active { CYAN } else { ink });
+            p.vline(divider, lane.y_range(), (1., BORDER));
+            let time_y = if change.is_some() { y - 6. } else { y };
+            right.text(pos2(lane.left() - 5., time_y), Align2::RIGHT_CENTER, stamp(row.start), FontId::monospace(10.5), ink);
+            if let Some(line) = change {
+                right.text(pos2(lane.left() - 5., y + 6.), Align2::RIGHT_CENTER, row_bpm(line.beat_ms), semibold(11.), VIOLET);
+            }
+            let selection = self.selection.filter(|&(a, b)| a < end && b > start);
+            if let Some((a, b)) = selection {
                 let r = selection_rect(lane, row, (a, b));
-                p.rect_filled(r, 0, GOLD.gamma_multiply(0.16));
-                p.hline(r.x_range(), r.bottom() - 1., (1., GOLD));
+                p.rect_filled(r, 0, GOLD.gamma_multiply(0.075));
             }
             ticks::draw(&p, &grid, &doc.beats, row, lane, (i == reference).then_some(area.rows.top() - 1.));
             let y = signal.center().y;
-            p.hline(lane.x_range(), y, (1., BORDER));
-            self.cache.wave(&p, doc, signal, i, start, end);
-            if let Some(h) = hovered.filter(|h| h.beat.is_none()) {
-                p.vline(x(h.time), lane.y_range(), (1., CYAN));
-            }
+            p.hline(lane.x_range(), y, (1., BORDER.gamma_multiply(0.55)));
             let first = doc.beats.partition_point(|b| b.time_ms < start).saturating_sub(1);
             let mut ruler_x = f32::NEG_INFINITY;
             for (j, b) in doc.beats[first..].iter().take_while(|b| b.time_ms <= end).enumerate() {
@@ -498,27 +554,43 @@ impl Timeline {
                 let (width, color) = if hover || focused {
                     (2., CYAN)
                 } else if strong {
-                    (1.5, C::from_white_alpha(185))
+                    (1., C::from_white_alpha(94))
                 } else {
-                    (1., C::from_white_alpha(116))
+                    (1., C::from_white_alpha(53))
                 };
                 let mut stem = signal;
                 stem.max.y = lane.bottom() - 1. - ticks::mark_height(ticks::whole_height(strong), area.height);
-                guide(&p, stem, bx, width, color);
+                p.vline(bx, stem.y_range(), (width, color));
                 if !zoomed && i == reference && bx > ruler_x + 20. && b.time_ms >= row.start - 1e-5 && b.time_ms < row.end - 1e-5 {
                     if clear(bx, 12.) {
                         p.text(pos2(bx, ruler_y), Align2::CENTER_CENTER, b.index + 1, FontId::proportional(13.), if strong { WHITE } else { DIM });
                     }
                     ruler_x = bx;
                 }
-                if hover {
-                    p.circle_filled(pos2(bx, y), 5., CYAN);
-                }
             }
             for line in lines.clone() {
                 let lx = x(line.time_ms);
-                p.vline(lx, lane.y_range(), (2., RED));
+                p.vline(lx, lane.y_range(), (1.5, RED.gamma_multiply(0.78)));
                 p.hline(lx - 3. ..=lx + 3., lane.top() + 1., (2., RED));
+            }
+            if let Some((a, b)) = selection {
+                for (ms, direction) in [(a, 1.), (b, -1.)] {
+                    if (start..=end).contains(&ms) {
+                        let px = x(ms);
+                        let tip = (px + direction * 6.).clamp(lane.left(), lane.right());
+                        p.vline(px, signal.y_range(), (2., GOLD));
+                        p.hline(px.min(tip)..=px.max(tip), lane.top() + 1., (2., GOLD));
+                    }
+                }
+            }
+            // The waveform owns the center of the lane, above the idle grid.
+            self.cache.wave(&p, doc, signal, i, start, end);
+            if let Some(h) = hovered {
+                if let Some(beat) = h.beat {
+                    p.circle_stroke(pos2(x(beat.time_ms), y), 5., (1.5, CYAN));
+                } else {
+                    p.vline(x(h.time), lane.y_range(), (1., CYAN));
+                }
             }
             let cursor = (i == focus.cursor).then(|| x(now));
             if let Some(px) = cursor {
@@ -560,8 +632,20 @@ impl Timeline {
                 let lx = x(line.time_ms);
                 let handle = pos2(lx, lane.bottom() - 4.5);
                 let near = hovered.is_some_and(|h| (x(h.time) - lx).abs() <= 6.);
-                p.circle_filled(handle, 3.5, if near { CYAN } else { WHITE });
-                p.circle_stroke(handle, 3.5, (1.5, RED));
+                let focused = i == focus.edit_row && focus.beat.is_some_and(|b| (b.time_ms - line.time_ms).abs() < 1e-5);
+                let radius = if near || focused { 3.5 } else { 2.75 };
+                p.circle_filled(
+                    handle,
+                    radius,
+                    if near {
+                        CYAN
+                    } else if focused {
+                        WHITE
+                    } else {
+                        PANEL
+                    },
+                );
+                p.circle_stroke(handle, radius, (1.5, RED));
             }
         }
         if let Some(d) = preview {

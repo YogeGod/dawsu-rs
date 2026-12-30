@@ -60,7 +60,7 @@ pub(super) fn draw(p: &Painter, grid: &SnapGrid<'_>, beats: &[Beat], row: Row, l
         return;
     }
     let base = lane.bottom() - 1.;
-    p.hline(lane.x_range(), base, (1., C::from_white_alpha(78)));
+    p.hline(lane.x_range(), base, (1., C::from_white_alpha(36)));
     let mark = |t: &Tick, bottom: f32, height: f32| {
         let top = bottom - height;
         p.vline(t.x, top - 0.5..=bottom, (3.5, C::from_black_alpha(220)));
@@ -69,7 +69,7 @@ pub(super) fn draw(p: &Painter, grid: &SnapGrid<'_>, beats: &[Beat], row: Row, l
     for (i, t) in ticks.iter().enumerate() {
         let height = mark_height(t.height, lane.height());
         if t.height < 7. && (i == 0 || t.x - ticks[i - 1].x >= 14.) && ticks.get(i + 1).is_none_or(|next| next.x - t.x >= 14.) {
-            p.vline(t.x, lane.top()..=base - height, (1., t.color.gamma_multiply(0.16)));
+            p.vline(t.x, lane.top()..=base - height, (1., t.color.gamma_multiply(0.09)));
         }
         mark(t, base, height);
         if let Some(y) = ruler {

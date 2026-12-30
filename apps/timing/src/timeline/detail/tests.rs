@@ -5,6 +5,50 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 #[test]
+fn detail_names_the_map_beat_beside_an_active_local_count() {
+    use dawsu_timing_session::{MeterChange, MeterTrack, Signature};
+
+    let mut session = Session::silent(std::env::temp_dir().join(format!("timing-detail-count-{}", std::process::id())));
+    session.demo();
+    let attacks = &mut session.song.as_mut().unwrap().analysis.attacks;
+    attacks.iter_mut().find(|hit| hit.time_ms == 3000.).unwrap().time_ms = 2999.9;
+    let seven = Signature::plain(7, 8);
+    let later = MeterTrack { whole: None, changes: vec![MeterChange { time_ms: 4000., signature: seven.clone() }] };
+    let whole = MeterTrack { whole: Some(seven), changes: vec![] };
+    for (track, title) in [(later, "Beat detail"), (whole, "Map beat")] {
+        session.set_meter_track(track).unwrap();
+        let doc = session.song.as_ref().unwrap();
+        if title == "Map beat" {
+            assert_eq!((doc.count.bar_at(3000.).unwrap().number, doc.count.beat_number(3000.)), (2, Some(4)));
+        }
+        for (width, height, inspector) in [(1000., 600., 288.), (1600., 900., 310.)] {
+            let strip = Area::new(Rect::from_min_max(pos2(8., 97.), pos2(width - inspector - 8., height - 40.))).detail.unwrap();
+            let mut view = Timeline::default();
+            view.zoom_time(View::Detail, 4);
+            view.zoom_gain(View::Detail, -2);
+            let mut h = Harness::builder().with_size([width, height]).with_context_setup(crate::theme::apply).build_ui(|ui| {
+                let _ = view.detail(ui, strip, doc, 3000., None);
+            });
+            h.run();
+            let mut edge = strip.left();
+            for label in [title, "2.2   00:03.000", "X16× Y0.25×", "Mix attack  -0.1 ms early"] {
+                let rect = h
+                    .output()
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                assert!(strip.contains_rect(rect) && rect.left() > edge, "{label} at {width}");
+                edge = rect.right();
+            }
+        }
+    }
+}
+
+#[test]
 fn narrow_detail_defaults_to_local_edits_and_reset_leaves_grid_alone() {
     let mut session = Session::silent(std::env::temp_dir().join(format!("timing-scope-{}", std::process::id())));
     session.demo();

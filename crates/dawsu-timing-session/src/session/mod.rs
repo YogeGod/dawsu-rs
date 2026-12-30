@@ -314,7 +314,8 @@ impl Session {
                     (
                         sheet,
                         MeterTrack::default(),
-                        ClickSetup::default(),
+                        // Only the click sounds carry over from bare audio with this exact hash.
+                        store.get("song").map(|entry| entry.click_setup).unwrap_or_default(),
                         shift,
                         source.map_lines.clone(),
                         if auto { "Finding the beat. You can already play or edit." } else { "Using the map’s timing." },

@@ -33,13 +33,32 @@ pub(super) fn show(ui: &mut Ui, setup: &mut ClickSetup) -> Option<u8> {
         ui.label(RichText::new("Sound set").font(semibold(16.)));
         ui.colored_label(CYAN, RichText::new(preset.map_or("Custom", ClickKit::name)).font(semibold(16.)));
         ui.separator();
-        ui.colored_label(DIM, "Choose all four sounds here, or mix individual voices below.");
+        let hint = if preset.is_some() {
+            "Choose a set for all four voices, or mix sounds below."
+        } else {
+            "Diamonds match the voices below. Choosing a set resets all four sounds, pitches and volumes."
+        };
+        ui.colored_label(DIM, hint);
     });
     let width = (ui.available_width() - 4. * ui.spacing().item_spacing.x) / 5.;
+    let voices = setup.slots;
     for row in ClickKit::ALL.chunks(5) {
         ui.horizontal(|ui| {
             for &kit in row {
-                if palette::preset(ui, kit, preset == Some(kit), width).clicked() {
+                let button = palette::preset(ui, kit, preset == Some(kit), width);
+                if preset.is_none() {
+                    // Fixed columns read Strong to Soft, in the same order as the rows.
+                    for (i, slot) in voices.iter().enumerate().filter(|(_, slot)| slot.kit == kit) {
+                        let at = button.rect.right_center() - vec2(11. + i as f32 * 10., 0.);
+                        let ink = accent_color(i as u8 + 1);
+                        if slot.volume == 0 {
+                            hit_diamond(ui.painter(), at, 4., egui::Color32::TRANSPARENT, Stroke::new(1.2, ink));
+                        } else {
+                            hit_diamond(ui.painter(), at, 4., ink, Stroke::NONE);
+                        }
+                    }
+                }
+                if button.clicked() {
                     *setup = ClickSetup::preset(kit);
                 }
             }

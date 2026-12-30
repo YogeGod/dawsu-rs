@@ -115,7 +115,8 @@ impl TimingApp {
                 self.timeline.follow();
             }
             ui.add_space(4.);
-            ui.label(RichText::new(clock(position)).monospace().size(19.));
+            let well = ui.painter().add(egui::Shape::Noop);
+            let time = ui.label(RichText::new(clock(position)).monospace().size(19.)).on_hover_text("Playback position · minutes, seconds and milliseconds");
             if let Some(signature) = signature {
                 ui.separator();
                 let layout = if wide { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::top_down(egui::Align::Min) };
@@ -147,6 +148,10 @@ impl TimingApp {
                     self.open_meter();
                 }
             }
+            let mut display = egui::Rect::from_center_size(time.rect.center(), vec2(time.rect.width() + 12., 38.));
+            display.max.x = ui.min_rect().right() + 3.;
+            ui.painter().set(well, egui::Shape::rect_filled(display, RADIUS_SMALL, PANEL));
+            ui.painter().rect_stroke(display, RADIUS_SMALL, (1., EDGE), egui::StrokeKind::Inside);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Symbol::Export, "Export...", "Preview timing   Ctrl+S", true, false, true, 82., BUTTON_H).clicked() {
                     self.open_preview();
@@ -181,9 +186,7 @@ impl TimingApp {
             if tight {
                 ui.style_mut().text_styles.get_mut(&egui::TextStyle::Button).unwrap().size = 12.;
             }
-            ui.spacing_mut().item_spacing.x = if tight {
-                1.
-            } else if narrow {
+            ui.spacing_mut().item_spacing.x = if narrow {
                 2.
             } else if compact {
                 3.
@@ -205,15 +208,20 @@ impl TimingApp {
                 76.
             };
             let visuals = ui.visuals_mut();
+            visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1., MAJOR);
             visuals.widgets.inactive.weak_bg_fill = TOOLBAR;
             visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
             visuals.selection.bg_fill = CYAN.gamma_multiply(0.24);
             visuals.selection.stroke = egui::Stroke::new(1., CYAN);
             let handle = visuals.widgets.inactive.bg_fill;
             visuals.widgets.inactive.bg_fill = INK;
+            let divider = |ui: &mut Ui| {
+                ui.add(egui::Separator::default().spacing(if tight { 9. } else { 15. }).shrink(3.));
+            };
             ui.colored_label(DIM, "Song");
             let mut changed =
                 ui.add(egui::Slider::new(&mut self.song_gain, 0.0..=1.0).trailing_fill(true).show_value(false)).accessible_name("Song volume").changed();
+            divider(ui);
             if icon_button(ui, Symbol::Click, "Click", "Click · Toggle the metronome", true, self.click, true, 63., 26.).clicked() {
                 self.click = !self.click;
                 changed = true;
@@ -239,9 +247,9 @@ impl TimingApp {
             if changed {
                 self.gains();
             }
-            ui.separator();
+            divider(ui);
             self.monitor_controls(ui);
-            ui.separator();
+            divider(ui);
             if icon_button(ui, Symbol::Tap, "Tap  T", "Tap along to estimate the BPM   T", true, false, !tight, if tight { 28. } else { 68. }, 26.).clicked() {
                 self.tap(ui.ctx());
             }
@@ -249,21 +257,23 @@ impl TimingApp {
             {
                 self.downbeat();
             }
-            ui.separator();
+            divider(ui);
             self.snap_controls(ui);
-            ui.separator();
-            if icon_button(ui, Symbol::ZoomOut, "-", "Zoom out", true, false, false, 28., 26.).clicked() {
+            divider(ui);
+            if icon_button(ui, Symbol::ZoomOut, "-", "Zoom out · Show more time in each row", true, false, false, 28., 26.).clicked() {
                 self.timeline.zoom_out();
             }
-            if icon_button(ui, Symbol::ZoomIn, "+", "Zoom in", true, false, false, 28., 26.).clicked() {
+            if icon_button(ui, Symbol::ZoomIn, "+", "Zoom in · Spread beats across the row", true, false, false, 28., 26.).clicked() {
                 self.timeline.zoom_in();
             }
             if icon_button(ui, Symbol::Fit, "Reset zoom", "Reset grid zoom. Beat detail has its own reset.", true, false, false, 28., 26.).clicked() {
                 self.timeline.reset_zoom();
             }
-            if icon_button(ui, Symbol::Follow, "Follow", "Follow the playhead", true, false, false, 28., 26.).clicked() {
+            divider(ui);
+            if icon_button(ui, Symbol::Follow, "Follow", "Follow the playhead · Resume automatic scrolling", true, false, false, 28., 26.).clicked() {
                 self.timeline.follow();
             }
+            ui.add_space(5.);
             self.zoom_controls(ui);
         });
     }

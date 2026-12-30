@@ -19,6 +19,103 @@ fn editor(snap: bool) -> Harness<'static, TimingApp> {
 }
 
 #[test]
+fn group_marks_require_every_level_and_the_original_click_count() {
+    let mut levels = vec![4, 2, 3, 2, 3, 2, 2];
+    assert_eq!(matching_group(7, &levels), Some(&[2, 4][..]));
+    for i in 0..levels.len() {
+        let old = levels[i];
+        levels[i] = 1;
+        assert_eq!(matching_group(7, &levels), None);
+        levels[i] = old;
+    }
+    levels.push(2);
+    assert_eq!(matching_group(7, &levels), None);
+    assert_eq!(matching_group(6, &[4, 2, 2, 3, 2, 2]), Some(&[3][..]));
+}
+
+#[test]
+fn both_tabs_name_the_current_local_draft_without_promising_a_demo_save() {
+    let mut h = editor(false);
+    h.get_by_label("Practice only · M / Shift+M");
+    for (path, label) in [(None, "Local draft for this song · M / Shift+M"), (Some("Example.osu"), "Local draft for this map · M / Shift+M")] {
+        let app = h.state_mut();
+        let doc = app.session.song.as_mut().unwrap();
+        doc.is_demo = false;
+        Arc::make_mut(&mut doc.source).map_path = path.map(Into::into);
+        app.open_meter();
+        h.run();
+        for tab in ["Pattern", "Click sounds"] {
+            h.get_by_label(tab).click();
+            h.run();
+            let hint = h.get_by_label(label).rect();
+            let tabs = h.get_by_label("Click sounds").rect();
+            assert!(hint.left() >= tabs.right() && hint.right() <= 1000. && tabs.y_range().contains(hint.center().y));
+        }
+    }
+}
+
+#[test]
+fn compact_preview_explains_the_selected_scope_across_tabs() {
+    let mut h = editor(false);
+    h.get_by_label("P · Loops the first bar of the song · Stop restores playback");
+    for label in ["From here", "Click sounds", "Preview"] {
+        h.get_by_label(label).click();
+        h.run();
+        let hint = h.get_by_label("P · Loops the first bar of this section · Stop restores playback").rect();
+        assert!(hint.right() < h.get_by_label("Cancel").rect().left());
+    }
+    h.get_by_label("Stop preview").click();
+    h.run();
+}
+
+#[test]
+fn preview_shows_the_first_bar_time_before_leaving_the_cursor() {
+    let mut h = editor(false);
+    for (scope, time) in [("Whole song", 500.), ("From here", 1000.)] {
+        h.get_by_label(scope).click();
+        h.run();
+        let label = format!("From {}", clock(time));
+        let start = h.get_by_label(&label).rect();
+        assert_eq!(h.state().session.player.position_ms(), 835.);
+        h.get_by_label("Preview").click();
+        h.run();
+        assert_eq!(h.state().session.loop_range().unwrap().0, time);
+        assert_eq!(h.get_by_label(&label).rect().left(), start.left());
+        h.get_by_label("Stop preview").click();
+        h.run();
+    }
+}
+
+#[test]
+fn untimed_sound_editor_does_not_promise_a_loop_at_zero() {
+    let mut h = editor(false);
+    let app = h.state_mut();
+    let doc = app.session.song.as_mut().unwrap();
+    doc.sheet.lines.clear();
+    doc.beats.clear();
+    app.open_click_sounds();
+    h.run();
+    h.get_by_label("Set a beat to preview the first bar.");
+    assert!(h.query_by_label("From 00:00.000").is_none());
+}
+
+#[test]
+fn low_tom_describes_strikes_under_each_voice_without_changing_family() {
+    let mut h = editor(false);
+    for label in ["Click sounds", "Set Low tom"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    for (row, strike) in [("Strong", "Hard tom hit"), ("Accent", "Tom accent"), ("Normal", "Tom hit"), ("Soft", "Tom tap")] {
+        let subtitle = h.get_by_label(strike).rect();
+        let family = h.get_by_label(&format!("{row} family")).rect();
+        assert!(family.y_range().contains(subtitle.center().y));
+        assert!(subtitle.right() < h.get_by_label(&format!("Audition {row}")).rect().left());
+    }
+    assert_eq!(h.state().meter_editor.as_ref().unwrap().setup.preset_kit(), Some(ClickKit::Tom));
+}
+
+#[test]
 fn narrow_editor_applies_grouped_clicks_and_undo_restores_map() {
     let mut h = editor(false);
     for label in ["Whole song", "From here", "/32", "7/8", "Preview", "Apply", "Cancel"] {

@@ -212,7 +212,7 @@ impl Timeline {
         if playing && !(self.zoom.start..=self.zoom.start + self.zoom.width()).contains(&self.zoom.playhead) {
             self.zoom.place(self.zoom.playhead - self.zoom.width() / 4.);
         }
-        if ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) && !ui.input(|s| s.pointer.any_down()) {
+        if self.resize.is_none() && ui.is_enabled() && !egui::Popup::is_any_open(ui.ctx()) && !ui.input(|s| s.pointer.any_down()) {
             self.keyboard(ui, hover.map_or(View::Rows, |p| area.view(p)));
             if let Some(p) = hover {
                 self.wheel_input(ui, area, p);

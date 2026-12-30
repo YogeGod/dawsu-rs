@@ -2,6 +2,76 @@ use super::*;
 use egui_kittest::{Harness, kittest::Queryable};
 
 #[test]
+fn compact_inspector_returns_to_review_only_when_switching_sources() {
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-inspector-source"));
+    session.demo();
+    let first = session.song.as_ref().unwrap().source.clone();
+    let mut second = first.clone();
+    Arc::make_mut(&mut second).title = "Second song".into();
+    let mut h = Harness::builder()
+        .with_size([1000., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), TimingApp::new(session));
+    h.run();
+    let review = h.get_by_label("Review").rect().top();
+    let tempo = h.get_by_label("Set BPM").rect().top();
+    for (next, select) in [(second, true), (first, false)] {
+        if select {
+            h.state_mut().timeline.selection = Some((2400., 14950.));
+        } else {
+            h.get_by_label("Sound minus").scroll_to_me();
+        }
+        h.run_steps(24);
+        let scrolled = h.get_by_label("Set BPM").rect().top();
+        assert!(scrolled < tempo);
+        let before = h.state().session.player.position_ms();
+        h.key_press(egui::Key::ArrowRight);
+        h.run();
+        assert!(h.state().session.player.position_ms() > before);
+        assert_eq!(h.get_by_label("Set BPM").rect().top(), scrolled);
+
+        h.state_mut().session.song.as_mut().unwrap().source = next;
+        h.run();
+        assert_eq!(h.get_by_label("Review").rect().top(), review);
+    }
+}
+
+#[test]
+fn analysis_shares_the_speed_row_without_moving_it() {
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-analysis-row"));
+    session.demo();
+    let mut h = Harness::builder().with_size([1000., 600.]).with_context_setup(crate::theme::apply).build_ui_state(
+        |ui, (app, busy): &mut (TimingApp, bool)| {
+            app.status(ui, busy.then(|| ("Finding beats".into(), 0.42)));
+        },
+        (TimingApp::new(session), false),
+    );
+    h.run();
+    let speed = h.get_by_label("100%").rect();
+    h.state_mut().1 = true;
+    h.run();
+    assert_eq!(speed, h.get_by_label("100%").rect());
+    for label in ["Cancel", "Finding beats"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.right() < h.get_by_label("25%").rect().left() && (rect.center().y - speed.center().y).abs() < 2.);
+    }
+}
+
+#[test]
+fn compact_toolbar_separates_monitoring_and_zoom_groups() {
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-toolbar-gaps"));
+    session.demo();
+    let mut h = Harness::builder()
+        .with_size([1000., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.audition(ui), TimingApp::new(session));
+    h.run();
+    for (a, b) in [("Song volume", "Click"), ("Reset zoom", "Follow"), ("Follow", "Waveform zoom")] {
+        assert!(h.get_by_label(b).rect().left() - h.get_by_label(a).rect().right() >= 5.);
+    }
+}
+
+#[test]
 fn click_sounds_fits_beside_accents_and_opens_by_button_or_shift_m() {
     for (width, scale) in [(1000., 1.), (1000., 1.25), (1000., 1.5), (1120., 1.25), (1260., 1.5), (1400., 1.)] {
         let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-sound-toolbar"));

@@ -316,7 +316,7 @@ impl Session {
         };
         let at = self.player.position_ms();
         let check = if worst {
-            d.checks.iter().max_by(|a, b| a.severity.total_cmp(&b.severity))
+            d.checks.iter().rev().max_by(|a, b| a.severity.total_cmp(&b.severity))
         } else {
             let i = d.checks.partition_point(|c| c.time_ms <= at + 0.001);
             d.checks.get(i).or_else(|| d.checks.first())
@@ -331,4 +331,14 @@ impl Session {
         self.loop_bar(true);
         self.player.play(true);
     }
+}
+
+#[test]
+fn worst_check_prefers_the_first_of_equal_priorities() {
+    let mut session = Session::silent(super::tests::folder());
+    session.demo();
+    session.song.as_mut().unwrap().checks =
+        vec![crate::Check { time_ms: 500., reason: "first".into(), severity: 3. }, crate::Check { time_ms: 2500., reason: "last".into(), severity: 3. }];
+    session.next_check(true);
+    assert_eq!(session.message, "first");
 }

@@ -125,7 +125,7 @@ impl Preview {
                 self.first_ms = Some(projection.first_ms);
                 self.copy_text = projection.copy_text;
                 self.pair = projection.pair;
-                self.output_meter = meter_summary(&projection.impact.lines);
+                self.output_meter = output_summary(&projection.impact.lines, self.mode);
                 projection.impact
             }),
             Err(mpsc::TryRecvError::Disconnected) => Err("The copy preview stopped unexpectedly.".into()),
@@ -386,15 +386,38 @@ fn slider_warning(ui: &mut Ui, impact: &CopyImpact) {
     }
 }
 
+fn has_split_pair(lines: &[Line]) -> bool {
+    // A tempo change inside a bar is not a new downbeat.
+    let mut previous = None;
+    for line in lines.iter().filter(|l| !l.omit_first_bar) {
+        if previous == Some(3) && line.meter == 4 {
+            return true;
+        }
+        previous = Some(line.meter);
+    }
+    false
+}
+
+const PAIR_LABEL: &str = "3/4\u{a0}+\u{a0}4/4";
+
 fn meter_summary(lines: &[Line]) -> String {
+    output_summary(lines, MeterExport::Map)
+}
+
+fn output_summary(lines: &[Line], mode: MeterExport) -> String {
     let Some(first) = lines.first() else {
         return "—".into();
     };
     if lines.iter().all(|line| line.meter == first.meter) {
         format!("{}/4", first.meter)
-    } else if lines.len().is_multiple_of(2) && lines.as_chunks::<2>().0.iter().all(|pair| pair[0].meter == 3 && pair[1].meter == 4) {
+    } else if lines.len().is_multiple_of(2)
+        && lines.as_chunks::<2>().0.iter().all(|pair| pair[0].meter == 3 && pair[1].meter == 4)
+        && (mode != MeterExport::Split7 || lines.iter().all(|l| !l.omit_first_bar))
+    {
         // Keep the pair together in the narrow comparison column.
-        "3/4\u{a0}+\u{a0}4/4".into()
+        PAIR_LABEL.into()
+    } else if mode == MeterExport::Split7 && has_split_pair(lines) {
+        format!("{PAIR_LABEL} …")
     } else {
         format!("{}/4 …", first.meter)
     }

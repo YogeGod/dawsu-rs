@@ -75,6 +75,17 @@ impl TimingApp {
             session.stop_meter_preview();
             return;
         };
+        let has_timing = !doc.sheet.lines.is_empty();
+        let (draft_label, draft_tip) = if doc.is_demo {
+            ("Practice only · M / Shift+M", "Changes last only for this practice session.")
+        } else {
+            let label = if doc.source.map_path.is_some() { "Local draft for this map · M / Shift+M" } else { "Local draft for this song · M / Shift+M" };
+            (
+                label,
+                "Each map keeps its own draft. If it has none, it copies only the click sounds from the song draft with matching audio. \
+                     Export leaves click settings out of the .osu file.",
+            )
+        };
         if editor.revision != doc.revision {
             editor.refresh_map(doc, self.timeline.divisor());
             editor.conflict = editor.original.0 != doc.track || editor.original.1 != doc.click_setup;
@@ -103,7 +114,7 @@ impl TimingApp {
                 if was_sounds != editor.sounds {
                     session.player.stop_click_audition();
                 }
-                ui.colored_label(DIM, "Saved with this song · M / Shift+M");
+                ui.colored_label(DIM, draft_label).on_hover_text(draft_tip);
             });
             ui.separator();
             let mut changed = false;
@@ -140,27 +151,48 @@ impl TimingApp {
             } else if let Some(message) = &editor.error {
                 ui.add(egui::Label::new(RichText::new(message).color(AMBER)).truncate()).on_hover_text(message);
             } else if editor.sounds {
-                ui.colored_label(DIM, "Sounds apply to every section. Map beats use Strong and Normal. Mute stays silent.");
+                ui.colored_label(DIM, "These sounds apply to every section. Map beats use Strong and Normal.");
             } else {
                 ui.colored_label(DIM, "Export keeps map timing by default. Choose Match bars for shorter beats or 3/4 + 4/4 for pairs of 7/8 bars.");
             }
             ui.horizontal(|ui| {
                 let playing = session.previewing_meter();
-                let preview = if playing { "Stop preview" } else { "Preview" };
-                if ui.button(preview).clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::P)) {
+                let time = editor.selected.map_or(editor.anchor, |i| editor.draft.changes[i].time_ms);
+                let start = if playing { session.loop_range().map_or(time, |r| r.0) } else { time };
+                let (icon, label, tip) = if playing {
+                    (Symbol::Stop, "Stop preview", "Return to your previous position and playback settings (P).")
+                } else {
+                    (Symbol::Play, "Preview", "Loop the first bar of the song or selected section (P). Stop to return to your position.")
+                };
+                let preview = icon_button(ui, icon, label, tip, true, false, true, 116., BUTTON_H);
+                if preview.clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::P)) {
                     session.player.stop_click_audition();
                     if playing {
                         session.stop_meter_preview();
                     } else {
-                        let time = editor.selected.map_or(editor.anchor, |i| editor.draft.changes[i].time_ms);
                         editor.error = session.preview_meter_mix(&editor.draft, editor.setup, time, editor.click_only).err();
                     }
                 }
-                if ui.add(toggle("Click only", editor.click_only)).on_hover_text("Mute the song during preview. Switch back to hear the mix.").clicked() {
+                if ui
+                    .add(toggle("Click only", editor.click_only).min_size(vec2(76., BUTTON_H)))
+                    .on_hover_text("Mute the song during preview. Switch back to hear the mix.")
+                    .clicked()
+                {
                     editor.click_only = !editor.click_only;
                     session.set_preview_click_only(editor.click_only);
                 }
-                ui.colored_label(if playing { PLAY } else { DIM }, "P · Preview one bar. Apply keeps your mute and volume.");
+                ui.separator();
+                if has_timing {
+                    ui.label(RichText::new(format!("From {}", clock(start))).monospace().color(if playing { PLAY } else { INK }));
+                    let hint = if editor.selected.is_some() {
+                        "P · Loops the first bar of this section · Stop restores playback"
+                    } else {
+                        "P · Loops the first bar of the song · Stop restores playback"
+                    };
+                    ui.colored_label(DIM, hint);
+                } else {
+                    ui.colored_label(DIM, "Set a beat to preview the first bar.");
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if enabled_ui(ui, !editor.conflict, |ui| primary(ui, "Apply")).inner.clicked() {
                         session.player.stop_click_audition();
@@ -297,23 +329,24 @@ impl Editor {
         });
         ui.horizontal(|ui| {
             ui.label("Groups");
+            let active = matching_group(sig.numerator, &sig.accents);
             for &(label, starts) in groups(sig.numerator) {
-                if ui.button(label).clicked() {
+                if ui.add(toggle(label, active == Some(starts))).clicked() {
                     sig = Signature::plain(sig.numerator, sig.denominator);
                     for &step in starts {
                         sig.accents[step] = 3;
                     }
                 }
             }
-            if ui.button("Even").clicked() {
+            if ui.add(toggle("Even", sig.accents.iter().all(|&level| level == 2))).clicked() {
                 sig.accents.fill(2);
             }
             if ui.button("Reset pattern").clicked() {
                 sig = Signature::plain(sig.numerator, sig.denominator);
             }
         });
-        ui.colored_label(DIM, "Click count and levels are independent of meter. Drag across steps to paint.");
-        self.pad.show(ui, &mut sig.accents);
+        ui.colored_label(DIM, "Drag across steps to paint accents. Changing the click count keeps the meter.");
+        self.pad.show(ui, sig.numerator, &mut sig.accents);
         if sig == before && !preset {
             return false;
         }
@@ -339,6 +372,15 @@ fn stepper(ui: &mut Ui, label: &str, value: &mut u8, max: u8) {
     if add_enabled(ui, *value < max, Button::new("+")).accessible_name(format!("More {label}")).clicked() {
         *value += 1;
     }
+}
+
+fn matching_group(n: u8, levels: &[u8]) -> Option<&'static [usize]> {
+    if levels.len() != usize::from(n) || levels.first() != Some(&4) {
+        return None;
+    }
+    groups(n)
+        .iter()
+        .find_map(|&(_, starts)| levels.iter().enumerate().skip(1).all(|(i, &level)| level == if starts.contains(&i) { 3 } else { 2 }).then_some(starts))
 }
 
 fn groups(n: u8) -> &'static [(&'static str, &'static [usize])] {

@@ -80,7 +80,7 @@ impl ClickKit {
             Self::Shaker => ["Fine shake", "Shake", "Coarse shake", "Hard shake"],
             Self::Tambourine => ["Soft jingle", "Jingle", "Double jingle", "Ringing slap"],
             Self::DrumKit => ["Snare", "Open hat", "Closed hat", "Kick"],
-            Self::Tom => ["Floor tom", "Low tom", "Mid tom", "High tom"],
+            Self::Tom => ["Tom tap", "Tom hit", "Tom accent", "Hard tom hit"],
             Self::Digital => ["Low blip", "Blip", "High blip", "Bright blip"],
             Self::Pulse => ["Low pulse", "Pulse", "High pulse", "Bright pulse"],
         };

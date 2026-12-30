@@ -2,6 +2,80 @@ use super::*;
 use dawsu_timing_session::{MeterChange, MeterTrack, Signature};
 
 #[test]
+fn eight_times_zoom_identifies_the_selected_downbeat_inside_the_previous_bar_row() {
+    use dawsu_timing_session::{Line, Sheet};
+    use egui_kittest::Harness;
+
+    let mut session = Session::silent(std::env::temp_dir().join(format!("timing-wrap-{}", std::process::id())));
+    session.demo();
+    let doc = session.song.as_mut().unwrap();
+    doc.duration_ms = 267507.;
+    doc.sheet = Sheet::new(vec![Line::new(710., 300., 4)]);
+    doc.beats = doc.sheet.beats(doc.duration_ms);
+    let mut view = Timeline::default();
+    view.refresh(doc);
+    view.grid.zoom(8, 186710., 0.877);
+    let active = focus(&view.grid, doc, 186764., false).active;
+    let row = view.grid.row(active);
+    assert!((row.start - 186570.).abs() < 1e-5 && (row.end - 186720.).abs() < 1e-5);
+    view.top = active - 3;
+    for width in [696., 1114.] {
+        let area = Area::new(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.)));
+        let mut h = Harness::builder().with_size([width, 420.]).with_context_setup(crate::theme::apply).build_ui(|ui| {
+            view.paint(ui, area, doc, 186764., None, None);
+        });
+        h.run();
+        let ruler = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if (area.overview.bottom()..area.rows.top()).contains(&t.pos.y) => Some((t.galley.text(), t.visual_bounding_rect())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert!(ruler.iter().any(|(s, rect)| s.contains("155–156") && rect.right() < area.rows.left()));
+        let (_, flag) = ruler.iter().find(|(s, _)| *s == "156").expect("downbeat flag");
+        assert!((flag.center().x - x_at(area.rows, row, 186710.)).abs() < 2.);
+        assert!(flag.bottom() < area.rows.top() - 7.);
+        assert!(ruler.iter().all(|(s, rect)| *s == "156" || !flag.intersects(*rect)));
+    }
+}
+
+#[test]
+fn wrapped_count_uses_local_bars_and_excludes_padding_and_rounded_joins() {
+    let mut session = Session::silent(std::env::temp_dir().join(format!("timing-wrap-local-{}", std::process::id())));
+    session.demo();
+    session.set_meter_track(MeterTrack { whole: Some(Signature::plain(7, 8)), changes: vec![] }).unwrap();
+    let doc = session.song.as_ref().unwrap();
+    assert_eq!(Row { start: 2200., end: 2400. }.wrapped_bar(doc), Some((2250., 2)));
+    assert_eq!(Row { start: 2400., end: 2600. }.wrapped_bar(doc), None);
+    assert_eq!(Row { start: 2250. - 1e-8, end: 2400. }.wrapped_bar(doc), None);
+    assert_eq!(Row { start: 2000., end: 2250. + 1e-8 }.wrapped_bar(doc), None);
+}
+
+#[test]
+fn compact_rail_gives_strong_clicks_a_larger_outline() {
+    let lane = Rect::from_min_size(Pos2::ZERO, vec2(600., 28.));
+    let radii: Vec<_> = rail_hits(lane, [(20., 4), (40., 2), (60., 0)].into_iter()).map(|(_, r, _)| r).collect();
+    assert!(radii[0] > radii[1] && radii[1] >= 4. && radii[2] >= 4.);
+}
+
+#[test]
+fn quiet_attack_stands_out_from_its_decay_in_a_compact_row() {
+    let hit = wave::Column { min: -0.02, max: 0.02, rms: 0.01, tint: Some((crate::theme::BASS, 0.2)), onset: true };
+    let image = raster(&[hit, wave::Column { onset: false, ..hit }], 14, false);
+    assert!(image[(0, 6)].r() > image[(1, 6)].r() + 50);
+    assert!(image[(0, 6)].r() > image[(0, 6)].b());
+}
+
+#[test]
+fn compact_tempo_preserves_fractional_digits_and_short_values_keep_units() {
+    assert_eq!(row_bpm(495.), "121.212");
+    assert_eq!(row_bpm(500.), "120 BPM");
+}
+
+#[test]
 fn zoomed_row_labels_use_the_new_bar_and_signature_at_a_change() {
     let mut session = Session::silent(std::env::temp_dir().join(format!("timing-label-{}-{:?}", std::process::id(), std::thread::current().id())));
     session.demo();

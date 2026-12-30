@@ -1,9 +1,56 @@
 use super::*;
-use dawsu_timing_session::{Beat, Line};
+use dawsu_timing_session::{Beat, Check, Document, Line, Source};
 use egui::{Align2, FontId, Rect, Sense, pos2, vec2};
+use std::sync::{Arc, Weak};
 
 const ROW: f32 = 22.;
 const VISIBLE: usize = 3;
+
+const REVIEW_HELP: &str = "Flags mark possible timing misses to check by ear.\nRoutine checks ask you to count along every fourth bar.";
+
+#[derive(Clone, Default)]
+struct ReviewCounts {
+    source: Weak<Source>,
+    revision: u64,
+    flags: usize,
+    routine: usize,
+}
+
+pub(super) fn review_counts(ui: &mut Ui, doc: &Document) {
+    // Keep one entry across edits and songs without retaining a song's audio.
+    let id = ui.make_persistent_id("review_counts");
+    let (flags, routine) = ui.data_mut(|data| {
+        let memo = data.get_temp_mut_or_default::<ReviewCounts>(id);
+        if memo.revision != doc.revision || memo.source.as_ptr() != Arc::as_ptr(&doc.source) {
+            memo.source = Arc::downgrade(&doc.source);
+            memo.revision = doc.revision;
+            memo.flags = doc.checks.iter().filter(|c| c.severity > 1.).count();
+            memo.routine = doc.checks.len() - memo.flags;
+        }
+        (memo.flags, memo.routine)
+    });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.;
+        let counts = ui.label(RichText::new(format!("{routine} routine")).size(12.).color(DIM));
+        let label = format!("{flags} flag{}", if flags == 1 { "" } else { "s" });
+        let color = if flags == 0 { DIM } else { AMBER };
+        counts.union(ui.label(RichText::new(label).font(semibold(12.)).color(color))).on_hover_text(REVIEW_HELP);
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let lines = doc.sheet.lines.len();
+            let label = format!("{lines} red line{}", if lines == 1 { "" } else { "s" });
+            ui.add(egui::Label::new(RichText::new(label).size(12.).color(DIM)).truncate());
+        });
+    });
+}
+
+pub(super) fn check_prompt(ui: &mut Ui, check: &Check) {
+    let label = format!("{}   {}", clock(check.time_ms), check.reason);
+    let color = if check.severity > 1. { INK } else { DIM };
+    ui.add(egui::Label::new(RichText::new(&label).color(color)).truncate().show_tooltip_when_elided(false)).on_hover_ui(|ui| {
+        ui.label(label);
+        ui.label(REVIEW_HELP);
+    });
+}
 
 pub(super) fn attack_key(ui: &mut Ui, plain: &mut bool) {
     ui.horizontal(|ui| {
@@ -76,13 +123,13 @@ pub(super) fn lines(ui: &mut Ui, lines: &[Line], at_ms: f64) -> Option<f64> {
                 }
                 let over = response.hovered() || response.has_focus();
                 if selected || over {
-                    let fill = if over { ui.visuals().widgets.hovered.bg_fill } else { CYAN.gamma_multiply(0.14) };
+                    let fill = if over { ui.visuals().widgets.hovered.bg_fill } else { CYAN.gamma_multiply(0.21) };
                     ui.painter().rect_filled(rect, RADIUS_MARK, fill);
                 }
                 if selected {
                     ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(3., ROW)), RADIUS_MARK, RED);
                 }
-                columns(ui, rect, [time, format!("{:.2}", line.bpm()), format!("{}/4", line.meter)], selected, false);
+                columns(ui, rect, [time, format!("{:.3}", line.bpm()), format!("{}/4", line.meter)], selected, false);
             }
         });
     });
@@ -110,7 +157,7 @@ pub(super) fn bar(ui: &mut Ui, beat: Beat) {
         } else if index == 0 {
             MAJOR
         } else {
-            CARD
+            BG
         };
         ui.painter().rect_filled(cell, RADIUS_MARK, fill);
         if cell.width() >= 17. {

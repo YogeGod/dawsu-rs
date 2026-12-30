@@ -72,6 +72,7 @@ pub(super) struct Pair {
     pub(super) end: f64,
     pub(super) local: Option<f64>,
     pub(super) split: Option<f64>,
+    complete: bool,
 }
 
 pub(super) fn bar_start_label(sound_ms: Option<f64>) -> String {
@@ -97,7 +98,11 @@ impl Pair {
             let limit = changes.get(next).map_or(d.duration_ms, |c| c.time_ms.min(d.duration_ms));
             let end = bars.get(i + 1).unwrap_or(first).end_ms.min(limit);
             if end > start && end > 0. {
-                return Some(Self { start, end, local: (first.end_ms < end - 1e-6).then_some(first.end_ms), split: None });
+                let local = (first.end_ms < end - 1e-6).then_some(first.end_ms);
+                // The local bar plan clips at signature changes. At a cutoff, check
+                // that the second bar actually spans all seven eighths.
+                let complete = local.is_some() && (end < limit || full_second_bar(&d.sheet.lines, first.end_ms, end));
+                return Some(Self { start, end, local, split: None, complete });
             }
         }
         None
@@ -113,11 +118,23 @@ impl Pair {
         self
     }
 
+    pub(super) fn difference(&self) -> Option<String> {
+        if !self.complete {
+            return None;
+        }
+        let delta = self.split? - self.local?;
+        Some(if delta.abs() < 0.005 { "Same time".into() } else { format!("{:.2} ms {}", delta.abs(), if delta < 0. { "earlier" } else { "later" }) })
+    }
+
     pub(super) fn show(&self, ui: &mut Ui) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.), egui::Sense::hover());
         let p = ui.painter();
         let left = r.left() + 66.;
-        let right = r.right() - 240.;
+        let difference = self.difference();
+        let right = r.right() - 240. - if difference.is_some() { 124. } else { 0. };
+        if let Some(text) = difference {
+            p.text(pos2(right + 12., r.center().y), Align2::LEFT_CENTER, text, semibold(13.), CYAN);
+        }
         let x = |ms| left + (right - left) * ((ms - self.start) / (self.end - self.start)) as f32;
         for (row, name, middle, labels, color) in [(0., "Local", self.local, ["7/8", "7/8"], VIOLET), (1., "Export", self.split, ["3/4", "4/4"], CYAN)] {
             let y = r.top() + 11. + row * 23.;
@@ -139,4 +156,19 @@ impl Pair {
             p.text(pos2(r.right(), y), Align2::RIGHT_CENTER, time, FontId::monospace(12.), color);
         }
     }
+}
+
+fn full_second_bar(lines: &[Line], start: f64, end: f64) -> bool {
+    let first = lines.partition_point(|l| l.time_ms <= start).saturating_sub(1);
+    let mut cursor = start;
+    let mut quarters = 0.;
+    for (i, line) in lines.iter().enumerate().skip(first) {
+        let next = lines.get(i + 1).map_or(end, |l| l.time_ms.min(end));
+        quarters += (next - cursor) / line.beat_ms;
+        if next >= end {
+            break;
+        }
+        cursor = next;
+    }
+    quarters >= 3.5 - 1e-6
 }

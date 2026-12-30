@@ -62,8 +62,11 @@ impl TimingApp {
             let height = (ctx.content_rect().height() - if monitor { 204. } else { 170. }).clamp(180., 434.);
             egui::ScrollArea::vertical().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(p) = s.retime_progress() {
-                    ui.label("Finding hits and comparing grids…");
-                    ui.add(egui::ProgressBar::new(p).show_percentage());
+                    ui.add_space((height - 54.) * 0.5);
+                    ui.vertical_centered(|ui| {
+                        ui.label("Finding hits and comparing grids…");
+                        ui.add(egui::ProgressBar::new(p).desired_width(340.).fill(CYAN).show_percentage());
+                    });
                     ctx.request_repaint_after(Duration::from_millis(33));
                 } else if let Some(c) = s.comparison() {
                     let listen = dialog.results(ui, c, s, height);
@@ -175,6 +178,9 @@ impl Dialog {
         let mut listen = None;
         let old = self.chosen;
         let top = ui.cursor().top();
+        if self.focus != Focus::All {
+            ui.label(RichText::new("Each filter scans for attacks again, so it can find more hits than All sounds.").size(12.).color(DIM));
+        }
         ui.label(if c.choices.iter().any(|o| o.sheet.is_some()) {
             "Hits within 5 ms of a beat, half, third or quarter beat. A doubled beat count can match more hits. Listen before applying."
         } else {
@@ -198,10 +204,12 @@ impl Dialog {
                 let method = choice.method;
                 let label = name(method);
                 let available = choice.sheet.is_some();
-                if add_enabled(ui, available, toggle(label, self.chosen == Some(method)).min_size(vec2(72., 25.))).clicked() {
+                let background = ui.painter().add(egui::Shape::Noop);
+                let button = add_enabled(ui, available, toggle(label, self.chosen == Some(method)).min_size(vec2(72., 25.)));
+                if button.clicked() {
                     self.chosen = Some(method);
                 }
-                ui.vertical(|ui| {
+                let explanation = ui.vertical(|ui| {
                     ui.set_width(268.);
                     ui.spacing_mut().item_spacing.y = 1.;
                     ui.label(match method {
@@ -217,7 +225,7 @@ impl Dialog {
                             } else {
                                 AMBER
                             }))
-                            .truncate(),
+                            .wrap(),
                         )
                         .on_hover_text(&choice.note);
                     }
@@ -229,9 +237,14 @@ impl Dialog {
                         ui.colored_label(DIM, "—");
                     }
                 }
-                if audition(ui, &format!("Hear {label}"), available, s.retime_playing() && self.listening == Some(method)).clicked() {
+                let hear = audition(ui, &format!("Hear {label}"), available, s.retime_playing() && self.listening == Some(method));
+                if hear.clicked() {
                     self.chosen = Some(method);
                     listen = Some(Some(method));
+                }
+                if self.chosen == Some(method) {
+                    let row = button.rect.union(explanation.response.rect).union(hear.rect).expand2(vec2(0., 2.));
+                    ui.painter().set(background, egui::Shape::rect_filled(row, RADIUS_SMALL, CYAN.gamma_multiply(0.13)));
                 }
                 ui.end_row();
             }
@@ -270,8 +283,49 @@ fn numbers(ui: &mut Ui, stats: FitStats, total: usize, selected: bool) {
         }
         ui.monospace(format!("{} / {total}", stats.matched));
     });
-    ui.add_sized([48., 0.], egui::Label::new(RichText::new(stats.beats.to_string()).monospace()).halign(egui::Align::Min));
+    ui.monospace(stats.beats.to_string());
     ui.monospace(stats.red_lines.to_string());
+}
+
+#[test]
+fn filtered_results_explain_the_new_hit_total_above_the_counts() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let session = Session::silent(std::env::temp_dir().join("timing-filter-hint"));
+    let comparison = Comparison { range: (0., 1000.), current: FitStats::default(), attacks: vec![], choices: vec![] };
+    let mut h = Harness::builder().with_size([812., 180.]).with_context_setup(crate::theme::apply).build_ui_state(
+        move |ui, dialog: &mut Dialog| {
+            dialog.controls(ui, None);
+            let _ = dialog.results(ui, &comparison, &session, 140.);
+        },
+        Dialog::default(),
+    );
+    h.run();
+    let hint = "Each filter scans for attacks again, so it can find more hits than All sounds.";
+    assert!(h.query_by_label(hint).is_none());
+    for label in ["Scan Bass drum", "Scan Snare + hats"] {
+        h.get_by_label(label).click();
+        h.run();
+        let rect = h.get_by_label(hint).rect();
+        assert!(rect.right() <= 812. && rect.bottom() <= h.get_by_label("Hits matched").rect().top());
+    }
+    h.get_by_label("Scan All sounds").click();
+    h.run();
+    assert!(h.query_by_label(hint).is_none());
+}
+
+#[test]
+fn comparison_counts_share_a_baseline() {
+    use egui_kittest::{Harness, kittest::Queryable};
+    let mut h = Harness::builder().with_size([812., 100.]).with_context_setup(crate::theme::apply).build_ui(|ui| {
+        egui::Grid::new("counts").show(ui, |ui| {
+            numbers(ui, FitStats { matched: 8, beats: 17, red_lines: 3 }, 32, true);
+            ui.end_row();
+        });
+    });
+    h.run();
+    let y = |text: &str| h.get_by_label(text).rect().center().y;
+    assert!((y("17") - y("3")).abs() < 1.);
+    assert!((y("17") - y("8 / 32")).abs() < 1.);
 }
 
 #[test]

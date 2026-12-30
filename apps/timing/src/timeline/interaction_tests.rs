@@ -1,6 +1,74 @@
 use super::*;
 use egui::{Event, Modifiers, PointerButton, vec2};
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+#[test]
+fn detail_expands_without_changing_zoom_and_restores_exact_layout() {
+    let mut h = fixture();
+    let rect = h.state().rect;
+    let original = Area::new(rect);
+    h.get_by_label("Expand beat detail").click();
+    h.run();
+    for height in [28., 42., 56., 84.] {
+        for size in [rect, Rect::from_min_size(Pos2::ZERO, vec2(696., 462.))] {
+            let area = Area::with_height(size, height).resized(h.state().view.detail_height);
+            assert!(area.count >= 2);
+            let strip = area.detail.unwrap();
+            assert!(area.rows.bottom() <= strip.top() + 0.001);
+            assert!((192. ..=232.001).contains(&strip.height()));
+        }
+    }
+    h.get_by_label("Collapse beat detail").click();
+    h.run();
+    let restored = Area::new(rect).resized(h.state().view.detail_height);
+    assert_eq!((original.rows, original.detail), (restored.rows, restored.detail));
+    assert_eq!(h.state().view.time_zoom(View::Detail), 1);
+}
+
+#[test]
+fn divider_drag_owns_pointer_and_popup_discards_preview() {
+    for menu in [false, true] {
+        let mut h = fixture();
+        let strip = Area::new(h.state().rect).detail.unwrap();
+        let start = strip.center_top() + vec2(0., 3.);
+        let end = start - vec2(0., 60.);
+        let now = h.state().session.player.position_ms();
+        pointer(&mut h, start, true, Modifiers::SHIFT);
+        wheel(&mut h, end, Modifiers::ALT, vec2(0., 1.));
+        assert!(h.state().view.resize.is_some());
+        h.state_mut().menu = menu;
+        pointer(&mut h, end, false, Modifiers::SHIFT);
+        let s = h.state();
+        assert!(s.view.resize.is_none());
+        assert_eq!(s.view.detail_height, (!menu).then_some(strip.height() + 60.));
+        assert_eq!(s.view.selection, None);
+        assert_eq!(s.session.player.position_ms(), now);
+        assert!(!s.session.can_undo());
+        assert_eq!(s.view.time_zoom(View::Rows), 1);
+        assert_eq!(s.view.time_zoom(View::Detail), 1);
+    }
+}
+
+#[test]
+fn escape_or_lost_pointer_discards_divider_drag() {
+    for lost in [false, true] {
+        let mut h = fixture();
+        let start = Area::new(h.state().rect).detail.unwrap().center_top() + vec2(0., 3.);
+        pointer(&mut h, start, true, Modifiers::NONE);
+        h.event(Event::PointerMoved(start - vec2(0., 50.)));
+        h.step();
+        assert!(h.state().view.resize.is_some());
+        if lost {
+            h.event(Event::PointerGone);
+        } else {
+            h.key_press_modifiers(Modifiers::NONE, egui::Key::Escape);
+        }
+        h.step();
+        assert!(h.state().view.resize.is_none());
+        assert_eq!(h.state().view.detail_height, None);
+    }
+}
 
 struct State {
     session: Session,
