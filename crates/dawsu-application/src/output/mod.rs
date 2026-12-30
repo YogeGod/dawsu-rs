@@ -321,6 +321,7 @@ impl WritePlan {
             let written: Vec<_> = self.files.iter().map(|file| file.path.as_path()).collect();
             let slots = self.pending_snapshot.as_ref().map(crate::pending::Pending::slot_names).unwrap_or_default();
             crate::pending::shared::check_replacements(root, self.ledger.as_ref(), &written, Some(&self.source), &self.pending, &slots)?;
+            crate::pending::shared::check_generated(root, self.ledger.as_ref(), &self.mixes)?;
         }
         dawsu_export::verify::verify_planned_files_pre_write(&self.files, is_hitsound_only, || {
             execute::build_verification_input(

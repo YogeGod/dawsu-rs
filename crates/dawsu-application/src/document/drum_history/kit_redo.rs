@@ -109,6 +109,7 @@ impl Application {
         let samples = doc.drum_history.get(&key).cloned().ok_or("Missing Drum Kit sample history.")?;
         let root = doc.path.parent().ok_or("Missing mapset folder.")?.to_owned();
         let mut claims = Claims { pending: doc.pending.clone(), added: Vec::new() };
+        let undo = self.jobs.async_jobs.kit_undo.barrier()?;
         let (tx, rx) = mpsc::channel();
         let job = KitRedo {
             rx,
@@ -122,7 +123,11 @@ impl Application {
         std::thread::Builder::new()
             .name("kit-redo".into())
             .spawn(move || {
-                let result = claims.prepare(&root, samples);
+                let result = undo
+                    .map(|done| done.recv())
+                    .transpose()
+                    .map_err(|_| "Drum Kit claim worker stopped.".to_owned())
+                    .and_then(|_| claims.prepare(&root, samples));
                 if result.is_ok() {
                     let (accept, reply) = mpsc::channel();
                     if tx.send(Ok((claims.pending.clone(), accept))).is_ok() && reply.recv().is_ok() {

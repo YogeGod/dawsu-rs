@@ -27,6 +27,11 @@ pub(super) fn lanes(json: Option<&str>) -> BTreeSet<SampleIdentity> {
         .collect()
 }
 
+pub(super) fn assigned_file(assigned: &BTreeSet<SampleIdentity>, name: &str) -> bool {
+    assigned.iter().any(|lane| matches!(lane, SampleIdentity::File(file) if file.eq_ignore_ascii_case(name)))
+        || dawsu_hitsounding::rules::read_sample_file_name(name).is_some_and(|lane| assigned.contains(&lane))
+}
+
 fn files(hits: &Hitsounds, assigned: &BTreeSet<SampleIdentity>) -> BTreeSet<String> {
     hits.lanes()
         .iter()

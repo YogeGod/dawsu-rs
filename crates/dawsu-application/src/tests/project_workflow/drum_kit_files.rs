@@ -353,6 +353,63 @@ fn saved_kit_survives_close_after_erasing_its_last_hit() {
 }
 
 #[test]
+fn cleanup_keeps_the_unused_kit_that_undo_can_restore() {
+    use dawsu_hitsounding::drum_kit::{DrumKit, KitLane, encode};
+    let scratch = Scratch::new("undo-unused-kit");
+    let backups = scratch.path("backups");
+    let (mut app, _, path) = load_kit_on_blank_map(&scratch);
+    place_kick(&mut app);
+    save_through_summary(&mut app, backups.clone());
+    app.doc_session.document.as_mut().unwrap().composer.apply("Erase kick", |hits| {
+        hits.remove_hit(dawsu_hitsounding::MomentId(0), &standard(SampleSet::Drum, Hitsound::Normal, 2));
+    });
+    save_through_summary(&mut app, backups.clone());
+    app.close_document();
+    drop(app);
+
+    // Reopen so no earlier hit keeps the published kick alive.
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path.clone());
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    check_kit(&app, &drums);
+    let mut map = read_dawsudrum(KIT).unwrap();
+    map.rows.truncate(1);
+    map.rows[0].lane = Some("Skin|normal-hitclap".into());
+    map.rows[0].slot = None;
+    let lane = KitLane { identity: skin(SampleSet::Normal, Hitsound::Clap), slot: None, file: None };
+    let kit = DrumKit {
+        name: "Skin".into(),
+        lanes: [(map.rows[0].id.clone(), lane)].into(),
+        map,
+        audio: Default::default(),
+        defaults: Default::default(),
+        silent_by_drum: false,
+        silent_rows: Default::default(),
+    };
+    let replacement = scratch.path("skin.dawsukit");
+    std::fs::write(&replacement, encode(&kit).unwrap()).unwrap();
+    app.open_drum_kit(&drums, replacement).unwrap();
+    finish(&mut app, &mut drums);
+    app.confirm_drum_kit(&drums).unwrap();
+    finish(&mut app, &mut drums);
+    save_through_summary(&mut app, backups.clone());
+    let file = path.with_file_name(DRUMS[0].1);
+    assert!(file.exists(), "cleanup removed the published kick needed by Undo");
+    app.undo_with_layout().unwrap();
+    drums.sync_on_document_open(&mut app);
+    save_through_summary(&mut app, backups);
+    app.close_document();
+    drop(app);
+    assert_eq!(std::fs::read(file).unwrap(), wave(DRUMS[0].2));
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    check_kit(&app, &drums);
+}
+
+#[test]
 fn saved_sibling_kit_reserves_unused_backings_but_not_logical_slots() {
     let scratch = Scratch::new("unused-sibling-kit");
     let (mut app, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));

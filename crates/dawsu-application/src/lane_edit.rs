@@ -396,9 +396,7 @@ impl Application {
                     (None, None) => {}
                 }
             }
-            if before_pos > 0 && !matches!(doc.composer.history.steps()[before_pos - 1], "Render VST3 drums" | crate::drum_view::LOAD_KIT) {
-                doc.drum_history.remove(&before_key);
-            }
+            doc.prepare_render_undo(before_key, self.doc_session.project.as_ref(), &mut self.jobs.async_jobs.kit_undo)?;
             doc.composer.undo();
             if doc.composer.history.position() < before_pos {
                 undo_key = Some(before_key);

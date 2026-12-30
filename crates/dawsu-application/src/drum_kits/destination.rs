@@ -24,6 +24,7 @@ pub(super) struct Destination {
     lanes: BTreeSet<SampleIdentity>,
     bindings: BTreeMap<SampleIdentity, SampleIdentity>,
     active_files: BTreeSet<String>,
+    active_skins: BTreeSet<SampleIdentity>,
     song: Option<String>,
 }
 
@@ -47,6 +48,14 @@ impl Destination {
         // Only a binding or an actual hit occupies one of those logical slots.
         let mut lanes: BTreeSet<_> =
             hits.lanes().iter().map(|l| &l.identity).filter(|id| !matches!(id, SampleIdentity::Standard { index, .. } if index.get() == 0)).cloned().collect();
+        // A virtual backing left by the active kit is reusable only as a skin.
+        // Keep independent reservations (played hits and slot targets) below.
+        let mut active_skins = doc.kit_lanes();
+        active_skins.retain(|id| {
+            matches!(id, SampleIdentity::Standard { index, .. } if index.get() != 0)
+                && hits.lane(id).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin))
+        });
+        lanes.retain(|id| !active_skins.contains(id));
         lanes.extend(hits.moments().iter().flat_map(|moment| moment.hits()).cloned());
         let bindings: BTreeMap<_, _> = hits.lane_slots().map(|(from, to)| (from.clone(), to.clone())).collect();
         lanes.extend(bindings.values().cloned());
@@ -58,6 +67,7 @@ impl Destination {
             lanes,
             bindings,
             active_files: doc.kit_files(),
+            active_skins,
             song: doc.file.general("AudioFilename").as_deref().map(song_leaf),
         })
     }
@@ -120,7 +130,26 @@ impl Destination {
         let mut attempts = 0;
         let plan = loop {
             let proposed = drum_kit::plan(kit, &occupied)?;
+            // Fallbacks claim their numbers first, including any previous remap.
+            // Replan before accepting a file or a different binding in their place.
             let mut changed = false;
+            if !self.active_skins.is_empty() {
+                let kept: BTreeSet<_> = proposed
+                    .kit
+                    .lanes
+                    .values()
+                    .filter(|lane| lane.file.is_none() && lane.slot.as_ref() == self.bindings.get(&lane.identity))
+                    .map(|lane| &lane.identity)
+                    .collect();
+                for id in &self.active_skins {
+                    if !kept.contains(id) {
+                        changed |= occupied.reserved.insert(id.clone());
+                    }
+                }
+                if changed {
+                    continue;
+                }
+            }
             for name in proposed.kit.audio.keys().filter(|n| !proposed.reuse.contains(*n)) {
                 if let Some(user) = needs.user_of(name)? {
                     let id = read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()));

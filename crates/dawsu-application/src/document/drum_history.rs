@@ -20,6 +20,40 @@ mod kit_redo;
 pub(crate) use kit_redo::KitRedo;
 
 impl Document {
+    /// Queue the batch before moving the cursor so a worker startup failure leaves the kit intact.
+    pub(crate) fn prepare_render_undo(
+        &mut self,
+        key: u64,
+        project: Option<&crate::project::Project>,
+        releases: &mut pending::ClaimReleases,
+    ) -> Result<(), String> {
+        let history = &self.composer.history;
+        if !history.can_undo() {
+            return Ok(());
+        }
+        match history.steps()[history.position() - 1] {
+            crate::drum_view::LOAD_KIT => {}
+            "Render VST3 drums" => return Ok(()),
+            _ => {
+                self.drum_history.remove(&key);
+                return Ok(());
+            }
+        }
+        let Some(samples) = self.drum_history.get(&key) else { return Ok(()) };
+        // A saved but unused drum still belongs to the last saved session, even across Undo.
+        let saved = project.and_then(|p| p.settings.pending_samples.as_deref()).unwrap_or_default();
+        let files = samples
+            .added
+            .iter()
+            .map(|(file, _)| file)
+            .filter(|file| {
+                self.pending.get(&file.name).is_some_and(|p| p.sha256 == file.sha256)
+                    && !saved.iter().any(|s| s.name.eq_ignore_ascii_case(&file.name) && s.sha256 == file.sha256)
+            })
+            .collect();
+        releases.enqueue(&mut self.pending, files, self.presence.clone())
+    }
+
     pub(crate) fn track_render(&mut self, additions: &[(String, Arc<dawsu_audio::AudioClip>)]) -> &mut Samples {
         let history = &self.composer.history;
         let key = history.evicted() + history.position() as u64;
@@ -67,16 +101,7 @@ impl Application {
         let history = &doc.composer.history;
         let index = key.saturating_sub(history.evicted() + 1) as usize;
         if history.steps().get(index) == Some(&crate::drum_view::LOAD_KIT) {
-            // The kit restores its own clips and lanes. A saved but unused drum still owns
-            // its pending file until another Save replaces the session, even across Undo.
-            if !redo {
-                let saved = self.doc_session.project.as_ref().and_then(|p| p.settings.pending_samples.as_deref()).unwrap_or_default();
-                for (file, _) in &samples.added {
-                    if !saved.iter().any(|s| s.name.eq_ignore_ascii_case(&file.name) && s.sha256 == file.sha256) {
-                        doc.pending.release_matching(&file.name, &file.sha256);
-                    }
-                }
-            }
+            // The kit restores its own clips and lanes.
             return;
         }
         for (file, clip) in &samples.added {

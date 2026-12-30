@@ -89,6 +89,7 @@ impl Blanks {
     /// `others`: hitnormals that other difficulties of the same write will play.
     pub(super) fn read(assets: &Assets, target: &Hitsounds, others: &[SampleIdentity], staged: &[StagedMix]) -> Result<Self, String> {
         let mut reserved = reserved_names(assets.root, assets.folder_files)?;
+        reserved.extend(crate::pending::shared::saved_kit_names(assets.root, assets.pending.ledger().as_ref(), assets.folder_files)?.into_keys());
         // What is not on the disk yet: this difficulty, the open one, and the others of this write.
         for lane in numbered_hitnormals(target).iter().chain(&numbered_hitnormals(assets.source)).chain(others) {
             if let SampleIdentity::Standard { set, sound, index } = lane {

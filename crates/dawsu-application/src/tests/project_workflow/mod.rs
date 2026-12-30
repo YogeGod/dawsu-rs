@@ -12,6 +12,7 @@ mod editor_session;
 mod export_on_save;
 mod generate_and_lanes;
 mod keep_my_edits;
+mod kit_restore;
 mod listen_saved;
 mod ordinary_lane_restart;
 mod osu_saved;

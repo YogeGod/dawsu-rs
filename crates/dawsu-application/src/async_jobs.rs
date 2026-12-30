@@ -108,6 +108,7 @@ pub(crate) struct AsyncJobsState {
     mixer_fx_load_seq: u64,
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
+    pub(crate) kit_undo: crate::pending::ClaimReleases,
     pub(crate) kit_redo: Option<crate::document::KitRedo>,
     pub(crate) drum_kits: crate::drum_kits::Jobs,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
@@ -147,6 +148,7 @@ impl AsyncJobsState {
             || self.mixer_fx_add.is_some()
             || !self.mixer_fx_restore.is_empty()
             || self.keysounds_preview_rx.is_some()
+            || self.kit_undo.writing()
             || self.drum_kits.active()
             || self.drum_presets.is_active()
             || self.vst3_pack_preview.is_active()
@@ -161,6 +163,7 @@ impl AsyncJobsState {
     pub(crate) fn has_disk_write_in_flight(&self) -> bool {
         self.drum_vst_bounce.is_some()
             || self.keysounds_bounce.is_some()
+            || self.kit_undo.writing()
             || self.kit_redo.is_some()
             || self.drum_kits.writing()
             || self.drum_presets.is_active()

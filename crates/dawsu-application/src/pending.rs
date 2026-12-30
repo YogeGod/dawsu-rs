@@ -14,6 +14,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CLAIM_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PendingFile {
     /// The name the mapset would hold the file under.
@@ -228,9 +233,7 @@ impl Pending {
             self.revision = next_revision();
             if let Some(store) = &self.store {
                 let claim = store.claims.join(name.to_ascii_lowercase());
-                if std::fs::read(&claim).is_ok_and(|owner| owner == file.sha256.as_bytes()) {
-                    let _ = std::fs::remove_file(claim);
-                }
+                claim_releases::release_claim(&claim, &file.sha256);
             }
         }
     }
@@ -781,12 +784,14 @@ impl Ledger {
     }
 }
 
+mod claim_releases;
 mod in_place;
 mod others;
 pub(crate) mod ownership;
 mod prune;
 pub(crate) mod return_to_skin;
 pub(crate) mod shared;
+pub(crate) use claim_releases::ClaimReleases;
 pub(crate) use others::{Others, Seen};
 pub(crate) use prune::{
     PRUNE_MIN_AGE, REMOVED_SAMPLES_BYTES, REMOVED_SAMPLES_DAYS, cap_removed_samples, keep_removed, prune_kept_copies, removed_samples_lock, touch,

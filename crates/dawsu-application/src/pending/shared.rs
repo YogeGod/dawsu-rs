@@ -260,6 +260,38 @@ pub(crate) fn has_other_type(root: &Path, name: &str) -> bool {
     others.iter().filter(|other| is_other_type(other, name)).any(|other| !matches!(path_on_disk(root, other).try_exists(), Ok(false)))
 }
 
+/// Generated sounds never intentionally replace a kit backing, even on a selected
+/// difficulty. Reserve only the names the saved rows need, not their whole banks.
+pub(crate) fn saved_kit_names(root: &Path, ledger: Option<&Ledger>, files: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let Some(data) = ledger.and_then(Ledger::data_root) else { return Ok(BTreeMap::new()) };
+    let projects = data.join("projects");
+    let gone = sweep::gone_difficulties(&projects, data, root)?;
+    let folder = FolderIndex::new(files);
+    let mut kits = Needs::default();
+    for map in files.iter().filter(|file| is_difficulty(file)).map(|file| root.join(file)).chain(gone) {
+        let file = map.file_name().unwrap_or_default().to_string_lossy();
+        let project = Project::load(&projects, None, &map).map_err(|_| format!("Could not check the saved kit for {file}. Nothing was written."))?;
+        kits.add_kit(&file, &project, &folder);
+    }
+    Ok(kits.names)
+}
+
+/// A kit may have changed since preview. Reusing an existing file cannot change its sound.
+pub(crate) fn check_generated(root: &Path, ledger: Option<&Ledger>, generated: &[StagedMix]) -> Result<(), String> {
+    if ledger.is_none() || generated.iter().all(StagedMix::is_reused) {
+        return Ok(());
+    }
+    let files = listing(root, &Pending::default())?;
+    let kits = saved_kit_names(root, ledger, &files)?;
+    for mix in generated.iter().filter(|mix| !mix.is_reused()) {
+        let name = mix.path.file_name().and_then(|name| name.to_str()).ok_or("Missing sample name")?;
+        if let Some(file) = kits.get(&stem(name)) {
+            return Err(format!("Creating {name} would change a saved drum in {file}. Nothing was written."));
+        }
+    }
+    Ok(())
+}
+
 /// Checks right before a write that nothing but the `written` difficulties needs a file that
 /// `staged` adds or replaces (including new kit files), and that osu! will
 /// play the new file. `open` is the difficulty on the screen when it is not written itself: its

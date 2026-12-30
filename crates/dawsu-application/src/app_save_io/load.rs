@@ -15,14 +15,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Shows each sample that took the place of another in the lane of that one, as last saved.
-fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>) {
+fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>, assigned: &BTreeSet<SampleIdentity>) {
     let Some(settings) = project.map(|p| &p.settings) else { return };
-    let assigned = super::kit_samples::lanes(settings.drum_map_json.as_deref());
     if assigned.is_empty() && settings.lane_slots.is_none() {
         return;
     }
     composer.history.update_external(|hits| {
-        for lane in &assigned {
+        for lane in assigned {
             if let SampleIdentity::File(name) = lane
                 && let Some(alias) = dawsu_hitsounding::rules::read_sample_file_name(name)
                 && !settings.lane_slots.as_ref().is_some_and(|slots| slots.contains_key(&project::lane_key(lane)))
@@ -86,7 +85,7 @@ pub(crate) fn load(
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
         let overwrites = copy.verified_overwrites(&mapset)?;
-        let names = restore_pending(&mut document, copy.pending(), &overwrites, &mut warnings);
+        let names = restore_pending(&mut document, copy.pending(), &overwrites, &BTreeSet::new(), &mut warnings);
         if overwrites.iter().any(|name| !document.pending.get(name).is_some_and(|f| f.overwrite)) {
             return Err("A replacement sample could not be recovered. Check its kept copy and other open sessions.".into());
         }
@@ -107,10 +106,11 @@ pub(crate) fn load(
         }
     });
     // The pending files the last Save left out come back before any hit that plays them.
-    if let Some(kept) = project.as_ref().and_then(|p| p.settings.pending_samples.as_ref()) {
-        let overwrites = project.as_ref().map(|p| &p.settings.pending_overwrites);
-        let empty = std::collections::BTreeSet::new();
-        let names = restore_pending(&mut document, kept, overwrites.unwrap_or(&empty), &mut warnings);
+    let assigned = project.as_ref().map(|p| p.settings.saved_kit_lanes()).unwrap_or_default();
+    if let Some(settings) = project.as_ref().map(|p| &p.settings)
+        && let Some(kept) = &settings.pending_samples
+    {
+        let names = restore_pending(&mut document, kept, &settings.pending_overwrites, &assigned, &mut warnings);
         let composer = &mut document.composer;
         composer.history.update_external(|hits| hits.add_folder_samples(&names));
         for lane in composer.history.document().lanes() {
@@ -151,7 +151,7 @@ pub(crate) fn load(
             restored?;
         }
     }
-    bind_lane_slots(&mut document.composer, project.as_ref());
+    bind_lane_slots(&mut document.composer, project.as_ref(), &assigned);
     let mut restored_left_out = false;
     if opens_last_save && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref()) {
         match unwritten::restore(&mut document, record) {
@@ -472,6 +472,7 @@ fn restore_pending(
     document: &mut Document,
     list: &[pending::PendingSample],
     overwrites: &std::collections::BTreeSet<String>,
+    assigned: &BTreeSet<SampleIdentity>,
     warnings: &mut Vec<String>,
 ) -> Vec<String> {
     let mut names = Vec::new();
@@ -482,6 +483,13 @@ fn restore_pending(
         let overwrite = overwrites.contains(&file.name.to_ascii_lowercase());
         match document.pending.restore_with_overwrite(&file.name, &file.sha256, overwrite) {
             Ok(_) => names.push(file.name.clone()),
+            // An unused row has no hit to make Save notice the lost sample. Rebuilding
+            // the pending list without it would discard the only reference to its digest.
+            Err(error) if super::kit_samples::assigned_file(assigned, &file.name) => {
+                let message = format!("Save paused to protect the Drum Kit. {error} Restore the original sample and reopen this difficulty.");
+                document.project_save_block.get_or_insert_with(|| message.clone());
+                warnings.push(message);
+            }
             Err(error) => warnings.push(format!("{error} Its lane plays the skin's sound.")),
         }
     }

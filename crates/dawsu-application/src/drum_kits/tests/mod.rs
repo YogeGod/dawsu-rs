@@ -135,6 +135,31 @@ fn a_sibling_asking_for_a_missing_clap_still_keeps_its_skin_sound() {
 }
 
 #[test]
+fn kit_undo_releases_claims_off_thread_before_immediate_redo() {
+    let s = Scratch::new("kit-undo-claims");
+    let (mut a, mut drums) = setup(&s, "A", Some(1000));
+    let path = s.path("Studio.dawsukit");
+    a.save_drum_kit(&drums, "Studio".into(), Some(path.clone())).unwrap();
+    finish(&mut a, &mut drums).unwrap();
+    let (mut b, mut drums) = setup(&s, "B", None);
+    b.open_drum_kit(&drums, path).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    b.confirm_drum_kit(&drums).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    let name = "soft-hitclap2.wav";
+    let file = b.document().unwrap().pending.get(name).unwrap().clone();
+    let reads = crate::pending::CLAIM_READS.get();
+    b.undo_with_layout().unwrap();
+    assert!(b.document().unwrap().pending.is_empty());
+    assert_eq!(crate::pending::CLAIM_READS.get(), reads);
+    b.redo_with_layout().unwrap();
+    crate::tests::until(&mut b, "kit redo", |app| !app.is_busy());
+    let pending = &b.document().unwrap().pending;
+    assert_eq!(pending.get(name), Some(&file));
+    assert!(pending.claimed_names().contains(name));
+}
+
+#[test]
 fn cancel_after_staging_releases_only_this_jobs_claims() {
     let s = Scratch::new("kit-stage-rollback");
     let (mut a, mut drums) = setup(&s, "A", Some(1000));
@@ -356,3 +381,5 @@ fn named_sample_keeps_its_remapped_slot_on_repeat_load() {
         assert_eq!(doc.pending.get("rim.wav").unwrap().kept_bytes().unwrap(), bytes);
     }
 }
+
+mod numbered_skin;

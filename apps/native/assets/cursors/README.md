@@ -1,7 +1,7 @@
 # Draw cursor
 
 Original dawsu! artwork drawn from simple shapes using an AI-generated
-design sketch as a reference. A rounded bead leads into a tapered white
+design sketch as a reference. A pointed bead leads into a tapered white
 shaft with a dark outline and one narrow ring near the grip.
 
 Both transparent PNGs use the same geometry. The bead is centered on the

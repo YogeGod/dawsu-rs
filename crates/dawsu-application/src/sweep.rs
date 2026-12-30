@@ -500,7 +500,7 @@ impl Application {
         } else {
             // A loaded drum still needs its file before the first note is placed.
             // At close, only the kit in the saved project can keep files.
-            undo_files.extend(document.kit_files());
+            undo_files.extend(document.kit_files_for_cleanup());
         }
         Some(Request {
             closing,

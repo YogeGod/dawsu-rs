@@ -364,7 +364,7 @@ impl Application {
             return BTreeSet::new();
         };
         let mut keeps = d.pending.taken_names();
-        keeps.extend(d.kit_files());
+        keeps.extend(d.kit_files_for_cleanup());
         keeps.extend(crate::pending::hit_files(d.composer.hitsounds()));
         keeps.extend(d.composer.history.states().flat_map(crate::pending::hit_files));
         keeps

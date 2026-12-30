@@ -3,7 +3,7 @@ use super::lane_plan::LanePlan;
 use super::rebuild_parts::{Restrike, restrike};
 use super::{Application, DrumMap, DrumView, Kit, RebuildKitItem, RebuildKitPreview, write_dawsudrum};
 use dawsu_hitsounding::{Hitsounds, drums::read_dawsudrum};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(crate) type KitSteps = BTreeMap<u64, KitStep>;
 
@@ -24,6 +24,28 @@ impl KitStep {
         let moves = LaneMove::between(&before, &after);
         let kit = |preset| Kit { preset, enabled, auto_detected: false };
         Self { full: None, label: RESTORED, before: Some(kit(before)), after: kit(after), puts: Puts::Lanes, moves }
+    }
+}
+
+impl crate::Document {
+    /// Cleanup must leave the physical samples of reachable kits in place, even
+    /// after their last hit is erased. A new edit can discard the redo branch.
+    pub(crate) fn kit_files_for_cleanup(&self) -> BTreeSet<String> {
+        let mut files = self.kit_files();
+        let history = &self.composer.history;
+        for (index, label) in history.steps().into_iter().enumerate() {
+            let key = history.evicted() + index as u64 + 1;
+            let Some(step) = self.kit_steps.get(&key).filter(|step| step.label == label) else { continue };
+            for kit in step.before.iter().chain([&step.after]).filter(|kit| super::is_full_kit(&kit.preset)) {
+                // A slot can differ from the file actually played. Only the lane names it.
+                for row in &kit.preset.rows {
+                    if let Some(name) = row.lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")) {
+                        files.insert(name.to_ascii_lowercase());
+                    }
+                }
+            }
+        }
+        files
     }
 }
 
