@@ -1,6 +1,6 @@
 # Feature coverage and verification ledger
 
-Checkpoint: **v2.2.0-beta.1** (2026-12-17). Desktop app: pure-Rust `dawsu-native` (`apps/native`, `eframe`/`egui` `0.37.0`) over 18 workspace crates plus `apps/ui-workbench` and `native/vst3-host`. A 19th crate, `dawsu-test-helper` ([GUI Test Helper](wiki/GUI-Test-Helper.md)), is in test builds only and never in a release.
+Checkpoint: **v2.2.0-beta.1** (2026-12-17). Desktop app: pure-Rust `dawsu-native` (`apps/native`, `eframe`/`egui` `0.37.0`) over 18 workspace crates plus `tests/ui-workbench` and `native/vst3-host`. A 19th crate, `dawsu-test-helper` ([GUI Test Helper](wiki/GUI-Test-Helper.md)), is in test builds only and never in a release.
 
 > [!NOTE]
 > Automated verification runs via `node tools/verify-handoff.mjs` (Rust formatting, zero-warning Clippy, full `cargo test --workspace --locked` including 51 headless `egui_kittest` smoke modules in `apps/native/src/smoke_tests/`, default and `--no-default-features` native builds, and Node tool tests), GitHub Actions CI on Windows x64 and Linux x64 (`checks.yml`, `release.yml`), and pinned `tools/lazer-oracle` (`ppy.osu.Game` `2026.1026.0`). Real OS audio output, third-party VST3/MIDI hardware, live osu! client interop, and physical macOS/Linux runtime passes are tracked separately and never claimed by automated tests.
@@ -52,7 +52,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | F024 | Hit editing | Protect hitnormals from deletion | **Shipped (auto)** — Guards hitnormals across Delete, Erase, and Draw; toggleable in preferences. |
 | F025 | Hit editing | Direct slider body/whistle/tick editing & 1-click Mute empty slider ends | **Shipped (manual open)** — **Slider sounds** in Hitsounds and Drums, zoomed slider tick dots, right-click slider-span popover + Inspector mirror for slide/tick/whistle/volume, safe re-save over existing `+6 ms` green lines (`#132`), plus 1-click **Mute empty slider ends** (5% green lines, single Undo, `slider_end_mute.rs`). Listening open. |
 | F026 | Hit editing | Undo, redo & History panel | **Shipped (auto)** — Survives save; inspectable in Right Zone `History` tab. |
-| F027 | Hit editing | Automated hit placement | **Removed** — Forbidden by osu! Ranking Criteria; enforced in `crates/dawsu-test-support/tests/architecture.rs`. Optional local CPU HT-Demucs stem separation remains a listening aid only. |
+| F027 | Hit editing | Automated hit placement | **Removed** — Forbidden by osu! Ranking Criteria; enforced in `tests/architecture/architecture.rs`. Optional local CPU HT-Demucs stem separation remains a listening aid only. |
 | F028 | Hit editing | Live lane play (keyboard, Musical Typing, MIDI) | **Shipped (manual open)** — Home-row `A–;` when tap-record armed or `Alt+K` Musical Typing active (`input.rs`), plus hardware MIDI input; physical latency/listening pass open. |
 | F029 | Hit editing | Tap recording as one undo step | **Shipped (auto)** — Transport Record pill captures snapped keyboard/MIDI taps into one `"Record taps"` undo step (`midi_record.rs`, `ux_wave1.rs`). |
 | F030 | Navigation | Snap on/off and modes (Grid, Grid relative, Objects) | **Shipped (auto)** — Covered in `snap.rs` and timeline smoke tests; trackpad feel check open. |

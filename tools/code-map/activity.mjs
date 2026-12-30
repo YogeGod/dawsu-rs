@@ -135,7 +135,8 @@ export function followLogs(logs, { trees, known, branch, report }) {
         if (verb === "cargo" && /^(-p|--package)$/.test(words[i - 1])) {
           const at = locate(log.dir);
           const name = word.replace(/["']/g, "");
-          if (at) [`crates/${name}`, `apps/${name}`, `apps/${name.replace(/^dawsu-/, "")}`].some((rest) => add({ ...at, rest }));
+          const binary = name === "dawsu-ui-workbench" ? "tests/ui-workbench" : `apps/${name.replace(/^dawsu-/, "")}`;
+          if (at) [`crates/${name}`, `apps/${name}`, binary].some((rest) => add({ ...at, rest }));
           return;
         }
         for (const piece of pathsIn(word)) {

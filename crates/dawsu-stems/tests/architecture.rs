@@ -1,6 +1,6 @@
 //! Structural guardrails for `dawsu-stems` (Layer 4 · Engines):
 //! - No domain, format, audio-engine, editor, graph, application, or UI references in `src/`.
-//! - Non-test LOC is ratcheted centrally in `crates/dawsu-test-support/tests/architecture.rs`.
+//! - Non-test LOC is ratcheted centrally in `tests/architecture/architecture.rs`.
 
 use dawsu_test_support::{rust_source::assert_no_reference_to, workspace_root};
 

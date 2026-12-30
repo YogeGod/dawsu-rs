@@ -324,7 +324,7 @@
 | SRC-2026-12-05-C3 T5 | Semibold/medium from one variable Inter via FontTweak | exists | rust/LOOK.md:139 |
 | SRC-2026-12-05-C3 T6 | Snap hairlines with `round_to_pixel_center`; `StrokeKind::Inside` | dup (parallel list) | round_to_pixel_center gap; StrokeKind::Inside already used in apps/native/src/browser_table.rs:178 |
 | SRC-2026-12-05-C3 T7 | `animate_bool_responsive` transitions | reject | No defect tied to it |
-| SRC-2026-12-05-C3 T8 | eframe `inspection` feature for egui_mcp, loopback only | exists | apps/native/Cargo.toml:12; apps/ui-workbench/src/main.rs:5-6 (127.0.0.1:5719) |
+| SRC-2026-12-05-C3 T8 | eframe `inspection` feature for egui_mcp, loopback only | exists | apps/native/Cargo.toml:12; tests/ui-workbench/src/main.rs:5-6 (127.0.0.1:5719) |
 | SRC-2026-12-05-C3 T9 | Register egui_mcp as a Claude MCP server (`cargo install --git`, `claude mcp add`) | ask | Installs a tool and changes agent config. See A2 |
 | SRC-2026-12-05-C3 T10 | `TextEdit::event_filter` to keep timeline keys out of text fields | reject | Existing key guard keeps keys off the timeline over windows and fields (rust/MAP.md:57 batch 2); no reported leak |
 | SRC-2026-12-05-C3 T11 | Mesh batching and culling | dup | dup-of SRC-2026-12-05-C1 T3 |
@@ -340,7 +340,7 @@
 | SRC-2026-12-05-C3 T21 | In-app file browser (egui-file-dialog); third-party icon sets | reject | rfd plus embedded icon_data.rs cover it |
 | SRC-2026-12-05-C3 T22 | Token-governance test: no raw `Color32::from_rgb` outside theme.rs | dup (parallel list) | Gap confirmed: apps/native/src/color_popover.rs has 17 uses, export.rs 15 |
 | SRC-2026-12-05-C3 T23 | Penpot plus MCP design loop | reject | External account and tool; grill-with-pics and ui-workbench cover visual spec work |
-| SRC-2026-12-05-C3 T24 | Zero-audio ui-workbench with fixtures, window and DPI presets | exists | apps/ui-workbench/src/main.rs:21 (zooms 1.0-2.0); apps/ui-workbench/src/fixtures.rs |
+| SRC-2026-12-05-C3 T24 | Zero-audio ui-workbench with fixtures, window and DPI presets | exists | tests/ui-workbench/src/main.rs:21 (zooms 1.0-2.0); tests/ui-workbench/src/fixtures.rs |
 | SRC-2026-12-05-C3 T25 | Build the workbench to WebAssembly for mappers | reject | Value unclear; workbench depends on dawsu-native |
 | SRC-2026-12-05-C3 T26 | subsecond hot-patching or hot-lib-reloader | reject | Patches only the tip crate, or needs `no_mangle` boundaries; Windows speed unmeasured |
 | SRC-2026-12-05-C3 T27 | F12 DebugOptions drawer | exists | apps/native/src/debug_drawer.rs |
@@ -358,7 +358,7 @@
 | SRC-2026-12-05-C3 T39 | Tool key hints on icon-only tools | exists | `toolTitle` tooltips (rust/MAP.md:57 batch 5; apps/native/src/status.rs) |
 | SRC-2026-12-05-C3 T40 | Drum Map Editor column headers | exists | roadmap-tasks.json:125 (P2-02); apps/native/src/drum_setup_table.rs |
 | SRC-2026-12-05-C3 T41 | One spelling for Color/Colour in the UI | exists | UI labels use "Color" (apps/native/src/prefs.rs:40, "Custom Colors", "Lane color…") |
-| SRC-2026-12-05-C3 T42 | DPI and small-window layout passes (125%, 150%, 1024 px) | exists | apps/ui-workbench/src/main.rs:21; apps/native/src/ribbon.rs:441 |
+| SRC-2026-12-05-C3 T42 | DPI and small-window layout passes (125%, 150%, 1024 px) | exists | tests/ui-workbench/src/main.rs:21; apps/native/src/ribbon.rs:441 |
 | SRC-2026-12-05-C3 T43 | egui 0.38 EmbeddedView for inline VST3 editors | reject | Waits on the 0.38 ecosystem; ADR-004 keeps the separate host |
 | SRC-2026-12-05-C3 D1 | Doc lists Node Graph as current and names `dawsu-ui` | easy-win | E3 (one-line banner) |
 | SRC-2026-12-05-C4 T1 | Number ADRs in order; a change gets a new superseding ADR | exists | rust/DECISIONS.md:3-4 |

@@ -1,11 +1,11 @@
 ---
 name: egui-kittest-smoke
-description: Headless dawsu-native UI smoke tests and screenshots: writing or debugging apps/native/src/smoke_tests/*.rs with egui_kittest, running DAWSU_SHOTS=1 screenshot captures, or inspecting deterministic fixtures in apps/ui-workbench.
+description: Headless dawsu-native UI smoke tests and screenshots: writing or debugging apps/native/src/smoke_tests/*.rs with egui_kittest, running DAWSU_SHOTS=1 screenshot captures, or inspecting deterministic fixtures in tests/ui-workbench.
 ---
 
 # `egui_kittest` Smoke Tests & UI Workbench
 
-Authoritative helpers live in `apps/native/src/smoke_tests/mod.rs`, `apps/native/src/smoke_tests/zz_screenshot_capture.rs`, `apps/ui-workbench/src/main.rs`, and `.config/nextest.toml`. This skill captures the non-obvious harness contracts, lock guards, and exact commands.
+Authoritative helpers live in `apps/native/src/smoke_tests/mod.rs`, `apps/native/src/smoke_tests/zz_screenshot_capture.rs`, `tests/ui-workbench/src/main.rs`, and `.config/nextest.toml`. This skill captures the non-obvious harness contracts, lock guards, and exact commands.
 
 ## 1. Write a new smoke test module
 
@@ -48,9 +48,9 @@ cargo test -p dawsu-native --lib --locked smoke_tests::<module_name>
 
 **Done when:** All `render_*` tests exit `0`, every generated PNG under `docs/screenshots/` is `1600×900`, and visual inspection confirms no clipping, overlap, or personal paths in rendered text.
 
-## 3. Inspect deterministic layouts in `apps/ui-workbench`
+## 3. Inspect deterministic layouts in `tests/ui-workbench`
 
-Use `dawsu-ui-workbench` for fast zero-audio visual inspection across viewport presets (`1280×720`, `1600×900`, `1920×1080`), DPI zooms (`1.0`–`2.0`), and 4 built-in mock fixtures (`SixDiffMapset`, `ZeroTrackKeysounds`, `TwentyStripMixer`, `LongTitles` in `apps/ui-workbench/src/fixtures.rs`):
+Use `dawsu-ui-workbench` for fast zero-audio visual inspection across viewport presets (`1280×720`, `1600×900`, `1920×1080`), DPI zooms (`1.0`–`2.0`), and 4 built-in mock fixtures (`SixDiffMapset`, `ZeroTrackKeysounds`, `TwentyStripMixer`, `LongTitles` in `tests/ui-workbench/src/fixtures.rs`):
 
 - Launch interactively:
   ```

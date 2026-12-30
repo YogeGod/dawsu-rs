@@ -48,6 +48,7 @@ test("isRustAffectingPath returns false for docs, scripts, and empty inputs", ()
     "tests/fixtures/save-pack/README.md",
     "crates/dawsu-editor-composer/tests/fixtures/classic-3.1.4/PROVENANCE.md",
     "apps/native/tests/README.md",
+    "tests/ui-workbench/AGENTS.md",
     "tools/verify-handoff.mjs",
     "tools/setup-worktree.ps1",
   ];
@@ -68,6 +69,7 @@ test("isRustAffectingPath returns true for Rust, Cargo, clippy, assets, icons, c
     ".cargo/config.toml",
     "apps/native/assets/fonts/Inter-Variable.ttf",
     "apps/native/icons/icon.png",
+    "tests/ui-workbench/assets/icon.png",
     "apps/native/src/cases/snap.json",
     "apps/native/src/cases/tokens.css",
     "assets/osu-defaults-cc-by-nc/normal-hitnormal.wav",
@@ -336,6 +338,17 @@ test("affectedPackages tests the changed crate, every crate that uses it, and da
   assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), [...samplePackages.map(p => p.name), "dawsu-test-support"].sort());
   assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-hitsounding", "dawsu-test-support"]);
+});
+
+test("affectedPackages scopes the workbench and workspace architecture tests to their packages", () => {
+  const packages = [...samplePackages, { name: "dawsu-ui-workbench", dir: "tests/ui-workbench", deps: [] }];
+  for (const path of ["tests/ui-workbench/src/main.rs", "tests/ui-workbench/assets/icon.png"]) {
+    assert.deepEqual(affectedPackages([path], packages), ["dawsu-test-support", "dawsu-ui-workbench"]);
+  }
+  for (const path of ["tests/architecture/architecture.rs", "tests\\architecture\\busy_guard.rs"]) {
+    assert.equal(isTestOnlyPath(path), true);
+    assert.deepEqual(affectedPackages([path], packages), ["dawsu-test-support"]);
+  }
 });
 
 test("affectedPackages tests everything when a change is not clearly inside one crate", () => {

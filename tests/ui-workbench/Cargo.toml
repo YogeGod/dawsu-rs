@@ -14,5 +14,5 @@ inspection = ["dawsu-native/inspection", "eframe/inspection"]
 [dependencies]
 dawsu-application = { path = "../../crates/dawsu-application" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
-dawsu-native = { path = "../native" }
+dawsu-native = { path = "../../apps/native" }
 eframe = "0.37.0"

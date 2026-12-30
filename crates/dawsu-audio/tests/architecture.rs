@@ -1,7 +1,7 @@
 //! Structural guardrails for `dawsu-audio` (Layer 4 · Engines):
 //! - No domain, format, editor, graph, application, or UI references in `src/`.
 //! - Allowed workspace dependencies and non-test LOC are checked centrally in
-//!   `crates/dawsu-test-support/tests/architecture.rs`.
+//!   `tests/architecture/architecture.rs`.
 
 use dawsu_test_support::{rust_source::assert_no_reference_to, workspace_root};
 

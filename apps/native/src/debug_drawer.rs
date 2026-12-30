@@ -39,7 +39,7 @@ fn bind_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Appl
 fn bind_hwnd(_cc: &eframe::CreationContext<'_>, _app: &mut dawsu_application::Application) {}
 
 impl crate::Native {
-    /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
+    /// Creates a `Native` shell for `tests/ui-workbench` with zero network/audio overhead.
     pub fn new_workbench(mut app: dawsu_application::Application) -> Self {
         app.update_preferences(|p| p.auto_check_updates = false);
         let mut native = Self::new(app, std::sync::Arc::new(dawsu_updater::StagedUpdate::default()), 1.0);
@@ -47,13 +47,13 @@ impl crate::Native {
         native
     }
 
-    /// Switches the shell into Keysounds mode (used by `apps/ui-workbench` fixtures).
+    /// Switches the shell into Keysounds mode (used by `tests/ui-workbench` fixtures).
     pub fn open_keysounds_mode(&mut self) {
         self.keys_mode = true;
         self.start.home = false;
     }
 
-    /// Opens the docked Mixer strip panel (used by `apps/ui-workbench` fixtures).
+    /// Opens the docked Mixer strip panel (used by `tests/ui-workbench` fixtures).
     pub fn open_mixer(&mut self) {
         self.app.update_preferences(|pr| pr.show_controller = true);
         self.mixer.open = true;

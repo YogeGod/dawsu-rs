@@ -29,11 +29,11 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-hitsounding/src/copy.rs", 936),
 ];
 
-/// Every crate in `crates/` and `apps/` with its `src` folder, except this one, which only tests use.
+/// Workspace crates and their source folders, except the test-only helper crate.
 fn workspace_source_roots() -> Vec<(String, PathBuf)> {
     let root = workspace_root();
     let mut roots = Vec::new();
-    for group in ["crates", "apps"] {
+    for group in ["crates", "apps", "tests"] {
         for entry in fs::read_dir(root.join(group)).unwrap() {
             let dir = entry.unwrap().path();
             if dir.join("Cargo.toml").is_file() && !dir.ends_with("dawsu-test-support") {
@@ -101,7 +101,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ),
         // Layer 7 · UI
         ("apps/native", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
-        ("apps/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
+        ("tests/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
     ];
 
     for &(crate_path, allowed) in cases {
@@ -221,6 +221,7 @@ fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
             (rel_of(&path), non_test_loc(&text))
         })
         .collect();
+    assert!(values.contains_key("tests/ui-workbench/src/main.rs"));
     let failures = ratchet_failures("non-test LOC (split into focused submodules)", &values, LEGACY_MAX_NON_TEST_LOC, MAX_NON_TEST_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "non-test LOC cap ({MAX_NON_TEST_LOC}) / legacy ratchet violations:\n{}", failures.join("\n"));
 }
@@ -281,7 +282,7 @@ fn standalone_test_files() -> Vec<PathBuf> {
     let root = workspace_root();
     let mut crate_dirs: Vec<PathBuf> = workspace_source_roots().into_iter().map(|(rel, _)| root.join(rel)).collect();
     crate_dirs.push(root.join("crates/dawsu-test-support"));
-    let mut out = Vec::new();
+    let mut out = rs_files_under(&root.join("tests/architecture"));
     for dir in crate_dirs {
         out.extend(rs_files_under(&dir.join("tests")));
         let src = dir.join("src");
@@ -396,7 +397,9 @@ fn standalone_test_files_respect_loc_cap_and_ratchet() {
             (rel_of(&p), loc)
         })
         .collect();
-    assert!(values.contains_key("crates/dawsu-test-support/tests/architecture.rs"));
+    assert!(values.contains_key("tests/architecture/architecture.rs"));
+    assert!(values.contains_key("tests/architecture/busy_guard.rs"));
+    assert!(!values.contains_key("tests/ui-workbench/src/main.rs"));
     let failures = ratchet_failures("standalone test file LOC (split the file)", &values, &[], MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "test-file LOC cap ({MAX_TEST_FILE_LOC}) violations:\n{}", failures.join("\n"));
 }

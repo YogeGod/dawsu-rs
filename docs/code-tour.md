@@ -112,7 +112,7 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 ## The crates, from the bottom up
 
 A crate may only use crates from its own layer or below.
-[`architecture.rs`](../crates/dawsu-test-support/tests/architecture.rs) holds the exact list for each
+[`architecture.rs`](../tests/architecture/architecture.rs) holds the exact list for each
 one and fails the tests when a crate breaks it. Rules for one crate are in the `AGENTS.md` beside it.
 
 | Layer | Crates (`dawsu-…`) |
@@ -123,7 +123,7 @@ one and fails the tests when a crate breaks it. Rules for one crate are in the `
 | 4 Engines | `audio`, `audio-instruments`, `vst3`, `export`, `live-sync`, `media-pool`, `mv-client`, `sample-analysis`, `sample-editor`, `sound-sets`, `stems`, `updater` |
 | 5 Editing | `editor`, `editor-composer` |
 | 6 The app without a window | `application` |
-| 7 The window | `apps/native`, `apps/ui-workbench` |
+| 7 The window | `apps/native`, `tests/ui-workbench` |
 
 Two more stand outside the layers: `test-support` is shared by the tests and never shipped, and
 `test-helper` is the feedback helper in test and beta builds.

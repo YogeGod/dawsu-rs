@@ -1,4 +1,4 @@
-//! Deterministic mock mapset fixtures for `apps/ui-workbench` (`UI-INFRA-01`).
+//! Deterministic mock mapset fixtures for `tests/ui-workbench` (`UI-INFRA-01`).
 //! All files are written into an isolated temporary directory via `safe_write`.
 
 use dawsu_application::Application;

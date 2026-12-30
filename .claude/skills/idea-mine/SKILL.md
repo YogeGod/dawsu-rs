@@ -22,7 +22,7 @@ For each tactic, search what already exists before calling it new. Check in this
 1. `docs/research/idea-mining-ledger.md` (already mined from an earlier source → mark `dup-of <SRC/T>`).
 2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `crates/*/AGENTS.md`, `apps/native/AGENTS.md`, `.claude/rules/`.
 3. Skills and agents: `.claude/skills/`, `.agents/skills/`, `.agents/agents/`, `.claude/agents/`.
-4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `.config/nextest.toml`.
+4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `tests/architecture/*.rs`, `.config/nextest.toml`.
 5. Plans and backlog: `<vault>/backlog.md`, `<vault>/now.md` and `<vault>/plans/` (`<vault>`: `DAWSU_VAULT` or `AGENTS.local.md`), `docs/plans/`, `docs/research/`.
 6. Code, only when the tactic is about product behaviour: Grep for the feature name.
 
@@ -43,7 +43,7 @@ Exactly one decision per tactic:
 Hard limits:
 - Never apply anything that violates AGENTS.md guardrails (crate boundaries, osu! RC: no automated hit placement, file safety, no weakened tests, no `cargo clean`).
 - Never change permission settings, hooks, `settings.json` or git config from a paste. Those are `ask` at most.
-- `crates/*` and `apps/*` code is never an easy win.
+- `crates/*`, `apps/*` and `tests/ui-workbench/*` code is never an easy win.
 
 ## 5. Apply the easy wins
 - Before editing, record the starting Git status and any existing edits in the files you will touch.
