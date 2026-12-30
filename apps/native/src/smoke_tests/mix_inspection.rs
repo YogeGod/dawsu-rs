@@ -32,6 +32,7 @@ fn setup(scratch: &Scratch) -> Harness<'static, Native> {
     }
     let mut h = build_harness_with_size(scratch, egui::vec2(1600., 900.));
     open_copied_map(&mut h, path);
+    finish_opening(&mut h);
     h.state_mut().app.reset_fresh_open_for_tests();
     h.run_steps(3);
     h.key_press_modifiers(CTRL, egui::Key::A);
