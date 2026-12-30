@@ -110,10 +110,15 @@ fn backing_stem(lane: &SampleIdentity) -> Option<String> {
     }
 }
 
+fn rule_stems(rules: &dawsu_hitsounding::choke::Rules) -> impl Iterator<Item = String> + '_ {
+    rules.keys().map(|name| stem(name)).chain(rules.values().flat_map(|rule| rule.triggers.iter().filter_map(backing_stem)))
+}
+
 impl crate::Document {
-    /// Output snapshots reserve the current kit even before its first Save.
+    /// Reserve the current kit and sample stop rules even before their first Save.
     pub(crate) fn output_pending(&self) -> Pending {
-        let active_kit = self.kit_lanes().iter().filter_map(backing_stem).collect();
+        let mut active_kit: BTreeSet<_> = self.kit_lanes().iter().filter_map(backing_stem).collect();
+        active_kit.extend(rule_stems(self.composer.hitsounds().choke_rules()));
         Pending { active_kit: std::sync::Arc::new(active_kit), ..self.pending.clone() }
     }
 }
@@ -145,6 +150,8 @@ pub(crate) struct Needs {
 
 impl Needs {
     fn add_kit(&mut self, file: &str, project: &Project, folder: &FolderIndex<'_>) {
+        // An absent trigger or target can still be part of a saved rule.
+        self.add(file, rule_stems(&project.settings.choke_rules));
         let lanes = project.settings.saved_kit_lanes();
         self.add(file, lanes.iter().filter_map(backing_stem));
         // A bare sample can take over a skin or replace the current fallback.
@@ -345,7 +352,10 @@ pub(crate) fn check_replacements(
         let user = if slots.contains(&name.to_ascii_lowercase()) { needs.user_of(name)? } else { needs.user_of_new(name)? };
         let sound = stem(name);
         if let Some(open) = open
-            && Project::load(&projects, None, open).map_or(true, |project| project.settings.gain_recovery.is_some_and(|record| record.mixes_from(&sound)))
+            && Project::load(&projects, None, open).map_or(true, |project| {
+                project.settings.choke_rules.keys().any(|name| stem(name) == sound)
+                    || project.settings.gain_recovery.is_some_and(|record| record.mixes_from(&sound))
+            })
         {
             let open = open.file_name().unwrap_or_default().to_string_lossy();
             return Err(format!("{open} has saved mixes with the old sound of {name}. Save that difficulty first, then export. Nothing was written."));

@@ -521,6 +521,10 @@ impl SfzInstrument {
                         }
                     }
                 }
+                // A silent region can release its group without loading a sample from disk.
+                if region.sample_path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("*silence")) {
+                    continue;
+                }
                 if !clip_cache.contains_key(&region.sample_path)
                     && let Ok(clip) = load_sample(&region.sample_path)
                 {

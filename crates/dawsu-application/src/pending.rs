@@ -55,6 +55,8 @@ pub(crate) struct Pending {
     /// Undo of a saved first assignment. Until Save the file still belongs on disk.
     pub(crate) skin_returns: Vec<PendingSample>,
     pub(crate) active_kit: Arc<BTreeSet<String>>,
+    /// Worker-only samples whose short-lived claims end when the write plan is assembled.
+    pub(crate) variants: BTreeSet<String>,
     store: Option<Store>,
     revision: u64,
     others: Others,
@@ -71,6 +73,7 @@ impl Pending {
             files: Arc::default(),
             skin_returns: Vec::new(),
             active_kit: Arc::default(),
+            variants: BTreeSet::new(),
             store: Some(Store {
                 mapset: mapset.to_path_buf(),
                 samples: data_root.join("pending-samples"),
@@ -476,10 +479,12 @@ pub(crate) fn check_indexes_free_except(root: &Path, skip: &[&Path], writes: &[S
 pub(crate) fn hit_files(hits: &Hitsounds) -> BTreeSet<String> {
     let lanes = hits.moments().iter().flat_map(|moment| moment.hits().cloned()).chain(hits.bodies().iter().flat_map(|body| body.playable_lanes()));
     lanes
+        .chain(hits.choke_rules().values().flat_map(|rule| rule.triggers.iter().cloned()))
         .filter_map(|lane| match hits.lane(&lane).map(|lane| &lane.source) {
             Some(LaneSource::File(name)) => Some(name.to_ascii_lowercase()),
             _ => None,
         })
+        .chain(hits.choke_rules().keys().map(|name| name.to_ascii_lowercase()))
         .collect()
 }
 

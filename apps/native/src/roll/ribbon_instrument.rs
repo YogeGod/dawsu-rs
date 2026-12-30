@@ -299,11 +299,17 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 ui.close();
             }
             let export_disabled_tip = if roll.generating { "Keysounds export is already in progress" } else { "Add notes on a keysound track first." };
-            if crate::controls::add_enabled(ui, any_notes && !roll.generating, egui::Button::new("Export to Hitsounds"))
-                .on_disabled_hover_text(export_disabled_tip)
-                .clicked()
+            let original = roll.summary.as_ref().is_some_and(|s| s.performance["edited"] == true);
+            if crate::controls::add_enabled(
+                ui,
+                any_notes && !roll.generating,
+                egui::Button::new(if original { "Export original notes" } else { "Export to Hitsounds" }),
+            )
+            .on_hover_text("One sound per original note. Generate [Keysounds] preserves key assignments and playing styles.")
+            .on_disabled_hover_text(export_disabled_tip)
+            .clicked()
             {
-                roll.spawn_hitsound_export(ui, app);
+                roll.export_notes(ui, app, original);
                 ui.close();
             }
             if crate::controls::add_enabled(ui, any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]"))

@@ -175,6 +175,8 @@ pub(super) fn paint_roll(
         }
         let state = if !track_audible { 0 } else { note_state(note) };
         let (base_tone, custom_fill) = crate::event_color::resolve_keysound_fill(state, drawn.velocity, track_color, note.color.as_deref());
+        let performance = super::performance::note_ink(roll, drawn);
+        let base_tone = performance.as_ref().filter(|_| state == 2 && !custom_fill).map_or(base_tone, |v| v.0);
         let light = if state != 0 {
             crate::hit_paint::note_light_intensity(frame.playhead_ms, drawn.start_ms, drawn.end_ms, frame.playing, frame.reduced_motion)
         } else {
@@ -201,8 +203,8 @@ pub(super) fn paint_roll(
             area_painter.text(
                 Pos2::new(b.left() + 3.0, b.center().y),
                 Align2::LEFT_CENTER,
-                ks::pitch_name(drawn.pitch),
-                FontId::proportional(9.0),
+                performance.filter(|_| b.width() > 100.).map_or_else(|| ks::pitch_name(drawn.pitch), |v| v.1),
+                crate::theme::semibold(if b.width() > 100. { 11. } else { 9. }),
                 if state == 1 { tone } else { p.accent_ink },
             );
         }

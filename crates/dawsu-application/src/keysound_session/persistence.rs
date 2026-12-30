@@ -1,5 +1,6 @@
 //! `.dawsuks` persistence, map-switch reset/auto-restore, and SoundFont inspection/audition.
 
+use super::guard::{self, Unreadable};
 use super::replace::{replace_document, save_over_damaged_file};
 use super::{KEYSOUND_RENDER_RATE, KeysoundUndoHistory};
 use crate::Application;
@@ -143,7 +144,7 @@ impl DecodedSamples {
     /// A big library must not fill the memory: past this the job starts over with an empty store.
     const CAP_BYTES: usize = 256 * 1024 * 1024;
 
-    fn load(&mut self, path: &Path) -> Result<Arc<SamplerClip>, String> {
+    pub(super) fn load(&mut self, path: &Path) -> Result<Arc<SamplerClip>, String> {
         if let Some(clip) = self.clips.get(path) {
             return Ok(clip.clone());
         }
@@ -231,14 +232,18 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
     if let Some(path) = map_path {
         let bound = default_dawsuks_path_for(&app.shell.data_root, path);
         // Save writes any size, so any size is read again.
-        if bound.is_file()
-            && let Ok(raw_bytes) = std::fs::read(&bound)
-            && let Ok(text) = std::str::from_utf8(&raw_bytes)
-            && let Ok(loaded) = KeysoundProject::from_json(text)
-        {
-            let first_id = loaded.document.tracks.first().map(|t| t.id);
-            app.keysound.keysounds = loaded;
-            app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(bound, raw_bytes, first_id);
+        match guard::there(&bound) {
+            Ok(Some(raw_bytes)) => match guard::parse(&raw_bytes) {
+                Ok(loaded) => {
+                    let first_id = loaded.document.tracks.first().map(|t| t.id);
+                    app.keysound.keysounds = loaded;
+                    app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(bound, raw_bytes, first_id);
+                }
+                Err(Unreadable::Newer) => app.shell.warnings.push(guard::NEWER.into()),
+                Err(Unreadable::Damaged(_)) => app.shell.warnings.push(super::replace::DAMAGED.into()),
+            },
+            Err(error) => app.shell.warnings.push(error),
+            Ok(None) => {}
         }
     }
     app.spawn_keysound_vst3_restore();
@@ -291,14 +296,17 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
     app.capture_keysound_vst3_states();
     let json_text = app.keysound.keysounds.to_json().map_err(|e| e.to_string())?;
     let json_bytes = json_text.into_bytes();
-    if default_dawsuks_path(app).as_ref() == Some(&path) {
-        save_over_damaged_file(app);
-    }
-    if path.exists() {
-        let expected = if app.keysound.keysound_history.project_path.as_deref() == Some(path.as_path()) {
+    let own = default_dawsuks_path(app).as_ref() == Some(&path);
+    let loaded = app.keysound.keysound_history.project_path.as_ref() == Some(&path);
+    let current = if own || loaded { guard::own_target(&path)? } else { guard::picked_target(&path)? };
+    if let Some(bytes) = current {
+        if own {
+            save_over_damaged_file(app);
+        }
+        let expected = if app.keysound.keysound_history.project_path.as_ref() == Some(&path) {
             app.keysound.keysound_history.saved_bytes.clone()
         } else if allow_overwrite_unloaded {
-            std::fs::read(&path).ok()
+            Some(bytes)
         } else {
             None
         };
@@ -345,7 +353,14 @@ pub(crate) fn save_dawsuks_copy(app: &mut Application, mut path: PathBuf) -> Res
         copy.target_difficulty.clear();
     }
     let text = copy.to_json().map_err(|e| e.to_string())?;
-    safe_write::write_new(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+    if let Some(before) = guard::picked_target(&path)? {
+        let policy = BackupPolicy::new(app.shell.data_root.join("backups"), 10);
+        if replace(&path, &before, text.as_bytes(), &policy).map_err(|e| e.to_string())? == WriteOutcome::ChangedOnDisk {
+            return Err(CHANGED.into());
+        }
+    } else {
+        safe_write::create(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+    }
     Ok(format!("Saved a copy of the keysounds: {}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
@@ -368,8 +383,10 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         return Err(format!("Project file is too large ({} bytes, limit {} bytes).", meta.len(), MAX_DAWSUKS_BYTES));
     }
     let raw_bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let text = std::str::from_utf8(&raw_bytes).map_err(|e| format!("Invalid UTF-8 in .dawsuks project: {e}"))?;
-    let mut loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
+    let mut loaded = guard::parse(&raw_bytes).map_err(|error| match error {
+        Unreadable::Damaged(message) => message,
+        Unreadable::Newer => format!("{} was saved by a newer dawsu!. Update dawsu! to open it.", path.file_name().unwrap_or_default().to_string_lossy()),
+    })?;
     let own = [app.keysound.keysound_history.project_path.clone(), default_dawsuks_path(app)];
     if let Some(own) = own.into_iter().flatten().find(|own| same_normalized_path(own, &path)) {
         unload_instruments(app);

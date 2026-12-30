@@ -245,6 +245,31 @@ pub(crate) struct PlaybackState {
     pub(crate) started_play_count: usize,
 }
 
+/// Edits append loose moments without moving the IDs used by selection and undo.
+/// Cache only the order, never a copy of the hits or a single ID per timestamp.
+#[derive(Default)]
+pub(crate) struct MomentOrder {
+    revision: Option<(u64, u64)>,
+    ids: Vec<usize>,
+}
+
+impl MomentOrder {
+    pub(crate) fn window(&mut self, doc: &Document, generation: u64, start: f64, end: f64) -> &[usize] {
+        let revision = (generation, doc.composer.history.version());
+        let moments = doc.composer.hitsounds().moments();
+        let time = |&id: &usize| moments[id].time().ms();
+        if self.revision != Some(revision) {
+            self.ids.clear();
+            self.ids.extend(0..moments.len());
+            self.ids.sort_by(|a, b| time(a).total_cmp(&time(b)));
+            self.revision = Some(revision);
+        }
+        let first = self.ids.partition_point(|id| time(id) < start);
+        let rest = &self.ids[first..];
+        &rest[..rest.partition_point(|id| time(id) <= end)]
+    }
+}
+
 pub(crate) struct EditorViewState {
     pub(crate) view_revision: u64,
     pub(crate) zoom: f64,
@@ -262,6 +287,7 @@ pub(crate) struct EditorViewState {
     pub(crate) active_lane: usize,
     pub(crate) lane_selection: lane_selection::LaneSelection,
     pub(crate) song_object_selection: song_object_select::SongObjectSelection,
+    pub(crate) moment_order: Mutex<MomentOrder>,
     pub(crate) tick_overrides: slider_body::TickOverrideUndoLog,
     pub(crate) selection_volume_scope: SelectionVolumeScope,
     pub(crate) tools: ToolBox<HitKey>,
@@ -278,6 +304,9 @@ pub(crate) struct EditorViewState {
     pub(crate) drum_parts: (u64, HashMap<SampleIdentity, dawsu_hitsounding::model::DrumStrike>),
     pub(crate) drum_row_groups: Option<drum_view::DrumRowGroups>,
     pub(crate) drum_move_stroke: Option<drum_editing::DrumMoveStroke>,
+    pub(crate) cutoff: Option<crate::hit_tail::CutoffDraft>,
+    pub(crate) tail_focus: Option<(u64, usize)>,
+    pub(crate) hit_tail: Option<crate::hit_tail::HitTail>,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
     /// The session set aside while the pack maker uses the Sample Editor.
     pub(crate) sample_editor_aside: Option<Box<sample_editor::SampleEditorState>>,
@@ -326,6 +355,8 @@ pub(crate) struct RecoveryState {
 }
 
 pub(crate) struct KeysoundState {
+    pub(crate) reference: keysound_session::reference::State,
+    pub(crate) assigned_preview: Option<keysound_session::performance::Preview>,
     pub(crate) keysounds: dawsu_keysounding::KeysoundProject,
     pub(crate) keysound_history: keysound_session::KeysoundUndoHistory,
     pub(crate) keysounds_playback: bool,

@@ -133,7 +133,7 @@ impl Application {
             }
             document.composer.history.go_to(position);
             let to = document.composer.history.position();
-            document.composer.selected.clear();
+            document.composer.follow_fills_after_jump(from, to);
             jump = Some((from, to));
         }
         if let Some((from, to)) = jump {

@@ -98,6 +98,8 @@ const CUE_CLIP_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// Which offline synthesizer produces a cached playback cue clip.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ClipSource {
+    SampleGroup { path: PathBuf, preset: usize, notes: Vec<(u8, u8, u32, u32)> },
+    Played { frames: u32, pizzicato: bool },
     Synth,
     SoundFont { path: PathBuf, preset_index: usize },
 }
@@ -174,7 +176,7 @@ impl CueClipCache {
     /// Whether there are clips of the SF2 or SFZ file at `path`.
     pub(crate) fn plays(&self, path: &std::path::Path) -> bool {
         let mut keys = self.clips.keys().chain(self.pending.keys());
-        keys.any(|key| matches!(&key.source, ClipSource::SoundFont { path: own, .. } if own == path))
+        keys.any(|key| matches!(&key.source, ClipSource::SoundFont { path: own, .. }|ClipSource::SampleGroup{path:own,..} if own == path))
     }
 
     /// Drops every clip, and the next poll asks for them again.
@@ -239,6 +241,25 @@ impl CueClipCache {
             let mut decoded = crate::keysound_session::DecodedSamples::default();
             for key in work {
                 let clip = match &key.source {
+                    ClipSource::SampleGroup { path, preset, notes } => {
+                        let inst = preloaded_sf.get(path).cloned().or_else(|| SampleInstrument::load(path).ok().map(Arc::new));
+                        let voices = notes
+                            .iter()
+                            .map(|&(pitch, velocity, offset, duration)| dawsu_keysounding::performance::Voice {
+                                pitch,
+                                velocity,
+                                offset_ms: f64::from(offset) / 48.,
+                                duration_ms: f64::from(duration) / 48.,
+                                pizzicato: false,
+                            })
+                            .collect::<Vec<_>>();
+                        let Some(samples) = inst.and_then(|i| crate::keysound_session::performance::sample_voices(&i, *preset, &voices, &mut decoded).ok())
+                        else {
+                            continue;
+                        };
+                        Arc::new(AudioClip { samples, channels: 2, sample_rate: 48000 })
+                    }
+                    ClipSource::Played { frames, pizzicato } => crate::keysound_session::performance::live_clip(key.pitch, *frames, *pizzicato),
                     ClipSource::Synth => crate::keysound_session::synth_note_clip(key.pitch, 127, f64::from(key.len_ms)),
                     ClipSource::SoundFont { path, preset_index } => {
                         let inst = preloaded_sf.get(path).cloned().or_else(|| {
@@ -321,6 +342,9 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
     cache.start_build();
     let mut cues = Vec::new();
     let mut preloaded_sf: HashMap<PathBuf, Arc<SampleInstrument>> = HashMap::new();
+    let document = &app.keysound.keysounds.document;
+    let assignments = document.assignments.iter().flat_map(|a| a.voices.iter().map(move |&v| ((a.track_id, v), a))).collect::<HashMap<_, _>>();
+    let valid = crate::keysound_session::reference::file(app).is_ok_and(|map| document.validate_performance(map).is_ok());
     for track in &app.keysound.keysounds.document.tracks {
         if !is_track_audible(&app.keysound.keysounds.document, track.id) || app.keysound.keysound_vst.has_live_track(track.id) {
             continue;
@@ -340,16 +364,59 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             .unwrap_or(ClipSource::Synth);
         // A note released under the sustain pedal rings until pedal up, as in the bounce.
         let sounding_ends = track.sounding_ends_ms();
+        let by_voice = track.notes.iter().enumerate().filter_map(|(i, n)| n.voice_id.map(|v| (v, (i, n)))).collect::<HashMap<_, _>>();
         for (note_index, note) in track.notes.iter().enumerate() {
             if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
                 continue;
             }
-            let start_ms = note.start_ms.max(0.0);
+            let doc = &app.keysound.keysounds.document;
+            let assignment = note.voice_id.and_then(|v| assignments.get(&(track.id, v)).copied());
+            if assignment.is_some() && !valid {
+                continue;
+            }
+            if let Some(a) = assignment
+                && track.instrument.soundfont_path.is_some()
+            {
+                if a.voices.first().copied() != note.voice_id {
+                    continue;
+                }
+                let ClipSource::SoundFont { path, preset_index } = &source else { continue };
+                let notes = a
+                    .voices
+                    .iter()
+                    .filter_map(|id| by_voice.get(id).copied())
+                    .map(|(i, n)| {
+                        let offset = if a.keep_timing { n.start_ms - a.anchor_ms } else { 0. };
+                        (
+                            n.pitch,
+                            n.velocity,
+                            crate::keysound_session::performance::frames(offset),
+                            crate::keysound_session::performance::frames(sounding_ends[i] - n.start_ms),
+                        )
+                    })
+                    .collect();
+                let source = ClipSource::SampleGroup { path: path.clone(), preset: *preset_index, notes };
+                if let Some(clip) = cache.get(source, note.pitch, 0) {
+                    cues.push(ScheduledSound { at_ms: a.target.time_ms, end_ms: None, clip, gain: 0.8, strip_id: STRIP_HITSOUNDS, shape: Default::default() });
+                }
+                continue;
+            }
+            let start_ms = assignment.map_or(note.start_ms, |a| a.target.time_ms + if a.keep_timing { note.start_ms - a.anchor_ms } else { 0. }).max(0.0);
             let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
-            let dur_ms = (end_ms - start_ms).clamp(40.0, CUE_MAX_MS);
+            let played = dawsu_keysounding::performance::supported(track) && (assignment.is_some() || doc.styles.iter().any(|s| s.track_id == track.id));
+            let source = if played {
+                ClipSource::Played {
+                    frames: crate::keysound_session::performance::frames(end_ms - note.start_ms),
+                    pizzicato: doc.pizzicato(track.id, note.start_ms),
+                }
+            } else {
+                source.clone()
+            };
+            let dur_ms = (end_ms - note.start_ms).clamp(40.0, CUE_MAX_MS);
             let dur_bucket = cue_bucket_ms(dur_ms);
             let Some(clip) = cache.get(source.clone(), note.pitch, dur_bucket) else { continue };
-            let gain = note_loudness(note.velocity, matches!(source, ClipSource::SoundFont { .. })) * 0.8;
+            let gain =
+                if played { f32::from(note.velocity) / 127. } else { note_loudness(note.velocity, matches!(source, ClipSource::SoundFont { .. })) } * 0.8;
             cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS, shape: Default::default() });
         }
     }

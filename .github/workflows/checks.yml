@@ -58,6 +58,9 @@ jobs:
           - os: ubuntu-22.04
             name: Checks on Linux
             part: checks
+          - os: ubuntu-24.04
+            name: PipeWire audio on Linux
+            part: pipewire
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -93,6 +96,9 @@ jobs:
             clang \
             lld \
             cmake
+          if [ "${{ matrix.part }}" = pipewire ]; then
+            sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev
+          fi
           libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang.so' 2>/dev/null | head -n1)"
           if [ -z "$libclang_path" ]; then
             libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang*.so*' 2>/dev/null | head -n1)"
@@ -181,6 +187,10 @@ jobs:
       - name: Rust workspace tests
         if: ${{ !cancelled() && matrix.part == 'tests' }}
         run: cargo nextest run --workspace --locked --no-fail-fast ${{ matrix.slice }}
+
+      - name: PipeWire audio tests
+        if: ${{ !cancelled() && matrix.part == 'pipewire' }}
+        run: cargo nextest run -p dawsu-audio --features pipewire --locked
 
       - name: Editor build
         if: ${{ !cancelled() && matrix.part == 'checks' }}

@@ -52,7 +52,7 @@ fn seeking_into_overlapping_and_looped_samples_reconstructs_active_audio() {
 
 #[test]
 fn a_cut_stops_a_sound_and_the_sides_have_their_own_gain() {
-    let shape = Shape { sides: [1.0, 0.6], cut_ms: Some(3.0) };
+    let shape = Shape { sides: [1.0, 0.6], cut_ms: Some(3.0), choke_frames: None };
     let cue = |end_ms| ScheduledSound { at_ms: 1.0, end_ms, clip: clip(vec![0.5; 10]), gain: 1.0, strip_id: 0, shape };
     let render = |cue: ScheduledSound, from: f64, frames: usize, channels: usize| {
         let mut m = Mixer::new(1000);

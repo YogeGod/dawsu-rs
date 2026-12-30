@@ -3,6 +3,9 @@
 pub mod cleanup;
 pub mod dynamics;
 pub mod eq;
+pub mod hit_tail;
+#[cfg(test)]
+mod hit_tail_tests;
 pub mod layer;
 pub mod pitch_time;
 pub mod recipe;

@@ -145,7 +145,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "locatorsToSelection", label: "Locators to selection", command: Some("locatorsToSelection") },
             Row::Item { id: "playLocatorRange", label: "Play locator range", command: Some("playLocatorRange") },
             Row::Separator,
-            Row::Item { id: "speed", label: "Speed · pitch stays the same", command: None },
+            Row::Item { id: "speed", label: "Speed", command: None },
             Row::Separator,
             Row::Item { id: "muteSong", label: "Mute song", command: None },
             Row::Item { id: "skinSoundsOnly", label: "Skin sounds only", command: None },

@@ -117,7 +117,7 @@ pub(crate) fn write(
             return Err("The mapset folder changed in the meantime. Try again.".into());
         }
         strict(data, root)?;
-        for mix in &plan.mixes {
+        for mix in plan.export_samples() {
             let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid mix filename")?.to_ascii_lowercase();
             payload.active_sample_names.insert(name.clone());
             // Reuse keeps a file active but does not transfer ownership from the mapper.

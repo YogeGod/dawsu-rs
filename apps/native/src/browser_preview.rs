@@ -10,6 +10,7 @@ pub enum PreviewAction {
     PlayOrRestart,
     ToggleAutoPlay,
     ToggleSimilar,
+    StartAttack,
     EditSample,
     Select,
     Import,
@@ -375,6 +376,9 @@ fn card(
                 .clicked()
                 {
                     action = Some(PreviewAction::ToggleSimilar);
+                }
+                if crate::controls::add_enabled(ui, footer.file.is_some(), egui::Button::new("Same attack, shorter tail")).clicked() {
+                    action = Some(PreviewAction::StartAttack);
                 }
                 if let Some(fav) = footer.favorite
                     && crate::controls::add_enabled(ui, footer.file.is_some(), egui::Button::selectable(fav, "Favorite")).clicked()

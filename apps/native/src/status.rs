@@ -231,6 +231,27 @@ pub(crate) fn skin_sounds_sign(ui: &mut egui::Ui, app: &Application) -> bool {
             .clicked()
 }
 
+const SAMPLE_RATE_READ_ONLY: &str = "Change this setting in Hitsounds or Drums while editing the open difficulty.";
+const SAMPLE_RATE_TIP: &str = "Hitsounds speed up or slow down with the song. At 50% they last twice as long and sound an octave lower.";
+
+/// The Playback menu and the compact speed picker share the same two independent switches.
+pub(crate) fn speed_switches(ui: &mut egui::Ui, app: &mut Application, editing_map: bool) {
+    let enabled = !app.is_busy();
+    ui.separator();
+    let mut pitch = app.preferences().keep_pitch;
+    if crate::chrome::switch_row(ui, &mut pitch, "Keep song pitch", enabled).changed() {
+        app.set_keep_pitch(pitch);
+    }
+    let mut matched = app.samples_match_playback_rate();
+    if crate::chrome::switch_row(ui, &mut matched, "Samples match playback rate", editing_map && app.can_edit_sample_rate())
+        .on_hover_text(SAMPLE_RATE_TIP)
+        .on_disabled_hover_text(SAMPLE_RATE_READ_ONLY)
+        .changed()
+    {
+        app.set_samples_match_playback_rate(matched);
+    }
+}
+
 /// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
 /// Hitsounds/Drums Alt+K mode: an accent chip shows while it is on, and a click ends it.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, musical_typing: &mut bool) -> Option<Ask> {
@@ -314,7 +335,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             .min_size(egui::vec2(0.0, 22.0))
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
+                    let speed_tip = if keep_pitch { "Playback speed (song pitch preserved)" } else { "Playback speed (song pitch follows speed)" };
                     if compact {
                         let label = format!("{}%", (speed * 100.).round());
                         ui.menu_button(label, |ui| {
@@ -330,9 +351,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     ui.close();
                                 }
                             }
-                            if crate::controls::add_enabled(ui, !busy, egui::Button::selectable(keep_pitch, "Keep pitch")).clicked() {
-                                app.set_keep_pitch(!keep_pitch);
-                            }
+                            speed_switches(ui, app, true);
                         })
                         .response
                         .on_hover_text(speed_tip);
@@ -349,6 +368,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         ui.add_space(2.0);
                         if crate::controls::add_enabled(ui, !busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
                             app.set_keep_pitch(!keep_pitch);
+                        }
+                        let matched = app.samples_match_playback_rate();
+                        if crate::controls::add_enabled(ui, app.can_edit_sample_rate(), small("Match samples".into(), matched))
+                            .on_hover_text(SAMPLE_RATE_TIP)
+                            .on_disabled_hover_text(SAMPLE_RATE_READ_ONLY)
+                            .clicked()
+                        {
+                            app.set_samples_match_playback_rate(!matched);
                         }
                     }
                     ui.spacing_mut().item_spacing.x = 8.0;

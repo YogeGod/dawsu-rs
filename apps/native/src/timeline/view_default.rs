@@ -1,0 +1,48 @@
+use super::{RenderCache, View};
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            start_ms: 0.0,
+            ms_per_px: 5.0,
+            pressing: false,
+            last_pointer: None,
+            press_at: None,
+            last_row: None,
+            press_slot: None,
+            mixer: false,
+            mixer_expanded: false,
+            mixer_rect: None,
+            snap_group: None,
+            row_scroll: 0.0,
+            middle_panning: false,
+            card: Default::default(),
+            show_waveform: true,
+            sound_first: false,
+            header_rects: Vec::new(),
+            press_right: false,
+            volume_stroke: false,
+            vol_handles: Default::default(),
+            volume_line: Default::default(),
+            last_lane_click: None,
+            drop_geom: Default::default(),
+            lane_reorder: None,
+            folder_drag: None,
+            song_height: crate::timeline_ux::SONG_H_DEFAULT,
+            song_resizing: false,
+            ruler_scrubbing: false,
+            last_scrub_ms: None,
+            ruler_axis: Default::default(),
+            cycle_drag: None,
+            zero_rect_retried: false,
+            center_on_playhead: false,
+            zoom_steps: 0,
+            slider_lanes: Default::default(),
+            selected_song_points: Default::default(),
+            clicked_slider_part: None,
+            cache: RenderCache::default(),
+            motion: Default::default(),
+            sizes: Default::default(),
+        }
+    }
+}

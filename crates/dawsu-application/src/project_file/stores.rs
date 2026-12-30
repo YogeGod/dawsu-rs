@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 /// Folders and files of the data folder that a project file does not hold, and why.
 #[cfg(test)]
 pub(super) const NOT_PACKED: &[(&str, &str)] = &[
+    ("local-notes", "private modding feedback and reminders belong only to this computer"),
     ("pending-names", "made again when the map opens"),
     ("sessions", "made again when the map opens"),
     ("mapset-locks", "made again when the map opens"),

@@ -6,19 +6,30 @@ mod dispatch_notes;
 mod dispatch_tracks;
 #[cfg(test)]
 mod generation_tests;
+mod guard;
 mod history;
+pub(crate) mod performance;
+#[cfg(test)]
+mod performance_listen;
+#[cfg(test)]
+mod performance_tests;
 mod persistence;
 #[cfg(test)]
 mod plug_in_tests;
 #[cfg(test)]
 mod recording_tests;
+pub(crate) mod reference;
 mod render;
 mod replace;
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]
+mod review406_tests;
+#[cfg(test)]
 mod soundfont_tests;
 mod staged;
+#[cfg(test)]
+mod version_tests;
 
 use crate::Application;
 use crate::pending::{Ledger, PendingSample};
@@ -68,10 +79,10 @@ pub(crate) fn summary(app: &mut Application) -> Value {
         .or_else(|| app.keysound.keysounds.document.tracks.first().map(|t| t.id));
     app.keysound.keysound_history.active_track_id = active_id;
     // Which notes Generate would place on an object, so the roll can show the rest as left out.
-    let synced =
-        app.doc_session.document.as_ref().map(|d| sync_flags(&app.keysound.keysounds.document, &d.file, &ExportSettings::default())).unwrap_or_default();
-    let chord_conflicts = app.doc_session.document.as_ref().map(|d| detect_chords(&app.keysound.keysounds.document, &d.file, 10.0)).unwrap_or_default();
+    let synced = reference::file(app).map(|file| sync_flags(&app.keysound.keysounds.document, file, &ExportSettings::default())).unwrap_or_default();
+    let chord_conflicts = reference::file(app).map(|file| detect_chords(&app.keysound.keysounds.document, file, 10.0)).unwrap_or_default();
     json!({
+        "performance": performance::summary(app,active_id),
         "targetDifficulty": app.keysound.keysounds.target_difficulty,
         "sidecarAvailable": app.plugins.vst3.is_sidecar_available(),
         "revision": app.keysound.keysound_history.revision,
@@ -148,6 +159,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
     let track_id = payload.get("trackId").and_then(|v| v.as_u64());
 
     let mutating = crate::keysound_edit::is_edit_action(kind)
+        || matches!(kind, "performance" | "clear_reference")
         || matches!(
             kind,
             "add_track"
@@ -178,6 +190,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 | "set_soundfont_preset"
                 | "clear_instrument"
         );
+    if (mutating || matches!(kind, "undo" | "redo" | "load_dawsuks")) && app.jobs.async_jobs.keysound_write.is_some() {
+        return Err("Finish writing Keysounds before editing.".into());
+    }
     let stops_a_plug_in = matches!(kind, "load_soundfont" | "clear_instrument" | "delete_track")
         && track_id.is_some_and(|id| app.keysound.keysound_history.track_instances.contains_key(&id));
     if stops_a_plug_in {
@@ -189,6 +204,14 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
 
     match kind {
         "view" => {}
+        "list_references" => return reference::list(app, payload["cancel"] == true),
+        "poll_key_waveform" => return performance::poll_waveform(app),
+        "choose_reference" => reference::request(app, payload["name"].as_str().ok_or("Choose a sibling.")?, None)?,
+        "clear_reference" => {
+            app.keysound.keysounds.document.reference = None;
+            app.keysound.reference = Default::default();
+        }
+        "performance" | "hear_performance" => performance::handle(app, payload, track_id.ok_or("Select a track.")?)?,
         "live_note_on" | "live_note_off" | "live_all_notes_off" => {
             app.handle_live_action(kind, payload)?;
             return Ok(json!({ "ok": true }));
@@ -199,6 +222,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "select_track" => {
             if app.keysound.keysound_history.active_track_id != track_id {
+                app.jobs.async_jobs.keysounds_preview_rx = None;
+                app.keysound.assigned_preview = None;
+                if let Some(audio) = app.playback.audio.as_ref() {
+                    audio.stop_auditions();
+                }
                 app.keysound.keysound_history.active_track_id = track_id;
                 app.keysound.keysound_history.revision = app.keysound.keysound_history.revision.saturating_add(1);
                 app.bump_view_revision();
@@ -244,8 +272,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
     if let Some(before) = snapshot_before
         && app.keysound.keysounds.document != before
     {
+        app.jobs.async_jobs.keysounds_preview_rx = None;
         app.keysound.keysound_history.record(before);
-        crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
+        crate::keysound_ops::on_document_changed(app, matches!(kind, "performance" | "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
         app.bump_view_revision();
     } else if matches!(kind, "load_soundfont" | "set_soundfont_preset" | "clear_instrument" | "sync_to_objects") {
         app.bump_view_revision();

@@ -112,6 +112,8 @@ fn write_entries(
     let (mut listed, mut sounds) = (Vec::new(), BTreeSet::new());
     let mut made = created::proven(request.roots.data, folder, &hashes, working::is_inside(request.roots.data, folder));
     let mut has_picked_drums = false;
+    let mut has_rules = false;
+    let mut has_performance = false;
     for (n, name) in difficulties.into_iter().enumerate() {
         let path = folder.join(name);
         let reading = |what: &str, error: String| format!("{what} of {name} could not be read, so nothing was saved: {error}");
@@ -120,6 +122,7 @@ fn write_entries(
         let project = Project::load(request.roots.projects, request.roots.legacy, &path).map_err(|e| reading("The session", e))?;
         if project.has_saved_file {
             let mut settings = project.settings;
+            has_rules |= settings.has_stop_rules();
             has_picked_drums |= settings.silent_rows.is_some();
             sounds.extend(settings.pending_samples.iter().flatten().map(|PendingSample { name, sha256 }| (sha256.to_ascii_lowercase(), name.clone())));
             cleaner.session(&mut settings);
@@ -137,6 +140,7 @@ fn write_entries(
         if let Some(bytes) = bytes {
             let json = String::from_utf8(bytes).map_err(|e| reading("The keysound project", e.to_string()))?;
             let mut keysounds = KeysoundProject::from_json(&json).map_err(|e| reading("The keysound project", e.to_string()))?;
+            has_performance |= keysounds.document.has_performance_edits();
             cleaner.keysounds(&mut keysounds);
             let entry_name = format!("data/keysounds/{n}.dawsuks");
             writer.add_bytes(&entry_name, keysounds.to_json().map_err(|e| e.to_string())?.as_bytes()).map_err(text)?;
@@ -185,9 +189,17 @@ fn write_entries(
         places: needed.places,
         missing_sounds,
     };
-    let needs_newest = has_picked_drums || !empty_folders.is_empty() || listed.iter().any(|entry| entry.created.is_some());
+    let needs_second = has_picked_drums || !empty_folders.is_empty() || listed.iter().any(|entry| entry.created.is_some());
     let manifest = Manifest {
-        format: if needs_newest { FORMAT } else { FIRST_FORMAT },
+        format: if has_rules {
+            FORMAT
+        } else if has_performance {
+            super::PERFORMANCE_FORMAT
+        } else if needs_second {
+            super::SECOND_FORMAT
+        } else {
+            FIRST_FORMAT
+        },
         dawsu_version: env!("CARGO_PKG_VERSION").into(),
         project_id: packed.origin.project_id.clone(),
         save_id: packed.save_id.clone(),
@@ -261,17 +273,29 @@ impl Finished {
     /// the target stays as it is.
     pub(crate) fn put_in_place(&self, expected: &Expected, backups: &Path) -> Result<WriteOutcome, String> {
         let target = &self.target;
-        let is_current = || match expected {
-            Expected::Anything => Ok(true),
-            Expected::Save(id) => match target.try_exists() {
-                // The file was moved or deleted meanwhile: there is nothing to write over.
-                Ok(false) => Ok(true),
-                Ok(true) => super::save_id(target).map(|now| now == *id).or(Ok(false)),
-                Err(e) => Err(io::Error::other(e)),
-            },
+        let is_current = || {
+            match std::fs::metadata(target) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+                Err(e) => return Err(e),
+                Ok(meta) if meta.len() == 0 && matches!(expected, Expected::Anything) => return Ok(true),
+                Ok(_) => {}
+            }
+            let checked = replaceable_save(target);
+            match expected {
+                Expected::Anything => checked.map(|_| true).map_err(io::Error::other),
+                Expected::Save(id) => Ok(checked.is_ok_and(|now| now == *id)),
+            }
         };
         safe_write::publish(&self.temp, target, &is_current, &BackupPolicy::new(backups, KEPT_VERSIONS)).map_err(|e| e.to_string())
     }
+}
+
+/// Reuse Open's checks so Save As cannot overwrite a damaged session or a newer embedded record.
+fn replaceable_save(target: &Path) -> Result<String, String> {
+    let mut archive = ProjectArchive::open(target, OszLimits::default()).map_err(text)?;
+    super::open::inspect(&mut archive, &|| false)
+        .map(|summary| summary.save_id)
+        .map_err(|error| error.replacen("This project", &target.file_name().unwrap_or_default().to_string_lossy(), 1))
 }
 
 /// Packs into a new file beside `target`, which stays as it is.

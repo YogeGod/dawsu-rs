@@ -44,6 +44,7 @@ pub struct DragContext<'a> {
 /// What a row shows besides its file: facets, favorites, thumbnails, and optional drum-lane display names.
 #[derive(Clone, Copy)]
 pub struct RowData<'a> {
+    pub attack: Option<(&'a dawsu_application::desktop_services::attack::AttackQuery, &'a dawsu_application::desktop_services::attack::AttackReport)>,
     pub adding: bool,
     pub facets: &'a FacetIndex,
     pub tags: &'a HashMap<String, FileTags>,
@@ -75,6 +76,7 @@ pub enum TableEvent {
     },
     /// Right-click menu (Mapset location only): ask to delete the row / selection from the mapset.
     DeleteMapset(usize),
+    FindUses(usize),
 }
 
 pub struct TableState<'a> {
@@ -182,6 +184,15 @@ pub fn show(
     ui.horizontal(|ui| {
         ui.set_height(22.0);
         ui.spacing_mut().item_spacing.x = 4.0;
+        if state.data.attack.is_some() {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 20.), Sense::hover());
+            let y = rect.center().y;
+            let x = rect.left() + if state.wide { STAR_COL_W + 8. } else { 6. };
+            text_at(ui, "Best first".into(), crate::theme::semibold(11.), p.accent_text(), x, y, rect.right() - x - 112., false);
+            text_at(ui, "Audible".into(), FontId::proportional(11.), p.muted, rect.right() - 108., y, 52., true);
+            text_at(ui, "Match".into(), FontId::proportional(11.), p.muted, rect.right() - 50., y, 42., true);
+            return;
+        }
         let name_w = if state.wide {
             ui.add_space(lead_w - 4.);
             name_w
@@ -238,7 +249,6 @@ pub fn show(
     if *state.to_top {
         scroll = scroll.vertical_scroll_offset(0.0);
     }
-    let layout = RowLayout { name_w, wave_w, wide: state.wide };
 
     let output = ui
         .scope(|ui| {
@@ -252,8 +262,17 @@ pub fn show(
                     let Some(entry) = entries.get(row.entry_index) else { continue };
                     let selected = state.selected_keys.iter().any(|k| k == &entry.rel_path) || state.selected_key == Some(entry.rel_path.as_str());
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
-                    let (resp, star_clicked) =
-                        sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected, state.selected_key == Some(entry.rel_path.as_str()));
+                    let (resp, star_clicked) = sample_table_row(
+                        ui,
+                        table_id,
+                        entry,
+                        row,
+                        &state.data,
+                        RowLayout { name_w, wave_w, wide: state.wide, best: idx == 0 },
+                        row_h,
+                        selected,
+                        state.selected_key == Some(entry.rel_path.as_str()),
+                    );
                     // Route delivered keys by the same widget focus as egui buttons. Native
                     // window activation can arrive after the focused row receives Enter.
                     let mut has_focus = ui.memory(|m| m.has_focus(resp.id));
@@ -284,6 +303,8 @@ pub fn show(
                     resp.context_menu(|ui| menu_action = tag_menu(ui, table_id, entry, &state.data, state.is_mapset, state.keysounds));
                     if let Some(RowMenuAction::SetTag(tag, on)) = menu_action {
                         event = Some(TableEvent::SetTag { idx, tag, on });
+                    } else if matches!(menu_action, Some(RowMenuAction::FindUses)) {
+                        event = Some(TableEvent::FindUses(idx));
                     } else if matches!(menu_action, Some(RowMenuAction::DeleteMapset)) {
                         event = Some(TableEvent::DeleteMapset(idx));
                     } else if star_clicked {
@@ -348,6 +369,7 @@ pub fn show(
 }
 
 enum RowMenuAction {
+    FindUses,
     SetTag(String, bool),
     DeleteMapset,
 }
@@ -356,6 +378,11 @@ enum RowMenuAction {
 /// tags, a Remove button for each tag the row has, and (in Mapset only) "Delete from mapset…".
 fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>, is_mapset: bool, keysounds: bool) -> Option<RowMenuAction> {
     let draft_id = table_id.with("tag-draft");
+    if ui.button("Find where I used this sound").clicked() {
+        ui.close();
+        return Some(RowMenuAction::FindUses);
+    }
+    ui.separator();
     let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
     let mut out = None;
     let title = ui.label(RichText::new("Add tag").strong());
@@ -480,6 +507,7 @@ fn row_id(table_id: egui::Id, key: &str) -> egui::Id {
 
 #[derive(Clone, Copy)]
 struct RowLayout {
+    best: bool,
     name_w: f32,
     wave_w: f32,
     wide: bool,
@@ -558,10 +586,6 @@ fn sample_table_row(
         x += STAR_COL_W + 4.0;
     }
 
-    let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
-    if l.wide {
-        ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
-    }
     let thumb = data.thumbs.and_then(|(cache, root)| {
         let got = cache.get(root, entry);
         if got.is_none() && entry.size_bytes > 0 {
@@ -570,80 +594,115 @@ fn sample_table_row(
         got
     });
     let late = thumb.as_ref().and_then(|t| late_label(t.attack));
-    match &thumb {
-        Some(t) => paint_wave(ui.painter(), wave_rect.shrink2(egui::vec2(2.0, 1.0)), &t.wave, tint, 1.0),
-        None => {
-            let mid = wave_rect.center().y;
-            ui.painter().line_segment([egui::pos2(wave_rect.left() + 2.0, mid), egui::pos2(wave_rect.right() - 2.0, mid)], Stroke::new(1.0, p.border));
-        }
-    }
-    x += l.wave_w + 6.0;
-
     // Name, and the pack (with the slot in the docked tab) under it.
     let pack = facets.and_then(|f| data.facets.packs.get(f.pack));
     let slot = facets.and_then(|f| f.slot).map(|s| s.label());
     let drum_label = data.display_names.get(&entry.rel_path).map(String::as_str);
     let lane = data.lane_names.map(|names| names.get(&entry.rel_path).map_or("Unused here", String::as_str).to_owned());
     let name_color = if selected { p.text } else { p.secondary };
-    if l.wide {
-        text_at(ui, drum_label.unwrap_or(&entry.file_name).to_owned(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
-        let sub = match (&lane, drum_label) {
-            (_, Some(_)) => entry.file_name.clone(),
-            (Some(lane), _) => lane.clone(),
-            _ => pack.map_or_else(String::new, |p| p.name.clone()),
+    if let Some((request, report)) = data.attack {
+        let duration = report.matches.get(&row.entry_index);
+        let y = rect.center().y;
+        let end = rect.right() - 112.;
+        let wave_w = ((end - x - 64.) * 0.45).clamp(0., 160.);
+        let name_w = end - x - wave_w - 4.;
+        let font = if l.best || primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
+        text_at(ui, drum_label.unwrap_or(&entry.file_name).to_owned(), font, name_color, x, y - if l.wide { 7. } else { 0. }, name_w, false);
+        if l.wide {
+            let sub = if drum_label.is_some() { entry.file_name.as_str() } else { lane.as_deref().unwrap_or_else(|| pack.map_or("", |p| p.name.as_str())) };
+            text_at(ui, sub.to_owned(), FontId::proportional(10.5), side, x, y + 7., name_w, false);
+        }
+        if let Some(wave) = duration.filter(|_| wave_w >= 20.) {
+            let plot = egui::Rect::from_min_size(egui::pos2(end - wave_w, rect.top() + 5.), egui::vec2(wave_w, row_h - 10.));
+            crate::browser::attack::waveform(ui, plot, wave, request, false);
+        }
+        // Keep both measurements inside the actual scroll viewport, even with a scrollbar.
+        let mut cells = ui.new_child(
+            egui::UiBuilder::new().max_rect(rect.with_min_x(end).with_max_x(rect.right() - 8.)).layout(egui::Layout::right_to_left(egui::Align::Center)),
+        );
+        cells.spacing_mut().item_spacing.x = 6.;
+        let color = if l.best { crate::schemes::text_on(p.play, if selected { picked } else { p.panel }) } else { name_color };
+        let score = row.similarity.map_or_else(|| "—".into(), |v| format!("{:.0}%", f64::from(v) * 100.));
+        let time = duration.map_or_else(|| "—".into(), |w| format!("{:.0} ms", w.duration_ms));
+        for (text, width, tint) in [(score, 42., color), (time, 52., name_color)] {
+            let label = egui::Label::new(RichText::new(text).font(FontId::monospace(11.)).color(tint)).selectable(false).sense(Sense::hover());
+            cells.allocate_ui_with_layout(egui::vec2(width, row_h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.set_min_width(width);
+                ui.add(label);
+            });
+        }
+    } else {
+        let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
+        if l.wide {
+            ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
+        }
+        if let Some(t) = &thumb {
+            paint_wave(ui.painter(), wave_rect.shrink2(egui::vec2(2.0, 1.0)), &t.wave, tint, 1.0);
+        } else {
+            let mid = wave_rect.center().y;
+            ui.painter().line_segment([egui::pos2(wave_rect.left() + 2.0, mid), egui::pos2(wave_rect.right() - 2.0, mid)], Stroke::new(1.0, p.border));
+        }
+        x += l.wave_w + 6.0;
+
+        if l.wide {
+            text_at(ui, drum_label.unwrap_or(&entry.file_name).to_owned(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
+            let sub = match (&lane, drum_label) {
+                (_, Some(_)) => entry.file_name.clone(),
+                (Some(lane), _) => lane.clone(),
+                _ => pack.map_or_else(String::new, |p| p.name.clone()),
+            };
+            text_at(ui, sub, FontId::proportional(10.5), side, x, rect.center().y + 7., l.name_w, false);
+        } else {
+            let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
+            let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
+            let titled = drum_label.filter(|_| entry.title.is_some()).map(|name| format!("{name} - {}", entry.file_name));
+            let label = titled.as_deref().or(drum_label).or(short.as_deref()).unwrap_or(&entry.file_name);
+            let name = crate::browser_preview::fit(ui, label, &font, l.name_w);
+            let lane = lane.as_ref().filter(|_| drum_label.is_none() && row_h >= ROW_HEIGHT);
+            text_at(ui, name, font, name_color, x, rect.center().y - if lane.is_some() { 6. } else { 0. }, l.name_w, false);
+            if let Some(lane) = lane {
+                let small = FontId::proportional(10.);
+                text_at(ui, crate::browser_preview::fit(ui, lane, &small, l.name_w), small, side, x, rect.center().y + 7., l.name_w, false);
+            }
+        }
+        x += l.name_w + 4.0;
+
+        // Role badge: filled for a sure role, outlined when the pack says "listen to check" or the
+        // name is only a guess.
+        let sure = facets.is_some_and(|f| f.role_source == RoleSource::Pack);
+        if l.wide {
+            let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
+            if sure {
+                ui.painter().rect_filled(badge, crate::theme::radius_round(badge), tint.gamma_multiply(0.25));
+            }
+            ui.painter().rect_stroke(badge, crate::theme::radius_round(badge), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
+            text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
+            x += ROLE_COL_W + 4.0;
+        }
+
+        if l.wide {
+            text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), side, x, rect.center().y, SLOT_COL_W, false);
+            x += SLOT_COL_W + 4.0;
+            text_at(ui, late.clone().unwrap_or_default(), FontId::monospace(10.5), p.warning, x, rect.center().y, LATE_COL_W, true);
+            x += LATE_COL_W + 4.0;
+        }
+        let len_text = match row.similarity {
+            Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
+            None => format_compact_duration(entry.duration_ms),
         };
-        text_at(ui, sub, FontId::proportional(10.5), side, x, rect.center().y + 7., l.name_w, false);
-    } else {
-        let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
-        let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
-        let titled = drum_label.filter(|_| entry.title.is_some()).map(|name| format!("{name} - {}", entry.file_name));
-        let label = titled.as_deref().or(drum_label).or(short.as_deref()).unwrap_or(&entry.file_name);
-        let name = crate::browser_preview::fit(ui, label, &font, l.name_w);
-        let lane = lane.as_ref().filter(|_| drum_label.is_none() && row_h >= ROW_HEIGHT);
-        text_at(ui, name, font, name_color, x, rect.center().y - if lane.is_some() { 6. } else { 0. }, l.name_w, false);
-        if let Some(lane) = lane {
-            let small = FontId::proportional(10.);
-            text_at(ui, crate::browser_preview::fit(ui, lane, &small, l.name_w), small, side, x, rect.center().y + 7., l.name_w, false);
+        let len_color = if selected {
+            p.accent_text_on(picked)
+        } else if !l.wide && late.is_some() {
+            p.muted.lerp_to_gamma(p.warning, 0.4)
+        } else {
+            p.muted
+        };
+        text_at(ui, len_text, FontId::monospace(10.5), len_color, x, rect.center().y, LENGTH_COL_W, true);
+        x += LENGTH_COL_W + 4.0;
+        if l.wide {
+            text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), side, x, rect.center().y, DATE_COL_W, true);
         }
     }
-    x += l.name_w + 4.0;
-
-    // Role badge: filled for a sure role, outlined when the pack says "listen to check" or the
-    // name is only a guess.
-    let sure = facets.is_some_and(|f| f.role_source == RoleSource::Pack);
-    if l.wide {
-        let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
-        if sure {
-            ui.painter().rect_filled(badge, crate::theme::radius_round(badge), tint.gamma_multiply(0.25));
-        }
-        ui.painter().rect_stroke(badge, crate::theme::radius_round(badge), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
-        text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
-        x += ROLE_COL_W + 4.0;
-    }
-
-    if l.wide {
-        text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), side, x, rect.center().y, SLOT_COL_W, false);
-        x += SLOT_COL_W + 4.0;
-        text_at(ui, late.clone().unwrap_or_default(), FontId::monospace(10.5), p.warning, x, rect.center().y, LATE_COL_W, true);
-        x += LATE_COL_W + 4.0;
-    }
-    let len_text = match row.similarity {
-        Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
-        None => format_compact_duration(entry.duration_ms),
-    };
-    let len_color = if selected {
-        p.accent_text_on(picked)
-    } else if !l.wide && late.is_some() {
-        p.muted.lerp_to_gamma(p.warning, 0.4)
-    } else {
-        p.muted
-    };
-    text_at(ui, len_text, FontId::monospace(10.5), len_color, x, rect.center().y, LENGTH_COL_W, true);
-    x += LENGTH_COL_W + 4.0;
-    if l.wide {
-        text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), side, x, rect.center().y, DATE_COL_W, true);
-    }
-
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, drum_label.unwrap_or(&entry.file_name)));
     let mut tip = match drum_label {
         Some(label) => format!("{label} ({})\n{}", entry.rel_path, role.label()),

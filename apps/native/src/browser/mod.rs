@@ -7,6 +7,7 @@
 //! a virtualized sortable list (`browser_table`) and the preview card (`browser_preview`).
 
 pub(crate) mod actions;
+pub(crate) mod attack;
 pub(crate) mod entry_ui;
 pub(crate) mod facets_ui;
 pub(crate) mod folders;
@@ -206,12 +207,14 @@ pub(crate) fn note_new_query(app: &mut Application, state: &mut Browser) {
 
 #[derive(Default)]
 pub struct Browser {
+    pub(crate) find_uses: Option<Result<PathBuf, String>>,
     pub location: MediaLocation,
     pub(crate) all_mapset_files: bool,
     /// Mapset location: list only the files the open difficulty does not play.
     pub(crate) unused_only: bool,
     pub(crate) editor_mode: crate::inspector::InspectorMode,
     pub query: MediaQuery,
+    pub(crate) attack: Option<dawsu_application::desktop_services::attack::AttackQuery>,
     /// Pack, role, slot, tag and favorite filters.
     pub filters: BrowserFilters,
     pub filters_open: bool,
@@ -285,6 +288,7 @@ impl Browser {
         self.selection_anchor = None;
         self.confirm_delete_mapset = None;
         self.query.similar_to = None;
+        self.attack = None;
         self.query.folder = None;
         self.filters.packs.clear();
         self.source = None;
@@ -364,7 +368,7 @@ fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sc
     note_new_query(app, state);
     let h = ui.available_height();
     // The largest stacked footer uses 274 points, plus a table and its 10-point gap.
-    let min_height = if state.confirm_delete_mapset.is_some() { 470. } else { 364. };
+    let min_height = if state.confirm_delete_mapset.is_some() { 470. } else { 364. } + if state.attack.is_some() { 190. } else { 0. };
     let mut draw = |ui: &mut egui::Ui| {
         let mut area = ui.available_rect_before_wrap();
         area.set_height(h.max(min_height));
@@ -383,7 +387,11 @@ fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&Sc
         let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::bottom_up(egui::Align::Min)));
         preview(&mut bottom, app, scene, state, if wide && h > 540. { 72. } else { 33. });
         show_delete_confirm_bar(&mut bottom, app, state);
-        let budget = (bottom.available_height() - 10.).max(80.);
+        let top = ui.cursor().top();
+        if state.attack.is_some() {
+            attack::controls(ui, app, state);
+        }
+        let budget = (bottom.available_height() - 10. - (ui.cursor().top() - top)).max(80.);
         if let Some(ev) = list(ui, app, scene, state, place, budget, wide) {
             actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
         }
@@ -486,6 +494,10 @@ pub(crate) fn list(
     let (source, cache) = (state.source.as_ref()?, state.query_cache.as_ref()?);
     let entries = source.entries.as_slice();
     let rows = cache.result.rows.as_slice();
+    if state.attack.is_some() && !state::rows_current(app, state) {
+        ui.allocate_ui(egui::vec2(ui.available_width(), budget), |ui| ui.spinner());
+        return None;
+    }
     if rows.is_empty() {
         let mut clear = false;
         let mut add_folder = false;
@@ -495,6 +507,8 @@ pub(crate) fn list(
                 format!("Indexing samples… ({})", place.scanned_count)
             } else if place.fp_scanning {
                 "Analyzing audio similarity…".into()
+            } else if state.attack.is_some() {
+                "No attack matches to show. Check the reference or raise Max.".into()
             } else if entries.is_empty() && unused {
                 "This difficulty plays every file here.".into()
             } else if entries.is_empty() && source.kit_only {
@@ -555,6 +569,7 @@ pub(crate) fn list(
             row_focused: focused,
             wide,
             data: RowData {
+                attack: state.attack.as_ref().zip(cache.attack.as_ref()),
                 adding,
                 facets: &source.facets,
                 tags: &cache.tags,

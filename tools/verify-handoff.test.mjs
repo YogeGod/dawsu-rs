@@ -176,7 +176,7 @@ test("Windows and Linux are the active test targets while macOS is paused", () =
   const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
   const checks = workflow("checks.yml");
   assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
-  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: windows-latest", "- os: windows-latest", "- os: ubuntu-22.04", "- os: ubuntu-22.04"]);
+  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: windows-latest", "- os: windows-latest", "- os: ubuntu-22.04", "- os: ubuntu-22.04", "- os: ubuntu-24.04"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
   assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
 });
@@ -213,11 +213,21 @@ test("Windows release validates portable only and propagates build failures", ()
     ["./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel"]);
 });
 
+test("Linux release jobs keep compiled dependencies separate by Ubuntu version", () => {
+  const cache = linuxRelease.split("uses: Swatinem/rust-cache@")[1]?.split("\n      - ")[0];
+  assert.ok(cache?.includes("key: ${{ matrix.os }}"));
+});
+
 test("Linux release is built where the Linux tests run, and started before it is kept", () => {
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
-  const system = linuxRelease.match(/^    runs-on: (ubuntu-\d+\.\d+)$/m)?.[1];
-  assert.ok(system, "a fixed Ubuntu: a newer one makes a program that older systems cannot start");
-  assert.match(checks, new RegExp(`^          - os: ${system}\\r?$`, "m"));
+  assert.match(linuxRelease, /^    runs-on: \$\{\{ matrix.os \}\}$/m);
+  assert.match(linuxRelease, /- os: ubuntu-22\.04\n +suffix: ""/);
+  assert.match(checks, /^          - os: ubuntu-22\.04\r?$/m);
+  assert.match(linuxRelease, /- os: ubuntu-24\.04\n +suffix: "-pipewire"/);
+  assert.match(checks, /- os: ubuntu-24\.04\s+name: .+\s+part: pipewire/);
+  assert.match(checks, /cargo nextest run -p dawsu-audio --features pipewire --locked/);
+  assert.match(linuxRelease, /libpipewire-0\.3-dev/);
+  assert.ok(linuxRelease.includes('name: dawsu-linux-x64${{ matrix.suffix }}'));
   const steps = ["cargo build --release", "bash tools/package-linux.sh", "./try/dawsu", "uses: actions/upload-artifact@"];
   assert.deepEqual(steps.map(step => linuxRelease.split(step).length - 1), [1, 1, 1, 1]);
   assert.deepEqual([...steps].sort((a, b) => linuxRelease.indexOf(a) - linuxRelease.indexOf(b)), steps);
@@ -415,7 +425,7 @@ test("GitHub runs every Rust step in full, so a narrowed local run is always com
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
   // The two Windows computers together run every test, and each step belongs to a part that a computer has.
   assert.deepEqual(checks.match(/slice: --partition .+/g), ["slice: --partition slice:1/2", "slice: --partition slice:2/2"]);
-  assert.deepEqual(new Set(checks.match(/(?<=matrix\.part == ')\w+/g)), new Set(["tests", "checks"]));
+  assert.deepEqual(new Set(checks.match(/(?<=matrix\.part == ')\w+/g)), new Set(["tests", "checks", "pipewire"]));
   for (const os of ["windows-latest", "ubuntu-22.04"])
     for (const part of ["tests", "checks"]) assert.match(checks, new RegExp(`- os: ${os}\\r?\\n            name: .+\\r?\\n            part: ${part}\\b`));
   for (const step of rustSteps({ nextest: true })) {
@@ -915,7 +925,9 @@ test("Linux release selects public feedback only for a beta", { skip: !bash && "
     mkdirSync(join(dir, "tools"));
     writeFileSync(join(dir, "tools", "package-linux.sh"), 'echo "pack $*"\n');
     const stubs = 'git() { echo abc123; }; cargo() { echo "cargo $* at $DAWSU_BUILD_COMMIT"; [ -z "$FAIL_BUILD" ]; }\n';
-    for (const [input, refType, refName, version, beta, fail] of [
+    for (const [input, refType, refName, version, beta, fail, suffix = ""] of [
+      ["", "tag", "v2.5.0-beta.2", "2.5.0-beta.2", true, false, "-pipewire"],
+      ["", "tag", "v2.5.0", "2.5.0", false, false, "-pipewire"],
       ["2.5.0-beta.1", "branch", "main", "2.5.0-beta.1", true],
       ["v2.5.0-beta.1", "branch", "main", "2.5.0-beta.1", true],
       ["", "tag", "v2.5.0-beta.2", "2.5.0-beta.2", true],
@@ -926,9 +938,9 @@ test("Linux release selects public feedback only for a beta", { skip: !bash && "
     ]) {
       const run = spawnSync(bash, ["--noprofile", "--norc", "-eo", "pipefail", "-c", stubs + step], {
         cwd: dir, encoding: "utf8",
-        env: { ...process.env, INPUT_VERSION: input, REF_TYPE: refType, REF_NAME: refName, FAIL_BUILD: fail ? "1" : "" },
+        env: { ...process.env, INPUT_VERSION: input, REF_TYPE: refType, REF_NAME: refName, FAIL_BUILD: fail ? "1" : "", LINUX_SUFFIX: suffix },
       });
-      const build = `cargo build --release -p dawsu-native --locked${beta ? " --features beta-helper" : ""} at abc123`;
+      const build = `cargo build --release -p dawsu-native --locked${beta ? " --features beta-helper" : ""}${suffix ? " --features pipewire" : ""} at abc123`;
       assert.deepEqual(run.stdout.trim().split(/\r?\n/), fail ? [build] : [build, `pack --version ${version} --arch x64`], run.stderr);
       assert.equal(run.status === 0, !fail, run.stderr);
     }

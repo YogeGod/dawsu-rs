@@ -18,6 +18,7 @@ mod tests;
 pub mod to_osu;
 pub(crate) mod working;
 
+pub(crate) use open::inspect;
 pub use open::{OpenRequest, Opened, open_project};
 pub use pack::{Expected, PackRequest, Packed, pack_project, save_project};
 pub(crate) use pack::{Finished, check_target, pack_beside};
@@ -34,7 +35,9 @@ use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "dawsuhs";
 /// Raised whenever an older dawsu! would lose something by opening and saving the file.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 4;
+const PERFORMANCE_FORMAT: u32 = 3;
+const SECOND_FORMAT: u32 = 2;
 /// The format of a project without anything that only the newer ones hold, so that an older dawsu!
 /// still opens it.
 const FIRST_FORMAT: u32 = 1;
@@ -139,7 +142,7 @@ fn valid_id(id: &str) -> bool {
 
 /// The name of a sound's kept copy in `pending-samples`, as `Pending` gives it, or `None` when the
 /// checksum or the ending is not one.
-fn kept_name(sha256: &str, name: &str) -> Option<String> {
+pub(crate) fn kept_name(sha256: &str, name: &str) -> Option<String> {
     let extension = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("wav").to_ascii_lowercase();
     let valid = valid_sha256(sha256) && extension.bytes().all(|b| b.is_ascii_alphanumeric());
     valid.then(|| format!("{}.{extension}", sha256.to_ascii_lowercase()))
@@ -154,7 +157,7 @@ fn damaged(what: impl std::fmt::Display) -> String {
 }
 
 /// Reads the table of contents. The format number comes first: a newer file may hold anything else.
-fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
+fn read_manifest(archive: &mut ProjectArchive, cancel: &dyn Fn() -> bool) -> Result<Manifest, String> {
     #[derive(Deserialize)]
     struct Format {
         format: u32,
@@ -162,7 +165,7 @@ fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
     if !archive.contains(MANIFEST) {
         return Err("This is not a dawsu! project file, or it is damaged.".into());
     }
-    let bytes = archive.read(MANIFEST, MAX_MANIFEST_BYTES).map_err(text)?;
+    let bytes = archive.read_cancellable(MANIFEST, MAX_MANIFEST_BYTES, cancel).map_err(text)?;
     let Format { format } = serde_json::from_slice(&bytes).map_err(|_| damaged(MANIFEST))?;
     if format > FORMAT {
         return Err("This project was saved by a newer dawsu!. Update dawsu! to open it.".into());
@@ -171,7 +174,7 @@ fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
     let made: Vec<&String> = manifest.difficulties.iter().filter_map(|difficulty| difficulty.created.as_ref()).collect();
     let is_first = format == FIRST_FORMAT && manifest.empty_folders.is_empty() && made.is_empty();
     if format == 0
-        || !is_first && format < FORMAT
+        || !is_first && format < SECOND_FORMAT
         || !valid_id(&manifest.project_id)
         || !valid_id(&manifest.save_id)
         || !made.iter().all(|hash| valid_sha256(hash))
@@ -179,6 +182,14 @@ fn read_manifest(archive: &mut ProjectArchive) -> Result<Manifest, String> {
         return Err(damaged(MANIFEST));
     }
     Ok(manifest)
+}
+
+/// A session with stop rules takes precedence over performance keysounds.
+fn check_edit_format(format: u32, has_performance: bool, has_rules: bool) -> Result<(), String> {
+    if (format == FORMAT) != has_rules || !has_rules && (format == PERFORMANCE_FORMAT) != has_performance {
+        return Err(damaged(MANIFEST));
+    }
+    Ok(())
 }
 
 /// Which project a file holds, and which version of it.
@@ -190,7 +201,7 @@ pub(crate) struct Ids {
 
 pub(crate) fn ids(path: &Path) -> Result<Ids, String> {
     let mut archive = ProjectArchive::open(path, OszLimits::default()).map_err(text)?;
-    let manifest = read_manifest(&mut archive)?;
+    let manifest = read_manifest(&mut archive, &|| false)?;
     Ok(Ids { project: manifest.project_id, save: manifest.save_id })
 }
 

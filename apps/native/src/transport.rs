@@ -78,36 +78,7 @@ pub fn clock(ms: f64) -> String {
     format!("{:02}:{:02}.{:03}", whole / 60000, whole / 1000 % 60, whole % 1000)
 }
 
-/// A time typed into the readout, in ms (`parseTime` in transport.js): `01:54.385` (the readout),
-/// `01:54:385 (1,2) -` (osu!'s timestamp, read up to the first space), `1:54`, or plain seconds
-/// (`114.5`). `None` when unreadable. Kept as the JS reads it: the part after `.` or `:` is padded
-/// to three digits either way (`2:20:7` is 2:20.700), and more than 59 seconds is refused.
-pub fn parse_time(text: &str) -> Option<f64> {
-    let head = text.trim().split(char::is_whitespace).next().unwrap_or("");
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    if let Some((minutes, rest)) = head.split_once(':') {
-        let (seconds, millis) = match rest.find(['.', ':']) {
-            Some(at) => (&rest[..at], Some(&rest[at + 1..])),
-            None => (rest, None),
-        };
-        let ok_millis = millis.is_none_or(|m| digits(m) && m.len() <= 3);
-        if !digits(minutes) || !digits(seconds) || seconds.len() > 2 || !ok_millis {
-            return None;
-        }
-        let seconds: f64 = seconds.parse().ok()?;
-        if seconds > 59.0 {
-            return None;
-        }
-        let millis = millis.map_or(0.0, |m| format!("{m:0<3}").parse().unwrap_or(0.0));
-        return Some(minutes.parse::<f64>().ok()? * 60000.0 + seconds * 1000.0 + millis);
-    }
-    let (whole, fraction) = head.split_once('.').map_or((head, None), |(w, f)| (w, Some(f)));
-    if !digits(whole) || fraction.is_some_and(|f| !digits(f)) {
-        return None;
-    }
-    // JS `Math.round` rounds halves up; the value is never negative here, where Rust's `round` agrees.
-    Some((head.parse::<f64>().ok()? * 1000.0).round())
-}
+pub use dawsu_editor::modding::parse_time;
 
 /// What the readout says on a typed time that does not read, until it is fixed or closed.
 const INVALID_TIME_HINT: &str = "Type a time such as 01:54.385, 01:54:385 or 114.5, then press Enter (Esc cancels)";

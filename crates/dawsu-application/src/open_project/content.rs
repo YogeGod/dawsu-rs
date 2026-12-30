@@ -65,6 +65,7 @@ fn without_view(settings: SessionSettings) -> SessionSettings {
         hs_mode,
         starter_mode,
         hs_circle_ownership,
+        choke_rules,
         gain_recovery,
         unwritten,
         sound_sets,
@@ -83,6 +84,7 @@ fn without_view(settings: SessionSettings) -> SessionSettings {
         pending_overwrites,
     } = settings;
     SessionSettings {
+        choke_rules,
         bookmarks,
         unanchored: unanchored.filter(|hits| !hits.is_empty()),
         lane_layout,

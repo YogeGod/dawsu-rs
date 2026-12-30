@@ -178,6 +178,7 @@ impl<'a> Cleaner<'a> {
             snap_mode: _,
             // With the times of the circles.
             hs_circle_ownership: _,
+            choke_rules: _,
             gain_recovery: _,
             // With what the map plays at each left-out spot.
             unwritten: _,

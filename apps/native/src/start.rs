@@ -16,6 +16,7 @@ use list::{Act, List};
 use panel::{Pick, mapset_panel, open_pick};
 use std::path::{Path, PathBuf};
 
+mod copies;
 mod filters;
 mod footer;
 mod headings;
@@ -102,6 +103,7 @@ fn created_text(created_ms: u64) -> String {
 /// The start screen's own state.
 #[derive(Default)]
 pub struct Start {
+    pub(crate) copies: copies::Copies,
     /// File › Start screen was picked while a difficulty is open (Resume editing goes back).
     pub home: bool,
     /// The setup steps were dismissed; `None` until the marker in the data folder is read.
@@ -333,7 +335,8 @@ fn body(
 ) -> Option<Ask> {
     let p = theme::palette();
     let busy = app.is_busy();
-    let area = ui.max_rect();
+    // Private reminders above the song list have already consumed their space.
+    let area = ui.available_rect_before_wrap();
     ui.painter().rect_filled(area, 0.0, p.canvas);
     let key = read_key(ui.ctx(), start);
     start.list.enter_waits &= start.takes_keys && start.intake.is_none() && !egui::Popup::is_any_open(ui.ctx());
@@ -467,6 +470,7 @@ pub(crate) fn run(app: &mut Application, start: &mut Start, ask: top_actions::As
         }
         // Found on a worker, as the menu's (`Native::poll_osu_link`); a failure shows a toast.
         top_actions::Ask::OpenFromOsu => start.open_from_osu = true,
+        top_actions::Ask::Copies => start.copies.titles(),
         top_actions::Ask::Practice => {
             app.request_open_practice_mapset();
             // Refused (unsaved changes): its error shows and the start screen stays.

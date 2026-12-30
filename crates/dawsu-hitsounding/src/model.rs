@@ -70,6 +70,7 @@ pub enum Place {
 
 mod hit_moves;
 mod lane_slots;
+pub(crate) mod sample_rate_matching;
 mod strike;
 mod visibility;
 pub use strike::DrumStrike;
@@ -309,10 +310,12 @@ pub struct MomentId(pub usize);
 /// One difficulty's hitsounds as lanes, moments and slider bodies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hitsounds {
+    pub(crate) sample_rate_matching: sample_rate_matching::SampleRateMatching,
+    pub(crate) choke_rules: std::sync::Arc<crate::choke::Rules>,
     pub(crate) lanes: Vec<Lane>,
     pub(crate) moments: Vec<Moment>,
     pub(crate) bodies: Vec<SliderBody>,
-    pub(crate) folder_files: Vec<String>,
+    pub(crate) folder_files: std::sync::Arc<Vec<String>>,
     pub(crate) lane_slots: BTreeMap<SampleIdentity, SampleIdentity>,
     pub(crate) hidden_lanes: BTreeSet<visibility::HiddenLane>,
     /// Sound set placements: the link from a set to the hits it placed, kept here so undo carries it.
@@ -525,16 +528,17 @@ impl Hitsounds {
 
     /// Registers files added to the mapset, keeping hits and existing lane identities.
     pub fn add_folder_samples(&mut self, names: &[String]) {
-        self.folder_files.extend_from_slice(names);
-        self.folder_files.sort();
-        self.folder_files.dedup();
+        let files = std::sync::Arc::make_mut(&mut self.folder_files);
+        files.extend_from_slice(names);
+        files.sort();
+        files.dedup();
         self.resolve_folder_samples(names);
     }
 
     /// Undoing an assignment can return a numbered sound to its original skin lookup.
     /// Keep the lane, notes, colours and articulations while updating what it plays.
     pub fn forget_folder_samples(&mut self, names: &[String]) {
-        self.folder_files.retain(|file| !names.iter().any(|name| file.eq_ignore_ascii_case(name)));
+        std::sync::Arc::make_mut(&mut self.folder_files).retain(|file| !names.iter().any(|name| file.eq_ignore_ascii_case(name)));
         self.resolve_folder_samples(names);
     }
 
@@ -758,11 +762,13 @@ mod cow_tests {
             lanes: Vec::new(),
             moments: Vec::new(),
             bodies: Vec::new(),
-            folder_files: Vec::new(),
+            folder_files: Default::default(),
             lane_slots: BTreeMap::new(),
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            sample_rate_matching: Default::default(),
+            choke_rules: Default::default(),
             object_xs: Default::default(),
         };
         for i in 0..count {

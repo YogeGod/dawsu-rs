@@ -181,12 +181,18 @@ pub(super) fn merge(
     resolve: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
     skip_same_slot_skin: bool,
+    restoring: bool,
     silence: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Merged, String> {
+    let shortened = restoring || merge.files.iter().any(|file| super::shortened::contains(assets.source, assets.pending, &file.layers));
     let render = |mastered: bool, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| -> Result<Merged, String> {
         let render = if mastered { render_role_merge } else { render_role_merge_unmastered };
-        let mut rendered = render(assets.source, target, merge, resolve, clips, skip_same_slot_skin, &assets.folder_index, cancel)?;
+        let mut rendered = if shortened {
+            super::shortened::render(assets, target, merge, resolve, clips, skip_same_slot_skin, cancel)?
+        } else {
+            render(assets.source, target, merge, resolve, clips, skip_same_slot_skin, &assets.folder_index, cancel)?
+        };
         if silence {
             // The blank has no source layers. Include it in reuse and packing decisions.
             rendered.files.push((merge.files.len(), (object_normal, Hitsound::Normal, "wav".into(), crate::STANDARD_SILENT_WAV.to_vec())));
@@ -209,7 +215,7 @@ pub(super) fn merge(
         })
     };
     let mastered = render(true, clips)?;
-    if !indexes.can_reuse() && earlier_at.is_empty() {
+    if shortened || !indexes.can_reuse() && earlier_at.is_empty() {
         return Ok(mastered);
     }
     // On a circle only files mastering changed are this rule's to keep: an unchanged write's files

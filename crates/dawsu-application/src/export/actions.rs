@@ -8,15 +8,17 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+type PreviewCues = (Vec<dawsu_audio::ScheduledSound>, Vec<crate::drum_vst::DrumMidiCue>);
+
 impl Application {
     /// Previews one Export target difficulty's planned hitsounds over the song without writing files.
     pub fn listen_export_target(&mut self, target_path: &std::path::Path) -> Result<(), String> {
-        let (sounds, midi_cues) = self.export_target_cues(target_path)?;
+        let ((sounds, midi_cues), match_samples) = self.export_target_audio(target_path)?;
         if let Some(vst) = &self.plugins.drum_vst {
             vst.set_schedule(midi_cues);
         }
         if let Some(a) = &self.playback.audio {
-            a.load_at_speed(self.active_song_clip(), sounds, self.playback.playback_speed);
+            a.load_with_sample_speed(self.active_song_clip(), sounds, self.playback.playback_speed, match_samples);
             a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
             a.hitsound_gain(self.playback_hitsound_gain());
         }
@@ -28,10 +30,7 @@ impl Application {
     /// The audio and drum VST MIDI cues of one Export target as the written file sounds
     /// (`cue_schedule::build_export_preview_cues`). A planned target finds the files the plan writes
     /// as if they were in the mapset. The check has decoded them (`check::staged_clips`).
-    pub(super) fn export_target_cues(
-        &self,
-        target_path: &std::path::Path,
-    ) -> Result<(Vec<dawsu_audio::ScheduledSound>, Vec<crate::drum_vst::DrumMidiCue>), String> {
+    pub(super) fn export_target_audio(&self, target_path: &Path) -> Result<(PreviewCues, bool), String> {
         // The new hitsound difficulty is only in the plan.
         let preview = self.save_export.export.preview.as_ref();
         let planned = preview.and_then(|p| p.plan.files.iter().find(|f| f.path == target_path));
@@ -56,13 +55,19 @@ impl Application {
             dawsu_hitsounding::Decompiled::Done(h) => h,
             other => return Err(crate::refusals::open(&other)),
         };
-        Ok(crate::app_playback::cue_schedule::build_export_preview_cues(self, &hits, |id| {
+        let cues = crate::app_playback::cue_schedule::build_export_preview_cues(self, &hits, |id| {
             let staged = match id {
                 dawsu_foundation::SampleIdentity::File(name) => preview.and_then(|preview| preview.clips.get(&name.to_ascii_lowercase()).cloned()),
                 _ => None,
             };
             staged.or_else(|| self.playback.samples.get(id).cloned())
-        }))
+        });
+        Ok((cues, hits.samples_match_playback_rate()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn export_target_cues(&self, target_path: &Path) -> Result<PreviewCues, String> {
+        self.export_target_audio(target_path).map(|(cues, _)| cues)
     }
 
     /// Stops Export target preview playback and restores the open difficulty's audio cues.

@@ -182,11 +182,17 @@ impl Application {
             let shown: BTreeSet<_> = hits.lanes().iter().map(|lane| &lane.identity).filter(|lane| !hits.is_lane_hidden(lane)).cloned().collect();
 
             let reanchor = RefCell::new(reanchor);
+            let written_rate = doc.written.samples_match_playback_rate();
+            let disk_rate = parsed.hits.samples_match_playback_rate();
             doc.composer.history.update_external(|h| {
+                // Adopt the disk value in states without a local edit, including saved undo states.
+                let local = h.samples_match_playback_rate();
+                h.rebase_sample_rate(disk_rate, if local == written_rate { disk_rate } else { local });
                 h.take_off(&own.taken_out);
                 reanchor.borrow_mut().apply(h);
             });
             keep_mine::move_written(&mut doc.written, &mut reanchor.borrow_mut(), &known, &parsed.hits, &own);
+            doc.written.rebase_sample_rate(disk_rate, disk_rate);
             doc.composer.refresh_object_times();
             doc.recovery_order = parsed.recovery_order;
 
@@ -203,7 +209,12 @@ impl Application {
             if keep || unwritten {
                 doc.composer.history.mark_unsaved();
             }
-            if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() && local_tick_changes.is_empty() {
+            if !plan.has_conflicts()
+                && doc.delivery.body_conflicts.is_empty()
+                && local_tick_changes.is_empty()
+                && doc.composer.hitsounds().samples_match_playback_rate() == disk_rate
+                && doc.composer.hitsounds().choke_rules() == doc.written.choke_rules()
+            {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
                 said.nothing_left = keep && said.loose.is_empty() && keep_mine::nothing_left_to_save(doc);
@@ -643,6 +654,88 @@ SliderTickRate: 1
             panic!("expected the new disk map");
         };
         app.apply_live_sync_disk_merge(*parsed);
+    }
+
+    #[test]
+    fn review406_r4_external_speed_change_cannot_mark_local_cutoffs_saved() {
+        external_change_with_local_cutoff(false);
+    }
+
+    #[test]
+    fn review406_r4_keep_my_edits_keeps_the_local_cutoff_dirty() {
+        external_change_with_local_cutoff(true);
+    }
+
+    fn external_change_with_local_cutoff(keep: bool) {
+        use dawsu_foundation::digest::sha256_hex;
+        use dawsu_hitsounding::choke::{Rule, Rules};
+        let scratch = Scratch::new("sync-retain-rule");
+        let bytes = dawsu_test_support::wav16(48_000, 1, &[8192; 24_000]);
+        std::fs::write(scratch.path("open.wav"), &bytes).unwrap();
+        std::fs::write(scratch.path("pedal.wav"), &bytes).unwrap();
+        let map = crate::tests::sample_osu("Hats", &["256,192,1000,1,0,0:0:0:65:open.wav", "256,192,1100,1,0,0:0:0:85:pedal.wav"]);
+        let (mut app, path) = crate::tests::open_text(&scratch, "hat.osu", &map);
+        let triggers = [SampleIdentity::File("pedal.wav".into())].into();
+        let rules = Rules::from([("open.wav".into(), Rule { digest: sha256_hex(&bytes), triggers })]);
+        assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules(rules.clone()));
+        app.refresh_recovery_edit();
+        std::fs::write(&path, map.replace("Mode: 0", "Mode: 0\nSamplesMatchPlaybackRate: 1")).unwrap();
+        if keep {
+            app.doc_session.external_osu_changed = true;
+            let generation = app.document_generation();
+            app.keep_my_edits();
+            crate::tests::until(&mut app, "keep my edits", |a| a.document_generation() != generation);
+        } else {
+            merge_from_disk(&mut app);
+        }
+        assert!(app.samples_match_playback_rate());
+        assert!(app.has_dirty_beatmap(), "local rule marked clean");
+        if !keep {
+            app.command("undo");
+            assert!(app.samples_match_playback_rate() && !app.is_dirty());
+            app.command("redo");
+            assert!(app.has_dirty_beatmap());
+        }
+        let offer = app.write_recovery_copy().unwrap().unwrap();
+        drop(app);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.restore_recovery(&offer.id).unwrap();
+        wait(&mut app);
+        assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
+        assert!(app.samples_match_playback_rate() && app.has_dirty_beatmap());
+        app.save_with_backups(scratch.path("backups"));
+        wait(&mut app);
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+            wait(&mut app);
+        }
+        assert!(!app.is_dirty(), "{:?}", app.error());
+        drop(app);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        crate::tests::open(&mut app, path);
+        assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
+        assert!(app.samples_match_playback_rate() && !app.is_dirty());
+    }
+
+    #[test]
+    fn sample_rate_matching_sync_adopts_disk_and_keeps_a_local_edit() {
+        let scratch = Scratch::new("match-samples-live");
+        let map = scratch.path("Hard.osu");
+        std::fs::write(&map, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        crate::tests::open(&mut app, &map);
+        let incoming = BASE_MAP.replace("Mode: 0", "Mode: 0\nSamplesMatchPlaybackRate: 1");
+        std::fs::write(&map, &incoming).unwrap();
+        merge_from_disk(&mut app);
+        assert!(app.samples_match_playback_rate() && !app.is_dirty());
+        app.set_samples_match_playback_rate(false);
+        std::fs::write(&map, incoming.replace("Title: LiveSyncTest", "Title: External")).unwrap();
+        merge_from_disk(&mut app);
+        assert!(!app.samples_match_playback_rate() && app.is_dirty());
+        app.command("undo");
+        assert!(app.samples_match_playback_rate() && !app.is_dirty());
+        app.command("redo");
+        assert!(!app.samples_match_playback_rate() && app.is_dirty());
     }
 
     fn hit(sound: Hitsound) -> SampleIdentity {

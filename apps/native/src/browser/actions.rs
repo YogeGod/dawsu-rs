@@ -93,6 +93,12 @@ pub(crate) fn handle_table_event(
     }
     let auto_play = app.preferences().media_auto_play;
     match ev {
+        TableEvent::FindUses(idx) => {
+            if let Some(entry) = entry_at(state, idx) {
+                state.find_uses = Some(import_source(app, &state.location, &entry.rel_path).map(|source| source.path));
+            }
+            return;
+        }
         TableEvent::Pick { idx, ctrl, shift } => {
             state.confirm_delete_mapset = None;
             let Some(entry) = entry_at(state, idx) else { return };
@@ -324,7 +330,9 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
         PreviewAction::ToggleAutoFitPack => {
             state.auto_fit_pack = !state.auto_fit_pack;
         }
+        PreviewAction::StartAttack => super::attack::start(app, state),
         PreviewAction::ToggleSimilar => {
+            state.attack = None;
             if state.query.similar_to.is_some() && state.selected_key.is_none() {
                 state.query.similar_to = None;
             } else if let Some(key) = state.selected_key.clone() {

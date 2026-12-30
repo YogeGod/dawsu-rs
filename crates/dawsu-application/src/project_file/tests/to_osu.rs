@@ -16,6 +16,7 @@ use dawsu_hitsounding::tick_render::{TickSound, tick_pairs_at};
 use dawsu_osu_format::OsuFile;
 use std::cell::Cell;
 
+mod keysounds;
 mod newer;
 
 const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[Events]\nSample,1250,0,\"tick.wav\",70\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n";

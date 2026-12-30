@@ -312,3 +312,162 @@ fn counting_allocator_catches_alloc_and_dealloc_on_current_thread() {
     assert!(allocs >= 1, "expected Box::new to record an allocation, got {allocs}");
     assert!(deallocs >= 1, "expected drop(Box) to record a deallocation, got {deallocs}");
 }
+
+#[test]
+fn mapper_27_capture_is_transparent_and_allocation_free() {
+    for fx in [false, true] {
+        for speed in [1.0, 0.5] {
+            let run = |capture: bool| {
+                let mut h = RtBenchHarness::new(48000, 2);
+                let mut samples = vec![0.; 96000];
+                samples[4800..5400].fill(1.25);
+                samples[62400..62500].fill(2.);
+                let load = h.prepare_load(Some(Arc::new(AudioClip { samples, channels: 1, sample_rate: 48000 })), vec![], speed);
+                h.push_prepared_load(load);
+                h.keep_pitch(false);
+                if fx {
+                    let graph = MixerFxGraph::new(
+                        48000,
+                        vec![
+                            FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.)] },
+                            FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                            FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                            FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+                        ],
+                    )
+                    .unwrap();
+                    h.set_fx_graph(Some(Box::new(graph)));
+                }
+                h.cycle(Some((0., 1800.)));
+                h.play(true);
+                let pass = capture.then(|| h.measure_loop());
+                let mut out = vec![0.; (1801. * 96. / speed) as usize];
+                let guard = AllocCountGuard::start();
+                for chunk in out.chunks_mut(512) {
+                    h.fill(chunk);
+                }
+                assert_eq!(guard.finish(), (0, 0));
+                if let Some(mut pass) = pass {
+                    let trace = pass.gain_trace().unwrap();
+                    let trough = trace.iter().copied().fold(1., f32::min);
+                    assert!((trough - dawsu_audio::MASTER_LIMITER_CEILING / 2.).abs() < 0.001);
+                    assert!(trace.windows(2).any(|p| p[0] < 0.8 && p[1] > p[0]));
+                    let dips = pass.ranked().unwrap().unwrap();
+                    assert_eq!(dips.len(), 2);
+                    for (dip, time, peak) in [(&dips[0], 1300., 2.), (&dips[1], 100., 1.25)] {
+                        assert!((dip.ms - time).abs() < 0.03, "{dip:?}");
+                        assert!((dip.gain - dawsu_audio::MASTER_LIMITER_CEILING / peak).abs() < 0.001);
+                    }
+                    h.gains(0.5, 1.);
+                    h.fill(&mut out[..8]);
+                    assert!(pass.ranked().is_err());
+                } else {
+                    h.gains(0.5, 1.);
+                    h.fill(&mut out[..8]);
+                }
+                out
+            };
+            assert!(run(true) == run(false));
+        }
+    }
+}
+
+#[test]
+fn choke_rt_and_inspection_match_baked_audio_without_allocating() {
+    use dawsu_audio::{Passage, Shape};
+    let source = sine_clip(44100, 4410, 2, 1700.);
+    let end = 220;
+    let mut baked = (*source).clone();
+    baked.samples.truncate(end * 2);
+    for (i, s) in baked.samples.iter_mut().enumerate() {
+        *s *= (end - 1 - i / 2) as f32 / (end - 1) as f32;
+    }
+    let cue = |clip, choke_frames| ScheduledSound {
+        at_ms: 20.,
+        end_ms: None,
+        clip,
+        gain: 0.6,
+        strip_id: STRIP_DRY,
+        shape: Shape { sides: [1., 0.4], cut_ms: None, choke_frames },
+    };
+    let scheduled = cue(source, Some(end));
+    let baked = cue(Arc::new(baked), None);
+    let inspect = |sound| {
+        Passage { song: Some(sine_clip(48000, 4800, 1, 440.)), offset_ms: -5., song_gain: 1., hits_gain: 1., sounds: vec![sound], selected: 0 }
+            .render(&AtomicBool::new(false))
+            .unwrap()[0]
+            .samples
+            .clone()
+    };
+    assert_eq!(inspect(scheduled.clone()), inspect(baked.clone()));
+    for fx in [false, true] {
+        for speed in [1., 0.5] {
+            for elapsed in [0., 2., 6.] {
+                let render = |sound| {
+                    let mut h = RtBenchHarness::new(48000, 2);
+                    let load = h.prepare_load(None, vec![sound], speed);
+                    h.push_prepared_load(load);
+                    if fx {
+                        let graph = MixerFxGraph::new(
+                            48000,
+                            vec![
+                                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.)] },
+                                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+                            ],
+                        )
+                        .unwrap();
+                        h.set_fx_graph(Some(Box::new(graph)));
+                    }
+                    h.seek(20. + elapsed * speed);
+                    h.play(true);
+                    let mut out = [0.; 1024];
+                    let guard = AllocCountGuard::start();
+                    h.fill(&mut out);
+                    assert_eq!(guard.finish(), (0, 0));
+                    out
+                };
+                let actual = render(scheduled.clone());
+                assert_eq!(actual, render(baked.clone()));
+                assert_eq!(actual.iter().any(|&x| x != 0.), elapsed < 5.);
+                assert!(actual[480..].iter().all(|&x| x == 0.));
+            }
+        }
+    }
+}
+
+#[path = "rt_no_alloc/limiter_navigation.rs"]
+mod limiter_navigation;
+
+#[test]
+fn matching_samples_seek_and_choke_without_callback_allocations() {
+    for speed in [0.5, 1.5] {
+        let mut h = RtBenchHarness::new(8000, 2);
+        let sound = ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples: vec![0.5; 32], channels: 1, sample_rate: 4000 }),
+            gain: 1.0,
+            strip_id: STRIP_DRY,
+            shape: dawsu_audio::Shape { choke_frames: Some(8), ..Default::default() },
+        };
+        let load = h.prepare_load_with_sample_speed(None, vec![sound], speed, true);
+        h.push_prepared_load(load);
+        h.play(true);
+        h.seek(1.0);
+        let mut out = [0.0; 64];
+        let guard = AllocCountGuard::start();
+        h.fill(&mut out);
+        h.seek(2.0);
+        let mut at_end = [0.0; 2];
+        h.fill(&mut at_end);
+        assert_eq!(guard.finish(), (0, 0));
+        // At 1 ms the source is four frames into its eight-frame release.
+        assert!((out[0] - 0.5 * 3.0 / 7.0).abs() < 1e-6);
+        let silent = (6.0 / speed).ceil() as usize;
+        assert!(out[(silent - 1) * 2] > 0.0);
+        assert!(out[silent * 2..].iter().all(|&x| x == 0.0));
+        assert_eq!(at_end, [0.0; 2]);
+    }
+}

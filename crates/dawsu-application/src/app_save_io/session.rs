@@ -236,6 +236,8 @@ impl Application {
     fn stop_open_map(&mut self) {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
+        self.editor_view.hit_tail = None;
+        self.editor_view.cutoff = None;
         self.close_sample_editor();
         self.jobs.song_cancel.store(true, Ordering::Relaxed);
         self.jobs.song_job = None;
@@ -337,6 +339,11 @@ impl Application {
             document.unsaved_lanes.keep_saved_colors(&mut hit_colors, self.doc_session.project.as_ref().and_then(|p| p.settings.hit_colors.as_deref()));
         }
         let mut settings = project::SessionSettings {
+            choke_rules: if is_save {
+                document.composer.hitsounds().choke_rules().clone()
+            } else {
+                self.doc_session.project.as_ref().map(|p| p.settings.choke_rules.clone()).unwrap_or_default()
+            },
             unanchored: saved_hits.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.editor_view.song_offset,
             song_offset_v2: Some(true),

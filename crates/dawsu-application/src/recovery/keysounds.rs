@@ -17,9 +17,8 @@ pub(crate) struct SavedKeysounds {
 }
 
 impl SavedKeysounds {
-    /// `None` when the text can't be read.
-    pub(crate) fn project(&self) -> Option<KeysoundProject> {
-        KeysoundProject::from_json(&self.project).ok()
+    pub(crate) fn project(&self) -> Result<KeysoundProject, dawsu_keysounding::ProjectError> {
+        KeysoundProject::from_json(&self.project)
     }
 
     pub(crate) fn saved(&self) -> Option<&str> {

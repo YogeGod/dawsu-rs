@@ -61,7 +61,7 @@ pub(super) fn verified<'a>(
 /// Reads and hashes files: only the write worker calls it.
 pub(super) fn made_by(data_root: &Path, plan: &WritePlan) -> BTreeSet<String> {
     let Some(mapset) = plan.source.parent() else { return BTreeSet::new() };
-    let names: Vec<_> = plan.mix_paths().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect();
+    let names: Vec<_> = plan.export_samples().filter_map(|sample| sample.path.file_name()?.to_str().map(str::to_owned)).collect();
     if names.is_empty() {
         return BTreeSet::new();
     }

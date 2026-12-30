@@ -262,6 +262,16 @@ pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Opti
             mixer.write_asked = true;
         }
     }
+    if end - tabs.right() > 210. {
+        for (text, compare) in [("Compare hit", true), ("Limiter dips", false)] {
+            end -= 96.;
+            let rect = Rect::from_min_size(egui::pos2(end, r.top() + 7.), egui::vec2(88., 24.));
+            if header_button(ui, &p, rect, text, if compare { mixer.inspection.compare } else { mixer.inspection.dips }).clicked() {
+                mixer.inspection.compare = compare;
+                mixer.inspection.dips = !compare;
+            }
+        }
+    }
     let room = end - tabs.right() - 30.;
     if room < 60. {
         return;

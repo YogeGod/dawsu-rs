@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+pipewire = ["cpal/pipewire"]
 asio-local = ["cpal/asio", "dep:asio-sys"]
 
 [dependencies]

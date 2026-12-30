@@ -107,6 +107,9 @@ pub(crate) struct PreparedSave {
     pub(crate) drawn: Hitsounds,
     /// The decompiled post-mix target compiled into `out`, when this Save rendered mixes.
     pub(crate) mixed: Option<Hitsounds>,
+    /// Exact pre-mix input for recovery. The editor keeps the source lanes in written.
+    pub(crate) projected: Option<Hitsounds>,
+    pub(crate) variants: Option<pending::Pending>,
     /// The project record of the left-out parts, when the project needs a new one.
     pub(crate) unwritten: Option<unwritten::Record>,
     /// The project record of the sound set links, when the project needs a new one.
@@ -138,6 +141,9 @@ impl PreparedSave {
             project.check_current()?;
         }
         let root = self.path.parent().ok_or("Missing mapset folder")?;
+        if let Some(variants) = &self.variants {
+            crate::choke_bake::check_claims(variants, &self.pending_writes)?;
+        }
         pending::shared::check_replacements(root, self.ledger.as_ref(), &[&self.path], None, &self.pending_writes, &self.slots)?;
         pending::shared::check_active_kit(&self.active_kit, &self.mix_files.staged)?;
         pending::shared::check_generated(root, self.ledger.as_ref(), &self.mix_files.staged)?;
@@ -198,7 +204,9 @@ impl PreparedSave {
                 if !self.hidden_outputs.is_empty() {
                     settings.hidden_lanes.get_or_insert_with(Default::default).extend(self.hidden_outputs);
                 }
-                settings.gain_recovery.get_or_insert_with(Default::default).stage(&self.expected, revision);
+                let record = settings.gain_recovery.get_or_insert_with(Default::default);
+                record.stage(&self.expected, revision);
+                record.staged_rules = (&settings.choke_rules != self.written.choke_rules()).then(|| project::choke::Staged(self.written.choke_rules().clone()));
             }
             if let Some(record) = self.unwritten {
                 let unwritten = settings.unwritten.get_or_insert_with(Default::default);
@@ -225,8 +233,11 @@ impl PreparedSave {
         }
 
         // One all-or-nothing write: the mixes, then the pending files the difficulty plays.
-        let published_mixes: Vec<String> = self.mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        let mut published_mixes: Vec<String> = self.mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
         let published_pending: Vec<String> = self.pending_writes.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();
+        if let Some(variants) = &self.variants {
+            published_mixes.extend(published_pending.iter().filter(|n| variants.variants.contains(&n.to_ascii_lowercase())).cloned());
+        }
         let mut writes = std::mem::take(&mut self.mix_files.staged);
         writes.append(&mut self.pending_writes);
         #[cfg(test)]
@@ -257,6 +268,7 @@ impl PreparedSave {
                 settings.hs_circle_ownership = self.ownership.clone();
                 let recovery = settings.gain_recovery.as_mut().expect("recovery was staged");
                 recovery.promote(&out_bytes);
+                settings.choke_rules = self.written.choke_rules().clone();
                 if recovery.split_for(&out_bytes) {
                     settings.hs_mode = Some(true);
                     settings.unanchored = Some(crate::app_save_io::loose_rows(&self.loose));
@@ -315,6 +327,7 @@ impl PreparedSave {
                     written: self.written,
                     drawn: self.drawn,
                     mixed: self.mixed,
+                    projected: self.projected,
                     left_out: self.left_out,
                     hs_circle_ownership: self.ownership,
                     gain_recovery_warning,

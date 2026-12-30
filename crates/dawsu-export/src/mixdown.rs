@@ -480,7 +480,7 @@ pub fn mix(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Result<Vec<f
             }
             at_frame(end_ms)
         } else {
-            let source_frames = (cue.clip.samples.len() / cue.clip.channels) as u64;
+            let source_frames = cue.source_frames() as u64;
             let resampled = (source_frames * u64::from(MIX_SAMPLE_RATE)).div_ceil(u64::from(cue.clip.sample_rate));
             start.saturating_add(resampled)
         };
@@ -553,6 +553,15 @@ pub fn encode_wav16(samples: &[f32]) -> Result<Vec<u8>, String> {
 
 /// An IEEE 754 32-bit float WAV of interleaved samples at the mix sample rate.
 pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
+    encode_sample_wav32f(samples, MIX_SAMPLE_RATE, MIX_CHANNELS)
+}
+
+/// Lossless PCM for a one-shot at its original sample rate and channel count.
+pub fn encode_sample_wav32f(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<u8>, String> {
+    if !(1..=2).contains(&channels) || rate == 0 || !samples.len().is_multiple_of(channels) {
+        return Err("Invalid WAV format.".into());
+    }
+    let byte_rate = rate.checked_mul(channels as u32 * 4).ok_or("WAV rate too high.")?;
     let data_size = wav_data_size(samples.len(), 4)?;
     let mut wav = Vec::new();
     wav.try_reserve_exact(44 + data_size as usize).map_err(|error| error.to_string())?;
@@ -561,10 +570,10 @@ pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
     wav.extend(b"WAVEfmt ");
     wav.extend(16u32.to_le_bytes());
     wav.extend(3u16.to_le_bytes()); // IEEE float
-    wav.extend((MIX_CHANNELS as u16).to_le_bytes());
-    wav.extend(MIX_SAMPLE_RATE.to_le_bytes());
-    wav.extend((MIX_SAMPLE_RATE * MIX_CHANNELS as u32 * 4).to_le_bytes());
-    wav.extend((MIX_CHANNELS as u16 * 4).to_le_bytes());
+    wav.extend((channels as u16).to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend(byte_rate.to_le_bytes());
+    wav.extend((channels as u16 * 4).to_le_bytes());
     wav.extend(32u16.to_le_bytes());
     wav.extend(b"data");
     wav.extend(data_size.to_le_bytes());
@@ -579,6 +588,27 @@ pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn choke_wav_matches_baked_short_clip_and_offset() {
+        let sound = |samples, choke_frames| ScheduledSound {
+            at_ms: 2.,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples, channels: 1, sample_rate: 44100 }),
+            gain: 0.5,
+            strip_id: 0,
+            shape: dawsu_audio::Shape { choke_frames, ..Default::default() },
+        };
+        let wav = |s| render_format(vec![s], MixFormat::Wav32f, &|| false).unwrap();
+        let actual = wav(sound(vec![1.; 4410], Some(220)));
+        let control = wav(sound((0..220).map(|i| (219 - i) as f32 / 219.).collect(), None));
+        assert_eq!(actual, control);
+        let decoded = dawsu_audio::decode_bytes(actual, Some("wav")).unwrap();
+        assert_eq!(decoded.samples.len(), (96 + 240) * 2);
+        assert!(decoded.samples[..192].iter().all(|&x| x == 0.));
+        assert!(decoded.samples[192..].iter().any(|&x| x > 0.45));
+        assert_eq!(&decoded.samples[670..], &[0., 0.]);
+    }
 
     #[test]
     fn mix_rejects_zero_channels_or_zero_sample_rate() {

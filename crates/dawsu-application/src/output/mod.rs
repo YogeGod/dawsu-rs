@@ -1,5 +1,6 @@
 //! Reviewable map output. Planning reads snapshots; applying checks every target again.
 
+mod choke;
 mod cycle;
 mod execute;
 mod exported;
@@ -25,8 +26,10 @@ pub(crate) use exported::difficulties;
 pub use left_out::{HitCounts, SkippedTarget};
 pub(crate) use plan::difficulty_label;
 #[cfg(test)]
+pub(crate) use plan::export_report;
+#[cfg(test)]
 pub(crate) use plan::generate_report_with_options_and_format;
-pub(crate) use plan::{ExportConfig, export_report, generate_report};
+pub(crate) use plan::{ExportConfig, export_prepared, generate_report};
 pub use plan::{generate, new_diff};
 pub use sample_notes::{FirstUse, SampleNote};
 
@@ -149,7 +152,7 @@ pub struct WritePlan {
     /// Slider tick green lines injected by `TickPolicy::Render`, keyed by target filename.
     pub(crate) tick_writes: std::collections::BTreeMap<String, Vec<dawsu_hitsounding::tick_render::TickWrite>>,
     pub verification: ExportVerificationSummary,
-    pub(crate) pending_snapshot: Option<crate::pending::Pending>,
+    pending_snapshot: Option<choke::Snapshot>,
     pub source: PathBuf,
     pub version: u64,
 }
@@ -305,9 +308,9 @@ impl WritePlan {
         is_hitsound_only: bool,
         there: &[String],
     ) -> ExportVerificationSummary {
-        self.pending_snapshot = Some(source.pending.clone());
+        let snapshot = self.pending_snapshot.get_or_insert_with(|| choke::Snapshot::new(source));
         let mut input =
-            execute::build_verification_input(self.source.parent(), &self.files, &self.mixes, &self.pending, is_hitsound_only, true, Some(&source.pending));
+            execute::build_verification_input(self.source.parent(), &self.files, &self.mixes, &self.pending, is_hitsound_only, true, Some(&snapshot.pending));
         input.after_disk_files.extend_from_slice(there);
         let summary = dawsu_export::verify::verify_planned_files(&mut self.files, pre_envelope_errors, &input);
         self.verification = summary.clone();
@@ -316,13 +319,19 @@ impl WritePlan {
 
     /// Hard pre-write verification gate for both `WritePlan::apply` and isolated hitsound-only export.
     pub fn verify_planned_files_for_export(&self, is_hitsound_only: bool) -> Result<(), String> {
+        if let Some(snapshot) = &self.pending_snapshot {
+            crate::choke_bake::recheck(&snapshot.inputs)?;
+            if !is_hitsound_only && !snapshot.inputs.is_empty() {
+                crate::choke_bake::check_claims(&snapshot.pending, &self.pending)?;
+            }
+        }
         self.verify_cycle(&[])?;
         if let Some(root) = self.source.parent().filter(|_| !is_hitsound_only) {
             let written: Vec<_> = self.files.iter().map(|file| file.path.as_path()).collect();
-            let slots = self.pending_snapshot.as_ref().map(crate::pending::Pending::slot_names).unwrap_or_default();
+            let slots = self.pending_snapshot.as_ref().map(|s| s.pending.slot_names()).unwrap_or_default();
             crate::pending::shared::check_replacements(root, self.ledger.as_ref(), &written, Some(&self.source), &self.pending, &slots)?;
             if let Some(snapshot) = &self.pending_snapshot {
-                crate::pending::shared::check_active_kit(&snapshot.active_kit, &self.mixes)?;
+                crate::pending::shared::check_active_kit(&snapshot.pending.active_kit, &self.mixes)?;
             }
             crate::pending::shared::check_generated(root, self.ledger.as_ref(), &self.mixes)?;
         }
@@ -334,7 +343,7 @@ impl WritePlan {
                 &self.pending,
                 is_hitsound_only,
                 false,
-                self.pending_snapshot.as_ref(),
+                self.pending_snapshot.as_ref().map(|s| &s.pending),
             )
         })
     }

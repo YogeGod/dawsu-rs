@@ -9,6 +9,7 @@ pub mod editing;
 pub mod generate;
 pub mod midi_import;
 pub mod model;
+pub mod performance;
 
 pub use chords::{ChordConflict, ChordResolution, chord_voicing_key, detect_chords, resolve_all_chords, resolve_chord};
 pub use editing::{

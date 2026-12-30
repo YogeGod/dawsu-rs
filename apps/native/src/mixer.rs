@@ -5,6 +5,7 @@
 mod controls;
 mod fader;
 mod fx_menu;
+mod inspection;
 mod look;
 mod strip_icon;
 mod volume;
@@ -176,6 +177,7 @@ pub fn latency_label(samples: f64, sample_rate: f64) -> String {
 /// keeps its own open state in egui's popup memory).
 #[derive(Default)]
 pub struct Mixer {
+    pub(crate) inspection: inspection::Inspection,
     pub open: bool,
     pub(crate) expanded: bool,
     pub(crate) compact: bool,
@@ -301,6 +303,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         mixer.write.open(app);
     }
     mixer.write.show(ui.ctx(), app, lanes);
+    mixer.inspection.show(ui.ctx(), app);
 
     let full = ui.available_rect_before_wrap();
     ui.shrink_clip_rect(full);

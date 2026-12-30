@@ -1,3 +1,5 @@
+mod history;
+
 use super::{Application, Document, safe_child, sample_watch::file_stamp};
 use dawsu_editor_composer::HitKey;
 use dawsu_foundation::SampleIdentity;
@@ -380,12 +382,15 @@ impl Application {
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         let mut undo_key = None;
+        let is_tail;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
             doc.prune_slot_history();
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
-            let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
+            let step = before_pos.checked_sub(1).and_then(|i| doc.composer.history.steps().get(i).copied());
+            let is_reorder = step.is_some_and(is_layout_step);
+            is_tail = step == Some(dawsu_editor_composer::Composer::TAIL_STEP);
             doc.restore_deleted_samples_before_undo(before_pos.saturating_sub(1))?;
             if doc.composer.history.can_undo()
                 && let Some((before, after)) = doc.slot_overwrite_history.get(&before_key)
@@ -418,7 +423,7 @@ impl Application {
             }
         }
         self.sync_colors_after_history_step(colors_before);
-        self.restore_active_lane(slot);
+        self.restore_history_focus(slot, is_tail && undo_key.is_some());
         if layout_changed {
             let _ = self.save_session();
         }
@@ -433,6 +438,7 @@ impl Application {
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
         let mut redo_key = None;
+        let is_tail;
         let mut is_apply = false;
         {
             let doc = self.doc_session.document.as_mut().ok_or("Open a difficulty first")?;
@@ -445,13 +451,7 @@ impl Application {
             {
                 doc.pending.reclaim_slot(file, &doc.slot_overwrite_history)?;
             }
-            match doc.composer.history.steps().get(before_pos).copied() {
-                Some("Render VST3 drums") if doc.composer.history.can_redo() => doc.restore_render(next_key)?,
-                Some(crate::drum_view::LOAD_KIT) => {} // Already validated on the worker.
-                _ => {
-                    doc.drum_history.remove(&next_key);
-                }
-            }
+            is_tail = doc.prepare_lane_redo(before_pos, next_key)?;
             doc.composer.redo();
             let after_pos = doc.composer.history.position();
             if after_pos > before_pos {
@@ -478,7 +478,7 @@ impl Application {
             }
         }
         self.sync_colors_after_history_step(colors_before);
-        self.restore_active_lane(slot);
+        self.restore_history_focus(slot, is_tail && redo_key.is_some());
         if layout_changed {
             let _ = self.save_session();
         }

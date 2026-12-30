@@ -190,11 +190,13 @@ mod tests {
             lanes: Vec::new(),
             moments: Vec::new(),
             bodies: Vec::new(),
-            folder_files: Vec::new(),
+            folder_files: Default::default(),
             lane_slots: BTreeMap::new(),
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            sample_rate_matching: Default::default(),
+            choke_rules: Default::default(),
             object_xs: Default::default(),
         }
     }

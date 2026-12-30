@@ -4,7 +4,13 @@ mod capture;
 mod keysounds;
 mod listed;
 mod offers;
+mod read;
+#[cfg(test)]
+mod sample_rate_tests;
 mod write;
+
+pub(super) use read::read_copy;
+use read::{needs_v3, read_record};
 
 pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
 pub(super) use listed::{archive_copies, copies_of_others, copies_play, mapset_copies, restorable_copies};
@@ -16,10 +22,10 @@ use crate::tick_sounds::{TickChange, tick_changes};
 use dawsu_editor::EditHistory;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{Hitsounds, MomentId};
-use serde::{Deserialize, Serialize, de};
+use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::{BufReader, ErrorKind},
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -32,6 +38,7 @@ use std::{
 const VERSION: u32 = 1;
 /// A copy with moved drum rows. An older build would show the rows without their hits, so it must not open it.
 const LANE_MOVES_VERSION: u32 = 2;
+const CHOKE_VERSION: u32 = 3;
 const HAS_MOVED: &str = "The difficulty has moved. Put it back at its original path and retry. Use Discard to remove this card.";
 static NEXT_COPY: AtomicU64 = AtomicU64::new(0);
 
@@ -112,6 +119,7 @@ pub(super) struct Checkpoint {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Record<T> {
+    #[serde(deserialize_with = "read::version")]
     version: u32,
     offer: RecoveryOffer,
     checkpoint: T,
@@ -156,6 +164,8 @@ pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Pla
 
 #[derive(Clone)]
 struct WorkingSnapshot {
+    saved_rules: bool,
+    saved_rate: bool,
     disk_order: DiskOrder,
     hits: Hitsounds,
     row_order: Vec<SampleIdentity>,
@@ -174,6 +184,9 @@ struct MixedMoment {
 
 #[derive(Serialize, Deserialize)]
 struct LastSave {
+    /// The exact bake inputs, only for replaying the compile. Undo uses authored hits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projected: Option<WorkingHits>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ownership: Option<crate::project::HsCircleOwnership>,
     // Save can add lines or objects. Undo still uses the file the session opened.
@@ -209,8 +222,17 @@ struct Working {
     ticks: Vec<TickChange>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+struct SavedRules(#[serde(with = "crate::project::choke")] dawsu_hitsounding::choke::Rules);
+
 #[derive(Serialize, Deserialize)]
 struct WorkingHits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    samples_match_playback_rate: Option<bool>,
+    // An explicit empty list removes rules saved before this edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    choke_rules: Option<SavedRules>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bodies: Vec<capture::SavedBody>,
     lanes: Vec<Sample>,
@@ -350,6 +372,7 @@ impl Checkpoint {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn after_save(
         document: &Document,
         hits: &Hitsounds,
@@ -357,6 +380,18 @@ impl Checkpoint {
         mixed: Option<&Hitsounds>,
         cleaned_greenlines: bool,
         hs_mode: bool,
+    ) -> Self {
+        Self::after_save_projected(document, hits, drawn, mixed, cleaned_greenlines, hs_mode, None)
+    }
+
+    pub(super) fn after_save_projected(
+        document: &Document,
+        hits: &Hitsounds,
+        drawn: &Hitsounds,
+        mixed: Option<&Hitsounds>,
+        cleaned_greenlines: bool,
+        hs_mode: bool,
+        projected: Option<&Hitsounds>,
     ) -> Self {
         let mut checkpoint = Self::new(document);
         let original = document.compile_base.original_bytes();
@@ -377,6 +412,7 @@ impl Checkpoint {
             })
             .unwrap_or_default();
         checkpoint.last_save = Some(Arc::new(LastSave {
+            projected: projected.map(|h| WorkingHits::capture(h, &document.recovery_order)),
             ownership: crate::project::HsCircleOwnership::capture(&document.compile_base, original, &document.owned_hs_circles),
             original: (original != document.file.original_bytes()).then(|| original.to_vec()),
             hits: WorkingHits::capture(hits, &document.recovery_order),
@@ -426,31 +462,14 @@ impl Checkpoint {
     }
 }
 
-impl WorkingSnapshot {
-    fn capture(document: &Document) -> Self {
-        Self {
-            hits: document.composer.hitsounds().clone(),
-            disk_order: document.recovery_order.clone(),
-            row_order: document.composer.lanes.clone(),
-            dirty: document.composer.dirty(),
-            hs_mode: document.hs_mode,
-            ticks: tick_changes(document),
-        }
-    }
-
-    fn to_working(&self) -> Working {
-        Working {
-            hits: WorkingHits::capture(&self.hits, &self.disk_order),
-            row_order: self.row_order.iter().cloned().map(Sample).collect(),
-            dirty: self.dirty,
-            hs_mode: self.hs_mode,
-            ticks: self.ticks.clone(),
-        }
-    }
-}
-
 impl WorkingHits {
     fn apply(&self, mut base: Hitsounds, document: &Document, cancel: &AtomicBool) -> Result<Hitsounds, String> {
+        if let Some(enabled) = self.samples_match_playback_rate {
+            base.set_samples_match_playback_rate(enabled);
+        }
+        if let Some(rules) = &self.choke_rules {
+            base.set_choke_rules(rules.0.clone());
+        }
         for body in &self.bodies {
             body.restore(&mut base)?;
         }
@@ -619,7 +638,18 @@ impl RecoveryCopy {
             let reproduce_err = || -> Result<(), String> { Err("The recovery copy could not reproduce the last saved difficulty.".into()) };
             let hits = last_save.hits.apply(base.clone(), document, cancel)?;
             crate::tick_sounds::replay(&mut document.compile_base, &last_save.ticks);
-            let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
+            let projection = last_save
+                .projected
+                .as_ref()
+                .map(|saved| {
+                    let mut raw = base.clone();
+                    raw.set_choke_rules(Default::default());
+                    saved.apply(raw, document, cancel)
+                })
+                .transpose()?;
+            let compiled = projection.as_ref().unwrap_or(&hits);
+            let (mut file, problems) =
+                compile_snapshot(document, compiled, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
             // Save places mixes on green lines in both modes.
             let placement = dawsu_hitsounding::Placement::GreenLines;
             // `mixed` leaves out a mix that Save found in place, so a problem can have none. The
@@ -643,7 +673,7 @@ impl RecoveryCopy {
                         unreachable!();
                     }
                 };
-                target.set_body_volumes_beside_mixes(&hits, &problems);
+                target.set_body_volumes_beside_mixes(compiled, &problems);
                 let mut applied_places = std::collections::BTreeSet::new();
                 for m in &last_save.mixed {
                     if m.index >= target.moments().len() {
@@ -680,6 +710,7 @@ impl RecoveryCopy {
             if let Some(div) = last_save.beat_divisor {
                 let _ = file.set_value("Editor", "BeatDivisor", &div.to_string());
             }
+            hits.write_sample_rate_matching(&mut file).map_err(|error| crate::refusals::line(&error))?;
             if file.to_bytes() != document.file.original_bytes() {
                 reproduce_err()?;
             }
@@ -746,31 +777,6 @@ pub(super) fn archive(root: &Path, id: &str) -> Result<(), String> {
     fs::rename(source, destination).map_err(|error| error.to_string())
 }
 
-fn read_record<T: de::DeserializeOwned>(path: &Path) -> Result<Record<T>, String> {
-    let file = File::open(path).map_err(|error| format!("Opening the recovery copy: {error}"))?;
-    let record: Record<T> = serde_json::from_reader(BufReader::new(file)).map_err(|error| format!("Reading the recovery copy: {error}"))?;
-    if !(VERSION..=LANE_MOVES_VERSION).contains(&record.version) {
-        return Err(format!("Unsupported recovery copy version {}.", record.version));
-    }
-    if path.file_name().and_then(|name| name.to_str()) != Some(record.offer.id.as_str()) {
-        return Err("The recovery copy has the wrong identifier.".into());
-    }
-    Ok(record)
-}
-
-pub(super) fn read_copy(path: &Path) -> Result<RecoveryCopy, String> {
-    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
-    if !metadata.is_file() {
-        return Err("The recovery copy is not a regular file.".into());
-    }
-    let copy: RecoveryCopy = read_record(path)?;
-    let source = copy.source();
-    if !source.is_absolute() || !source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
-        return Err("Invalid source path in the recovery copy.".into());
-    }
-    Ok(copy)
-}
-
 impl WorkingHits {
     /// The samples its hits play. Its lanes are left out on purpose: a lane with no hit keeps no
     /// file in the mapset, in a recovery copy as in the open difficulty (Yoge, 2026-11-21).
@@ -802,9 +808,12 @@ mod tests {
                 digest: sha256_hex(document.file.original_bytes()),
                 files: document.files.clone(),
                 last_save: checkpoint.last_save.as_ref().map(|save| LastSave {
+                    projected: None,
                     ownership: save.ownership.clone(),
                     original: save.original.clone(),
                     hits: WorkingHits {
+                        samples_match_playback_rate: save.hits.samples_match_playback_rate,
+                        choke_rules: save.hits.choke_rules.clone(),
                         bodies: save.hits.bodies.clone(),
                         lanes: save.hits.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
                         lane_slots: save.hits.lane_slots.clone(),
@@ -846,6 +855,8 @@ mod tests {
                     },
                     hs_mode: save.hs_mode,
                     drawn: save.drawn.as_ref().map(|d| WorkingHits {
+                        samples_match_playback_rate: d.samples_match_playback_rate,
+                        choke_rules: d.choke_rules.clone(),
                         bodies: d.bodies.clone(),
                         lanes: d.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
                         lane_slots: d.lane_slots.clone(),

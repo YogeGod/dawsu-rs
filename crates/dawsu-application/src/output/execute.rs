@@ -27,7 +27,7 @@ impl WritePlan {
             }
         }
         self.ledger = source.pending.ledger();
-        self.pending_snapshot = Some(source.pending.clone());
+        self.pending_snapshot = Some(super::choke::Snapshot::new(source));
         self.pending = used
             .into_values()
             .map(|(name, bytes, overwrite)| mixes::StagedMix::checked_pending(root, &source.pending, &name, bytes, overwrite))
@@ -203,9 +203,12 @@ pub(crate) fn copy_report(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
-    let copies = plan_copies(source, targets, options, options.addition_only_normal, cancel, progress)?;
+    let prepared = source.prepare_output(cancel)?;
+    let source = prepared.source();
+    let copies = plan_copies(&prepared, targets, options, options.addition_only_normal, cancel, progress)?;
     let single_format = crate::export_manifest::SingleSampleFormat::default();
-    copy_after(source, defaults, copies, Vec::new(), Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)
+    let plan = copy_after(source, defaults, copies, Vec::new(), Vec::new(), false, mixes::MixFormat::Wav16, single_format, cancel, diagnostics)?;
+    prepared.finish(plan)
 }
 
 /// The Copy targets as the copy engine plans them, before any sound file is made for them.
@@ -213,6 +216,7 @@ pub(super) struct PlannedCopies {
     root: PathBuf,
     options: CopyOptions,
     targets: Vec<PlannedCopy>,
+    originals: BTreeMap<SampleIdentity, SampleIdentity>,
 }
 
 struct PlannedCopy {
@@ -234,7 +238,7 @@ impl PlannedCopies {
 }
 
 pub(super) fn plan_copies(
-    source: &Source,
+    prepared: &super::choke::Prepared<'_>,
     targets: &[PathBuf],
     options: &CopyOptions,
     addition_only_normal: AdditionOnlyNormal,
@@ -244,8 +248,9 @@ pub(super) fn plan_copies(
     if targets.is_empty() {
         return Err("Choose at least one target difficulty".into());
     }
+    let source = prepared.source();
     let root = source.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
-    let mut copy_opts = options.clone();
+    let mut copy_opts = prepared.copy_options(options)?;
     copy_opts.addition_only_normal = addition_only_normal;
     let mut seen = HashSet::new();
     let mut read = Vec::new();
@@ -263,7 +268,11 @@ pub(super) fn plan_copies(
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         read.push(CopyTarget::read(path, bytes));
     }
-    plan_read_copies(source, root, read, copy_opts, cancel, progress)
+    let mut copies = plan_read_copies(source, root, read, copy_opts, cancel, progress)?;
+    if copies.options.copy_to_slider_ticks || copies.options.copy_to_slider_slides {
+        copies.originals = prepared.timed_originals();
+    }
+    Ok(copies)
 }
 
 /// A difficulty that Copy writes to, as it was read.
@@ -341,7 +350,7 @@ fn plan_read_copies(
     };
     let targets = outcomes.into_iter().zip(about).zip(files);
     let targets = targets.map(|((outcome, (path, warnings)), original)| PlannedCopy { path, original, warnings, outcome }).collect();
-    Ok(PlannedCopies { root, options: copy_opts, targets })
+    Ok(PlannedCopies { root, options: copy_opts, targets, originals: BTreeMap::new() })
 }
 
 /// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
@@ -361,12 +370,12 @@ pub(super) fn copy_after(
 ) -> Result<WritePlan, String> {
     let mut others = copies.hitnormals();
     others.extend(earlier_plays);
-    let PlannedCopies { root, options: copy_opts, targets } = copies;
+    let PlannedCopies { root, options: copy_opts, targets, originals } = copies;
+    let mut timed_inputs = Vec::new();
     let silent = SilentHitnormals::asked(copy_opts.addition_only_normal, copy_opts.silent_lanes.as_ref());
     if silent == SilentHitnormals::Off {
         others.clear();
     }
-    let earlier = already_staged.len();
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
         mixes: already_staged,
@@ -507,19 +516,20 @@ pub(super) fn copy_after(
                 }
                 plan.mixes.extend(mixes.staged);
                 mixes::stage_timed_copy_with_options(
-                    &source.hits,
+                    source,
                     &mut file,
                     &path,
                     defaults,
                     &target.slider_placements,
+                    copy_opts.range,
                     &mut plan.mixes,
                     &mut plan.details,
-                    &source.pending,
+                    &originals,
+                    &mut timed_inputs,
                     format,
                     auto_fix_staged_mixes,
                     single_format,
                     cancel,
-                    earlier,
                 )?;
                 let verify_hits = mixes.verified_hits.unwrap_or(target.expected_hitsounds);
                 // The next target gets no blank at a number where this one plays the skin's hitnormal.
@@ -547,6 +557,9 @@ pub(super) fn copy_after(
         return Err(refused);
     }
     plan.add_pending(source)?;
+    if let Some(snapshot) = &mut plan.pending_snapshot {
+        snapshot.inputs = timed_inputs;
+    }
     plan.check_staged_mixes();
     Ok(plan)
 }

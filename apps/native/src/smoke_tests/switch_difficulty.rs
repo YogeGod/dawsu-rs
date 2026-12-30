@@ -140,7 +140,8 @@ fn a_cancelled_question_and_a_failed_open_leave_the_view_alone() {
     assert!(is_open(harness.state(), "HS"));
     stays(&harness, 30_000.0, VIEW.0);
     harness.state_mut().app.clear_error();
-    harness.run_steps(2);
+    // Removing Aleph-1 shifts the Takenite tab. Wait for the strip to reflect the folder scan before aiming the next click.
+    step_until(&mut harness, WAIT, |n| n.scene.as_ref().is_some_and(|s| !s.difficulties.contains(&gone)));
 
     harness.state_mut().app.command("selectAll");
     harness.state_mut().app.selection_volume(55, false);

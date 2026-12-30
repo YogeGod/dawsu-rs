@@ -16,6 +16,8 @@ pub struct SaveReport {
     pub(crate) written: Hitsounds,
     pub(crate) drawn: Hitsounds,
     pub(crate) mixed: Option<Hitsounds>,
+    /// Exact pre-mix input for recovery. The editor keeps the source lanes in written.
+    pub(crate) projected: Option<Hitsounds>,
     pub(crate) left_out: Vec<roll_back::LeftOut>,
     pub(crate) hs_circle_ownership: Option<project::HsCircleOwnership>,
     pub(crate) gain_recovery_warning: Option<String>,

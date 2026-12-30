@@ -125,6 +125,11 @@ pub(crate) fn load(
     // The records of the last Save go onto a map that osu! saved since while its hits are as read.
     document.saved_circles = project.as_ref().and_then(|project| project.settings.hs_circle_ownership.clone());
     let followed = follow(&mut document, project.as_mut(), opens_last_save);
+    if let Some(project) = &project
+        && !project.settings.choke_rules.is_empty()
+    {
+        document.composer.history.update_external(|hits| hits.set_choke_rules(project.settings.choke_rules.clone()));
+    }
     let decoded = recovery.is_some().then(|| document.composer.hitsounds().clone());
     if opens_last_save {
         followed.restore_layers(&mut document, project.as_ref(), defaults, recovery.is_some(), &mut warnings);

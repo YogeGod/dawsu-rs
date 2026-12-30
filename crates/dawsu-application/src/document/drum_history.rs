@@ -12,6 +12,8 @@ pub(crate) type DrumHistory = BTreeMap<u64, Samples>;
 #[derive(Clone)]
 pub(crate) struct Samples {
     added: Vec<Sample>,
+    // A Shorten step owns one file. Keep its latest fader while the lane is undone.
+    tail_gain: Option<f32>,
     pub(crate) reused: BTreeMap<String, String>,
     pub(crate) standard: BTreeMap<SampleIdentity, Option<String>>,
 }
@@ -32,7 +34,7 @@ impl Document {
             return Ok(());
         }
         match history.steps()[history.position() - 1] {
-            crate::drum_view::LOAD_KIT => {}
+            crate::drum_view::LOAD_KIT | dawsu_editor_composer::Composer::TAIL_STEP => {}
             "Render VST3 drums" => return Ok(()),
             _ => {
                 self.drum_history.remove(&key);
@@ -60,7 +62,7 @@ impl Document {
         self.drum_history.retain(|&step, _| step > history.evicted() && step < key);
         self.slot_overwrite_history.remove(&key);
         let samples = additions.iter().filter_map(|(name, clip)| Some((self.pending.get(name)?.clone(), clip.clone()))).collect();
-        self.drum_history.entry(key).or_insert(Samples { added: samples, reused: BTreeMap::new(), standard: BTreeMap::new() })
+        self.drum_history.entry(key).or_insert(Samples { added: samples, tail_gain: None, reused: BTreeMap::new(), standard: BTreeMap::new() })
     }
 
     pub(crate) fn restore_render(&mut self, key: u64) -> Result<(), String> {
@@ -97,17 +99,25 @@ impl Document {
 impl Application {
     pub(crate) fn sync_render_history(&mut self, key: u64, redo: bool) {
         let Some(doc) = self.doc_session.document.as_mut() else { return };
-        let Some(samples) = doc.drum_history.get(&key) else { return };
+        let Some(samples) = doc.drum_history.get_mut(&key) else { return };
         let history = &doc.composer.history;
         let index = key.saturating_sub(history.evicted() + 1) as usize;
-        if history.steps().get(index) == Some(&crate::drum_view::LOAD_KIT) {
+        let steps = history.steps();
+        if steps.get(index) == Some(&crate::drum_view::LOAD_KIT) {
             // The kit restores its own clips and lanes.
             return;
         }
         for (file, clip) in &samples.added {
             let lane = SampleIdentity::File(file.name.clone());
             if redo {
+                if let Some(gain) = samples.tail_gain.take() {
+                    self.playback.lane_gains.entry(lane.clone()).or_insert(gain);
+                }
                 self.playback.samples.insert(lane, clip.clone());
+            } else if steps.get(index).copied() == Some(dawsu_editor_composer::Composer::TAIL_STEP) {
+                samples.tail_gain = self.playback.lane_gains.remove(&lane);
+                // prepare_render_undo already queued unsaved claims. Keep saved project claims.
+                self.playback.samples.remove(&lane);
             } else if doc.pending.get(&file.name).is_some_and(|p| p.sha256 == file.sha256) {
                 doc.pending.release_matching(&file.name, &file.sha256);
                 self.playback.samples.remove(&lane);

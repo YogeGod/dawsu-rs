@@ -19,6 +19,8 @@ pub struct Song {
     pub moments: Vec<(f64, i32)>,
     /// Each object point (kind, time, object) and each object's combo number, for the hit card.
     pub points: Vec<(&'static str, f64, usize)>,
+    /// Song point indices per slider in node order (head, repeats, tail).
+    pub slider_points: std::collections::HashMap<usize, Vec<usize>>,
     pub combos: Vec<u32>,
     /// Each object's combo colour, and each span's kind and object (the Song row's objects).
     pub colours: Vec<egui::Color32>,
@@ -44,6 +46,13 @@ pub fn song(app: &Application) -> Song {
         .iter()
         .filter_map(|b| Some((*index_by_line.get(&b.object().line())?, b.ticks().iter().map(|t| t.ms()).collect())))
         .collect();
+    // gameplay_overlay keeps the stable time order of the decoded slider nodes.
+    let mut slider_points = std::collections::HashMap::<_, Vec<_>>::new();
+    for (at, &(kind, _, object)) in overlay.points.iter().enumerate() {
+        if kind == "slider" {
+            slider_points.entry(object).or_default().push(at);
+        }
+    }
     let duration = app.duration_ms();
     let mut kiai = dawsu_application::mapset_overview::kiai_intervals(&document.file.timing_points(), duration);
     kiai.retain_mut(|(start, end)| {
@@ -59,6 +68,7 @@ pub fn song(app: &Application) -> Song {
         spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
         points: overlay.points.clone(),
+        slider_points,
         combos: combo.objects.iter().map(|&(number, _)| number).collect(),
         colours: combo
             .objects

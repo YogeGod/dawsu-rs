@@ -131,6 +131,7 @@ pub(crate) struct SliderKey {
 /// Draft state kept across frames for the Selection Inspector.
 #[derive(Default)]
 pub struct SelectionState {
+    pub(crate) performance: crate::fill_accents::Panel,
     pub(crate) start: Option<String>,
     pub(crate) start_key: Option<(Option<PathBuf>, u64, (u64, u64))>,
     pub(crate) slider_draft: Option<i32>,
@@ -361,6 +362,8 @@ pub fn show(
     };
 
     let count_title = selection.map(|s| if s.count == 1 { "1 hit selected".to_owned() } else { format!("{} hits selected", s.count) });
+    // Keep Batch Volume reachable above the fold on short windows.
+    let mut deferred_actions = None;
     // 1. Core Selection section (open by default, dockable as Section::Selection).
     cubase_section(
         ui,
@@ -375,6 +378,7 @@ pub fn show(
         dock.as_deref_mut(),
         |ui| {
             let Some(selection) = selection else {
+                crate::hit_tail::rules_button(ui, app, busy);
                 state.start = None;
                 state.start_key = None;
                 state.slider_draft = None;
@@ -604,6 +608,12 @@ pub fn show(
                 }
             });
 
+            if short {
+                deferred_actions = Some(selection.count == 1);
+            } else {
+                state.performance.actions(ui, app, busy, drums, selection.count == 1);
+            }
+
             // Conditional Slider body sounds editor (single or multi-slider group controls).
             show_slider_body_section(ui, app, selection.slider_body, selected_slider_bodies, state, busy);
         },
@@ -691,6 +701,9 @@ pub fn show(
                 });
             },
         );
+    }
+    if let Some(single) = deferred_actions {
+        state.performance.actions(ui, app, busy, drums, single);
     }
     if let Some(dock_ref) = dock {
         dock_ref.extend_section_span(Section::Selection, ui.cursor().top());

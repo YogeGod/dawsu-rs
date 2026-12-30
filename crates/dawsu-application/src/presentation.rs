@@ -62,47 +62,7 @@ pub fn combo_info(document: &Document) -> (Vec<(u32, usize, usize)>, Vec<String>
     combo_info_for_file(&document.file)
 }
 
-fn combo_info_for_file(file: &dawsu_osu_format::OsuFile) -> (Vec<(u32, usize, usize)>, Vec<String>) {
-    let objects = file.hit_objects_shared();
-    let map_colours: Vec<String> = file
-        .section_values("Colours")
-        .into_iter()
-        .filter(|(key, _)| key.strip_prefix("Combo").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=8).contains(&n)))
-        .filter_map(|(_, value)| {
-            let parts: Vec<_> = value.split(',').map(str::trim).collect();
-            if !(3..=4).contains(&parts.len()) {
-                return None;
-            }
-            // Combo colours take no alpha; only the first three parts count.
-            let rgb: Vec<u8> = parts[..3].iter().map(|part| part.parse::<u8>()).collect::<Result<_, _>>().ok()?;
-            Some(format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]))
-        })
-        .collect();
-    let spinner = |index: usize| objects[index].spinner_end().is_some();
-    let mut starts = Vec::with_capacity(objects.len());
-    for (index, object) in objects.iter().enumerate() {
-        let bit = object.type_bits() & 4 != 0;
-        let offset = if bit && !spinner(index) { (object.type_bits() >> 4) & 7 } else { 0 };
-        starts.push((bit, offset));
-    }
-    let mut order: Vec<usize> = (0..objects.len()).collect();
-    order.sort_by(|&a, &b| objects[a].time().total_cmp(&objects[b].time()));
-    let mut combos = vec![(0u32, 0usize, 0usize); objects.len()];
-    let (mut combo, mut with_offsets, mut number) = (0usize, 0usize, 0u32);
-    let mut last: Option<usize> = None;
-    for &index in &order {
-        let (new_combo, offset) = starts[index];
-        if !spinner(index) && (new_combo || last.is_none_or(spinner)) {
-            number = 0;
-            combo += 1;
-            with_offsets += offset as usize + 1;
-        }
-        number += 1;
-        combos[index] = (number, combo, with_offsets);
-        last = Some(index);
-    }
-    (combos, map_colours)
-}
+use dawsu_hitsounding::feedback_targets::combo_info_for_file;
 
 /// A modding timestamp as osu!'s editor copies it: `00:42:123 (1,2) -`, the time as
 /// `mm:ss:mmm` and the selected objects' combo numbers in time order. No combo list when

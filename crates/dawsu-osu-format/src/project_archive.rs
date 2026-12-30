@@ -272,10 +272,21 @@ impl ProjectArchive {
         if n == size { Ok(sha256) } else { Err(damaged().into()) }
     }
 
+    /// Uncompressed size for ruling out files of a different length before a byte comparison.
+    pub fn entry_size(&mut self, name: &str) -> Option<u64> {
+        let index = *self.entries.get(name)?;
+        self.zip.by_index_raw(index).ok().map(|entry| entry.size())
+    }
+
     /// One entry in memory, at most `max` bytes.
     pub fn read(&mut self, name: &str, max: u64) -> Result<Vec<u8>, ArchiveError> {
+        self.read_cancellable(name, max, &|| false)
+    }
+
+    /// Check for cancellation between chunks of a compressed entry.
+    pub fn read_cancellable(&mut self, name: &str, max: u64, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>, ArchiveError> {
         let mut bytes = Vec::new();
-        self.copy(name, &mut bytes, max, Path::new(name), &|| false)?;
+        self.copy(name, &mut bytes, max, Path::new(name), cancel)?;
         Ok(bytes)
     }
 

@@ -73,10 +73,10 @@ struct SourceMoment {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Voice {
-    lane: String,
+pub(crate) struct Voice {
+    pub(crate) lane: String,
     volume: i32,
-    digest: String,
+    pub(crate) digest: String,
     /// It played the default sound, not a file of the map. Older builds ignore the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     skin: bool,
@@ -108,6 +108,9 @@ pub(super) struct Recovery {
     current: Option<Revision>,
     pending: Option<Revision>,
     before: Option<String>,
+    /// Only present between staging and committing a rule edit. A clear is an explicit empty set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) staged_rules: Option<crate::project::choke::Staged>,
     /// The record of the opened map when osu! saved it since, made out of `current`. It is never
     /// stored: `current` stays until the next Save.
     #[serde(skip)]
@@ -124,6 +127,20 @@ impl Revision {
 }
 
 impl Recovery {
+    pub(crate) fn resolve_rules(&mut self, map: &Path, rules: &mut dawsu_hitsounding::choke::Rules) -> Result<(), String> {
+        let Some(staged) = self.staged_rules.take() else { return Ok(()) };
+        let (Some(before), Some(after)) = (&self.before, &self.pending) else { return Err("Incomplete staged sample stop rules.".into()) };
+        let digest = crate::document::sample_digest(map)?;
+        // An unchanged map can commit the new editor state only with the session write.
+        if &digest != before {
+            if digest != after.map_digest {
+                return Err("The difficulty changed during a Save of sample stop rules.".into());
+            }
+            *rules = staged.0;
+        }
+        Ok(())
+    }
+
     pub(super) fn split_for(&self, bytes: &[u8]) -> bool {
         self.has_collisions() && self.for_digest(&sha256_hex(bytes)).is_some_and(Revision::split)
     }
@@ -134,6 +151,19 @@ impl Recovery {
 
     pub(crate) fn has_collisions(&self) -> bool {
         self.current.iter().chain(&self.pending).any(Revision::split)
+    }
+
+    /// Only attribute a mix to sources recorded for this exact map revision.
+    pub(crate) fn layers(&self, digest: &str) -> impl Iterator<Item = (f64, f64, &Voice, &[Voice])> {
+        self.for_digest(digest).into_iter().flat_map(|revision| &revision.moments).flat_map(|moment| {
+            let rendered = f64::from_bits(moment.time_bits);
+            let authored = f64::from_bits(moment.authored_time_bits.unwrap_or(moment.time_bits));
+            let flat = moment.sources.iter().map(move |voice| (authored, voice));
+            let split = moment.source_moments.iter().flat_map(|group| group.voices.iter().map(move |voice| (f64::from_bits(group.time_bits), voice)));
+            flat.chain(split)
+                .filter(move |(_, v)| !v.skin && !moment.output.iter().any(|out| out.digest == v.digest))
+                .map(move |(time, voice)| (rendered, time, voice, moment.output.as_slice()))
+        })
     }
 
     fn for_digest(&self, digest: &str) -> Option<&Revision> {
@@ -176,6 +206,7 @@ impl Recovery {
     pub(super) fn keep_split_mixes(
         &self,
         input: &RevisionInput<'_>,
+        mixes: &crate::mixes::MixFiles,
         target: &mut Hitsounds,
         problems: &mut Vec<dawsu_hitsounding::SaveProblem>,
     ) -> Result<(), String> {
@@ -191,13 +222,20 @@ impl Recovery {
         let mut kept = BTreeMap::new();
         'groups: for saved in previous.moments.iter().filter(|s| !s.source_moments.is_empty()) {
             let Some(object) = objects.get(saved.object) else { continue };
-            if !owned.contains(&object.line()) || !saved.source_moments.iter().flat_map(|m| &m.voices).any(|voice| voice.skin) {
+            // Indexed layers can carry the same baked gain compensation as named or skin
+            // layers. Verify the sources and output below before keeping any of them.
+            if !owned.contains(&object.line()) {
                 continue;
             }
             let time = dawsu_foundation::SongTime::from_ms(f64::from_bits(saved.time_bits));
             let at = dawsu_hitsounding::hs::hs_group_time(base, time);
             let (Some(&line), Some(members)) = (circles.get(&at), groups.get(&at)) else { continue };
-            if members.len() != saved.source_moments.len() || saved.output.is_empty() || saved.output.iter().any(|v| v.skin) {
+            // A removed trigger leaves no variant in the new input to reveal the previous cut.
+            if mixes.previous_cuts.contains_key(&line)
+                || members.len() != saved.source_moments.len()
+                || saved.output.is_empty()
+                || saved.output.iter().any(|v| v.skin)
+            {
                 continue;
             }
             for (&id, old) in members.iter().zip(&saved.source_moments) {
@@ -245,12 +283,13 @@ impl Recovery {
         let digest = sha256_hex(written);
         if self.pending.as_ref().is_some_and(|pending| pending.map_digest == digest) {
             self.current = self.pending.take();
+            self.staged_rules = None;
             self.before = None;
         }
     }
 }
 
-fn location(place: Place) -> Option<(LineId, Option<usize>)> {
+pub(super) fn location(place: Place) -> Option<(LineId, Option<usize>)> {
     match place {
         Place::Circle(id) | Place::SpinnerEnd(id) => Some((id.line(), None)),
         Place::SliderNode { object, node } => Some((object.line(), Some(node))),
@@ -681,6 +720,16 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
             }
         }
         let sources = restore_voices(&mut restored, id, saved.default_volume, &saved.sources, &mut source_assets)?;
+        // The compiler starts with the actual .osu, whose hit may still point to a cut.
+        // Leave that baseline in place so removing a rule or its final trigger writes the
+        // full sample again even when nobody edited this particular hit.
+        if restored
+            .moment(id)
+            .hits()
+            .any(|lane| matches!(restored.lane(lane).map(|l| l.plays_as()), Some(SampleIdentity::File(name)) if restored.choke_rules().contains_key(&name)))
+        {
+            restored.compare_with(id, moment);
+        }
         if !saved.same_sounds(&sources, &saved.sources, &new) {
             return Err(changed_sample(&sources, &saved.sources, moment.time().ms()));
         }

@@ -121,6 +121,9 @@ pub(super) fn paint(
             continue;
         }
         if kind == "slider" {
+            if app.slider_part_node().is_some_and(|(active, _)| object == active) {
+                continue;
+            }
             let track = diameter * 0.66;
             let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
             objects_painter.rect_filled(r, crate::theme::radius_round(r), crate::wave::track_shade(colour_of(object)));
@@ -166,7 +169,11 @@ pub(super) fn paint(
     let idle = show_labels && view.cycle_drag.is_none() && app.selected_song_objects().is_empty();
     let first = if idle { first_hit_ms(ui, app) } else { None };
     let mut labels = Vec::new();
+    let lit_part = app.slider_part_node();
     for (at, &(kind, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
+        if lit_part.is_some_and(|(active, _)| object == active) {
+            continue;
+        }
         let x = time_left + view.x_of(time);
         if x < time_left - reach || x > song_row.right() + reach {
             continue;

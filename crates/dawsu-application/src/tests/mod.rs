@@ -5,6 +5,8 @@ use std::time::{Duration, Instant};
 mod assigned_names;
 mod async_song_decode;
 mod autosave;
+mod choke_save;
+mod choke_sessions;
 pub(crate) mod cut_off;
 mod drum_defaults;
 mod drum_map_setup;
@@ -15,13 +17,16 @@ mod drum_velocity;
 mod drum_vst_routing;
 mod export_lanes;
 mod export_unsaved;
+mod fill_accents;
 mod greenline_cleanup;
 mod keysound_recovery;
 mod lane_bulk;
 mod lane_drop;
 mod lane_folders;
 mod lane_selection;
+mod listen_hat;
 mod live_reload_and_paint;
+mod local_notes;
 mod mapset_integrity;
 mod mix_keep;
 mod mix_mastering;
@@ -30,6 +35,8 @@ mod paste_between_difficulties;
 mod pointer_drag;
 mod problem_cursor;
 mod project_workflow;
+mod review406_short_cuts;
+mod review406_split;
 
 // Only armed in the isolated save-interruption child process.
 static STOP_SAVE_AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -40,9 +47,11 @@ pub(crate) fn interrupt_save(point: &str) {
     }
 }
 mod ruler_gesture;
+mod sample_speed;
 mod samples_and_stems;
 mod save_warnings;
 mod scene_snapshot_perf;
+mod slider_parts;
 mod switch_difficulty;
 mod tick_sound_saves;
 mod track_event_colors;

@@ -34,6 +34,7 @@ impl super::Mixer {
         }
         let (jump, boundary) = cycle_step(self.position_ms, self.cycle, ms_per_frame);
         if let Some(left) = jump {
+            self.observer.wrap();
             self.seek_internal(left, false);
             self.cycle_wraps = self.cycle_wraps.wrapping_add(1);
         }

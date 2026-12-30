@@ -368,6 +368,7 @@ impl MixFiles {
                 outputs
             } else {
                 let (bank, fused_role) = export_settings::slot(destination)?;
+                let shortened = super::shortened::contains(source, pending, layers);
                 let normal_bank =
                     if settings.pair_samples { hitnormal(identities.iter()).or(object_normal).unwrap_or(bank) } else { object_normal.unwrap_or(bank) };
                 let mut components = BTreeMap::<Hitsound, Vec<ScheduledSound>>::new();
@@ -389,7 +390,11 @@ impl MixFiles {
                         at_ms: 0.0,
                         end_ms: None,
                         clip: inputs[lane].1.clone(),
-                        gain: *volume as f32 / object_volume as f32,
+                        gain: if shortened {
+                            (dawsu_hitsounding::listen::gain(lane, *volume) / super::shortened::role_gain(role, object_volume)) as f32
+                        } else {
+                            *volume as f32 / object_volume as f32
+                        },
                         strip_id: 0,
                         shape: Default::default(),
                     });
@@ -406,13 +411,24 @@ impl MixFiles {
                 let slots: Vec<_> = roles.iter().map(|(bank, role, _, _)| (*bank, *role)).collect();
                 // Reserve the automatic normal's slot, but let osu! play the skin there unless
                 // it's selected for silence or a real normal was folded into the addition.
-                let roles = roles.into_iter().filter(|(_, _, cues, _)| blank || has_normal_layer || !cues.is_empty()).collect();
+                let roles: Vec<_> = roles.into_iter().filter(|(_, _, cues, _)| blank || has_normal_layer || !cues.is_empty()).collect();
                 let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
                     waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
                 };
-                let waves = keep::roles(roles, format, auto_fix, cancel, |waves| {
-                    indexes.export_on_disk(root, &folder_files, &bytes_of(waves), format, &previous_mixes)
-                })?;
+                let (waves, format) = if shortened {
+                    let waves = roles
+                        .into_iter()
+                        .map(|(bank, role, cues, _)| Ok((bank, role, super::shortened::wave(cues, cancel)?)))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    (waves, MixFormat::Wav32f)
+                } else {
+                    (
+                        keep::roles(roles, format, auto_fix, cancel, |waves| {
+                            indexes.export_on_disk(root, &folder_files, &bytes_of(waves), format, &previous_mixes)
+                        })?,
+                        format,
+                    )
+                };
                 let wave_bytes = bytes_of(&waves);
                 let (index, reused) = indexes.allocate_export(root, &folder_files, &wave_bytes, format, &previous_mixes)?;
                 let outputs: Vec<_> = slots
@@ -524,7 +540,9 @@ impl MixFiles {
         let merge = merge_roles(layers);
         let silence = roles.silence.silences(assets.source, place, layers);
         let object_normal = self.object_normal(roles, assets, target, moment, place, file, silence)?;
-        let cache_key = (layers, (!merge.has_hitnormal()).then_some((object_normal, silence)));
+        let restoring = matches!(place, Place::Circle(circle) if self.previous_cuts.get(&circle.line())
+            .is_some_and(|lanes| layers.iter().any(|(lane, _)| lanes.contains(lane))));
+        let cache_key = (layers, (!merge.has_hitnormal()).then_some((object_normal, silence)), restoring);
         let (index, volume) = match roles.by_layers.get(&cache_key) {
             Some(found) => *found,
             None => {
@@ -539,6 +557,7 @@ impl MixFiles {
                     &resolve,
                     &mut roles.clips,
                     skip_same_slot_skin,
+                    restoring,
                     silence,
                     cancel,
                 )?;
@@ -678,7 +697,8 @@ impl MixFiles {
             let sample = if let Some(sample) = rendered.get(&key) {
                 sample.clone()
             } else {
-                let passthrough = (!slider && !auto_fix)
+                let shortened = super::shortened::contains(source, pending, layers);
+                let passthrough = (!shortened && !slider && !auto_fix)
                     .then(|| passthrough_single_layer(source, Some(target), layers, root, pending, defaults, &defaults_list, single_format))
                     .flatten();
                 let (sample, staged) = if let Some((ext, bytes)) = passthrough {
@@ -691,7 +711,12 @@ impl MixFiles {
                         Some(indexes) => indexes.reusable(root, &mixed.bytes, format).is_some(),
                         None => StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some(),
                     };
-                    let mixed = keep::layers(source, Some(target), layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
+                    let (mixed, format) = if shortened {
+                        let gain = if slider { super::shortened::role_gain(Hitsound::Normal, 100) } else { 1.0 };
+                        (super::shortened::layers(source, Some(target), layers, gain, &resolve, &mut clips, cancel)?, MixFormat::Wav32f)
+                    } else {
+                        (keep::layers(source, Some(target), layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?, format)
+                    };
                     if let Some(indexes) = indexes.as_mut().filter(|_| slider) {
                         let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };

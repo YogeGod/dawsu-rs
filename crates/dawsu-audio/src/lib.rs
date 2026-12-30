@@ -1,5 +1,6 @@
 //! Audio decoding and playback; no editor or map types.
 
+pub mod choke;
 mod cycle;
 mod decode;
 pub mod denormal;
@@ -9,7 +10,17 @@ pub mod dll;
 mod engine;
 mod fx_graph;
 pub mod hit_start;
+mod limiter_history;
+#[cfg(test)]
+#[path = "tests/listen_mix.rs"]
+mod listen_mix;
+#[cfg(test)]
+#[path = "tests/listen_rate.rs"]
+mod listen_rate;
+pub use limiter_history::{LimiterDip, LimiterPass};
 mod mixer;
+mod passage;
+pub use passage::Passage;
 #[cfg(windows)]
 mod mme;
 mod output;
@@ -73,6 +84,10 @@ impl AudioClip {
     }
 
     pub(crate) fn sample(&self, frame: f64, channel: usize) -> f32 {
+        self.sample_with(frame, channel, |_, value| value)
+    }
+
+    fn sample_with(&self, frame: f64, channel: usize, transform: impl Fn(usize, f32) -> f32) -> f32 {
         if frame < 0.0 || !frame.is_finite() {
             return 0.0;
         }
@@ -82,6 +97,8 @@ impl AudioClip {
         let ch = channel.min(channels - 1);
         let a = self.samples.get(at.saturating_mul(channels).saturating_add(ch)).copied().unwrap_or(0.0);
         let b = self.samples.get(at.saturating_add(1).saturating_mul(channels).saturating_add(ch)).copied().unwrap_or(a);
+        let a = transform(at, a);
+        let b = transform(at.saturating_add(1), b);
         a + (b - a) * part
     }
 }
