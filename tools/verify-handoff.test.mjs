@@ -213,6 +213,11 @@ test("Windows release validates portable only and propagates build failures", ()
     ["./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel"]);
 });
 
+test("Linux release jobs keep compiled dependencies separate by Ubuntu version", () => {
+  const cache = linuxRelease.split("uses: Swatinem/rust-cache@")[1]?.split("\n      - ")[0];
+  assert.ok(cache?.includes("key: ${{ matrix.os }}"));
+});
+
 test("Linux release is built where the Linux tests run, and started before it is kept", () => {
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
   assert.match(linuxRelease, /^    runs-on: \$\{\{ matrix.os \}\}$/m);
