@@ -147,3 +147,25 @@ fn first_launch_takes_priority() {
     h.run_steps(4);
     h.get_by_label(SKIP);
 }
+
+#[test]
+fn project_offer_shows_which_button_has_keyboard_focus() {
+    let scratch = Scratch::new("offer-keyboard");
+    let (a, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = interactive(&scratch);
+    open_and_check(&mut h, a);
+    for label in [CREATE, SKIP] {
+        h.get_by_label(label).focus();
+        h.run_steps(3);
+        let rect = h.get_by_label(label).rect();
+        assert!(
+            super::color_schemes::shapes(&h).any(|s| matches!(s,
+                egui::Shape::Path(p) if p.stroke.width > 0.
+                    && matches!(&p.stroke.color, egui::epaint::ColorMode::Solid(color) if *color == theme::palette().focus_text())
+                    && egui::Rect::from_points(&p.points).contains_rect(rect)
+            )),
+            "focus border on {label}"
+        );
+        project_file::shoot(&mut h, if label == CREATE { "focus-create" } else { "focus-continue" });
+    }
+}

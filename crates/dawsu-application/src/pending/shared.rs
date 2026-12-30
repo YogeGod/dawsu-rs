@@ -110,6 +110,25 @@ fn backing_stem(lane: &SampleIdentity) -> Option<String> {
     }
 }
 
+impl crate::Document {
+    /// Output snapshots reserve the current kit even before its first Save.
+    pub(crate) fn output_pending(&self) -> Pending {
+        let active_kit = self.kit_lanes().iter().filter_map(backing_stem).collect();
+        Pending { active_kit: std::sync::Arc::new(active_kit), ..self.pending.clone() }
+    }
+}
+
+/// A generated file can take a numbered drum away from the skin even when no note uses it.
+pub(crate) fn check_active_kit(active: &BTreeSet<String>, generated: &[StagedMix]) -> Result<(), String> {
+    for mix in generated.iter().filter(|mix| !mix.is_reused()) {
+        let name = mix.path.file_name().and_then(|name| name.to_str()).ok_or("Missing sample name")?;
+        if active.contains(&stem(name)) {
+            return Err(format!("Creating {name} would change a drum in the open kit. Nothing was written."));
+        }
+    }
+    Ok(())
+}
+
 /// Who needs which sound of a mapset, by its name without the extension.
 #[derive(Debug, Default)]
 pub(crate) struct Needs {

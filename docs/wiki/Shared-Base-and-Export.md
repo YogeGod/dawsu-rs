@@ -100,7 +100,7 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 
 ### Only a part of the song
 
-1. Drag from left to right on the ruler, for example from 1:10 to 1:20.
+1. Drag left to right on the top strip of the ruler, for example from 1:10 to 1:20.
 2. Open **Export…** and pick **Cycle range only** next to **Hits from**. The window shows both times.
 3. Check the difficulties and press Export.
 

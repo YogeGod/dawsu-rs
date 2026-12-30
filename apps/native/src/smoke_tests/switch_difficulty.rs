@@ -196,3 +196,25 @@ fn copied_hits_paste_at_their_song_times_in_another_difficulty_by_key_and_by_men
     click_menu_item(&mut harness, "Edit", "Paste");
     assert_eq!(hits(harness.state()), after);
 }
+
+#[test]
+fn sibling_paste_shows_partial_and_empty_results_over_the_timeline() {
+    let scratch = Scratch::new("switch-paste-notice");
+    let map = mapset(&scratch);
+    let text = fs::read_to_string(&map).unwrap() + "256,192,4000,1,8,2:2:0:35:\n";
+    fs::write(&map, text).unwrap();
+    let mut harness = open_at(&scratch, map, 30_000.0, VIEW.0, true);
+    harness.state_mut().app.command("selectAll");
+    clipboard(&mut harness, egui::Event::Copy);
+    click_tab(&mut harness, "Takenite");
+    settled(&mut harness, "Takenite");
+    let grid = harness.state().view.drop_geom.timeline.center();
+    harness.event(egui::Event::PointerMoved(grid));
+    harness.run_steps(2);
+    for expected in ["Pasted 2 hits · 1 already there (kept)", "Pasted 0 hits · 3 already there (kept)"] {
+        clipboard(&mut harness, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+        harness.run_steps(3);
+        super::project_file::shoot(&mut harness, if expected.starts_with("Pasted 2") { "partial-paste" } else { "empty-paste" });
+        assert!(harness.query_by_label(expected).is_some(), "no notification for {expected}");
+    }
+}

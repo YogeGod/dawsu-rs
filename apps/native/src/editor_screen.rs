@@ -52,6 +52,15 @@ impl Native {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
+        let grid = self.view.drop_geom;
+        let zone = if zone == "timeline"
+            && pointer.is_some_and(|p| {
+                (grid.time_left..=grid.outer.right()).contains(&p.x) && (grid.timeline.top()..grid.timeline.top() + crate::timeline::RULER_H).contains(&p.y)
+            }) {
+            "ruler"
+        } else {
+            zone
+        };
         // Match the top bar.
         let asked = egui::Panel::bottom("status")
             .exact_size(32.0)

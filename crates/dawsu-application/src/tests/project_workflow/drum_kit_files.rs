@@ -684,3 +684,63 @@ fn kit_preview_renames_a_bare_clap_only_when_the_saved_lane_can_play_it() {
         }
     }
 }
+
+#[test]
+fn cleanup_resolves_the_file_behind_a_numbered_skin_in_undo_history() {
+    use dawsu_hitsounding::drum_kit::{DrumKit, KitLane, encode};
+    let scratch = Scratch::new("undo-numbered-kit");
+    let backups = scratch.path("backups");
+    let (mut app, drums, path) = load_kit_on_blank_map(&scratch);
+    // A row assigned before its numbered file arrived keeps the original skin key.
+    let mut preset = drums.active_map(&app).unwrap().clone();
+    preset.rows[0].lane = Some("Skin|drum-hitnormal2".into());
+    app.set_saved_drum_map(Some(write_dawsudrum(&preset).unwrap()), Some(true));
+    place_kick(&mut app);
+    save_through_summary(&mut app, backups.clone());
+    app.doc_session.document.as_mut().unwrap().composer.apply("Erase kick", |hits| {
+        hits.remove_hit(dawsu_hitsounding::MomentId(0), &standard(SampleSet::Drum, Hitsound::Normal, 2));
+    });
+    save_through_summary(&mut app, backups.clone());
+    app.close_document();
+    drop(app);
+
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path.clone());
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    check_kit(&app, &drums);
+    assert_eq!(drums.active_map(&app).unwrap().rows[0].lane, preset.rows[0].lane);
+    preset.rows.truncate(1);
+    preset.rows[0].lane = Some("Skin|normal-hitclap".into());
+    preset.rows[0].slot = None;
+    let lane = KitLane { identity: skin(SampleSet::Normal, Hitsound::Clap), slot: None, file: None };
+    let kit = DrumKit {
+        name: "Skin".into(),
+        lanes: [(preset.rows[0].id.clone(), lane)].into(),
+        map: preset,
+        audio: Default::default(),
+        defaults: Default::default(),
+        silent_by_drum: false,
+        silent_rows: Default::default(),
+    };
+    let replacement = scratch.path("other.dawsukit");
+    std::fs::write(&replacement, encode(&kit).unwrap()).unwrap();
+    app.open_drum_kit(&drums, replacement).unwrap();
+    finish(&mut app, &mut drums);
+    app.confirm_drum_kit(&drums).unwrap();
+    finish(&mut app, &mut drums);
+    save_through_summary(&mut app, backups.clone());
+    let file = path.with_file_name(DRUMS[0].1);
+    assert!(file.exists(), "cleanup discarded the numbered file behind the old kit");
+    app.undo_with_layout().unwrap();
+    drums.sync_on_document_open(&mut app);
+    save_through_summary(&mut app, backups);
+    app.close_document();
+    drop(app);
+    assert_eq!(std::fs::read(file).unwrap(), wave(DRUMS[0].2));
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    check_kit(&app, &drums);
+}

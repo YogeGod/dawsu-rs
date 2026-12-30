@@ -2,7 +2,10 @@ use super::lane_moves::LaneMove;
 use super::lane_plan::LanePlan;
 use super::rebuild_parts::{Restrike, restrike};
 use super::{Application, DrumMap, DrumView, Kit, RebuildKitItem, RebuildKitPreview, write_dawsudrum};
-use dawsu_hitsounding::{Hitsounds, drums::read_dawsudrum};
+use dawsu_hitsounding::{
+    Hitsounds, LaneSource,
+    drums::{DrumViewRow, drum_rows, read_dawsudrum},
+};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub(crate) type KitSteps = BTreeMap<u64, KitStep>;
@@ -32,14 +35,27 @@ impl crate::Document {
     /// after their last hit is erased. A new edit can discard the redo branch.
     pub(crate) fn kit_files_for_cleanup(&self) -> BTreeSet<String> {
         let mut files = self.kit_files();
+        if self.kit_steps.is_empty() {
+            return files;
+        }
         let history = &self.composer.history;
-        for (index, label) in history.steps().into_iter().enumerate() {
+        let labels = history.steps();
+        // states() lists the current state, then past and future stacks. Put the
+        // committed states in edit order so each side uses its own folder lanes.
+        let mut states: Vec<_> = history.states().skip(1).take(labels.len()).collect();
+        states[history.position()..].reverse();
+        states.insert(history.position(), history.document());
+        for (index, label) in labels.into_iter().enumerate() {
             let key = history.evicted() + index as u64 + 1;
             let Some(step) = self.kit_steps.get(&key).filter(|step| step.label == label) else { continue };
-            for kit in step.before.iter().chain([&step.after]).filter(|kit| super::is_full_kit(&kit.preset)) {
-                // A slot can differ from the file actually played. Only the lane names it.
-                for row in &kit.preset.rows {
-                    if let Some(name) = row.lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")) {
+            for (kit, state) in [(step.before.as_ref(), states[index]), (Some(&step.after), states[index + 1])] {
+                let Some(kit) = kit.filter(|kit| super::is_full_kit(&kit.preset)) else { continue };
+                // A numbered skin key or an alternate extension can resolve to a file.
+                // Match the row backing, never the slot it is routed to.
+                for row in drum_rows(Some(&kit.preset), state.lanes()) {
+                    if let DrumViewRow::Instrument { lane, .. } = row
+                        && let LaneSource::File(name) = &lane.source
+                    {
                         files.insert(name.to_ascii_lowercase());
                     }
                 }

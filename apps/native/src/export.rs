@@ -472,7 +472,10 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
             m.close();
         }
     });
-    if let Some((path, new, ask)) = asked.row {
+    // A cached row stays visible while checking. Only the finished check can authorize an overwrite.
+    if let Some((path, new, ask)) = asked.row
+        && (!matches!(ask, Ask::Own(_)) || (check == Check::Done && asked.cycle.is_none() && export.choices == key.choices))
+    {
         export.answer(app, &path, new, ask);
     }
     if let Some((name, write)) = asked.copies.choice {
@@ -620,7 +623,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             open: export.open_row.as_deref() == Some(if is_new { Path::new(NEW_DIFFICULTY) } else { path }),
             listening: export.listening.as_ref().is_some_and(|(target, _)| target == path),
             checking: check == Check::Busy,
-            can_listen: preview.is_some(),
+            current: preview.is_some(),
             found: export.results.of(path).filter(|_| !no_result),
             changes: planned.map(|file| file.diff_summary()),
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),

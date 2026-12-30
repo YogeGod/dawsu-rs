@@ -60,7 +60,7 @@ impl Source {
                 files
             },
             version: d.composer.history.version(),
-            pending: d.pending.clone(),
+            pending: d.output_pending(),
             export_index_schema: d.export_index_schema.clone(),
             exported_mixes: Vec::new(),
         }
@@ -321,6 +321,9 @@ impl WritePlan {
             let written: Vec<_> = self.files.iter().map(|file| file.path.as_path()).collect();
             let slots = self.pending_snapshot.as_ref().map(crate::pending::Pending::slot_names).unwrap_or_default();
             crate::pending::shared::check_replacements(root, self.ledger.as_ref(), &written, Some(&self.source), &self.pending, &slots)?;
+            if let Some(snapshot) = &self.pending_snapshot {
+                crate::pending::shared::check_active_kit(&snapshot.active_kit, &self.mixes)?;
+            }
             crate::pending::shared::check_generated(root, self.ledger.as_ref(), &self.mixes)?;
         }
         dawsu_export::verify::verify_planned_files_pre_write(&self.files, is_hitsound_only, || {

@@ -273,3 +273,68 @@ fn the_choice_fits_a_small_screen() {
         assert_label_in_viewport(&harness, label, "with a cycle range");
     }
 }
+
+#[test]
+fn a_pending_check_cannot_take_overwrite_permission_from_the_old_cycle_row() {
+    use std::time::{Duration, Instant};
+
+    const REPLACE: &str = "Use the export instead";
+    let scratch = Scratch::new("kittest-cycle-stale-overwrite");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    open_export(&mut harness);
+    export(&mut harness, ONE);
+    crate::smoke_tests::step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.export_status().cleaning_up);
+
+    // Remove one sound inside the cycle and one outside it in the other difficulty.
+    let mut changed = fs::read_to_string(&target).unwrap();
+    for ms in ["1000", "2500"] {
+        let hit = changed.lines().find(|line| line.split(',').nth(2) == Some(ms)).unwrap();
+        let mut fields: Vec<_> = hit.split(',').collect();
+        assert_ne!(fields[4], "0");
+        fields[4] = "0";
+        changed = changed.replace(hit, &fields.join(","));
+    }
+    fs::write(&target, &changed).unwrap();
+    open_export(&mut harness);
+    markers(&mut harness, 1000.0, 2000.0);
+    pick(&mut harness, CYCLE);
+    ready(&mut harness, ONE);
+    open_first_row(&mut harness);
+    assert!(shows(&harness, "1 change of yours stays."));
+    assert!(!disabled(&harness, Role::Button, REPLACE));
+
+    let try_old_row = |harness: &mut Harness<'_, Native>| {
+        // Hold the new check until the click has passed through the window.
+        harness.state_mut().export.due = Some(Instant::now() + Duration::from_secs(60));
+        harness.run_steps(3);
+        assert!(disabled(harness, Role::Button, ONE));
+        let blocked = disabled(harness, Role::Button, REPLACE);
+        pick(harness, REPLACE);
+        assert!(harness.state().export.choices.own == Default::default(), "a stale click authorized an overwrite");
+        assert!(blocked);
+        assert!(disabled(harness, Role::Button, "Use the export at 00:01.000"));
+        harness.state_mut().export.due = Some(Instant::now());
+        ready(harness, ONE);
+    };
+    pick(&mut harness, WHOLE);
+    try_old_row(&mut harness);
+    assert!(shows(&harness, "2 changes of yours stay."));
+
+    pick(&mut harness, CYCLE);
+    ready(&mut harness, ONE);
+    markers(&mut harness, 1000.0, 3000.0);
+    try_old_row(&mut harness);
+    assert!(shows(&harness, "2 changes of yours stay."));
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().export.open);
+    harness.state_mut().export.open = true;
+    harness.step();
+    try_old_row(&mut harness);
+    assert!(shows(&harness, "2 changes of yours stay."));
+    export(&mut harness, ONE);
+    assert_eq!(fs::read_to_string(target).unwrap(), changed);
+}

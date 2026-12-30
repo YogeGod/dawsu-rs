@@ -346,7 +346,7 @@ pub(crate) fn load(
     // files are named in the open warnings. Every difficulty's song audio is skipped.
     let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
     let audit = std::thread::spawn(move || sample_checks::audit_folder(&root, &files, song.as_deref()));
-    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>, crate::drum_classify::PreparedSounds);
+    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<(SampleIdentity, String)>, crate::drum_classify::PreparedSounds);
     let samples_mutex: Mutex<DecodedSamplesMap> = Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new(), HashMap::new()));
 
     if !unique_sources.is_empty() {
@@ -387,7 +387,7 @@ pub(crate) fn load(
                             }
                             // A blank file is meant to be silent.
                             Err(_) if resolved.as_ref().is_ok_and(|path| std::fs::read(path).is_ok_and(|bytes| sample_checks::is_blank_wav(&bytes))) => {}
-                            Err(error) => local_warnings.push(error),
+                            Err(error) => local_warnings.push((source.clone(), error)),
                         }
                     }
                     if let Ok(mut guard) = out_ref.lock() {
@@ -404,7 +404,12 @@ pub(crate) fn load(
         return Err("Open cancelled".into());
     }
     let (samples, sample_warnings, drum_sounds) = samples_mutex.into_inner().unwrap_or_default();
-    warnings.extend(sample_warnings);
+    for (source, error) in sample_warnings {
+        if let SampleIdentity::File(name) = source {
+            document.unreadable_samples.insert(name);
+        }
+        warnings.push(error);
+    }
     use sample_checks::SampleHealthIssue::{Mp3ActiveHitsound, SampleRateTooHigh};
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
         report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))

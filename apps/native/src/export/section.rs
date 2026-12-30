@@ -6,8 +6,8 @@ use eframe::egui::{self, RichText};
 /// From the left marker up to the right one, in song ms. A hit at the right marker is not in it.
 pub(super) type Range = (f64, f64);
 
-pub(super) const REVERSED: &str = "The markers are reversed. Drag from left to right on the ruler.";
-pub(super) const SHORT: &str = "The markers are too close. Drag from left to right on the ruler.";
+pub(super) const REVERSED: &str = "The markers are reversed. Drag left to right on the ruler's top strip.";
+pub(super) const SHORT: &str = "The markers are too close. Drag left to right on the ruler's top strip.";
 pub(super) const NOTE: &str =
     "The hit at the left marker is included, the one at the right marker is not. Volume curves, slider ticks and moving files out wait for Whole song.";
 
@@ -33,7 +33,9 @@ pub(super) fn draw(ui: &mut egui::Ui, cycle: bool, markers: Result<Range, &'stat
             ui.add_space(8.0);
             let changed = crate::chrome::segmented_tabs(ui, &mut now, &[(false, "Whole song", true), (true, "Cycle range only", cycle || markers.is_ok())]);
             let (text, ink) = match markers {
-                Ok((left, right)) => (format!("{} to {}", super::words::time(left), super::words::time(right)), if cycle { p.text } else { p.muted }),
+                Ok((left, right)) => {
+                    (format!("{} to {}", crate::cycle_ruler::kiai::clock(left), crate::cycle_ruler::kiai::clock(right)), if cycle { p.text } else { p.muted })
+                }
                 Err(why) => (why.to_owned(), if cycle { p.warning } else { p.muted }),
             };
             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).truncate());

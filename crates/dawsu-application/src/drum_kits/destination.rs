@@ -56,9 +56,15 @@ impl Destination {
                 && hits.lane(id).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin))
         });
         lanes.retain(|id| !active_skins.contains(id));
-        lanes.extend(hits.moments().iter().flat_map(|moment| moment.hits()).cloned());
+        // bind_lane_slot creates a virtual target lane too. Let the planner reserve
+        // it through the binding, keeping actual hits and file reservations independent.
         let bindings: BTreeMap<_, _> = hits.lane_slots().map(|(from, to)| (from.clone(), to.clone())).collect();
-        lanes.extend(bindings.values().cloned());
+        for slot in active_skins.iter().filter_map(|id| bindings.get(id)) {
+            if hits.lane(slot).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin)) {
+                lanes.remove(slot);
+            }
+        }
+        lanes.extend(hits.moments().iter().flat_map(|moment| moment.hits()).cloned());
         Ok(Self {
             root: doc.path.parent().ok_or("Missing mapset folder.")?.to_owned(),
             data: app.data_root().to_owned(),

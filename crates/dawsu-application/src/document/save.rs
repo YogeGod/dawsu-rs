@@ -21,7 +21,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
             hs: document.hs_mode,
             owned: &document.owned_hs_circles,
             defaults: Path::new(""),
-            pending: &document.pending,
+            pending: &document.output_pending(),
             project: None,
             review: false,
             clean_redundant_greenlines,
@@ -120,6 +120,7 @@ pub(crate) struct PreparedSave {
     pub(crate) slots: std::collections::BTreeSet<String>,
     /// The pending files the drawn hits play that this Save leaves out of the mapset.
     pub(crate) pending_kept: Vec<pending::PendingSample>,
+    pub(crate) active_kit: std::sync::Arc<std::collections::BTreeSet<String>>,
     /// Where the files this Save creates are recorded.
     pub(crate) ledger: Option<pending::Ledger>,
     /// Expected hitsound state for read-back verification right before writing to disk.
@@ -138,6 +139,7 @@ impl PreparedSave {
         }
         let root = self.path.parent().ok_or("Missing mapset folder")?;
         pending::shared::check_replacements(root, self.ledger.as_ref(), &[&self.path], None, &self.pending_writes, &self.slots)?;
+        pending::shared::check_active_kit(&self.active_kit, &self.mix_files.staged)?;
         pending::shared::check_generated(root, self.ledger.as_ref(), &self.mix_files.staged)?;
         pending::return_to_skin::check(&self.path, self.ledger.as_ref(), &self.skin_returns)?;
         for (path, expected) in &self.inputs {

@@ -59,6 +59,8 @@ pub struct Document {
     pub composer: Composer,
     /// Where the hits on the clipboard come from, when another open copied them.
     pub(crate) carried: Option<crate::app_save_io::carried_hits::Carried>,
+    /// Files that failed to load, excluding intentionally blank WAVs.
+    pub(crate) unreadable_samples: BTreeSet<String>,
     pub title: String,
     pub files: Vec<String>,
     pub difficulties: Vec<PathBuf>,
@@ -216,6 +218,7 @@ impl Document {
             bookmark_override: false,
             composer,
             carried: None,
+            unreadable_samples: BTreeSet::new(),
             title,
             files,
             difficulties,

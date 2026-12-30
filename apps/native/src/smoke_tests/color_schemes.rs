@@ -467,3 +467,42 @@ fn a_silent_lane_looks_different_in_the_mixer_in_every_scheme() {
         }
     }
 }
+
+#[test]
+fn external_lane_meters_are_visible_on_a_white_grid() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("light-lane-meter");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    finish_opening(&mut h);
+    let _restore = Restore(h.ctx.clone(), theme::palette());
+    let mut cfg = ColorConfig::default();
+    cfg.rows.insert("gridBg".into(), crate::schemes::hex_to_hsb("#ffffff"));
+    let p = native_palette(&cfg);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 4.;
+    super::click_submenu_item(&mut h, "View", "Note colors", "Lane color");
+    theme::set_palette(&h.ctx, p);
+    h.hover_at(egui::pos2(5., 5.));
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "light-lane-meter");
+    let g = h.state().view.drop_geom;
+    let fills: Vec<_> = shapes(&h)
+        .filter_map(|s| match s {
+            Shape::Rect(r)
+                if g.outer.contains(r.rect.center())
+                    && r.rect.left() >= g.time_left
+                    && r.rect.height() == crate::event_color::VOLUME_METER_H
+                    && r.rect.width() <= crate::event_color::VOLUME_METER_W
+                    && r.fill.a() == 235 =>
+            {
+                Some(r.fill)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!fills.is_empty());
+    assert!(fills.iter().all(|ink| contrast32(*ink, p.grid_bg) >= 3.0), "{fills:?}");
+}

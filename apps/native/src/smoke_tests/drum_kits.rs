@@ -120,3 +120,33 @@ fn kittest_portable_drum_kit_from_setup_reports_bad_files() {
     assert!(h.get_all_by_label(error).any(|node| h.ctx.content_rect().contains(node.rect().center())));
     assert!(!h.state().drum_view.as_ref().is_some_and(|v| v.enabled));
 }
+
+#[test]
+fn narrow_setup_and_export() {
+    let scratch = Scratch::new("compact-setup-and-export");
+    let source = map_with_clap(&scratch, 500);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(601., 932.));
+    open_copied_map(&mut h, source);
+    finish_opening(&mut h);
+    h.state_mut().app.set_locators(750.25, 1827.75, false);
+    h.state_mut().export.open = true;
+    crate::export::smoke::ready(&mut h, crate::export::smoke::ONE);
+    h.get_by_label("Settings").click();
+    h.run_steps(5);
+    super::project_file::shoot(&mut h, "compact-export");
+    let listen = h.get_by_label("▶ Listen").rect();
+    assert!(h.get_by_label("Include Hard").rect().bottom() <= listen.top());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assign_sample(h.state_mut());
+    let n = h.state_mut();
+    crate::drums::set_view(&mut n.app, &mut n.drums, false);
+    h.state_mut().drum_ui.setup = true;
+    h.run_steps(5);
+    settle_jobs(&mut h, "Setup");
+    super::project_file::shoot(&mut h, "compact-setup");
+    assert_label_in_viewport(&h, "Drum Kits ▾", "narrow setup");
+    let kits = h.get_by_label("Drum Kits ▾").rect();
+    let done = h.get_by_role_and_label(Role::Button, "Done").rect();
+    assert!(kits.right() <= done.left(), "kit menu must not overlap Done");
+}

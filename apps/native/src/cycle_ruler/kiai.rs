@@ -16,7 +16,7 @@ pub(super) fn at(ranges: &[(f64, f64)], ms: f64) -> Option<(usize, f64, f64)> {
 }
 
 /// Match the transport, with up to three extra digits for fractional timing points.
-fn clock(ms: f64) -> String {
+pub(crate) fn clock(ms: f64) -> String {
     let mut time = crate::transport::clock(ms);
     if let Some((_, fraction)) = ms.to_string().split_once('.') {
         time.extend(fraction.chars().take(3));

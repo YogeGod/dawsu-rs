@@ -165,6 +165,16 @@ pub fn plan(kit: &DrumKit, occupied: &Occupancy) -> Result<KitPlan, String> {
         busy: occupied.files.keys().map(|n| stem(n)).chain(occupied.reserved.iter().map(key)).collect(),
         protected: kit.audio.keys().map(|n| stem(n)).collect(),
     };
+    // Reserve all binding targets. A numbered skin can keep its own remap only
+    // when no file, timing bank, independent reservation or second binding claims it.
+    let mut exclusive = BTreeSet::new();
+    for target in occupied.bindings.values() {
+        if claims.take(target) {
+            exclusive.insert(key(target));
+        } else {
+            exclusive.remove(&key(target));
+        }
+    }
     for lane in kit.lanes.values() {
         if lane.file.is_none() && matches!(lane.identity, SampleIdentity::Standard { index, .. } if index.get()==0) {
             // A skin reference has no file to claim in allocate_files.
@@ -218,7 +228,8 @@ pub fn plan(kit: &DrumKit, occupied: &Occupancy) -> Result<KitPlan, String> {
                         let mapped = match prior {
                             Some(id) if id == slot => slot.clone(),
                             Some(id)
-                                if new.file.as_ref().is_some_and(|name| out.reuse.contains(name))
+                                if (new.file.as_ref().is_some_and(|name| out.reuse.contains(name))
+                                    || (fallbacks.contains_key(&old.identity) && exclusive.contains(&key(id))))
                                     && compatible_remap(slot, id)
                                     && claims.protected.insert(key(id)) =>
                             {

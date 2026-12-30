@@ -13,7 +13,7 @@
 - **Resize Objects overview.** Drag its top edge up to see more lanes with hits, or down to leave more room for editing. dawsu! remembers the height. Double-click the edge to reset it.
 - **Start a project on first open.** When you open a new mapset, choose **Create project…** to save a `.dawsuhs` file or **Continue without project** to edit the map directly.
 - **Take a Drum Kit to another map.** In **Drums → Kit**, save your rows, samples, osu! lanes and drum defaults by name or as a portable `.dawsukit` file. Review any new sample numbers before loading. Existing hits stay in place.
-- **Export only a part of the song.** Drag from left to right on the ruler, open **Export…** and pick **Cycle range only**. Only the hitsounds from the left marker up to the right one change in the difficulties you chose. The next time the window opens it is back on **Whole song**.
+- **Export only a part of the song.** Drag left to right on the top strip of the ruler, open **Export…** and pick **Cycle range only**. Only the hitsounds from the left marker up to the right one change in the difficulties you chose. The next time the window opens it is back on **Whole song**.
 - **Copy hits into another difficulty.** Select hits in one difficulty, press **Ctrl+C**, open another difficulty of the mapset and press **Ctrl+V**. They land at the same time in the song, with their sounds and volumes. Inside one difficulty, paste still starts at the playhead.
 
 ## 2.6.0-beta.1 (2026-12-29)

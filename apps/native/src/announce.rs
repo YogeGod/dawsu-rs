@@ -79,6 +79,8 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
         .any(|prefix| status.starts_with(prefix))
     {
         "Saved"
+    } else if status.starts_with("Saved Drum Kit ") || status.starts_with("Loaded Drum Kit ") {
+        "Drum Kit"
     } else if wrote_reviewed(status) {
         "Files written"
     } else if status.starts_with("Exported to ") {
@@ -158,6 +160,7 @@ pub(crate) fn poll(app: &mut Application, start: &mut crate::start::Start, toast
 pub(crate) fn show_notices(app: &mut Application) {
     for note in app.take_notices() {
         let tone = match note.title.as_str() {
+            "Some hits were skipped" => "warning",
             _ if note.stays => "warning",
             dawsu_application::NOTHING_RECORDED => "info",
             _ => "success",

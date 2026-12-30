@@ -395,7 +395,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.command("nextProblem");
                     }
                 }
-                if busy && ui.button("Cancel job").clicked() {
+                if busy && !matches!(app.status(), "Finishing Drum Kit…" | "Redoing Drum Kit…") && ui.button("Cancel job").clicked() {
                     app.cancel_job();
                 }
                 let warnings = app.warnings();

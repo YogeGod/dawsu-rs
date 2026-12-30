@@ -383,3 +383,54 @@ fn named_sample_keeps_its_remapped_slot_on_repeat_load() {
 }
 
 mod numbered_skin;
+
+#[test]
+fn cancel_job_stops_kit_publish_without_cancelling_song() {
+    let s = Scratch::new("kit-cancel-publish");
+    let (mut app, mut drums) = setup(&s, "A", Some(1000));
+    let path = s.path("Studio.dawsukit");
+    app.save_drum_kit(&drums, "Studio".into(), Some(path.clone())).unwrap();
+    let locators = Some(((100., 500.), (200., None, true)));
+    app.editor_view.pending_locators = locators;
+    app.jobs.song_loading = true;
+    app.jobs.pending_play_on_song = true;
+    app.jobs.song_cancel = Arc::default();
+    app.cancel_job();
+    assert!(app.jobs.song_loading && app.jobs.pending_play_on_song);
+    assert!(!app.jobs.song_cancel.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(app.editor_view.pending_locators, locators);
+    assert!(finish(&mut app, &mut drums).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn cancel_job_stops_kit_apply_but_leaves_kit_redo_alone() {
+    let s = Scratch::new("kit-cancel-apply");
+    let (mut a, mut drums) = setup(&s, "A", Some(1000));
+    let path = s.path("Studio.dawsukit");
+    a.save_drum_kit(&drums, "Studio".into(), Some(path.clone())).unwrap();
+    finish(&mut a, &mut drums).unwrap();
+    let (mut b, mut drums) = setup(&s, "B", None);
+    let version = b.document().unwrap().composer.history.version();
+    b.open_drum_kit(&drums, path.clone()).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    b.confirm_drum_kit(&drums).unwrap();
+    b.cancel_job();
+    assert!(finish(&mut b, &mut drums).is_err());
+    assert_eq!(b.document().unwrap().composer.history.version(), version);
+    assert!(b.document().unwrap().pending.claimed_names().is_empty());
+
+    b.open_drum_kit(&drums, path).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    b.confirm_drum_kit(&drums).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    b.undo_with_layout().unwrap();
+    b.redo_with_layout().unwrap();
+    assert!(b.is_busy());
+    let status = b.status().to_owned();
+    b.cancel_job();
+    assert_eq!(b.status(), status);
+    assert!(!b.jobs.cancel.load(std::sync::atomic::Ordering::Relaxed));
+    crate::tests::until(&mut b, "kit redo", |app| !app.is_busy());
+    assert!(b.document().unwrap().pending.get("soft-hitclap2.wav").is_some());
+}

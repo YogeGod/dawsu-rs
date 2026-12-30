@@ -1812,8 +1812,9 @@ pub fn show(
     let hover_shape = rows_painter.add(egui::Shape::Noop);
     diamond_batch.finish(&lanes_painter);
     crate::timeline_merges::paint_hit_underlines(&lanes_painter, &merge_underlines);
+    let meter_ink = crate::schemes::readable_ink(editor.grid_bg, &[egui::Color32::WHITE, egui::Color32::BLACK]);
     for (x, mid, top, vol) in custom_vol_bars {
-        crate::event_color::paint_hit_volume_bar(&lanes_painter, x, mid, top, ROW_H, vol);
+        crate::event_color::paint_hit_volume_bar(&lanes_painter, x, mid, top, ROW_H, vol, meter_ink);
     }
 
     // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
@@ -1827,7 +1828,8 @@ pub fn show(
             ui.painter().rect_filled(r, crate::theme::RADIUS_SMALL, p.hover);
         }
         let ink = if busy { p.disabled } else { p.secondary };
-        if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
+        let compact = r.width() < 162.;
+        if !compact && let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
             ui.painter().image(
                 t.id(),
                 Rect::from_center_size(Pos2::new(rect.left() + 23.0, r.center().y), egui::vec2(14.0, 14.0)),
@@ -1836,7 +1838,7 @@ pub fn show(
             );
         }
         ui.painter().text(
-            Pos2::new(rect.left() + 38.0, r.center().y),
+            Pos2::new(rect.left() + if compact { 8. } else { 38.0 }, r.center().y),
             Align2::LEFT_CENTER,
             label,
             FontId::proportional(13.0),

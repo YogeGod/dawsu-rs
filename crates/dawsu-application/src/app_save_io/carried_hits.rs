@@ -26,6 +26,7 @@ struct Heard {
     plays: SampleIdentity,
     /// `None` for a sound that could not be read, and for a blank file.
     clip: Option<Arc<AudioClip>>,
+    unreadable: bool,
     /// The checksum of a file that no Save wrote into the mapset yet.
     unsaved: Option<String>,
     /// A drum instrument plays it. Other difficulties have their own.
@@ -35,6 +36,7 @@ struct Heard {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Refusal {
     Missing,
+    Unreadable,
     Different,
     Instrument,
 }
@@ -42,6 +44,7 @@ enum Refusal {
 impl Refusal {
     fn words(self) -> &'static str {
         match self {
+            Self::Unreadable => "could not read",
             Self::Missing => "no saved file here for",
             Self::Different => "another sound here for",
             Self::Instrument => "a drum instrument plays",
@@ -55,6 +58,9 @@ impl Heard {
     fn refusal(&self, lane: &SampleIdentity, here: &Self, home: bool) -> Option<Refusal> {
         if !home && (self.instrument || here.instrument) {
             return Some(Refusal::Instrument);
+        }
+        if !home && (self.unreadable || here.unreadable) {
+            return Some(Refusal::Unreadable);
         }
         let is_file = |plays: &SampleIdentity| matches!(plays, SampleIdentity::File(_));
         match (is_file(&self.plays), is_file(&here.plays)) {
@@ -162,6 +168,13 @@ impl Application {
         } else if let Some(text) = paste_status(report) {
             self.shell.status = text;
         }
+        if at == PasteAt::SongTimes && (left_out > 0 || report.skipped > 0) {
+            self.shell.notices.push(crate::project_file::moved::Notice {
+                title: "Some hits were skipped".into(),
+                body: self.shell.status.clone(),
+                stays: false,
+            });
+        }
     }
 
     fn heard(&self, document: &Document, hits: &Hitsounds, lane: &SampleIdentity, instrument: bool) -> Heard {
@@ -171,7 +184,8 @@ impl Application {
             SampleIdentity::File(name) => document.pending.get(name).map(|file| file.sha256.clone()),
             SampleIdentity::Standard { .. } => None,
         };
-        Heard { plays, clip, unsaved, instrument }
+        let unreadable = clip.is_none() && matches!(&plays, SampleIdentity::File(name) if document.unreadable_samples.contains(name));
+        Heard { plays, clip, unreadable, unsaved, instrument }
     }
 
     fn instrument_plays(&self, hits: &Hitsounds, lane: &SampleIdentity) -> bool {

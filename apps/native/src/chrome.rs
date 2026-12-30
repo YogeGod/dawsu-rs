@@ -548,6 +548,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
         off_edge(ui, rect);
     }
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    crate::controls::focus_ring(ui, rect.expand(2.), &resp);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }
@@ -575,9 +576,11 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     let enabled = enabled && ui.is_enabled();
     let p = crate::theme::palette();
     let ink = if enabled { p.text } else { crate::theme::off_ink(ui) };
-    let g = ui.painter().layout_no_wrap(label.to_string(), crate::theme::medium(12.0), ink);
+    let menu = label.strip_suffix(" ▾");
+    let g = ui.painter().layout_no_wrap(menu.unwrap_or(label).to_string(), crate::theme::medium(12.0), ink);
+    let arrow = if menu.is_some() { 14. } else { 0. };
     let (rect, resp) = crate::controls::enabled_ui(ui, enabled, |ui| {
-        ui.allocate_exact_size(vec2((g.size().x + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
+        ui.allocate_exact_size(vec2((g.size().x + arrow + 24.0).max(56.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() })
     })
     .inner;
     if enabled {
@@ -586,7 +589,11 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
     } else {
         off_edge(ui, rect);
     }
-    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    ui.painter().galley(egui::pos2(rect.center().x - (g.size().x + arrow) * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+    if menu.is_some() {
+        chevron(ui.painter(), egui::pos2(rect.right() - 15., rect.center().y), true, ink);
+    }
+    crate::controls::focus_ring(ui, rect.expand(2.), &resp);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
 }

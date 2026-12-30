@@ -76,6 +76,14 @@ enum Event {
     Finished(Result<String, String>),
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Preparing,
+    Cancelled,
+    Finishing,
+}
+
 #[derive(Default)]
 pub(crate) struct Jobs {
     library: Vec<KitEntry>,
@@ -83,7 +91,7 @@ pub(crate) struct Jobs {
     result: Option<Result<String, String>>,
     rx: Option<mpsc::Receiver<Event>>,
     writing: bool,
-    cancelled: bool,
+    phase: Phase,
 }
 
 impl Jobs {
@@ -92,6 +100,10 @@ impl Jobs {
     }
     pub(crate) fn writing(&self) -> bool {
         self.active() && self.writing
+    }
+
+    pub(crate) fn finishing(&self) -> bool {
+        self.writing() && self.phase != Phase::Preparing
     }
 
     fn start(&mut self, writing: bool, work: impl FnOnce(&mpsc::Sender<Event>) -> Result<Event, String> + Send + 'static) -> Result<(), String> {
@@ -108,7 +120,7 @@ impl Jobs {
             .map_err(|e| e.to_string())?;
         self.rx = Some(rx);
         self.writing = writing;
-        self.cancelled = false;
+        self.phase = Phase::Preparing;
         self.preview = None;
         self.result = None;
         Ok(())
@@ -230,7 +242,9 @@ impl Application {
     pub fn cancel_drum_kit(&mut self) {
         let jobs = &mut self.jobs.async_jobs.drum_kits;
         jobs.preview = None;
-        jobs.cancelled = jobs.active();
+        if jobs.active() && jobs.phase == Phase::Preparing {
+            jobs.phase = Phase::Cancelled;
+        }
         self.bump_view_revision();
     }
 
@@ -250,7 +264,11 @@ impl Application {
         };
         // Temporarily detach our own job so the normal edit guards still reject other jobs.
         let rx = jobs.rx.take();
-        let cancelled = jobs.cancelled;
+        let cancelled = jobs.phase == Phase::Cancelled;
+        // Once the editor answers, the worker can publish or release its claims without another poll.
+        if matches!(&event, Event::Publish(..) | Event::Apply(..)) {
+            jobs.phase = Phase::Finishing;
+        }
         let mut terminal = true;
         match event {
             Event::Library(entries) => {

@@ -471,7 +471,8 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
         crate::drums::LANE_SAMPLES.to_string()
     };
     ui.label(RichText::new("Output").size(11.5).color(p.muted));
-    crate::controls::combo("drum-setup-output").selected_text(active_label).width(164.0).truncate().show_ui(ui, |ui| {
+    let width = (ui.available_width() - 380.).clamp(96., 164.);
+    crate::controls::combo("drum-setup-output").selected_text(active_label).width(width).truncate().show_ui(ui, |ui| {
         if !state.scanning {
             poll_scan(app, state);
         }

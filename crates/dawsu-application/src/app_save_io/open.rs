@@ -351,6 +351,14 @@ impl Application {
         });
     }
     pub fn cancel_job(&mut self) {
+        let jobs = &self.jobs.async_jobs;
+        if jobs.kit_redo.is_some() || jobs.drum_kits.finishing() {
+            return;
+        }
+        if jobs.drum_kits.writing() {
+            self.cancel_drum_kit();
+            return;
+        }
         self.jobs.cancel.store(true, Ordering::Relaxed);
         // The song is not part of the job that runs.
         if !self.jobs.busy {

@@ -247,7 +247,7 @@ impl Application {
         let silent_hitnormals = self.silent_hitnormals();
         let beat_divisor_override =
             self.plugins.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
-        let pending = d.pending.clone();
+        let pending = d.output_pending();
         if !review && let Some(d) = &mut self.doc_session.document {
             d.unsaved_lanes.save_starts();
         }

@@ -29,7 +29,7 @@ Switch the mode bar from **Hitsounds** to **Drums** to work in drum-kit rows ins
 
 1. Open a map and click **Drums → Kit → Save Drum Kit…**. You can also open **Drum Kits** at the bottom of **Drum Map Setup**. No VST is required.
 2. Enter a name. **Save to library** adds the kit to the Kit menu on this computer. Use a new name to keep a second version. **Save to file…** writes a portable `.dawsukit` file instead.
-3. On the other map, open **Drums → Kit** and pick the saved name or **Open Drum Kit file…**. Check the rows, sample count and warnings. If Soft Clap 2 already plays another sound, the preview shows the proposed replacement, for example Soft Clap 3.
+3. On the other map, open **Drums → Kit** and pick the saved name or **Open Drum Kit file…**. Check the row and sample counts, number changes and warnings. If Soft Clap 2 already plays another sound, the preview shows the proposed replacement, for example Soft Clap 3.
 4. **Cancel** leaves the map alone. **Load kit** replaces the drum rows in one undoable edit. Your existing hits and timing stay in place. **Save** keeps the kit on this difficulty. Samples used by hits go into the map folder. The other assigned samples stay available in dawsu! until you use them.
 
 The kit carries row order, lane assignments, sample sets, additions, numbers, per-drum defaults and silent hitnormal choices. Assigned sample files travel with it. Skin sounds come from the receiving skin and may sound different. Turn off **Default Hitsounding** before using a kit. If you use an instrument, render its sounds first and switch **Output** to **Lane samples**. Restore missing files before saving. Songs, notes, mixer settings, effects and plug-ins stay behind.

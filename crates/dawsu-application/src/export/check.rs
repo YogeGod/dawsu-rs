@@ -125,6 +125,9 @@ impl Check {
         }
         // Leave it out is the default: the read-back check runs on the plan without them.
         let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, problems);
+        if !hitsound_only {
+            crate::pending::shared::check_active_kit(&source.pending.active_kit, &plan.mixes)?;
+        }
         if clean_redundant_greenlines {
             plan.clean_redundant_greenlines();
         }

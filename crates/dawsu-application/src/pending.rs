@@ -54,6 +54,7 @@ pub(crate) struct Pending {
     files: Arc<BTreeMap<String, PendingFile>>,
     /// Undo of a saved first assignment. Until Save the file still belongs on disk.
     pub(crate) skin_returns: Vec<PendingSample>,
+    pub(crate) active_kit: Arc<BTreeSet<String>>,
     store: Option<Store>,
     revision: u64,
     others: Others,
@@ -69,6 +70,7 @@ impl Pending {
         Self {
             files: Arc::default(),
             skin_returns: Vec::new(),
+            active_kit: Arc::default(),
             store: Some(Store {
                 mapset: mapset.to_path_buf(),
                 samples: data_root.join("pending-samples"),

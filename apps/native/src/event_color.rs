@@ -199,21 +199,21 @@ pub fn hit_volume_bar_rects(x: f32, bottom: f32, row_top: f32, row_h: f32, volum
     (track, fill)
 }
 
-/// Shared by the Lane color meter below a diamond and its compact version inside.
+/// The compact meter sits on the diamond itself, independent of the lane background.
 pub fn volume_meter_fill() -> Color32 {
     Color32::from_white_alpha(235)
 }
 
 /// Paints the volume meter under a hit diamond (`hit_paint::paint_row_hits` queues it with the
 /// meter's bottom edge in `bottom`), snapped to whole pixels so it stays crisp at every zoom.
-pub fn paint_hit_volume_bar(painter: &egui::Painter, x: f32, bottom: f32, row_top: f32, row_h: f32, volume: i32) {
+pub fn paint_hit_volume_bar(painter: &egui::Painter, x: f32, bottom: f32, row_top: f32, row_h: f32, volume: i32, ink: Color32) {
     use egui::emath::GuiRounding as _;
     let ppp = painter.pixels_per_point();
     let (track, fill) = hit_volume_bar_rects(x, bottom, row_top, row_h, volume);
     let round = VOLUME_METER_H * 0.5;
-    painter.rect_filled(track.round_to_pixels(ppp), round, Color32::from_white_alpha(48));
+    painter.rect_filled(track.round_to_pixels(ppp), round, ink.gamma_multiply(48. / 255.));
     if fill.width() > 0.0 {
-        painter.rect_filled(fill.round_to_pixels(ppp), round, volume_meter_fill());
+        painter.rect_filled(fill.round_to_pixels(ppp), round, ink.gamma_multiply(235. / 255.));
     }
 }
 

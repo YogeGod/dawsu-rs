@@ -437,3 +437,21 @@ fn hits_of_a_drum_instrument_stay_with_it() {
     assert_eq!(set.new_hits(&before), [(1000.0, rim(), 45)]);
     assert_eq!(set.app.status(), format!("Pasted 1 hit · 1 left out: a drum instrument plays {}", lane_name(&clap())));
 }
+
+#[test]
+fn sibling_paste_refuses_two_failed_decodes_but_keeps_a_blank_wav() {
+    let mut set = set("paste-corrupt-and-blank");
+    std::fs::write(set.scratch.path("mapset/rim.wav"), b"broken").unwrap();
+    std::fs::write(set.scratch.path("mapset/blank.wav"), sample_checks::silent_wav_44(44_100, 2)).unwrap();
+    set.switch("Hard");
+    let silent = (1500.25, SampleIdentity::File("blank.wav".into()), 45);
+    set.draw_and_copy(&[(1500.5, rim(), 55), silent.clone()]);
+    set.discard_and_switch("Insane");
+    let before = set.hits();
+    set.app.take_notices();
+    set.app.command("paste");
+    assert_eq!(set.new_hits(&before), [silent]);
+    assert!(set.app.status().starts_with("Pasted 1 hit · 1 left out:"), "{}", set.app.status());
+    assert!(set.app.status().contains("rim.wav"));
+    assert!(set.app.take_notices().iter().any(|note| note.body == set.app.status()));
+}

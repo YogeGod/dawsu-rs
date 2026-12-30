@@ -175,7 +175,7 @@ fn list(ui: &mut egui::Ui, own: &Own) -> Option<Ask> {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 let button = ui.add(egui::Button::new(RichText::new("Use the export").size(11.5)).min_size(vec2(0.0, 26.0)));
-                button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Use the export at {at}")));
+                button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), format!("Use the export at {at}")));
                 if button.on_hover_text("This hit gets the sound of the open difficulty").clicked() {
                     asked = Some(Ask::Drop(change.key));
                 }

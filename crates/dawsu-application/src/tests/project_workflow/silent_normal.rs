@@ -750,3 +750,72 @@ fn generated_blank_preserves_unused_skin_saved_after_preview() {
     assert_eq!(fs::read(&target).unwrap(), before);
     assert!(!dir.join("soft-hitnormal5.wav").exists());
 }
+
+fn protect_active_skin(exporting: bool) {
+    use crate::drum_view::DrumView;
+    use dawsu_hitsounding::drum_kit::{DrumKit, KitLane, encode};
+    let scratch = Scratch::new("blank-active-skin");
+    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
+    wav(&dir.join("drum-hitnormal5.wav"), 4096);
+    let target = dir.join("target.osu");
+    if exporting {
+        fs::write(&target, format!("{MAP}100,100,1000,1,0,3:3:5:0:\n")).unwrap();
+    }
+    let mut app = opened(&scratch, &path);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    let lane = standard(SampleSet::Soft, Hitsound::Normal, 5);
+    let json = r#"{"Id":"da570001-0000-4000-8000-000000000001","Name":"Kit","Rows":[
+        {"Id":"da570002-0000-4000-8000-000000000001","Name":"Kick","LaneKey":"Skin|soft-hitnormal5"}
+    ]}"#;
+    let map = dawsu_hitsounding::drums::read_dawsudrum(json).unwrap();
+    let binding = KitLane { identity: lane.clone(), slot: None, file: None };
+    let kit = DrumKit {
+        name: "Skin".into(),
+        lanes: [(map.rows[0].id.clone(), binding)].into(),
+        map,
+        audio: Default::default(),
+        defaults: Default::default(),
+        silent_by_drum: false,
+        silent_rows: Default::default(),
+    };
+    let file = scratch.path("skin.dawsukit");
+    fs::write(&file, encode(&kit).unwrap()).unwrap();
+    app.open_drum_kit(&drums, file).unwrap();
+    for confirm in [false, true] {
+        if confirm {
+            app.confirm_drum_kit(&drums).unwrap();
+        }
+        until(&mut app, "kit", |app| {
+            app.poll_drum_kit(&mut drums);
+            !app.drum_kit_busy()
+        });
+        if let Some(result) = app.take_drum_kit_result() {
+            result.unwrap();
+        }
+    }
+    assert!(app.document().unwrap().kit_lanes().contains(&lane));
+    assert!(!stored(&app).saved_kit_lanes().contains(&lane));
+    draw(&mut app, 0, 80, &[clap]);
+    if exporting {
+        export(&mut app, &scratch, to(&[&target])).unwrap();
+        assert_eq!(osu_plays(&target), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
+    }
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(osu_plays(&path), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
+    assert!(!dir.join("soft-hitnormal5.wav").exists());
+    drop(app);
+    let reopened = opened(&scratch, &path);
+    assert!(stored(&reopened).saved_kit_lanes().contains(&lane));
+    assert_eq!(reopened.document().unwrap().composer.hitsounds().lane(&lane).unwrap().source, dawsu_hitsounding::LaneSource::Skin);
+}
+
+#[test]
+fn generated_blank_preserves_active_skin_first_save() {
+    protect_active_skin(false);
+}
+
+#[test]
+fn generated_blank_preserves_active_skin_export_before_save() {
+    protect_active_skin(true);
+}
