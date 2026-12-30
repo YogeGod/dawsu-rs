@@ -144,7 +144,9 @@ pub(crate) struct StreamHealth {
 
 impl StreamHealth {
     fn error(&self, kind: cpal::ErrorKind) {
-        if kind == cpal::ErrorKind::DeviceNotAvailable {
+        use cpal::ErrorKind;
+        // PipeWire deactivates the stream if the negotiated format is incompatible.
+        if matches!(kind, ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated | ErrorKind::UnsupportedConfig) {
             self.lost.store(true, Ordering::Release);
         }
     }
@@ -232,6 +234,22 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 
 #[cfg(test)]
 mod asio_tests {
+    #[test]
+    fn invalidated_and_incompatible_streams_report_loss_once() {
+        use cpal::ErrorKind;
+        for kind in [ErrorKind::StreamInvalidated, ErrorKind::UnsupportedConfig] {
+            let state = StreamHealth::default();
+            state.error(ErrorKind::DeviceChanged);
+            assert!(state.alive());
+            assert!(!state.take_loss());
+            state.error(kind);
+            assert!(!state.alive(), "{kind:?}");
+            assert!(state.take_loss());
+            state.error(ErrorKind::StreamInvalidated);
+            assert!(!state.take_loss());
+        }
+    }
+
     #[test]
     fn stream_loss_is_terminal_and_reported_once() {
         let state = StreamHealth::default();
