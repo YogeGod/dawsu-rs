@@ -21,8 +21,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const GONE = "deleted";
 const pathKey = path => process.platform === "win32" ? path.toLowerCase() : path;
-// A worktree or a retained step may still use the other layout. Only two test files moved.
+// The original controls and theme moved to dawsu-ui. Their new desktop wrappers are separate files.
 const MOVES = [
+  ...["colour", "controls", "fit", "theme", "volume_bubble"].map(name =>
+    [`apps/native/src/${name}.rs`, `crates/dawsu-ui/src/${name}.rs`, false]),
   ["apps/native", "apps/gui", true],
   ["apps/ui-workbench", "tests/ui-workbench", true],
   ...["", "/architecture.rs", "/busy_guard.rs"].map(suffix =>
@@ -244,7 +246,9 @@ export async function startServer({
         for (const [from, to, subtree] of MOVES) {
           if (key !== from && !(subtree && key.startsWith(from + "/"))) continue;
           const alias = to + key.slice(from.length);
-          if (!known.has(alias)) known.set(alias, part);
+          // Prefer the actual path, then a specific file move, then a directory move.
+          const existing = known.get(alias);
+          if (!existing || (!subtree && pathKey(existing) !== alias)) known.set(alias, part);
           if (part !== path && !known.has(alias + "/")) known.set(alias + "/", part);
         }
       }

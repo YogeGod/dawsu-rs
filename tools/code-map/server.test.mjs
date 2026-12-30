@@ -173,6 +173,14 @@ test("changes and retained test pulses resolve against each successive map", () 
     assert.equal(nodeOf(`${from[2]}/other.rs`).id, to[2]);
     assert.notEqual(nodeOf(`${from[0]}-extra/src/main.rs`).id, paths(to)[0]);
   }
+  for (const name of ["colour", "controls", "fit", "theme", "volume_bubble"]) {
+    const original = `apps/native/src/${name}.rs`, shared = `crates/dawsu-ui/src/${name}.rs`, desktop = `apps/gui/src/${name}.rs`;
+    show([original]);
+    assert.equal(nodeOf(shared).id, original);
+    show([desktop, shared]);
+    assert.equal(nodeOf(original).id, shared);
+    assert.equal(nodeOf(desktop).id, desktop);
+  }
 });
 
 test("the map shows the code files of origin/main and follows it", async () => {

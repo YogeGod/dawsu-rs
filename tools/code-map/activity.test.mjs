@@ -74,6 +74,7 @@ before(async () => {
   for (const path of [ONE, TWO, "crates/a/src/mark.rs", "apps/native/src/main.rs", "tools/x.mjs"]) write(join(repo, path), "a\n");
   write(join(repo, "SECRET-notes.md"), "a\n");
   write(join(repo, "apps/ui-workbench/src/main.rs"), "a\n");
+  write(join(repo, "apps/native/src/theme.rs"), "original\n");
   for (const file of ["architecture.rs", "busy_guard.rs"]) write(join(repo, "crates/dawsu-test-support/tests", file), "a\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
@@ -212,9 +213,16 @@ test("direct paths and Cargo packages follow moves in either direction", async (
     `feat/work edit ${tests}/busy_guard.rs`, `feat/work edit ${gui}/src`,
   ];
   const first = await direct(after);
+  const shared = "crates/dawsu-ui/src/theme.rs";
+  const theme = (path) => stepsOf("claude", "theme.jsonl", claude(work, "Read", { file_path: join(work, path) }));
+  const onOldMap = await theme(shared);
   const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench --package dawsu-native" }));
   const old = await run();
   git(repo, "mv", "apps/native", "apps/gui");
+  mkdirSync(join(repo, "crates/dawsu-ui/src"), { recursive: true });
+  git(repo, "mv", "apps/gui/src/theme.rs", shared);
+  write(join(repo, "apps/gui/src/theme.rs"), "desktop wrapper\n");
+  git(repo, "add", "apps/gui/src/theme.rs");
   mkdirSync(join(repo, "tests"));
   git(repo, "mv", "apps/ui-workbench", "tests/ui-workbench");
   git(repo, "mv", before[2], after[2]);
@@ -227,6 +235,9 @@ test("direct paths and Cargo packages follow moves in either direction", async (
     ["main test tests/ui-workbench", "main test apps/gui"],
   ]);
   assert.deepEqual([first, await direct(before)], [expected(before), expected(after)]);
+  assert.deepEqual(onOldMap, ["feat/work read apps/native/src/theme.rs"]);
+  assert.deepEqual(await theme("apps/native/src/theme.rs"), [`feat/work read ${shared}`]);
+  assert.deepEqual(await theme("apps/gui/src/theme.rs"), ["feat/work read apps/gui/src/theme.rs"]);
 
   // The watcher sees the old checkout path. The script's step already names the file on the new map.
   const file = "apps/ui-workbench/src/main.rs", mapped = "tests/ui-workbench/src/main.rs";
