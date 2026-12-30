@@ -1,63 +1,44 @@
 ---
 name: egui-kittest-smoke
-description: Headless dawsu-native UI smoke tests and screenshots: writing or debugging apps/gui/src/smoke_tests/*.rs with egui_kittest, running DAWSU_SHOTS=1 screenshot captures, or inspecting deterministic fixtures in tests/ui-workbench.
+description: Write and debug dawsu-native egui_kittest tests, capture headless screenshots or inspect layouts in the UI workbench.
 ---
 
-# `egui_kittest` Smoke Tests & UI Workbench
+# Test the editor UI
 
-Authoritative helpers live in `apps/gui/src/smoke_tests/mod.rs`, `apps/gui/src/smoke_tests/zz_screenshot_capture.rs`, `tests/ui-workbench/src/main.rs`, and `.config/nextest.toml`. This skill captures the non-obvious harness contracts, lock guards, and exact commands.
+Use the [GUI harness](../../../apps/gui/AGENTS.md) for editor workflows and [dawsu-ui](../../../crates/dawsu-ui/AGENTS.md) for isolated widget and palette tests. See [AGENTS.md](../../../AGENTS.md) for manual checks. Run commands from the checkout root.
 
-## 1. Write a new smoke test module
+## Exercise a workflow
 
-1. Add a focused `#[cfg(test)]` submodule under `apps/gui/src/smoke_tests/` and declare `mod <name>;` in `apps/gui/src/smoke_tests/mod.rs` (keep standalone test files `<= 1,200` LOC per `architecture.rs`).
-2. Isolate every test in a `Scratch::new("<slug>")` directory so tests never touch `%LOCALAPPDATA%` or real osu! folders.
-3. Build the harness with shared helpers from `super::*`:
-   - `build_harness(&scratch)` (`DEFAULT_SIZE` = `1600×900`) or `build_harness_with_size(&scratch, CRAMPED_SIZE)` (`1024×640`, or `DEFAULT_WITH_OVERVIEW` = `1600×1024`).
-   - Always route fixture maps through `copy_fixture_map(...)` or `copy_synthetic_multi_diff(&scratch)`.
-4. Pick the right map-open helper:
-   - `open_copied_map(&mut harness, path)` opens the map and switches to the **Editor** screen.
-   - `open_copied_map_to_overview(&mut harness, path)` stays on the default **Mapset Overview** landing screen.
-5. Wait on real state rather than fixed sleeps:
-   - Use `step_until(&mut harness, Duration::from_secs(10), |n| ...)` for async opens/exports/saves.
-   - Use `settle_jobs(&mut harness, "<label>")` whenever background jobs (such as Drum Map Setup preset listing) hold `app.is_busy()` — it requires two consecutive non-busy frames so follow-up refreshes settle too.
-6. Drive menus and text inputs through the shared helpers:
-   - Use `open_menu(&mut harness, "File")` and `click_menu_item(&mut harness, "File", "Export…")` — they handle both full menu bars and narrow-window `"Menus"` folding (`CRAMPED_SIZE`), plus shortcut suffixes appended to AccessKit labels.
-   - Use `replace_focused_text`, `scroll_at`, `assert_rect_in_viewport`, `assert_label_in_viewport`, and `CTRL` (`Modifiers::CTRL.plus(Modifiers::COMMAND)`) for cross-platform shortcuts.
+Register the test module in [smoke_tests/mod.rs](../../../apps/gui/src/smoke_tests/mod.rs). Import the shared helpers with `use super::*;`. See the [architecture tests](../../../tests/architecture/architecture.rs) for file limits.
 
-### Mandatory concurrency guards
+1. Create a fresh `Scratch::new("slug")` and use `build_harness(&scratch)`. For narrow layouts use `build_harness_with_size(&scratch, CRAMPED_SIZE)`.
+2. Use `copy_fixture_map` or `copy_synthetic_multi_diff`. Choose `open_copied_map` for the editor or `open_copied_map_to_overview` for the default landing screen.
+3. Call `finish_opening` before changing scene or lane state that late jobs could overwrite. Use `step_until` for a specific result. Use `settle_jobs` when a follow-up refresh could block the next action. It waits for two idle frames and checks for widget ID clashes.
+4. Use `open_menu` and `click_menu_item` for folded menus and shortcut suffixes. Use `CTRL` for shortcuts, `replace_focused_text` for typing and `scroll_at` for scrolling. Check bounds with `assert_label_in_viewport` or `assert_rect_in_viewport`.
 
-- **`warp_snapshot_guard()`:** Acquire at the top of any test that calls `harness.render()` or exercises Windows 11 WARP `wgpu` rendering so parallel test threads never race on the software adapter (`emilk/egui#8918`). Under `cargo nextest`, name GPU/render tests with `kittest`, `snapshot`, or `render` so `.config/nextest.toml` routes them into the serialized `gpu` group (`max-threads = 1`).
-- **`palette_lock()`:** Acquire for the full test body (and **before** any drop-guard that restores the palette) in any test that mutates or asserts process-global `theme::palette()`.
+Hold `warp_snapshot_guard()` across rendering to prevent Windows WARP races. For nextest, include `kittest`, `snapshot` or `render` in the test path so the [GPU group](../../../.config/nextest.toml) serializes separate processes. For tests that set or assert `theme::palette()`, acquire `palette_lock()` before creating the palette restore guard and hold it through restoration.
 
-### Run targeted smoke tests
+Run a focused filter, then the suite. Replace the first filter with your test path and check that it matched.
 
 ```
-cargo test -p dawsu-native --lib --locked smoke_tests::<module_name>
+cargo test -p dawsu-native --lib --locked smoke_tests::open_copied_fixture_edit_undo_redo_and_save_on_disk
+cargo test -p dawsu-native --lib --locked smoke_tests::
 ```
 
-**Done when:** The new smoke module runs green via `cargo test -p dawsu-native --lib --locked smoke_tests::<module>`, passes alongside the full `smoke_tests` suite with no lock/palette flakes, stays `<= 1,200` LOC, and leaves `tests/fixtures/` untouched.
+## Retake documentation screenshots
 
-## 2. Retake headless wiki screenshots (`DAWSU_SHOTS=1`)
+The [capture tests](../../../apps/gui/src/smoke_tests/zz_screenshot_capture.rs) overwrite PNGs in [docs/screenshots](../../../docs/screenshots/) without comparing pixels. Check for local edits first. Set `DAWSU_SHOTS=1` only for this command. Without it, the tests return successfully without writing anything.
 
-`apps/gui/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`, with the bundled practice mapset and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data). The README does not use them any more: its pictures come from recordings and captures of the program with real maps (owner, 2026-12-25). Do not commit the `readme/*.png` and `sample-editor.png` that this module still writes.
+```
+cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture
+```
 
-- Run with `cargo test` (not parallel multi-process without `gpu` serialization) so `warp_snapshot_guard()` serializes the shared neutral data folder:
-  - POSIX: `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture`
-  - PowerShell: `try { $env:DAWSU_SHOTS="1"; cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture } finally { Remove-Item Env:DAWSU_SHOTS -ErrorAction SilentlyContinue }; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
-- Expected headless artifact: status bar shows `"Audio unavailable"` because headless runs have no audio device or VST3 scan.
+- Run one capture at a time across checkouts. The [shared harness](../../../apps/gui/src/mockups/harness.rs) reuses a data directory and its lock is process-local. If that directory already exists without `.dawsu-shots-harness`, stop. Never add the marker yourself.
+- The song list also requires `DAWSU_SHOTS_SONGS` pointing to copied songs. Leave it unset to preserve that image. Keep generated `readme/*.png` and `sample-editor.png` out of commits. The README uses live captures.
+- Check the printed `saved` paths and dimensions against the capture constants. Inspect each new PNG for clipping, overlap and private paths. “Audio unavailable” is expected without an audio device or VST3 scan.
 
-**Done when:** All `render_*` tests exit `0`, every generated PNG under `docs/screenshots/` is `1600×900`, and visual inspection confirms no clipping, overlap, or personal paths in rendered text.
+## Inspect layouts interactively
 
-## 3. Inspect deterministic layouts in `tests/ui-workbench`
+Run `cargo run -p dawsu-ui-workbench --locked`. Switch [fixtures](../../../tests/ui-workbench/src/fixtures.rs), [viewport and zoom presets](../../../tests/ui-workbench/src/main.rs) to reproduce the layout. Record the combination that clips or overlaps. The [workbench](../../../tests/ui-workbench/AGENTS.md) runs without audio.
 
-Use `dawsu-ui-workbench` for fast zero-audio visual inspection across viewport presets (`1280×720`, `1600×900`, `1920×1080`), DPI zooms (`1.0`–`2.0`), and 4 built-in mock fixtures (`SixDiffMapset`, `ZeroTrackKeysounds`, `TwentyStripMixer`, `LongTitles` in `tests/ui-workbench/src/fixtures.rs`):
-
-- Launch interactively:
-  ```
-  cargo run -p dawsu-ui-workbench --locked
-  ```
-- Launch with the optional `egui_mcp` inspection server (`127.0.0.1:5719`):
-  - POSIX: `EGUI_INSPECTION=1 cargo run -p dawsu-ui-workbench --locked --features inspection`
-  - PowerShell: `try { $env:EGUI_INSPECTION="1"; cargo run -p dawsu-ui-workbench --locked --features inspection } finally { Remove-Item Env:EGUI_INSPECTION -ErrorAction SilentlyContinue }; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
-
-**Done when:** Every inspected viewport/DPI/fixture renders cleanly with zero layout clipping, and changes to saving or exporting maps are also verified against the manual copied-map checklist in `dawsu-native`.
+For optional local inspection, set `EGUI_INSPECTION=1` for `cargo run -p dawsu-ui-workbench --locked --features inspection`.

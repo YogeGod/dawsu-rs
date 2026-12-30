@@ -1,68 +1,52 @@
 ---
 name: vst3-host-dev
-description: Building, modifying, and testing native/vst3-host (dawsu_vst3_host.exe) and its Protocol v4 (DVH4) Rust counterpart in crates/dawsu-audio-instruments: Steinberg VST 3 SDK setup, CMake/MSVC builds, SHM struct alignment, offline/realtime DSP rules, Win32 z-order safety, and --scan/--host checks.
+description: Build and test the Windows VST3 sidecar or trace its Rust protocol and editor integration.
 ---
 
-# VST3 Host Sidecar Development (`native/vst3-host`)
+# Work on the VST3 host
 
-Authoritative sources live in `native/vst3-host/CMakeLists.txt`, `native/vst3-host/host.cpp`, `crates/dawsu-audio-instruments/src/host.rs`, `crates/dawsu-audio-instruments/src/shm.rs`, and `.github/workflows/release.yml`. One `dawsu_vst3_host.exe` process hosts one VST3 instrument or effect so plugin crashes stay isolated.
+Follow [AGENTS.md](../../../AGENTS.md) and the rules for the [native host](../../../native/vst3-host/AGENTS.md), [Rust client](../../../crates/dawsu-audio-instruments/AGENTS.md) and [VST3 manager](../../../crates/dawsu-vst3/AGENTS.md). Run commands from the checkout root.
 
-## 1. Obtain the pinned Steinberg VST 3 SDK and build (Windows MSVC)
+## Build the Windows sidecar
 
-Pinned SDK tag in `.github/workflows/release.yml`: **`v3.8.1_build_84`** (MIT-licensed, no JUCE).
+Use x64 MSVC and [CMake 3.22 or newer](../../../native/vst3-host/CMakeLists.txt). Set `$sdkTag` to `VST3_SDK_TAG` from the [Windows release job](../../../.github/workflows/release.yml) and `$sdk` to an absolute path outside the repo with forward slashes. For a new SDK checkout run both commands.
 
-1. Clone the pinned SDK (outside the repo, in a local cache folder) and initialize only the 4 required submodules:
-   ```
-   git clone --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git <vst3sdk-dir>
-   git -C <vst3sdk-dir> submodule update --init --depth 1 base pluginterfaces public.sdk cmake
-   ```
-2. Configure with **forward slashes** in `VST3_SDK_ROOT` (CMake 4.x treats backslashes like `\a` inside `try_compile` scratch projects as escape sequences):
-   ```
-   cmake -S native/vst3-host -B native/vst3-host/build -DVST3_SDK_ROOT=<forward-slash-vst3sdk-dir>
-   ```
-   To use Ninja instead of the default MSVC multi-config generator, add `-G Ninja -DCMAKE_BUILD_TYPE=Release` from an x64 Developer Command Prompt; note that `.github/workflows/release.yml` and `tools/package-release.ps1` expect the multi-config output path `native/vst3-host/build/Release/dawsu_vst3_host.exe`.
-3. Build Release:
-   ```
-   cmake --build native/vst3-host/build --config Release
-   ```
-4. Confirm `native/vst3-host/build/Release/dawsu_vst3_host.exe` exists.
+```powershell
+git clone --depth 1 --branch "$sdkTag" https://github.com/steinbergmedia/vst3sdk.git "$sdk"
+git -C "$sdk" submodule update --init --depth 1 base pluginterfaces public.sdk cmake
+```
 
-**Done when:** CMake configures and builds with zero errors and produces `native/vst3-host/build/Release/dawsu_vst3_host.exe`.
+With the Visual Studio generator, build Release and confirm the executable exists.
 
-## 2. Protocol v4 (`DVH4`) C++ ↔ Rust ABI parity checklist
+```powershell
+cmake -S native/vst3-host -B native/vst3-host/build "-DVST3_SDK_ROOT=$sdk"
+cmake --build native/vst3-host/build --config Release
+Get-Item native/vst3-host/build/Release/dawsu_vst3_host.exe
+```
 
-Update `native/vst3-host/host.cpp` and `crates/dawsu-audio-instruments/src/{host,shm}.rs` together whenever touching shared memory or control commands:
+For single-configuration Ninja use a separate build directory, add `-G Ninja -DCMAKE_BUILD_TYPE=Release` at configuration and look directly in that directory. For distribution follow [release-dawsu](../release-dawsu/SKILL.md) to stage and hash the exact host.
 
-1. **Constants:** `Magic` / `PROTOCOL_MAGIC = 0x34485644` (`"DVH4"`), `Protocol` / `PROTOCOL_VERSION = 4`, `MaxEvents = 1024`, `MaxFrames = 4096`.
-2. **Flags & restart masks:** `SHM_FLAG_HAS_AUDIO_IN` (`1 << 0`), `SHM_FLAG_BYPASSED` (`1 << 1`), `CTX_FLAG_*` (`Vst::ProcessContext::StatesAndFlags`), and `RESTART_*` (`Vst::RestartFlags`).
-3. **Exact `#[repr(C)]` struct layout & alignment:**
-   - `ShmEvent`: `int32 offset`, `uint8 status, data1, data2, pad`.
-   - `ShmProcessContext`: `stateFlags`, `timeSigNum`, `timeSigDen`, `pad`, `sampleRate`, `tempo`, `projectTimeSamples`, `projectTimeMusic`, `barPositionMusic`, `cycleStartMusic`, `cycleEndMusic`.
-   - `Shm` / `ShmBlock`: `magic`, `version`, `frames`, `eventCount`, atomics (`requestSeq`, `doneSeq`, `status`, `flags`, `latencySamples`, `tailSamples`, `restartFlags`), `reserved`, `context`, `events[1024]`, `inLeft[4096]`, `inRight[4096]`, `left[4096]`, `right[4096]`.
-4. **Win32 IPC names:** shared mapping `Local\<name>`, request event `Local\<name>-req`, completion event `Local\<name>-done`.
-5. **Rust unsafe rule (`shm.rs`):** Access `ShmBlock` fields strictly through raw pointers (`&raw mut` / `&raw const`, or `std::ptr::addr_of_mut!` / `addr_of!`); never create `&mut ShmBlock` over cross-process shared memory or hold `&*ptr` across `&mut *ptr`.
-6. **Control pipe (`<id>\t<cmd>` → `<id>\t<reply>`):** `SHOW`, `HIDE`, `LOWER`, `OWNER\t<hwnd>` (no-op), `TOPMOST\t<0|1>`, `GETSTATE`, `SETSTATE\t<b64>`, `NOTENAMES`, `SET_BYPASS\t<0|1>`, `RENDER\t...` (`--offline` only), `QUIT`.
+## Trace a failure
 
-## 3. Critical runtime, DSP, and Win32 invariants
+- For startup or audio failures compare [host.cpp](../../../native/vst3-host/host.cpp) with the protocol constants and `ShmBlock` in [host.rs](../../../crates/dawsu-audio-instruments/src/host.rs). Check magic, version, field offsets, padding, flags and buffer capacities. Trace mapping and atomic sequence counters in [shm.rs](../../../crates/dawsu-audio-instruments/src/shm.rs).
+- For control failures compare command IDs, tab-separated arguments, replies and timeout errors with `host.rs`. Trace editor calls in [manager.rs](../../../crates/dawsu-vst3/src/manager.rs). A crash during `set_topmost` must reach the caller before `show`.
+- For discovery failures compare the native scan output with [scanner.rs](../../../crates/dawsu-audio-instruments/src/scanner.rs). Check whether the manager used cached metadata or actually invoked the sidecar.
 
-- **Offline vs realtime `processMode`:** `Steinberg::Vst::ProcessData` defaults `processMode` to `kRealtime` (`0`). Set `data.processMode = offline ? kOffline : kRealtime` on **every** `process()` call (both `Render()` and live/offline `Process()`) so DFD samplers (GGD/Cradle) do not fall back to async disk streaming during offline bounce.
-- **Latency/tail synchronization:** Call `RefreshLatencyAndTail()` only while holding `processLock` and while the component is active (never unlocked on the audio thread against `SetState`).
-- **Non-finite sanitization:** Sanitize `NaN`/`Inf` to `0.0f` on every audio output channel, including inside `hardBypassFallback` (never raw `memcpy` unsanitized input to output).
-- **No cross-process `GWLP_HWNDPARENT`:** Keep `OWNER` as a Protocol v4 no-op in `host.cpp` and never send `OWNER` from `Vst3Manager`. Setting `GWLP_HWNDPARENT` across processes attaches Win32 input queues and deadlocks `SHOW`/`LOWER`/`HIDE` against `dawsu-native`'s blocked UI thread (15 s control timeout). Use `HWND_TOPMOST`/`HWND_NOTOPMOST`, `LOWER`, and `SW_RESTORE` for minimized windows.
-- **Error preservation (`host.rs` / `vst3.rs`):** Avoid double-wrapping `HostError::Crashed` after a timeout kills the child, and propagate `HostError::Crashed` from `set_topmost` before issuing `show()`.
+## Verify the affected paths
 
-## 4. Smoke checks and Rust test verification
+```powershell
+cargo test -p dawsu-audio-instruments --locked
+cargo test -p dawsu-vst3 --locked
+```
 
-1. **Rust protocol, SHM, scanner, and host error tests:**
-   ```
-   cargo test -p dawsu-audio-instruments --locked
-   cargo test -p dawsu-application --locked vst3
-   ```
-2. **CLI scan smoke check (on a local `.vst3` bundle, read-only):**
-   ```
-   native/vst3-host/build/Release/dawsu_vst3_host.exe --scan "<path-to-plugin.vst3>"
-   ```
-   Expect exit `0` and one `CLASS\t<uid>\t<name>\t<vendor>\t<subcategories>` line per instrument/effect class.
-3. **Host startup check (optional manual check):** `--host <shm-name> <parent-pid> <plugin.vst3> [<uid>] [--offline] [--sample-rate <hz>]` prints `READY\t<name>\t4` (or `ERROR\t<msg>`) on stdout and exits cleanly on `<id>\tQUIT`.
+For [application integration](../../../crates/dawsu-application/src/vst3.rs) also run `cargo test -p dawsu-application --locked vst3`. Report live checks separately from Rust tests.
 
-**Done when:** `dawsu_vst3_host.exe` builds cleanly in Release, all C++ ↔ Rust Protocol v4 invariants are verified in lockstep, `--scan` succeeds when a local plugin is available, and `cargo test -p dawsu-audio-instruments --locked` + `cargo test -p dawsu-application --locked vst3` pass.
+Set `$plugin` to a trusted local instrument or effect bundle. Scanning loads plug-in code.
+
+```powershell
+& ./native/vst3-host/build/Release/dawsu_vst3_host.exe --scan "$plugin"
+```
+
+Expect exit 0 and a tab-separated `CLASS` row with UID, name, vendor and subcategories for each supported class. Exit 0 with no rows means no supported class was reported. Module load failure prints `ERROR` and exits 2.
+
+For live startup use `HostSession::spawn` through the application or a harness. It creates `Local\<name>`, `Local\<name>-req` and `Local\<name>-done` before launching `--host` with the parent PID and plug-in path. An invented name fails before plug-in loading. Verify `READY\t<plugin name>\t4`, exercise the changed operation and close with `<id>\tQUIT`. Use an offline session for `RENDER`.
