@@ -182,6 +182,17 @@ test("CI runs one build each on Windows and Linux", () => {
   assert.match(checks, /^      matrix:\n        os: \[windows-latest, ubuntu-22\.04\]$/m);
 });
 
+test("CI selects Clang for C and C++ on both runners before building", () => {
+  const setup = checks.split("      - name: Build app")[0];
+  const windows = setup.split("      - name: Set up Windows")[1].split("      - uses:")[0];
+  const linux = setup.split("      - name: Set up Linux")[1].split("      - name:")[0];
+  for (const variable of ["CC", "CXX"]) {
+    assert.ok(windows.includes(`"${variable}=clang-cl" >> $env:GITHUB_ENV`), variable);
+  }
+  assert.ok(linux.includes('echo "CC=clang" >> "$GITHUB_ENV"'));
+  assert.ok(linux.includes('echo "CXX=clang++" >> "$GITHUB_ENV"'));
+});
+
 test("CI builds only the app with its default features", () => {
   assert.deepEqual(checks.match(/^ +run: cargo .+$/gm)?.map(line => line.trim()),
     ["run: cargo build -p dawsu-native --profile test --locked"]);
