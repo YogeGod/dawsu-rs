@@ -393,6 +393,7 @@ Write-FileUtf8 ".claude/rules/egui-ui.md" @'
 ---
 paths:
   - "apps/gui/**"
+  - "crates/dawsu-ui/**"
 ---
 - Offscreen `egui::TextureHandle` caching with dirty-flag invalidation for Mapset Overview strips (<=0.2 ms CPU for 8 diffs).
 - `partition_point` binary-search viewport culling on all hit/bookmark/timing lanes.

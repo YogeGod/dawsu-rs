@@ -5,7 +5,7 @@
 //! only while the window draws. A Save as or Delete that finishes after the user closes the
 //! window leaves its result in the app. On the next open the section starts a `Refresh` and then
 //! takes the result: if the new job did not clear the old result, the old job's message shows as
-//! if it were new (R-I129-S3S4 review, `apps/gui/src/drum_setup_presets.rs:76` at `075de07`).
+//! if it were new (R-I129-S3S4 review, `drum_setup_presets.rs:76` at `075de07`).
 //! `spawn_preset_job` clears the slot (`jobs.result = None`); this test keeps it that way.
 //!
 //! The check drives the application the way the window does, with no UI: seed a preset, list,
