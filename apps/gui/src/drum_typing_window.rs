@@ -10,7 +10,7 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, RichText, Sense,
 
 const KEY_LABELS: [&str; 10] = ["A", "S", "D", "F", "G", "H", "J", "K", "L", ";"];
 
-/// Stable `egui::Id` for the floating `Alt+K` drum/hitsounds typing window (shared with `lib.rs`
+/// Stable `egui::Id` for the floating `Alt+K` drum/hitsounds typing window (shared with the `frame_shortcuts.rs`
 /// `over_graph` exemption so hovering the window never blocks keyboard triggers).
 pub fn window_id() -> egui::Id {
     egui::Id::unique("dawsu-drum-typing-window")

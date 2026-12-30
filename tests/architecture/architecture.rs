@@ -19,11 +19,6 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("apps/gui/src/inspector.rs", 910),
-    ("apps/gui/src/lib.rs", 1464),
-    ("apps/gui/src/prefs.rs", 1086),
-    ("apps/gui/src/roll.rs", 1366),
-    ("apps/gui/src/timeline.rs", 2289),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 936),

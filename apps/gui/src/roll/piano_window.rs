@@ -21,7 +21,7 @@ pub enum PianoTab {
     Scale,
 }
 
-/// Stable `egui::Id` for the floating `Alt+K` piano window (shared with `lib.rs` `over_graph` exemption).
+/// Stable `egui::Id` for the floating `Alt+K` piano window (shared with the `over_graph` exemption in `frame_shortcuts.rs`).
 pub fn piano_window_id() -> egui::Id {
     egui::Id::unique("ks-musical-typing-piano")
 }

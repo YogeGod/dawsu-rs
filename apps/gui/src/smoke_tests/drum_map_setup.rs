@@ -366,7 +366,7 @@ fn drum_map_setup_applies_a_seeded_sample_preset() {
     applies_a_seeded_sample_preset("kittest-drum-map-sample-presets", true);
 }
 
-/// View > Open drum map… opens Drum Map Setup while still in Hitsounds mode (lib.rs, `Ask::Window`):
+/// View > Open drum map… opens Drum Map Setup while still in Hitsounds mode (frame_menu.rs, `Ask::Window`):
 /// the presets still fit the drum rows and Apply still finds them.
 #[test]
 fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
@@ -428,7 +428,7 @@ fn applies_a_seeded_sample_preset(scratch_name: &str, via_drums_mode: bool) {
         harness.get_by_label("Drums").click();
         harness.run_steps(3);
     } else {
-        // Through the menu: View > Open drum map… (lib.rs, `Ask::Window("drumMap")`).
+        // Through the menu: View > Open drum map… (frame_menu.rs, `Ask::Window("drumMap")`).
         super::click_menu_item(&mut harness, "View", "Open drum map…");
         harness.run_steps(3);
         assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "still in Hitsounds mode");
