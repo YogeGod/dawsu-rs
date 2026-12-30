@@ -52,6 +52,7 @@ Related project docs:
   ```
 - Export `LIBCLANG_PATH` to the directory containing `libclang.so` if `clang-sys` does not locate it automatically.
 - At runtime, `dawsu-native` expects ALSA (`libasound2`), Fontconfig, a Wayland or X11 compositor, Vulkan or OpenGL ES drivers (`wgpu`), and an `xdg-desktop-portal` D-Bus service for native file dialogs (`rfd`).
+- For native PipeWire output, install `libpipewire-0.3-dev` (0.3.53 or newer) and build with `cargo build --release --locked -p dawsu-native --features pipewire`. The binary needs the PipeWire client library at runtime. **System → Device default** prefers a running PipeWire server and falls back to ALSA when the server is unavailable. You can also choose a specific **PipeWire ·** device or keep your saved ALSA device.
 
 ## Build and Test
 
@@ -96,7 +97,7 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/s
 - **Demo mapset (`tools/make-demo-mapset.mjs`):** generates a licence-free 2-difficulty synthetic mapset for QA and screenshots.
 - **osu!lazer oracle (`tools/lazer-oracle/`):** run `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` when format/timing fixtures change (see [tools/lazer-oracle/README.md](../tools/lazer-oracle/README.md)).
 - [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --profile test --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
-- [release.yml](../.github/workflows/release.yml) — on `v*` tags or manual dispatch: checks that the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) builds, and makes the Linux package (`x64`) on Ubuntu 22.04, so it runs on glibc 2.35 and newer. It starts the packed Linux program once on a virtual screen and keeps the package and a picture of the window in the run (`dawsu-linux-x64`). It publishes nothing; the Windows release files are made with `tools/package-release.ps1`.
+- [release.yml](../.github/workflows/release.yml) checks the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) and makes two Linux x64 packages on `v*` tags or manual dispatch. The standard package (`dawsu-linux-x64`) uses Ubuntu 22.04 for glibc 2.35 compatibility. The native PipeWire package (`dawsu-linux-x64-pipewire`) uses Ubuntu 24.04. Each Linux job starts the installed program on a virtual screen and keeps the package and a screenshot. The workflow publishes nothing. Windows release files are made with `tools/package-release.ps1`.
 - [application-size.yml](../.github/workflows/application-size.yml) — runs `tools/report-application-loc.rs` on changes to `crates/dawsu-application/src/**`.
 - [security-check.yml](../.github/workflows/security-check.yml) — compares `Cargo.lock` with the public list of known security problems (RustSec). It warns on PRs that change `Cargo.lock` and fails in its weekly run.
 - Outside GitHub actions are locked to an exact commit, with the version in a comment. To update one, change both; `tools/verify-handoff.test.mjs` checks the form.

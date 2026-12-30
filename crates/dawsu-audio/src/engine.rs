@@ -12,7 +12,9 @@ use crate::mme;
 use crate::output::NATIVE_SAMPLE_RATE;
 #[cfg(all(windows, feature = "asio-local"))]
 use crate::output::registered_asio_devices;
-use crate::output::{OutputBackend, OutputDevice, OutputStream, UNSUPPORTED_SAMPLE_FORMAT, buffer_request, stream, validate_buffer_ms};
+use crate::output::{
+    OutputBackend, OutputDevice, OutputStream, UNSUPPORTED_SAMPLE_FORMAT, buffer_request, output_name, stream, system_devices, system_host, validate_buffer_ms,
+};
 use crate::ring::{SpscConsumer, SpscProducer};
 use crate::stream_render::{CMD_RING_CAPACITY, Command, RETIRE_FX_CAPACITY, RETIRE_LIVE_CAPACITY, Retired, SpectrumTap, build_render_parts};
 use crate::stretcher::clamp_sync_rate_ratio;
@@ -197,7 +199,7 @@ impl AudioEngine {
         if let Ok(engine) = Self::open_wasapi_low_latency(device_name, device_id, buffer_ms) {
             return Ok(engine);
         }
-        Self::open_cpal(OutputBackend::System, cpal::default_host(), device_name, device_id, buffer_ms)
+        Self::open_cpal(OutputBackend::System, system_host(device_name, device_id)?, device_name, device_id, buffer_ms)
     }
 
     #[cfg(windows)]
@@ -232,15 +234,7 @@ impl AudioEngine {
 
     pub fn output_devices(backend: OutputBackend) -> Result<Vec<OutputDevice>, String> {
         match backend {
-            OutputBackend::System => cpal::default_host().output_devices().map_err(|error| error.to_string()).map(|devices| {
-                devices
-                    .filter_map(|device| {
-                        let id = device.id().ok()?.to_string();
-                        let name = device.description().ok()?.name().to_owned();
-                        Some(OutputDevice { id, name })
-                    })
-                    .collect()
-            }),
+            OutputBackend::System => system_devices(),
             OutputBackend::Asio => {
                 #[cfg(all(windows, feature = "asio-local"))]
                 return Ok(registered_asio_devices());
@@ -287,12 +281,12 @@ impl AudioEngine {
         } else if let Some(name) = device_name {
             host.output_devices()
                 .map_err(|e| e.to_string())?
-                .find(|d| d.description().is_ok_and(|desc| desc.name() == name))
+                .find(|d| d.description().is_ok_and(|desc| output_name(host.id(), desc.name()) == name))
                 .ok_or("Selected output device is unavailable")?
         } else {
             host.default_output_device().ok_or("No audio output device is available")?
         };
-        let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Audio output".into());
+        let name = device.description().map(|d| output_name(host.id(), d.name())).unwrap_or_else(|_| "Audio output".into());
         let device_id = device.id().ok().map(|id| id.to_string());
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let mut config = supported.config();
@@ -363,7 +357,7 @@ impl AudioEngine {
     }
 
     pub fn devices() -> Vec<String> {
-        cpal::default_host().output_devices().map(|ds| ds.filter_map(|d| d.description().ok().map(|d| d.name().to_string())).collect()).unwrap_or_default()
+        system_devices().unwrap_or_default().into_iter().map(|device| device.name).collect()
     }
 
     pub fn load(&self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>) {

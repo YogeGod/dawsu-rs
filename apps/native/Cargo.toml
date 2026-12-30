@@ -8,6 +8,7 @@ publish.workspace = true
 description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
 
 [features]
+pipewire = ["dawsu-application/pipewire"]
 # The last one adds nothing new: its default is the same two features. Without the name, `-p dawsu-native`
 # builds a second copy of dawsu-application.
 default = ["bundle-osu-defaults", "stem-separation", "dawsu-application/default"]

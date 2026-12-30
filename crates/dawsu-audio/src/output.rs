@@ -1,7 +1,7 @@
 //! Audio output backend enumeration, buffer sizing, and platform stream wrappers.
 
 use crate::stream_render::StreamRender;
-use cpal::traits::DeviceTrait;
+use cpal::traits::{DeviceTrait, HostTrait};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -41,6 +41,59 @@ impl OutputBackend {
 pub struct OutputDevice {
     pub id: String,
     pub name: String,
+}
+
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+const PIPEWIRE_PREFIX: &str = "PipeWire · ";
+
+pub(crate) fn output_name(_host: cpal::HostId, name: &str) -> String {
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    if _host == cpal::HostId::PipeWire {
+        return format!("{PIPEWIRE_PREFIX}{name}");
+    }
+    name.to_owned()
+}
+
+// Before device IDs were saved, Linux preferences held the plain ALSA name.
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+fn selected_host(name: Option<&str>, id: Option<&str>) -> Result<Option<cpal::HostId>, String> {
+    if let Some(id) = id {
+        return id.parse::<cpal::DeviceId>().map(|id| Some(id.host())).map_err(|error| error.to_string());
+    }
+    Ok(name.map(|name| if name.starts_with(PIPEWIRE_PREFIX) { cpal::HostId::PipeWire } else { cpal::HostId::Alsa }))
+}
+
+pub(crate) fn system_host(_name: Option<&str>, _id: Option<&str>) -> Result<cpal::Host, String> {
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    if let Some(host) = selected_host(_name, _id)? {
+        return cpal::host_from_id(host).map_err(|error| error.to_string());
+    }
+    // CPAL prefers a running PipeWire server and falls back to ALSA.
+    Ok(cpal::default_host())
+}
+
+fn host_devices(host: &cpal::Host) -> Result<Vec<OutputDevice>, String> {
+    let devices = host.output_devices().map_err(|error| error.to_string())?;
+    Ok(devices
+        .filter_map(|device| {
+            let id = device.id().ok()?.to_string();
+            let name = output_name(host.id(), device.description().ok()?.name());
+            Some(OutputDevice { id, name })
+        })
+        .collect())
+}
+
+pub(crate) fn system_devices() -> Result<Vec<OutputDevice>, String> {
+    let host = cpal::default_host();
+    let devices = host_devices(&host)?;
+    #[cfg(all(target_os = "linux", feature = "pipewire"))]
+    if host.id() == cpal::HostId::PipeWire
+        && let Ok(alsa) = cpal::host_from_id(cpal::HostId::Alsa)
+        && let Ok(extra) = host_devices(&alsa)
+    {
+        return Ok(devices.into_iter().chain(extra).collect());
+    }
+    Ok(devices)
 }
 
 #[cfg(all(windows, feature = "asio-local"))]
@@ -238,5 +291,27 @@ mod buffer_tests {
         assert!(buffer_request(OutputBackend::System, 30, 48_000, &limited).unwrap_err().contains("1440 frames"));
         assert!(buffer_request(OutputBackend::System, 1, 48_000, &SupportedBufferSize::Unknown).is_err());
         assert!(buffer_request(OutputBackend::System, 501, 48_000, &SupportedBufferSize::Unknown).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux", feature = "pipewire"))]
+mod linux_tests {
+    use super::*;
+    use cpal::HostId;
+
+    #[test]
+    fn only_the_default_follows_the_running_sound_server() {
+        assert_eq!(selected_host(None, None).unwrap(), None);
+        assert_eq!(selected_host(Some("hw:0,0"), None).unwrap(), Some(HostId::Alsa));
+        assert_eq!(selected_host(None, Some("alsa:hw:0,0")).unwrap(), Some(HostId::Alsa));
+        assert_eq!(selected_host(None, Some("pipewire:output_default")).unwrap(), Some(HostId::PipeWire));
+        assert!(selected_host(None, Some("invalid")).is_err());
+    }
+
+    #[test]
+    fn names_distinguish_pipewire_nodes_from_legacy_alsa_devices() {
+        let name = output_name(HostId::PipeWire, "Speakers");
+        assert_ne!(name, output_name(HostId::Alsa, "Speakers"));
+        assert_eq!(selected_host(Some(&name), None).unwrap(), Some(HostId::PipeWire));
     }
 }
