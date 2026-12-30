@@ -7,6 +7,7 @@
 
 mod alike;
 mod one_map;
+mod range;
 
 pub use alike::alike;
 
@@ -524,6 +525,8 @@ pub(super) struct Own {
     numbers: HashMap<ObjectId, usize>,
     starts: Vec<(i64, usize)>,
     changes: BTreeMap<Spot, Change>,
+    /// Those outside `CopyOptions::range`, which this Export leaves alone.
+    outside: OwnChanges,
     /// The hits that stay different from the open difficulty, and whether they stay as they are.
     shown: BTreeMap<Spot, bool>,
     /// New objects that a hit lands on, with the sounds they had.
@@ -553,15 +556,19 @@ pub(super) fn leave_out(changes: &mut OwnChanges, kept: &mut Vec<KeptChange>, ga
     let is_left_out = |place: Place| left_out.iter().any(|problem| problem.place == place);
     kept.retain(|change| !is_left_out(change.place));
     for new in gave_way.extract_if(.., |new| is_left_out(new.place)) {
-        changes.0.insert(new.spot, Change { parts: new.parts, ..Change::default() });
+        changes.add(new.spot, Change { parts: new.parts, ..Change::default() });
     }
 }
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
         let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds);
-        let (numbers, starts, changes) = own.map(|own| (numbers(target), starts(target), own.0.clone())).unwrap_or_default();
-        Own { numbers, starts, changes, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
+        let (numbers, starts, own) = own.map(|own| (numbers(target), starts(target), own.clone())).unwrap_or_default();
+        let (OwnChanges(changes), outside) = match options.range {
+            Some(range) => own.split_range(target, range),
+            None => (own, OwnChanges::default()),
+        };
+        Own { numbers, starts, changes, outside, shown: BTreeMap::new(), gave_way: BTreeMap::new() }
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -738,7 +745,9 @@ impl Own {
                 gave_way.push(GaveWay { time: moment.time(), lost, place: moment.place(), spot, parts });
             }
         }
-        Finished { changes: OwnChanges::from_entries(OwnChanges(self.changes).entries()), kept, gave_way }
+        let mut changes = OwnChanges(self.changes);
+        changes.merge_outside(self.outside);
+        Finished { changes: OwnChanges::from_entries(changes.entries()), kept, gave_way }
     }
 }
 

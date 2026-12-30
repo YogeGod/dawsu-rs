@@ -130,12 +130,22 @@ pub(super) struct Own {
     pub(super) unknown: Vec<(PathBuf, usize)>,
     /// The targets that `options.own.skip_unknown` took out.
     pub(super) skipped: Vec<SkippedTarget>,
+    /// Export of a cycle range: what the record of each target says about the rest of the song.
+    pub(super) outside: Vec<(PathBuf, Outside)>,
+}
+
+/// The mapper's own hitsounds outside the cycle range that Export writes.
+pub(super) enum Outside {
+    /// They stay in the record.
+    Known(OwnChanges),
+    /// No Export is known for the rest of the song, so this one writes no record that says there is.
+    Unknown,
 }
 
 /// Reads what the mapper changed in each target since the last Export into it, and applies the
 /// choices in `options.own`.
 pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Result<Own, String> {
-    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new() };
+    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new(), outside: Vec::new() };
     let mut targets = Vec::new();
     for target in std::mem::take(&mut options.targets) {
         if cancel() {
@@ -154,18 +164,28 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
             // Without a record it is as if every object were another one.
             None => Since::OtherObjects,
         };
+        // The choices and the counts are about the hits this Export can write.
+        let in_range = |changes: OwnChanges| match options.copy.range {
+            Some(range) => changes.split_range(&now, range),
+            None => (changes, OwnChanges::default()),
+        };
+        let mut outside = Outside::Unknown;
         let mut changes = match since {
-            Since::Changes(changes) => changes,
+            Since::Changes(changes) => {
+                let (inside, rest) = in_range(changes);
+                outside = Outside::Known(rest);
+                inside
+            }
             Since::NotRead => OwnChanges::default(),
             Since::OtherObjects => {
-                let all = OwnChanges::all_hitsounds(&now, folder_files, cancel);
+                let (all, _) = in_range(OwnChanges::all_hitsounds(&now, folder_files, cancel));
                 if !all.is_empty() && options.own.skip_unknown {
                     let reason = "It has hitsounds of its own.".into();
                     own.skipped.push(SkippedTarget { name: difficulty_label(&now, &path), path, reason, unknown: true });
                     continue;
                 }
                 if !all.is_empty() {
-                    own.unknown.push((path, all.objects()));
+                    own.unknown.push((path.clone(), all.objects()));
                 }
                 if options.own.keep_all.contains(&target) { all } else { OwnChanges::default() }
             }
@@ -175,6 +195,9 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         }
         if let Some(keys) = options.own.drop.get(&target) {
             changes.forget(&now, keys);
+        }
+        if options.copy.range.is_some() {
+            own.outside.push((path, outside));
         }
         targets.push(target);
         own.changes.push(changes);

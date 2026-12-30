@@ -26,12 +26,24 @@ pub fn decode(path: &Path) -> Result<Arc<AudioClip>, String> {
 pub fn decode_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Arc<AudioClip>, String> {
     decode_source(Box::new(std::io::Cursor::new(bytes)), extension, "memory", &|| false, None)
 }
+/// Decode an entire in-memory sample, refusing oversized audio instead of returning a prefix.
+/// The limit counts interleaved f32 samples across all channels.
+pub fn decode_bytes_bounded(bytes: Vec<u8>, extension: Option<&str>, max_samples: usize) -> Result<Arc<AudioClip>, String> {
+    decode_source(Box::new(std::io::Cursor::new(bytes)), extension, "memory", &|| false, Some(Limit::Samples(max_samples)))
+}
+
+#[derive(Clone, Copy)]
+enum Limit {
+    Frames(usize),
+    Samples(usize),
+}
+
 pub fn decode_prefix(path: &Path, max_frames: usize) -> Result<Arc<AudioClip>, String> {
     decode_prefix_with_cancel(path, max_frames, &|| false)
 }
 pub fn decode_prefix_with_cancel(path: &Path, max_frames: usize, cancel: &dyn Fn() -> bool) -> Result<Arc<AudioClip>, String> {
     let source = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
-    decode_source(Box::new(source), path.extension().and_then(|s| s.to_str()), &path.display().to_string(), cancel, Some(max_frames.max(1)))
+    decode_source(Box::new(source), path.extension().and_then(|s| s.to_str()), &path.display().to_string(), cancel, Some(Limit::Frames(max_frames.max(1))))
 }
 pub fn decode_with_cancel(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Arc<AudioClip>, String> {
     let source = File::open(path).map_err(|e| format!("Opening {}: {e}", path.display()))?;
@@ -54,7 +66,7 @@ fn decode_source(
     extension: Option<&str>,
     label: &str,
     cancel: &dyn Fn() -> bool,
-    max_frames: Option<usize>,
+    limit: Option<Limit>,
 ) -> Result<Arc<AudioClip>, String> {
     let mut hint = Hint::new();
     if let Some(ext) = extension {
@@ -74,11 +86,23 @@ fn decode_source(
     let mut decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true)).map_err(|e| e.to_string())?;
     let mut samples = Vec::new();
     let reserve = decode_pre_reserve_samples(track.num_frames, channels);
-    let reserve = max_frames.map_or(reserve, |limit| reserve.min(limit.saturating_mul(channels)));
+    let max_samples = limit.map(|bound| match bound {
+        Limit::Frames(frames) => frames.saturating_mul(channels),
+        Limit::Samples(samples) => samples,
+    });
+    let reserve = max_samples.map_or(reserve, |limit| reserve.min(limit));
     if reserve > 0 {
         samples.reserve(reserve);
     }
-    let max_samples = max_frames.map(|limit| limit.saturating_mul(channels));
+    let check = |old: usize, count: usize| {
+        if let Some(Limit::Samples(budget)) = limit
+            && count > budget.saturating_sub(old)
+        {
+            return Err("Decoded sample exceeds the audio size limit.".to_string());
+        }
+        Ok(())
+    };
+    let max_samples = max_samples.filter(|_| matches!(limit, Some(Limit::Frames(_))));
     if is_vorbis {
         // Match osu!'s BASS Vorbis decoder: only trim at the very start and very end of the stream.
         // Symphonia's Ogg demuxer sets `packet.trim_end` on intermediate pages when granule
@@ -98,6 +122,7 @@ fn decode_source(
             if count > 0 {
                 seen_audio = true;
                 let old = samples.len();
+                check(old, count)?;
                 samples.resize(old + count, 0.0);
                 buffer.copy_to_slice_interleaved(&mut samples[old..]);
                 if let Some(limit) = max_samples
@@ -113,6 +138,7 @@ fn decode_source(
         while let Some(packet) = next_track_packet(reader.as_mut(), track.id, cancel)? {
             let buffer = decoder.decode(&packet).map_err(|e| format!("Decoding {label}: {e}"))?;
             let old = samples.len();
+            check(old, buffer.samples_interleaved())?;
             samples.resize(old + buffer.samples_interleaved(), 0.0);
             buffer.copy_to_slice_interleaved(&mut samples[old..]);
             if let Some(limit) = max_samples
@@ -132,6 +158,13 @@ fn decode_source(
 #[cfg(test)]
 mod decode_tests {
     use super::*;
+
+    #[test]
+    fn bounded_kit_decode_refuses_truncation_and_counts_both_channels() {
+        let bytes = dawsu_test_support::wav16(44_100, 2, &[1; 512]);
+        assert!(decode_bytes_bounded(bytes.clone(), Some("wav"), 511).is_err());
+        assert_eq!(decode_bytes_bounded(bytes, Some("wav"), 512).unwrap().samples.len(), 512);
+    }
 
     fn write_test_pcm16_wav(path: &Path, sample_rate: u32, channels: u16, frames: usize) {
         let mut samples = Vec::new();

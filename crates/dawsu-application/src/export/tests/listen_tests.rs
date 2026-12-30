@@ -158,6 +158,26 @@ fn a_pending_sound_plays_from_the_plan() {
     assert_eq!(hit.samples, drawn);
 }
 
+#[test]
+fn cycle_after_a_whole_export_keeps_the_omitted_default_copy_out() {
+    let sounds = [lane(SampleSet::Soft, Hitsound::Normal, 5), lane(SampleSet::Soft, Hitsound::Clap, 1)];
+    let mut set = drawn("listen-cycle-default-copy", &sounds, &["soft-hitnormal5.wav"]);
+    let target = set.targets[0].clone();
+    let preview = set.app.export_status().preview.unwrap();
+    assert_eq!(preview.default_copies.len(), 1);
+    let copy = set.scratch.path(&preview.default_copies[0].file_name);
+    let before = same_after_the_write(&mut set.app, &target);
+    assert!(!copy.exists());
+    set.app.set_locators(950.0, 1050.0, false);
+    let options =
+        ExportOptions { targets: vec![target.clone()], copy: CopyOptions { range: Some((950.0, 1050.0)), ..Default::default() }, ..Default::default() };
+    let id = set.preview_with(options);
+    set.plan();
+    set.write(id);
+    assert_eq!(heard(&set.app, &target), before);
+    assert!(!copy.exists());
+}
+
 /// A custom hitnormal with osu!'s own clap: the clap's copy is written only when chosen. Listen
 /// follows the choice without another check.
 #[test]

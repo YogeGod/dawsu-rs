@@ -1,7 +1,7 @@
 //! The timing grid: the marks one pass makes over a band, for the ruler or for the rows under it.
 
 use dawsu_application::Document;
-use eframe::egui::Color32;
+use eframe::egui::{Color32, Painter, Rect, Stroke};
 
 /// What the grid is drawn from: the tempo sections (start, beat length, beats per bar), the
 /// editor's own time-signature bars (start, beat length, beats per bar, first bar number), and the
@@ -129,6 +129,32 @@ pub fn snap_colour(reduced: u32) -> Color32 {
     crate::colour::colour32(crate::snap::divisor_colour(reduced), 255)
 }
 
+/// Mesh vertices bypass egui's stroke rounding. Use the same physical center for
+/// the diamond, ruler, Draw guide and grid, after adding the lane's left edge.
+pub(crate) fn line_center(mut x: f32, pixels_per_point: f32) -> f32 {
+    Stroke::new(1., Color32::WHITE).round_center_to_pixel(pixels_per_point, &mut x);
+    x
+}
+
+/// Matches Timing's tick_color, including the neutral fallback for finer divisions.
+fn stable_tick_color(reduced: u32) -> Color32 {
+    match reduced {
+        1 => Color32::WHITE,
+        2 => Color32::from_rgb(255, 80, 88),
+        3 => Color32::from_rgb(225, 106, 255),
+        4 => Color32::from_rgb(82, 154, 255),
+        6 => Color32::from_rgb(185, 124, 218),
+        5 | 7..=9 => Color32::from_rgb(255, 227, 76),
+        _ => Color32::from_rgb(171, 171, 186),
+    }
+}
+
+pub(crate) fn paint_stable_tick(painter: &Painter, x: f32, from: f32, bottom: f32, reduced: u32) {
+    let shadow = 1. + 2. / painter.pixels_per_point();
+    painter.vline(x, from..=bottom, Stroke::new(shadow, Color32::from_black_alpha(220)));
+    painter.vline(x, from..=bottom, Stroke::new(1., stable_tick_color(reduced)));
+}
+
 /// `snapTickHeights`: a snap step's tick height in the ruler.
 pub fn snap_tick_height(reduced: u32) -> f32 {
     match reduced {
@@ -207,18 +233,11 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
             let Some(tick) = n.checked_mul(stride) else { break };
             let x = x_of(origin + n as f64 * step);
             let bar = spec.editor_bars.is_empty() && tick % meter_i == 0;
-            let long_snap = spec.snap_grid && spec.beats > 1 && tick % i64::from(spec.beats) == 0;
             let bar_index = tick.div_euclid(meter_i);
             let number = first_bars[i].saturating_add(bar_index);
             let room = next.map_or(f64::INFINITY, |next| (next - start) * zoom - f64::from(x));
             let label = (ruler && bar && bar_index.rem_euclid(every) == 0 && room >= (number.to_string().len() * 8 + 8) as f64).then_some(number);
-            let kind = if bar {
-                Kind::Bar
-            } else if long_snap {
-                Kind::LongSnap
-            } else {
-                Kind::Beat
-            };
+            let kind = if bar { Kind::Bar } else { Kind::Beat };
             out.push(Mark { x, kind, label });
             n += 1;
         }
@@ -240,6 +259,24 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
                 label: ruler.then_some(first.saturating_add(n.saturating_mul(stride))),
             });
             n += 1;
+        }
+    }
+    // Overlay long steps independently of the bar stride. A 3/1 can land between
+    // visible bars, while 8/1 can coincide with every other bar. Keep all labels.
+    if spec.snap_grid && spec.beats > 1 {
+        for (i, &(origin, beat, _)) in spec.sections.iter().enumerate() {
+            let begin = if i == 0 { start } else { start.max(origin) };
+            let until = end.min(spec.sections.get(i + 1).map_or(end, |s| s.0));
+            let span = beat * f64::from(spec.beats);
+            let step = span * musical_bar_stride(span * zoom, 12.) as f64;
+            if begin >= until || !step.is_finite() || step * zoom < 1. {
+                continue;
+            }
+            let mut n = ((begin - origin) / step).ceil() as i64;
+            while n < i64::MAX && origin + n as f64 * step < until {
+                out.push(Mark { x: x_of(origin + n as f64 * step), kind: Kind::LongSnap, label: None });
+                n += 1;
+            }
         }
     }
     out
@@ -265,29 +302,55 @@ fn adaptive_divisor(divisor: u32, beat_px: f64) -> u32 {
     d
 }
 
-/// Only reduce the editor's visual emphasis, keeping bar lines clearly stronger than beats and
-/// subdivisions. The ruler, Overview and snap marks keep the original palette and timing.
+/// Derive grid colors from the editor background and optional custom ink.
 pub(crate) fn editor_palette(p: &crate::theme::Palette) -> crate::theme::Palette {
+    let bg = p.grid_bg;
+    let automatic = p.editor_grid_ink == Color32::TRANSPARENT;
+    // The editor also accepts white backgrounds beyond the range of the reference sliders.
+    let ink = if !automatic {
+        p.editor_grid_ink
+    } else if bg.r().min(bg.g()).min(bg.b()) > 235 {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    };
+    // Measured on 8-bit backgrounds. The fractions keep the blue-grey reference
+    // at #393c3d for subdivisions and #656768 for beats after channel rounding.
+    let mix = |normal, custom| bg.lerp_to_gamma(ink, if automatic { normal } else { custom });
+    let darker = ink.intensity() < bg.intensity();
+    // The active lane is shaded by 30%. A dark 19% subdivision blended against
+    // the plain background would look lighter there. Blend it over the row itself.
+    const CUSTOM_SUB: f32 = 0.19;
     crate::theme::Palette {
-        grid_sub: p.grid_sub.gamma_multiply(0.50),
-        grid_beat: p.grid_beat.gamma_multiply(0.72),
-        grid_bar: p.grid_bar.gamma_multiply(0.95),
+        grid_sub: if !automatic && darker { ink.gamma_multiply(CUSTOM_SUB) } else { mix(0.0996, CUSTOM_SUB) },
+        grid_beat: mix(0.299, 0.60),
+        grid_bar: mix(0.47, 0.94),
+        grid: mix(0.248, 0.50),
+        active_row: mix(0.248, if darker { 0.30 } else { 0.50 }),
+        alternate_row: mix(0.07, 0.15),
         ..*p
     }
 }
 
 /// The grid lines of `marks` (from `marks(.., ruler: false)`) down `band`, in the colour scheme's
 /// grid tokens: the editor's lane grid, shared with the Overview rows (R-OVX-SHARED-RULER).
-pub(crate) fn paint_lines(painter: &eframe::egui::Painter, band: eframe::egui::Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette) {
+pub(crate) fn paint_lines(painter: &Painter, band: Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette) {
+    paint_editor_lines(painter, band, marks, time_left, p, false);
+}
+
+pub(crate) fn paint_editor_lines(painter: &Painter, band: Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette, stable: bool) {
     let band_painter = painter.with_clip_rect(band);
+    let scale = painter.pixels_per_point();
     for mark in marks {
         let grid_col = match mark.kind {
+            Kind::Sub(d) if stable => stable_tick_color(d).gamma_multiply(0.16),
             Kind::Sub(_) => p.grid_sub,
             Kind::Beat => p.grid_beat,
-            _ => p.grid_bar,
+            Kind::Bar | Kind::EditorBar | Kind::LongSnap => p.grid_bar,
         };
-        let x = time_left + mark.x.round() + 0.5;
-        band_painter.vline(x, band.top()..=band.bottom(), eframe::egui::Stroke::new(1.0, grid_col));
+        let x = line_center(time_left + mark.x, scale);
+        let width = if mark.kind == Kind::LongSnap { 1. + 2. / scale } else { 1. };
+        band_painter.vline(x, band.top()..=band.bottom(), Stroke::new(width, grid_col));
     }
 }
 
@@ -296,11 +359,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn editor_grid_matches_drum_editor_line_weights_and_custom_ink() {
+        use crate::schemes::{ColorConfig, hex_to_hsb, native_palette};
+        let p = editor_palette(&native_palette(&ColorConfig::default()));
+        assert_eq!(p.grid_bg, Color32::from_rgb(35, 38, 40));
+        assert_eq!(p.grid_sub, Color32::from_rgb(57, 60, 61));
+        assert_eq!(p.grid_beat, Color32::from_rgb(101, 103, 104));
+        assert_eq!(p.grid_bar, Color32::from_rgb(138, 140, 141));
+        assert_eq!(p.active_row, Color32::from_rgb(90, 92, 93));
+        let mut cfg = ColorConfig::default();
+        cfg.rows.insert("gridBg".into(), hex_to_hsb("#bbbbbb"));
+        let light = editor_palette(&native_palette(&cfg));
+        assert_eq!(light.grid_sub, Color32::from_gray(194));
+        assert_eq!(light.grid_beat, Color32::from_gray(207));
+        assert_eq!(light.grid_bar, Color32::from_gray(219));
+        cfg.rows.insert("gridLines".into(), hex_to_hsb("#555555"));
+        let custom = editor_palette(&native_palette(&cfg));
+        assert_eq!(custom.grid_bg.blend(custom.grid_sub), Color32::from_gray(168));
+        for row in [custom.grid_bg, custom.active_row, custom.alternate_row] {
+            let sub = row.blend(custom.grid_sub);
+            assert!(custom.grid_beat.r() < sub.r() && sub.r() < row.r(), "dark subdivisions must stay between the beat and the row: {sub:?} on {row:?}");
+        }
+        assert_eq!(custom.grid_beat, Color32::from_gray(126));
+        assert_eq!(custom.grid_bar, Color32::from_gray(91));
+        assert!(custom.active_row.r() < custom.grid_bg.r());
+        assert_eq!(custom.song_grid_beat, native_palette(&cfg).song_grid_beat);
+    }
+
+    #[test]
     fn design_c_grid_keeps_beat_hierarchy_and_dense_snap_positions() {
         let p = crate::theme::DARK;
         let quiet = editor_palette(&p);
-        assert!(0 < quiet.grid_sub.a() && quiet.grid_sub.a() < quiet.grid_beat.a() && quiet.grid_beat.a() < quiet.grid_bar.a());
-        assert!(quiet.grid_sub.a() < p.grid_sub.a() && quiet.grid_beat.a() < p.grid_beat.a() && quiet.grid_bar.a() < p.grid_bar.a());
+        assert!(quiet.grid_bg.r() < quiet.grid_sub.r() && quiet.grid_sub.r() < quiet.grid_beat.r() && quiet.grid_beat.r() < quiet.grid_bar.r());
+        assert!(quiet.grid_sub.is_opaque() && quiet.grid_beat.is_opaque() && quiet.grid_bar.is_opaque());
         assert_eq!(quiet.song_grid_bar, p.song_grid_bar);
         let grid = spec(vec![(0., 500., 4)]);
         let dense = lane_marks(&grid, 0., 8000., 0.04);
@@ -310,6 +401,31 @@ mod tests {
 
     fn spec(sections: Vec<(f64, f64, u32)>) -> Spec {
         Spec { sections, ..Spec::default() }
+    }
+
+    #[test]
+    fn stable_ticks_use_the_lowest_denominator() {
+        let reduced: Vec<_> = (0..=12).map(|i| reduced_divisor(i, 12)).collect();
+        assert_eq!(reduced, [1, 12, 6, 4, 3, 12, 2, 12, 3, 4, 6, 12, 1]);
+        assert_eq!(stable_tick_color(1), Color32::WHITE);
+        for d in [5, 7, 8, 9] {
+            assert_eq!(stable_tick_color(d), Color32::from_rgb(255, 227, 76));
+        }
+        assert_eq!(stable_tick_color(12), Color32::from_rgb(171, 171, 186));
+    }
+
+    #[test]
+    fn long_snaps_are_visible_across_bars_zoom_and_tempo_changes() {
+        let mut s = Spec { snap_grid: true, beats: 8, divisor: 1, ..spec(vec![(0., 500., 4), (6500., 250., 3)]) };
+        let positions = |s: &Spec, zoom| marks(s, 0., 9000., zoom, true).into_iter().filter(|m| m.kind == Kind::LongSnap).map(|m| m.x).collect::<Vec<_>>();
+        assert_eq!(positions(&s, 0.1), [0., 400., 650., 850.]);
+        let bars: Vec<_> = marks(&s, 0., 6500., 0.1, true).into_iter().filter_map(|m| m.label).collect();
+        assert_eq!(bars, [1, 2, 3, 4]);
+        s.beats = 3;
+        // Zooming down to bars must not hide every off-bar snap.
+        assert_eq!(positions(&s, 0.02), [0., 30., 60., 90., 120., 130., 145., 160., 175.]);
+        s.snap_grid = false;
+        assert!(positions(&s, 0.1).is_empty());
     }
 
     /// 120 BPM 4/4 from 0 at 0.2 px/ms: a beat is 100 px, so every beat is drawn and every bar

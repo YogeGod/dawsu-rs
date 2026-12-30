@@ -422,9 +422,9 @@ pub fn paint_playheads(
     }
 }
 
-/// Where the drumstick sprite's bead tip sits, as a fraction of the sprite's size (the Lucide
-/// `Drumstick` icon's bead is at its top-left); the sprite paints with this point on the pointer.
-pub const DRUMSTICK_HOTSPOT: egui::Vec2 = egui::vec2(0.1, 0.1);
+/// The skin anchors the stick at (5, 5) on the 22-point sprite, including at 2x.
+const DRUMSTICK_SIZE: f32 = 22.;
+pub const DRUMSTICK_HOTSPOT: egui::Vec2 = egui::vec2(5. / DRUMSTICK_SIZE, 5. / DRUMSTICK_SIZE);
 
 /// Where the Pencil sprite's nib sits, as a fraction of the sprite's size (bottom-left of the
 /// Lucide `Pencil` icon).
@@ -481,7 +481,7 @@ pub fn paint_draw_snap_guide(painter: &egui::Painter, main: Rect, time_left: f32
     if snapped_x < time_left || snapped_x > main.right() {
         return;
     }
-    let x = snapped_x.round() + 0.5;
+    let x = crate::grid::line_center(snapped_x, painter.pixels_per_point());
     let color = p.accent.gamma_multiply(0.45);
     painter.vline(x, main.top()..=main.bottom(), Stroke::new(1.0, color));
 }
@@ -491,7 +491,20 @@ pub fn paint_draw_snap_guide(painter: &egui::Painter, main: Rect, time_left: f32
 pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKind, alt_override: bool, p: &Palette) {
     let ink = if alt_override { p.accent_text() } else { p.text };
     if tool == ToolKind::Draw {
-        paint_tool_cursor_sprite(ctx, pointer, "Drumstick", DRUMSTICK_HOTSPOT, "dawsu-drumstick-cursor", ink);
+        // The stick already includes its black edge. Keep its white face under Alt, too.
+        // Match a system cursor: display scaling affects it, editor zoom does not.
+        let scale = ctx.native_pixels_per_point().unwrap_or(1.);
+        let name = if scale > 1.0 { "DrumstickCursor2x" } else { "DrumstickCursor" };
+        if let Some(texture) = crate::chrome::icon(ctx, name) {
+            let ppp = ctx.pixels_per_point();
+            let side = DRUMSTICK_SIZE * scale;
+            let size = egui::Vec2::splat(side.round() / ppp);
+            let origin = ((pointer.to_vec2() * ppp).round() - (DRUMSTICK_HOTSPOT * side).round()) / ppp;
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-drumstick-cursor")));
+            painter.image(texture.id(), Rect::from_min_size(origin.to_pos2(), size), Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)), Color32::WHITE);
+        } else {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
         return;
     }
     let glyph = match tool {
@@ -588,7 +601,7 @@ pub fn paint_overview_strip(
     time_left: f32,
     width: f32,
     view: &View,
-    duration_ms: f64,
+    song: &crate::timeline::Song,
     playhead_ms: f64,
     bins: &[(usize, f32)],
     dots: &[(usize, usize, usize, i32)],
@@ -599,11 +612,13 @@ pub fn paint_overview_strip(
     painter.rect_filled(overview, 0.0, p.overview);
     painter.hline(overview.x_range(), overview.top(), Stroke::new(1.0, p.border));
     let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
+    let duration_ms = song.duration_ms;
     if duration_ms <= 0.0 || strip.width() <= 0.0 {
         return;
     }
     let band = Rect::from_min_max(Pos2::new(strip.left(), overview.top()), Pos2::new(strip.right(), overview.bottom()));
     let band_painter = painter.with_clip_rect(band);
+    crate::cycle_ruler::kiai::paint_overview(&band_painter, band, song);
     // Every overview diamond goes into one anti-aliased mesh: one shape, not one per dot.
     let feathering = 1.0 / painter.ctx().pixels_per_point();
     let (mut mesh, mut path) = (egui::Mesh::default(), egui::epaint::tessellator::Path::default());
@@ -617,10 +632,9 @@ pub fn paint_overview_strip(
         let x = band.left() + (col as f32 + 0.5) * band.width() / overview_columns.max(1) as f32;
         diamond(Pos2::new(x, object_y), if dots.is_empty() { 3.5 } else { 2.5 }, Color32::from_rgba_unmultiplied(196, 196, 196, (strength * 255.0) as u8));
     }
-    let (top, height) = (band.top() + 14.0, (band.height() - 18.0).max(10.0));
-    for &(col, row, count, volume) in dots {
+    for (col, row, count, volume) in crate::timeline::overview::visible_dots(dots, overview.height()) {
         let x = band.left() + (col as f32 + 0.5) * band.width() / columns.max(1) as f32;
-        let y = if count > 1 { top + row as f32 * height / (count - 1) as f32 } else { top + height / 2.0 };
+        let y = crate::timeline::overview::row_y(band, row, count);
         diamond(Pos2::new(x, y), 2.0, crate::timeline::overview_colour(volume));
     }
     if !mesh.vertices.is_empty() {

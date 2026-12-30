@@ -47,7 +47,7 @@ pub(crate) use publish::{check_for_archive, occupied_indexes, publish, reserve_f
 pub(crate) use silent::{Rule, Silence, needs_only_blank, numbered_hitnormals};
 #[cfg(test)]
 pub(crate) use stage::stage_in_file;
-pub(crate) use stage::{StageFailure, stage_in_file_with_options};
+pub(crate) use stage::{Compiling, StageFailure, stage_in_file_with_options};
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
     dawsu_hitsounding::compile::problem_is_mixable(problem, placement)

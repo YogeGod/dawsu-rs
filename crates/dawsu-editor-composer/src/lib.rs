@@ -23,7 +23,7 @@ mod sound_sets;
 mod workflows;
 pub use batch::{BatchCounts, BatchHit, BatchOptions, BatchPlan, BatchRefusal, BatchReport, BatchRow, Lands, Policy};
 pub use paint::MAX_PAINT_STROKE_STEPS;
-pub use paste::PasteReport;
+pub use paste::{CopiedHits, PasteAt, PasteReport};
 pub use repeat::{BarPosition, MAX_REPEAT_GAP, RepeatCounts, RepeatPreview, RepeatSuggestion};
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
 pub use workflows::{RangeOperation, VolumeScope};
@@ -59,7 +59,7 @@ pub struct Composer {
     pub listen_muted: Vec<HitKey>,
     pub listen_version: u64,
     pub preview: ToolPreview,
-    clipboard: Clipboard<ClipboardHit>,
+    clipboard: Clipboard<paste::ClipboardHit>,
     move_stroke: Option<MoveStroke>,
     move_selection: move_selection::MoveSelection,
     /// Lanes an edit added only to give its new hits a row; undo drops them again while they
@@ -67,7 +67,6 @@ pub struct Composer {
     edit_lanes: Vec<SampleIdentity>,
 }
 
-type ClipboardHit = (SampleIdentity, i32, Option<String>, Option<dawsu_hitsounding::model::DrumStrike>);
 type MoveStroke = (drag_index::DragIndex, Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 /// Collapses per-hit volume overrides back into the moment's shared volume once every hit on

@@ -41,6 +41,18 @@ pub(super) struct Matches {
     pub(super) nearest: Vec<Option<(usize, f64)>>,
 }
 
+impl Matches {
+    /// With every target moment `by` places later, for a match against a part of the target.
+    pub(super) fn moved(mut self, by: usize) -> Self {
+        if by > 0 {
+            self.retained = self.retained.into_iter().map(|(target, sources)| (target + by, sources)).collect();
+            self.displaced = self.displaced.into_iter().map(|(target, sources)| (target + by, sources)).collect();
+            self.nearest.iter_mut().flatten().for_each(|(target, _)| *target += by);
+        }
+        self
+    }
+}
+
 /// Why one source moment did or did not land on the target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MomentOutcome {
@@ -65,7 +77,7 @@ pub enum MomentOutcome {
         nearest_target: SongTime,
         distance_ms: f64,
     },
-    /// The target difficulty has no moments.
+    /// The target difficulty has no moments, or none in `CopyOptions::range`.
     NoTarget,
     /// Under Later moment wins, a later source moment took this one's target moment.
     DisplacedByLaterMoment {

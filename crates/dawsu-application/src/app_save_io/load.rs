@@ -15,10 +15,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Shows each sample that took the place of another in the lane of that one, as last saved.
-fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>) {
-    let Some(slots) = project.and_then(|p| p.settings.lane_slots.as_ref()) else { return };
+fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>, assigned: &BTreeSet<SampleIdentity>) {
+    let Some(settings) = project.map(|p| &p.settings) else { return };
+    if assigned.is_empty() && settings.lane_slots.is_none() {
+        return;
+    }
     composer.history.update_external(|hits| {
-        for (source, slot) in slots {
+        for lane in assigned {
+            if let SampleIdentity::File(name) = lane
+                && let Some(alias) = dawsu_hitsounding::rules::read_sample_file_name(name)
+                && !settings.lane_slots.as_ref().is_some_and(|slots| slots.contains_key(&project::lane_key(lane)))
+                && !settings.hidden_lanes.as_ref().is_some_and(|hidden| hidden.contains(&project::lane_key(&alias)))
+            {
+                continue;
+            }
+            hits.ensure_virtual_lane(lane);
+        }
+        for (source, slot) in settings.lane_slots.iter().flatten() {
             if let (Some(source), Some(slot)) = (project::lane_identity(source), project::lane_identity(slot)) {
                 hits.bind_lane_slot(source, slot);
             }
@@ -72,7 +85,7 @@ pub(crate) fn load(
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
         let overwrites = copy.verified_overwrites(&mapset)?;
-        let names = restore_pending(&mut document, copy.pending(), &overwrites, &mut warnings);
+        let names = restore_pending(&mut document, copy.pending(), &overwrites, &BTreeSet::new(), &mut warnings);
         if overwrites.iter().any(|name| !document.pending.get(name).is_some_and(|f| f.overwrite)) {
             return Err("A replacement sample could not be recovered. Check its kept copy and other open sessions.".into());
         }
@@ -93,10 +106,11 @@ pub(crate) fn load(
         }
     });
     // The pending files the last Save left out come back before any hit that plays them.
-    if let Some(kept) = project.as_ref().and_then(|p| p.settings.pending_samples.as_ref()) {
-        let overwrites = project.as_ref().map(|p| &p.settings.pending_overwrites);
-        let empty = std::collections::BTreeSet::new();
-        let names = restore_pending(&mut document, kept, overwrites.unwrap_or(&empty), &mut warnings);
+    let assigned = project.as_ref().map(|p| p.settings.saved_kit_lanes()).unwrap_or_default();
+    if let Some(settings) = project.as_ref().map(|p| &p.settings)
+        && let Some(kept) = &settings.pending_samples
+    {
+        let names = restore_pending(&mut document, kept, &settings.pending_overwrites, &assigned, &mut warnings);
         let composer = &mut document.composer;
         composer.history.update_external(|hits| hits.add_folder_samples(&names));
         for lane in composer.history.document().lanes() {
@@ -137,7 +151,7 @@ pub(crate) fn load(
             restored?;
         }
     }
-    bind_lane_slots(&mut document.composer, project.as_ref());
+    bind_lane_slots(&mut document.composer, project.as_ref(), &assigned);
     let mut restored_left_out = false;
     if opens_last_save && let Some(record) = project.as_ref().and_then(|p| p.settings.unwritten.as_ref()) {
         match unwritten::restore(&mut document, record) {
@@ -332,7 +346,7 @@ pub(crate) fn load(
     // files are named in the open warnings. Every difficulty's song audio is skipped.
     let (root, files, song) = (folder.to_path_buf(), document.files.clone(), document.file.value("General", "AudioFilename"));
     let audit = std::thread::spawn(move || sample_checks::audit_folder(&root, &files, song.as_deref()));
-    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<String>, crate::drum_classify::PreparedSounds);
+    type DecodedSamplesMap = (HashMap<SampleIdentity, Arc<AudioClip>>, Vec<(SampleIdentity, String)>, crate::drum_classify::PreparedSounds);
     let samples_mutex: Mutex<DecodedSamplesMap> = Mutex::new((HashMap::with_capacity(unique_sources.len()), Vec::new(), HashMap::new()));
 
     if !unique_sources.is_empty() {
@@ -373,7 +387,7 @@ pub(crate) fn load(
                             }
                             // A blank file is meant to be silent.
                             Err(_) if resolved.as_ref().is_ok_and(|path| std::fs::read(path).is_ok_and(|bytes| sample_checks::is_blank_wav(&bytes))) => {}
-                            Err(error) => local_warnings.push(error),
+                            Err(error) => local_warnings.push((source.clone(), error)),
                         }
                     }
                     if let Ok(mut guard) = out_ref.lock() {
@@ -390,7 +404,12 @@ pub(crate) fn load(
         return Err("Open cancelled".into());
     }
     let (samples, sample_warnings, drum_sounds) = samples_mutex.into_inner().unwrap_or_default();
-    warnings.extend(sample_warnings);
+    for (source, error) in sample_warnings {
+        if let SampleIdentity::File(name) = source {
+            document.unreadable_samples.insert(name);
+        }
+        warnings.push(error);
+    }
     use sample_checks::SampleHealthIssue::{Mp3ActiveHitsound, SampleRateTooHigh};
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
         report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
@@ -458,6 +477,7 @@ fn restore_pending(
     document: &mut Document,
     list: &[pending::PendingSample],
     overwrites: &std::collections::BTreeSet<String>,
+    assigned: &BTreeSet<SampleIdentity>,
     warnings: &mut Vec<String>,
 ) -> Vec<String> {
     let mut names = Vec::new();
@@ -468,6 +488,13 @@ fn restore_pending(
         let overwrite = overwrites.contains(&file.name.to_ascii_lowercase());
         match document.pending.restore_with_overwrite(&file.name, &file.sha256, overwrite) {
             Ok(_) => names.push(file.name.clone()),
+            // An unused row has no hit to make Save notice the lost sample. Rebuilding
+            // the pending list without it would discard the only reference to its digest.
+            Err(error) if super::kit_samples::assigned_file(assigned, &file.name) => {
+                let message = format!("Save paused to protect the Drum Kit. {error} Restore the original sample and reopen this difficulty.");
+                document.project_save_block.get_or_insert_with(|| message.clone());
+                warnings.push(message);
+            }
             Err(error) => warnings.push(format!("{error} Its lane plays the skin's sound.")),
         }
     }

@@ -1,8 +1,8 @@
 //! Export the rest (owner, 2026-12-22): where a hit does not fit a target, the target keeps what it
 //! plays there now and every other hit is still copied (`CopyOptions::leave_out`).
 
-use super::{CopyOptions, TargetPlan, file_time, matching, own_changes, storyboard};
-use crate::compile::{Compiled, Placement, ProblemKind, SaveProblem, compile, problem_is_mixable};
+use super::{CopyOptions, TargetPlan, file_time, matching, own_changes, range, storyboard};
+use crate::compile::{Compiled, Placement, ProblemKind, SaveProblem, compile_in_range, problem_is_mixable};
 use crate::lazer::control_points::offset_for;
 use crate::model::{BodyState, Hitsounds, MomentId, Place};
 use dawsu_osu_format::OsuFile;
@@ -36,9 +36,14 @@ pub(super) fn compile_target(
     cancel: &dyn Fn() -> bool,
 ) -> Option<Written> {
     loop {
-        let Compiled::Done { mut file, problems } = compile(target, to, Placement::GreenLines, cancel, &mut |_, _| {}) else { return None };
+        let compiled = compile_in_range(target, to, Placement::GreenLines, storyboard.options.range, cancel, &mut |_, _| {});
+        let Compiled::Done { mut file, problems } = compiled else { return None };
         let blocked: Vec<_> = problems.iter().filter(|problem| !problem_is_mixable(problem, Placement::GreenLines)).cloned().collect();
         if storyboard.options.leave_out && (separate_bodies(to, &blocked) || put_back(to, &blocked, &mut pile_ups, &mut left_out)) {
+            continue;
+        }
+        if let Some(reaching) = range::put_back_reaching(storyboard.options, target, &file, to, &mut pile_ups) {
+            if storyboard.options.leave_out { &mut left_out } else { &mut pile_ups }.extend(reaching);
             continue;
         }
         if storyboard.options.copy_storyboarded_samples {
@@ -63,7 +68,7 @@ fn separate_bodies(to: &mut Hitsounds, blocked: &[SaveProblem]) -> bool {
 
 /// Puts the objects of `failed` back in `to` to what the target plays now and lists each once.
 /// False when nothing was left to put back.
-fn put_back(to: &mut Hitsounds, failed: &[SaveProblem], pile_ups: &mut Vec<SaveProblem>, left_out: &mut Vec<SaveProblem>) -> bool {
+pub(super) fn put_back(to: &mut Hitsounds, failed: &[SaveProblem], pile_ups: &mut Vec<SaveProblem>, left_out: &mut Vec<SaveProblem>) -> bool {
     let mut moved = false;
     let mut seen = HashSet::new();
     // A slider start is listed twice when its body does not fit either.

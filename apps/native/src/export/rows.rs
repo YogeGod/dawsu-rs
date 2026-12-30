@@ -28,13 +28,15 @@ pub(super) struct Row<'a> {
     /// The result shown is not the one of the current choices yet.
     pub(super) checking: bool,
     /// A finished check knows what Export would write.
-    pub(super) can_listen: bool,
+    pub(super) current: bool,
     pub(super) found: Option<&'a Found>,
     pub(super) changes: Option<&'a OsuDiffSummary>,
     /// The file that the new hitsound difficulty takes the place of is an earlier one.
     pub(super) replaces: bool,
     /// The slider option of the new hitsound difficulty. The others have none.
     pub(super) slider_sounds: Option<bool>,
+    /// Why this difficulty cannot be switched on now.
+    pub(super) unavailable: Option<&'static str>,
     /// What the mapper chose about the own hitsounds of this difficulty.
     pub(super) chosen: Chosen,
     /// Export writes the mapset itself, or an `.osz` of it, not a folder with hitsounds alone.
@@ -61,6 +63,9 @@ impl Row<'_> {
     }
 
     fn status(&self) -> Vec<(Tone, String)> {
+        if let Some(why) = self.unavailable {
+            return vec![(Tone::Quiet, why.into())];
+        }
         if !self.on {
             let text = if self.slider_sounds.is_some() { "off" } else { "off, keeps its own hitsounds" };
             return vec![(Tone::Quiet, text.into())];
@@ -116,7 +121,9 @@ pub(crate) fn card(on: bool, edge: Color32) -> egui::Frame {
 
 fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<Ask> {
     let p = crate::theme::palette();
-    let (rect, click) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), if can_open { Sense::click() } else { Sense::hover() });
+    let stacked = can_open && ui.available_width() < RIGHT_W + 204.;
+    let height = if stacked { HEAD_H * 2. } else { HEAD_H };
+    let (rect, click) = ui.allocate_exact_size(vec2(ui.available_width(), height), if can_open { Sense::click() } else { Sense::hover() });
     if can_open {
         click.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, format!("Details of {}", row.name)));
         if click.hovered() && !open {
@@ -125,10 +132,12 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
     }
     let mut asked = click.clicked().then_some(Ask::Open(!open));
     let inner = rect.shrink2(vec2(12.0, 0.0));
-    let (left, right) = inner.split_left_right_at_x(inner.right() - if can_open { RIGHT_W } else { 0.0 });
+    let (left, right) =
+        if stacked { inner.split_top_bottom_at_y(inner.center().y) } else { inner.split_left_right_at_x(inner.right() - if can_open { RIGHT_W } else { 0.0 }) };
 
     let mut ui_left = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
-    if switch_name_status(&mut ui_left, row.name, &super::name_of(row.path), row.on && !row.skipped(), !row.skipped(), row.status()) {
+    let can_switch = !row.skipped() && row.unavailable.is_none();
+    if switch_name_status(&mut ui_left, row.name, &super::name_of(row.path), row.on && !row.skipped(), can_switch, row.status()) {
         asked = Some(Ask::Switch(!row.on));
     }
 
@@ -137,7 +146,7 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
         chevron(ui_right.painter(), pos2(right.right() - 7.0, right.center().y), open, if click.hovered() { p.text } else { p.secondary });
         ui_right.add_space(26.0);
         let (text, tip) = if row.listening { ("■ Stop", "Stop") } else { ("▶ Listen", "Hear this difficulty as Export would write it") };
-        let listen = crate::controls::enabled_ui(&mut ui_right, row.listening || row.can_listen, |ui| small_button(ui, text, row.listening, LISTEN_W)).inner;
+        let listen = crate::controls::enabled_ui(&mut ui_right, row.listening || row.current, |ui| small_button(ui, text, row.listening, LISTEN_W)).inner;
         if listen.on_hover_text(tip).clicked() {
             asked = Some(Ask::Listen);
         }
@@ -263,7 +272,8 @@ fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: 
     if let Some(text) = words::no_object(&found.hits) {
         ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
     }
-    asked = own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset)
+    asked = crate::controls::enabled_ui(ui, row.current, |ui| own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset))
+        .inner
         .map(|asked| match asked {
             own::Ask::Show(ms) => Ask::Show(ms),
             asked => Ask::Own(asked),

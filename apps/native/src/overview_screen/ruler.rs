@@ -88,7 +88,7 @@ pub(crate) fn show(
         crate::follow_ui::RulerAxis::Pending(at) => at.x - time_left,
         crate::follow_ui::RulerAxis::Scrub => 0.0,
     };
-    crate::cycle_ruler::update_cycle_band(ui, app, proxy, hovered, false, time_left, rect.right(), rect.top(), &mut out.actions);
+    crate::cycle_ruler::update_cycle_band(ui, app, proxy, hovered, false, band, &[], &mut out.actions);
     crate::follow_ui::update_ruler_scrub(ui, app, proxy, hovered, false, time_left, rect.right(), rect.top(), band.bottom(), &mut out.actions);
     crate::follow_ui::detect_timeline_canvas_press(ui, hovered, rect, time_left, &mut out.actions);
     if (proxy.start_ms, proxy.ms_per_px) != before {
@@ -112,7 +112,7 @@ pub(crate) fn show(
         band_painter.line_segment([pos2(x, band.top()), pos2(x, band.bottom())], egui::Stroke::new(1.0, RED_LINE));
     }
     if let Some(spec) = app.document().map(crate::grid::Spec::of) {
-        crate::cycle_ruler::paint_ruler(&painter, band, &spec, proxy.start_ms, proxy.ms_of(width), 1.0 / proxy.ms_per_px, time_left, &p);
+        crate::cycle_ruler::paint_ruler(&painter, band, &spec, proxy, &[], &p, false);
     }
     painter.hline(time_left..=rect.right(), band.bottom() - 0.5, egui::Stroke::new(1.0, p.border));
     let shown_marks = app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), proxy.ms_of(-8.0), proxy.ms_of(width + 8.0)));

@@ -148,6 +148,8 @@ pub(crate) struct Request {
     /// The files only an undo or redo state's hits play, lowercased: they stay in the mapset so
     /// Undo still plays them, and leave at close, when the undo history goes (Yoge, 2026-11-21).
     undo_files: BTreeSet<String>,
+    /// At close, assignments from the saved project survive even if Undo also plays them.
+    saved_kit: Vec<SampleIdentity>,
     /// Whether the open difficulty has a project to list a pending file in.
     can_list: bool,
     /// The session's hold on the mapset: the job keeps it marked open until it ends, and stops
@@ -388,6 +390,9 @@ fn clean_up(request: &mut Request, outcome: &mut Outcome, entry: &pending::Pendi
     // While open, Undo may still play it. At close the open project may still name it (a replaced
     // lane's slot), but only the undo history played it.
     let undo_only = request.undo_files.contains(&lower);
+    if in_a_copy(&request.saved_kit, name) {
+        return Step::Kept;
+    }
     if is_kept_by_rules(
         name,
         &lower,
@@ -486,7 +491,17 @@ impl Application {
         let presence = document.presence.clone().filter(|presence| !presence.others_live())?;
         let hit_files = pending::hit_files(document.composer.hitsounds());
         // Each state names its own lanes: an older state may play a replaced lane sample.
-        let undo_files = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
+        let mut undo_files: BTreeSet<_> = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
+        let mut saved_kit = Vec::new();
+        if closing {
+            if let Some(project) = &self.doc_session.project {
+                saved_kit.extend(project.settings.saved_kit_lanes());
+            }
+        } else {
+            // A loaded drum still needs its file before the first note is placed.
+            // At close, only the kit in the saved project can keep files.
+            undo_files.extend(document.kit_files_for_cleanup());
+        }
         Some(Request {
             closing,
             root,
@@ -497,6 +512,7 @@ impl Application {
             pending: document.pending.clone(),
             hit_files: if closing { BTreeSet::new() } else { hit_files },
             undo_files,
+            saved_kit,
             can_list: self.doc_session.project.is_some(),
             presence,
             opens: self.doc_session.opens,

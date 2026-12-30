@@ -24,6 +24,11 @@ impl<T: Clone> Clipboard<T> {
         self.entries.is_empty()
     }
 
+    /// The copied items, in time order.
+    pub fn items(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().map(|(_, item)| item)
+    }
+
     /// Replaces the clipboard with `items`. Copying nothing leaves the clipboard as it was.
     pub fn copy(&mut self, items: impl IntoIterator<Item = (SongTime, T)>) {
         let mut items: Vec<(SongTime, T)> = items.into_iter().collect();

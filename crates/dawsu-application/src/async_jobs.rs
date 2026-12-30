@@ -108,6 +108,9 @@ pub(crate) struct AsyncJobsState {
     mixer_fx_load_seq: u64,
     mixer_fx_result: Option<Result<MixerFxSnapshot, String>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
+    pub(crate) kit_undo: crate::pending::ClaimReleases,
+    pub(crate) kit_redo: Option<crate::document::KitRedo>,
+    pub(crate) drum_kits: crate::drum_kits::Jobs,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) vst3_pack_preview: crate::bounce_plan::vst3_pack::PackPreviewJobState,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
@@ -145,6 +148,8 @@ impl AsyncJobsState {
             || self.mixer_fx_add.is_some()
             || !self.mixer_fx_restore.is_empty()
             || self.keysounds_preview_rx.is_some()
+            || self.kit_undo.writing()
+            || self.drum_kits.active()
             || self.drum_presets.is_active()
             || self.vst3_pack_preview.is_active()
             || self.mapset_overview.is_active()
@@ -156,7 +161,13 @@ impl AsyncJobsState {
 
     /// Jobs that write files (bounces, sample presets, shared base apply-all): closing waits for them.
     pub(crate) fn has_disk_write_in_flight(&self) -> bool {
-        self.drum_vst_bounce.is_some() || self.keysounds_bounce.is_some() || self.drum_presets.is_active() || self.shared_base_apply_all.is_some()
+        self.drum_vst_bounce.is_some()
+            || self.keysounds_bounce.is_some()
+            || self.kit_undo.writing()
+            || self.kit_redo.is_some()
+            || self.drum_kits.writing()
+            || self.drum_presets.is_active()
+            || self.shared_base_apply_all.is_some()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
@@ -367,6 +378,7 @@ impl Application {
     }
 
     pub(crate) fn poll_async_jobs(&mut self) {
+        self.poll_kit_redo();
         self.poll_mixer_fx_delay();
         self.poll_drum_preset_jobs();
         self.poll_vst3_pack_preview_job();

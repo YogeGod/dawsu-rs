@@ -63,6 +63,8 @@ pub struct Preferences {
     pub used_only: bool,
     pub lane_names: bool,
     pub object_lines: bool,
+    /// Use the Timing editor's osu!stable subdivision colors in Hitsounds and Drums.
+    pub stable_snap_colors: bool,
     pub classic_browser: bool,
     pub theme: usize,
     pub key_preset: String,
@@ -329,6 +331,7 @@ impl Default for Preferences {
             used_only: false,
             lane_names: true,
             object_lines: false,
+            stable_snap_colors: false,
             classic_browser: false,
             theme: 0,
             key_preset: "DAW".into(),

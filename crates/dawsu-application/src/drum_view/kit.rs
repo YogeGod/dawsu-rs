@@ -51,7 +51,19 @@ impl DrumView {
     /// rows are on other lanes there than in the session file, which has those of the saved hits.
     fn forget_dropped_lanes(&mut self, app: &Application) {
         let Some(path) = app.document().map(|doc| doc.path.clone()) else { return };
-        let Some(mut saved) = app.saved_drum_map().0.and_then(|json| read_dawsudrum(json).ok()) else { return };
+        let saved = app.saved_drum_map().0.and_then(|json| read_dawsudrum(json).ok());
+        // A discarded kit can have replaced the entire setup, even on a map without
+        // any saved rows. Rebuild both the visible and suspended kit from this open.
+        let full = |kit: &Kit| super::is_full_kit(&kit.preset);
+        if self.per_diff.get(&path).is_some_and(full)
+            || self.default_mode_saved_kit.get(&path).and_then(Option::as_ref).is_some_and(full)
+            || saved.as_ref().is_some_and(super::is_full_kit)
+        {
+            self.per_diff.remove(&path);
+            self.default_mode_saved_kit.remove(&path);
+            return;
+        }
+        let Some(mut saved) = saved else { return };
         saved.audio = Vec::new();
         let is_virtual = |lane: &Option<String>| {
             lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")).is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX))

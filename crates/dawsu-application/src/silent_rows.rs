@@ -166,6 +166,22 @@ impl SilentRows {
         self.put(self.saved.clone(), new.as_ref());
     }
 
+    pub(crate) fn for_kit(&self, kit: &dawsu_hitsounding::drum_kit::DrumKit) -> SavedSilentRows {
+        let mut saved = self.saved.clone();
+        saved.selected = kit.silent_by_drum;
+        let picks: Vec<_> = kit.map.rows.iter().filter(|row| kit.silent_rows.contains(&row.id)).map(Picked::of).collect();
+        if !picks.is_empty() {
+            saved.kits.insert(kit.map.id.clone(), picks);
+        }
+        saved
+    }
+
+    pub(crate) fn restore_kit(&mut self, mut saved: SavedSilentRows, map: Option<&DrumMap>) {
+        // Undo crosses Saves too. Keep the comparison against what was actually written.
+        saved.written.clone_from(&self.saved.written);
+        self.put(saved, map);
+    }
+
     fn put(&mut self, saved: SavedSilentRows, map: Option<&DrumMap>) {
         self.now = saved.rows(map);
         self.saved = saved;
@@ -252,6 +268,24 @@ impl Application {
         self.doc_session.document.as_ref().is_some_and(|document| document.silent_rows.unsaved())
     }
 
+    pub(crate) fn kit_silence(
+        hits: &dawsu_hitsounding::Hitsounds,
+        map: &DrumMap,
+        saved: &SavedSilentRows,
+        clip: &impl Fn(&SampleIdentity) -> Option<Arc<dawsu_audio::AudioClip>>,
+    ) -> crate::SilentHitnormals {
+        if !saved.selected {
+            return crate::SilentHitnormals::All;
+        }
+        let mut lanes = BTreeSet::new();
+        for (row, found) in map.rows.iter().zip(Self::resolve_row_lanes(hits, map, clip)) {
+            if let Some(found) = found.filter(|_| saved.is_picked(map, row)) {
+                lanes.extend(found.all);
+            }
+        }
+        crate::SilentHitnormals::Selected(lanes)
+    }
+
     fn silent_rows_at(&self, document: &Document) -> At {
         (self.doc_session.document_generation, document.composer.history.version(), self.editor_view.view_revision, document.silent_rows.revision)
     }
@@ -259,18 +293,39 @@ impl Application {
     /// The lanes of each row: the one its key names, or the sample that took its place, and the
     /// lanes with the same sound that no other row has, as the Drums view shows them.
     fn lanes_of_rows(&self, document: &Document, map: &DrumMap) -> Vec<Option<RowLanes>> {
-        let hits = document.composer.hitsounds();
+        Self::resolve_row_lanes(document.composer.hitsounds(), map, &|lane| self.lane_clip(lane))
+    }
+
+    fn resolve_row_lanes(
+        hits: &dawsu_hitsounding::Hitsounds,
+        map: &DrumMap,
+        clip: &impl Fn(&SampleIdentity) -> Option<Arc<dawsu_audio::AudioClip>>,
+    ) -> Vec<Option<RowLanes>> {
         let lanes = hits.lanes();
         let bound = |(at, lane): (usize, &dawsu_hitsounding::Lane)| Some((at, hits.lane(hits.lane_slot(&lane.identity)?)?.clone()));
         let (backing, slots): (Vec<usize>, Vec<dawsu_hitsounding::Lane>) = lanes.iter().enumerate().filter_map(bound).unzip();
-        let find = |key: &str| lane_for_key(key, &slots).map(|slot| backing[slot]).or_else(|| lane_for_key(key, lanes));
+        let full = crate::drum_view::is_full_kit(map);
+        let find = |key: &str| {
+            let at = lane_for_key(key, &slots).map(|slot| backing[slot]).or_else(|| lane_for_key(key, lanes))?;
+            if full
+                && hits.is_lane_hidden(&lanes[at].identity)
+                && let Some(file) = key.strip_prefix("BeatmapFile|")
+                && let Some(named) = lanes.iter().position(|l| matches!(&l.identity, SampleIdentity::File(name) if name == file))
+            {
+                return Some(named);
+            }
+            Some(at)
+        };
         let plays: Vec<Option<usize>> = map.rows.iter().map(|row| row.lane.as_deref().and_then(find)).collect();
         let mut rows: Vec<Option<RowLanes>> = plays
             .iter()
             .map(|at| {
                 let plays = lanes[(*at)?].identity.clone();
                 let mut all = BTreeSet::from([plays.clone()]);
-                if let Some(slot) = hits.lane_slot(&plays) {
+                // Two imported samples can fill one logical slot but still have separate picks.
+                if let Some(slot) = hits.lane_slot(&plays)
+                    && !(full && hits.lane_slots().any(|(other, target)| other != &plays && target == slot))
+                {
                     all.insert(slot.clone());
                     all.extend(hits.lane_slots().filter(|(_, other)| *other == slot).map(|(sample, _)| sample.clone()));
                 }
@@ -279,7 +334,7 @@ impl Application {
             .collect();
         let mut taken: BTreeSet<SampleIdentity> = rows.iter().flatten().flat_map(|row| row.all.iter().cloned()).collect();
         let listed: Vec<&dawsu_hitsounding::Lane> = lanes.iter().collect();
-        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&listed, &|lane| self.lane_clip(lane), &HashMap::new(), false);
+        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&listed, clip, &HashMap::new(), false);
         for (row, at) in rows.iter_mut().zip(&plays) {
             let (Some(row), Some(group)) = (row, at.and_then(|at| group_of[at])) else { continue };
             for &same in &groups[group].member_indices {

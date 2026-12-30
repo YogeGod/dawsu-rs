@@ -78,6 +78,19 @@ const ADDITIONS: i32 = WHISTLE | FINISH | CLAP;
 /// Compiles `hitsounds` back into a copy of `file`, the difficulty it was decompiled from.
 /// `cancel` is looked at between objects; `progress` gets (objects done, objects to write).
 pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> Compiled {
+    compile_in_range(file, hitsounds, placement, None, cancel, progress)
+}
+
+/// As [`compile`], for hits that changed only in `range` (`copy::CopyOptions::range`): a timing line
+/// for one of them ends before a slider tick or slide outside would play it.
+pub fn compile_in_range(
+    file: &OsuFile,
+    hitsounds: &Hitsounds,
+    placement: Placement,
+    range: Option<(f64, f64)>,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Compiled {
     let mut out = file.clone();
     let mut problems = Vec::new();
     let mut groups: BTreeMap<ObjectId, (Vec<&Moment>, Option<&SliderBody>)> = BTreeMap::new();
@@ -111,6 +124,9 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
         if let Some(s) = &a.slider {
             lookups.extend(s.node_lookup_times.iter().map(|t| (*t, a.line)));
         }
+    }
+    if let Some(range) = range {
+        lookups.extend(crate::copy::range::kept_lookups(range, hitsounds));
     }
     lookups.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut ordered_groups: Vec<(ObjectId, Vec<&Moment>, Option<&SliderBody>)> = groups

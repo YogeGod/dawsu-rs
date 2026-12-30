@@ -35,7 +35,13 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
     let (options, add) = button_rects(corner);
     let title_room = if lanes { options.left().min(add.left()) - corner.left() } else { corner.width() };
     if title_room > 54.0 {
-        painter.text(Pos2::new(corner.left() + 12.0, corner.center().y), Align2::LEFT_CENTER, "Lanes", theme::semibold(12.5), p.secondary);
+        painter.text(
+            Pos2::new(corner.left() + 12.0, corner.center().y),
+            Align2::LEFT_CENTER,
+            "Lanes",
+            theme::semibold(12.5),
+            crate::schemes::text_on(p.secondary, p.ruler),
+        );
     }
     if !lanes || options.left() < corner.left() + 4.0 {
         return;

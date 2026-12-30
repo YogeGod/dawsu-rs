@@ -22,14 +22,15 @@ pub fn push_quad(mesh: &mut Mesh, rect: Rect, color: Color32) {
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// A hit diamond's half-width in px: 8 px when zoomed out, growing with zoom up to 14 px.
-pub fn hit_diamond_radius(ms_per_px: f64) -> f32 {
-    (8.0 * (5.0 / ms_per_px.max(f64::EPSILON)).sqrt()).clamp(8.0, 14.0) as f32
+/// Cubase Drum Editor at 100%: 21 pixels from tip to tip, including the center
+/// pixel. Only short lanes reduce it. Horizontal zoom changes spacing alone.
+pub fn hit_diamond_radius(row_h: f32) -> f32 {
+    ((row_h * 0.5).floor() - 2.).clamp(3., 10.)
 }
 
 /// How far from a hit, in ms, a press or hover still lands on it: the diamond plus 2 px.
-pub fn hit_reach_ms(ms_per_px: f64) -> f64 {
-    (f64::from(hit_diamond_radius(ms_per_px)) + 2.0) * ms_per_px
+pub fn hit_reach_ms(row_h: f32, ms_per_px: f64) -> f64 {
+    (f64::from(hit_diamond_radius(row_h)) + 2.0) * ms_per_px
 }
 
 /// Batches all visible hit diamond fills across lanes into one `egui::Mesh` while
@@ -37,6 +38,7 @@ pub fn hit_reach_ms(ms_per_px: f64) -> f64 {
 pub struct DiamondBatch {
     fills: Mesh,
     strokes: Vec<([Pos2; 4], Stroke)>,
+    pixels_per_point: f32,
 }
 
 impl DiamondBatch {
@@ -44,7 +46,62 @@ impl DiamondBatch {
         let mut fills = Mesh::default();
         fills.vertices.reserve(estimated_hits.saturating_mul(4));
         fills.indices.reserve(estimated_hits.saturating_mul(6));
-        Self { fills, strokes: Vec::new() }
+        Self { fills, strokes: Vec::new(), pixels_per_point: 1. }
+    }
+
+    pub fn for_grid(estimated_hits: usize, painter: &Painter) -> Self {
+        Self { pixels_per_point: painter.pixels_per_point(), ..Self::with_capacity(estimated_hits) }
+    }
+
+    pub fn grid_center(&self, x: f32) -> f32 {
+        crate::grid::line_center(x, self.pixels_per_point)
+    }
+
+    /// Keep a resting hit and its one-point black edge together, even in overlapping rolls.
+    /// At 1x the diagonal is solid black with 29% coverage one pixel to either side.
+    /// Cutting the feather short at the four tips gives their inner pixels 50% coverage.
+    pub fn outlined(&mut self, x: f32, y: f32, radius: f32, fill: Color32) {
+        let mesh = &mut self.fills;
+        let Ok(base) = u32::try_from(mesh.vertices.len()) else { return };
+        if base > u32::MAX - 20 {
+            return;
+        }
+        let centre = egui::pos2(x, y);
+        let r = radius.round().max(3.0);
+        let axes = [egui::vec2(0., -1.), egui::Vec2::X, egui::Vec2::Y, -egui::Vec2::X];
+        let black = Color32::from_black_alpha(fill.a());
+        for axis in axes {
+            mesh.colored_vertex(centre + axis * r, black);
+        }
+        // Two octagons, sharing the black diamond between them. The outer one fades
+        // to the lane, the inner one into the original note colour.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        for (along, across, ink) in [(r + half, half, Color32::TRANSPARENT), (r - 2., 2. - 2. * half, fill)] {
+            for i in 0..4 {
+                let a = axes[i];
+                let b = axes[(i + 1) % 4];
+                let start = mesh.vertices.len() as u32;
+                let tip = base + i as u32;
+                let next = base + ((i + 1) % 4) as u32;
+                let prev = if i == 0 { start + 7 } else { start - 1 };
+                mesh.colored_vertex(centre + a * along + b * across, ink);
+                mesh.colored_vertex(centre + b * along + a * across, ink);
+                mesh.indices.extend_from_slice(&[tip, prev, start, tip, start, start + 1, tip, start + 1, next]);
+            }
+        }
+        let inside = base + 12;
+        for i in 1..7 {
+            mesh.indices.extend_from_slice(&[inside, inside + i, inside + i + 1]);
+        }
+    }
+
+    /// Keep the Lane color meter inside the black edge on short rows.
+    pub fn inset_volume(&mut self, x: f32, y: f32, volume: i32) {
+        let track = Rect::from_center_size(egui::pos2(x, y), egui::vec2(9., 3.));
+        push_quad(&mut self.fills, track, Color32::from_black_alpha(180));
+        let mut fill = track.shrink(1.);
+        fill.set_width((fill.width() * volume.clamp(0, 100) as f32 / 100.).max(1.));
+        push_quad(&mut self.fills, fill, crate::event_color::volume_meter_fill());
     }
 
     /// Pushes one diamond centered at `(cx, cy)` with half-width `rx` and half-height `ry`.
@@ -521,12 +578,13 @@ mod tests {
     }
 
     #[test]
-    fn hit_diamonds_grow_with_zoom_within_bounds() {
-        assert_eq!(hit_diamond_radius(5.0), 8.0, "default zoom keeps the 8 px diamond");
-        assert_eq!(hit_diamond_radius(50.0), 8.0, "zoomed out never shrinks below 8 px");
-        assert!(hit_diamond_radius(2.0) > 10.0, "zoomed in grows");
-        assert_eq!(hit_diamond_radius(0.1), 14.0, "capped at 14 px");
-        assert_eq!(hit_reach_ms(5.0), 50.0, "8 px + 2 px at 5 ms/px");
+    fn diamond_radius_and_pointer_reach_follow_lane_height() {
+        for (height, radius) in [(16., 6.), (20., 8.), (21., 8.), (22., 9.), (23., 9.), (24., 10.), (40., 10.), (65., 10.)] {
+            assert_eq!(hit_diamond_radius(height), radius);
+            for zoom in [0.1, 1., 5., 50.] {
+                assert_eq!(hit_reach_ms(height, zoom), f64::from(radius + 2.) * zoom);
+            }
+        }
     }
 
     #[test]

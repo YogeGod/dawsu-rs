@@ -204,11 +204,12 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         let resp = ui.interact(row, ui.scope_id().with(("ks-foot-row", id_tag)), egui::Sense::click()).on_hover_text(label);
         painter.rect_filled(row, 0.0, if resp.hovered() { p.hover } else { p.panel });
         let ink = if resp.hovered() { p.text } else { p.secondary };
-        if let Some(icon) = crate::chrome::icon(ui.ctx(), "Plus") {
+        let compact = row.width() < 120.;
+        if !compact && let Some(icon) = crate::chrome::icon(ui.ctx(), "Plus") {
             let ir = Rect::from_center_size(Pos2::new(row.left() + 23.0, row.center().y), egui::vec2(14.0, 14.0));
             painter.image(icon.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
         }
-        painter.text(Pos2::new(row.left() + 38.0, row.center().y), Align2::LEFT_CENTER, label, crate::theme::medium(13.0), ink);
+        painter.text(Pos2::new(row.left() + if compact { 8. } else { 38.0 }, row.center().y), Align2::LEFT_CENTER, label, crate::theme::medium(13.0), ink);
         painter.hline(row.left()..=row.right(), row.bottom() - 0.5, Stroke::new(1.0, p.canvas));
         if resp.clicked() {
             asks.push(ask);

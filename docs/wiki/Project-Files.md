@@ -8,7 +8,7 @@ A project file holds a whole hitsound project: the mapset, the song, your sample
 
 ## Make one
 
-1. Open the map and pick **File → Save project as…**.
+1. Choose **Create project…** when you first open a mapset, or use **File → Save project as…** at any time.
 2. Choose a name and a folder outside the mapset, for example `Thrash.dawsuhs` in Documents.
 
 The map in osu! stays as it was last saved. Edits you had not saved go into the project only. The practice mapset can't become a project.

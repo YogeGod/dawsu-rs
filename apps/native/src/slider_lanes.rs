@@ -173,11 +173,13 @@ pub fn show(
 
     // Paint row fills, active cycle tint (matching the lanes below), and aligned timeline grid lines before borrowing `view.slider_lanes`.
     if open {
-        for (idx, lrect) in [slide_rect, whistle_rect, tick_rect].into_iter().enumerate() {
+        let editor = crate::grid::editor_palette(&p);
+        for lrect in [slide_rect, whistle_rect, tick_rect] {
             let hrect = Rect::from_min_max(Pos2::new(drawer_rect.left(), lrect.top()), Pos2::new(time_left, lrect.bottom()));
             painter.rect_filled(hrect, 0.0, p.panel);
-            painter.rect_filled(lrect, 0.0, if idx % 2 == 0 { p.canvas } else { crate::timeline_ux::blend(p.canvas, p.panel, 0.55) });
-            painter.hline(drawer_rect.x_range(), lrect.bottom() - 0.5, Stroke::new(1.0, p.border));
+            painter.rect_filled(lrect, 0.0, editor.grid_bg);
+            painter.hline(hrect.x_range(), lrect.bottom() - 0.5, Stroke::new(1.0, p.border));
+            painter.hline(lrect.x_range(), lrect.bottom() - 0.5, Stroke::new(1.0, editor.grid));
         }
         let grid_rect = Rect::from_min_max(Pos2::new(time_left, y0), drawer_rect.max);
         crate::cycle_ruler::paint_cycle_tint(ui, painter, grid_rect, app, view, time_left, &p);
@@ -186,7 +188,7 @@ pub fn show(
             && let Some(spec) = app.document().map(crate::grid::Spec::of)
         {
             let marks = crate::grid::lane_marks(&spec, start_ms, start_ms + f64::from(width) * ms_per_px, 1.0 / ms_per_px);
-            crate::grid::paint_lines(painter, grid_rect, &marks, time_left, &p);
+            crate::grid::paint_editor_lines(painter, grid_rect, &marks, time_left, &editor, app.preferences().stable_snap_colors);
         }
     }
 

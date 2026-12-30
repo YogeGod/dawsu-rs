@@ -10,11 +10,15 @@ use std::time::{Duration, Instant};
 
 mod changes;
 mod choices;
+#[cfg(test)]
+#[path = "smoke_tests/export_window_cycle.rs"]
+mod cycle_smoke;
 pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
 mod own;
 pub(crate) mod rows;
+mod section;
 mod settings_panel;
 #[cfg(test)]
 #[path = "smoke_tests/export_window.rs"]
@@ -47,6 +51,8 @@ struct Key {
     hs_mode: bool,
     targets: Vec<PathBuf>,
     choices: Choices,
+    /// The part of the song, when only the cycle range is wanted and the markers make one.
+    range: Option<section::Range>,
     /// The switch, and the drums picked for it.
     silent_hitnormals: dawsu_application::SilentHitnormals,
 }
@@ -61,13 +67,19 @@ impl Key {
             hs_mode: document.hs_mode,
             targets: included_targets(targets, choices),
             choices: choices.clone(),
+            range: section::markers(app).ok().filter(|_| choices.cycle),
             silent_hitnormals: app.silent_hitnormals(),
         })
     }
 
     /// How many difficulties are switched on.
     fn count(&self) -> usize {
-        self.targets.len() + usize::from(self.choices.base)
+        self.targets.len() + usize::from(self.choices.base && !self.choices.cycle)
+    }
+
+    /// Only the cycle range is wanted, and the markers make none.
+    fn no_range(&self) -> bool {
+        self.choices.cycle && self.range.is_none()
     }
 }
 
@@ -77,6 +89,8 @@ pub struct Export {
     pub open: bool,
     was_open: bool,
     choices: Choices,
+    /// Choices to restore on leaving the cycle, including which mapper edits may be replaced.
+    whole: Option<Choices>,
     for_map: Option<PathBuf>,
     /// What the window shows now, and when the check of it starts.
     wanted: Option<Key>,
@@ -197,8 +211,17 @@ impl Export {
 
     /// Takes over a change. Runs before `follow_write`: a change made while Export writes must not
     /// clear the reason the write failed for.
-    fn follow_key(&mut self, key: &Key) {
+    fn follow_key(&mut self, app: &mut Application, key: &mut Key) {
         if self.wanted.as_ref() != Some(key) {
+            // Listen plays the part of the song it started with.
+            if self.wanted.as_ref().is_some_and(|before| before.range != key.range) {
+                self.stop_listening(app);
+                if key.choices.cycle {
+                    // A decision to replace the mapper's edits covered the previous range only.
+                    self.choices.own = Default::default();
+                    key.choices.own = Default::default();
+                }
+            }
             self.wanted = Some(key.clone());
             (self.error, self.listen_error, self.write_next) = (None, None, false);
             self.due = Some(Instant::now() + CHECK_AFTER);
@@ -211,7 +234,7 @@ impl Export {
             ctx.request_repaint_after(Duration::from_millis(100));
             return Check::Writing;
         }
-        if !valid(&self.choices) {
+        if !valid(&self.choices) || key.no_range() {
             return Check::None;
         }
         if self.error.is_some() && self.checked.is_none() && self.due.is_none() {
@@ -249,9 +272,9 @@ impl Export {
         if key.count() == 0 { Check::None } else { Check::Busy }
     }
 
-    /// Asks for the check, which also keeps the choices with the map.
+    /// Asks for the check, which also keeps the choices for the whole song with the map.
     fn check(&mut self, app: &mut Application, key: &Key, targets: &[PathBuf]) {
-        match app.request_export_preview(options(&self.choices, targets)) {
+        match app.request_export_preview(options(&self.choices, targets, key.range)) {
             Ok(id) => self.checked = Some((id, key.clone())),
             Err(error) => {
                 self.checked = None;
@@ -294,10 +317,29 @@ impl Export {
         }
     }
 
+    /// Keeps a change with the map whose check has not started yet. Those for the cycle range are not
+    /// kept.
+    fn keep_choices(&mut self, app: &mut Application, targets: &[PathBuf]) {
+        if self.due.take().is_some() && !self.choices.cycle && valid(&self.choices) && app.document().is_some() {
+            let _ = app.request_export_preview(options(&self.choices, targets, None));
+        }
+    }
+
+    /// Whole song, or only the cycle range.
+    fn choose_section(&mut self, app: &mut Application, targets: &[PathBuf], cycle: bool) {
+        self.keep_choices(app, targets);
+        if cycle {
+            self.whole = Some(self.choices.clone());
+            self.choices.cycle = true;
+        } else if let Some(whole) = self.whole.take() {
+            self.choices = whole;
+        }
+    }
+
     fn close(&mut self, app: &mut Application, targets: &[PathBuf]) {
-        // A change made just before closing is kept with the map too.
-        if self.due.take().is_some() && valid(&self.choices) && app.document().is_some() {
-            let _ = app.request_export_preview(options(&self.choices, targets));
+        self.keep_choices(app, targets);
+        if let Some(whole) = self.whole.take() {
+            self.choices = whole;
         }
         app.cancel_export_preview();
         self.stop_listening(app);
@@ -364,9 +406,9 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
     let targets = export.cache.refresh_targets(app).to_vec();
     export.was_open = true;
     export.follow_listening(app);
-    let key = Key::of(app, &export.choices, &targets);
-    if let Some(key) = &key {
-        export.follow_key(key);
+    let mut key = Key::of(app, &export.choices, &targets);
+    if let Some(key) = &mut key {
+        export.follow_key(app, key);
     }
     export.follow_write(app);
     let (Some(key), true) = (key, export.open) else {
@@ -393,6 +435,8 @@ struct Asked {
     row: Option<(PathBuf, bool, Ask)>,
     copies: default_copies::Asked,
     silent: Option<bool>,
+    /// Only the cycle range, or the whole song.
+    cycle: Option<bool>,
     export: Option<u64>,
     /// Pack the mapset as it is saved, with every difficulty off.
     pack: bool,
@@ -408,8 +452,9 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.header(|ui| {
             let from = difficulty_name(&key.source);
-            let counts = crate::status::source_counts(ctx, app);
-            let text = format!("from [{from}] · {}", words::hits(counts.moments));
+            let counts = crate::status::source_counts_in(ctx, app, key.range);
+            let part = if key.range.is_some() { " in the cycle range" } else { "" };
+            let text = if key.no_range() { format!("from [{from}]") } else { format!("from [{from}] · {}{part}", words::hits(counts.moments)) };
             let title = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(p.muted)).truncate());
             if counts.sounds > counts.moments {
                 let note = format!("{} sounds · one hit per moment", counts.sounds);
@@ -427,7 +472,10 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
             m.close();
         }
     });
-    if let Some((path, new, ask)) = asked.row {
+    // A cached row stays visible while checking. Only the finished check can authorize an overwrite.
+    if let Some((path, new, ask)) = asked.row
+        && (!matches!(ask, Ask::Own(_)) || (check == Check::Done && asked.cycle.is_none() && export.choices == key.choices))
+    {
         export.answer(app, &path, new, ask);
     }
     if let Some((name, write)) = asked.copies.choice {
@@ -438,6 +486,9 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
     }
     if let Some(on) = asked.silent {
         app.set_silent_hitnormals(on);
+    }
+    if let Some(cycle) = asked.cycle {
+        export.choose_section(app, targets, cycle);
     }
     if asked.again {
         // After a failed check the mapper has not seen what Export would do, so it only checks.
@@ -522,7 +573,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     let pinned = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(MARGIN as i8, 8)).show(ui, |ui| {
         ui.set_width(width - 2.0 * MARGIN);
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-        stays_in_view(ui, app, export, &warnings, preview.is_some());
+        asked.cycle = stays_in_view(ui, app, export, &warnings, preview.is_some());
     });
     let drawn_h = pinned.response.rect.height();
     if (drawn_h - pinned_h).abs() > 0.5 {
@@ -531,8 +582,10 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     }
 }
 
-/// Where Export saves, what it does not save and the first warning, right above the button.
-fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) {
+/// Which part of the song, where Export saves, what it does not save and the first warning, right
+/// above the button. Answers with a click on the part of the song.
+fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) -> Option<bool> {
+    let cycle = section::draw(ui, export.choices.cycle, section::markers(app));
     let source = export.for_map.clone().unwrap_or_default();
     let chosen = export.choices.hitsound_only_dir.clone().or_else(|| app.project_hitsound_only_folder());
     let folder = written::hitsound_only_folder(app.data_root(), &source, chosen.as_deref());
@@ -543,13 +596,17 @@ fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warn
     if written::warning_line(ui, warnings, has_fold) {
         export.reveal_warnings = true;
     }
+    cycle
 }
 
 fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[PathBuf], check: Check, asked: &mut Asked) {
     let p = crate::theme::palette();
     let preview = app.export_status().preview.filter(|_| check == Check::Done);
     let at = Playing::of(app);
-    let no_result = check == Check::Failed && !export.write_failed();
+    let cycle = export.choices.cycle;
+    // Without a range, the last result is the one of another part of the song.
+    let no_range = export.wanted.as_ref().is_some_and(Key::no_range);
+    let no_result = no_range || check == Check::Failed && !export.write_failed();
     ui.label(RichText::new("Copy to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
     if targets.is_empty() {
         ui.label(RichText::new("This mapset has no other difficulty yet.").size(13.0).color(p.secondary));
@@ -557,7 +614,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     let new = export.results.new_difficulty.clone().unwrap_or_else(|| PathBuf::from(NEW_DIFFICULTY));
     for (path, is_new) in targets.iter().map(|path| (path, false)).chain([(&new, true)]) {
         let name = if is_new { NEW_DIFFICULTY.to_owned() } else { difficulty_name(path) };
-        let on = if is_new { export.choices.base } else { !export.choices.left_out.contains(&name_of(path)) };
+        let on = if is_new { export.choices.base && !cycle } else { !export.choices.left_out.contains(&name_of(path)) };
         let planned = preview.and_then(|preview| preview.plan.files.iter().find(|file| file.path == *path));
         let row = Row {
             name: &name,
@@ -566,11 +623,12 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             open: export.open_row.as_deref() == Some(if is_new { Path::new(NEW_DIFFICULTY) } else { path }),
             listening: export.listening.as_ref().is_some_and(|(target, _)| target == path),
             checking: check == Check::Busy,
-            can_listen: preview.is_some(),
+            current: preview.is_some(),
             found: export.results.of(path).filter(|_| !no_result),
             changes: planned.map(|file| file.diff_summary()),
             replaces: is_new && export.choices.write_mode == ExportWriteMode::Direct && planned.is_some_and(|file| file.expected.is_some()),
             slider_sounds: is_new.then_some(export.choices.slider_audio),
+            unavailable: (is_new && cycle).then_some(words::WHOLE_ONLY),
             chosen: own::Chosen::of(&export.choices.own, path),
             into_mapset: export.choices.write_mode != ExportWriteMode::HitsoundOnly,
         };
@@ -601,7 +659,9 @@ fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, 
     let writing = export.writing.is_some();
     let blocked = words::blocked(Block {
         invalid: !valid(&export.choices),
-        none_on: key.count() == 0 && !export.osz(),
+        no_range: key.no_range(),
+        // An `.osz` of the mapset as it is saved is no export of a range.
+        none_on: key.count() == 0 && (key.choices.cycle || !export.osz()),
         writing,
         busy: !writing && app.is_busy(),
         checking: check == Check::Busy,
@@ -616,7 +676,7 @@ fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, 
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         if failed {
-            asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy()).clicked();
+            asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy() && !key.no_range()).clicked();
         } else {
             let label = if export.osz() { words::EXPORT_OSZ.into() } else { words::export_label(key.count() - skipped) };
             if crate::chrome::primary_button(ui, &label, blocked.is_none()).clicked() {

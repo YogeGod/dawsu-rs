@@ -286,13 +286,16 @@ pub fn show(
                             });
                     });
                     egui::Frame::new().fill(p.ruler).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
+                        let mut p = p;
+                        p.text = crate::schemes::text_on(p.text, p.ruler);
+                        p.muted = crate::schemes::text_on(p.muted, p.ruler);
                         ui.set_height(34.0);
                         ui.spacing_mut().item_spacing.x = if narrow { 4. } else { 9. };
                         ui.horizontal_centered(|ui| {
                             let position = app.visual_position_ms();
                             match &mut state.typing {
                                 None => {
-                                    let label = egui::Button::new(RichText::new(clock(position)).font(egui::FontId::monospace(clock_size)))
+                                    let label = egui::Button::new(RichText::new(clock(position)).font(egui::FontId::monospace(clock_size)).color(p.text))
                                         .frame(false)
                                         .min_size(egui::vec2(clock_width, 34.0));
                                     if crate::controls::add_enabled(ui, has_map, label)
@@ -436,7 +439,7 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str, summary: Option<(usize, f64)>,
     };
     let pink = p.hit_selection_text(p.ruler);
     let title = ui.painter().layout_no_wrap(caption, crate::theme::semibold(12.), pink);
-    let readout = ui.painter().layout_no_wrap(time, egui::FontId::monospace(if compact { 12. } else { 13. }), p.text);
+    let readout = ui.painter().layout_no_wrap(time, egui::FontId::monospace(if compact { 12. } else { 13. }), crate::schemes::text_on(p.text, p.ruler));
     let width = title.size().x.max(readout.size().x).max(if compact { 66. } else { 80. });
     let (rect, value) = ui.allocate_exact_size(egui::vec2(width, 34.), egui::Sense::click());
     ui.painter().galley(rect.left_center() - egui::vec2(0., 8. + title.size().y / 2.), title, pink);

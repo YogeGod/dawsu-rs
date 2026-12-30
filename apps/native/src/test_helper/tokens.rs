@@ -36,7 +36,7 @@ fn palette_tokens(p: &Palette) -> BTreeMap<String, Colour> {
     let fields = named_fields! {
         *p,
         canvas, panel, chrome, control, hover, selected, border,
-        grid, grid_bg, major, ruler, ruler_bar, alternate_row, active_row, group, volume, overview,
+        grid, grid_bg, editor_grid_ink, major, ruler, ruler_bar, alternate_row, active_row, group, volume, overview,
         grid_sub, grid_beat, grid_bar, song_grid_sub, song_grid_beat, song_grid_bar, playhead,
         text, secondary, muted, disabled, outline, accent, accent_ink, focus, play, error, warning,
         kick, hat, percussion, clap, teal, locator, cycle, reverse, cycle_tint,
@@ -164,6 +164,7 @@ mod tests {
             ("border", d.border),
             ("grid", d.grid),
             ("grid_bg", d.grid_bg),
+            ("editor_grid_ink", d.editor_grid_ink),
             ("major", d.major),
             ("ruler", d.ruler),
             ("ruler_bar", d.ruler_bar),
@@ -207,7 +208,7 @@ mod tests {
         let other = Palette { accent: Color32::from_rgb(0xff, 0x00, 0xaa), ..theme::DARK };
         let tokens = design_tokens(&ctx(), &other);
         let fields = dark_fields();
-        assert_eq!(fields.len(), 44, "Palette has 44 fields");
+        assert_eq!(fields.len(), 45, "Palette has 45 fields");
         assert_eq!(tokens.default_palette.len(), fields.len(), "every field, nothing more");
         for (name, c) in fields {
             let token = &tokens.default_palette[name];
@@ -228,7 +229,7 @@ mod tests {
         assert!(tint.css.ends_with("14"), "cycle_tint keeps alpha 0x14: {}", tint.css);
         assert_eq!(tint.premultiplied, Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x14).to_array());
         assert_eq!(tokens.live_palette["accent"].css, "#ff00aa", "the live palette is the one passed in");
-        assert_eq!(tokens.live_palette.len(), 44);
+        assert_eq!(tokens.live_palette.len(), 45);
     }
 
     #[test]

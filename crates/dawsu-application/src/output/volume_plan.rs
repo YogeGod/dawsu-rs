@@ -39,6 +39,7 @@ impl WritePlan {
             generation: None,
             generated: None,
             include_slider_audio: false,
+            cycle: None,
             details,
             volume_notes: Vec::new(),
             targets: Vec::new(),

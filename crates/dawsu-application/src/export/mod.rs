@@ -2,6 +2,7 @@
 
 mod actions;
 mod check;
+mod cycle;
 mod hitsound_only;
 pub(crate) mod last_export;
 mod on_save;
@@ -72,9 +73,11 @@ mod tests {
         app
     }
 
+    mod cycle_tests;
     mod hitsound_only_tests;
     mod last_export_tests;
     mod left_out_tests;
+    mod listen_cycle;
     mod listen_tests;
     mod osz_tests;
     mod sample_notes_tests;

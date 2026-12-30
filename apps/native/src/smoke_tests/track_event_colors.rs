@@ -8,6 +8,68 @@ use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 
+#[test]
+fn kittest_diamond_meters_follow_note_colors_in_hitsounds_and_drums() {
+    use crate::event_color::{NoteColors, VOLUME_METER_H, VOLUME_METER_W, note_colors};
+    let scratch = Scratch::new("diamond-meter-modes");
+    let (source, _) = super::copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    super::finish_opening(&mut h);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 4.;
+    h.run_steps(3);
+    let mut results = Vec::new();
+    for editor in ["hitsounds", "drums"] {
+        if editor == "drums" {
+            super::project_file::click(&mut h, "Drums");
+        }
+        for (choice, mode) in [("Lane color", NoteColors::Lane), ("Volume", NoteColors::Volume)] {
+            super::click_submenu_item(&mut h, "View", "Note colors", choice);
+            h.hover_at(egui::pos2(5., 5.));
+            h.run_steps(3);
+            assert_eq!(note_colors(), mode);
+            let g = h.state().view.drop_geom;
+            let meters = super::color_schemes::shapes(&h)
+                .filter(|s| {
+                    matches!(s,
+                        egui::Shape::Rect(r) if g.outer.contains(r.rect.center()) && r.rect.left() >= g.time_left
+                            && r.rect.size() == egui::vec2(VOLUME_METER_W, VOLUME_METER_H)
+                    )
+                })
+                .count();
+            results.push((editor, mode, meters > 0));
+            super::project_file::shoot(&mut h, &format!("{editor}-{mode:?}"));
+        }
+    }
+    for (editor, mode, visible) in results {
+        assert_eq!(visible, mode == NoteColors::Lane, "{editor} in {mode:?} colors");
+    }
+}
+
+#[test]
+fn kittest_custom_hit_colors_do_not_bring_back_inset_meters_in_volume_mode() {
+    let scratch = Scratch::new("diamond-meter-custom");
+    let (source, _) = super::copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    super::finish_opening(&mut h);
+    h.state_mut().app.set_row_height(26.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 4.;
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(2);
+    assert!(h.state_mut().app.set_selected_event_color(Some("#f59e0b")).unwrap());
+    h.run_steps(3);
+    let g = h.state().view.drop_geom;
+    let has_inset = super::color_schemes::shapes(&h).any(|s| {
+        matches!(s, egui::Shape::Mesh(mesh)
+        if mesh.vertices.iter().any(|v| g.outer.contains(v.pos) && v.pos.x >= g.time_left && v.color == egui::Color32::from_white_alpha(235)))
+    });
+    assert!(!has_inset, "custom hits still follow the selected Note colors mode for meters");
+}
+
 fn alt_click_rect_center(harness: &mut egui_kittest::Harness<'_, crate::Native>, rect: egui::Rect) {
     let pos = rect.center();
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::ALT));

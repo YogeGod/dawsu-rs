@@ -130,10 +130,46 @@ pub(crate) struct SaveAs {
     pub(crate) target: PathBuf,
     pub(crate) map: PathBuf,
     pub(crate) checkpoint: Option<recovery::Checkpoint>,
+    pub(crate) kit: Option<KitCopy>,
     pub(crate) keysounds: Option<Vec<u8>>,
     pub(crate) open_keysounds: Option<PathBuf>,
     /// `None` when the map is not in a project yet.
     pub(crate) origin: Option<Origin>,
+}
+
+/// Save Project As copies the unsaved notes and samples through a recovery checkpoint.
+/// Only the new working copy should see the drum rows and choices that go with them.
+pub(crate) struct KitCopy {
+    map: Option<String>,
+    enabled: Option<bool>,
+    silent: Option<crate::silent_rows::SavedSilentRows>,
+    slots: BTreeMap<String, String>,
+    hidden: std::collections::BTreeSet<String>,
+}
+
+impl KitCopy {
+    pub(super) fn from_document(doc: &crate::Document) -> Option<Self> {
+        use crate::project::lane_key;
+        let hits = doc.composer.hitsounds();
+        doc.has_unsaved_full_kit().then(|| Self {
+            map: doc.drum_map_json.clone(),
+            enabled: doc.drum_view_enabled,
+            silent: doc.silent_rows.to_save(),
+            slots: hits.lane_slots().map(|(lane, slot)| (lane_key(lane), lane_key(slot))).collect(),
+            hidden: hits.hidden_lanes().map(lane_key).collect(),
+        })
+    }
+
+    fn write(self, roots: &Roots, path: &Path) -> Result<(), String> {
+        let mut project = crate::project::Project::load(&roots.projects, None, path)?;
+        let mut settings = project.settings.clone();
+        settings.drum_map_json = self.map;
+        settings.drum_view_enabled = self.enabled;
+        settings.silent_rows = self.silent;
+        settings.lane_slots = Some(self.slots);
+        settings.hidden_lanes = Some(self.hidden);
+        project.save(settings)
+    }
 }
 
 type Progress<'a> = &'a mut dyn FnMut(usize, usize);
@@ -225,6 +261,9 @@ impl Here {
         let (held, opened) = self.unpack(finished.path(), &id, &places, cancel, progress)?;
         let project = self.finish(held, &opened, request.target)?;
         let made = (|| {
+            if let Some(kit) = request.kit {
+                kit.write(roots, &opened.map)?;
+            }
             if let Some(keysounds) = &request.keysounds {
                 let [record, _] = records_of_map(&roots.as_ref(), &opened.map);
                 std::fs::create_dir_all(record.parent().ok_or("A record has no folder.")?).map_err(|e| e.to_string())?;

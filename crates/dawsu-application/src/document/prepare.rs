@@ -433,6 +433,7 @@ pub(crate) fn prepare_save(
         skin_returns: pending.skin_returns.clone(),
         slots,
         pending_kept,
+        active_kit: pending.active_kit.clone(),
         ledger: pending.ledger(),
         verify_expected,
         verify_folder_files: editor,

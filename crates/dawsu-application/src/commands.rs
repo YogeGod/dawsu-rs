@@ -211,29 +211,15 @@ pub fn catalogue() -> CommandCatalog<Application> {
     }
     registry.bind(&kernel::undo(), areas::HS_HIT_EDITING, Application::undo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     registry.bind(&kernel::redo(), areas::HS_HIT_EDITING, Application::redo_with_layout, Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
-    doc!(kernel::copy(), d, { d.composer.copy() });
-    doc!(kernel::cut(), d, {
-        d.composer.copy();
-        d.composer.remove_selected()
-    });
+    act!(kernel::copy(), areas::HS_HIT_EDITING, |app| app.copy_hits(false), Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
+    act!(kernel::cut(), areas::HS_HIT_EDITING, |app| app.copy_hits(true), Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     doc!(kernel::delete(), d, { d.composer.remove_selected() });
     doc!(kernel::select_all(), d, { d.composer.select_all() });
     doc!(kernel::deselect(), d, {
         d.composer.selected.clear();
         d.composer.range = None;
     });
-    registry.bind(
-        &kernel::paste(),
-        areas::HS_HIT_EDITING,
-        |app| {
-            let at = app.position_ms();
-            if let Some(text) = app.doc_session.document.as_mut().and_then(|d| crate::presentation::paste_status(d.composer.paste(at))) {
-                app.shell.status = text;
-            }
-            Ok(())
-        },
-        Some(|app| app.doc_session.document.is_some() && !app.jobs.busy),
-    );
+    act!(kernel::paste(), areas::HS_HIT_EDITING, |app| app.paste_hits(), Some(|app| app.doc_session.document.is_some() && !app.jobs.busy));
     doc!(kernel::duplicate(), d, { d.composer.duplicate() });
     registry.bind(
         &CommandDefinition::new("quantize", "Quantize selected hits").keys(&[K::plain(Key::Q)]),

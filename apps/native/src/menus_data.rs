@@ -106,7 +106,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Separator,
             Row::Item { id: "cut", label: "Cut", command: Some("cut") },
             Row::Item { id: "copy", label: "Copy", command: Some("copy") },
-            Row::Item { id: "paste", label: "Paste at playhead", command: Some("paste") },
+            Row::Item { id: "paste", label: "Paste", command: Some("paste") },
             Row::Item { id: "duplicate", label: "Duplicate", command: Some("duplicate") },
             Row::Item { id: "delete", label: "Delete", command: Some("delete") },
             Row::Item { id: "selectAll", label: "Select all", command: Some("selectAll") },

@@ -78,6 +78,13 @@ impl Application {
         &self.shell.preferences
     }
     pub fn status(&self) -> &str {
+        // Project the live phase so a background status update cannot re-enable Cancel job.
+        if self.jobs.async_jobs.kit_redo.is_some() {
+            return "Redoing Drum Kit…";
+        }
+        if self.jobs.async_jobs.drum_kits.finishing() {
+            return "Finishing Drum Kit…";
+        }
         &self.shell.status
     }
     pub fn error(&self) -> Option<&str> {

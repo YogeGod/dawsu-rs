@@ -164,7 +164,8 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     }
     let overlay = |id, dock, width: f32| {
         (layout.compact && dock == 0. && crate::panel_sizes::compact_visible(ui.ctx(), id) == Some(true)).then(|| {
-            let reserve = timeline::OVERVIEW_H + mixer_expanded.map_or(0., |expanded| sizes.lower_height(true, expanded, bounds.height(), bounds.width()));
+            let reserve = sizes.overview_height(bounds.height())
+                + mixer_expanded.map_or(0., |expanded| sizes.lower_height(true, expanded, bounds.height(), bounds.width()));
             let size = vec2(width.min(bounds.width()), (bounds.height() - reserve).max(0.));
             let left = if id == "inspector" { bounds.left() } else { bounds.right() - size.x };
             Rect::from_min_size(Pos2::new(left, bounds.top()), size)

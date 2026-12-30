@@ -541,11 +541,11 @@ fn wave1_item7_active_tool_cursor_indicator_and_alt_override() {
                 && bb.center().distance(hover_pt + egui::vec2(25.0, 27.0)) <= 6.0
         })
     };
-    // The drumstick sprite: a ~24 px image whose bead tip (`DRUMSTICK_HOTSPOT`) is on the pointer.
+    // The drumstick sprite: a 22 px image whose bead tip (`DRUMSTICK_HOTSPOT`) is on the pointer.
     let has_drumstick = |out: &egui::FullOutput| {
         out.shapes.iter().any(|cs| {
             let bb = cs.shape.visual_bounding_rect();
-            bb.is_finite() && (bb.width() - 24.0).abs() <= 1.0 && (bb.min + bb.size() * crate::timeline_ux::DRUMSTICK_HOTSPOT).distance(hover_pt) <= 1.5
+            bb.is_finite() && (bb.width() - 22.0).abs() <= 1.0 && (bb.min + bb.size() * crate::timeline_ux::DRUMSTICK_HOTSPOT).distance(hover_pt) <= 1.5
         })
     };
     assert!(has_drumstick(&out_alt) && !has_badge(&out_alt), "holding Alt over lanes must paint the drumstick at {hover_pt:?}, not a badge beside it");

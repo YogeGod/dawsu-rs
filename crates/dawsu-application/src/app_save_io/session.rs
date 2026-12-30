@@ -420,6 +420,16 @@ impl Application {
         let saved_hidden = project.and_then(|p| p.settings.hidden_lanes.as_ref());
         let always_list = project.is_some_and(|p| p.has_saved_file) || saved_hidden.is_some();
         super::export_lanes::record_choices(document, saved_hidden, always_list, on_disk, &mut settings);
+        // A window close or difficulty switch must not pair an unsaved kit with the
+        // previous Save's pending files and bindings. Keep the whole saved setup together.
+        if !is_save && document.has_unsaved_full_kit() {
+            let saved = project.map(|project| &project.settings);
+            settings.drum_map_json = saved.and_then(|s| s.drum_map_json.clone());
+            settings.drum_view_enabled = saved.and_then(|s| s.drum_view_enabled);
+            settings.silent_rows = saved.and_then(|s| s.silent_rows.clone());
+            settings.hidden_lanes = saved_hidden.cloned();
+            settings.lane_layout = saved.and_then(|s| s.lane_layout.clone());
+        }
         Some(settings)
     }
 
@@ -439,8 +449,19 @@ impl Application {
 
     pub fn save_preferences(&mut self) {
         self.bump_view_revision();
-        if !self.shell.persist_preferences || self.shell.keep_settings_file {
-            return;
+        if !self.shell.keep_settings_file
+            && let Err(error) = self.try_save_preferences()
+        {
+            self.shell.error = Some(error);
+        }
+    }
+
+    pub(super) fn try_save_preferences(&self) -> Result<(), String> {
+        if !self.shell.persist_preferences {
+            return Ok(());
+        }
+        if self.shell.keep_settings_file {
+            return Err("The existing settings file could not be read and was left untouched.".into());
         }
         let root = &self.shell.data_root;
         let mut preferences = self.shell.preferences.clone();
@@ -450,13 +471,10 @@ impl Application {
         {
             preferences.volume_lane_line_mode = own;
         }
-        let result = std::fs::create_dir_all(root)
+        std::fs::create_dir_all(root)
             .map_err(|e| e.to_string())
             .and_then(|_| serde_json::to_vec_pretty(&preferences).map_err(|e| e.to_string()))
-            .and_then(|bytes| dawsu_foundation::safe_write::write_new(&root.join("preferences.json"), &bytes).map_err(|e| e.to_string()));
-        if let Err(e) = result {
-            self.shell.error = Some(e);
-        }
-        self.bump_view_revision();
+            .and_then(|bytes| dawsu_foundation::safe_write::write_new(&root.join("preferences.json"), &bytes).map_err(|e| e.to_string()))
+            .map(|_| ())
     }
 }

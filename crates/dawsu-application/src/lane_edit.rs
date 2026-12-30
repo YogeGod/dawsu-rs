@@ -396,9 +396,7 @@ impl Application {
                     (None, None) => {}
                 }
             }
-            if before_pos > 0 && doc.composer.history.steps()[before_pos - 1] != "Render VST3 drums" {
-                doc.drum_history.remove(&before_key);
-            }
+            doc.prepare_render_undo(before_key, self.doc_session.project.as_ref(), &mut self.jobs.async_jobs.kit_undo)?;
             doc.composer.undo();
             if doc.composer.history.position() < before_pos {
                 undo_key = Some(before_key);
@@ -429,7 +427,7 @@ impl Application {
         Ok(())
     }
 
-    pub(crate) fn redo_with_layout(&mut self) -> Result<(), String> {
+    pub(crate) fn finish_redo(&mut self) -> Result<(), String> {
         self.cross_restored_slots(true)?;
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
@@ -447,10 +445,12 @@ impl Application {
             {
                 doc.pending.reclaim_slot(file, &doc.slot_overwrite_history)?;
             }
-            if doc.composer.history.can_redo() && doc.composer.history.steps()[before_pos] == "Render VST3 drums" {
-                doc.restore_render(next_key)?;
-            } else {
-                doc.drum_history.remove(&next_key);
+            match doc.composer.history.steps().get(before_pos).copied() {
+                Some("Render VST3 drums") if doc.composer.history.can_redo() => doc.restore_render(next_key)?,
+                Some(crate::drum_view::LOAD_KIT) => {} // Already validated on the worker.
+                _ => {
+                    doc.drum_history.remove(&next_key);
+                }
             }
             doc.composer.redo();
             let after_pos = doc.composer.history.position();

@@ -25,7 +25,7 @@ pub fn row_choice_key(map: &DrumMap, row: &DrumRow) -> String {
 }
 
 /// Reads `soft-hitclap2`. Index 1 is the mapset's file without a number, which no default gives out.
-fn choice_lane(name: &str) -> Option<SampleIdentity> {
+pub(crate) fn choice_lane(name: &str) -> Option<SampleIdentity> {
     let key = format!("Skin|{name}");
     let lane = DrumFamily::osu_lane_of_key(&key)?;
     let SampleIdentity::Standard { index, .. } = &lane else { return None };

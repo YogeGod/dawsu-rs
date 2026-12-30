@@ -1,5 +1,5 @@
 //! Resizable workspace panels (app redesign): the Left Inspector and Side Panel widths and the
-//! bottom Volume / Mixer height.
+//! bottom Volume / Mixer and Objects overview heights.
 //!
 //! - Drag a panel's inner edge to resize it; double-click the edge for the default size.
 //! - Each size is clamped to its own range, and the side panels together always leave the
@@ -19,6 +19,8 @@ pub const SIDE: (f32, f32, f32) = (236.0, 480.0, 268.0);
 pub const MIXER: (f32, f32) = (160.0, 560.0);
 /// Volume / Velocity lane height range and default, in px.
 pub const VOLUME: (f32, f32, f32) = (96.0, 360.0, 160.0);
+/// Short enough for one hit lane, tall enough for fifty at full size.
+pub(crate) const OVERVIEW: (f32, f32, f32) = (27.0, 205.0, 45.0);
 /// Space for time after the lane header and any docked panels.
 pub const MIN_TIMELINE_W: f32 = 420.0;
 const COMPACT_DOCK: f32 = 195.0;
@@ -96,6 +98,7 @@ pub enum Edge {
     Inspector,
     Side,
     Lower,
+    Overview,
 }
 
 /// A drag in progress: the edge, the size when it started and the pointer's start coordinate.
@@ -104,6 +107,7 @@ struct Drag {
     edge: Edge,
     start: f32,
     origin: f32,
+    moved: bool,
 }
 
 /// Saved panel sizes are independent of temporary folds on small screens.
@@ -115,6 +119,7 @@ pub struct PanelSizes {
     /// `None`: 60 % of the timeline, 210-300 px (the size before panels were resizable).
     pub mixer: Option<f32>,
     pub volume: f32,
+    overview: f32,
     #[serde(skip)]
     drag: Option<Drag>,
     #[serde(skip)]
@@ -123,7 +128,7 @@ pub struct PanelSizes {
 
 impl Default for PanelSizes {
     fn default() -> Self {
-        Self { inspector: INSPECTOR.2, side: SIDE.2, mixer: None, volume: VOLUME.2, drag: None, docks: DockState::default() }
+        Self { inspector: INSPECTOR.2, side: SIDE.2, mixer: None, volume: VOLUME.2, overview: OVERVIEW.2, drag: None, docks: DockState::default() }
     }
 }
 
@@ -144,6 +149,7 @@ impl PanelSizes {
             side: clamp(self.side, (SIDE.0, SIDE.1), SIDE.2),
             mixer: self.mixer.filter(|v| v.is_finite()).map(|v| v.clamp(MIXER.0, MIXER.1)),
             volume: clamp(self.volume, (VOLUME.0, VOLUME.1), VOLUME.2),
+            overview: clamp(self.overview, (OVERVIEW.0, OVERVIEW.1), OVERVIEW.2),
             drag: None,
             docks: DockState::default(),
         }
@@ -253,12 +259,18 @@ impl PanelSizes {
         }
     }
 
+    /// Constrain a short window without replacing the user's preferred height.
+    pub(crate) fn overview_height(&self, available: f32) -> f32 {
+        self.overview.min(overview_limit(available))
+    }
+
     fn set(&mut self, edge: Edge, mixer: bool, v: f32) {
         match edge {
             Edge::Inspector => self.inspector = v.clamp(INSPECTOR.0, INSPECTOR.1),
             Edge::Side => self.side = v.clamp(SIDE.0, SIDE.1),
             Edge::Lower if mixer => self.mixer = Some(v.clamp(MIXER.0, MIXER.1)),
             Edge::Lower => self.volume = v.clamp(VOLUME.0, VOLUME.1),
+            Edge::Overview => self.overview = v.clamp(OVERVIEW.0, OVERVIEW.1),
         }
     }
 
@@ -268,6 +280,7 @@ impl PanelSizes {
             Edge::Side => self.side = SIDE.2,
             Edge::Lower if mixer => self.mixer = None,
             Edge::Lower => self.volume = VOLUME.2,
+            Edge::Overview => self.overview = OVERVIEW.2,
         }
     }
 }
@@ -293,7 +306,7 @@ pub fn side_grip(ui: &mut egui::Ui, app: &Application, sizes: &mut PanelSizes, e
         sizes.save(app);
     } else if resp.drag_started() {
         let origin = ui.input(|i| i.pointer.press_origin()).map_or(grip.center().x, |o| o.x);
-        sizes.drag = Some(Drag { edge, start: current, origin });
+        sizes.drag = Some(Drag { edge, start: current, origin, moved: false });
     }
     if let (Some(drag), Some(pos)) = (sizes.drag.filter(|d| d.edge == edge), ui.input(|i| i.pointer.interact_pos())) {
         let dx = pos.x - drag.origin;
@@ -311,18 +324,25 @@ pub fn side_grip(ui: &mut egui::Ui, app: &Application, sizes: &mut PanelSizes, e
     }
 }
 
-/// The drag handle on the bottom panel's top edge (a 7 px band across the timeline). Read from
+fn overview_limit(available: f32) -> f32 {
+    (available / 3.0).clamp(OVERVIEW.0, OVERVIEW.1)
+}
+
+/// The drag handle on a bottom panel's top edge (a 7 px band across the timeline). Read from
 /// raw input like the Song bar splitter, because the docked Mixer's own widgets sit under it.
 /// Returns true while the band is hovered or dragged (the timeline then ignores the press).
-pub fn lower_grip(ui: &egui::Ui, app: &Application, view: &mut crate::timeline::View, timeline: Rect, top: f32, height: f32) -> bool {
+pub fn horizontal_grip(ui: &egui::Ui, app: &Application, view: &mut crate::timeline::View, timeline: Rect, top: f32, height: f32, edge: Edge) -> bool {
     let sizes = &mut view.sizes;
-    if height <= 0.0 || (view.mixer && (sizes.client_width(ui.ctx()) < MIN_DOCK_WIDTH || view.mixer_expanded)) {
-        if sizes.drag.is_some_and(|d| d.edge == Edge::Lower) {
+    if height <= 0.0 || (edge == Edge::Lower && view.mixer && (sizes.client_width(ui.ctx()) < MIN_DOCK_WIDTH || view.mixer_expanded)) {
+        if sizes.drag.is_some_and(|d| d.edge == edge) {
             sizes.drag = None;
         }
         return false;
     }
-    let band = Rect::from_min_max(Pos2::new(timeline.left(), top - 4.0), Pos2::new(timeline.right(), top + 3.0));
+    // Keep the overview handle on its own side of the divider. The volume editor
+    // immediately above it accepts edits all the way down to zero.
+    let (from, to) = if edge == Edge::Overview { (top, top + 5.0) } else { (top - 4.0, top + 3.0) };
+    let band = Rect::from_min_max(Pos2::new(timeline.left(), from), Pos2::new(timeline.right(), to));
     let (pos, pressed, released, any_down, double) = ui.input(|i| {
         (
             i.pointer.interact_pos().or(i.pointer.hover_pos()),
@@ -333,23 +353,32 @@ pub fn lower_grip(ui: &egui::Ui, app: &Application, view: &mut crate::timeline::
         )
     });
     let over = pos.is_some_and(|pt| band.contains(pt)) && pos.is_none_or(|pt| ui.ctx().layer_id_at(pt).is_none_or(|l| l.order == egui::Order::Background));
-    let busy = view.pressing || view.song_resizing || sizes.drag.is_some_and(|d| d.edge != Edge::Lower);
+    let busy = view.pressing || view.song_resizing || sizes.drag.is_some_and(|d| d.edge != edge);
     if over && double && !busy {
-        sizes.reset(Edge::Lower, view.mixer);
+        sizes.reset(edge, view.mixer);
         sizes.drag = None;
         sizes.save(app);
     } else if over && pressed && !busy && sizes.drag.is_none() {
-        sizes.drag = Some(Drag { edge: Edge::Lower, start: height, origin: pos.map_or(top, |p| p.y) });
+        sizes.drag = Some(Drag { edge, start: height, origin: pos.map_or(top, |p| p.y), moved: false });
     }
     let mut active = over;
-    if let Some(drag) = sizes.drag.filter(|d| d.edge == Edge::Lower) {
+    if let Some(mut drag) = sizes.drag.filter(|d| d.edge == edge) {
         active = true;
-        if let Some(pt) = pos {
-            sizes.set(Edge::Lower, view.mixer, drag.start - (pt.y - drag.origin));
+        // A click must leave the preferred height alone when the window caps the visible height.
+        if let Some(pt) = pos
+            && (drag.moved || pt.y != drag.origin)
+        {
+            drag.moved = true;
+            sizes.drag = Some(drag);
+            let size = drag.start - (pt.y - drag.origin);
+            let size = if edge == Edge::Overview { size.min(overview_limit(timeline.height())) } else { size };
+            sizes.set(edge, view.mixer, size);
         }
         if released || !any_down {
             sizes.drag = None;
-            sizes.save(app);
+            if drag.moved {
+                sizes.save(app);
+            }
         }
     }
     if active {
@@ -371,6 +400,22 @@ mod tests {
         assert_eq!(sizes.lower_height(true, true, 800., 601.), 300.);
         assert_eq!(sizes.lower_height(false, true, 850., 1920.), 145.);
         assert_eq!(sizes.lower_height(true, false, 850., 1920.), 275.);
+    }
+
+    #[test]
+    fn overview_height_defaults_on_older_layouts_and_survives_a_restart_and_small_windows() {
+        let mut s: PanelSizes = serde_json::from_str(r#"{"inspector":287.0}"#).unwrap();
+        assert_eq!(s.overview_height(600.), 45.);
+        assert_eq!(s.inspector, 287.);
+        s.set(Edge::Overview, false, 120.);
+        let d = dawsu_test_support::Scratch::new("overview-size");
+        s.write(&d.path("")).unwrap();
+        let mut reopened = PanelSizes::read(&d.path(""));
+        assert_eq!(reopened.overview_height(240.), 80.);
+        assert_eq!(reopened.overview_height(600.), 120.);
+        assert_eq!(reopened.volume, VOLUME.2);
+        reopened.reset(Edge::Overview, false);
+        assert_eq!(reopened.overview_height(600.), 45.);
     }
 
     #[test]

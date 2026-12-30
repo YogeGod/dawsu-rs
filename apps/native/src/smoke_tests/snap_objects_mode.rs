@@ -164,6 +164,231 @@ fn objects_mode_keeps_the_divisor_on_the_snap_wheel_and_grays_out_its_readout() 
     assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
 }
 
+#[test]
+fn kittest_long_snap_lines_keep_the_grid_color() {
+    let _palette = super::palette_lock();
+    let (_scratch, mut h) = opened("bar-snap-grid-color");
+    let _restore = super::color_schemes::Restore(h.ctx.clone(), crate::theme::palette());
+    h.state_mut().app.update_preferences(|p| p.object_lines = false);
+    let mut custom = crate::schemes::ColorConfig::default();
+    custom.rows.insert("gridLines".into(), crate::schemes::hex_to_hsb("#be9458"));
+    let mut wrong = Vec::new();
+    for tab in ["Hitsounds", "Drums", "Keysounds"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, tab).click();
+        h.run_steps(3);
+        super::settle_jobs(&mut h, "changing editor tab");
+        for (beats, scheme) in [(2, "auto"), (4, "auto"), (2, "custom")] {
+            let p = if scheme == "custom" { crate::schemes::native_palette(&custom) } else { crate::theme::DARK };
+            crate::theme::set_palette(&h.ctx, p);
+            h.state_mut().app.set_snap_options(true, beats, 1, SnapMode::Grid);
+            h.state_mut().view.start_ms = 0.;
+            h.state_mut().view.ms_per_px = 5.;
+            h.run_steps(3);
+            super::project_file::shoot(&mut h, &format!("bar-{tab}-{beats}-{scheme}"));
+            let view = &h.state().view;
+            let lanes = view.drop_geom.outer;
+            let x = view.drop_geom.time_left + view.x_of(f64::from(beats) * 500.);
+            let colors: Vec<_> = super::color_schemes::shapes(&h)
+                .filter_map(|s| match s {
+                    egui::Shape::LineSegment { points: [a, b], stroke }
+                        if a.x == b.x && (a.x - x).abs() < 1. && a.y == lanes.top() && b.y == lanes.bottom() && stroke.width > 1. =>
+                    {
+                        Some(stroke.color)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let expected = crate::grid::editor_palette(&p).grid_bar;
+            if colors.is_empty() || colors.iter().any(|&color| color != expected) {
+                wrong.push((tab, beats, scheme, colors, expected));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "editor, beats, scheme, actual lines, expected grid color: {wrong:?}");
+}
+
+#[test]
+fn long_snap_ticks_clear_bar_numbers_at_distant_zoom() {
+    let _palette = super::palette_lock();
+    let (_scratch, mut h) = opened("long-steps-labels");
+    h.state_mut().app.set_snap_options(true, 3, 1, SnapMode::Grid);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 62.5;
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "three-beat-ruler");
+    let band = h.state().view.drop_geom.timeline;
+    let ruler_bar = crate::theme::palette().ruler_bar;
+    let mut ticks = 0;
+    for shape in super::color_schemes::shapes(&h) {
+        if let egui::Shape::LineSegment { points, stroke } = shape
+            && stroke.color == ruler_bar
+            && stroke.width >= 3.
+            && points[0].x == points[1].x
+            && (points[1].y - band.top() - crate::timeline::RULER_H).abs() < 0.1
+        {
+            assert!(points[0].y >= band.top() + 29., "leave the label band clear");
+            ticks += 1;
+        }
+    }
+    assert!(ticks >= 10, "three-beat ruler marks are still visible");
+}
+
+#[test]
+fn short_lane_colors_keep_a_volume_cue_inside_the_diamond() {
+    let (scratch, mut h) = opened("inset-hit-volume");
+    crate::event_color::set_note_colors(&scratch.path("data"), crate::event_color::NoteColors::Lane).unwrap();
+    h.state_mut().app.set_row_height(26.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 3.2;
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "short-lane-volume");
+    let view = &h.state().view;
+    let target = egui::pos2(view.drop_geom.time_left + view.x_of(1000.), view.header_rects[0].1.center().y);
+    let has_meter = super::color_schemes::shapes(&h).any(|s| {
+        let egui::Shape::Mesh(mesh) = s else { return false };
+        mesh.vertices.iter().any(|v| v.pos.distance(target) < 6. && v.color == egui::Color32::from_white_alpha(235))
+    });
+    assert!(has_meter, "a lane-colored hit still shows volume at 26 px");
+}
+
+#[test]
+fn long_grid_places_a_hit_on_the_marked_beat() {
+    let scratch = Scratch::new("long-step-draw");
+    let mut h = super::harness_with_a_drum_vst_kit(&scratch, "dawsu! - Long steps (Tests) [Test].osu");
+    h.set_render_cursor(false);
+    h.state_mut().drum_ui.setup = false;
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.set_normal_protection(false);
+    h.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Draw);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 6.;
+    for (beats, expected) in [(2, 1000.), (3, 1500.), (4, 2000.), (8, 4000.)] {
+        h.state_mut().app.set_snap_options(true, beats, 1, SnapMode::Grid);
+        h.run_steps(3);
+        let at = super::drums_copy_paste::grid_point(&h, expected - 155., 0.);
+        h.hover_at(at);
+        h.run_steps(2);
+        super::zoom_sliders::click(&mut h, at);
+        h.run_steps(3);
+        assert!(h.state().lanes.rows[0].hits_ms.contains(&expected), "{beats}/1 missed {expected} ms");
+        h.hover_at(egui::pos2(5., 5.));
+        h.run_steps(3);
+        super::project_file::shoot(&mut h, &format!("long-{beats}"));
+    }
+}
+
+#[test]
+fn snapped_diamond_and_grid_share_the_exact_pixel_column() {
+    let _palette = super::palette_lock();
+    let (_scratch, mut h) = opened("diamond-center");
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().app.update_preferences(|p| p.object_lines = false);
+    let mut offsets = Vec::new();
+    for scale in [1., 1.25, 1.5, 2.] {
+        h.set_pixels_per_point(scale);
+        h.step();
+        h.set_size(super::DEFAULT_SIZE);
+        h.run_steps(3);
+        assert_eq!(h.ctx.pixels_per_point(), scale);
+        for start in [0., 0.8, 1.9] {
+            h.state_mut().view.start_ms = start;
+            h.state_mut().view.ms_per_px = 3.2;
+            h.run_steps(3);
+            if start == 0. {
+                super::project_file::shoot(&mut h, &format!("centering-{scale}"));
+            }
+            let view = &h.state().view;
+            let x = view.drop_geom.time_left + view.x_of(1000.);
+            let p = crate::grid::editor_palette(&crate::theme::palette());
+            let line = super::color_schemes::shapes(&h)
+                .find_map(|s| match s {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.color == p.grid_beat && (points[0].x - x).abs() < 2. && points[1].y - points[0].y > 60. =>
+                    {
+                        let mut x = points[0].x;
+                        stroke.round_center_to_pixel(scale, &mut x);
+                        Some(x)
+                    }
+                    _ => None,
+                })
+                .expect("beat at 1000 ms");
+            let center = super::color_schemes::shapes(&h)
+                .find_map(|s| {
+                    let egui::Shape::Mesh(mesh) = s else { return None };
+                    mesh.vertices.windows(4).find_map(|v| {
+                        let tip = v[0].pos;
+                        ((tip.x - x).abs() < 2.
+                            && v.iter().all(|v| v.color == egui::Color32::BLACK)
+                            && v[2].pos.x == tip.x
+                            && v[2].pos.y > tip.y + 10.
+                            && v[1].pos.x > tip.x
+                            && v[3].pos.x < tip.x)
+                            .then_some(tip.x)
+                    })
+                })
+                .expect("black outline of the hit at 1000 ms");
+            if (center - line).abs() > 0.001 {
+                offsets.push((scale, start, (center - line) * h.ctx.pixels_per_point()));
+            }
+        }
+    }
+    assert!(offsets.is_empty(), "scale, viewport start, miss in pixels: {offsets:?}");
+}
+
+#[test]
+fn kittest_long_snap_presets_keep_mode_and_snap_off() {
+    let (_scratch, mut h) = opened("kittest-long-snap-menu");
+    h.state_mut().app.set_snap_options(false, 1, 4, SnapMode::GridRelative);
+    h.run_steps(3);
+    open_grid_options(&mut h);
+    for beats in [2, 3, 4, 6, 8, 12, 16] {
+        assert!(h.query_by_label(&format!("{beats}/1")).is_none());
+    }
+    for (beats, label) in [(2, "½ Bar"), (4, "Whole Bar")] {
+        h.get_by_label(label).click();
+        h.run_steps(1);
+        h.hover_at(egui::pos2(5., 5.));
+        h.run_steps(3);
+        let c = &h.state().app.document().unwrap().composer;
+        assert_eq!((c.spacing.beats(), c.spacing.divisions()), (beats, 1));
+        assert_eq!((c.snap_enabled, c.snap_mode), (false, SnapMode::GridRelative));
+        assert!(h.query_by_label(&format!("Snap {label}")).is_some());
+        super::project_file::shoot(&mut h, &format!("snap-{beats}-beats"));
+    }
+    set_mode(&mut h, SnapMode::Objects);
+    assert!(disabled(&h, "½ Bar"));
+    assert!(disabled(&h, "Whole Bar"));
+}
+
+#[test]
+fn long_snap_steps_on_wheel_and_slider_arrows() {
+    let (_scratch, mut h) = opened("kittest-long-snap-steps");
+    for keyboard in [false, true] {
+        h.state_mut().app.set_snap_options(false, 1, 2, SnapMode::GridRelative);
+        h.run_steps(3);
+        if keyboard {
+            h.get_by_label("Snap divisor").focus();
+            h.run_steps(2);
+        }
+        for finer in [false, true] {
+            let steps = if finer { &[(2, 1), (1, 1), (1, 2)][..] } else { &[(1, 1), (2, 1), (4, 1), (4, 1)][..] };
+            for &expected in steps {
+                if keyboard {
+                    h.key_press(if finer { egui::Key::ArrowRight } else { egui::Key::ArrowLeft });
+                    h.run_steps(2);
+                } else {
+                    wheel(&mut h, if finer { 1.0 } else { -1.0 }, egui::Modifiers::ALT);
+                }
+                let c = &h.state().app.document().unwrap().composer;
+                assert_eq!((c.spacing.beats(), c.spacing.divisions()), expected, "keyboard={keyboard}, finer={finer}");
+                assert_eq!((c.snap_enabled, c.snap_mode), (false, SnapMode::GridRelative));
+            }
+        }
+    }
+}
+
 /// Objects mode: mouse-wheel playhead scrolling snaps strictly from hit object to hit object.
 #[test]
 fn objects_mode_playhead_wheel_scroll_snaps_between_objects() {

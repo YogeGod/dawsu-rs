@@ -221,7 +221,9 @@ fn drums_with_inline_kit(
     };
     let kit_painter = ui.painter_at(kit_rect.expand(1.0));
     kit_painter.rect(kit_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), kit_bg, kit_stroke, StrokeKind::Inside);
-    if let Some(tex) = crate::chrome::icon(ui.ctx(), "Package") {
+    if app.drum_kit_busy() {
+        egui::Spinner::new().color(kit_ink).paint_at(ui, kit_rect.shrink(2.));
+    } else if let Some(tex) = crate::chrome::icon(ui.ctx(), "Package") {
         let r = Rect::from_center_size(kit_rect.center(), vec2(KIT_ICON_PX, KIT_ICON_PX));
         kit_painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), kit_ink);
     }
@@ -230,9 +232,11 @@ fn drums_with_inline_kit(
     let drums_clicked = drums_resp.on_hover_text(hint).clicked();
 
     kit_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Kit ▾"));
-    let kit_resp = kit_resp.on_hover_text("Kit actions (Drum Map Setup, Rebuild, Hitsound Pack)");
+    let kit_resp = kit_resp.on_hover_text("Save or open a Drum Kit, set up rows and manage instruments");
     egui::Popup::menu(&kit_resp).show(|ui| {
         crate::theme::menu(ui);
+        state.kits.menu(ui, app, drums, kit_resp.clicked());
+        ui.separator();
         if has_drum_vst {
             if ui.button("Rebuild from instrument…").clicked() {
                 state.open_rebuild_dialog(app, drums);

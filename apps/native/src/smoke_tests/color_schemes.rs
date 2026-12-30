@@ -45,6 +45,161 @@ fn open(scratch: &Scratch) -> Harness<'static, Native> {
     harness
 }
 
+#[test]
+fn stable_snap_colors_are_opt_in_and_follow_drums_and_hitsounds_after_restart() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("stable-grid-ink");
+    let path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "Test - Snap colors [Hitsounds].osu");
+    let open = || {
+        let mut h = build_harness_for(Application::headless_persistent(scratch.path("data")), DEFAULT_SIZE);
+        open_copied_map(&mut h, path.clone());
+        h.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+        h.state_mut().view.start_ms = 0.;
+        h.state_mut().view.ms_per_px = 2.;
+        h.run_steps(3);
+        h
+    };
+    let mut h = open();
+    let red = Color32::from_rgb(255, 80, 88);
+    let blue = Color32::from_rgb(82, 154, 255);
+    let colored = |h: &Harness<'_, Native>, ink: Color32, ruler: bool| {
+        shapes(h).any(|s| {
+            matches!(s,
+        Shape::LineSegment{points, stroke} if points[0].x == points[1].x && stroke.color == ink
+            && (points[1].y - points[0].y < 30.) == ruler)
+        })
+    };
+    assert!(!colored(&h, red, true));
+    h.state_mut().prefs.show_tab("colours");
+    h.run_steps(3);
+    h.get_by_label("osu!stable snap colors").click();
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "stable-settings");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().prefs.open);
+    assert!(colored(&h, red, true));
+    assert!(!h.state().app.is_dirty());
+    drop(h);
+    let mut h = open();
+    for mode in ["Hitsounds", "Drums"] {
+        if mode == "Drums" {
+            h.get_by_label("Drums").click();
+            h.run_steps(3);
+            settle_jobs(&mut h, "entering Drums");
+        }
+        for ink in [blue, red] {
+            assert!(colored(&h, ink, true), "{mode} ruler");
+            assert!(colored(&h, ink.gamma_multiply(0.16), false), "{mode} lanes");
+        }
+        super::project_file::shoot(&mut h, &format!("stable-{mode}"));
+    }
+    h.state_mut().app.set_snap_options(true, 1, 6, dawsu_editor::tempo::SnapMode::Grid);
+    h.run_steps(3);
+    assert!(colored(&h, Color32::from_rgb(225, 106, 255), true));
+    assert!(colored(&h, Color32::from_rgb(185, 124, 218), true));
+    assert!(!colored(&h, blue, true));
+    super::project_file::shoot(&mut h, "stable-triplets");
+    h.state_mut().app.set_snap_options(true, 1, 6, dawsu_editor::tempo::SnapMode::Objects);
+    h.run_steps(3);
+    assert!(!colored(&h, red, true) && !colored(&h, red.gamma_multiply(0.16), false));
+}
+
+#[test]
+fn editor_playhead_reads_against_the_actual_saturated_background() {
+    let mut cfg = ColorConfig::default();
+    cfg.rows.insert("gridBg".into(), Hsb { h: 0., s: 0.8, b: 1. });
+    let p = native_palette(&cfg);
+    let ink = crate::timeline_ux::playhead_ink(&p);
+    assert!(contrast32(ink, p.grid_bg) >= 4.5, "{ink:?} on {:?}", p.grid_bg);
+}
+
+#[test]
+fn piano_draw_preview_stays_visible_on_a_white_grid() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("editor-grid-preview-ink");
+    let (_, mut h) = super::zoom_sliders::opened(&scratch);
+    let _restore = Restore(h.ctx.clone(), theme::palette());
+    h.state_mut().open_keysounds_mode();
+    h.run_steps(3);
+    let n = h.state_mut();
+    n.roll.run(&mut n.app, crate::roll::Ask::AddTrack);
+    n.roll.tool = crate::tools::KeysoundTool::Draw;
+    let mut cfg = ColorConfig::default();
+    cfg.rows.insert("gridBg".into(), crate::schemes::hex_to_hsb("#ffffff"));
+    let p = native_palette(&cfg);
+    theme::set_palette(&h.ctx, p);
+    h.set_render_cursor(false);
+    h.run_steps(3);
+    let g = h.state().view.drop_geom;
+    let at = egui::pos2((g.time_left + g.timeline.right()) / 2., g.timeline.top() + g.timeline.height() * 0.6);
+    h.hover_at(at);
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "roll-white");
+    let edge = shapes(&h)
+        .find_map(|s| match s {
+            Shape::Rect(r) if r.fill == Color32::TRANSPARENT && r.stroke.width == 1. && r.rect.height() < 45. && r.rect.expand(12.).contains(at) => {
+                Some(r.stroke.color)
+            }
+            _ => None,
+        })
+        .expect("Draw shows a note outline under the pointer");
+    assert!(contrast32(p.grid_bg.blend(edge), p.grid_bg) >= 3., "Draw preview {edge:?} on white");
+}
+
+#[test]
+fn editor_grid_preview_tracks_the_same_ink_as_the_lanes() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("editor-grid-preview");
+    let (_, mut h) = super::zoom_sliders::opened(&scratch);
+    let _restore = Restore(h.ctx.clone(), theme::palette());
+    h.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.ms_per_px = 3.2;
+    h.state_mut().view.start_ms = 1150.;
+    h.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Draw);
+    let mut cfg = ColorConfig::default();
+    let mut last = None;
+    for (name, bg, line) in [
+        ("dark", None, None),
+        ("grey", Some("#777777"), None),
+        ("light", Some("#bbbbbb"), None),
+        ("white", Some("#ffffff"), None),
+        ("custom", Some("#bbbbbb"), Some("#555555")),
+        ("blue", Some("#1f3341"), Some("#69b9e8")),
+    ] {
+        for (key, hex) in [("gridBg", bg), ("gridLines", line)] {
+            if let Some(hex) = hex {
+                cfg.rows.insert(key.into(), crate::schemes::hex_to_hsb(hex));
+            }
+        }
+        let palette = native_palette(&cfg);
+        theme::set_palette(&h.ctx, palette);
+        h.run_steps(3);
+        let editor = crate::grid::editor_palette(&palette);
+        assert_ne!(last, Some(editor.grid_sub));
+        last = Some(editor.grid_sub);
+        for color in [editor.grid_sub, editor.grid_beat, editor.grid_bar] {
+            assert!(
+                shapes(&h).any(|s| matches!(s,Shape::LineSegment{points,stroke} if stroke.color==color && points[1].y-points[0].y>80.)),
+                "{name}: missing {color:?}"
+            );
+        }
+        super::project_file::shoot(&mut h, &format!("grid-{name}"));
+    }
+    crate::schemes::write_in(h.state().app.data_root(), &cfg).unwrap();
+    h.state_mut().prefs.show_tab("colours");
+    h.run_steps(3);
+    let editor = crate::grid::editor_palette(&native_palette(&cfg));
+    for color in [editor.grid_sub, editor.grid_beat, editor.grid_bar] {
+        assert!(
+            shapes(&h).any(|s| matches!(s,Shape::LineSegment{points,stroke} if stroke.color==color && (points[1].y-points[0].y-66.).abs()<0.1)),
+            "preview missing {color:?}"
+        );
+    }
+    super::project_file::shoot(&mut h, "grid-preferences");
+}
+
 pub(super) fn shapes<'a>(harness: &'a Harness<'_, Native>) -> impl Iterator<Item = &'a Shape> {
     fn flat<'a>(shape: &'a Shape, out: &mut Vec<&'a Shape>) {
         match shape {
@@ -311,4 +466,43 @@ fn a_silent_lane_looks_different_in_the_mixer_in_every_scheme() {
             assert!(contrast32(*on, *off) >= 1.3, "{scheme}: {name} {on:?} and {off:?}, {:.2}:1", contrast32(*on, *off));
         }
     }
+}
+
+#[test]
+fn external_lane_meters_are_visible_on_a_white_grid() {
+    let _palette = palette_lock();
+    let scratch = Scratch::new("light-lane-meter");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    finish_opening(&mut h);
+    let _restore = Restore(h.ctx.clone(), theme::palette());
+    let mut cfg = ColorConfig::default();
+    cfg.rows.insert("gridBg".into(), crate::schemes::hex_to_hsb("#ffffff"));
+    let p = native_palette(&cfg);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 4.;
+    super::click_submenu_item(&mut h, "View", "Note colors", "Lane color");
+    theme::set_palette(&h.ctx, p);
+    h.hover_at(egui::pos2(5., 5.));
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "light-lane-meter");
+    let g = h.state().view.drop_geom;
+    let fills: Vec<_> = shapes(&h)
+        .filter_map(|s| match s {
+            Shape::Rect(r)
+                if g.outer.contains(r.rect.center())
+                    && r.rect.left() >= g.time_left
+                    && r.rect.height() == crate::event_color::VOLUME_METER_H
+                    && r.rect.width() <= crate::event_color::VOLUME_METER_W
+                    && r.fill.a() == 235 =>
+            {
+                Some(r.fill)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!fills.is_empty());
+    assert!(fills.iter().all(|ink| contrast32(*ink, p.grid_bg) >= 3.0), "{fills:?}");
 }

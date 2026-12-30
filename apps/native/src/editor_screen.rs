@@ -52,6 +52,15 @@ impl Native {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
+        let grid = self.view.drop_geom;
+        let zone = if zone == "timeline"
+            && pointer.is_some_and(|p| {
+                (grid.time_left..=grid.outer.right()).contains(&p.x) && (grid.timeline.top()..grid.timeline.top() + crate::timeline::RULER_H).contains(&p.y)
+            }) {
+            "ruler"
+        } else {
+            zone
+        };
         // Match the top bar.
         let asked = egui::Panel::bottom("status")
             .exact_size(32.0)
@@ -276,8 +285,8 @@ impl Native {
                     mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
                 });
             }
-            // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
-            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + header_w, area.bottom()));
+            let top = area.bottom() - self.view.sizes.overview_height(area.height());
+            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), top), egui::pos2(area.left() + header_w, area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(width_px) * self.view.ms_per_px);
@@ -329,10 +338,10 @@ impl Native {
                         }
                     }
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
-                    timeline::Action::Snap(divisor) => {
+                    timeline::Action::Snap(beats, divisor) => {
                         // The wheel keeps snap on or off and its mode.
                         if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
-                            self.app.set_snap_options(on, 1, divisor, mode);
+                            self.app.set_snap_options(on, beats, divisor, mode);
                         }
                     }
                     timeline::Action::Command(id) => self.app.command(id),

@@ -98,6 +98,20 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 - While a volume curve is on, the curve sets the volumes and only your sounds stay.
 - **Revert mapset to original…** starts over: the next export counts as the first one. It does too when a guest mapper sends a version with other objects. After you rename a difficulty or move the mapset folder, dawsu! still knows your changes, unless you also changed much of it in osu!.
 
+### Only a part of the song
+
+1. Drag left to right on the top strip of the ruler, for example from 1:10 to 1:20.
+2. Open **Export…** and pick **Cycle range only** next to **Hits from**. The window shows both times.
+3. Check the difficulties and press Export.
+
+- The hit at the left marker is included. The hit at the right marker belongs to the next part. Everything outside keeps its sound, and the song and the maps keep their full length.
+- The loop does not have to be on. When the markers are reversed (a skip) or less than 10 ms apart, there is no range to export and the window says so. It never exports the whole song instead.
+- Moving a marker starts a new check.
+- **New hitsound difficulty**, slider ticks, the Shared Base volume curve and moving old or unused files out work only with **Whole song**.
+- If a part cannot be exported without changing a sound outside it, Export says why and leaves the file alone.
+- The window opens with **Whole song** every time. Switching back to it restores the choices you had before picking the cycle. Export at every save keeps those choices too. **Silent hitnormals** shows the setting from the Save menu and is locked here because it affects every map.
+- If you have only exported sections to a difficulty, you may still see the first-export warning. That gives you the chance to keep sounds in the rest of the map when you export the whole song.
+
 ### Where it goes
 
 - **Save as → .osu files** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
@@ -131,6 +145,22 @@ Before anything is written, dawsu! reads its own output back and compares it wit
 
 > [!NOTE]
 > **Before you upload:** If you hitsounded in a temporary `[Hitsounds]` difficulty, move its `.osu` out of the mapset folder before submitting (keep a copy if you want to edit hitsounds later) — Mapset Verifier flags leftover hitsound difficulties.
+
+---
+
+## 3. Copy hits into another difficulty
+
+Use this for a few hits instead of a whole export.
+
+1. Select the hits, for example in `[Hitsounds]`, and press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+2. Open another difficulty of the same mapset with the same song.
+3. Press <kbd>Ctrl</kbd>+<kbd>V</kbd>. The hits land at the time they had in the song, wherever the playhead is.
+
+- Sounds, the volume of each hit, colors and drum strikes come along. Paste adds hitsounds, never circles or sliders.
+- When the same sound is already on a lane at that time, the hit that is there stays.
+- A sound that this difficulty cannot play the same way is left out, and dawsu! names it.
+- One Undo takes the whole paste back. The difficulty you copied from does not change.
+- Inside one difficulty, paste starts at the playhead as before.
 
 ---
 

@@ -86,6 +86,7 @@ impl Set {
                     pending: pending::Pending::for_mapset(&self.data(), &self.root),
                     hit_files: BTreeSet::new(),
                     undo_files: BTreeSet::new(),
+                    saved_kit: Vec::new(),
                     can_list: true,
                     presence,
                     opens: 0,

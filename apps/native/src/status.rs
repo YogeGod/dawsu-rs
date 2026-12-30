@@ -46,16 +46,24 @@ pub(crate) struct SourceCounts {
 /// Count the same nonempty moments as Export, once per edit. Separate objects at the same
 /// time are separate moments. A stack of sounds on one object is still one moment.
 pub(crate) fn source_counts(ctx: &egui::Context, app: &Application) -> SourceCounts {
+    source_counts_in(ctx, app, None)
+}
+
+/// [`source_counts`] of the hits from the first time up to the second, or of all.
+pub(crate) fn source_counts_in(ctx: &egui::Context, app: &Application, range: Option<(f64, f64)>) -> SourceCounts {
+    type Counted = (u64, u64, Option<(f64, f64)>);
     let Some(doc) = app.document() else { return SourceCounts::default() };
-    let id = egui::Id::unique("source-sound-counts");
-    let key = (app.document_generation(), doc.composer.history.version());
-    if let Some((cached, counts)) = ctx.data(|d| d.get_temp::<((u64, u64), SourceCounts)>(id))
+    // The status bar shows all of them beside a window that shows a part.
+    let id = egui::Id::unique(("source-sound-counts", range.is_some()));
+    let key: Counted = (app.document_generation(), doc.composer.history.version(), range);
+    if let Some((cached, counts)) = ctx.data(|d| d.get_temp::<(Counted, SourceCounts)>(id))
         && cached == key
     {
         return counts;
     }
     let mut counts = SourceCounts::default();
-    for moment in doc.composer.hitsounds().moments() {
+    let inside = |ms: f64| range.is_none_or(|range| dawsu_hitsounding::copy::range::in_range(range, ms));
+    for moment in doc.composer.hitsounds().moments().iter().filter(|moment| inside(moment.time().ms())) {
         let sounds = moment.hits().count();
         counts.sounds += sounds;
         counts.moments += usize::from(sounds > 0);
@@ -387,7 +395,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.command("nextProblem");
                     }
                 }
-                if busy && ui.button("Cancel job").clicked() {
+                if busy && !matches!(app.status(), "Finishing Drum Kit…" | "Redoing Drum Kit…") && ui.button("Cancel job").clicked() {
                     app.cancel_job();
                 }
                 let warnings = app.warnings();

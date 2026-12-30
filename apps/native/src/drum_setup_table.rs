@@ -79,7 +79,15 @@ pub(crate) fn right_sound_table(
             state.setup_ui.row_rects.clear();
             state.setup_ui.grip_rects.clear();
             state.setup_ui.color_rects.clear();
-            let scroll_h = (height - if state.setup_ui.selected_rows.len() > 1 { 108.0 } else { 74.0 }).max(160.0);
+            // Reserve the extra rows of wrapped actions so the kit menu and Done stay in view.
+            let wrap = if table_w < 360. {
+                76.
+            } else if table_w < 610. {
+                38.
+            } else {
+                0.
+            };
+            let scroll_h = (height - wrap - if state.setup_ui.selected_rows.len() > 1 { 108.0 } else { 74.0 }).max(160.0);
             let scroll_resp = egui::ScrollArea::vertical().id_salt("drum-setup-table-v").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
                 for (row, colour) in view.rows.iter().zip(&colours) {

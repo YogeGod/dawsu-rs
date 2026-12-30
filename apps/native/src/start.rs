@@ -25,6 +25,7 @@ mod list;
 mod open_song;
 mod panel;
 mod pick;
+mod project_offer;
 mod recent;
 mod setup;
 mod song;
@@ -108,6 +109,7 @@ pub struct Start {
     /// Open from osu! was clicked: `Native::poll_osu_link` finds the map on its worker.
     open_from_osu: bool,
     practice_tried: bool,
+    offer: project_offer::ProjectOffer,
     filters: Filters,
     /// The star range while a slider is dragged.
     stars_held: Option<(f64, f64)>,
@@ -406,7 +408,10 @@ fn body(
         Some(Act::Open(path)) => ask = Some(Ask::Open(path)),
         Some(Act::Create(reference, starter)) => open_pick(app, start, Pick::Create(reference, starter)),
         Some(Act::CreateDialog(folder)) => start.intake = known_mapset(app, &folder),
-        Some(Act::Restore(id)) => copy_done(app, start, |app| app.restore_recovery(&id)),
+        Some(Act::Restore(id)) => {
+            start.offer.restoring = true;
+            copy_done(app, start, |app| app.restore_recovery(&id));
+        }
         Some(Act::Discard(id)) => copy_done(app, start, |app| app.discard_recovery(&id)),
         Some(Act::Locate(map)) => ask = locate(app, &map).map(Ask::Open),
         Some(Act::Group(title)) => start.filters.wanted_group = title,

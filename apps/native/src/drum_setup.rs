@@ -229,7 +229,7 @@ pub fn show_setup_window(
     let (width, max_height, body_h) = setup_modal_dimensions(screen.size());
     let mut open = true;
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
-    let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
+    let child_open = state.kits.modal() || state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
     drums.track_window_edits(app);
     // Nor behind a message the app shows over this window.
     let on_top = ctx.memory(|m| m.top_modal_layer()).is_none_or(|layer| layer.id == egui::Id::unique("drum-map-setup"));
@@ -252,6 +252,14 @@ pub fn show_setup_window(
             output_selector(ui, app, state);
             ui.add_space(6.0);
             drum_defaults::open_button(ui, &mut state.setup_ui.defaults);
+            let kits = crate::chrome::secondary_button(ui, "Drum Kits ▾", true);
+            if app.drum_kit_busy() {
+                ui.spinner();
+            }
+            egui::Popup::menu(&kits).show(|ui| {
+                crate::theme::menu(ui);
+                state.kits.menu(ui, app, drums, kits.clicked());
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::chrome::secondary_button(ui, "Done", true).clicked() {
                     close_now = true;
@@ -463,7 +471,8 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
         crate::drums::LANE_SAMPLES.to_string()
     };
     ui.label(RichText::new("Output").size(11.5).color(p.muted));
-    crate::controls::combo("drum-setup-output").selected_text(active_label).width(164.0).truncate().show_ui(ui, |ui| {
+    let width = (ui.available_width() - 380.).clamp(96., 164.);
+    crate::controls::combo("drum-setup-output").selected_text(active_label).width(width).truncate().show_ui(ui, |ui| {
         if !state.scanning {
             poll_scan(app, state);
         }

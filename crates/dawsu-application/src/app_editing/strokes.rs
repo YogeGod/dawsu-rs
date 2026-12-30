@@ -107,7 +107,10 @@ impl Application {
                 || doc.slot_overwrite_history.keys().any(crosses)
             {
                 for _ in 0..from.abs_diff(to) {
-                    let result = if from > to { self.undo_with_layout() } else { self.redo_with_layout() };
+                    let result = if from > to { self.undo_with_layout() } else { self.redo_towards(Some(to)) };
+                    if self.jobs.async_jobs.kit_redo.is_some() {
+                        break;
+                    }
                     if let Err(err) = result {
                         self.set_error(Some(err));
                         break;

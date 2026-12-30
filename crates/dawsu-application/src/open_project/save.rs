@@ -81,6 +81,7 @@ impl Application {
         let request = SaveAs {
             target,
             map,
+            kit: self.document().and_then(super::load::KitCopy::from_document),
             checkpoint: self.recovery.checkpoint.clone().filter(|_| self.has_unsaved_edits()),
             keysounds,
             open_keysounds: self.keysounds_elsewhere(),

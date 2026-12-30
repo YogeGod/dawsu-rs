@@ -1,5 +1,6 @@
 //! `Application` Export preview, listening, run, polling, and background worker actions.
 
+use super::cycle;
 use super::slot::{ExportPreview, ExportStatus, PendingManifestCommit, Running};
 use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin};
 use crate::{Application, export_manifest, output};
@@ -82,13 +83,19 @@ impl Application {
         if options.targets.iter().any(|path| !targets.contains(path)) {
             return Err("Export writes only into the other difficulties of this mapset.".into());
         }
+        if let Err(reason) = self.check_range(&options) {
+            self.save_export.export.refuse(reason);
+            self.bump_view_revision();
+            return Err(reason.into());
+        }
         let left_out = targets
             .iter()
             .filter(|path| !options.targets.contains(path))
             .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .collect();
         let silent = self.silent_hitnormals();
-        if let Some(document) = self.doc_session.document.as_mut() {
+        // A range is for this Export only, and so is all that was chosen with it.
+        if let Some(document) = self.doc_session.document.as_mut().filter(|_| options.copy.range.is_none()) {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let silences_all = silent == crate::SilentHitnormals::All;
             let own_choice = document.export_choices.as_ref().filter(|_| silences_all).map(|choices| choices.addition_only_normal);
@@ -116,7 +123,7 @@ impl Application {
                 on_save,
             });
         }
-        let options = silent.export(options);
+        let options = cycle::only_range(silent.export(options));
         self.save_export.export.stop();
         self.save_export.export.preview = None;
         self.save_export.export.problems.clear();
@@ -151,6 +158,7 @@ impl Application {
                 // Merge settings change only what the base difficulty writes; Copy does not use them yet.
                 && (preview.plan.generated.is_none() || d.export_settings == preview.settings)
                 && self.silent_hitnormals().is_in(&preview.options)
+                && self.is_marked(&preview.options)
         })
     }
 
@@ -207,7 +215,7 @@ impl Application {
         let payload = self.manifest_commit(&mut preview.plan, &preview.options, &backups)?;
         let stamp = self.save_export.export.stamp.take().ok_or("The check is out of date. Try again.")?;
         self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
-        self.save_export.export.exported = Some(exported);
+        self.save_export.export.exported = Some((exported, preview.options.copy.range));
         let id = self.save_export.export.begin_write();
         self.save_export.export.direct_from = self.exported_from(id);
         Ok(id)
@@ -221,6 +229,9 @@ impl Application {
         }
         if self.is_stroke_open() {
             return Err("Finish or cancel the current drag before exporting.".into());
+        }
+        if self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && !self.is_marked(&preview.options)) {
+            return Err(cycle::MOVED.into());
         }
         let matches = self.save_export.export.preview.as_ref().is_some_and(|preview| preview.id == preview_id && self.preview_is_current(preview));
         if !matches {
@@ -353,6 +364,7 @@ impl Application {
             return BTreeSet::new();
         };
         let mut keeps = d.pending.taken_names();
+        keeps.extend(d.kit_files_for_cleanup());
         keeps.extend(crate::pending::hit_files(d.composer.hitsounds()));
         keeps.extend(d.composer.history.states().flat_map(crate::pending::hit_files));
         keeps
@@ -388,6 +400,11 @@ impl Application {
         };
         if asked_for != document.path {
             self.save_export.export.error = Some("Another difficulty was opened. Try again.".into());
+            self.bump_view_revision();
+            return;
+        }
+        if let Err(reason) = self.check_range(&options) {
+            self.save_export.export.refuse(reason);
             self.bump_view_revision();
             return;
         }

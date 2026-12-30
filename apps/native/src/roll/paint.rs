@@ -56,7 +56,8 @@ pub(super) fn paint_roll(
     };
 
     // 1. Pitch rows: white/black key and out-of-scale fills, plus horizontal row dividers.
-    painter.rect_filled(area, 0.0, p.chrome);
+    let editor = crate::grid::editor_palette(p);
+    painter.rect_filled(area, 0.0, editor.grid_bg);
     let scale_mask = roll.active_scale_mask();
     let (first, last) = ks::visible_rows(axis);
     for row in first..=last.max(0) as usize {
@@ -67,32 +68,29 @@ pub(super) fn paint_roll(
             painter.rect_filled(
                 Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)),
                 0.0,
-                if outside { p.grid_bg } else { p.panel },
+                if outside { editor.grid_bg.lerp_to_gamma(editor.grid, 0.55) } else { editor.alternate_row },
             );
         }
-        let edge = if pitch % 12 == 0 { Color32::from_white_alpha(30) } else { Color32::from_white_alpha(10) };
+        let edge = if pitch % 12 == 0 { editor.grid } else { editor.grid_sub };
         painter.line_segment([Pos2::new(area.left(), y + roll.row_height - 0.5), Pos2::new(area.right(), y + roll.row_height - 0.5)], Stroke::new(1.0, edge));
     }
 
     // 2. High-contrast vertical Snap-following grid painted AFTER row fills so row shading never hides it.
     let area_painter = painter.with_clip_rect(area);
-    let bar_col = crate::timeline_ux::blend(p.chrome, p.text, 0.30);
-    let beat_col = crate::timeline_ux::blend(p.chrome, p.text, 0.18);
-    let long_snap_col = crate::timeline_ux::blend(p.chrome, p.accent, 0.36);
     for mark in frame.marks {
-        let x = area.left() + mark.x.round() + 0.5;
+        let x = crate::grid::line_center(area.left() + mark.x, area_painter.pixels_per_point());
         if x < area.left() || x > area.right() {
             continue;
         }
         let stroke = match mark.kind {
-            GridKind::Bar | GridKind::EditorBar => Stroke::new(1.25, bar_col),
-            GridKind::LongSnap => Stroke::new(1.25, long_snap_col),
-            GridKind::Beat => Stroke::new(1.0, beat_col),
-            GridKind::Sub(div) => {
+            GridKind::Bar | GridKind::EditorBar | GridKind::LongSnap => Stroke::new(1.25, editor.grid_bar),
+            GridKind::Beat => Stroke::new(1.0, editor.grid_beat),
+            GridKind::Sub(div) if p.editor_grid_ink == Color32::TRANSPARENT => {
+                // Keep the piano roll's divisor cues until a specific grid color is chosen.
                 let tint = crate::grid::snap_colour(div);
-                let weight = if div <= 4 { 0.30 } else { 0.22 };
-                Stroke::new(1.0, crate::timeline_ux::blend(p.chrome, tint, weight))
+                Stroke::new(1.0, editor.grid_sub.lerp_to_gamma(tint, if div <= 4 { 0.18 } else { 0.12 }))
             }
+            GridKind::Sub(_) => Stroke::new(1.0, editor.grid_sub),
         };
         area_painter.vline(x, area.top()..=area.bottom(), stroke);
     }
@@ -221,7 +219,7 @@ pub(super) fn paint_roll(
                 let ghost = Note { start_ms, end_ms: start_ms + (orig.end_ms - orig.start_ms), pitch, velocity: orig.velocity, ..Note::default() };
                 if let Some(b) = rect_of(&ghost) {
                     area_painter.rect_filled(b, 0.0, p.accent.gamma_multiply(0.45));
-                    area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
+                    area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, editor.playhead), egui::StrokeKind::Inside);
                 }
             }
         }
@@ -232,7 +230,7 @@ pub(super) fn paint_roll(
     {
         let next_v = (i32::from(orig.velocity) + *delta).clamp(1, 127);
         let txt = if *delta >= 0 { format!("vel {next_v} (+{delta})") } else { format!("vel {next_v} ({delta})") };
-        area_painter.text(Pos2::new(b.left(), (b.top() - 4.0).max(area.top() + 10.0)), Align2::LEFT_BOTTOM, txt, FontId::proportional(10.0), Color32::WHITE);
+        area_painter.text(Pos2::new(b.left(), (b.top() - 4.0).max(area.top() + 10.0)), Align2::LEFT_BOTTOM, txt, FontId::proportional(10.0), editor.playhead);
     }
 
     // 5c. Active growing Tap Recording preview bars while holding keys during playback.
@@ -240,7 +238,7 @@ pub(super) fn paint_roll(
         let tap_note = Note { start_ms, end_ms, pitch, velocity, ..Note::default() };
         if let Some(b) = rect_of(&tap_note) {
             area_painter.rect_filled(b, 0.0, p.accent.gamma_multiply(0.75));
-            area_painter.rect_stroke(b, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+            area_painter.rect_stroke(b, 0.0, Stroke::new(1.5, editor.playhead), egui::StrokeKind::Inside);
             if roll.row_height >= 11.0 && b.width() >= 22.0 {
                 area_painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(pitch), FontId::proportional(9.0), p.accent_ink);
             }
@@ -288,14 +286,14 @@ pub(super) fn paint_roll(
     if let Some((start, end, pitch)) = landing {
         let ghost = Note { start_ms: start, end_ms: end, pitch, ..Note::default() };
         if let Some(b) = rect_of(&ghost) {
-            area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, Color32::from_white_alpha(217)), egui::StrokeKind::Inside);
+            area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, editor.playhead.gamma_multiply(0.85)), egui::StrokeKind::Inside);
             if roll.row_height >= 11.0 && b.width() >= 22.0 {
                 area_painter.text(
                     Pos2::new(b.left() + 3.0, b.center().y),
                     Align2::LEFT_CENTER,
                     ks::pitch_name(pitch),
                     FontId::proportional(9.0),
-                    Color32::from_white_alpha(217),
+                    editor.playhead,
                 );
             }
         }
@@ -303,6 +301,7 @@ pub(super) fn paint_roll(
     if let Some(track) = track
         && track.notes.is_empty()
     {
-        area_painter.text(area.center(), Align2::CENTER_CENTER, ks::empty_roll_hint(&track.name, frame.draw_key), FontId::proportional(13.0), p.muted);
+        let hint = crate::schemes::text_on(p.muted, editor.grid_bg);
+        area_painter.text(area.center(), Align2::CENTER_CENTER, ks::empty_roll_hint(&track.name, frame.draw_key), FontId::proportional(13.0), hint);
     }
 }
