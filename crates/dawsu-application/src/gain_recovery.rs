@@ -154,13 +154,15 @@ impl Recovery {
     }
 
     /// Only attribute a mix to sources recorded for this exact map revision.
-    pub(crate) fn layers(&self, digest: &str) -> impl Iterator<Item = (f64, &str, &str, &[Voice])> {
+    pub(crate) fn layers(&self, digest: &str) -> impl Iterator<Item = (f64, f64, &Voice, &[Voice])> {
         self.for_digest(digest).into_iter().flat_map(|revision| &revision.moments).flat_map(|moment| {
-            moment
-                .sources
-                .iter()
-                .filter(move |v| !moment.output.iter().any(|out| out.digest == v.digest))
-                .map(move |v| (f64::from_bits(moment.time_bits), v.lane.as_str(), v.digest.as_str(), moment.output.as_slice()))
+            let rendered = f64::from_bits(moment.time_bits);
+            let authored = f64::from_bits(moment.authored_time_bits.unwrap_or(moment.time_bits));
+            let flat = moment.sources.iter().map(move |voice| (authored, voice));
+            let split = moment.source_moments.iter().flat_map(|group| group.voices.iter().map(move |voice| (f64::from_bits(group.time_bits), voice)));
+            flat.chain(split)
+                .filter(move |(_, v)| !v.skin && !moment.output.iter().any(|out| out.digest == v.digest))
+                .map(move |(time, voice)| (rendered, time, voice, moment.output.as_slice()))
         })
     }
 
@@ -204,6 +206,7 @@ impl Recovery {
     pub(super) fn keep_split_mixes(
         &self,
         input: &RevisionInput<'_>,
+        mixes: &crate::mixes::MixFiles,
         target: &mut Hitsounds,
         problems: &mut Vec<dawsu_hitsounding::SaveProblem>,
     ) -> Result<(), String> {
@@ -219,13 +222,26 @@ impl Recovery {
         let mut kept = BTreeMap::new();
         'groups: for saved in previous.moments.iter().filter(|s| !s.source_moments.is_empty()) {
             let Some(object) = objects.get(saved.object) else { continue };
-            if !owned.contains(&object.line()) || !saved.source_moments.iter().flat_map(|m| &m.voices).any(|voice| voice.skin) {
+            // A restored named layer can also carry gain compensation in the numbered WAV.
+            // Rebuilding it with ordinary volume ratios on a later save would undo that gain.
+            if !owned.contains(&object.line())
+                || !saved
+                    .source_moments
+                    .iter()
+                    .flat_map(|m| &m.voices)
+                    .any(|voice| voice.skin || matches!(lane_identity(&voice.lane), Some(SampleIdentity::File(_))))
+            {
                 continue;
             }
             let time = dawsu_foundation::SongTime::from_ms(f64::from_bits(saved.time_bits));
             let at = dawsu_hitsounding::hs::hs_group_time(base, time);
             let (Some(&line), Some(members)) = (circles.get(&at), groups.get(&at)) else { continue };
-            if members.len() != saved.source_moments.len() || saved.output.is_empty() || saved.output.iter().any(|v| v.skin) {
+            // A removed trigger leaves no variant in the new input to reveal the previous cut.
+            if mixes.previous_cuts.contains_key(&line)
+                || members.len() != saved.source_moments.len()
+                || saved.output.is_empty()
+                || saved.output.iter().any(|v| v.skin)
+            {
                 continue;
             }
             for (&id, old) in members.iter().zip(&saved.source_moments) {

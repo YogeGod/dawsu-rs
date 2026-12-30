@@ -237,6 +237,7 @@ impl Application {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
         self.editor_view.hit_tail = None;
+        self.editor_view.cutoff = None;
         self.close_sample_editor();
         self.jobs.song_cancel.store(true, Ordering::Relaxed);
         self.jobs.song_job = None;

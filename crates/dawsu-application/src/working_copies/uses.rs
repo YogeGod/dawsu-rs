@@ -50,13 +50,24 @@ pub(super) fn find(files: &mut Files<'_>, info: &Summary, map: &OsuFile, source:
                 }
             }
             _ => {
+                check(files.cancel)?;
                 missing.insert(name.clone());
             }
         }
     }
     for name in info.names.iter().filter(|n| audio(n)) {
         check(files.cancel)?;
-        if files.matches_audio(name, bytes).map_err(|e| format!("{name} · {e}"))? {
+        let matches = match files.matches_audio(name, bytes) {
+            Ok(matches) => matches,
+            Err(_) => {
+                check(files.cancel)?;
+                if same_name(name) {
+                    missing.insert(name.clone());
+                }
+                continue;
+            }
+        };
+        if matches {
             if staged.contains_key(&name.to_lowercase()) {
                 note(row, "Exported file · replaced in draft", name, None);
             } else {
@@ -122,28 +133,37 @@ pub(super) fn find(files: &mut Files<'_>, info: &Summary, map: &OsuFile, source:
     }
     if let Some(recovery) = info.session.as_ref().and_then(|s| s.gain_recovery.as_ref()) {
         let revision = row.map_digest.clone();
-        for (time, key, digest, outputs) in recovery.layers(&revision) {
-            if digest != row.source_digest {
+        let mut digests = BTreeMap::new();
+        for (rendered, time, voice, outputs) in recovery.layers(&revision) {
+            check(files.cancel)?;
+            if voice.digest != row.source_digest {
                 continue;
             }
-            let Some(name) = lane_name(key) else {
-                note(row, "Unverified layer", key, None);
+            let Some(name) = lane_name(&voice.lane) else {
+                note(row, "Unverified layer", &voice.lane, None);
                 continue;
             };
-            let mut valid = !outputs.is_empty();
+            // The map plays a rounded circle. The editor restores each voice at its own time.
+            let group = |ms| dawsu_hitsounding::hs::hs_group_time(map, dawsu_foundation::SongTime::from_ms(ms));
+            let mut valid = !outputs.is_empty() && (time - rendered).abs() <= 0.5 && group(time) == group(rendered);
             for out in outputs {
                 let Some(file) = lane_name(&out.lane) else {
                     valid = false;
                     break;
                 };
-                if !cues.iter().any(|cue| cue.time().ms().to_bits() == time.to_bits() && matches!(cue.sample(), SampleIdentity::File(played) if *played==file))
+                if !cues
+                    .iter()
+                    .any(|cue| cue.time().ms().to_bits() == rendered.to_bits() && matches!(cue.sample(), SampleIdentity::File(played) if *played==file))
                 {
                     valid = false;
                     break;
                 }
-                let kept = staged.get(&file.to_lowercase());
-                let content = files.read(kept.unwrap_or(&file), AUDIO, kept.is_some())?;
-                valid &= sha256_hex(&content) == out.digest;
+                let digest = digests.entry(file.clone()).or_insert_with(|| {
+                    let kept = staged.get(&file.to_lowercase());
+                    files.read(kept.unwrap_or(&file), AUDIO, kept.is_some()).ok().map(|content| sha256_hex(&content))
+                });
+                check(files.cancel)?;
+                valid &= digest.as_ref() == Some(&out.digest);
             }
             if valid && matched.contains(&name) { add(&name, "Layer in mix", time) } else { note(row, "Unverified layer", &name, None) }
         }

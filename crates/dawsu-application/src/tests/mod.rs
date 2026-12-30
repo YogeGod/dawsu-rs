@@ -35,6 +35,8 @@ mod paste_between_difficulties;
 mod pointer_drag;
 mod problem_cursor;
 mod project_workflow;
+mod review406_short_cuts;
+mod review406_split;
 
 // Only armed in the isolated save-interruption child process.
 static STOP_SAVE_AT: std::sync::OnceLock<String> = std::sync::OnceLock::new();

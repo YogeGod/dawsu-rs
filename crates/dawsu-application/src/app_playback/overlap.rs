@@ -88,13 +88,11 @@ impl Application {
     pub fn nearby_mix_hits(&self, ms: f64) -> Vec<MixHit> {
         let Some(doc) = self.document() else { return vec![] };
         let moments = doc.composer.hitsounds().moments();
-        let start = moments.partition_point(|m| m.time().ms() < ms - 80.);
-        moments
+        let mut order = self.editor_view.moment_order.lock().unwrap();
+        order
+            .window(doc, self.document_generation(), ms - 80., ms + 40.)
             .iter()
-            .enumerate()
-            .skip(start)
-            .take_while(|(_, m)| m.time().ms() <= ms + 40.)
-            .flat_map(|(moment, m)| m.hits().map(move |lane| HitKey { moment, lane: lane.clone() }))
+            .flat_map(|&moment| moments[moment].hits().map(move |lane| HitKey { moment, lane: lane.clone() }))
             .filter_map(|k| self.mix_hit(k))
             .take(12)
             .collect()
@@ -172,3 +170,6 @@ pub fn measure_test_loop(samples: Vec<f32>, rate: u32, left: f64, right: f64) ->
     }
     pass
 }
+
+#[cfg(test)]
+mod tests;

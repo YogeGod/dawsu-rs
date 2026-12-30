@@ -234,7 +234,7 @@ impl Application {
                 let _ = tx.send(Ok(Done::Play(clip)));
                 return Ok(());
             }
-            let bytes = dawsu_export::mixdown::encode_sample_wav32f(&clip.samples, clip.sample_rate, clip.channels)?;
+            let bytes = crate::choke_bake::encode_cut(&clip.samples, clip.sample_rate, clip.channels)?;
             let root = input.path.parent().ok_or("Missing mapset folder.")?;
             let before = pending.clone();
             let file = pending.add(&name, &bytes)?;

@@ -195,3 +195,105 @@ fn mapper_03b_picker_omits_hidden_outputs_but_preserves_authored_hits_and_saved_
     assert!(app.cutoff_draft().unwrap().problem.is_some());
     app.remove_cutoff_rule().unwrap();
 }
+
+fn undo_named_cut(scratch: &dawsu_test_support::Scratch) -> (Application, String) {
+    fs::create_dir(scratch.path("mapset")).unwrap();
+    fs::write(scratch.path("mapset/hat.wav"), dawsu_test_support::wav16(48_000, 1, &[8192; 4800])).unwrap();
+    let map = crate::tests::sample_osu("Hats", &["256,192,1000,1,0,0:0:0:65:hat.wav"]);
+    let (mut app, _) = crate::tests::open_text(scratch, "mapset/hats.osu", &map);
+    until(&mut app, "named sample loaded", |app| !app.has_active_background_jobs());
+    let lane = SampleIdentity::File("hat.wav".into());
+    app.set_lane_gain(lane.clone(), 0.5);
+    app.select_hit(HitKey { moment: 0, lane: lane.clone() }, false);
+    app.open_hit_tail().unwrap();
+    finish(&mut app).unwrap();
+    let name = app.hit_tail().unwrap().name().to_owned();
+    app.render_hit_tail(true).unwrap();
+    finish(&mut app).unwrap();
+    assert_eq!(app.lane_gain(&SampleIdentity::File(name.clone())), 0.5);
+    app.go_to_history(0);
+    until(&mut app, "cut claim released", |app| !app.document().unwrap().pending.checked_claimed_names().unwrap().contains(&name));
+    assert_eq!(app.lane_gain(&lane), 0.5);
+    (app, name)
+}
+
+#[test]
+fn review406_named_cut_fader_follows_undo_and_redo() {
+    let scratch = dawsu_test_support::Scratch::new("cut-fader-history");
+    let (mut app, name) = undo_named_cut(&scratch);
+    let cut = SampleIdentity::File(name);
+    assert_eq!(app.lane_gain(&cut), 1.0);
+    app.go_to_history(1);
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    assert_eq!(app.lane_gain(&cut), 0.5);
+    assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&cut));
+}
+
+#[test]
+fn review406_named_cut_can_reuse_released_name_after_undo() {
+    let scratch = dawsu_test_support::Scratch::new("cut-fader-reuse");
+    let (mut app, name) = undo_named_cut(&scratch);
+    app.open_hit_tail().unwrap();
+    finish(&mut app).unwrap();
+    assert_eq!(app.hit_tail().unwrap().name(), name);
+    app.render_hit_tail(true).unwrap();
+    finish(&mut app).unwrap();
+    assert!(app.document().unwrap().pending.get(&name).is_some());
+    assert_eq!(app.lane_gain(&SampleIdentity::File(name)), 0.5);
+}
+
+#[test]
+fn review406_named_cut_keeps_later_mixer_edits_with_their_lanes() {
+    let scratch = dawsu_test_support::Scratch::new("cut-fader-edits");
+    let (mut app, name) = undo_named_cut(&scratch);
+    let source = SampleIdentity::File("hat.wav".into());
+    let cut = SampleIdentity::File(name.clone());
+    app.go_to_history(1);
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    app.set_lane_gain(cut.clone(), 0.75);
+    app.set_lane_gain(source.clone(), 0.25);
+    app.go_to_history(0);
+    until(&mut app, "edited cut claim released", |app| !app.document().unwrap().pending.checked_claimed_names().unwrap().contains(&name));
+    assert_eq!(app.lane_gain(&cut), 1.0);
+    assert_eq!(app.lane_gain(&source), 0.25);
+    app.go_to_history(1);
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    assert_eq!(app.lane_gain(&cut), 0.75);
+    assert_eq!(app.lane_gain(&source), 0.25);
+}
+
+fn open_cutoff_draft(app: &mut Application) {
+    start(app);
+    app.open_cutoff_rules(None).unwrap();
+    until(app, "cutoff preview", |app| {
+        app.poll_cutoff_rules().unwrap();
+        app.cutoff_draft().is_some_and(|draft| !draft.loading())
+    });
+    assert!(app.cutoff_draft().unwrap().problem.is_none());
+}
+
+#[test]
+fn review406_cutoff_draft_closes_on_return_to_start() {
+    let (_scratch, mut app, _) = open_test_map("cutoff-close");
+    open_cutoff_draft(&mut app);
+    app.close_document();
+    assert!(app.document().is_none());
+    assert!(app.cutoff_draft().is_none());
+}
+
+#[test]
+fn review406_cutoff_draft_closes_on_difficulty_switch() {
+    let (_scratch, mut app, path) = open_test_map("cutoff-switch");
+    let sibling = path.with_file_name("hard.osu");
+    fs::write(&sibling, fs::read_to_string(path).unwrap().replace("Version: Normal", "Version: Hard")).unwrap();
+    open_cutoff_draft(&mut app);
+    app.switch_difficulty(sibling, 0.0, 1.0);
+    wait(&mut app);
+    assert_eq!(app.error(), None);
+    assert!(app.document().unwrap().path.ends_with("hard.osu"));
+    assert!(app.cutoff_draft().is_none());
+    app.poll_cutoff_rules().unwrap();
+}

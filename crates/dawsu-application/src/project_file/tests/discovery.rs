@@ -168,3 +168,5 @@ fn mapper_38_rejects_case_duplicate_archive_names() {
     assert!(results.rows.is_empty());
     assert_eq!(results.skipped.len(), 1);
 }
+
+mod skipped;

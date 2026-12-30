@@ -134,6 +134,12 @@ impl Observer {
         self.waiting = self.active;
         self.active = false;
     }
+    // Navigation breaks lap continuity without changing the mix of a finished lap.
+    pub fn interrupt(&mut self) {
+        if self.active || self.waiting {
+            self.invalidate();
+        }
+    }
     pub fn invalidate(&mut self) {
         self.waiting = false;
         if self.id != 0 {

@@ -185,7 +185,15 @@ impl KeysoundDocument {
         }
         next.assignments.retain(|a| !a.voices.is_empty());
         for (c, voices) in groups {
-            next.assignments.push(Assignment { track_id: id, target: keys[c].clone(), voices, keep_timing, anchor_ms: anchor });
+            if let Some(existing) = next.assignments.iter_mut().find(|a| a.track_id == id && a.target.identity() == keys[c].identity()) {
+                if existing.keep_timing != keep_timing || (keep_timing && anchor < existing.anchor_ms) {
+                    return Err("Select all notes on this key together to change their timing or start the strum earlier.".into());
+                }
+                existing.anchor_ms = existing.anchor_ms.min(anchor);
+                existing.voices.extend(voices);
+            } else {
+                next.assignments.push(Assignment { track_id: id, target: keys[c].clone(), voices, keep_timing, anchor_ms: anchor });
+            }
         }
         next.validate_performance(map)?;
         *self = next;
@@ -225,8 +233,8 @@ impl KeysoundDocument {
         let mut claimed = HashSet::new();
         let solo = self.tracks.iter().any(|t| t.solo);
         for s in &self.styles {
-            if s.end_ms <= s.start_ms || !self.tracks.iter().any(|t| t.id == s.track_id && supported(t)) {
-                return Err("Styles suspended. Choose the built-in synth or erase the style.".into());
+            if s.end_ms <= s.start_ms || !self.tracks.iter().any(|t| t.id == s.track_id) {
+                return Err("Styles suspended. Check the style span and its track.".into());
             }
         }
         for a in &self.assignments {

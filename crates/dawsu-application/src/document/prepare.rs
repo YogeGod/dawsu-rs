@@ -272,7 +272,13 @@ pub(crate) fn prepare_save(
                     staged: &[],
                     hs_circles: Some((&file, &circles)),
                 };
-                record.keep_split_mixes(&input, &mut target, &mut mixable)?;
+                for (i, lane) in dawsu_hitsounding::choke::index(written).into_keys() {
+                    let time = written.moment(dawsu_hitsounding::MomentId(i)).time();
+                    if let Some(&line) = circles.get(&dawsu_hitsounding::hs::hs_group_time(&file, time)) {
+                        mix_files.previous_cuts.entry(line).or_default().insert(lane);
+                    }
+                }
+                record.keep_split_mixes(&input, &mix_files, &mut target, &mut mixable)?;
             }
             if !mixable.is_empty()
                 && let Err(error) =

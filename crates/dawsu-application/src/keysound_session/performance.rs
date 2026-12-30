@@ -198,7 +198,12 @@ pub(super) fn handle(app: &mut Application, p: &Value, id: u64) -> Result<(), St
     if action == "step" {
         let pitches: Vec<u8> = serde_json::from_value(p["pitches"].clone()).map_err(|_| "Choose pitches.")?;
         let key = *keys.first().ok_or("Choose a key.")?;
-        let at = performance::targets(map).get(key).ok_or("Key missing.")?.time_ms;
+        let targets = performance::targets(map);
+        let target = targets.get(key).ok_or("Key missing.")?;
+        if d.assignments.iter().any(|a| a.target.identity() == target.identity()) {
+            return Err("This key already has notes. Choose an empty key or assign the notes directly.".into());
+        }
+        let at = target.time_ms;
         let mut next = d.clone();
         let t = next.tracks.iter_mut().find(|t| t.id == id).unwrap();
         let start = t.notes.len();
@@ -219,9 +224,10 @@ pub(crate) fn sample_voices(
     voices: &[Voice],
     decoded: &mut super::DecodedSamples,
 ) -> Result<Vec<f32>, String> {
-    if !inst.missing_samples().is_empty() {
-        return Err("Restore missing instrument samples before rendering assigned notes.".into());
+    if voices.is_empty() {
+        return Err("No assigned notes to render.".into());
     }
+    let missing_samples = !inst.missing_samples().is_empty();
     let notes = voices
         .iter()
         .map(|v| dawsu_audio_instruments::SamplerNote { start_ms: v.offset_ms, duration_ms: v.duration_ms, pitch: v.pitch, velocity: v.velocity })
@@ -229,9 +235,20 @@ pub(crate) fn sample_voices(
     if voices.iter().any(|v| v.pizzicato || !(10.0..=10000.).contains(&v.duration_ms) || !(0.0..=10000.).contains(&v.offset_ms)) {
         return Err("Use 10 ms to 10 second sample notes without playing styles.".into());
     }
-    let result = inst.render_notes_with(preset, &notes, RATE, |p| decoded.load(p))?;
-    if result.samples.is_empty() {
-        return Err("No samples mapped to this key.".into());
+    // A sampler can silently skip a zone. Check each velocity layer in isolation,
+    // then render together so choke groups and the original mix are preserved.
+    for note in &notes {
+        let probe = dawsu_audio_instruments::SamplerNote { start_ms: 0., ..*note };
+        let audio = inst.render_notes_with(preset, &[probe], RATE, |p| decoded.load(p))?;
+        if !audio.samples.iter().any(|s| s.is_finite() && *s != 0.) {
+            return Err(format!("No audible sample for MIDI pitch {} at velocity {}. Check the instrument mapping.", note.pitch, note.velocity));
+        }
+        if !missing_samples && notes.len() == 1 && note.start_ms == 0. {
+            return Ok(audio.samples);
+        }
     }
-    Ok(result.samples)
+    if missing_samples {
+        return Err("Restore missing instrument samples before rendering assigned notes.".into());
+    }
+    Ok(inst.render_notes_with(preset, &notes, RATE, |p| decoded.load(p))?.samples)
 }

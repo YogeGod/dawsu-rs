@@ -88,3 +88,5 @@ fn cancel_and_escape_keep_the_open_difficulty() {
     assert!(app.moved_question().is_none() && !says(&harness, TITLE));
     assert!(app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Hitsounds].osu"));
 }
+
+mod search;

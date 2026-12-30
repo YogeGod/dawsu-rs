@@ -245,6 +245,31 @@ pub(crate) struct PlaybackState {
     pub(crate) started_play_count: usize,
 }
 
+/// Edits append loose moments without moving the IDs used by selection and undo.
+/// Cache only the order, never a copy of the hits or a single ID per timestamp.
+#[derive(Default)]
+pub(crate) struct MomentOrder {
+    revision: Option<(u64, u64)>,
+    ids: Vec<usize>,
+}
+
+impl MomentOrder {
+    pub(crate) fn window(&mut self, doc: &Document, generation: u64, start: f64, end: f64) -> &[usize] {
+        let revision = (generation, doc.composer.history.version());
+        let moments = doc.composer.hitsounds().moments();
+        let time = |&id: &usize| moments[id].time().ms();
+        if self.revision != Some(revision) {
+            self.ids.clear();
+            self.ids.extend(0..moments.len());
+            self.ids.sort_by(|a, b| time(a).total_cmp(&time(b)));
+            self.revision = Some(revision);
+        }
+        let first = self.ids.partition_point(|id| time(id) < start);
+        let rest = &self.ids[first..];
+        &rest[..rest.partition_point(|id| time(id) <= end)]
+    }
+}
+
 pub(crate) struct EditorViewState {
     pub(crate) view_revision: u64,
     pub(crate) zoom: f64,
@@ -262,6 +287,7 @@ pub(crate) struct EditorViewState {
     pub(crate) active_lane: usize,
     pub(crate) lane_selection: lane_selection::LaneSelection,
     pub(crate) song_object_selection: song_object_select::SongObjectSelection,
+    pub(crate) moment_order: Mutex<MomentOrder>,
     pub(crate) tick_overrides: slider_body::TickOverrideUndoLog,
     pub(crate) selection_volume_scope: SelectionVolumeScope,
     pub(crate) tools: ToolBox<HitKey>,

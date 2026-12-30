@@ -17,6 +17,28 @@ use std::{
     sync::Arc,
 };
 
+/// Keep the data chunk frame-exact. A sub-frame cut needs one silent frame to decode,
+/// and osu!stable skips small files, so only the RIFF container gets padding.
+pub(crate) fn encode_cut(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<u8>, String> {
+    let pcm: &[f32] = match (samples, channels) {
+        ([], 1) => &[0.],
+        ([], 2) => &[0., 0.],
+        _ => samples,
+    };
+    let mut wav = dawsu_export::mixdown::encode_sample_wav32f(pcm, rate, channels)?;
+    let minimum = dawsu_export::rc_master::MIN_FILE_BYTES;
+    if wav.len() < minimum {
+        // Float PCM is already word-aligned. Even a four-byte deficit needs a full chunk header.
+        let padding = minimum.saturating_sub(wav.len() + 8);
+        wav.extend(b"JUNK");
+        wav.extend((padding as u32).to_le_bytes());
+        wav.resize(wav.len() + padding, 0);
+        let riff_size = (wav.len() - 8) as u32;
+        wav[4..8].copy_from_slice(&riff_size.to_le_bytes());
+    }
+    Ok(wav)
+}
+
 pub(crate) struct Baked {
     pub(crate) hits: Hitsounds,
     pub(crate) pending: Pending,
@@ -215,7 +237,7 @@ pub(crate) fn prepare(hits: &Hitsounds, pending: &Pending, root: &Path, cancel: 
             SampleIdentity::clone(v)
         } else {
             let clip = dawsu_sample_editor::hit_tail::cut_for_trigger(original, cut.after_ms)?;
-            let bytes = dawsu_export::mixdown::encode_sample_wav32f(&clip.samples, clip.sample_rate, clip.channels)?;
+            let bytes = crate::choke_bake::encode_cut(&clip.samples, clip.sample_rate, clip.channels)?;
             if slots.is_none() {
                 slots = Some(Slots::read(root, pending, hits)?);
             }

@@ -5,6 +5,7 @@ mod publish;
 mod shortened;
 mod silent;
 mod stage;
+mod timed;
 
 use crate::export_settings;
 use crate::pending::Pending;
@@ -88,6 +89,8 @@ pub(crate) struct MixFiles {
     pub(crate) verified_hits: Option<Hitsounds>,
     /// The mapset's files with the mixes.
     listing: Vec<String>,
+    /// HS circles that previously played a cut. Keep the same role gain when restoring the full tail.
+    pub(crate) previous_cuts: BTreeMap<dawsu_osu_format::LineId, BTreeSet<SampleIdentity>>,
 }
 
 #[derive(Clone)]
@@ -242,14 +245,15 @@ pub(crate) fn render_tick_sample(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn stage_timed_copy_with_options(
-    source: &Hitsounds,
+    snapshot: &crate::output::Source,
     file: &mut OsuFile,
     path: &Path,
     defaults: &Path,
     placements: &[dawsu_hitsounding::copy::SliderCopyPlacement],
     staged: &mut Vec<StagedMix>,
     details: &mut Vec<String>,
-    pending: &Pending,
+    originals: &BTreeMap<SampleIdentity, SampleIdentity>,
+    inputs: &mut Vec<(PathBuf, String)>,
     format: MixFormat,
     auto_fix: bool,
     single_format: crate::export_manifest::SingleSampleFormat,
@@ -258,6 +262,7 @@ pub(crate) fn stage_timed_copy_with_options(
     // reserved, but a target never points at them.
     own_from: usize,
 ) -> Result<(), String> {
+    let (source, pending) = (&snapshot.hits, &snapshot.pending);
     if placements.is_empty() {
         return Ok(());
     }
@@ -273,7 +278,31 @@ pub(crate) fn stage_timed_copy_with_options(
             return Err("Copy cancelled during timed sample review.".into());
         }
         let layers = placement.layers.as_slice();
-        let name = if let Some(name) = rendered.get(layers) {
+        let ruled = layers.iter().any(|(lane, _)| originals.contains_key(lane));
+        let scoped = if ruled || events.iter().any(|e| e.time == placement.time.ms() && timed::is_scoped(Path::new(&e.path))) {
+            let scope = timed::Scope::new(snapshot, path, placement, originals)?;
+            let prior = scope.previous(file, &events, root)?;
+            (ruled || prior.is_some()).then_some((scope, prior))
+        } else {
+            None
+        };
+        let name = if let Some((scope, prior)) = scoped {
+            // Apply the role at the actual hit volume (whole-percent rounding), then
+            // compensate for the storyboard's own gain. Mixed volumes already use 100%.
+            let volume = placement.volume.clamp(1, 100);
+            let adjusted;
+            let layers = if volume == 100 {
+                layers
+            } else {
+                adjusted = layers.iter().map(|(lane, _)| (lane.clone(), volume)).collect::<Vec<_>>();
+                &adjusted
+            };
+            let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
+            let mixed = shortened::layers(source, None, layers, f64::from(volume) / 100., &resolve, &mut clips, cancel)?;
+            let (name, mix) = scope.stage(root, mixed, prior, file, inputs, &mut names)?;
+            staged.push(mix);
+            name
+        } else if let Some(name) = rendered.get(layers) {
             name.clone()
         } else {
             let (ext, bytes, notes) = if !auto_fix
@@ -286,7 +315,7 @@ pub(crate) fn stage_timed_copy_with_options(
                 let mixed = keep::layers(source, None, layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
                 (mixed.extension.to_string(), mixed.bytes, mixed.notes)
             };
-            let name = if let Some(previous) = staged[own_from..].iter().find(|mix| mix.index.is_none() && mix.wav == bytes) {
+            let name = if let Some(previous) = staged[own_from..].iter().find(|mix| mix.index.is_none() && !timed::is_scoped(&mix.path) && mix.wav == bytes) {
                 previous.path.file_name().ok_or("Missing staged filename")?.to_string_lossy().into_owned()
             } else {
                 let (name, mix) = StagedMix::new_generated_ext(root, bytes, notes, &ext, existing.iter(), &mut names)?;
@@ -317,7 +346,7 @@ pub(crate) fn stage_timed_copy_with_options(
 }
 
 /// Sounds and, without a hitnormal among them, its set and whether it is silent.
-pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<(SampleSet, bool)>);
+pub(super) type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<(SampleSet, bool)>, bool);
 
 /// What per-role merging remembers across one difficulty's moments: identical layers share one index.
 #[derive(Default)]

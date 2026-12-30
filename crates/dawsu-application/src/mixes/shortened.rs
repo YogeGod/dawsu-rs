@@ -22,11 +22,11 @@ pub(super) fn wave(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Resu
         [] => crate::STANDARD_SILENT_WAV.to_vec(),
         [cue] => {
             let samples: Vec<_> = cue.clip.samples.iter().map(|sample| sample * cue.gain).collect();
-            mixdown::encode_sample_wav32f(&samples, cue.clip.sample_rate, cue.clip.channels)?
+            crate::choke_bake::encode_cut(&samples, cue.clip.sample_rate, cue.clip.channels)?
         }
         _ => {
             let samples = rc_master::mix_unclamped(cues, cancel)?;
-            mixdown::encode_sample_wav32f(&samples, mixdown::MIX_SAMPLE_RATE, mixdown::MIX_CHANNELS)?
+            crate::choke_bake::encode_cut(&samples, mixdown::MIX_SAMPLE_RATE, mixdown::MIX_CHANNELS)?
         }
     };
     Ok(mixdown::RenderedMix { bytes, extension: "wav", with_margin: None, notes: MixNotes::default() })
@@ -85,4 +85,31 @@ pub(super) fn render(
     rendered.with_margin.resize(rendered.files.len(), None);
     rendered.notes.resize(rendered.files.len(), MixNotes::default());
     Ok(rendered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review406_shortened_single_and_layered_waves_keep_exact_pcm_at_padding_boundary() {
+        for count in [1, 2] {
+            let cues = (0..count)
+                .map(|_| ScheduledSound {
+                    at_ms: 0.,
+                    end_ms: None,
+                    gain: 0.5,
+                    clip: Arc::new(AudioClip { samples: vec![0.25; 244], channels: 2, sample_rate: 48_000 }),
+                    strip_id: 0,
+                    shape: Default::default(),
+                })
+                .collect();
+            let bytes = wave(cues, &|| false).unwrap().bytes;
+            // 122 stereo frames leave a four-byte deficit. An empty chunk still needs eight bytes.
+            assert_eq!(&bytes[1020..], b"JUNK\0\0\0\0");
+            let decoded = dawsu_audio::decode_bytes_bounded(bytes, Some("wav"), 1024).unwrap();
+            assert_eq!((decoded.channels, decoded.sample_rate, decoded.samples.len()), (2, 48_000, 244));
+            assert!((decoded.samples[0] - 0.125 * count as f32).abs() < 1e-5);
+        }
+    }
 }

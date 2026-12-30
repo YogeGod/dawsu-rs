@@ -83,6 +83,7 @@ mod tests {
     mod osz_tests;
     mod sample_notes_tests;
     mod slider_start_tests;
+    mod timed_choke_tests;
     mod transaction_tests;
     mod unsaved_source_tests;
 

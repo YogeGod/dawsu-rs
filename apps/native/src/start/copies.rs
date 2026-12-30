@@ -100,7 +100,7 @@ impl Copies {
     }
     fn poll(&mut self, app: &mut Application) -> bool {
         if self.waiting.is_some() {
-            if app.is_busy() || app.has_pending_open() || app.project_question().is_some() {
+            if app.is_busy() || app.has_pending_open() || app.project_question().is_some() || app.moved_question().is_some() {
                 return false;
             }
             let (row, switched) = self.waiting.take().unwrap();
@@ -273,6 +273,10 @@ impl Copies {
                 }
                 if !self.error.is_empty() {
                     ui.colored_label(ui.visuals().warn_fg_color, &self.error);
+                }
+                // Keep the selected row stable while the worker rechecks it. Cancel stays available above.
+                if self.job.is_some() {
+                    ui.disable();
                 }
                 if let Some(results) = &self.results
                     && let Some(row) = self.list.show(ui, results, self.sample.as_deref(), self.job.is_none() && !app.is_busy())

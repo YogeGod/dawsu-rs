@@ -436,3 +436,6 @@ fn choke_rt_and_inspection_match_baked_audio_without_allocating() {
         }
     }
 }
+
+#[path = "rt_no_alloc/limiter_navigation.rs"]
+mod limiter_navigation;

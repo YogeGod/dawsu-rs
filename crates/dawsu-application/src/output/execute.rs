@@ -216,6 +216,7 @@ pub(super) struct PlannedCopies {
     root: PathBuf,
     options: CopyOptions,
     targets: Vec<PlannedCopy>,
+    originals: BTreeMap<SampleIdentity, SampleIdentity>,
 }
 
 struct PlannedCopy {
@@ -267,7 +268,11 @@ pub(super) fn plan_copies(
         let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
         read.push(CopyTarget::read(path, bytes));
     }
-    plan_read_copies(source, root, read, copy_opts, cancel, progress)
+    let mut copies = plan_read_copies(source, root, read, copy_opts, cancel, progress)?;
+    if copies.options.copy_to_slider_ticks || copies.options.copy_to_slider_slides {
+        copies.originals = prepared.timed_originals();
+    }
+    Ok(copies)
 }
 
 /// A difficulty that Copy writes to, as it was read.
@@ -345,7 +350,7 @@ fn plan_read_copies(
     };
     let targets = outcomes.into_iter().zip(about).zip(files);
     let targets = targets.map(|((outcome, (path, warnings)), original)| PlannedCopy { path, original, warnings, outcome }).collect();
-    Ok(PlannedCopies { root, options: copy_opts, targets })
+    Ok(PlannedCopies { root, options: copy_opts, targets, originals: BTreeMap::new() })
 }
 
 /// Copy, planned after mixes staged earlier in the same write, so no index or name is taken twice.
@@ -365,7 +370,8 @@ pub(super) fn copy_after(
 ) -> Result<WritePlan, String> {
     let mut others = copies.hitnormals();
     others.extend(earlier_plays);
-    let PlannedCopies { root, options: copy_opts, targets } = copies;
+    let PlannedCopies { root, options: copy_opts, targets, originals } = copies;
+    let mut timed_inputs = Vec::new();
     let silent = SilentHitnormals::asked(copy_opts.addition_only_normal, copy_opts.silent_lanes.as_ref());
     if silent == SilentHitnormals::Off {
         others.clear();
@@ -511,14 +517,15 @@ pub(super) fn copy_after(
                 }
                 plan.mixes.extend(mixes.staged);
                 mixes::stage_timed_copy_with_options(
-                    &source.hits,
+                    source,
                     &mut file,
                     &path,
                     defaults,
                     &target.slider_placements,
                     &mut plan.mixes,
                     &mut plan.details,
-                    &source.pending,
+                    &originals,
+                    &mut timed_inputs,
                     format,
                     auto_fix_staged_mixes,
                     single_format,
@@ -551,6 +558,9 @@ pub(super) fn copy_after(
         return Err(refused);
     }
     plan.add_pending(source)?;
+    if let Some(snapshot) = &mut plan.pending_snapshot {
+        snapshot.inputs = timed_inputs;
+    }
     plan.check_staged_mixes();
     Ok(plan)
 }

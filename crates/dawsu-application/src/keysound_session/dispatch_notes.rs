@@ -176,14 +176,21 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
                 settings.sync_tolerance_ms = max_shift;
             }
             let sync = if let Some(id) = track_id {
-                let mut track = app.keysound.keysounds.document.tracks.iter().find(|t| t.id == id).cloned().ok_or("Keysound track not found")?;
-                track.muted = false;
-                track.solo = false;
                 let mut scoped = app.keysound.keysounds.document.clone();
-                scoped.tracks = vec![track];
-                scoped.assignments.retain(|a| a.track_id == id);
-                scoped.styles.retain(|s| s.track_id == id);
-                preview_sync(&scoped, reference, &settings)
+                let selected = scoped.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+                selected.muted = false;
+                // Other manual voices still reserve their keys. Automatic notes on
+                // those tracks neither compete for free keys nor count in this edit.
+                for track in &mut scoped.tracks {
+                    track.solo = false;
+                    if track.id != id {
+                        track.notes.retain(|n| n.voice_id.is_some());
+                    }
+                }
+                let mut preview = preview_sync(&scoped, reference, &settings);
+                preview.synced.retain(|n| n.track_id == id);
+                preview.unsynced.retain(|n| n.track_id == id);
+                preview
             } else {
                 preview_sync(&app.keysound.keysounds.document, reference, &settings)
             };

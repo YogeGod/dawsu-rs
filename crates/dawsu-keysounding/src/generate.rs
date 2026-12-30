@@ -393,7 +393,8 @@ fn build_sync_and_groups(doc: &KeysoundDocument, reference_map: &OsuFile, settin
         let sounding_ms =
             sounding_ends.get(&track.id).and_then(|ends| ends.get(note_index)).map_or_else(|| note.duration_ms(), |&end| (end - note.start_ms).max(0.0));
         let entry = slot_groups.entry((track.id, slot_idx)).or_insert_with(|| (Vec::new(), 0, 0.0));
-        if note.voice_id.is_some() || doc.styles.iter().any(|s| s.track_id == track.id) {
+        let styled = crate::performance::supported(track) && doc.styles.iter().any(|s| s.track_id == track.id);
+        if note.voice_id.is_some() || styled {
             let assignment = note.voice_id.and_then(|id| assigned.get(&(track.id, id)).copied());
             let (order, offset_ms) = assignment.map_or((note_index, 0.), |(pos, a)| (pos, if a.keep_timing { note.start_ms - a.anchor_ms } else { 0. }));
             played.entry((track.id, slot_idx)).or_default().push((
@@ -403,7 +404,7 @@ fn build_sync_and_groups(doc: &KeysoundDocument, reference_map: &OsuFile, settin
                     velocity: note.velocity,
                     offset_ms,
                     duration_ms: sounding_ms,
-                    pizzicato: doc.pizzicato(track.id, note.start_ms),
+                    pizzicato: styled && doc.pizzicato(track.id, note.start_ms),
                 },
             ));
         }

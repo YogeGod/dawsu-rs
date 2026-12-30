@@ -63,6 +63,22 @@ impl Prepared<'_> {
         self.projected.as_ref().unwrap_or(self.original)
     }
 
+    pub(super) fn timed_originals(&self) -> BTreeMap<SampleIdentity, SampleIdentity> {
+        let hits = &self.original.hits;
+        let mut originals: BTreeMap<_, _> = self.remaps.iter().map(|((_, lane), variant)| (variant.clone(), lane.clone())).collect();
+        // Keep the same identity when the pedal is absent or beyond the natural end.
+        if !hits.choke_rules().is_empty() {
+            for lane in hits.lanes() {
+                if let SampleIdentity::File(name) = lane.plays_as()
+                    && hits.choke_rules().contains_key(&name)
+                {
+                    originals.insert(lane.identity.clone(), lane.identity.clone());
+                }
+            }
+        }
+        originals
+    }
+
     pub(super) fn selected(&self, lanes: &BTreeSet<SampleIdentity>) -> BTreeSet<SampleIdentity> {
         let mut selected = lanes.clone();
         selected.extend(self.remaps.iter().filter(|((_, lane), _)| lanes.contains(lane)).map(|(_, variant)| variant.clone()));
@@ -90,7 +106,7 @@ impl Prepared<'_> {
         if self.projected.is_some() {
             self.check_landings(&mut plan)?;
             let snapshot = plan.pending_snapshot.as_mut().ok_or("Missing sample snapshot for shortened hits.")?;
-            snapshot.inputs = self.inputs;
+            snapshot.inputs.extend(self.inputs);
             // Staged files now own their bytes. Release temporary names here on the worker,
             // and check for intervening claims under the writer lock at publication.
             drop(self.claims);

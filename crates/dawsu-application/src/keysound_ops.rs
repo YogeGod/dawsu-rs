@@ -403,8 +403,8 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             }
             let start_ms = assignment.map_or(note.start_ms, |a| a.target.time_ms + if a.keep_timing { note.start_ms - a.anchor_ms } else { 0. }).max(0.0);
             let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
-            let played = assignment.is_some() || doc.styles.iter().any(|s| s.track_id == track.id);
-            let source = if played && matches!(source, ClipSource::Synth) {
+            let played = dawsu_keysounding::performance::supported(track) && (assignment.is_some() || doc.styles.iter().any(|s| s.track_id == track.id));
+            let source = if played {
                 ClipSource::Played {
                     frames: crate::keysound_session::performance::frames(end_ms - note.start_ms),
                     pizzicato: doc.pizzicato(track.id, note.start_ms),

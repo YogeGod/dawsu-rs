@@ -540,7 +540,9 @@ impl MixFiles {
         let merge = merge_roles(layers);
         let silence = roles.silence.silences(assets.source, place, layers);
         let object_normal = self.object_normal(roles, assets, target, moment, place, file, silence)?;
-        let cache_key = (layers, (!merge.has_hitnormal()).then_some((object_normal, silence)));
+        let restoring = matches!(place, Place::Circle(circle) if self.previous_cuts.get(&circle.line())
+            .is_some_and(|lanes| layers.iter().any(|(lane, _)| lanes.contains(lane))));
+        let cache_key = (layers, (!merge.has_hitnormal()).then_some((object_normal, silence)), restoring);
         let (index, volume) = match roles.by_layers.get(&cache_key) {
             Some(found) => *found,
             None => {
@@ -555,6 +557,7 @@ impl MixFiles {
                     &resolve,
                     &mut roles.clips,
                     skip_same_slot_skin,
+                    restoring,
                     silence,
                     cancel,
                 )?;

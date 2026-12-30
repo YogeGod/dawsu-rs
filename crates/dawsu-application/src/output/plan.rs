@@ -424,6 +424,10 @@ pub(crate) fn export_prepared(
         version: plan.version,
     };
     export.add_pending(source)?;
+    // Preserve the files checked when replacing a prior timed copy in a target.
+    if let (Some(copy), Some(combined)) = (plan.pending_snapshot, &mut export.pending_snapshot) {
+        combined.inputs = copy.inputs;
+    }
     export.check_staged_mixes();
     Ok(export)
 }

@@ -123,14 +123,12 @@ impl Application {
             let line: LineId = document.file.hit_objects_shared().get(object)?.line();
             let hits = document.composer.hitsounds();
             let body = hits.bodies().iter().find(|body| body.object().line() == line)?;
-            // The moments are in time order: only those of the slider's own time are read.
-            let from = hits.moments().partition_point(|m| m.time().ms() < body.start().ms() - 1.0);
-            let mut nodes: Vec<(usize, usize)> = hits.moments()[from..]
+            let mut order = self.editor_view.moment_order.lock().unwrap();
+            let mut nodes: Vec<(usize, usize)> = order
+                .window(document, self.document_generation(), body.start().ms() - 1.0, body.end().ms() + 1.0)
                 .iter()
-                .take_while(|m| m.time().ms() <= body.end().ms() + 1.0)
-                .enumerate()
-                .filter_map(|(at, m)| match m.place() {
-                    Place::SliderNode { object, node } if object.line() == line => Some((node, from + at)),
+                .filter_map(|&id| match hits.moments()[id].place() {
+                    Place::SliderNode { object, node } if object.line() == line => Some((node, id)),
                     _ => None,
                 })
                 .collect();

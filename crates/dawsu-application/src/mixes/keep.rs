@@ -181,10 +181,11 @@ pub(super) fn merge(
     resolve: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
     skip_same_slot_skin: bool,
+    restoring: bool,
     silence: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Merged, String> {
-    let shortened = merge.files.iter().any(|file| super::shortened::contains(assets.source, assets.pending, &file.layers));
+    let shortened = restoring || merge.files.iter().any(|file| super::shortened::contains(assets.source, assets.pending, &file.layers));
     let render = |mastered: bool, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| -> Result<Merged, String> {
         let render = if mastered { render_role_merge } else { render_role_merge_unmastered };
         let mut rendered = if shortened {

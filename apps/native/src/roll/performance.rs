@@ -12,6 +12,7 @@ pub(crate) struct Panel {
     generation: Option<u64>,
     source: Option<String>,
     mapping: Vec<usize>,
+    strum_key: usize,
     target: usize,
     pitch: Option<u8>,
     chord: Vec<u8>,
@@ -288,6 +289,7 @@ pub(super) fn panel(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, s
                 let at = time(k);
                 let choices = &keys[keys.partition_point(|k| time(k) < at)..keys.partition_point(|k| time(k) <= at)];
                 if state.mapping.len() != indices.len() {
+                    state.strum_key = indices.iter().find_map(|&note| choices.iter().position(|k| k[0] == data["voices"][note][3])).unwrap_or(0);
                     state.mapping = indices
                         .iter()
                         .enumerate()
@@ -298,7 +300,7 @@ pub(super) fn panel(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, s
                         .collect();
                 }
                 let span = notes.iter().map(|n| n.start_ms - anchor).fold(0., f64::max);
-                let styled = data["styles"].as_array().is_some_and(|spans| !spans.is_empty());
+                let styled = data["styleSupport"] == true && data["styles"].as_array().is_some_and(|spans| !spans.is_empty());
                 if styled || span > 350. {
                     diagram::styles(ui, s, &notes);
                 } else if choices.len() > 1 && span <= 1. {
@@ -330,10 +332,27 @@ pub(super) fn panel(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, s
                     {
                         command = Some(json!({"action":"assign","keys":state.mapping.iter().map(|&c|index(&choices[c])).collect::<Vec<_>>()}));
                     }
-                    if choices.len() == 1
-                        && ui.button("Keep strum").on_hover_text("Play all selected notes on the first chosen key, with the original spacing.").clicked()
-                    {
-                        command = Some(json!({"action":"assign","timing":true,"keys":vec![index(&choices[state.mapping[0]]);indices.len()]}));
+                    if choices.len() > 1 {
+                        ui.end_row();
+                        ui.spacing_mut().item_spacing.x = 6.;
+                        let p = crate::theme::palette();
+                        ui.label(RichText::new("Strum on").color(p.muted));
+                        for (i, key) in choices.iter().enumerate() {
+                            let col = key[2].as_u64().unwrap_or(1) as usize;
+                            let ink = key_color(col);
+                            let selected = state.strum_key == i;
+                            let chip = egui::Button::new(RichText::new(col.to_string()).strong().color(ink))
+                                .min_size(egui::vec2(26., 24.))
+                                .fill(p.canvas.lerp_to_gamma(ink, if selected { 0.24 } else { 0.06 }))
+                                .stroke(egui::Stroke::new(1., if selected { ink } else { p.border }));
+                            let response = ui.add(chip.selected(selected)).accessible_name(format!("Key {col}"));
+                            if response.on_hover_text(format!("Strum on Key {col}")).clicked() {
+                                state.strum_key = i;
+                            }
+                        }
+                    }
+                    if ui.button("Keep strum").on_hover_text("Play all selected notes on this key with their original spacing.").clicked() {
+                        command = Some(json!({"action":"assign","timing":true,"keys":vec![index(&choices[state.strum_key]);indices.len()]}));
                     }
                 });
             } else {

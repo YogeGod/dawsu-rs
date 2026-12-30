@@ -24,6 +24,8 @@ mod replace;
 #[cfg(test)]
 mod replace_tests;
 #[cfg(test)]
+mod review406_tests;
+#[cfg(test)]
 mod soundfont_tests;
 mod staged;
 #[cfg(test)]

@@ -210,8 +210,10 @@ impl StreamRender {
             let Some(command) = self.receive.try_pop() else {
                 break;
             };
-            if !matches!(command, Command::MeasureLoop(_)) {
-                self.mixer.observer.invalidate();
+            match &command {
+                Command::MeasureLoop(_) => {}
+                Command::Play(..) | Command::Seek(..) | Command::Audition(..) | Command::StopAuditions | Command::Listen(..) => self.mixer.observer.interrupt(),
+                _ => self.mixer.observer.invalidate(),
             }
             match command {
                 Command::MeasureLoop(id) => self.mixer.arm_limiter(id),

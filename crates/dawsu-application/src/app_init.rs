@@ -203,6 +203,7 @@ impl Application {
                 active_lane: 0,
                 lane_selection: Default::default(),
                 song_object_selection: Default::default(),
+                moment_order: Default::default(),
                 tick_overrides: Default::default(),
                 selection_volume_scope: SelectionVolumeScope::SelectedHits,
                 tools: ToolBox::new(),

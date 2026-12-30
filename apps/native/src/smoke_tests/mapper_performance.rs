@@ -165,3 +165,6 @@ fn mapper_29_reference_picker_only_offers_mania_for_this_song() {
     assert!(h.state().app.error().is_none(), "{:?}", h.state().app.error());
     assert_eq!(h.state().roll.summary.as_ref().unwrap().performance["columns"], 4);
 }
+
+#[path = "review406_strum.rs"]
+mod review406_strum;

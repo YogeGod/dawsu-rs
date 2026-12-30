@@ -162,7 +162,7 @@ pub fn scan_in(roots: &[PathBuf], query: &Query, data: Option<&Path>, cancel: Ca
             }
         });
         if let Err(e) = result {
-            results.skipped.push(format!("{} · {e}", root.display()))
+            results.skipped.push(format!("{} · {e}", dawsu_foundation::display_path(root)))
         }
     }
     let digest = needle.as_ref().map(|(_, b)| sha256_hex(b)).unwrap_or_default();
@@ -174,7 +174,7 @@ pub fn scan_in(roots: &[PathBuf], query: &Query, data: Option<&Path>, cancel: Ca
                 results.rows.extend(rows);
                 results.skipped.extend(skipped);
             }
-            Err(e) => results.skipped.push(format!("{} · {e}", path.display())),
+            Err(e) => results.skipped.push(format!("{} · {e}", dawsu_foundation::display_path(&path))),
         }
     }
     check(cancel)?;
@@ -315,7 +315,7 @@ fn inspect(
             match uses::find(&mut files, &info, &map, source, bytes, &mut row) {
                 Ok(()) if !row.details.is_empty() => rows.push(row),
                 Ok(()) => {}
-                Err(e) => skipped.push(format!("{} / {} · {e}", path.display(), info.active)),
+                Err(e) => skipped.push(format!("{} / {} · {e}", dawsu_foundation::display_path(path), info.active)),
             }
             let Some((file, session)) = next.next() else { break };
             info.active = file;

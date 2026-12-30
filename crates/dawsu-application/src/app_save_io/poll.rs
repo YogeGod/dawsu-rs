@@ -236,6 +236,7 @@ impl Application {
                         document.silent_hitnormals = silent_hitnormals;
                     }
                     self.editor_view.hit_tail = None;
+                    self.editor_view.cutoff = None;
                     self.close_sample_editor();
                     self.doc_session.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
                     self.sync_shared_base_track();

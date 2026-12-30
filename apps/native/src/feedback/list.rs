@@ -47,14 +47,26 @@ fn scores(ui: &mut egui::Ui, r: &Review, action: &mut Option<Action>) {
     }
 }
 
-fn comment(ui: &mut egui::Ui, n: usize, row: &Row, text: &str, chosen: bool) -> bool {
+const CARD_HEIGHT: f32 = 70.0;
+const PREVIEW_CHARS: usize = 384;
+
+fn comment(ui: &mut egui::Ui, n: usize, row: &Row, text: &str, chosen: bool, fixed_height: bool) -> bool {
     let p = theme::palette();
     let (status, color) = state(row);
     let stamp = row.stamp.as_ref().map(|(ms, _)| clock(*ms as f64)).unwrap_or_else(|| "Needs a target".into());
     let width = ui.available_width();
-    // Only hide a complete editor prefix for this row. Other tags stay intact.
-    let mut preview = text.trim_end().to_owned();
-    if let Some((ms, combos)) = &row.stamp {
+    let mut chars = text.chars();
+    let mut preview: String = chars.by_ref().take(PREVIEW_CHARS).collect();
+    if chars.next().is_some() {
+        preview.push('…');
+    } else {
+        preview.truncate(preview.trim_end().len());
+    }
+    // Each combo needs at least a digit and separator. Skip formatting a
+    // prefix that cannot fit, and only hide a complete prefix for this row.
+    if let Some((ms, combos)) = &row.stamp
+        && combos.len() <= PREVIEW_CHARS / 2
+    {
         let prefix = format!("{} ", dawsu_application::presentation::modding_timestamp(*ms as f64, combos));
         if let Some((before, after)) = preview.split_once(&prefix)
             && (before.is_empty() || before.ends_with(": "))
@@ -64,8 +76,11 @@ fn comment(ui: &mut egui::Ui, n: usize, row: &Row, text: &str, chosen: bool) -> 
         }
     }
     let label = format!("Comment {n} · {stamp} · {status} · {preview}");
-    let galley = ui.painter().layout(preview, FontId::proportional(13.), p.text, (width - 26.).max(40.));
-    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y + 38.), egui::Sense::click());
+    let mut job = egui::text::LayoutJob::simple(preview, FontId::proportional(13.), p.text, (width - 26.).max(40.));
+    job.wrap.max_rows = if fixed_height { 2 } else { 4 };
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let height = if fixed_height { CARD_HEIGHT } else { galley.size().y + 38. };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), chosen, label.as_str()));
     let paint = ui.painter();
     paint.rect_filled(rect, 0., if response.hovered() { p.hover } else { p.panel });
@@ -86,7 +101,6 @@ pub(super) fn checklist(ui: &mut egui::Ui, notes: &mut Notes, r: &Review, action
     ui.add_space(6.);
     let count = notes.comments.iter().map(|g| g.rows.len()).sum::<usize>();
     *selected = (*selected).min(count.saturating_sub(1));
-    let mut index = 0;
     egui::Frame::new().stroke(egui::Stroke::new(1., p.major)).corner_radius(theme::RADIUS_SMALL).fill(p.panel).inner_margin(5).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -94,16 +108,30 @@ pub(super) fn checklist(ui: &mut egui::Ui, notes: &mut Notes, r: &Review, action
             ui.weak(format!("{count} targets"));
         });
         ui.separator();
-        egui::ScrollArea::vertical().id_salt("private-comments").max_height(280.).auto_shrink([false, true]).show(ui, |ui| {
-            for g in &notes.comments {
-                for row in &g.rows {
-                    if comment(ui, index + 1, row, &g.text, index == *selected) {
+        let scroll = egui::ScrollArea::vertical().id_salt("private-comments").max_height(280.).auto_shrink([false, true]);
+        // Keep short conversations at their natural height. For longer ones skip
+        // whole groups before touching their text, even when one has many targets.
+        let fixed_height = count > 4;
+        let mut cards = |ui: &mut egui::Ui, range: std::ops::Range<usize>| {
+            let mut start = 0;
+            for group in &notes.comments {
+                if start >= range.end {
+                    break;
+                }
+                let end = start + group.rows.len();
+                for index in start.max(range.start)..end.min(range.end) {
+                    if comment(ui, index + 1, &group.rows[index - start], &group.text, index == *selected, fixed_height) {
                         *selected = index;
                     }
-                    index += 1;
                 }
+                start = end;
             }
-        });
+        };
+        if fixed_height {
+            scroll.show_rows(ui, CARD_HEIGHT, count, cards);
+        } else {
+            scroll.show(ui, |ui| cards(ui, 0..count));
+        }
     });
     ui.collapsing("Original conversation", |ui| {
         for group in &notes.comments {
@@ -200,3 +228,6 @@ pub(super) fn checklist(ui: &mut egui::Ui, notes: &mut Notes, r: &Review, action
         });
     });
 }
+
+#[cfg(test)]
+mod tests;
