@@ -10,6 +10,7 @@ mod compile_skin;
 pub mod copy;
 pub mod cues;
 pub mod decompile;
+pub mod drum_kit;
 pub mod drums;
 mod drums_cradle;
 mod drums_io;
@@ -41,7 +42,7 @@ pub mod volume_envelope;
 pub mod volume_group;
 pub mod volume_raster;
 
-pub use compile::{Compiled, Placement, ProblemKind, SaveProblem, compile};
+pub use compile::{Compiled, Placement, ProblemKind, SaveProblem, compile, compile_in_range};
 pub use compile_merges::{SetMergeGroup, SetMergeInfo, detect_set_merges};
 pub use cues::{cue_list, cue_list_filtered};
 pub use decompile::{Decompiled, decompile};

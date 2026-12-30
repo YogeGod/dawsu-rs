@@ -113,12 +113,21 @@ impl Application {
                     partial(self, format!("Difficulty saved. {}", report.unfinished_record), error);
                     return false;
                 }
+                if current
+                    && self.document().is_some_and(|d| d.has_unsaved_full_kit())
+                    && let Err(error) = self.try_save_preferences()
+                {
+                    partial(self, "Difficulty saved. Could not save Drum Kit defaults. Save again to retry.".into(), error);
+                    return false;
+                }
                 if let (Some(mut settings), Some(project)) = (settings, self.doc_session.project.as_mut()) {
                     settings.hs_circle_ownership = report.hs_circle_ownership;
                     settings.gain_recovery = project.settings.gain_recovery.clone();
                     settings.unwritten = project.settings.unwritten.clone();
                     settings.sound_sets = project.settings.sound_sets.clone();
-                    settings.silent_rows = self.doc_session.document.as_ref().and_then(|d| d.silent_rows.to_save());
+                    if let Some(d) = self.doc_session.document.as_ref().filter(|d| current || !d.has_unsaved_full_kit()) {
+                        settings.silent_rows = d.silent_rows.to_save();
+                    }
                     if let Err(error) = project.save(settings) {
                         partial(self, "Difficulty saved. Session settings could not be saved.".into(), format!("Saving session settings: {error}"));
                         return false;
@@ -144,6 +153,7 @@ impl Application {
                     return keysound_error.is_none();
                 }
                 let document = self.doc_session.document.as_mut().unwrap();
+                document.mark_full_kit_written();
                 document.composer.mark_saved();
                 let saved_version = document.composer.history.version();
                 // Marking it saved bumps the version; the Save's own warnings stay shown.

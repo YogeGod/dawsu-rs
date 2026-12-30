@@ -106,8 +106,8 @@ pub(crate) struct Slot {
     pub(super) write_error: Option<String>,
     /// Default-copy choices carried over between previews.
     pub(crate) copies: crate::default_copies::Choices,
-    /// What the running Direct write does, for its message.
-    pub(crate) exported: Option<crate::output::Exported>,
+    /// What the running Direct write does and its optional cycle, even after the window closes.
+    pub(crate) exported: Option<(crate::output::Exported, Option<dawsu_hitsounding::copy::range::Section>)>,
     /// What the running Direct write was made from.
     pub(super) direct_from: Option<ExportedFrom>,
     /// The same of the last one that succeeded, until the next write starts.

@@ -129,6 +129,15 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
             } else if b.has_focus() || d.has_focus() {
                 ui.data_mut(|data| data.insert_temp(id, (beats, divisor)));
             }
+        });
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for &beats in &crate::snap::WHOLE_BEATS[1..] {
+                let selected = scene.beats == beats * scene.divisor;
+                if ui.selectable_label(selected, crate::snap::spacing_label(beats, 1)).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP).clicked() {
+                    app.set_snap_options(scene.snap, beats, 1, mode);
+                }
+            }
         })
     });
 }

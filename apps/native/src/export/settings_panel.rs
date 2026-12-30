@@ -58,6 +58,16 @@ fn switch(ui: &mut egui::Ui, label: &str, tip: &str, on: &mut bool) -> bool {
     })
 }
 
+/// A switch for something that works on the whole map: off and locked while only the cycle range is
+/// exported. Its own state stays.
+fn whole_song_switch(ui: &mut egui::Ui, cycle: bool, label: &str, tip: &str, on: &mut bool) -> bool {
+    if !cycle {
+        return switch(ui, label, tip, on);
+    }
+    crate::controls::enabled_ui(ui, false, |ui| switch(ui, label, tip, &mut false));
+    false
+}
+
 fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, label: &str, tip: &str, now: &mut T, items: &[(T, &str)]) {
     row(ui, label, tip, |ui, id| {
         let shown = items.iter().find(|(item, _)| item == now).map_or("", |(_, name)| *name);
@@ -120,14 +130,32 @@ pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<u
         &mut c.auto_fix_staged_mixes,
     );
     let mut ticks = c.tick_policy == TickPolicy::Render;
-    if switch(ui, "Also use slider ticks", "Hits without an object that fall on a slider tick are written as that tick's sound.", &mut ticks) {
+    if whole_song_switch(
+        ui,
+        c.cycle,
+        "Also use slider ticks",
+        "Hits without an object that fall on a slider tick are written as that tick's sound.",
+        &mut ticks,
+    ) {
         c.tick_policy = if ticks { TickPolicy::Render } else { TickPolicy::Ignore };
     }
-    switch(ui, "Use the Shared Base volume curve", "", &mut c.apply_volume_envelope);
+    whole_song_switch(ui, c.cycle, "Use the Shared Base volume curve", "", &mut c.apply_volume_envelope);
 
     section(ui, "Map folder");
-    switch(ui, "Move old dawsu! files out", "Sample files dawsu! made earlier that no difficulty plays any more.", &mut c.auto_cleanup_stale);
-    switch(ui, "Move unused samples out", "Also the mapset's own samples that no difficulty plays. They are backed up first.", &mut c.take_over_samples);
+    whole_song_switch(
+        ui,
+        c.cycle,
+        "Move old dawsu! files out",
+        "Sample files dawsu! made earlier that no difficulty plays any more.",
+        &mut c.auto_cleanup_stale,
+    );
+    whole_song_switch(
+        ui,
+        c.cycle,
+        "Move unused samples out",
+        "Also the mapset's own samples that no difficulty plays. They are backed up first.",
+        &mut c.take_over_samples,
+    );
     switch(ui, "Allow new sample numbers", "Off: Export stops when it needs a sample number the mapset does not have yet.", &mut c.allow_schema_growth);
     flipped
 }
@@ -174,7 +202,8 @@ const SILENT_TIP: &str = "Silence the automatic hitnormal for custom hits or the
 
 fn silent(ui: &mut egui::Ui, c: &mut Choices, silent_hitnormals: bool, by_drum: bool) -> Option<bool> {
     let mut on = silent_hitnormals;
-    let flipped = switch(ui, "Silent hitnormals", SILENT_TIP, &mut on);
+    // This switch changes Save for every map. Show the current choice for a one-off export.
+    let flipped = crate::controls::enabled_ui(ui, !c.cycle, |ui| switch(ui, "Silent hitnormals", SILENT_TIP, &mut on)).inner;
     if !silent_hitnormals || by_drum {
         let choices = [
             AdditionOnlyNormal::Difficulty,

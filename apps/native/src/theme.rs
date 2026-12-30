@@ -22,6 +22,8 @@ pub struct Palette {
     pub border: Color32,
     pub grid: Color32,
     pub grid_bg: Color32,
+    /// Transparent selects the automatic editor grid. An explicit color can also be darker than the background.
+    pub editor_grid_ink: Color32,
     pub major: Color32,
     pub ruler: Color32,
     pub ruler_bar: Color32,
@@ -77,7 +79,8 @@ pub const DARK: Palette = Palette {
     selected: hex(0x3a3a41),
     border: hex(0x2b2b30),
     grid: hex(0x1a1a1d),
-    grid_bg: hex(0x0e0e10),
+    grid_bg: hex(0x232628),
+    editor_grid_ink: Color32::TRANSPARENT,
     major: hex(0x34343a),
     ruler: hex(0x08080a),
     ruler_bar: hex(0xf5f5f7),

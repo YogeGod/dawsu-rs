@@ -28,8 +28,10 @@ pub(super) const NOT_PACKED: &[(&str, &str)] = &[
     ("instrument-mappings", "belongs to the user"),
     ("open-projects", "belongs to this computer"),
     ("project-links", "belongs to this computer"),
+    ("project-offers", "remembers first visits on this computer"),
     ("preferences.json", "belongs to the user"),
     ("drum-maps", "belongs to the user"),
+    ("drum-kits", "saved Drum Kits belong to the user, each map keeps its loaded assignments"),
 ];
 
 /// Folders and files of the data folder that a project file does hold.

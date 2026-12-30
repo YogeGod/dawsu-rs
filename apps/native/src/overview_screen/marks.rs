@@ -1,7 +1,7 @@
 //! A difficulty's hits as small diamonds: one row of them for each sound, in the volume's color,
 //! with a hollow diamond where the main difficulty has a hit this one misses, a ring around a hit
 //! only this one has, and grey dots after the last hitsound. The lane order is the editor's
-//! Objects overview strip's (`timeline::overview_dots`: first-sounding order, at most 10 rows).
+//! Objects overview strip's first-sounding order. This mapset view groups it into at most ten rows.
 //!
 //! Everything is one mesh for each row. egui does not smooth the edges of a mesh, so every shape
 //! brings its own rim: a copy of its corners a little further out, fully transparent.
@@ -13,7 +13,7 @@ use dawsu_hitsounding::integrity::{FindingKind, IntegrityReport};
 use dawsu_hitsounding::volume_envelope::VolumeEnvelope;
 use eframe::egui::{Color32, Mesh, Pos2, Rect, Vec2, pos2, vec2};
 
-/// The most lane rows a difficulty shows (as the editor's `overview_dots`).
+/// The most lane rows a difficulty shows in the mapset view.
 pub(crate) const MAX_LANE_ROWS: usize = 10;
 /// Half the rim's width in physical pixels, along the axes: the slanted edges of a diamond then
 /// fade over about one pixel.
@@ -47,8 +47,7 @@ pub(crate) struct RowMarks {
     pub(crate) names: Vec<String>,
 }
 
-/// The lane row (from 0) and the row count a lane slot draws on, of `lanes` lanes: the editor's
-/// `overview_dots` spread, at most `MAX_LANE_ROWS` rows.
+/// The lane row (from 0) and the row count a lane slot draws on, of `lanes` lanes.
 pub(crate) fn lane_row(slot: usize, lanes: usize) -> (usize, usize) {
     let count = lanes.min(MAX_LANE_ROWS);
     let row = if count > 1 { slot.min(lanes - 1) * (count - 1) / (lanes - 1).max(1) } else { 0 };
@@ -392,8 +391,7 @@ pub(crate) mod tests {
         assert_eq!(guides, vec![(INSIDE.top() + 10.0).floor(), (INSIDE.top() + 30.0).floor()]);
     }
 
-    /// The lane rows are the ones the editor's Objects overview strip puts its dots on: the same
-    /// lane order, the same 10-row cap.
+    /// The mapset view groups the editor's individual lanes into ten rows, in the same order.
     #[test]
     fn lane_rows_match_the_editor_overview_dots() {
         let (duration, columns) = (20_000.0, 300);
@@ -406,12 +404,13 @@ pub(crate) mod tests {
             marks.lanes.iter().zip(&marks.rows).flat_map(|(lane, &row)| lane.iter().map(move |&(ms, _)| (col(ms), row))).collect();
         let moments: Vec<(f64, i32, Vec<usize>)> = hits.iter().map(|h| (h.0, i32::from(h.1), h.lanes().collect())).collect();
         let dots = crate::timeline::overview_dots(&moments, duration, columns);
-        let mut editor: Vec<(usize, usize)> = dots.iter().map(|&(c, r, _, _)| (c, r)).collect();
+        let mut editor: Vec<(usize, usize)> = dots.iter().map(|&(c, r, count, _)| (c, lane_row(r, count).0)).collect();
         ours.sort_unstable();
         ours.dedup();
         editor.sort_unstable();
+        editor.dedup();
         assert_eq!(ours, editor);
-        assert!(dots.iter().all(|d| d.2 == MAX_LANE_ROWS));
+        assert!(dots.iter().all(|d| d.2 == 14));
         assert_eq!(marks.rows.len(), MAX_LANE_ROWS);
     }
 

@@ -212,6 +212,11 @@ impl Application {
             self.bump_view_revision();
             return false;
         }
+        if d.has_unsaved_full_kit() && self.doc_session.project.is_none() {
+            self.shell.error = Some("This Drum Kit needs a writable editor project to keep its assignments.".into());
+            self.bump_view_revision();
+            return false;
+        }
         let keysound = (review && self.has_dirty_keysounds()).then(|| {
             let path = self
                 .keysound
@@ -289,7 +294,8 @@ impl Application {
                 &mut diagnostics,
                 &mut |done, total| progress.report(done, total),
             )
-            .map(|mut plan| {
+            .and_then(|mut plan| {
+                plan.keep_kit_samples(&pending, settings.as_ref().and_then(|saved| saved.drum_map_json.as_deref()))?;
                 // The Save check lists what mastering could not fix; Save still goes through.
                 diagnostics.extend(crate::mix_notes::problems(&plan.mix_files.staged, &plan.verify_expected, &path));
                 let settings = settings.map(|mut settings| {
@@ -321,7 +327,19 @@ impl Application {
                     settings
                 });
                 let others = (!pending.is_empty()).then(|| pending.others().clone());
-                PendingSave { data_root, document_generation, version, then_export, hs, plan, project: project.clone(), settings, keysound, last_saves, others }
+                Ok(PendingSave {
+                    data_root,
+                    document_generation,
+                    version,
+                    then_export,
+                    hs,
+                    plan,
+                    project: project.clone(),
+                    settings,
+                    keysound,
+                    last_saves,
+                    others,
+                })
             });
             // Replaced again, a refused sound goes by the mapset as it is now.
             if result.is_err() && !pending.is_empty() {

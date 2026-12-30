@@ -516,6 +516,7 @@ impl Application {
         }
     }
     pub fn cycle_changed(&mut self) {
+        self.stop_moved_range();
         self.sync_live_sync_audio_cycle();
         if let Some(a) = &self.playback.audio {
             a.offset(self.editor_view.song_offset);

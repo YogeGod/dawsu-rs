@@ -208,7 +208,9 @@ impl Application {
         let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
         let hits = document.composer.hitsounds();
         let files = |hits| pending::hit_files(hits).into_iter().map(|name| name.replace('\\', "/"));
-        let hit_files = self.played_files();
+        let mut hit_files = self.played_files();
+        hit_files.extend(document.kit_files());
+        let kit = document.kit_lanes();
         let undo_files = document.composer.history.states().flat_map(files).filter(|name| !hit_files.contains(name)).collect();
         let empty = hits.moments().iter().all(|moment| moment.hits().next().is_none());
         // Default hitsound mode always shows its 12 lanes, so there they cannot be removed.
@@ -217,7 +219,7 @@ impl Application {
             .composer
             .lanes
             .iter()
-            .filter(|lane| !fixed(lane))
+            .filter(|lane| !fixed(lane) && !kit.contains(*lane))
             .filter(|lane| document.composer.deletable(lane) == Ok(0) && !hits.bodies().iter().any(|body| body.playable_lanes().any(|played| played == **lane)))
             .map(|lane| {
                 let slot = hits.lane_slot(lane).unwrap_or(lane);

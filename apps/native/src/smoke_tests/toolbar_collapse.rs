@@ -579,6 +579,27 @@ fn design_c_named_actions_and_modes_fit() {
 }
 
 #[test]
+fn kittest_whole_bar_fits_the_snap_toolbar() {
+    for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
+        let scratch = Scratch::new(&format!("kittest-whole-bar-{tab:?}"));
+        let mut h = open_at(&scratch, egui::vec2(1936., 932.), WorkspacePreset::Studio, tab);
+        h.state_mut().app.set_snap_options(true, 4, 1, dawsu_editor::tempo::SnapMode::Grid);
+        h.hover_at(egui::pos2(5., 5.));
+        for width in [1936., 1600., 1280., 1024., 960., 951., 800., 736., 617., 601.] {
+            h.set_size(egui::vec2(width, 932.));
+            h.run_steps(8);
+            super::project_file::shoot(&mut h, &format!("whole-bar-{tab:?}-{width}"));
+            assert_fits(width, &format!("{tab:?} Whole Bar"), &toolbar_controls(&h));
+            assert!(h.query_by_label("Snap Whole Bar").is_some(), "{tab:?} {width}");
+            if let Some(more) = h.query_by_label(crate::ribbon::MORE_TOOLBAR) {
+                let center = crate::tour_targets::get(&h.ctx, crate::tour_targets::TourTarget::RibbonCenter).unwrap();
+                assert!(center.contains_rect(more.rect()), "{tab:?} {width}: {:?} clipped by {center:?}", more.rect());
+            }
+        }
+    }
+}
+
+#[test]
 fn narrow_toolbar_keeps_object_snap_and_panel_switches_separate() {
     use egui::accesskit::Role::Button;
     for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {

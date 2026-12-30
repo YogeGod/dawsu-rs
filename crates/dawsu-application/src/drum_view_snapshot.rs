@@ -163,7 +163,7 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
         .map(|lane| AssignableLane { key: lane_key(lane), name: lane_name(&lane.identity), scene_key: scene_lane_key(&lane.identity) })
         .collect();
 
-    let active_id = if ctx.library.contains_id(&ctx.preset.id) {
+    let active_id = if crate::drum_view::is_full_kit(ctx.preset) || ctx.library.contains_id(&ctx.preset.id) {
         ctx.preset.id.clone()
     } else if presets.contains(&ctx.preset.name.as_str()) {
         builtin_id(&ctx.preset.name)

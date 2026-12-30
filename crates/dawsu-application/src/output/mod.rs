@@ -1,5 +1,6 @@
 //! Reviewable map output. Planning reads snapshots; applying checks every target again.
 
+mod cycle;
 mod execute;
 mod exported;
 mod left_out;
@@ -100,6 +101,8 @@ pub struct OwnHits {
     pub gave_way: Vec<dawsu_foundation::SongTime>,
     /// For the record of this Export.
     pub(crate) changes: dawsu_hitsounding::copy::own_changes::OwnChanges,
+    /// This Export writes no record: a cycle Export into a difficulty without a known one.
+    pub(crate) skip_record: bool,
 }
 
 pub struct WritePlan {
@@ -116,6 +119,8 @@ pub struct WritePlan {
     /// Only these go into Generate's receipt; Copy's files and mixes never do.
     pub(crate) generated: Option<(PathBuf, usize)>,
     pub(super) include_slider_audio: bool,
+    /// The only part of the song this plan may change, in song milliseconds: start and end.
+    pub(super) cycle: Option<(f64, f64)>,
     pub details: Vec<String>,
     /// Volume curves this Export does not write, and why.
     pub volume_notes: Vec<String>,
@@ -161,7 +166,7 @@ impl WritePlan {
     /// What a later Export needs to know about each target: its path and its record
     /// ([`crate::export`]'s `last_export`).
     pub(crate) fn records(&self) -> Result<Vec<(&Path, Vec<u8>)>, String> {
-        let targets = self.own.iter().filter_map(|own| Some((own, self.files.iter().find(|planned| planned.path == own.path)?)));
+        let targets = self.own.iter().filter(|own| !own.skip_record).filter_map(|own| Some((own, self.files.iter().find(|planned| planned.path == own.path)?)));
         targets.map(|(own, planned)| Ok((own.path.as_path(), crate::export::last_export::encode(&planned.file.to_bytes(), &own.changes)?))).collect()
     }
 
@@ -311,6 +316,7 @@ impl WritePlan {
 
     /// Hard pre-write verification gate for both `WritePlan::apply` and isolated hitsound-only export.
     pub fn verify_planned_files_for_export(&self, is_hitsound_only: bool) -> Result<(), String> {
+        self.verify_cycle(&[])?;
         if let Some(root) = self.source.parent().filter(|_| !is_hitsound_only) {
             let written: Vec<_> = self.files.iter().map(|file| file.path.as_path()).collect();
             let slots = self.pending_snapshot.as_ref().map(crate::pending::Pending::slot_names).unwrap_or_default();
@@ -369,6 +375,7 @@ mod tests {
             generation: None,
             generated: None,
             include_slider_audio: false,
+            cycle: None,
             details: Vec::new(),
             volume_notes: Vec::new(),
             targets: Vec::new(),

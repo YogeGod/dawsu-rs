@@ -6,6 +6,7 @@ mod cleanup_guards;
 mod cleanup_sweep;
 mod collision;
 mod cut_off_sound;
+mod drum_kit_files;
 mod drum_round_trip;
 mod editor_session;
 mod export_on_save;

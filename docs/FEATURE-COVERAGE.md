@@ -46,7 +46,7 @@ Status legend: **Shipped (auto)** = implemented and covered by Rust + headless `
 | F018 | Lanes | Collapse sample layers | **Shipped (auto)** — Collapses numbered layers with preview expansion persisted per difficulty. |
 | F019 | Lanes | Used-only lane filter | **Shipped (auto)** — Filters visible lanes while preserving underlying `scene_row` editing identities. |
 | F020 | Hit editing | Seven tools (Select, Grab, Draw, Erase, Mute, Ramp, Range) | **Shipped (auto)** — Full tool set, right-click quick tool picker, hold-key quasimodes (`quasimode.rs`), and custom tool cursors. |
-| F021 | Hit editing | Cut, copy, paste at playhead, duplicate, delete, select all | **Shipped (auto)** — Covered by `dawsu-editor-composer` and `dawsu-application` undo/redo and tempo-boundary tests. |
+| F021 | Hit editing | Cut, copy, paste at the playhead within a difficulty or at original song times across difficulties, duplicate, delete, select all | **Shipped (auto)** — Covered by `dawsu-editor-composer` and `dawsu-application` undo/redo and tempo-boundary tests. |
 | F022 | Hit editing | Quantize, repeat, edit range, scale by volume | **Shipped (auto)** — Modal batch dialogs (`edit_dialogs.rs`) with single-step undo and range boundary checks. |
 | F023 | Hit editing | Insert volume for new hits | **Shipped (auto)** — Ribbon Insert Volume control applied per newly placed hit with clean undo. |
 | F024 | Hit editing | Protect hitnormals from deletion | **Shipped (auto)** — Guards hitnormals across Delete, Erase, and Draw; toggleable in preferences. |

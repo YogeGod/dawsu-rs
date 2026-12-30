@@ -276,8 +276,8 @@ impl Native {
                     mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
                 });
             }
-            // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
-            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + header_w, area.bottom()));
+            let top = area.bottom() - self.view.sizes.overview_height(area.height());
+            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), top), egui::pos2(area.left() + header_w, area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(width_px) * self.view.ms_per_px);
@@ -329,10 +329,10 @@ impl Native {
                         }
                     }
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
-                    timeline::Action::Snap(divisor) => {
+                    timeline::Action::Snap(beats, divisor) => {
                         // The wheel keeps snap on or off and its mode.
                         if let Some((on, mode)) = self.app.document().map(|d| (d.composer.snap_enabled, d.composer.snap_mode)) {
-                            self.app.set_snap_options(on, 1, divisor, mode);
+                            self.app.set_snap_options(on, beats, divisor, mode);
                         }
                     }
                     timeline::Action::Command(id) => self.app.command(id),

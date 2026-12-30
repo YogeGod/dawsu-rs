@@ -1,6 +1,6 @@
 //! Places unmatched source hits on the slider timeline as storyboard audio.
 
-use super::{CopyMode, CopyOptions, SliderCopyPlacement};
+use super::{CopyMode, CopyOptions, SliderCopyPlacement, range};
 use crate::{
     Moment, SliderBody,
     rules::{MINIMUM_PLAYED_VOLUME, played_volume},
@@ -40,6 +40,7 @@ pub(super) fn plan(
         for body in bodies {
             ticks.extend(body.tick_events().map(|(time, _, volume)| (time.ms(), volume)));
         }
+        ticks.retain(|(time, _)| range::holds(options.range, *time));
         // Stable ordering keeps the first slider for coincident ticks.
         ticks.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
@@ -61,7 +62,7 @@ pub(super) fn plan(
             used_ticks.insert(at.to_bits());
             rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(*at))));
             placements.push(placement(&hits, *at, *volume, SliderSound::Tick, options));
-        } else if options.copy_to_slider_slides {
+        } else if options.copy_to_slider_slides && range::holds(options.range, time) {
             pending.push((group, hits, time));
         } else {
             still_dropped.extend_from_slice(group);

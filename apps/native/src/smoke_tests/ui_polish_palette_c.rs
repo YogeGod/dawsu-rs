@@ -106,6 +106,104 @@ fn top_left_logo_brand_returns_to_start_screen_without_losing_edits() {
 }
 
 #[test]
+fn drum_editor_diamond_zoom_matches_measured_lanes_in_both_editors() {
+    let scratch = Scratch::new("diamonds-zoom");
+    let path = super::fix04_follow_and_snap::write_tempo_shift_map(&scratch, 500);
+    let map = std::fs::read_to_string(&path).unwrap();
+    let (header, _) = map.split_once("[HitObjects]").unwrap();
+    let notes: String = [500, 1000, 1500].iter().map(|ms| format!("256,192,{ms},1,8,2:2:0:75:\n")).collect();
+    std::fs::write(&path, format!("{header}[HitObjects]\n{notes}")).unwrap();
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, path);
+    h.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+    let mut differences = Vec::new();
+    for mode in ["Hitsounds", "Drums"] {
+        if mode == "Drums" {
+            h.get_by_label("Drums").click();
+            h.run_steps(3);
+            settle_jobs(&mut h, "entering Drums");
+        }
+        // Cubase 16, 100% Windows scale. Measure the black tips inclusively.
+        for (height, beat_px, expected) in [
+            (40, 16., 21),
+            (40, 113.5, 21),
+            (40, 503., 21),
+            (30, 113.5, 21),
+            (24, 113.5, 21),
+            (23, 113.5, 19),
+            (22, 113.5, 19),
+            (21, 113.5, 17),
+            (20, 113.5, 17),
+        ] {
+            h.state_mut().app.set_row_height(height as f32);
+            h.state_mut().view.start_ms = 0.;
+            h.state_mut().view.ms_per_px = 500. / beat_px;
+            h.run_steps(3);
+            let view = &h.state().view;
+            let x = view.drop_geom.time_left + view.x_of(500.);
+            let size = super::color_schemes::shapes(&h).find_map(|s| {
+                let egui::Shape::Mesh(mesh) = s else { return None };
+                mesh.vertices.windows(4).find_map(|v| {
+                    let [top, right, bottom, left] = [v[0].pos, v[1].pos, v[2].pos, v[3].pos];
+                    ((top.x - x).abs() <= 0.51
+                        && v.iter().all(|v| v.color == egui::Color32::BLACK)
+                        && top.x == bottom.x
+                        && right.x > top.x
+                        && left.x < top.x
+                        && bottom.y > top.y)
+                        .then_some(((right.x - left.x) as i32 + 1, (bottom.y - top.y) as i32 + 1))
+                })
+            });
+            if size != Some((expected, expected)) {
+                differences.push((mode, height, beat_px, expected, size));
+            }
+            if mode == "Drums" || height == 30 {
+                super::project_file::shoot(&mut h, &format!("hits-{mode}-{height}-{beat_px}"));
+            }
+        }
+    }
+    assert!(differences.is_empty(), "mode, lane, beat, expected extent, got: {differences:?}");
+}
+
+#[test]
+fn resting_hit_diamonds_keep_their_fill_and_have_a_darker_edge() {
+    let scratch = Scratch::new("diamond-edge");
+    let path = super::fix04_follow_and_snap::write_tempo_shift_map(&scratch, 1000);
+    let mut map = std::fs::read_to_string(&path).unwrap();
+    // At 5 ms/px these overlap like a fast roll. At 1 ms/px the diamonds separate.
+    let roll: String = (0..10).map(|i| format!("256,192,{},1,2,2:2:0:75:\n", 2320 + i * 40)).collect();
+    map = map.replace("256,192,4400,", &format!("{roll}256,192,4400,"));
+    std::fs::write(&path, map).unwrap();
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, path);
+    h.state_mut().view.start_ms = 2000.;
+    for (height, zoom) in [(20., 5.), (40., 3.2), (65., 1.)] {
+        h.state_mut().app.set_row_height(height);
+        h.state_mut().view.ms_per_px = zoom;
+        h.run_steps(3);
+        super::project_file::shoot(&mut h, &format!("diamond-{height}"));
+        // The soft normal at 2160 ms has 75% volume in this map.
+        let view = &h.state().view;
+        let x = view.drop_geom.time_left + view.x_of(2160.);
+        let y = view.header_rects[0].1.top() + height / 2.;
+        let tip = egui::pos2(x + crate::timeline_paint::hit_diamond_radius(height), y);
+        let fill = crate::theme::volume_colour(75);
+        let colors: Vec<_> = super::color_schemes::shapes(&h)
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .flat_map(|mesh| &mesh.vertices)
+            .filter(|v| v.pos.distance(tip) < 3. && v.color.a() == 255)
+            .map(|v| v.color)
+            .collect();
+        assert!(colors.contains(&fill), "missing original fill at {tip:?} on {height} px lanes: {colors:?}");
+        assert_eq!(colors.last(), Some(&fill), "draw the edge before its fill so it cannot stripe the next overlapping hit");
+        assert!(colors.contains(&egui::Color32::BLACK), "one black diagonal at {tip:?} on {height} px lanes: {colors:?}");
+    }
+}
+
+#[test]
 fn playhead_hit_lighting_lights_unmuted_diamonds_only_when_playing() {
     let scratch = Scratch::new("kittest-hit-lighting");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
@@ -120,7 +218,7 @@ fn playhead_hit_lighting_lights_unmuted_diamonds_only_when_playing() {
     let view = crate::timeline::View { start_ms: hit_ms - 100.0, ms_per_px: 1.0, ..Default::default() };
     let empty = std::collections::HashSet::new();
 
-    let painted_corners = |row: &crate::timeline::Row, playing: bool| {
+    let painted_radius = |row: &crate::timeline::Row, playing: bool| {
         let mut batch = DiamondBatch::with_capacity(2);
         paint_row_hits(
             &mut batch,
@@ -137,12 +235,14 @@ fn playhead_hit_lighting_lights_unmuted_diamonds_only_when_playing() {
             None,
             HitLighting { playhead_ms: hit_ms, playing, reduced_motion: false },
         );
-        batch.fill_positions().len()
+        let corners = batch.fill_positions();
+        (corners[2].y - corners[0].y) / 2.
     };
-    assert_eq!(painted_corners(&row, false), 4, "stopped frame pushes only the resting 4-vertex diamond");
-    assert_eq!(painted_corners(&row, true), 8, "active playback hit adds subtle outer halo behind diamond");
+    let radius = crate::timeline_paint::hit_diamond_radius(30.);
+    assert_eq!(painted_radius(&row, false), radius, "the resting edge stays inside the diamond");
+    assert!(painted_radius(&row, true) > radius, "active playback hit adds subtle outer halo behind diamond");
     row.muted = true;
-    assert_eq!(painted_corners(&row, true), 4, "muted lane does not light up during playback");
+    assert_eq!(painted_radius(&row, true), radius, "muted lane does not light up during playback");
 }
 
 #[test]

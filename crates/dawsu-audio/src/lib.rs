@@ -25,7 +25,7 @@ pub mod true_peak;
 mod wasapi_low_latency;
 mod wav_title;
 
-pub use decode::{decode, decode_bytes, decode_prefix, decode_prefix_with_cancel, decode_with_cancel};
+pub use decode::{decode, decode_bytes, decode_bytes_bounded, decode_prefix, decode_prefix_with_cancel, decode_with_cancel};
 pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_now_ns, monotonic_rel_ns};
 pub use engine::AudioEngine;
 pub use fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE, STRIP_MASTER, STRIP_SONG};

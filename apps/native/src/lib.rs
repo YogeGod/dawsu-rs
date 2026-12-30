@@ -171,7 +171,9 @@ pub fn run_app() -> eframe::Result {
             let wake_ctx = cc.egui_ctx.clone();
             app.set_live_sync_wake(std::sync::Arc::new(move || wake_ctx.request_repaint()));
             gpu_memory::bind(cc);
-            Ok(Box::new(Native::new(app, update_state, initial_zoom)))
+            let mut native = Native::new(app, update_state, initial_zoom);
+            native.start.enable_project_offers(&native.app);
+            Ok(Box::new(native))
         }),
     );
     if let Err(err) = &result {
@@ -589,7 +591,7 @@ impl Native {
         self.browser.editor_mode = self.inspector.mode;
         // Hitsounds/Drums Musical Typing ends when Keysounds mode starts (it has its own).
         self.musical_typing &= !self.keys_mode;
-        let other_modal = self.drum_ui.modal()
+        let blocking_dialog = self.drum_ui.modal()
             || stems::modal(&self.stem_window)
             || bounce::modal(&self.kit_bounce, &self.key_bounce)
             || self.prefs.open
@@ -613,8 +615,8 @@ impl Native {
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
             || self.quick.is_open()
-            || closing
-            || self.prompt_open;
+            || closing;
+        let other_modal = blocking_dialog || self.prompt_open;
         // A popup or the field losing focus owns Escape before the overlay and editor shortcuts.
         let text_focus = egui::Id::unique("editor-text-focus");
         let widget_escape = ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -1451,7 +1453,8 @@ impl Native {
         }
         self.show_to_osu(&ctx);
         self.export_osz.show(&ctx, &mut self.app);
-        self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
+        self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache)
+            || (!blocking_dialog && !showing_start && !self.palette.is_open() && self.show_project_offer(&ctx));
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
             roll::piano_window(&ctx, &mut self.app, &mut self.roll);

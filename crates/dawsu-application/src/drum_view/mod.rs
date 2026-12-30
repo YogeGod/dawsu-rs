@@ -1,6 +1,8 @@
 mod colors;
 mod confirmed;
 mod defaults;
+mod full_kit;
+pub(crate) use full_kit::{FullKitState, LOAD_KIT, is_full_kit};
 mod kit;
 mod lane_moves;
 pub(crate) mod lane_plan;

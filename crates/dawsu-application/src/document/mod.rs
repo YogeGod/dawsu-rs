@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 mod coverage;
 mod drum_history;
+pub(crate) use drum_history::KitRedo;
 mod prepare;
 mod save;
 mod save_report;
@@ -56,6 +57,8 @@ pub struct Document {
     pub path: PathBuf,
     pub file: OsuFile,
     pub composer: Composer,
+    /// Where the hits on the clipboard come from, when another open copied them.
+    pub(crate) carried: Option<crate::app_save_io::carried_hits::Carried>,
     pub title: String,
     pub files: Vec<String>,
     pub difficulties: Vec<PathBuf>,
@@ -88,6 +91,7 @@ pub struct Document {
     pub(crate) lane_layout: Option<LaneLayout>,
     pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<crate::lane_bulk::DeletedSample>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
+    pub(crate) full_kit: crate::drum_view::FullKitState,
     pub(crate) kit_steps: crate::drum_view::KitSteps,
     pub(crate) restored_kit: Option<Option<crate::drum_view::Kit>>,
     pub(crate) drum_history: drum_history::DrumHistory,
@@ -211,6 +215,7 @@ impl Document {
             bookmarks,
             bookmark_override: false,
             composer,
+            carried: None,
             title,
             files,
             difficulties,
@@ -222,6 +227,7 @@ impl Document {
             lane_layout: None,
             deleted_samples: Default::default(),
             lane_order_history: std::collections::BTreeMap::new(),
+            full_kit: Default::default(),
             kit_steps: Default::default(),
             restored_kit: None,
             drum_history: Default::default(),

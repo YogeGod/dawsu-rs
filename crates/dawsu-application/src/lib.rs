@@ -30,6 +30,7 @@ mod document;
 mod document_verify;
 pub mod drum_classify;
 mod drum_editing;
+pub mod drum_kits;
 pub mod drum_library;
 mod drum_paint;
 mod drum_preset_jobs;

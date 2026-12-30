@@ -1,6 +1,8 @@
 //! The Drums view: the drum rows on the timeline, the drum instrument slot, Drum Map Setup and the
 //! Drum Map Editor. The drum logic is `dawsu_application::drum_view`'s; this draws it and calls it.
 
+pub(crate) mod kits;
+
 /// General MIDI drum notes (channel 10).
 mod gm {
     pub const KICK: u8 = 36;
@@ -114,6 +116,7 @@ pub(crate) struct Choice {
 /// Cubase 2-pane Drum Map Setup state.
 #[derive(Default)]
 pub struct DrumUi {
+    pub(crate) kits: kits::Kits,
     pub setup: bool,
     pub editor: bool,
     /// Bounce VST3 Kit… was picked (the app opens the dialog).
@@ -209,11 +212,13 @@ impl DrumUi {
 
     /// A drum window is open: the timeline's keys wait (Tauri `setModalOpen("drum-studio")`).
     pub fn modal(&self) -> bool {
-        self.setup || self.editor || self.rebuild.is_open() || self.pack.is_some()
+        self.kits.modal() || self.setup || self.editor || self.rebuild.is_open() || self.pack.is_some()
     }
 
-    /// Clears map-scoped VST3 modals when the open difficulty changes or closes.
+    /// Clears map-scoped kit and VST3 dialogs when the open difficulty changes or closes.
     pub fn clear_for_map_change(&mut self, app: &mut Application) {
+        app.cancel_drum_kit();
+        self.kits = Default::default();
         if self.pack.take().is_some() {
             app.cancel_vst3_pack_preview();
         }
@@ -499,6 +504,7 @@ pub fn windows(
     scene: Option<&SceneSnapshot>,
     state: &mut DrumUi,
 ) {
+    state.kits.poll(ctx, app, drums);
     if let Some(result) = state.load.poll(app, drums) {
         report(app, result);
     }
@@ -508,6 +514,7 @@ pub fn windows(
     let rebuild_was_open = state.rebuild.is_open();
     let pack_was_open = state.pack.is_some();
     crate::drum_setup::show_setup_window(ctx, app, drums, view, scene, state);
+    state.kits.dialog(ctx, app, drums);
     if let Some(view) = view {
         if state.editor {
             let mut editor = true;

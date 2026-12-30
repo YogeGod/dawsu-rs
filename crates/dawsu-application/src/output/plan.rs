@@ -214,6 +214,7 @@ pub(crate) fn generate_report_for_version(
         combinations: mixes.combinations,
         generation,
         include_slider_audio,
+        cycle: None,
         details: vec![details.into()],
         volume_notes: Vec::new(),
         targets: Vec::new(),
@@ -259,6 +260,7 @@ pub fn new_diff(source: &Source, name: &str) -> Result<WritePlan, String> {
                 generation: None,
                 generated: None,
                 include_slider_audio: false,
+                cycle: None,
                 files: vec![PlannedFile::new(target_path.clone(), file, None, VerifyExpectation::NewEmptyDiff, false, Some(&source.file), None)],
                 details: vec!["All gameplay objects are removed in the new difficulty; the source stays unchanged.".into()],
                 volume_notes: Vec::new(),
@@ -297,6 +299,9 @@ pub(crate) fn export_report(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<WritePlan, String> {
     let ExportConfig { defaults, settings, projects, options } = *config;
+    if options.base && options.copy.range.is_some() {
+        return Err("A cycle export writes only into difficulties that are there already. Choose Whole song for a new hitsound difficulty.".into());
+    }
     // Planned before the first sound file is made: a blank hitnormal must not take the place of a
     // hitnormal that one of the other difficulties will play.
     let mut copy_total = 0;
@@ -376,6 +381,7 @@ pub(crate) fn export_report(
         generation: base.generation,
         generated: Some(generated),
         include_slider_audio: base.include_slider_audio,
+        cycle: None,
         details,
         volume_notes: Vec::new(),
         targets: plan.targets,

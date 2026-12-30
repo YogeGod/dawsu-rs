@@ -154,7 +154,8 @@ pub fn paint_row_hits(
     merge_times: Option<&std::collections::HashSet<i64>>,
     lighting: HitLighting,
 ) {
-    let (radius, height) = diamond_size(view.ms_per_px, row_h);
+    let (radius, height) = diamond_size(row_h);
+    let mid = batch.grid_center(mid);
     let vis_min_ms = view.ms_of(-radius);
     let vis_max_ms = view.ms_of(right - time_left + radius);
     let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
@@ -175,7 +176,7 @@ pub fn paint_row_hits(
     let follow_ms = view.motion.follow_offset_ms();
     let xs: Vec<f32> = marks.iter().map(|m| time_left + view.x_of(if m.selected { m.ms - follow_ms } else { m.ms })).collect();
     for (i, mark) in marks.into_iter().enumerate() {
-        let x = xs[i];
+        let x = batch.grid_center(xs[i]);
         // Placement feedback never hides or shrinks the first frame.
         let (radius, height, pop_alpha) = match view.motion.pop(row.scene_row, mark.ms) {
             Some((scale, alpha)) => (radius * scale, height * scale, alpha),
@@ -206,13 +207,21 @@ pub fn paint_row_hits(
         if let Some(ring) = ring {
             batch.push(x, mid, radius + RING_GAP, height + RING_GAP, Color32::TRANSPARENT, ring);
         }
-        batch.push(x, mid, radius, height, colour, stroke);
-        // The volume meter shows in both Note colors modes, unless the note is too small or crowded.
+        if stroke == Stroke::NONE {
+            batch.outlined(x, mid, radius, colour);
+        } else {
+            batch.push(x, mid, radius, height, colour, stroke);
+        }
+        // A meter squeezed against the bottom of a short lane cuts off the diamond's tip.
         if !row.muted
             && let Some(vol) = mark.volume
-            && crate::event_color::volume_meter_visible(radius, neighbour_px(&xs, i))
+            && crate::event_color::volume_meter_visible(mode, radius, neighbour_px(&xs, i))
         {
-            custom_vol_bars.push((x, crate::event_color::volume_meter_bottom(mid, radius, top, row_h, mark.merged), top, vol));
+            if mid + radius.round() + 0.5 + crate::event_color::VOLUME_METER_H <= top + row_h - 1. {
+                custom_vol_bars.push((x, crate::event_color::volume_meter_bottom(mid, radius, top, row_h, mark.merged), top, vol));
+            } else {
+                batch.inset_volume(x, mid, vol);
+            }
         }
         if mark.merged {
             let (y0, y1) = merge_underline_y_range(top, row_h, mid, height);
@@ -248,20 +257,22 @@ impl DragSource {
 
     pub(crate) fn paint(&self, batch: &mut DiamondBatch, view: &crate::timeline::View, lanes: &crate::timeline::Lanes, left: f32, top: f32, row_h: f32) {
         let Some((delta, shift)) = view.motion.drum_drag else { return };
-        let (radius, height) = diamond_size(view.ms_per_px, row_h);
+        let (radius, height) = diamond_size(row_h);
         let mode = crate::event_color::note_colors();
         let stroke = mark_strokes(true, false).0;
         for &(coord, index, hit) in &self.selected {
             let Some(row) = lanes.rows.get(index) else { continue };
             let Some(ms) = row.hits_ms.get(hit) else { continue };
             let dest = coord.saturating_add_signed(shift as isize).min(self.rows.len() - 1);
-            let x = left + view.x_of((ms + delta).max(0.));
-            let y = top + (self.rows[dest] as f32 + 0.5) * row_h;
+            let x = batch.grid_center(left + view.x_of((ms + delta).max(0.)));
+            let y = batch.grid_center(top + (self.rows[dest] as f32 + 0.5) * row_h);
             let vol = row.volumes.get(hit).copied().flatten();
             let rgb = row.hit_colors.get(hit).copied().flatten();
-            let colour = row.piece.as_ref().and_then(|p| p.sound(hit)).map_or(row.colour.as_deref(), |s| s.colour.as_deref());
+            let sound = row.piece.as_ref().and_then(|p| p.sound(hit));
+            let colour = sound.map_or(row.colour.as_deref(), |s| s.colour.as_deref());
+            let size = sound.map_or(1., |s| s.size);
             let fill = crate::event_color::resolve_hitsound_fill(mode, row.muted, vol, colour, rgb);
-            batch.push(x, y, radius, height, fill, stroke);
+            batch.push(x, y, radius * size, height * size, fill, stroke);
         }
     }
 }
@@ -285,8 +296,8 @@ fn mark_strokes(selected: bool, problem: bool) -> (Stroke, Option<Stroke>) {
 
 /// A diamond's half-width and half-height: square at every zoom, capped by the lane (PL-FINDING-2:
 /// capping only the height flattened diamonds on short lanes as the zoom grew).
-fn diamond_size(ms_per_px: f64, row_h: f32) -> (f32, f32) {
-    let r = crate::timeline_paint::hit_diamond_radius(ms_per_px).min(row_h / 2.0 - 1.0);
+fn diamond_size(row_h: f32) -> (f32, f32) {
+    let r = crate::timeline_paint::hit_diamond_radius(row_h);
     (r, r)
 }
 
@@ -305,15 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn diamonds_keep_their_ratio_at_every_zoom_and_lane_height() {
+    fn diamonds_keep_their_ratio_at_every_lane_height() {
         for row_h in [20.0, 24.0, 30.0, 65.0] {
-            for ms_per_px in [200.0, 5.0, 1.0, 0.05] {
-                let (rx, ry) = diamond_size(ms_per_px, row_h);
-                assert_eq!(rx, ry, "square at {ms_per_px} ms/px on a {row_h} px lane");
-                assert!(ry <= row_h / 2.0 - 1.0, "fits the lane");
-            }
+            let (rx, ry) = diamond_size(row_h);
+            assert_eq!(rx, ry, "square on a {row_h} px lane");
+            assert!(ry <= row_h / 2.0 - 1.0, "fits the lane");
         }
-        assert_eq!(diamond_size(0.05, 30.0), (14.0, 14.0), "FIX-07 growth kept on default lanes");
+        assert_eq!(diamond_size(30.0), (10.0, 10.0));
     }
     use crate::timeline_paint::DiamondBatch;
     use eframe::egui::{Color32, Pos2, Stroke};
@@ -375,19 +384,19 @@ mod tests {
         for row_h in [20.0_f32, 24.0, 30.0, 65.0] {
             let top = 100.0_f32;
             let mid = top + row_h / 2.0;
-            for ms_per_px in [200.0, 5.0, 1.0, 0.05] {
-                let (_, diamond_h) = diamond_size(ms_per_px, row_h);
-                let (y0, y1) = super::merge_underline_y_range(top, row_h, mid, diamond_h);
-                assert!(y0 >= top, "y0 {y0} < top {top} (row_h={row_h})");
-                assert!(y1 <= top + row_h, "y1 {y1} > bottom {} (row_h={row_h})", top + row_h);
-                assert!((y1 - y0 - 2.0).abs() < 1e-4, "expected 2 px height, got {}", y1 - y0);
-            }
+            let (_, diamond_h) = diamond_size(row_h);
+            let (y0, y1) = super::merge_underline_y_range(top, row_h, mid, diamond_h);
+            assert!(y0 >= top, "y0 {y0} < top {top} (row_h={row_h})");
+            assert!(y1 <= top + row_h, "y1 {y1} > bottom {} (row_h={row_h})", top + row_h);
+            assert!((y1 - y0 - 2.0).abs() < 1e-4, "expected 2 px height, got {}", y1 - y0);
         }
     }
 
     /// The volume meter shows under spaced notes, and hides on crowded or too-small notes.
     #[test]
     fn volume_meter_follows_zoom_and_lane_height_thresholds() {
+        let scratch = dawsu_test_support::Scratch::new("lane-meter-spacing");
+        crate::event_color::set_note_colors(&scratch.path(""), crate::event_color::NoteColors::Lane).unwrap();
         let mut row = crate::inspector::tests::row("Clap", "Soft", &[Some(72); 4], &[false; 4]);
         let empty = std::collections::HashSet::new();
         let meters = |row: &crate::timeline::Row, gap_ms: f64, row_h: f32| {
@@ -420,6 +429,9 @@ mod tests {
         assert_eq!(spaced.len(), 4, "spaced notes each show a meter");
         assert!(spaced.iter().all(|&(_, bottom, top, vol)| vol == 72 && bottom <= top + 30.0), "the meter carries the exact volume and stays in the lane");
         assert!(meters(&row, 10.0, 30.0).is_empty(), "notes 10 px apart are too crowded for a meter");
+        for height in [20., 22., 24., 28.] {
+            assert!(meters(&row, 40., height).is_empty(), "the meter would cover the lower tip at {height} px");
+        }
         assert!(meters(&row, 40.0, 14.0).is_empty(), "a short lane makes notes too small to read a meter");
         row.muted = true;
         assert!(meters(&row, 40.0, 30.0).is_empty(), "a muted lane shows no meter");

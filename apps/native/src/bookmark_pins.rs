@@ -60,19 +60,20 @@ pub fn pin_tip(mark: &Bookmark) -> String {
 
 /// While the pointer is over a pin in `ruler`, a hand cursor and the pin's tip. Hover only: the
 /// click itself stays with the ruler (`follow_ui`), which seeks to the pin.
-pub fn hover_pin(ui: &egui::Ui, ruler: Rect, marks: &[Bookmark], x_of: impl Fn(f64) -> f32) {
-    let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else { return };
+pub fn hover_pin(ui: &egui::Ui, ruler: Rect, marks: &[Bookmark], x_of: impl Fn(f64) -> f32) -> bool {
+    let Some(pos) = ui.input(|i| i.pointer.hover_pos()) else { return false };
     if !(ruler.x_range().contains(pos.x) && pos.y >= ruler.bottom() - 16.0 && pos.y < ruler.bottom())
         || ui.ctx().layer_id_at(pos).is_some_and(|l| l != ui.layer_id())
     {
-        return;
+        return false;
     }
-    let Some(ms) = pin_at(marks, pos.x, &x_of) else { return };
-    let Some(mark) = marks.iter().find(|m| m.time.ms() == ms) else { return };
+    let Some(ms) = pin_at(marks, pos.x, &x_of) else { return false };
+    let Some(mark) = marks.iter().find(|m| m.time.ms() == ms) else { return false };
     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     let tip = pin_tip(mark);
     let at = Pos2::new(x_of(ms), ruler.bottom());
     egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.scope_id().with(("bookmark-pin", ms.to_bits())), at).show(|ui| ui.label(tip));
+    true
 }
 
 #[cfg(test)]

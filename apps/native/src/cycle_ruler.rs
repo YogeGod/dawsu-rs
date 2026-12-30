@@ -13,6 +13,8 @@ use dawsu_application::Application;
 use dawsu_application::presentation::RulerGesture;
 use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, Shape, Stroke};
 
+pub(crate) mod kiai;
+
 /// Height of the cycle strip at the ruler's top; the rest of the ruler is the playhead band.
 pub const CYCLE_BAND_H: f32 = 12.0;
 /// How near a flag (in px) a press must land to grab it rather than draw a new range.
@@ -34,22 +36,37 @@ pub struct CycleDrag {
 }
 
 /// The ruler's ticks and bar numbers under the cycle strip (moved from `timeline.rs`).
-#[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
-pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec, start: f64, end: f64, zoom: f64, time_left: f32, p: &Palette) {
+pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec, view: &View, kiai: &[(f64, f64)], p: &Palette, stable: bool) {
     if !ruler_band.is_positive() {
         return;
     }
     let ruler_painter = painter.with_clip_rect(ruler_band);
+    let time_left = ruler_band.left();
     let bottom = ruler_band.bottom();
-    for mark in crate::grid::marks(spec, start, end, zoom, true) {
-        let x = time_left + mark.x.round() + 0.5;
+    let scale = painter.pixels_per_point();
+    let marks = crate::grid::marks(spec, view.start_ms, view.ms_of(ruler_band.width()), view.ms_per_px.recip(), true);
+    let labels = kiai::paint_ruler(&ruler_painter, ruler_band, view, kiai, &marks, p);
+    for mark in marks {
+        let x = crate::grid::line_center(time_left + mark.x, scale);
         let (colour, from) = match mark.kind {
             crate::grid::Kind::Sub(d) => (p.muted.gamma_multiply(0.62), bottom - crate::grid::snap_tick_height(d)),
-            crate::grid::Kind::Beat | crate::grid::Kind::LongSnap => (p.ruler_bar, bottom - 12.0),
+            crate::grid::Kind::Beat => (p.ruler_bar, bottom - 12.0),
+            crate::grid::Kind::LongSnap => {
+                // At a distant zoom an off-bar step can sit directly below a bar number.
+                ruler_painter.vline(x, (bottom - 10.)..=bottom, Stroke::new(1. + 2. / scale, p.ruler_bar));
+                continue;
+            }
+            // A dense ruler can have an unnumbered bar directly under a Kiai name.
+            crate::grid::Kind::Bar if mark.label.is_none() && labels.iter().any(|span| span.contains(x)) => (p.ruler_bar, bottom - 13.),
             // Bar lines start under the cycle strip so the range reads cleanly above them.
             crate::grid::Kind::Bar | crate::grid::Kind::EditorBar => (p.ruler_bar, ruler_band.top() + CYCLE_BAND_H),
         };
-        ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
+        if stable {
+            let d = if let crate::grid::Kind::Sub(d) = mark.kind { d } else { 1 };
+            crate::grid::paint_stable_tick(&ruler_painter, x, from, bottom, d);
+        } else {
+            ruler_painter.vline(x, from..=bottom, Stroke::new(1.0, colour));
+        }
         if let Some(number) = mark.label {
             ruler_painter.text(
                 Pos2::new(time_left + mark.x + 5.0, ruler_band.top() + 13.0),
@@ -199,11 +216,11 @@ pub fn update_cycle_band(
     view: &mut View,
     hovered: bool,
     blocked: bool,
-    time_left: f32,
-    main_right: f32,
-    top: f32,
+    band: Rect,
+    kiai: &[(f64, f64)],
     actions: &mut Vec<Action>,
 ) {
+    let (time_left, main_right, top) = (band.left(), band.right(), band.top());
     let (pos, pressed, released, down, bypass) = ui.input(|i| {
         let ctrl_press = i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.ctrl || modifiers.command));
         (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.primary_down(), i.modifiers.ctrl || i.modifiers.command || ctrl_press)
@@ -215,7 +232,7 @@ pub fn update_cycle_band(
         && !view.ruler_scrubbing
         && ui.input(|i| i.pointer.secondary_clicked())
         && let Some(p) = pos
-        && Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main_right, top + crate::timeline::RULER_H)).contains(p)
+        && band.contains(p)
         && pointer_on_background(ui.ctx(), p)
     {
         ui.data_mut(|d| d.insert_temp(id, (p, view.ms_of(p.x - time_left), bypass)));
@@ -226,6 +243,13 @@ pub fn update_cycle_band(
     {
         egui::Popup::new(id, ui.ctx().clone(), point, ui.layer_id()).kind(egui::PopupKind::Menu).open_memory(None).show(|ui| {
             crate::theme::menu(ui);
+            if let Some((_, from, to)) = kiai::at(kiai, time)
+                && to - from >= dawsu_application::presentation::MIN_CYCLE_MS
+                && crate::controls::add_enabled(ui, !app.is_busy(), egui::Button::new("Loop this Kiai")).clicked()
+            {
+                actions.push(Action::Ruler { gesture: RulerGesture::Draw, from, to, bypass: true });
+                ui.close();
+            }
             let toggle = if app.cycle_enabled() { "Disable loop" } else { "Enable loop" };
             for (label, gesture) in [
                 ("Set left locator", RulerGesture::Left),

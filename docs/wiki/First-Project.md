@@ -24,7 +24,8 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 The first three options create a new `.osu` file in the mapset folder as soon as you click one. The line above them shows the name and folder.
 
 4. On your first map, finish the three-step introduction. You'll land in **Overview** with your difficulty selected.
-5. Click **Open in editor** or press <kbd>Enter</kbd> to edit the selected difficulty. If you picked Aleph-1, that opens Aleph-1.
+5. The first time you open your own mapset, choose **Create project…** to work in a [project file](Project-Files.md), or **Continue without project** to edit the map directly. You can still use **File → Save project as…** later.
+6. Click **Open in editor** or press <kbd>Enter</kbd> to edit the selected difficulty. If you picked Aleph-1, that opens Aleph-1.
 
 To remove a difficulty that dawsu! created, right-click its tab and choose **Delete difficulty…**. In a narrow window use **Switch difficulty**. Check the filename and backup location before confirming. dawsu! keeps the last difficulty and refuses to delete a file it cannot verify. In a project, save to keep the removal. Copies in osu! stay where they are.
 
@@ -48,6 +49,8 @@ To remove a difficulty that dawsu! created, right-click its tab and choose **Del
 - **Slow down tricky passages:** Use the bottom-left speed buttons (**25%**, **50%**, **75%**, **100%**, **125%**, **150%**) to slow down or speed up playback. Keep **Pitch** on to preserve the song's original pitch.
 - **Object lines & Map preview:** The `Song · objects` row shows the song waveform with circles, sliders, and spinners directly over your lanes. In the left Inspector, **Map Preview** renders the beatmap in sync with the playhead (toggle via **View → Map preview** or pop it out with **Open in its own window**). In an osu!catch difficulty the fruits, droplets and bananas fall, and light up when their hitsound plays.
 - **Isolate drums while listening:** Click **+ Stem** on the `Song · objects` row (or **Playback → Separate drums (AI)…**) to generate a local CPU drum stem, then press <kbd>T</kbd> anytime to flip between the full song and isolated drums.
+- Hover over a lane name, its timeline row or its hits in **Objects overview** to highlight the same lane across the editor. Your selection stays put.
+- Drag the top edge of **Objects overview** up to see more lanes with hits, or down to hide the lanes that come in later. The object markers stay visible. dawsu! remembers the height when you quit. Double-click the edge to reset it.
 - Drag across **Objects overview** at the bottom to jump anywhere in the song. The **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12` and `1/16`. Click **Triplets** beside the slider (a bracketed **3** in narrow windows) for `1/6`, then click again for `1/4`. Open the `▾` menu for **Grid**, **Grid relative**, **Objects** or a custom divisor up to `64` on either side, such as `1/5`, `1/7` or `2/1`. **Objects** snaps directly to hit objects.
 
 ---

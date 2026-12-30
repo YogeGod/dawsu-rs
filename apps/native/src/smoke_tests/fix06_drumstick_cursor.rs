@@ -9,7 +9,7 @@ use eframe::egui::{self, Event, Modifiers, Pos2};
 use egui_kittest::kittest::Queryable as _;
 
 /// Hovers the lanes (or the keysound roll when `keys`) and returns `(pointer, cursor_icon, sprite_rects)`
-/// matching `sprite_name` (`"Drumstick"` in Hitsounds, `"Pencil"` in Keysounds).
+/// matching `sprite_name` (`"DrumstickCursor"` in Hitsounds, `"Pencil"` in Keysounds).
 fn hover_lanes_with(
     hits_tool: ToolKind,
     keys_tool: Option<crate::tools::KeysoundTool>,
@@ -67,7 +67,7 @@ fn hover_lanes_with(
 /// The drumstick, or the pencil with a `keys_tool`, replaces the OS cursor with its tip on the pointer.
 fn assert_single_sprite_at_tip(hits_tool: ToolKind, keys_tool: Option<crate::tools::KeysoundTool>, alt: bool) {
     let (sprite, hotspot) =
-        if keys_tool.is_some() { ("Pencil", crate::timeline_ux::PENCIL_HOTSPOT) } else { ("Drumstick", crate::timeline_ux::DRUMSTICK_HOTSPOT) };
+        if keys_tool.is_some() { ("Pencil", crate::timeline_ux::PENCIL_HOTSPOT) } else { ("DrumstickCursor", crate::timeline_ux::DRUMSTICK_HOTSPOT) };
     let what = format!("{sprite}, {hits_tool:?} {keys_tool:?} alt={alt}");
     let (pt, cursor, sprites) = hover_lanes_with(hits_tool, keys_tool, alt, sprite);
     assert_eq!(cursor, egui::CursorIcon::None, "{what}: the OS cursor must hide under the sprite");
@@ -77,6 +77,113 @@ fn assert_single_sprite_at_tip(hits_tool: ToolKind, keys_tool: Option<crate::too
         let tip = r.min + r.size() * hotspot;
         assert!(tip.distance(pt) <= 1.5, "{what}: tip {tip:?} must sit on the pointer {pt:?} (sprite {r:?})");
     }
+}
+
+#[test]
+fn draw_uses_a_single_untinted_stick_at_native_size_including_alt() {
+    let scratch = Scratch::new("draw-stick-edges");
+    let (_, mut h) = super::zoom_sliders::opened(&scratch);
+    h.set_render_cursor(false); // The harness otherwise adds its own arrow over the real sprite.
+    for (scale, tool, mods, shot) in [
+        (1., ToolKind::Draw, Modifiers::NONE, "stick"),
+        (1., ToolKind::Select, Modifiers::ALT, "stick-alt"),
+        (1.25, ToolKind::Draw, Modifiers::NONE, "stick-125"),
+        (1.5, ToolKind::Draw, Modifiers::NONE, "stick-150"),
+        (2., ToolKind::Draw, Modifiers::NONE, "stick-2x"),
+    ] {
+        h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(scale);
+        h.step();
+        h.set_size(DEFAULT_SIZE);
+        h.run_steps(3);
+        let pt = ((h.state().view.header_rects[0].1.right_center().to_vec2() + egui::vec2(100., 0.)) * scale).round().to_pos2() / scale;
+        h.state_mut().app.set_tool(tool);
+        h.input_mut().events.extend([Event::ModifiersChanged(mods), Event::PointerMoved(pt)]);
+        h.run_steps(2);
+        super::project_file::shoot(&mut h, shot);
+        let tex = crate::chrome::icon(&h.ctx, if scale > 1. { "DrumstickCursor2x" } else { "DrumstickCursor" }).unwrap();
+        assert_eq!(tex.size(), [if scale > 1. { 44 } else { 22 }; 2]);
+        let sticks: Vec<_> = h
+            .output()
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == tex.id() => Some(mesh),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sticks.len(), 1, "the ink and the dark edge belong to one cursor");
+        let rect = sticks[0].calc_bounds();
+        assert!((rect.size() * scale - egui::Vec2::splat((22. * scale).round())).length() < 0.001, "{shot}: {rect:?}");
+        assert!(((pt - rect.min) * scale - egui::Vec2::splat((5. * scale).round())).length() < 0.001, "{shot}: {rect:?}");
+        assert!(sticks[0].vertices.iter().all(|v| v.color == egui::Color32::WHITE));
+    }
+}
+
+/// At 100% display scale the cursor hotspot is five device pixels along each axis.
+fn bead(h: &egui_kittest::Harness<'_, crate::Native>) -> Pos2 {
+    let tex = crate::chrome::icon(&h.ctx, "DrumstickCursor").unwrap();
+    let sprite = super::color_schemes::shapes(h)
+        .find_map(|s| match s {
+            egui::Shape::Mesh(m) if m.texture_id == tex.id() => Some(m.calc_bounds()),
+            _ => None,
+        })
+        .expect("editor zoom keeps the native cursor");
+    sprite.min + egui::Vec2::splat(5. / h.ctx.pixels_per_point())
+}
+
+#[test]
+fn draw_click_places_the_hit_at_the_bead_even_with_editor_zoom() {
+    let scratch = Scratch::new("stick-placement");
+    let (_, mut h) = super::zoom_sliders::opened(&scratch);
+    h.state_mut().app.set_tool(ToolKind::Draw);
+    h.state_mut().app.set_snap_options(false, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+    h.ctx.set_zoom_factor(1.25);
+    h.run_steps(3);
+    let (row, header) = h.state().view.header_rects[0];
+    let at = header.right_center() + egui::vec2(103., 0.);
+    h.hover_at(at);
+    h.run_steps(2);
+    let tip = bead(&h);
+    let view = &h.state().view;
+    let expected = view.ms_of(tip.x - view.drop_geom.time_left);
+    let tolerance = 0.5 + view.ms_per_px * 0.5 / f64::from(h.ctx.pixels_per_point());
+    let count = super::total_hits(h.state());
+    super::zoom_sliders::click(&mut h, at);
+    assert_eq!(super::total_hits(h.state()), count + 1);
+    assert!(h.state().lanes.rows[row].hits_ms.iter().any(|ms| (*ms - expected).abs() <= tolerance), "expected a hit at {expected} ms");
+}
+
+#[test]
+fn drum_editor_tip_and_grid_snap_agree_on_the_new_hit() {
+    let scratch = Scratch::new("stick-drums-snap");
+    let mut h = super::harness_with_a_drum_vst_kit(&scratch, "dawsu! - Draw (Tests) [Test].osu");
+    h.set_render_cursor(false);
+    h.state_mut().drum_ui.setup = false;
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.set_normal_protection(false);
+    h.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+    h.state_mut().app.set_tool(ToolKind::Draw);
+    h.state_mut().app.set_row_height(40.);
+    h.state_mut().view.start_ms = 0.;
+    h.state_mut().view.ms_per_px = 3.2;
+    h.run_steps(3);
+    let at = super::drums_copy_paste::grid_point(&h, 625., 0.);
+    h.hover_at(at);
+    h.run_steps(2);
+    let tip = bead(&h);
+    assert!(at.distance(tip) <= 0.71);
+    let view = &h.state().view;
+    let expected = h.state().app.snap_playhead_ms(view.ms_of(tip.x - view.drop_geom.time_left), false);
+    let count = super::total_hits(h.state());
+    super::project_file::shoot(&mut h, "drums-before");
+    super::zoom_sliders::click(&mut h, at);
+    h.run_steps(3);
+    assert_eq!(super::total_hits(h.state()), count + 1);
+    assert!(h.state().lanes.rows[0].hits_ms.iter().any(|ms| (*ms - expected).abs() <= 0.5), "grid target {expected} ms");
+    super::project_file::shoot(&mut h, "drums-on-hit");
+    h.hover_at(at + egui::vec2(68., 40.));
+    h.run_steps(3);
+    super::project_file::shoot(&mut h, "drums-after");
 }
 
 #[test]
@@ -91,7 +198,7 @@ fn alt_draw_override_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
 
 #[test]
 fn select_tool_keeps_the_os_cursor() {
-    let (_, cursor, sprites) = hover_lanes_with(ToolKind::Select, None, false, "Drumstick");
+    let (_, cursor, sprites) = hover_lanes_with(ToolKind::Select, None, false, "DrumstickCursor");
     assert_eq!(cursor, egui::CursorIcon::Default);
     assert!(sprites.is_empty(), "Select shows no drumstick");
 }
@@ -108,7 +215,7 @@ fn keysound_roll_scissor_and_erase_keep_crosshair_without_pencil_or_drumstick() 
         let (_, cursor, pencils) = hover_lanes_with(ToolKind::Select, Some(kt), false, "Pencil");
         assert_eq!(cursor, egui::CursorIcon::Crosshair);
         assert!(pencils.is_empty(), "{kt:?} shows no Pencil");
-        let (_, _, sticks) = hover_lanes_with(ToolKind::Select, Some(kt), false, "Drumstick");
+        let (_, _, sticks) = hover_lanes_with(ToolKind::Select, Some(kt), false, "DrumstickCursor");
         assert!(sticks.is_empty(), "Keysounds {kt:?} never shows Drumstick");
     }
 }

@@ -35,6 +35,8 @@ pub(super) struct Row<'a> {
     pub(super) replaces: bool,
     /// The slider option of the new hitsound difficulty. The others have none.
     pub(super) slider_sounds: Option<bool>,
+    /// Why this difficulty cannot be switched on now.
+    pub(super) unavailable: Option<&'static str>,
     /// What the mapper chose about the own hitsounds of this difficulty.
     pub(super) chosen: Chosen,
     /// Export writes the mapset itself, or an `.osz` of it, not a folder with hitsounds alone.
@@ -61,6 +63,9 @@ impl Row<'_> {
     }
 
     fn status(&self) -> Vec<(Tone, String)> {
+        if let Some(why) = self.unavailable {
+            return vec![(Tone::Quiet, why.into())];
+        }
         if !self.on {
             let text = if self.slider_sounds.is_some() { "off" } else { "off, keeps its own hitsounds" };
             return vec![(Tone::Quiet, text.into())];
@@ -128,7 +133,8 @@ fn head(ui: &mut egui::Ui, row: &Row<'_>, can_open: bool, open: bool) -> Option<
     let (left, right) = inner.split_left_right_at_x(inner.right() - if can_open { RIGHT_W } else { 0.0 });
 
     let mut ui_left = ui.new_child(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)));
-    if switch_name_status(&mut ui_left, row.name, &super::name_of(row.path), row.on && !row.skipped(), !row.skipped(), row.status()) {
+    let can_switch = !row.skipped() && row.unavailable.is_none();
+    if switch_name_status(&mut ui_left, row.name, &super::name_of(row.path), row.on && !row.skipped(), can_switch, row.status()) {
         asked = Some(Ask::Switch(!row.on));
     }
 

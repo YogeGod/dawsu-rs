@@ -142,7 +142,9 @@ pub(crate) fn poll(app: &mut Application, start: &mut crate::start::Start, toast
             ..Default::default()
         });
     }
-    if let Some(note) = app.take_opened() {
+    let opened = app.take_opened();
+    start.poll_project_offer(app, opened.is_some());
+    if let Some(note) = opened {
         toasts.close_about_map();
         if let Some(note) = note {
             let (title, body) = (note.title, note.body);

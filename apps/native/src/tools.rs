@@ -239,6 +239,7 @@ pub fn show_compact(
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
         let value_menu = labelled || crate::ribbon::small_row(ui);
+        let bar_menu = value_menu && crate::snap::WHOLE_BEATS[1..].contains(&beats);
         let compact_snap = vis.narrow_snap || viewport_w < 1680.0;
         let snap_scope = ui.scope(|ui| {
             crate::toolbar_groups::group(ui, "snap", "Snap", compact, gap, |ui, compact| {
@@ -257,20 +258,14 @@ pub fn show_compact(
                     });
                     let p = crate::theme::palette();
                     // Narrow: the divisor (1/5, 1/7 …) reads without hover, in the word's place.
-                    let word = if value_menu {
-                        "Snap".to_string()
-                    } else if compact_snap {
-                        format!("{beats}/{}", scene.divisor)
-                    } else {
-                        "Snap".to_owned()
-                    };
+                    let word = if compact_snap && !value_menu { crate::snap::spacing_label(beats, scene.divisor) } else { "Snap".to_owned() };
                     let word_color = if on && !(compact_snap && objects) { p.secondary } else { p.muted };
                     let word_resp = ui.add(
                         egui::Label::new(egui::RichText::new(word).size(if crate::ribbon::small_row(ui) { 11. } else { 13. }).color(word_color))
                             .sense(egui::Sense::click()),
                     );
                     if compact_snap {
-                        let divisor_label = format!("Snap {beats}/{}", scene.divisor);
+                        let divisor_label = format!("Snap {}", crate::snap::spacing_label(beats, scene.divisor));
                         word_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, !objects, &divisor_label));
                     }
                     if word_resp.on_hover_text("Snap on or off").clicked() {
@@ -309,7 +304,7 @@ pub fn show_compact(
                         if objects { r.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP) } else { r }.clicked()
                     })
                     .inner;
-                    let picked = if toggled { Some(crate::popovers::triplet_divisor(!triplets)) } else { picked };
+                    let picked = if toggled { Some((1, crate::popovers::triplet_divisor(!triplets))) } else { picked };
                     ui.add_space(if value_menu {
                         0.0
                     } else if compact {
@@ -333,7 +328,9 @@ pub fn show_compact(
                     }
                     let (fill, stroke, ink) = if objects { crate::ribbon::active_face(&p) } else { (p.control, egui::Stroke::new(1.0, p.border), p.text) };
                     let text = egui::RichText::new(pill).size(if compact_snap { 11. } else { 13. }).family(crate::theme::semi_family()).color(ink);
-                    let mode_w = if compact {
+                    let mode_w = if bar_menu {
+                        30.
+                    } else if compact {
                         if keys || crate::ribbon::small_row(ui) { 40.0 } else { 46.0 }
                     } else if compact_snap {
                         46.0
@@ -342,7 +339,7 @@ pub fn show_compact(
                     } else {
                         59.0
                     };
-                    let mode_button = if !objects && !vis.drum_instrument && !keys && (!compact_snap || value_menu && viewport_w >= 600.) {
+                    let mode_button = if !objects && !vis.drum_instrument && !keys && (!compact_snap || value_menu && !bar_menu && viewport_w >= 600.) {
                         let (r, response) = ui.allocate_exact_size(
                             egui::vec2(
                                 if labelled {
@@ -414,8 +411,7 @@ pub fn show_compact(
         } else {
             mode
         };
-        // A stop is 1/x, so a pick sets beats to 1 (`snapAction`).
-        let (beats, divisor) = picked.map_or((beats, scene.divisor), |d| (1, d));
+        let (beats, divisor) = picked.unwrap_or((beats, scene.divisor));
         if (on, divisor, new_mode) != (scene.snap, scene.divisor, mode) || beats != scene.beats.max(1) {
             app.set_snap_options(on, beats, divisor, new_mode);
         }
@@ -424,10 +420,17 @@ pub fn show_compact(
         let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         // Room for the Snap group's grip, which the Grid options button would cover.
         ui.add_space(gap);
-        let grid_label = if value_menu { format!("{beats}/{}", scene.divisor) } else { "  ".into() };
-        if value_menu {
+        // Keep both words in the space of the fraction on a single-row toolbar.
+        let grid_label = if bar_menu {
+            ui.spacing_mut().button_padding.x = 2.;
+            let label = crate::snap::spacing_label(beats, divisor);
+            egui::RichText::new(if beats == 4 { label.replace(' ', "\n") } else { label }).size(11.)
+        } else if value_menu {
             ui.spacing_mut().button_padding.x = 4.;
-        }
+            egui::RichText::new(crate::snap::spacing_label(beats, divisor))
+        } else {
+            egui::RichText::new("  ")
+        };
         let (grid, _) = egui::containers::menu::MenuButton::new(grid_label).config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene));
         grid.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Grid options"));
         if !value_menu {

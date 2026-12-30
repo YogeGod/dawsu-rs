@@ -10,6 +10,7 @@ pub(crate) type KitSteps = BTreeMap<u64, KitStep>;
 /// The drum map before and after one Undo step.
 pub(crate) struct KitStep {
     label: &'static str,
+    full: Option<Box<super::full_kit::FullStep>>,
     before: Option<Kit>,
     after: Kit,
     puts: Puts,
@@ -22,7 +23,7 @@ impl KitStep {
     pub(super) fn restored(before: DrumMap, after: DrumMap, enabled: bool) -> Self {
         let moves = LaneMove::between(&before, &after);
         let kit = |preset| Kit { preset, enabled, auto_detected: false };
-        Self { label: RESTORED, before: Some(kit(before)), after: kit(after), puts: Puts::Lanes, moves }
+        Self { full: None, label: RESTORED, before: Some(kit(before)), after: kit(after), puts: Puts::Lanes, moves }
     }
 }
 
@@ -120,19 +121,27 @@ impl DrumView {
 }
 
 impl Application {
+    pub(super) fn record_full_kit(&mut self, before: Option<Kit>, after: Kit, full: super::full_kit::FullStep, staged: Hitsounds) -> Result<(), String> {
+        let step = KitStep { label: super::LOAD_KIT, before, after, full: Some(Box::new(full)), puts: Puts::Kit, moves: Vec::new() };
+        self.push_kit_step(step, true, |hits| {
+            *hits = staged;
+            Ok(())
+        })
+    }
+
     /// An Undo step for a rebuilt drum map, with the hits that change their velocity with it.
     pub(super) fn record_kit_step(&mut self, before: Option<Kit>, after: Kit, restrikes: &[Restrike]) {
         let edit = |hits: &mut Hitsounds| {
             restrike(hits, restrikes);
             Ok(())
         };
-        let _ = self.push_kit_step(KitStep { label: STEP, before, after, puts: Puts::Kit, moves: Vec::new() }, !restrikes.is_empty(), edit);
+        let _ = self.push_kit_step(KitStep { full: None, label: STEP, before, after, puts: Puts::Kit, moves: Vec::new() }, !restrikes.is_empty(), edit);
     }
 
     /// An Undo step for a new order or grouping of the drum rows. Undo puts back only these, so a
     /// row renamed or reassigned since keeps that.
     pub(super) fn record_layout_step(&mut self, label: &'static str, before: Kit, after: Kit) {
-        let _ = self.push_kit_step(KitStep { label, before: Some(before), after, puts: Puts::Layout, moves: Vec::new() }, false, |_| Ok(()));
+        let _ = self.push_kit_step(KitStep { full: None, label, before: Some(before), after, puts: Puts::Layout, moves: Vec::new() }, false, |_| Ok(()));
     }
 
     /// One Undo step for rows that go to other osu! hitsounds, with their hits. Undo puts back only
@@ -157,7 +166,7 @@ impl Application {
         }
         // Rows that take no hits along are right in the session file at once.
         let moves = if plan.changes_hits() { LaneMove::between(&before.preset, &after.preset) } else { Vec::new() };
-        let step = KitStep { label, before: Some(before), after, puts: Puts::Lanes, moves: moves.clone() };
+        let step = KitStep { full: None, label, before: Some(before), after, puts: Puts::Lanes, moves: moves.clone() };
         self.push_kit_step(step, plan.changes_hits(), |hits| plan.apply(hits))?;
         if let Some(doc) = self.doc_session.document.as_mut() {
             doc.unsaved_lanes.add(moves);
@@ -197,6 +206,12 @@ impl Application {
         let Some(step) = doc.kit_steps.get(&key) else { return };
         let index = key.saturating_sub(doc.composer.history.evicted() + 1) as usize;
         if doc.composer.history.steps().get(index).copied() != Some(step.label) {
+            return;
+        }
+        if let Some(full) = &step.full {
+            let kit = if redo { Some(step.after.clone()) } else { step.before.clone() };
+            let state = full.state(redo, &mut self.shell.preferences.drum_row_defaults, &doc.full_kit);
+            self.restore_full_kit(state, kit);
             return;
         }
         // Moving hits tracks the kit id across renames. For an arrangement imported maps

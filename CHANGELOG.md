@@ -4,7 +4,17 @@
 
 ## Unreleased
 
-Nothing yet.
+- **Snap by half a bar or a whole bar.** Choose **½ Bar** or **Whole Bar** for steps of two or four beats. You can also reach them with the snap wheel or arrow keys.
+- **Preview grid colors.** In **Preferences → Colors**, see how the grid looks against your background. Turn on **osu!stable snap colors** to color the grid and ruler by beat division in Hitsounds and Drums.
+- **Place hits more precisely.** The new drumstick cursor puts the click at the bead, including when you hold **Alt**. Outlined diamonds stay centered on their times as you scroll and keep their size as you zoom horizontally.
+- **Cleaner diamonds in Volume mode.** Hitsounds and Drums now show the small volume bars only when **View → Note colors → Lane color** is selected. On short lanes the bar fits inside the diamond.
+- **See Kiai in the editor.** Amber bands mark the current difficulty’s Kiai sections on the ruler and in Objects overview. Hover over the ruler for times, or right-click a band and choose **Loop this Kiai** to set the cycle to the whole section, even across bookmarks.
+- **Follow a lane under the pointer.** Hover over its name, its row or its hits in Objects overview to highlight the same lane across the editor.
+- **Resize Objects overview.** Drag its top edge up to see more lanes with hits, or down to leave more room for editing. dawsu! remembers the height. Double-click the edge to reset it.
+- **Start a project on first open.** When you open a new mapset, choose **Create project…** to save a `.dawsuhs` file or **Continue without project** to edit the map directly.
+- **Take a Drum Kit to another map.** In **Drums → Kit**, save your rows, samples, osu! lanes and drum defaults by name or as a portable `.dawsukit` file. Review any new sample numbers before loading. Existing hits stay in place.
+- **Export only a part of the song.** Drag from left to right on the ruler, open **Export…** and pick **Cycle range only**. Only the hitsounds from the left marker up to the right one change in the difficulties you chose. The next time the window opens it is back on **Whole song**.
+- **Copy hits into another difficulty.** Select hits in one difficulty, press **Ctrl+C**, open another difficulty of the mapset and press **Ctrl+V**. They land at the same time in the song, with their sounds and volumes. Inside one difficulty, paste still starts at the playhead.
 
 ## 2.6.0-beta.1 (2026-12-29)
 

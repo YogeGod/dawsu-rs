@@ -1,5 +1,6 @@
 //! Copy planning, pending-file attachment, verification input building, and transactional `WritePlan::apply`.
 
+use super::cycle;
 use super::left_out::{SkippedTarget, Sounds, stage_target};
 use super::plan::{difficulty_label, display_file_name};
 use super::{OwnHits, PlannedFile, Silence, Source, TargetCounts, VerifyExpectation, WritePlan};
@@ -33,6 +34,16 @@ impl WritePlan {
             .collect::<Result<_, _>>()?;
         // A replacement that no planned difficulty plays waits for the Save of the open one.
         self.pending.retain(|mix| played.contains(&mix.path));
+        // So does one that a cycle Export would play only outside its range.
+        if let Some(range) = self.cycle
+            && self.pending.iter().any(|mix| mix.overwrite_digest.is_some())
+        {
+            let files = [crate::pending::listing(root, &source.pending)?, mix_names.clone()].concat();
+            let inside = cycle::files_inside(&self.files, &files, range);
+            self.pending.retain(|mix| {
+                mix.overwrite_digest.is_none() || mix.path.file_name().is_some_and(|name| inside.contains(&name.to_string_lossy().to_lowercase()))
+            });
+        }
         let pending_names = self.pending_names();
         // `check_replacements` looks at the slots.
         let slots = source.pending.slot_names();
@@ -365,6 +376,7 @@ pub(super) fn copy_after(
         generation: None,
         generated: None,
         include_slider_audio: false,
+        cycle: copy_opts.range,
         files: Vec::new(),
         details: Vec::new(),
         volume_notes: Vec::new(),
@@ -385,6 +397,10 @@ pub(super) fn copy_after(
         source: source.path.clone(),
         version: source.version,
     };
+    let taken = match plan.cycle {
+        Some(range) => cycle::taken_numbers(&root, &targets.iter().map(|copy| copy.path.clone()).collect::<Vec<_>>(), range)?,
+        None => BTreeSet::new(),
+    };
     let mut refused = None;
     let mut sounds = Sounds::new(source, defaults);
     for PlannedCopy { path, original, warnings: target_warnings, outcome } in targets {
@@ -392,6 +408,7 @@ pub(super) fn copy_after(
             TargetOutcome::Planned(target) => {
                 let mut target = *target;
                 let expected = original.original_bytes().to_vec();
+                let reusable = if taken.is_empty() { expected.clone() } else { cycle::without_numbers(&original, &taken) };
                 // The hits no mix can write, each once.
                 let mut blocked = HashSet::new();
                 let blocking: Vec<_> = target
@@ -412,8 +429,8 @@ pub(super) fn copy_after(
                         &target.problems,
                         &root,
                         defaults,
-                        &expected,
-                        dawsu_hitsounding::Placement::GreenLines,
+                        &reusable,
+                        mixes::Compiling { placement: dawsu_hitsounding::Placement::GreenLines, range: copy_opts.range },
                         &plan.mixes,
                         None,
                         &source.exported_mixes,
@@ -466,7 +483,7 @@ pub(super) fn copy_after(
                 // One time for each object, also for a slider that lost sounds on both ends.
                 let mut objects = BTreeSet::new();
                 let gave_way = target.gave_way.iter().filter(|new| new.lost && objects.insert(new.object())).map(|new| new.time).collect();
-                plan.own.push(OwnHits { path: path.clone(), kept: target.kept_changes, unknown: 0, gave_way, changes: target.own_changes });
+                plan.own.push(OwnHits { path: path.clone(), kept: target.kept_changes, unknown: 0, gave_way, changes: target.own_changes, skip_record: false });
                 plan.details.push(format!("{}: {} matched, {} unmatched source moments", display_file_name(&path), target.matched, target.dropped.len()));
                 for collision in &target.collisions {
                     let displaced = collision.displaced_source_times.iter().map(|time| format!("{} ms", time.ms())).collect::<Vec<_>>().join(", ");

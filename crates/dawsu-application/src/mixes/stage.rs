@@ -13,7 +13,7 @@ use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves};
 use dawsu_export::rc_master::MixNotes;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
-    BodyState, Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles,
+    BodyState, Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile::merge_roles, compile_in_range,
     decompile, rules,
 };
 use dawsu_osu_format::{FolderIndex, OsuFile};
@@ -94,6 +94,19 @@ pub(crate) fn stage_in_file(
     Ok((file, files))
 }
 
+/// Where compile may put the sounds of the mixes: on objects or with green lines, and in a cycle
+/// Export only for hits in this part of the song.
+pub(crate) struct Compiling {
+    pub(crate) placement: Placement,
+    pub(crate) range: Option<(f64, f64)>,
+}
+
+impl From<Placement> for Compiling {
+    fn from(placement: Placement) -> Self {
+        Self { placement, range: None }
+    }
+}
+
 /// `drawn` is what the difficulty must play. It has the volume of a slider whose start gets a mix,
 /// and the check after the write (`MixFiles::check`) compares every other hit with it.
 /// `silence` tells which hits without a hitnormal get a blank one.
@@ -106,7 +119,7 @@ pub(crate) fn stage_in_file_with_options(
     root: &Path,
     defaults: &Path,
     expected: &[u8],
-    placement: Placement,
+    compiling: impl Into<Compiling>,
     already_staged: &[StagedMix],
     settings: Option<&ExportSettings>,
     previous_mixes: &[String],
@@ -176,7 +189,8 @@ pub(crate) fn stage_in_file_with_options(
     if let Some(drawn) = drawn {
         hits.set_body_volumes_beside_mixes(drawn, &new);
     }
-    match compile(&file, &hits, placement, cancel, &mut |_, _| {}) {
+    let Compiling { placement, range } = compiling.into();
+    match compile_in_range(&file, &hits, placement, range, cancel, &mut |_, _| {}) {
         Compiled::Done { file, problems } if problems.is_empty() => {
             let mut after_listing = listing;
             after_listing.extend(files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)));

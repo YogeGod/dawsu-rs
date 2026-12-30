@@ -6,6 +6,18 @@ use eframe::egui;
 /// The v3 snap slider's stops, as 1/x of a beat.
 pub const STOPS: [u32; 8] = [1, 2, 3, 4, 6, 8, 12, 16];
 
+/// Whole-beat choices, starting at 1/1 where the slider and wheel cross into fractions.
+pub const WHOLE_BEATS: [u32; 3] = [1, 2, 4];
+
+/// The two named presets use a four-beat bar. Custom entries keep their numeric readout.
+pub fn spacing_label(beats: u32, divisor: u32) -> String {
+    match (beats, divisor) {
+        (2, 1) => "½ Bar".into(),
+        (4, 1) => "Whole Bar".into(),
+        _ => format!("{beats}/{divisor}"),
+    }
+}
+
 /// `nearestStop`: stops compare by snap length on a log scale, so 1/5 sits nearer 1/6 than 1/4.
 pub fn nearest_stop(beats: u32, divisor: u32) -> usize {
     let distance = |stop: u32| ((f64::from(beats) * f64::from(stop) / f64::from(divisor)).ln()).abs();
@@ -90,6 +102,21 @@ pub fn step_in_group(group: Group, beats: u32, divisor: u32, finer: bool) -> Opt
     if finer { presets.into_iter().find(|p| 1.0 / f64::from(*p) < length) } else { presets.into_iter().rev().find(|p| 1.0 / f64::from(*p) > length) }
 }
 
+/// Only the wheel restricts fractions to a group.
+pub fn step_spacing(group: Option<Group>, beats: u32, divisor: u32, finer: bool) -> Option<(u32, u32)> {
+    if finer && beats > divisor {
+        return WHOLE_BEATS.into_iter().rev().find(|n| n * divisor < beats).map(|n| (n, 1));
+    }
+    if !finer && beats >= divisor {
+        return WHOLE_BEATS.into_iter().find(|n| n * divisor > beats).map(|n| (n, 1));
+    }
+    let d = match group {
+        Some(group) => step_in_group(group, beats, divisor, finer)?,
+        None => STOPS[step_stop(beats, divisor, if finer { Step::Finer } else { Step::Coarser })],
+    };
+    Some((1, d))
+}
+
 /// `divisorColour` (lazer's BindableBeatDivisor colours).
 pub fn divisor_colour(divisor: u32) -> &'static str {
     match divisor {
@@ -124,9 +151,9 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     // Grayed out like the slider when its ui is disabled (Snap mode Objects).
     let enabled = ui.is_enabled();
     let ink = p.text;
-    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), ink);
+    let g = ui.painter().layout_no_wrap(spacing_label(beats, divisor), crate::theme::semibold(13.0), ink);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, format!("Snap {beats}/{divisor}")));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, format!("Snap {}", g.text())));
     response.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, if enabled { p.selected } else { p.selected.gamma_multiply(0.5) });
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, ink);
@@ -141,21 +168,25 @@ pub const COMPACT_SLIDER_WIDTH: f32 = 48.;
 /// A track of the eight stops, each in its lazer colour (grey outside the wheel's group), with a
 /// thumb at the nearest stop (hollow when the snap has no stop of its own, as 1/5 or 4/1). Click or
 /// drag picks a stop; with keyboard focus the arrows step finer or coarser and Home and End jump to
-/// the ends. Returns the 1/x picked when it differs from the snap.
-pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
+/// the ends. Returns the beats and divisor picked when it differs from the snap.
+pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<(u32, u32)> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Snap divisor"));
     // Grayed out only in Snap mode Objects (its one caller, the ribbon's snap).
-    let response =
-        response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" })).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+    let response = response
+        .on_hover_text(format!("Snap {}{}", spacing_label(beats, divisor), if on { "" } else { ", snap off" }))
+        .on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     let pad = 7.0;
     let track_w = (rect.width() - pad * 2.0).max(1.0);
     let mut picked = None;
     if let Some(pos) = response.interact_pointer_pos().filter(|_| response.clicked() || response.dragged()) {
-        picked = Some(stop_at(f64::from(((pos.x - (rect.left() + pad)) / track_w).clamp(0.0, 1.0))));
+        let k = stop_at(f64::from(((pos.x - (rect.left() + pad)) / track_w).clamp(0.0, 1.0)));
+        picked = Some((1, STOPS[k]));
         // After a mouse pick the arrows seek again.
         response.surrender_focus();
-    } else if response.has_focus() {
+    } else if ui.is_enabled() && response.has_focus() {
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
         let keys = [
             (egui::Key::ArrowRight, Step::Finer),
             (egui::Key::ArrowUp, Step::Finer),
@@ -164,7 +195,13 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
             (egui::Key::Home, Step::First),
             (egui::Key::End, Step::Last),
         ];
-        picked = ui.input_mut(|i| keys.iter().find(|(key, _)| i.consume_key(egui::Modifiers::NONE, *key)).map(|&(_, step)| step_stop(beats, divisor, step)));
+        picked = ui.input_mut(|i| {
+            let &(_, step) = keys.iter().find(|(key, _)| i.consume_key(egui::Modifiers::NONE, *key))?;
+            match step {
+                Step::Finer | Step::Coarser => step_spacing(None, beats, divisor, step == Step::Finer),
+                Step::First | Step::Last => Some((1, STOPS[step_stop(beats, divisor, step)])),
+            }
+        });
     }
     let index = nearest_stop(beats, divisor);
     let painter = ui.painter_at(rect.expand(4.0));
@@ -192,7 +229,7 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
         painter.rect_stroke(rect.expand(2.0), crate::theme::RADIUS_SMALL, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
     // A move sends a change only when the stop differs from the snap (`changesSnap`).
-    picked.map(|k| STOPS[k]).filter(|&stop| divisor != beats * stop)
+    picked.filter(|&(b, d)| b * divisor != beats * d)
 }
 
 /// The Triplets button right of the snap slider: the word, or the notes' sign for a triplet (a 3 in

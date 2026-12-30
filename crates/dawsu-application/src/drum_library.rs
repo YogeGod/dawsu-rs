@@ -328,7 +328,7 @@ impl DrumMapLibrary {
         }
         for name in builtin_names {
             let id = builtin_id(name);
-            let is_active = !active_matched && (active_id == id || active_name == name);
+            let is_active = !active_matched && (active_id == id || !active_id.starts_with("da57") && active_name == name);
             active_matched |= is_active;
             let row_count = if is_active { active_rows } else { 0 };
             items.push(DrumMapListItem { id, name: name.to_string(), builtin: true, pack: false, active: is_active, row_count });
@@ -586,11 +586,19 @@ pub(crate) fn truncate_utf16(text: &str, max_units: usize) -> String {
 /// Resolves each drum row's owned lane indices (its primary lane plus unclaimed merged audio-group
 /// siblings, excluding lanes explicitly assigned to other rows), matching `build_decorated_view`.
 pub(crate) fn row_member_lane_indices(app: &crate::Application, preset: &DrumMap, lanes: &[Lane]) -> Vec<Vec<usize>> {
+    row_members_with(preset, lanes, &|id| app.lane_clip(id))
+}
+
+pub(crate) fn row_members_with(
+    preset: &DrumMap,
+    lanes: &[Lane],
+    clip: &impl Fn(&SampleIdentity) -> Option<std::sync::Arc<dawsu_audio::AudioClip>>,
+) -> Vec<Vec<usize>> {
     use dawsu_hitsounding::drums::lane_for_key;
     use std::collections::HashMap;
-    let hit_counts = app.document().map(crate::drum_view::hit_counts_for).unwrap_or_default();
     let lane_refs: Vec<&Lane> = lanes.iter().collect();
-    let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| app.lane_clip(id), &hit_counts, true);
+    // Hit counts choose the group's primary, but membership alone is used here.
+    let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&lane_refs, clip, &HashMap::new(), true);
     let explicit_idxs: HashSet<usize> = preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(|key| lane_for_key(key, lanes))).collect();
     let mut claimed = explicit_idxs;
     let mut merged_by_primary: HashMap<usize, Vec<usize>> = HashMap::new();

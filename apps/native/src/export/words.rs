@@ -51,6 +51,9 @@ pub(super) fn export_label(count: usize) -> String {
 /// The button for an `.osz`, which opens the Save dialog first.
 pub(super) const EXPORT_OSZ: &str = "Export .osz…";
 
+/// The row of the new hitsound difficulty while only the cycle range is exported.
+pub(super) const WHOLE_ONLY: &str = "only with Whole song";
+
 /// What a row says after the difficulty's name.
 pub(super) fn status(found: &Found) -> Vec<(Tone, String)> {
     if found.failed.is_some() {
@@ -174,6 +177,8 @@ pub(super) fn extras(muted: usize, fallback: usize, kept_from_silent: usize) -> 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Block {
     pub(super) invalid: bool,
+    /// Only the cycle range is wanted, and the markers make none.
+    pub(super) no_range: bool,
     /// No difficulty is switched on.
     pub(super) none_on: bool,
     pub(super) writing: bool,
@@ -188,6 +193,7 @@ pub(super) struct Block {
 pub(super) fn blocked(block: Block) -> Option<&'static str> {
     [
         (block.invalid, "Fix the red number in Settings first"),
+        (block.no_range, "Fix the cycle range first"),
         (block.none_on, "Switch on a difficulty first"),
         (block.writing, "Exporting…"),
         (block.busy, "Another job is still running"),

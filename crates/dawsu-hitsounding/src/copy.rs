@@ -21,6 +21,7 @@ mod left_out;
 mod matching;
 mod mute;
 pub mod own_changes;
+pub mod range;
 mod silence;
 #[path = "copy_slider.rs"]
 mod slider;
@@ -232,6 +233,9 @@ pub struct CopyOptions {
     /// Export: a hit that does not fit is left out and the rest is copied ([`left_out`]). Off, it
     /// stays a problem in the plan and the caller decides.
     pub leave_out: bool,
+    /// Only what sounds in this part of the song changes ([`range`]): from the first time up to, not
+    /// including, the second, in song ms. `None`: the whole song.
+    pub range: Option<(f64, f64)>,
 }
 
 impl Default for CopyOptions {
@@ -266,6 +270,7 @@ impl Default for CopyOptions {
             keep_volumes: Vec::new(),
             own_changes: Vec::new(),
             leave_out: false,
+            range: None,
         }
     }
 }
@@ -430,6 +435,9 @@ fn validate(o: &CopyOptions) -> Result<(), String> {
     if !o.min_length.is_finite() || o.min_length < 0.0 || !o.slider_end_mute.min_beats.is_finite() || o.slider_end_mute.min_beats < 0.0 {
         return Err("the minimum slider length must be 0 beats or more".into());
     }
+    if o.range.is_some_and(|(from, to)| !from.is_finite() || !to.is_finite() || from >= to) {
+        return Err("the section must end after it starts".into());
+    }
     Ok(())
 }
 
@@ -508,19 +516,27 @@ fn plan_target(
         Decompiled::UnsupportedMode { mode } => return Some(TargetOutcome::UnsupportedMode { mode }),
         Decompiled::Cancelled => return None,
     };
+    range::hold_ticks(options.range, &mut to);
     let (source_offset, target_offset) = (offset_for(source_file.format_version()), offset_for(target.format_version()));
     let (source_cp, target_cp) = (ControlPoints::from_file(source_file), ControlPoints::from_file(target));
 
     // Source moments in time order (moments added to the model come last in it).
-    let mut from: Vec<&Moment> = source.moments().iter().collect();
+    let mut from: Vec<&Moment> = source.moments().iter().filter(|m| range::holds(options.range, m.time().ms())).collect();
+    if options.range.is_some() && from.iter().all(|m| m.hits().next().is_none()) {
+        return Some(TargetOutcome::Refused("the open difficulty has no hits in this section".into()));
+    }
     from.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
     let source_times: Vec<f64> = from.iter().map(|m| file_time(m, source_offset)).collect();
     let before: Vec<Moment> = to.moments().to_vec();
     let target_times: Vec<f64> = before.iter().map(|m| file_time(m, target_offset)).collect();
 
+    let inside = range::of(options.range, &before);
     // Without copying hitsounds nothing is matched, and no source moment counts as dropped.
-    let matches =
-        if options.copy_hitsounds { match_moments(&source_times, &target_times, options.leniency, options.collision_policy) } else { Matches::default() };
+    let matches = if options.copy_hitsounds {
+        match_moments(&source_times, &target_times[inside.clone()], options.leniency, options.collision_policy).moved(inside.start)
+    } else {
+        Matches::default()
+    };
     let mut moments = matching::reports(&matches, &from, &before);
     let Matches { retained: matched, displaced, dropped, .. } = matches;
     let matched_count = matched.values().chain(displaced.values()).map(Vec::len).sum();
@@ -566,7 +582,7 @@ fn plan_target(
         }
     }
 
-    for (i, m) in before.iter().enumerate() {
+    for (i, m) in before.iter().enumerate().take(inside.end).skip(inside.start) {
         if cancel() {
             return None;
         }
@@ -713,9 +729,9 @@ fn plan_target(
 
     let silent = under.silent;
 
-    // Muting and the fallback sound also leave the mapper's own changes alone.
+    // Muting and the fallback sound also leave the mapper's own changes and other sections alone.
     let own_hits = before.iter().enumerate().filter(|(_, m)| own.keeps_hit(m.place())).map(|(i, _)| i);
-    let matched_indices: HashSet<usize> = matched.keys().copied().chain(own_hits).collect();
+    let matched_indices: HashSet<usize> = matched.keys().copied().chain(own_hits).chain(0..inside.start).chain(inside.end..before.len()).collect();
     let mute_candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
         &to,
         target,
@@ -832,6 +848,9 @@ fn copy_bodies(
         })
         .collect();
     for b in 0..to.bodies().len() {
+        if !range::holds_body(o.range, &to.bodies()[b]) {
+            continue;
+        }
         let object = to.bodies()[b].object();
         let Some(&head) = head_of.get(&object) else { continue };
         let matched_source =

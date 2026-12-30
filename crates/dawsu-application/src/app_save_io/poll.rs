@@ -206,6 +206,7 @@ impl Application {
                     // Another difficulty has this name now, with its own lanes and keysounds.
                     let preserve = preserve.filter(|_| !name_taken);
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
+                    self.carry_copied_hits(&mut loaded.document, loaded.song_path.as_deref(), &moved.maps);
                     self.doc_session.has_original_snapshot = loaded.snapshot_ready;
                     self.doc_session.created_difficulty = self.doc_session.restore.created_path.as_ref() == Some(&path);
                     self.doc_session.restore.start_over();
@@ -590,15 +591,23 @@ impl Application {
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.
                         self.load_published_clips(&published);
-                        match self.save_export.export.exported.take() {
-                            Some(exported) => self.record_output_save(exported.message()),
-                            None => self.shell.status = format!("Wrote {count} reviewed files with backups"),
-                        }
+                        let cycle = match self.save_export.export.exported.take() {
+                            Some((exported, range)) => {
+                                self.record_output_save(exported.message());
+                                range.is_some()
+                            }
+                            None => {
+                                self.shell.status = format!("Wrote {count} reviewed files with backups");
+                                false
+                            }
+                        };
                         if let Some(warning) = tracking_warning {
                             self.shell.warnings.push(warning);
                             self.shell.status = format!("Wrote {count} reviewed files. Generate replacement could not be recorded.");
                         }
-                        self.start_sweep(false);
+                        if !cycle {
+                            self.start_sweep(false);
+                        }
                         if let Some(d) = self.doc_session.document.as_mut() {
                             // A mix-aware write replaces the schema (an empty one clears it); `None` keeps it.
                             if let Some(schema) = index_schema {

@@ -16,9 +16,23 @@ use std::sync::{Arc, Mutex};
 
 /// Shows each sample that took the place of another in the lane of that one, as last saved.
 fn bind_lane_slots(composer: &mut Composer, project: Option<&project::Project>) {
-    let Some(slots) = project.and_then(|p| p.settings.lane_slots.as_ref()) else { return };
+    let Some(settings) = project.map(|p| &p.settings) else { return };
+    let assigned = super::kit_samples::lanes(settings.drum_map_json.as_deref());
+    if assigned.is_empty() && settings.lane_slots.is_none() {
+        return;
+    }
     composer.history.update_external(|hits| {
-        for (source, slot) in slots {
+        for lane in &assigned {
+            if let SampleIdentity::File(name) = lane
+                && let Some(alias) = dawsu_hitsounding::rules::read_sample_file_name(name)
+                && !settings.lane_slots.as_ref().is_some_and(|slots| slots.contains_key(&project::lane_key(lane)))
+                && !settings.hidden_lanes.as_ref().is_some_and(|hidden| hidden.contains(&project::lane_key(&alias)))
+            {
+                continue;
+            }
+            hits.ensure_virtual_lane(lane);
+        }
+        for (source, slot) in settings.lane_slots.iter().flatten() {
             if let (Some(source), Some(slot)) = (project::lane_identity(source), project::lane_identity(slot)) {
                 hits.bind_lane_slot(source, slot);
             }

@@ -29,7 +29,7 @@ pub fn cut() -> CommandDefinition {
     def("cut", "Cut").keys(&[K::new(Key::X, CTRL)]).cubase("Edit|Cut")
 }
 pub fn paste() -> CommandDefinition {
-    def("paste", "Paste at the playhead").keys(&[K::new(Key::V, CTRL)]).cubase("Edit|Paste")
+    def("paste", "Paste at the playhead, or at the same song times in another difficulty").keys(&[K::new(Key::V, CTRL)]).cubase("Edit|Paste")
 }
 pub fn duplicate() -> CommandDefinition {
     def("duplicate", "Duplicate the selection after itself").keys(&[K::new(Key::D, CTRL)]).cubase("Edit|Duplicate")

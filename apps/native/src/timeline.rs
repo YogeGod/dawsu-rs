@@ -11,6 +11,11 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 pub(crate) mod corner;
 pub(crate) mod drum_rows;
 pub(crate) mod header_layout;
+pub(crate) mod overview;
+#[cfg(test)]
+pub use overview::overview_dots;
+mod song_data;
+pub use song_data::{Song, object_line_times, song};
 mod song_row;
 #[cfg(test)]
 mod ux_smoke;
@@ -106,7 +111,7 @@ type OverviewBin = (usize, f32);
 pub(crate) struct RenderCache {
     node_radii: Option<(u64, usize, u64, u32, Vec<NodeRadius>)>,
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
-    overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
+    overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, overview::Dots)>,
     overview_bins: Option<(u64, usize, u64, u64, Vec<OverviewBin>)>,
     pub(crate) wave_mipmap: crate::timeline_paint::WaveMipmapSlot,
     set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
@@ -266,36 +271,6 @@ pub struct Lanes {
     pub(crate) rendered: std::collections::BTreeSet<usize>,
     /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
     pub overview: Vec<(f64, i32, Vec<usize>)>,
-}
-
-/// The overview's lane dots: the lanes with hits, in the order they first sound, spread over at most
-/// 10 rows; one dot per row and column. Returns (column, row, row count, volume).
-pub fn overview_dots(moments: &[(f64, i32, Vec<usize>)], duration_ms: f64, columns: usize) -> Vec<(usize, usize, usize, i32)> {
-    let mut slots: Vec<usize> = Vec::new();
-    for (_, _, rows) in moments {
-        for &row in rows {
-            if !slots.contains(&row) {
-                slots.push(row);
-            }
-        }
-    }
-    let count = slots.len().min(10);
-    let mut drawn = std::collections::HashSet::new();
-    let mut dots = Vec::new();
-    for (time, volume, rows) in moments {
-        if !(*time >= 0.0 && *time <= duration_ms) || columns == 0 {
-            continue;
-        }
-        let col = ((time / duration_ms * columns as f64) as usize).min(columns - 1);
-        for row in rows {
-            let Some(slot) = slots.iter().position(|s| s == row) else { continue };
-            let row = if count > 1 { slot * (count - 1) / (slots.len() - 1).max(1) } else { 0 };
-            if drawn.insert((row, col)) {
-                dots.push((col, row, count, *volume));
-            }
-        }
-    }
-    dots
 }
 
 /// Tauri's object bins (`overviewBins`): each object's start counted into 300 columns; a column's
@@ -572,7 +547,7 @@ pub fn grid_hit_ms(
     lanes: &Lanes,
     ms: f64,
     scope: &[usize],
-    ms_per_px: f64,
+    reach_ms: f64,
     phase: dawsu_application::PointerPhase,
     tool: dawsu_editor::tools::ToolKind,
     right: bool,
@@ -587,7 +562,7 @@ pub fn grid_hit_ms(
     if !snaps || scope.is_empty() {
         return ms;
     }
-    nearest_hit_ms(lanes, ms, scope, crate::timeline_paint::hit_reach_ms(ms_per_px)).unwrap_or(ms)
+    nearest_hit_ms(lanes, ms, scope, reach_ms).unwrap_or(ms)
 }
 
 /// One bar of the volume panel: the moment's time, the volume it shows, whether a shown hit there
@@ -651,8 +626,8 @@ pub enum Action {
     },
     /// Primary or secondary pointer pressed inside the timeline canvas (suspends `FollowMode` while playing).
     TimelineInteract,
-    /// The wheel stepped the snap to 1/x.
-    Snap(u32),
+    /// The wheel picked a snap spacing (beats, divisor).
+    Snap(u32, u32),
     /// The wheel ran an editor command (seekBack, seekForward and their Far forms).
     Command(&'static str),
     /// Mute or solo a row's lanes together (the first is the lane clicked).
@@ -859,77 +834,6 @@ pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
     ((ratio * 100.0).round() as i32).clamp(5, 100)
 }
 
-/// The song row and the overview's data, read once when a map opens.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Song {
-    pub duration_ms: f64,
-    /// The waveform's peaks, evenly spread over `duration_ms`.
-    pub peaks: Vec<f32>,
-    /// Circles and slider heads (`kind`, time), and slider bodies and spinners (start, end).
-    pub objects: Vec<(&'static str, f64)>,
-    /// The times Snap mode Objects snaps to (`Composer::object_times`), sorted: its lines.
-    pub snap_objects: Vec<f64>,
-    pub spans: Vec<(f64, f64)>,
-    /// Every moment's time and volume, for the overview strip.
-    pub moments: Vec<(f64, i32)>,
-    /// Each object point (kind, time, object) and each object's combo number, for the hit card.
-    pub points: Vec<(&'static str, f64, usize)>,
-    pub combos: Vec<u32>,
-    /// Each object's combo colour, and each span's kind and object (the Song row's objects).
-    pub colours: Vec<egui::Color32>,
-    pub gameplay_spans: Vec<(&'static str, f64, f64, usize)>,
-    /// The longest span, for culling the time-sorted `gameplay_spans` (P2-05).
-    pub max_span_ms: f64,
-    /// Cached slider tick timestamps (ms) keyed by hit-object index (computed once in `song()`).
-    pub slider_ticks: std::collections::HashMap<usize, Vec<f64>>,
-}
-
-pub fn song(app: &Application) -> Song {
-    let Some(document) = app.document() else { return Song::default() };
-    let overlay = dawsu_application::presentation::gameplay_overlay(document);
-    let combo = dawsu_application::presentation::combo_overlay(document);
-    // Sliders come before spinners in the overlay; sort by start so the row can cull (P2-05).
-    let mut gameplay_spans = overlay.spans.clone();
-    gameplay_spans.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let index_by_line: std::collections::HashMap<_, _> = document.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
-    let slider_ticks = document
-        .composer
-        .hitsounds()
-        .bodies()
-        .iter()
-        .filter_map(|b| Some((*index_by_line.get(&b.object().line())?, b.ticks().iter().map(|t| t.ms()).collect())))
-        .collect();
-    Song {
-        duration_ms: app.duration_ms().max(document.duration_ms()),
-        peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
-        objects: overlay.points.iter().map(|&(kind, time, _)| (kind, time)).collect(),
-        snap_objects: document.composer.object_times().iter().map(|t| t.ms()).collect(),
-        spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
-        moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
-        points: overlay.points.clone(),
-        combos: combo.objects.iter().map(|&(number, _)| number).collect(),
-        colours: combo
-            .objects
-            .iter()
-            .map(|&(_, index)| combo.colours.get(index).and_then(|c| crate::wave::hex_colour(c)).unwrap_or(crate::wave::OBJECT_WHITE))
-            .collect(),
-        max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
-        gameplay_spans,
-        slider_ticks,
-    }
-}
-
-/// The times of the object lines, sorted: in Snap mode Objects exactly the snap targets (so every
-/// line is a place an edit can land, and every such place has a line); otherwise the Song row's
-/// circles and slider points (View > Object lines).
-pub fn object_line_times<'a>(app: &Application, song: &'a Song) -> std::borrow::Cow<'a, [f64]> {
-    if app.document().is_some_and(crate::grid::objects_mode) {
-        std::borrow::Cow::Borrowed(&song.snap_objects)
-    } else {
-        std::borrow::Cow::Owned(song.objects.iter().map(|o| o.1).collect())
-    }
-}
-
 /// The song time at `x` on the overview strip, which is drawn from `left` over `width`; none left of
 /// it (the header cell) or without a song.
 pub fn overview_time(x: f32, left: f32, width: f32, duration_ms: f64) -> Option<f64> {
@@ -947,7 +851,6 @@ pub fn overview_colour(volume: i32) -> egui::Color32 {
 
 pub(crate) use crate::panel_sizes::header_width;
 pub(crate) const RULER_H: f32 = 40.0;
-pub(crate) const OVERVIEW_H: f32 = 45.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
 const PAN_PER_NOTCH: f32 = 0.175;
 
@@ -999,14 +902,17 @@ pub fn show(
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
     let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
     let song_top = rect.top() + RULER_H;
-    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
+    let previous = view.sizes.overview_height(rect.height());
+    let overview_grip = crate::panel_sizes::horizontal_grip(ui, app, view, rect, rect.bottom() - previous, previous, crate::panel_sizes::Edge::Overview);
+    let overview_h = view.sizes.overview_height(rect.height());
+    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, overview_h);
     let song_splitter_active =
         crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
-    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
+    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, overview_h);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
     let overview =
-        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
-    let max_lower = (rect.height() - RULER_H - song_h - slider_drawer_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
+        Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - overview_h), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
+    let max_lower = (rect.height() - RULER_H - song_h - slider_drawer_h - guide_h - overview_h - 40.0).max(0.0);
     let lower_h = if app.preferences().show_controller {
         view.sizes.lower_height(view.mixer, view.mixer_expanded, rect.height(), view.sizes.client_width(ui.ctx())).min(max_lower)
     } else {
@@ -1015,7 +921,7 @@ pub fn show(
     // The full mixer includes the lane header area for drawing and input routing.
     let lower_left = if view.mixer { rect.left() } else { time_left };
     let volume_lane = Rect::from_min_max(Pos2::new(lower_left, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
-    let lower_grip = crate::panel_sizes::lower_grip(ui, app, view, rect, volume_lane.top(), lower_h);
+    let lower_grip = crate::panel_sizes::horizontal_grip(ui, app, view, rect, volume_lane.top(), lower_h, crate::panel_sizes::Edge::Lower);
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
     let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), song_row.bottom() + slider_drawer_h));
@@ -1114,8 +1020,8 @@ pub fn show(
                         let (beats, divisor) = (document.composer.spacing.beats(), document.composer.spacing.divisions());
                         let group = crate::snap::next_group(view.snap_group, beats, divisor);
                         view.snap_group = Some(group);
-                        if let Some(next) = crate::snap::step_in_group(group, beats, divisor, up) {
-                            actions.push(Action::Snap(next));
+                        if let Some((b, d)) = crate::snap::step_spacing(Some(group), beats, divisor, up) {
+                            actions.push(Action::Snap(b, d));
                         }
                     }
                 } else if action == WheelAction::Zoom {
@@ -1171,7 +1077,8 @@ pub fn show(
         || view.vol_handles.is_active()
         || view.volume_line.is_dragging()
         || roll_dragging;
-    crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), &mut actions);
+    let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
+    crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, ruler_band, &song.kiai, &mut actions);
     crate::follow_ui::update_ruler_scrub(
         ui,
         app,
@@ -1186,6 +1093,8 @@ pub fn show(
     );
     // A middle-drag pan that crosses the overview keeps panning rather than re-centring the view.
     if !song_splitter_active
+        && !overview_grip
+        && !lower_grip
         && !view.ruler_scrubbing
         && !view.pressing
         && !view.vol_handles.is_active()
@@ -1341,10 +1250,10 @@ pub fn show(
                 .unwrap_or_default();
             // Alt draws (Tauri: `event.altKey ? "Draw"`).
             let tool = crate::timeline_ux::effective_tool(app.tool(), ui.input(|i| i.modifiers.alt));
-            let (ms_per_px, at, in_vol_stroke) = (view.ms_per_px, ms, view.volume_stroke);
+            let (reach_ms, at, in_vol_stroke) = (crate::timeline_paint::hit_reach_ms(ROW_H, view.ms_per_px), ms, view.volume_stroke);
             let pointer = |phase, clicks, right| Action::Pointer {
                 phase,
-                ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, ms_per_px, phase, tool, right) },
+                ms: if in_vol_stroke { at } else { grid_hit_ms(lanes_data, at, &scope, reach_ms, phase, tool, right) },
                 row: if in_vol_stroke { -1 } else { row },
                 x: f64::from(pos.x - time_left),
                 y: f64::from(pos.y - rows_top),
@@ -1375,6 +1284,7 @@ pub fn show(
                     10.0,
                 );
             let on_lanes = !song_splitter_active
+                && !overview_grip
                 && !lower_grip
                 && !view.ruler_scrubbing
                 && !view.volume_line.is_dragging()
@@ -1389,10 +1299,11 @@ pub fn show(
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
                     && view.vol_handles.contains_handle(pos));
-            let on_volume = !view.mixer && !line_mode && !lower_grip && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
+            let on_volume =
+                !view.mixer && !line_mode && !lower_grip && !overview_grip && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
             let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
             let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) {
-                nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms)
+                nearest_hit_ms(lanes_data, ms, &volume_scope, reach_ms).unwrap_or(ms)
             } else {
                 ms
             };
@@ -1497,7 +1408,6 @@ pub fn show(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, p.canvas);
     painter.rect_filled(Rect::from_min_max(main.min, Pos2::new(time_left, main.bottom())), 0.0, p.panel);
-    let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
     painter.rect_filled(ruler_band, 0.0, p.ruler);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
     let pre_drawer_actions = actions.len();
@@ -1505,9 +1415,10 @@ pub fn show(
     if song_splitter_active {
         actions.truncate(pre_drawer_actions);
     }
+    let editor = crate::grid::editor_palette(p);
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
-        rows_painter.rect_filled(lanes, 0.0, p.grid_bg);
+        rows_painter.rect_filled(lanes, 0.0, editor.grid_bg);
         let active = app.active_lane();
         for (i, header_row) in lanes_data.header.iter().enumerate() {
             let top = rows_top + i as f32 * ROW_H;
@@ -1516,23 +1427,23 @@ pub fn show(
             }
             let fill = match header_row {
                 HeaderRow::Folder { .. } => p.group,
-                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => p.active_row.lerp_to_gamma(p.accent, 0.06),
-                HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
-                _ if i % 2 == 1 => p.alternate_row,
-                _ => p.grid_bg,
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => editor.active_row,
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => editor.alternate_row,
+                _ => editor.grid_bg,
             };
             rows_painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, fill);
-            rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, p.border.gamma_multiply(0.65)));
+            rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, editor.grid));
         }
     }
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
     let grid_marks = if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
         let marks = crate::grid::lane_marks(&spec, start, end, zoom);
+        let stable = keys.is_none() && spec.snap_grid && app.preferences().stable_snap_colors;
         if keys.is_none() {
-            crate::grid::paint_lines(&painter, lanes, &marks, time_left, &crate::grid::editor_palette(p));
+            crate::grid::paint_editor_lines(&painter, lanes, &marks, time_left, &editor, stable);
         }
-        crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, start, end, zoom, time_left, p);
+        crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, view, &song.kiai, p, stable);
         marks
     } else {
         Vec::new()
@@ -1542,7 +1453,10 @@ pub fn show(
     let shown_marks =
         app.document().map_or(&[][..], |d| crate::bookmark_pins::visible(d.bookmarks(), view.ms_of(-8.0), view.ms_of(main.right() - time_left + 8.0)));
     crate::bookmark_pins::paint_pins(&painter.with_clip_rect(ruler_band), ruler_band, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
-    crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
+    let on_pin = crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
+    if !on_pin && !ruler_blocked && response.hovered() && !view.ruler_scrubbing {
+        crate::cycle_ruler::kiai::hover(ui, ruler_band, view, &song.kiai);
+    }
 
     // The ruler's corner in the lane column: the column's name and the lane buttons.
     let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
@@ -1581,7 +1495,7 @@ pub fn show(
                 crate::grid::Kind::Beat => p.song_grid_beat,
                 _ => p.song_grid_bar,
             };
-            row_painter.vline(time_left + mark.x.round() + 0.5, song_row.y_range(), Stroke::new(1.0, grid_col));
+            row_painter.vline(time_left + mark.x, song_row.y_range(), Stroke::new(1.0, grid_col));
         }
     }
     song_row::paint(ui, &painter, app, song, view, skin, song_row, lanes, time_left, wave_controls, song_splitter_active, &mut actions);
@@ -1628,7 +1542,7 @@ pub fn show(
         let lo = times.partition_point(|&t| t < vis_lo_ms);
         let hi = times.partition_point(|&t| t <= vis_hi_ms).max(lo);
         for &time in &times[lo..hi] {
-            let x = (time_left + view.x_of(time)).round();
+            let x = crate::grid::line_center(time_left + view.x_of(time), painter.pixels_per_point());
             if x >= time_left && x <= main.right() && object_xs.last().is_none_or(|&prev| x - prev >= 4.0) {
                 object_xs.push(x);
             }
@@ -1637,7 +1551,7 @@ pub fn show(
     let object_lines = |from: f32, to: f32| {
         let line = crate::grid::object_line_colour(p);
         for &x in &object_xs {
-            painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
+            painter.vline(x, from..=to, Stroke::new(1.0, line));
         }
     };
     // Save problems on this difficulty: subtle 9 px amber column highlight across lanes and red
@@ -1664,7 +1578,7 @@ pub fn show(
     object_lines(lanes.top(), lanes.bottom());
     crate::bookmark_pins::paint_guides(&painter.with_clip_rect(lanes), lanes, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
     view.header_rects.clear();
-    let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
+    let mut diamond_batch = crate::timeline_paint::DiamondBatch::for_grid(256, &painter);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
     let mut merge_underlines: Vec<(f32, f32, f32, f32)> = Vec::new();
     let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
@@ -1686,7 +1600,7 @@ pub fn show(
             break;
         }
         let mid = top + ROW_H / 2.0;
-        painter.line_segment([Pos2::new(rect.left(), top + ROW_H), Pos2::new(main.right(), top + ROW_H)], Stroke::new(1.0, p.grid));
+        painter.hline(rect.left()..=time_left, top + ROW_H - 0.5, Stroke::new(1.0, p.grid));
         let lane_index;
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
@@ -1894,6 +1808,8 @@ pub fn show(
     if keys.is_none() {
         view.motion.drag_source.paint(&mut diamond_batch, view, lanes_data, time_left, rows_top, ROW_H);
     }
+    // Reserve the tint behind the notes until the overview's lane order is available.
+    let hover_shape = rows_painter.add(egui::Shape::Noop);
     diamond_batch.finish(&lanes_painter);
     crate::timeline_merges::paint_hit_underlines(&lanes_painter, &merge_underlines);
     for (x, mid, top, vol) in custom_vol_bars {
@@ -1953,7 +1869,7 @@ pub fn show(
             let HeaderRow::Lane(lane) = lanes_data.header.get(index)? else { return None };
             let row = &lanes_data.rows[*lane];
             let ms = view.ms_of(pos.x - time_left);
-            let reach = crate::timeline_paint::hit_reach_ms(view.ms_per_px);
+            let reach = crate::timeline_paint::hit_reach_ms(ROW_H, view.ms_per_px);
             let lo = row.hits_ms.partition_point(|&t| t < ms - reach);
             let hi = row.hits_ms.partition_point(|&t| t <= ms + reach);
             let (hit, time) = (lo..hi).map(|i| (i, &row.hits_ms[i])).min_by(|a, b| (a.1 - ms).abs().total_cmp(&(b.1 - ms).abs()))?;
@@ -2074,40 +1990,20 @@ pub fn show(
         }
     }
 
-    // Overview: every moment of the song as a dot in its volume band, and the clamped part in view.
-    let strip_w = (overview.right() - 8.0 - time_left).max(0.0);
-    let columns = OVERVIEW_COLUMNS.min((strip_w / 3.0) as usize).max(1);
-    if song.duration_ms > 0.0 {
-        let token = app.view_state_token().without_transport();
-        let (doc_gen, pts_len, pts_fp, dur_bits) =
-            (app.document_generation(), song.points.len(), crate::wave::points_fingerprint(&song.points), song.duration_ms.to_bits());
-        if overview.height() >= 28.0 {
-            let dots_cached = view.cache.overview_dots.as_ref().is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
-            if !dots_cached {
-                view.cache.overview_dots = Some((token, columns, dur_bits, overview_dots(&lanes_data.overview, song.duration_ms, columns)));
-            }
-        }
-        if !view.cache.overview_bins.as_ref().is_some_and(|(g, l, fp, d, _)| (*g, *l, *fp, *d) == (doc_gen, pts_len, pts_fp, dur_bits)) {
-            view.cache.overview_bins = Some((doc_gen, pts_len, pts_fp, dur_bits, overview_bins(&song.points, song.duration_ms)));
-        }
+    // Overview: sounding lanes in first-hit order and the clamped part in view.
+    overview::paint(&painter, overview, view, app, song, lanes_data, playhead_ms);
+    if keys.is_none()
+        && !song_splitter_active
+        && !lower_grip
+        && !overview_grip
+        && let Some(pos) = ui.input(|i| i.pointer.hover_pos())
+        && !lane_slider.is_some_and(|r| r.contains(pos))
+        && !(thumb.is_some() && scrollbar.contains(pos))
+        && ui.ctx().layer_id_at(pos).is_none_or(|layer| layer == ui.layer_id())
+        && let Some(tint) = overview::highlight(&painter, pos, view, lanes_data, overview, p.accent)
+    {
+        rows_painter.set(hover_shape, tint);
     }
-    let dots: &[OverviewDot] =
-        if song.duration_ms > 0.0 && overview.height() >= 28.0 { view.cache.overview_dots.as_ref().map_or(&[], |c| c.3.as_slice()) } else { &[] };
-    let bins: &[OverviewBin] = if song.duration_ms > 0.0 { view.cache.overview_bins.as_ref().map_or(&[], |c| c.4.as_slice()) } else { &[] };
-    crate::timeline_ux::paint_overview_strip(
-        &painter,
-        overview,
-        time_left,
-        width,
-        view,
-        song.duration_ms,
-        playhead_ms,
-        bins,
-        dots,
-        OVERVIEW_COLUMNS,
-        columns,
-        p,
-    );
     // The Cubase-style corner sliders (P2-02 S3): time zoom beside the overview, lane height on the
     // lanes' right edge. The time zoom keeps the playhead where it is when it is on screen.
     let strip = Rect::from_min_max(Pos2::new(overview.right(), overview.top()), rect.max);
@@ -2122,6 +2018,7 @@ pub fn show(
         Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
         None => {}
     }
+    overview::paint_grip(&painter, rect, overview.top(), overview_grip, p);
     if let Some(height) = lane_slider.and_then(|r| crate::zoom_sliders::lane_slider(ui, r, ROW_H)) {
         actions.push(Action::RowHeight(height));
     }
@@ -2300,9 +2197,10 @@ pub(crate) mod tests {
         let scope = [row];
         app.set_tool(dawsu_editor::tools::ToolKind::Select);
         let none = egui::Modifiers::NONE;
-        let down_ms = grid_hit_ms(&lanes_data, 1020.0, &scope, 5.0, Down, dawsu_editor::tools::ToolKind::Select, true);
-        let move_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Move, dawsu_editor::tools::ToolKind::Select, true);
-        let up_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, 5.0, Up, dawsu_editor::tools::ToolKind::Select, true);
+        let reach = crate::timeline_paint::hit_reach_ms(app.row_height(), 5.);
+        let down_ms = grid_hit_ms(&lanes_data, 1020.0, &scope, reach, Down, dawsu_editor::tools::ToolKind::Select, true);
+        let move_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, reach, Move, dawsu_editor::tools::ToolKind::Select, true);
+        let up_ms = grid_hit_ms(&lanes_data, 2020.0, &scope, reach, Up, dawsu_editor::tools::ToolKind::Select, true);
         assert_eq!((down_ms, move_ms), (1000.0, 2000.0));
         crate::tools::pointer(&mut app, Down, down_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
         crate::tools::pointer(&mut app, Move, move_ms, row as i32, (0.0, 0.0), true, 1, none, (&scope, &[]), None);
@@ -2479,9 +2377,9 @@ pub(crate) mod tests {
         assert!(pins.is_empty());
     }
 
-    /// FIX-07: zoomed in, the diamond grows to 14 px each side yet stays clipped out of the lane header.
+    /// Horizontal zoom leaves the diamond at its lane size, still clipped out of the header.
     #[test]
-    fn zoomed_hit_diamonds_grow_and_stay_clipped_at_the_lane_header() {
+    fn zoomed_hit_diamonds_stay_clipped_at_the_lane_header() {
         let (_scratch, app) = opened("native-zoomed-hit-clip", "256,192,1000,1,0,0:0:0:0:\n");
         let ctx = egui::Context::default();
         let mut view = View { start_ms: 1000.0, ms_per_px: 1.0, ..View::default() };
@@ -2497,34 +2395,34 @@ pub(crate) mod tests {
             .iter()
             .find(|clipped| {
                 let egui::Shape::Mesh(mesh) = &clipped.shape else { return false };
-                mesh.vertices.len() == 4 && (mesh.vertices[0].pos.x - time_left).abs() < 0.5
+                mesh.vertices.first().is_some_and(|v| v.color == egui::Color32::BLACK && (v.pos.x - time_left).abs() <= 0.5)
             })
             .expect("the hit's diamond fill at the lane's left edge");
         let egui::Shape::Mesh(mesh) = &fills.shape else { unreachable!() };
-        assert_eq!(mesh.vertices[1].pos.x - mesh.vertices[0].pos.x, 14.0, "zoomed-in diamond is 14 px wide each side");
+        assert_eq!(mesh.vertices[1].pos.x - mesh.vertices[0].pos.x, 10.0, "zoomed-in diamond keeps the standard radius");
         assert_eq!(fills.clip_rect.left(), time_left, "the diamond must stay out of the lane header");
     }
 
     /// Tauri `timeline.js` grid pointer: a right press, or a Select/Erase/Mute/Ramp press, lands on
-    /// the lane's nearest hit within 10 px; drags snap only for the right button, Erase and Mute.
+    /// the lane's nearest hit within its reach; drags snap only for the right button, Erase and Mute.
     #[test]
-    fn grid_presses_land_on_the_nearest_hit_within_ten_pixels() {
+    fn grid_presses_land_on_the_nearest_hit_within_the_diamond_and_padding() {
         use dawsu_application::PointerPhase::{Down, Move, Up};
         use dawsu_editor::tools::ToolKind::{Draw, Erase, Select};
         let (_scratch, app) = opened("native-grid-snap", "256,192,1000,1,0,0:0:0:0:\n");
         let lanes = super::lanes(&app);
         let scope = [lanes.rows[0].scene_row];
-        // FIX-07: at 1 ms/px the 14 px diamond reaches past the old 10 px target.
-        assert_eq!(grid_hit_ms(&lanes, 1012.0, &scope, 1.0, Down, Select, false), 1000.0);
-        // 5 ms/px: 10 px is 50 ms.
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Select, false), 1000.0);
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, true), 1000.0, "right press");
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Down, Draw, false), 1020.0, "Draw places where pressed");
-        assert_eq!(grid_hit_ms(&lanes, 1060.0, &scope, 5.0, Down, Select, false), 1060.0, "beyond 10 px");
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Select, false), 1020.0, "Select drags box");
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Move, Erase, false), 1000.0);
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, 5.0, Up, Select, true), 1020.0);
-        assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], 5.0, Down, Select, true), 1020.0, "no lane, no snap");
+        let reach = crate::timeline_paint::hit_reach_ms(app.row_height(), 1.);
+        assert_eq!(grid_hit_ms(&lanes, 1011.0, &scope, reach, Down, Select, false), 1000.0);
+        let reach = crate::timeline_paint::hit_reach_ms(app.row_height(), 5.);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Down, Select, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Down, Draw, true), 1000.0, "right press");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Down, Draw, false), 1020.0, "Draw places where pressed");
+        assert_eq!(grid_hit_ms(&lanes, 1060.0, &scope, reach, Down, Select, false), 1060.0, "at the 12 px limit");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Move, Select, false), 1020.0, "Select drags box");
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Move, Erase, false), 1000.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Up, Select, true), 1020.0);
+        assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], reach, Down, Select, true), 1020.0, "no lane, no snap");
     }
 
     /// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.

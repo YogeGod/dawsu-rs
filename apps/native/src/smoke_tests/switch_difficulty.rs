@@ -21,6 +21,10 @@ fn mapset(scratch: &Scratch) -> PathBuf {
 
 fn at(scratch: &Scratch, ms: f64, start_ms: f64, follow: bool) -> Harness<'static, Native> {
     let map = mapset(scratch);
+    open_at(scratch, map, ms, start_ms, follow)
+}
+
+fn open_at(scratch: &Scratch, map: PathBuf, ms: f64, start_ms: f64, follow: bool) -> Harness<'static, Native> {
     let mut harness = build_harness(scratch);
     harness.state_mut().app.update_preferences(|p| p.follow = follow);
     open_copied_map(&mut harness, map);
@@ -149,4 +153,46 @@ fn a_cancelled_question_and_a_failed_open_leave_the_view_alone() {
     harness.run_steps(3);
     assert!(!harness.state().app.has_pending_open() && is_open(harness.state(), "HS"));
     stays(&harness, 30_000.0, VIEW.0);
+}
+
+/// Every hit as (time, lane, volume), in time order.
+fn hits(native: &Native) -> Vec<(f64, String, i32)> {
+    let moments = native.app.document().unwrap().composer.hitsounds().moments();
+    let mut hits: Vec<_> =
+        moments.iter().flat_map(|m| m.hits().map(move |lane| (m.time().ms(), dawsu_application::lane_layout_key(lane), m.hit_volume(lane)))).collect();
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    hits
+}
+
+/// A real window sends Ctrl+C and Ctrl+V as these events, never as keys.
+fn clipboard(harness: &mut Harness<'_, Native>, event: egui::Event) {
+    harness.input_mut().events.push(event);
+    harness.run_steps(2);
+}
+
+#[test]
+fn copied_hits_paste_at_their_song_times_in_another_difficulty_by_key_and_by_menu() {
+    let scratch = Scratch::new("switch-paste");
+    let map = mapset(&scratch);
+    // Only [HS] has a hitnormal and a clap at 4000 ms. Both have the hit at 1000 ms.
+    let text = fs::read_to_string(&map).unwrap() + "256,192,4000,1,8,2:2:0:35:\n";
+    fs::write(&map, text).unwrap();
+    let mut harness = open_at(&scratch, map, 30_000.0, VIEW.0, true);
+    let copied = hits(harness.state());
+    harness.state_mut().app.command("selectAll");
+    harness.run_steps(2);
+    clipboard(&mut harness, egui::Event::Copy);
+    click_tab(&mut harness, "Takenite");
+    settled(&mut harness, "Takenite");
+    let before = hits(harness.state());
+
+    clipboard(&mut harness, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+    let after = hits(harness.state());
+    assert_eq!((before.len(), &after), (1, &copied));
+    assert_eq!(harness.state().app.status(), "Pasted 2 hits · 1 already there (kept)");
+    stays(&harness, 30_000.0, VIEW.0);
+    click_menu_item(&mut harness, "Edit", "Undo");
+    assert_eq!(hits(harness.state()), before);
+    click_menu_item(&mut harness, "Edit", "Paste");
+    assert_eq!(hits(harness.state()), after);
 }

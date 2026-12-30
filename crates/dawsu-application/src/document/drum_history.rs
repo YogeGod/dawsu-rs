@@ -7,23 +7,33 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type Sample = (pending::PendingFile, Arc<dawsu_audio::AudioClip>);
-pub(crate) type DrumHistory = BTreeMap<u64, Vec<Sample>>;
+pub(crate) type DrumHistory = BTreeMap<u64, Samples>;
+
+#[derive(Clone)]
+pub(crate) struct Samples {
+    added: Vec<Sample>,
+    pub(crate) reused: BTreeMap<String, String>,
+    pub(crate) standard: BTreeMap<SampleIdentity, Option<String>>,
+}
+
+mod kit_redo;
+pub(crate) use kit_redo::KitRedo;
 
 impl Document {
-    pub(crate) fn track_render(&mut self, additions: &[(String, Arc<dawsu_audio::AudioClip>)]) {
+    pub(crate) fn track_render(&mut self, additions: &[(String, Arc<dawsu_audio::AudioClip>)]) -> &mut Samples {
         let history = &self.composer.history;
         let key = history.evicted() + history.position() as u64;
         self.drum_history.retain(|&step, _| step > history.evicted() && step < key);
         self.slot_overwrite_history.remove(&key);
         let samples = additions.iter().filter_map(|(name, clip)| Some((self.pending.get(name)?.clone(), clip.clone()))).collect();
-        self.drum_history.insert(key, samples);
+        self.drum_history.entry(key).or_insert(Samples { added: samples, reused: BTreeMap::new(), standard: BTreeMap::new() })
     }
 
     pub(crate) fn restore_render(&mut self, key: u64) -> Result<(), String> {
         let Some(samples) = self.drum_history.get(&key) else { return Ok(()) };
         let root = self.path.parent().ok_or("Missing mapset folder.")?;
         let mut missing = Vec::new();
-        for (file, _) in samples {
+        for (file, _) in &samples.added {
             match pending::slot_digest(root, &file.name)? {
                 Some(hash) if hash == file.sha256 => continue,
                 Some(_) => return Err(format!("{} changed on disk. Redo stopped.", file.name)),
@@ -33,6 +43,7 @@ impl Document {
                 if current.sha256 != file.sha256 {
                     return Err(format!("{} now belongs to another sample.", file.name));
                 }
+                current.kept_bytes()?;
             } else {
                 missing.push(file);
             }
@@ -53,7 +64,22 @@ impl Application {
     pub(crate) fn sync_render_history(&mut self, key: u64, redo: bool) {
         let Some(doc) = self.doc_session.document.as_mut() else { return };
         let Some(samples) = doc.drum_history.get(&key) else { return };
-        for (file, clip) in samples {
+        let history = &doc.composer.history;
+        let index = key.saturating_sub(history.evicted() + 1) as usize;
+        if history.steps().get(index) == Some(&crate::drum_view::LOAD_KIT) {
+            // The kit restores its own clips and lanes. A saved but unused drum still owns
+            // its pending file until another Save replaces the session, even across Undo.
+            if !redo {
+                let saved = self.doc_session.project.as_ref().and_then(|p| p.settings.pending_samples.as_deref()).unwrap_or_default();
+                for (file, _) in &samples.added {
+                    if !saved.iter().any(|s| s.name.eq_ignore_ascii_case(&file.name) && s.sha256 == file.sha256) {
+                        doc.pending.release_matching(&file.name, &file.sha256);
+                    }
+                }
+            }
+            return;
+        }
+        for (file, clip) in &samples.added {
             let lane = SampleIdentity::File(file.name.clone());
             if redo {
                 self.playback.samples.insert(lane, clip.clone());
@@ -66,7 +92,7 @@ impl Application {
         let model = composer.history.document();
         composer.lanes.retain(|lane| {
             model.lane(lane).is_some()
-                || !samples.iter().any(|(file, _)| {
+                || !samples.added.iter().any(|(file, _)| {
                     let identity = dawsu_hitsounding::rules::read_sample_file_name(&file.name).unwrap_or_else(|| SampleIdentity::File(file.name.clone()));
                     &identity == lane
                 })

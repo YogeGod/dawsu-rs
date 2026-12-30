@@ -422,7 +422,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                                             state.colours = crate::schemes::read_in(app.data_root());
                                             state.colours_loaded = true;
                                         }
-                                        if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row) {
+                                        if let Some(next) = crate::schemes::tab(ui, &state.colours, &mut state.colour_row, app) {
                                             save_colours(ui.ctx(), app, &next);
                                             state.colours = next;
                                         }

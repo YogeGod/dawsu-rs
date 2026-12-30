@@ -29,6 +29,8 @@ pub struct Choices {
     pub apply_volume_envelope: bool,
     /// For the next Export only.
     pub own: OwnChoices,
+    /// Only the hits between the ruler's markers. For the next Export only.
+    pub cycle: bool,
 }
 
 impl Default for Choices {
@@ -54,6 +56,7 @@ impl Default for Choices {
             take_over_samples: false,
             apply_volume_envelope: true,
             own: OwnChoices::default(),
+            cycle: false,
         }
     }
 }
@@ -82,6 +85,7 @@ impl From<ExportChoices> for Choices {
             take_over_samples: c.take_over_samples,
             apply_volume_envelope: c.apply_volume_envelope,
             own: OwnChoices::default(),
+            cycle: false,
         }
     }
 }
@@ -137,24 +141,25 @@ pub fn copy_options(choices: &Choices) -> CopyOptions {
     }
 }
 
-/// What the check and the write are asked for.
-pub fn options(choices: &Choices, targets: &[PathBuf]) -> ExportOptions {
+/// What the check and the write are asked for. With a `range`, what works on the whole map stays off.
+pub fn options(choices: &Choices, targets: &[PathBuf], range: Option<(f64, f64)>) -> ExportOptions {
+    let whole = range.is_none();
     ExportOptions {
         targets: included_targets(targets, choices),
-        copy: copy_options(choices),
-        base: choices.base,
-        slider_audio: choices.slider_audio,
+        copy: CopyOptions { range, ..copy_options(choices) },
+        base: whole && choices.base,
+        slider_audio: whole && choices.slider_audio,
         auto_fix_staged_mixes: choices.auto_fix_staged_mixes,
         mix_format: choices.mix_format,
         write_mode: choices.write_mode,
         hitsound_only_dir: if choices.write_mode == ExportWriteMode::HitsoundOnly { choices.hitsound_only_dir.clone() } else { None },
         single_format: choices.single_format,
         addition_only_normal: choices.addition_only_normal,
-        tick_policy: choices.tick_policy,
+        tick_policy: if whole { choices.tick_policy } else { TickPolicy::Ignore },
         allow_schema_growth: choices.allow_schema_growth,
-        auto_cleanup_stale: choices.auto_cleanup_stale,
-        take_over_samples: choices.take_over_samples,
-        apply_volume_envelope: choices.apply_volume_envelope,
+        auto_cleanup_stale: whole && choices.auto_cleanup_stale,
+        take_over_samples: whole && choices.take_over_samples,
+        apply_volume_envelope: whole && choices.apply_volume_envelope,
         own: choices.own.clone(),
     }
 }

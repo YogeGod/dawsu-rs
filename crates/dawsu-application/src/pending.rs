@@ -118,10 +118,21 @@ impl Pending {
     /// window's claim counts too: once that window saves its file, a difficulty that looks the
     /// name up starts playing it.
     pub(crate) fn claimed_names(&self) -> BTreeSet<String> {
-        let Some(store) = &self.store else { return BTreeSet::new() };
-        std::fs::read_dir(&store.claims)
-            .map(|entries| entries.filter_map(Result::ok).map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase()).collect())
-            .unwrap_or_default()
+        self.claims().into_iter().flatten().filter_map(Result::ok).collect()
+    }
+
+    /// A preview must not mistake an unreadable claim for a free name.
+    pub(crate) fn checked_claimed_names(&self) -> Result<BTreeSet<String>, String> {
+        self.claims().and_then(|names| names.collect()).map_err(|e| format!("Cannot check pending sample names: {e}"))
+    }
+
+    fn claims(&self) -> std::io::Result<impl Iterator<Item = std::io::Result<String>>> {
+        let entries = match self.store.as_ref().map(|store| std::fs::read_dir(&store.claims)).transpose() {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        Ok(entries.into_iter().flatten().map(|entry| entry.map(|e| e.file_name().to_string_lossy().to_ascii_lowercase())))
     }
 
     /// The custom indexes of the taken names.
@@ -415,32 +426,41 @@ pub(crate) fn left_out_without_project(name: &str) -> String {
     format!("Save would leave {name} out of the mapset, and without a writable editor project nothing would keep it. Nothing was saved.")
 }
 
-/// A new sample file a Save writes must not take a custom index another difficulty of the mapset
-/// now uses: that difficulty would start playing it.
+/// Check new sounds against sibling lookups. A timing bank or a mode with different
+/// playback rules reserves a whole number, but an individual standard or catch hit does not.
 pub(crate) fn check_indexes_free(root: &Path, saved: &Path, writes: &[String]) -> Result<(), String> {
     check_indexes_free_except(root, &[saved], writes)
 }
 
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn check_indexes_free_except(root: &Path, skip: &[&Path], writes: &[String]) -> Result<(), String> {
-    let indexes: BTreeMap<u32, &String> = writes
+    let numbered: Vec<_> = writes
         .iter()
         .filter_map(|name| match read_sample_file_name(name)? {
             SampleIdentity::Standard { index, .. } => Some((index.get(), name)),
             SampleIdentity::File(_) => None,
         })
         .collect();
-    if indexes.is_empty() {
+    if numbered.is_empty() {
         return Ok(());
     }
-    let skipped: BTreeSet<String> = skip.iter().filter_map(|p| p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase())).collect();
-    for other in list_folder(root).map_err(|e| e.to_string())? {
-        if !Path::new(&other).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) || skipped.contains(&other.to_ascii_lowercase()) {
-            continue;
-        }
-        let (used, _) = crate::layers::reservations(root, std::slice::from_ref(&other))?;
-        if let Some((index, name)) = indexes.iter().find(|(index, _)| used.contains(index)) {
-            return Err(format!("{name} uses sample index {index}, which {other} now uses too. Nothing was saved."));
+    let files = list_folder(root).map_err(|e| e.to_string())?;
+    let siblings: Vec<_> = files
+        .iter()
+        .filter(|name| {
+            let path = Path::new(name);
+            path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+                && !skip.iter().any(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(path.as_os_str())))
+        })
+        .cloned()
+        .collect();
+    for (other, read) in crate::layers::read_beatmap_files(root, &siblings)? {
+        let mut needs = shared::Needs::default();
+        needs.add_difficulty(&other, &read, &files)?;
+        for (index, name) in &numbered {
+            if needs.user_of_new(name)?.is_some() {
+                return Err(format!("{name} uses sample index {index}, which {other} now uses too. Nothing was saved."));
+            }
         }
     }
     Ok(())

@@ -25,6 +25,7 @@ impl Application {
     pub fn is_busy(&self) -> bool {
         // Sample preset and shared base apply-all jobs write files: closing and editing must wait for them too.
         self.jobs.busy
+            || self.jobs.async_jobs.drum_kits.writing()
             || self.jobs.async_jobs.drum_presets.is_active()
             || self.jobs.async_jobs.shared_base_apply_all.is_some()
             || self.save_export.export.cleaning_up()
@@ -33,6 +34,7 @@ impl Application {
     }
     pub(crate) fn is_mapset_busy(&self) -> bool {
         self.jobs.busy
+            || self.jobs.async_jobs.drum_kits.writing()
             || self.jobs.async_jobs.keysounds_bounce.is_some()
             || self.jobs.async_jobs.shared_base_apply_all.is_some()
             || self.save_export.export.cleaning_up()

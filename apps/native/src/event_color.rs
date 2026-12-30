@@ -98,7 +98,7 @@ pub fn note_colors_radios(ui: &mut egui::Ui, data_root: &std::path::Path) -> boo
     let mut picked = None;
     for (mode, label, tip) in [
         (NoteColors::Volume, "Volume", "Notes show their volume: blue is quiet, red is loud."),
-        (NoteColors::Lane, "Lane color", "Notes show their lane's color. The bar under each note shows its volume."),
+        (NoteColors::Lane, "Lane color", "Notes show their lane's color. A small bar shows the volume, inside the note on short lanes."),
     ] {
         if crate::chrome::radio(ui, now == mode, label).on_hover_text(tip).clicked() {
             picked = Some(mode);
@@ -172,11 +172,9 @@ pub const VOLUME_METER_MIN_RADIUS: f32 = 7.0;
 /// Space kept between a meter and the next note's meter, in px.
 pub const VOLUME_METER_GAP: f32 = 4.0;
 
-/// Whether a hit diamond of half-size `radius` shows its volume meter, with the nearest other note
-/// `neighbour_px` away (`f32::INFINITY` when alone): hidden on notes too small to read and where the
-/// meter would touch the next note's meter.
-pub fn volume_meter_visible(radius: f32, neighbour_px: f32) -> bool {
-    radius >= VOLUME_METER_MIN_RADIUS && neighbour_px >= VOLUME_METER_W + VOLUME_METER_GAP
+/// Only Lane color needs a separate volume cue. Hide it on small or crowded hits.
+pub fn volume_meter_visible(mode: NoteColors, radius: f32, neighbour_px: f32) -> bool {
+    mode == NoteColors::Lane && radius >= VOLUME_METER_MIN_RADIUS && neighbour_px >= VOLUME_METER_W + VOLUME_METER_GAP
 }
 
 /// The meter's bottom edge for a diamond at `mid` with half-size `radius`: just past the lower tip,
@@ -201,13 +199,9 @@ pub fn hit_volume_bar_rects(x: f32, bottom: f32, row_top: f32, row_h: f32, volum
     (track, fill)
 }
 
-/// The meter's `(track, fill)` colors: in Lane color mode a neutral track with a bright fill, in
-/// Volume mode a faint one, so it does not repeat what the note's own fill already says.
-pub fn volume_meter_colors(mode: NoteColors) -> (Color32, Color32) {
-    match mode {
-        NoteColors::Lane => (Color32::from_white_alpha(48), Color32::from_white_alpha(235)),
-        NoteColors::Volume => (Color32::from_white_alpha(26), Color32::from_white_alpha(140)),
-    }
+/// Shared by the Lane color meter below a diamond and its compact version inside.
+pub fn volume_meter_fill() -> Color32 {
+    Color32::from_white_alpha(235)
 }
 
 /// Paints the volume meter under a hit diamond (`hit_paint::paint_row_hits` queues it with the
@@ -216,11 +210,10 @@ pub fn paint_hit_volume_bar(painter: &egui::Painter, x: f32, bottom: f32, row_to
     use egui::emath::GuiRounding as _;
     let ppp = painter.pixels_per_point();
     let (track, fill) = hit_volume_bar_rects(x, bottom, row_top, row_h, volume);
-    let (track_colour, fill_colour) = volume_meter_colors(note_colors());
     let round = VOLUME_METER_H * 0.5;
-    painter.rect_filled(track.round_to_pixels(ppp), round, track_colour);
+    painter.rect_filled(track.round_to_pixels(ppp), round, Color32::from_white_alpha(48));
     if fill.width() > 0.0 {
-        painter.rect_filled(fill.round_to_pixels(ppp), round, fill_colour);
+        painter.rect_filled(fill.round_to_pixels(ppp), round, volume_meter_fill());
     }
 }
 
@@ -293,18 +286,17 @@ mod tests {
 
     #[test]
     fn volume_meter_hides_on_small_or_crowded_notes() {
-        assert!(volume_meter_visible(8.0, f32::INFINITY), "a lone default-size note shows it");
-        assert!(volume_meter_visible(14.0, 16.0));
-        assert!(!volume_meter_visible(6.5, f32::INFINITY), "too small to read");
-        assert!(!volume_meter_visible(10.0, 15.0), "would touch the next note's meter");
+        let lane = NoteColors::Lane;
+        assert!(volume_meter_visible(lane, 8.0, f32::INFINITY), "a lone default-size note shows it");
+        assert!(volume_meter_visible(lane, 14.0, 16.0));
+        assert!(!volume_meter_visible(lane, 6.5, f32::INFINITY), "too small to read");
+        assert!(!volume_meter_visible(lane, 10.0, 15.0), "would touch the next note's meter");
     }
 
     #[test]
-    fn volume_meter_styles_differ_by_mode() {
-        let (lane_track, lane_fill) = volume_meter_colors(NoteColors::Lane);
-        let (vol_track, vol_fill) = volume_meter_colors(NoteColors::Volume);
-        assert!(lane_fill.a() > vol_fill.a(), "bright fill on lane colors, faint on volume colors");
-        assert!(lane_track.a() > vol_track.a());
+    fn volume_meter_only_shows_in_lane_color_mode() {
+        assert!(volume_meter_visible(NoteColors::Lane, 10., f32::INFINITY));
+        assert!(!volume_meter_visible(NoteColors::Volume, 10., f32::INFINITY));
     }
 
     #[test]

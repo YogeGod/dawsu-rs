@@ -1,6 +1,6 @@
-//! White 48 px PNG icons (SVGs with stroke 2, rendered once), looked up by name in `chrome::icon`.
+//! PNG icons and cursor sprites looked up by name in `chrome::icon`.
 
-pub const ICONS: [(&str, &[u8]); 58] = [
+pub const ICONS: [(&str, &[u8]); 60] = [
     ("AudioWaveform", include_bytes!("../assets/icons/AudioWaveform.png")),
     ("ChartNoAxesColumn", include_bytes!("../assets/icons/ChartNoAxesColumn.png")),
     ("Check", include_bytes!("../assets/icons/Check.png")),
@@ -13,6 +13,8 @@ pub const ICONS: [(&str, &[u8]); 58] = [
     ("Crosshair", include_bytes!("../assets/icons/Crosshair.png")),
     ("Drum", include_bytes!("../assets/icons/Drum.png")),
     ("Drumstick", include_bytes!("../assets/icons/Drumstick.png")),
+    ("DrumstickCursor", include_bytes!("../assets/cursors/Drumstick.png")),
+    ("DrumstickCursor2x", include_bytes!("../assets/cursors/Drumstick2x.png")),
     ("Ear", include_bytes!("../assets/icons/Ear.png")),
     ("EditInstrument", include_bytes!("../assets/icons/EditInstrument.png")),
     ("Eraser", include_bytes!("../assets/icons/Eraser.png")),

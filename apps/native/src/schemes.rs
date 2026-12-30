@@ -5,6 +5,7 @@
 //! and `reverse` for a skip range (also the error colour); `loop` is the faint band over the lanes.
 
 mod earlier_colors;
+mod editor_grid;
 
 use crate::theme::{DARK, Palette};
 use earlier_colors::EarlierColors;
@@ -473,6 +474,7 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
     };
     let chrome_src = chrome_r.as_ref().unwrap_or(&r);
     let c = |src: &Resolved, key: &str, fallback: Color32| src.get(key).and_then(|value| parse_css_color(value)).unwrap_or(fallback);
+    let grid_bg = editor_grid::background(config, c(&r, "canvas", DARK.grid_bg));
     let mut palette = Palette {
         canvas: c(chrome_src, "canvas", DARK.canvas),
         panel: c(chrome_src, "panel", DARK.panel),
@@ -482,7 +484,8 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         selected: c(chrome_src, "selected", DARK.selected),
         border: c(chrome_src, "border", DARK.border),
         grid: c(chrome_src, "grid", DARK.grid),
-        grid_bg: c(&r, "canvas", DARK.grid_bg),
+        grid_bg,
+        editor_grid_ink: if config.rows.contains_key("gridLines") { c(&r, "barLine", DARK.editor_grid_ink) } else { DARK.editor_grid_ink },
         major: c(chrome_src, "major", DARK.major),
         ruler: c(chrome_src, "ruler", DARK.ruler),
         ruler_bar: c(chrome_src, "rulerBar", DARK.ruler_bar),
@@ -497,7 +500,7 @@ pub fn native_palette(config: &ColorConfig) -> Palette {
         song_grid_sub: c(chrome_src, "gridSub", DARK.song_grid_sub),
         song_grid_beat: c(chrome_src, "gridBeat", DARK.song_grid_beat),
         song_grid_bar: c(chrome_src, "gridBar", DARK.song_grid_bar),
-        playhead: c(&r, "playhead", DARK.playhead),
+        playhead: swatch(ink_for(&editor_grid::hex(grid_bg))),
         text: c(chrome_src, "text", DARK.text),
         secondary: c(chrome_src, "secondary", DARK.secondary),
         muted: c(chrome_src, "muted", DARK.muted),
@@ -674,7 +677,9 @@ fn swatch(css: &str) -> Color32 {
 /// `shownRowHex`: the colour a row's swatch shows, none while the row is off.
 fn shown_row_hex(row: &Row, config: &ColorConfig) -> Option<String> {
     let hsb = *config.rows.get(row.id)?;
-    Some(if row.no_brightness {
+    Some(if row.id == "gridBg" {
+        editor_grid::hex(native_palette(config).grid_bg)
+    } else if row.no_brightness {
         hsb_to_hex(Hsb { b: row_start_hsb(row, &config.scheme).b, ..hsb }, None)
     } else if row.has_hue {
         hsb_to_hex(hsb, None)
@@ -686,7 +691,7 @@ fn shown_row_hex(row: &Row, config: &ColorConfig) -> Option<String> {
 
 /// The Colours tab: the scheme swatches, then each Custom Colors row with its sliders.
 /// Returns the new choice when one changed.
-pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'static str>) -> Option<ColorConfig> {
+pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'static str>, app: &mut dawsu_application::Application) -> Option<ColorConfig> {
     let mut next = None;
     ui.label(RichText::new("Default Color Schemes").strong());
     ui.horizontal(|ui| {
@@ -720,6 +725,9 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
     for group in ["Custom Colors", "Grid Colors", "Ruler Colors"] {
         ui.add_space(8.0);
         ui.label(RichText::new(group).strong());
+        if group == "Grid Colors" {
+            editor_grid::preview(ui, config, app);
+        }
         for row in COLOR_ROWS.iter().filter(|r| r.group == group) {
             let mut enabled = config.rows.contains_key(row.id);
             crate::controls::enabled_ui(ui, row.native, |ui| {
@@ -730,7 +738,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
                     if check.changed() {
                         let mut rows = config.rows.clone();
                         if enabled {
-                            rows.insert(row.id.into(), row_start_hsb(row, &config.scheme));
+                            rows.insert(row.id.into(), editor_grid::initial(row, config));
                         } else {
                             rows.remove(row.id);
                             if *expanded == Some(row.id) {

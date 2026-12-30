@@ -90,7 +90,7 @@ fn slider_samples_drawer_paints_aligned_timeline_grid_lines() {
     let mut h = open_slider_map(&scratch);
     expand_drawer(&mut h);
 
-    let p = crate::theme::palette();
+    let p = crate::grid::editor_palette(&crate::theme::palette());
     let grid_colors = [p.grid_bar, p.grid_beat, p.grid_sub];
     let (grid_rect, time_left, expected_xs) = {
         let s = h.state();

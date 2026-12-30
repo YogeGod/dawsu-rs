@@ -3,7 +3,7 @@
 //! that also exports (`on_save`).
 
 use super::slot::{PreviewResult, Previewed, StagedClips};
-use super::{ExportOptions, ExportWriteMode, last_export, transaction, volume_curves};
+use super::{ExportOptions, ExportWriteMode, cycle, last_export, transaction, volume_curves};
 use crate::{Application, OutputProblem, export_manifest, output};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
@@ -46,7 +46,7 @@ impl Application {
             source,
             options: options.clone(),
             defaults: self.shell.preferences.default_samples.clone(),
-            clean_redundant_greenlines: self.shell.preferences.clean_redundant_greenlines,
+            clean_redundant_greenlines: self.shell.preferences.clean_redundant_greenlines && options.copy.range.is_none(),
             settings: self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone()),
             projects: self.doc_session.project_root.clone(),
             envelopes: self.export_envelopes(options),
@@ -104,6 +104,7 @@ impl Check {
             plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.unknown = hits);
         }
         plan.skipped.extend(own.skipped);
+        cycle::remember(&mut plan, own.outside);
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {
             return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());
@@ -128,6 +129,7 @@ impl Check {
             plan.clean_redundant_greenlines();
         }
         let _ = plan.verify_and_finalize(&source, &envelope_errors, hitsound_only);
+        plan.verify_cycle(&held)?;
         plan.recorded = plan.records()?.iter().all(|(difficulty, record)| last_export::is_current(&data, difficulty, record));
         let cleanup = cleanup_keeps
             .map(|(keeps, keep)| export_manifest::preview_cleanup(&data, &plan, &held, &manifest, keeps, options.take_over_samples, &keep))
