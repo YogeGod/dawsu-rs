@@ -179,13 +179,25 @@ const checks = readFileSync(join(workflowDir, "checks.yml"), "utf8").replace(/\r
 test("CI runs one build each on Windows and Linux", () => {
   assert.deepEqual(checks.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  build:"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
-  assert.deepEqual(checks.match(/- os: .+/g), ["- os: windows-latest", "- os: ubuntu-22.04"]);
+  assert.match(checks, /^      matrix:\n        os: \[windows-latest, ubuntu-22\.04\]$/m);
 });
 
 test("CI builds only the app with its default features", () => {
   assert.deepEqual(checks.match(/^ +run: cargo .+$/gm)?.map(line => line.trim()),
     ["run: cargo build -p dawsu-native --profile test --locked"]);
   assert.doesNotMatch(checks, /nextest|node --test|test-helper|continue-on-error/);
+});
+
+test("each CI job uploads its existing app build as one archive", () => {
+  assert.ok(checks.includes("./tools/package-release.ps1 -Profile debug -SkipBuild -SkipInstaller -OutputDir dist/ci"));
+  assert.ok(checks.includes("bash tools/package-linux.sh --binary target/debug/dawsu-native --out-dir dist/ci"));
+  assert.ok(checks.includes("dawsu-ci-windows-x64.zip"));
+  assert.ok(checks.includes("dawsu-ci-linux-x64.tar.gz"));
+  const uploads = checks.split("uses: actions/upload-artifact@");
+  assert.equal(uploads.length, 2);
+  assert.ok(uploads[1].includes("path: dist/ci/dawsu-ci-*"));
+  assert.match(uploads[1], /archive: false/);
+  assert.match(uploads[1], /if-no-files-found: error/);
 });
 
 test("only the app build workflow runs on pull requests and pushes to main", () => {
@@ -238,7 +250,7 @@ test("Linux release jobs keep compiled dependencies separate by Ubuntu version",
 test("the standard Linux release uses the CI platform and both packages are started before upload", () => {
   assert.match(linuxRelease, /^    runs-on: \$\{\{ matrix.os \}\}$/m);
   assert.match(linuxRelease, /- os: ubuntu-22\.04\n +suffix: ""/);
-  assert.match(checks, /^          - os: ubuntu-22\.04\r?$/m);
+  assert.ok(checks.includes("ubuntu-22.04"));
   assert.match(linuxRelease, /- os: ubuntu-24\.04\n +suffix: "-pipewire"/);
   assert.match(linuxRelease, /libpipewire-0\.3-dev/);
   assert.ok(linuxRelease.includes('name: dawsu-linux-x64${{ matrix.suffix }}'));
