@@ -224,3 +224,50 @@ fn taller_rows_keep_detail_and_hit_the_drawn_lane_and_reset_source_span() {
     v.reset_view(View::Rows);
     assert_eq!((v.row_height(), v.time_zoom(View::Rows), v.wave_gain(View::Detail)), (28, 1, 0.25));
 }
+
+#[test]
+fn row_reset_under_pointer_resumes_follow_even_after_enlarging_rows() {
+    let mut h = fixture();
+    h.state_mut().session.seek(14500.);
+    let p = Area::new(h.state().rect).lane(0).center();
+    for keyboard in [true, false] {
+        wheel(&mut h, p, Modifiers::ALT, vec2(0., 1.));
+        assert!(h.state().view.manual);
+        if keyboard {
+            h.key_press_modifiers(Modifiers::CTRL, egui::Key::Num0);
+        } else {
+            h.state_mut().view.reset_zoom();
+        }
+        h.run();
+        assert!(!h.state().view.manual);
+        assert_eq!(h.state().view.time_zoom(View::Rows), 1);
+        h.state_mut().view.set_row_height(84);
+        h.step();
+        let s = h.state();
+        let count = Area::with_height(s.rect, 84.).count;
+        assert!((s.view.top..s.view.top + count).contains(&s.view.grid.index(14500.)));
+    }
+}
+
+#[test]
+fn wheel_back_to_one_stays_manual_until_follow_centers_the_playhead() {
+    let mut h = fixture();
+    h.state_mut().view.set_row_height(84);
+    h.step();
+    let area = Area::with_height(h.state().rect, 84.);
+    let p = area.lane(0).center();
+    for d in [1., -1.] {
+        wheel(&mut h, p, Modifiers::ALT, vec2(0., d));
+        assert!(h.state().view.manual);
+    }
+    wheel(&mut h, p, Modifiers::NONE, vec2(0., -1.));
+    let top = h.state().view.top;
+    let ms = h.state().view.grid.row(top + area.count - 1).time(0.5);
+    h.state_mut().session.seek(ms);
+    h.step();
+    assert_eq!(h.state().view.top, top);
+    h.state_mut().view.follow();
+    h.step();
+    let v = &h.state().view;
+    assert_eq!(v.top, v.grid.index(ms).saturating_sub(area.count / 2).min(v.grid.len().saturating_sub(area.count)));
+}

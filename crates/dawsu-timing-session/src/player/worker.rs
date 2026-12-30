@@ -162,8 +162,8 @@ impl Output {
                 self.monitoring = state.monitor.is_some();
             }
         }
-        if loaded || !Arc::ptr_eq(&state.beats, &old.beats) || state.speed != old.speed || state.gains.1 != old.gains.1 {
-            let cues = render::clicks(&state.beats, state.duration(), state.gains.1, [1., 1.]);
+        if loaded || state.clicks_changed(old) || state.speed != old.speed || state.gains.1 != old.gains.1 {
+            let cues = render::schedule(state);
             engine.load_at_speed(None, cues, state.speed);
         }
         if loaded || old.range != state.range {

@@ -2,6 +2,7 @@ use crate::{
     draft::{self, Entry, Store},
     *,
 };
+use sha2::{Digest, Sha256};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -13,6 +14,7 @@ mod document;
 mod draft_conflict_tests;
 mod drums;
 mod job;
+mod meter;
 mod retime;
 mod save;
 #[cfg(test)]
@@ -38,6 +40,11 @@ enum Incoming {
 // have different draft folders, but all parsers must prepare that same path.
 static PAMUSO: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+struct UndoState {
+    entry: Entry,
+    cursor: Option<(f64, f64)>,
+}
+
 pub struct Session {
     pub song: Option<Document>,
     pub player: Player,
@@ -52,6 +59,7 @@ pub struct Session {
     incoming: Option<Incoming>,
     analyzing: Option<Job<Analysis>>,
     retime: retime::Preview,
+    meter_preview: Option<retime::Transport>,
     drums: drums::Drums,
     needs_analysis: bool,
     auto_apply: bool,
@@ -63,8 +71,8 @@ pub struct Session {
     last_save: Option<Instant>,
     writing: Option<Job<save::Saved>>,
     export_job: Option<Job<PathBuf>>,
-    undo: Vec<Entry>,
-    redo: Vec<Entry>,
+    undo: Vec<UndoState>,
+    redo: Vec<UndoState>,
     baseline: Vec<Line>,
     draft_conflict: bool,
     revision: u64,
@@ -101,6 +109,7 @@ impl Session {
             incoming: None,
             analyzing: None,
             retime: Default::default(),
+            meter_preview: None,
             drums: Default::default(),
             needs_analysis: false,
             auto_apply: false,
@@ -124,6 +133,7 @@ impl Session {
     }
 
     pub fn open(&mut self, path: PathBuf) {
+        self.stop_meter_preview();
         self.cancel_retime();
         self.cancel_open();
         self.queued = Some(path);
@@ -161,6 +171,7 @@ impl Session {
         }
     }
     pub fn cancel(&mut self) {
+        self.stop_meter_preview();
         self.cancel_retime();
         if self.opening() {
             self.cancel_open()
@@ -173,6 +184,7 @@ impl Session {
         self.message = "Cancelled. Your current timing is unchanged.".into();
     }
     pub fn demo(&mut self) {
+        self.stop_meter_preview();
         self.cancel_retime();
         self.cancel_open();
         self.error = None;
@@ -198,6 +210,9 @@ impl Session {
 
     pub fn poll(&mut self) {
         self.player.poll();
+        if self.previewing_meter() && !self.player.is_playing() {
+            self.stop_meter_preview();
+        }
         self.sync_tap_clock();
         if let Some(result) = Job::take(&mut self.window, false) {
             match result {
@@ -253,26 +268,41 @@ impl Session {
                 false,
             ),
             Incoming::Song(loaded) => {
-                let Loaded { source, waveform, store, preference } = *loaded;
+                let Loaded { mut source, waveform, store, preference } = *loaded;
                 let Some(store) = store.or_else(|| self.store.clone()) else {
                     self.error = Some("The song lock was lost. Open the song again.".into());
                     return;
                 };
-                let (sheet, shift, baseline, message, auto) = if let Some(entry) = store.get(&source.map_key) {
+                // A converted copy can share the original's audio and folder. Prefer its
+                // own draft even after taking the map has cleared the local pattern.
+                let specific = source.map_path.as_ref().map(|path| {
+                    let hash = Sha256::new().chain_update(b"difficulty\0").chain_update(path.as_os_str().as_encoded_bytes());
+                    format!("{:x}", hash.finalize())
+                });
+                let own = specific.as_deref().and_then(|key| store.get(key));
+                let (sheet, track, shift, baseline, message, auto) = if let Some(entry) = own.or_else(|| store.get(&source.map_key)) {
                     // Older builds saved the untouched waiting sheet when only the shift changed.
                     let auto = source.map_lines.is_empty() && entry.baseline.is_empty() && entry.sheet == Sheet::new(vec![]);
                     draft_conflict = source.map_path.is_some()
                         && !source.map_lines.is_empty()
                         && entry.baseline != source.map_lines
                         && entry.sheet.lines != source::to_sound(&source.map_lines, entry.shift_ms);
+                    // Resolve the save destination now, without writing on open.
+                    if let Some(key) = specific
+                        && (own.is_some() || (draft_conflict && !entry.track.is_empty()))
+                    {
+                        source.map_key = key;
+                    }
                     let msg = if auto {
                         "Finding the beat. You can already play or edit."
+                    } else if draft_conflict && !entry.track.is_empty() {
+                        "Map timing changed. Kept your draft and local pattern."
                     } else if draft_conflict {
                         "Map timing changed. Kept your draft. Choose Use map timing to take the new lines."
                     } else {
                         "Restored your timing."
                     };
-                    (entry.sheet.clone(), entry.shift_ms, entry.baseline.clone(), msg, auto)
+                    (entry.sheet.clone(), entry.track.clone(), entry.shift_ms, entry.baseline.clone(), msg, auto)
                 } else {
                     let shift = self.preferred.unwrap_or(preference);
                     let auto = source.map_lines.is_empty();
@@ -283,13 +313,14 @@ impl Session {
                     }
                     (
                         sheet,
+                        MeterTrack::default(),
                         shift,
                         source.map_lines.clone(),
                         if auto { "Finding the beat. You can already play or edit." } else { "Using the map’s timing." },
                         auto,
                     )
                 };
-                (Document::build(source, waveform, sheet, Analysis::default(), false), Some(store), shift, baseline, message.into(), auto)
+                (Document::build(source, waveform, sheet, track, Analysis::default(), false), Some(store), shift, baseline, message.into(), auto)
             }
         };
         if let Some(job) = &self.analyzing {
@@ -301,6 +332,9 @@ impl Session {
         self.revision += 1;
         doc.revision = self.revision;
         self.player.load(doc.source.clip.clone(), &doc.beats);
+        if !doc.track.is_empty() {
+            doc.sync_clicks(&mut self.player);
+        }
         self.song = Some(doc);
         self.store = store;
         self.last_save = None;
@@ -333,10 +367,10 @@ impl Session {
                 self.error = Some(e)
             } else {
                 if !sheet.lines.is_empty() {
-                    // Only conversion edits can precede automatic timing. Undoing
-                    // them must change the shift without restoring the waiting sheet.
+                    // Shift and meter edits can precede detection. Keep their individual
+                    // settings, but never restore the waiting sheet.
                     for entry in self.undo.iter_mut().chain(&mut self.redo) {
-                        entry.sheet.clone_from(&sheet);
+                        entry.entry.sheet.clone_from(&sheet);
                     }
                     self.dirty =
                         self.store.as_ref().is_some_and(|store| !self.undo.is_empty() || !self.redo.is_empty() || store.get(&doc.source.map_key).is_some());
@@ -347,14 +381,19 @@ impl Session {
                     if doc.sheet.lines.is_empty() { "No clear beat. Tap the tempo or set beat 1." } else { "Listen to the click and check the count." }.into();
             }
         }
-        self.rebuild();
+        self.rebuild(true);
     }
-    fn rebuild(&mut self) {
+    fn rebuild(&mut self, grid_or_analysis_changed: bool) {
+        self.stop_meter_preview();
         let Some(doc) = self.song.as_mut() else { return };
         self.revision += 1;
         doc.revision = self.revision;
-        doc.rebuild();
-        self.player.set_beats(&doc.beats);
+        if grid_or_analysis_changed {
+            doc.rebuild();
+        } else {
+            doc.recount();
+        }
+        doc.sync_clicks(&mut self.player);
         if self.range.is_some() {
             self.loop_bar(true)
         }

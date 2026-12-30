@@ -4,6 +4,8 @@ use eframe::egui::{self, Button, Key, RichText, Ui, vec2};
 mod snap;
 mod zoom;
 
+pub(super) const MAP_METER_TIP: &str = "Use the map’s timing and meter. This removes all local signatures and click patterns. Undo restores them. Locked beats stay in place and may add red lines.";
+
 impl TimingApp {
     pub(super) fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -54,7 +56,7 @@ impl TimingApp {
             if icon_button(ui, Symbol::Open, "Open", "Open song or map   Ctrl+O", true, false, false, 30., BUTTON_H).clicked() {
                 self.pick(ui.ctx(), Pick::Song);
             }
-            let width = (ui.available_width() - if wide { 827. } else { 712. }).max(54.);
+            let width = (ui.available_width() - if wide { 837. } else { 726. }).max(54.);
             let s = &mut self.session;
             let doc = s.song.as_ref().unwrap();
             let src = &doc.source;
@@ -66,14 +68,25 @@ impl TimingApp {
                     "Timing exercise".into()
                 } else if src.map_path.is_some() {
                     let noun = if src.difficulties == 1 { "difficulty" } else { "difficulties" };
-                    format!("{}  •  {} {noun}", src.artist, src.difficulties)
+                    let summary = format!("{}  •  {} {noun}", src.artist, src.difficulties);
+                    if src.difficulty.is_empty() { summary } else { format!("[{}]  •  {summary}", src.difficulty) }
                 } else {
                     format!("{}  •  {}", src.artist, clock(doc.duration_ms))
                 };
-                ui.add(egui::Label::new(RichText::new(detail).color(DIM).size(12.)).truncate());
+                ui.add(egui::Label::new(RichText::new(&detail).color(DIM).size(12.)).truncate()).on_hover_text(detail);
             });
             let position = s.player.position_ms();
             let beat = doc.beat_at(position);
+            let local = doc.count.bar_at(position).zip(doc.count.beat_number(position));
+            let active = doc.track.at(position);
+            let signature = if let Some((bar, unit)) = local {
+                Some(format!("{}/{}  {}.{}", bar.numerator, bar.denominator, bar.number, unit))
+            } else if let Some(sig) = active {
+                Some(format!("{}/{}", sig.numerator, sig.denominator))
+            } else {
+                beat.map(|b| format!("{}/4  {}.{}", b.meter, b.bar, b.index + 1))
+            };
+            let custom = active.is_some();
             ui.separator();
             if Symbol::Start.button(ui, "Start", 31., BUTTON_H, CARD, false).on_hover_text("Return to the beginning").clicked() {
                 s.seek(0.);
@@ -95,12 +108,35 @@ impl TimingApp {
             }
             ui.add_space(4.);
             ui.label(RichText::new(clock(position)).monospace().size(19.));
-            if let Some(b) = beat {
+            if let Some(signature) = signature {
                 ui.separator();
-                ui.label(RichText::new(format!("{:.3} BPM", 60000. / b.beat_ms)).monospace().size(13.).color(VIOLET));
-                if wide {
-                    ui.add_space(3.);
-                    ui.label(RichText::new(format!("{}/4   {}.{}", b.meter, b.bar, b.index + 1)).monospace().color(DIM)).on_hover_text("Meter · Bar and beat");
+                let layout = if wide { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::top_down(egui::Align::Min) };
+                let clicked = ui
+                    .allocate_ui_with_layout(vec2(if wide { 207. } else { 107. }, 35.), layout, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        if let Some(b) = beat {
+                            ui.label(RichText::new(format!("{:.3} BPM", 60000. / b.beat_ms)).monospace().size(13.).color(VIOLET))
+                                .on_hover_text("Map tempo in quarter notes per minute");
+                        }
+                        let tip = if custom { "Local time signature · Bar and beat" } else { "Map time signature · Bar and beat" };
+                        let color = if custom { TEAL } else { DIM };
+                        ui.allocate_ui_with_layout(vec2(105., 16.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.;
+                            let prefix = ui
+                                .add(egui::Label::new(RichText::new(if custom { "Local" } else { "Map" }).size(11.).color(color)).sense(egui::Sense::click()));
+                            let size = (ui.available_width() / (signature.len() as f32 * 0.62)).min(12.);
+                            prefix.union(
+                                ui.add(egui::Label::new(RichText::new(&signature).monospace().size(size).color(color)).sense(egui::Sense::click()).extend()),
+                            )
+                        })
+                        .inner
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(format!("{tip}\nEdit time signature and accents   M"))
+                        .clicked()
+                    })
+                    .inner;
+                if clicked && self.picker.is_none() && self.preview.is_none() {
+                    self.open_meter();
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -130,10 +166,10 @@ impl TimingApp {
     pub(super) fn audition(&mut self, ui: &mut Ui) {
         // Establish the row height before the first slider, including the outlined Click toggle.
         ui.spacing_mut().interact_size.y = 26.;
-        ui.horizontal_wrapped(|ui| {
+        ui.horizontal(|ui| {
             let compact = ui.available_width() < 1370.;
-            let narrow = ui.available_width() < 1200.;
-            let tight = ui.available_width() < 1050.;
+            let narrow = ui.available_width() < 1240.;
+            let tight = ui.available_width() < 1100.;
             if tight {
                 ui.style_mut().text_styles.get_mut(&egui::TextStyle::Button).unwrap().size = 12.;
             }
@@ -151,7 +187,7 @@ impl TimingApp {
             } else if compact {
                 3.
             } else {
-                8.
+                6.
             };
             ui.spacing_mut().slider_width = if tight {
                 42.
@@ -182,6 +218,23 @@ impl TimingApp {
                 changed = true;
             }
             ui.visuals_mut().widgets.inactive.bg_fill = handle;
+            if self.meter_editor.is_some() {
+                ui.allocate_space(vec2(26., 26.));
+            } else if icon_button(
+                ui,
+                Symbol::Accents,
+                "Time signature and accents",
+                "Time signature and accents   M",
+                self.picker.is_none() && self.preview.is_none(),
+                false,
+                false,
+                26.,
+                26.,
+            )
+            .clicked()
+            {
+                self.open_meter();
+            }
             if changed {
                 self.gains();
             }
@@ -270,6 +323,17 @@ impl TimingApp {
         let Some(doc) = &self.session.song else { return };
         let now = self.session.player.position_ms();
         let edge = if forward { doc.duration_ms } else { 0. };
+        if bar && !doc.count.bars.is_empty() {
+            let bars = &doc.count.bars;
+            let target = if forward {
+                bars.get(bars.partition_point(|b| b.start_ms <= now + 0.01))
+            } else {
+                bars[..bars.partition_point(|b| b.start_ms < now - 0.01)].last()
+            };
+            self.session.seek(target.map_or(edge, |b| b.start_ms).clamp(0., doc.duration_ms));
+            self.timeline.follow();
+            return;
+        }
         if !bar && self.timeline.snap_enabled {
             let grid = dawsu_timing_session::SnapGrid::new(&doc.sheet.lines, doc.duration_ms, self.timeline.divisor());
             self.session.seek(grid.step(now, forward).map_or(edge, |tick| tick.time_ms));
@@ -308,6 +372,8 @@ impl TimingApp {
             if hit(Key::Space) {
                 self.session.toggle_play();
                 self.timeline.follow();
+            } else if hit(Key::M) {
+                self.open_meter();
             } else if hit(Key::Num1) {
                 self.downbeat();
             } else if hit(Key::T) {

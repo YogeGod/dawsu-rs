@@ -38,6 +38,28 @@ pub const BASS: C = hex(0xff975e);
 pub const BODY: C = hex(0xf389c7);
 pub const BRIGHT: C = hex(0xffe491);
 
+pub fn accent_color(level: u8) -> C {
+    match level {
+        1 => CYAN,
+        2 => TEAL,
+        3 => VIOLET,
+        4 => BRIGHT,
+        _ => DIM,
+    }
+}
+
+pub fn hit_diamond(p: &egui::Painter, center: egui::Pos2, radius: f32, fill: C, stroke: Stroke) {
+    let x = vec2(radius, 0.);
+    let y = vec2(0., radius);
+    p.add(egui::Shape::convex_polygon(vec![center - y, center + x, center + y, center - x], fill, stroke));
+}
+
+pub fn accent_motif(p: &egui::Painter, center: egui::Pos2, scale: f32) {
+    for (x, y, level) in [(-6., -4., 4), (0., 4., 2), (6., -1., 3)] {
+        hit_diamond(p, center + vec2(x, y) * scale, 3.8 * scale, accent_color(level), Stroke::NONE);
+    }
+}
+
 pub fn hit_color(band: dawsu_timing_session::AttackBand) -> C {
     use dawsu_timing_session::AttackBand;
     match band {

@@ -1,4 +1,4 @@
-use super::{AudioClip, Beat, Filter};
+use super::{AudioClip, Beat, ClickCue, Filter, State};
 use dawsu_audio::{LiveAudioSource, STRIP_HITSOUNDS, ScheduledSound, Shape};
 use std::sync::{
     Arc,
@@ -114,6 +114,38 @@ pub(super) fn clicks(beats: &[Beat], duration: f64, gain: f32, sides: [f32; 2]) 
             gain,
             strip_id: STRIP_HITSOUNDS,
             shape: Shape { sides, cut_ms: None },
+        })
+        .collect()
+}
+
+pub(super) fn schedule(state: &State) -> Vec<ScheduledSound> {
+    match &state.clicks {
+        Some(plan) => counted_clicks(plan, state.duration(), state.gains.1, [1.; 2]),
+        None => clicks(&state.beats, state.duration(), state.gains.1, [1.; 2]),
+    }
+}
+
+pub(super) fn counted_clicks(clicks: &[ClickCue], duration: f64, gain: f32, sides: [f32; 2]) -> Vec<ScheduledSound> {
+    if !gain.is_finite() || gain <= 0. || clicks.is_empty() {
+        return Vec::new();
+    }
+    let voices = [(tick(800.), 0.24), (tick(1100.), 0.43), (tick(1400.), 0.67), (tick(1760.), 1.)];
+    let mut previous = 0f64;
+    let mut envelope = 0f32;
+    clicks
+        .iter()
+        .filter(|c| (1..=4).contains(&c.level) && (0.0..duration).contains(&c.time_ms))
+        .map(|c| {
+            let (clip, level) = &voices[usize::from(c.level - 1)];
+            // Even /32 at 600 BPM leaves 12.5 ms between attacks. Explicit
+            // section changes can be closer. Bound their overlapping tick tails
+            // by the exponential in tick(), ignoring its extra linear fade.
+            let gap = (c.time_ms - previous).max(0.) as f32;
+            envelope = if gap >= 20. { 0. } else { envelope * (-0.28 * gap).exp() };
+            previous = c.time_ms;
+            let volume = (gain * level).min(1.6 - envelope);
+            envelope += volume;
+            ScheduledSound { at_ms: c.time_ms, end_ms: None, clip: clip.clone(), gain: volume, strip_id: STRIP_HITSOUNDS, shape: Shape { sides, cut_ms: None } }
         })
         .collect()
 }

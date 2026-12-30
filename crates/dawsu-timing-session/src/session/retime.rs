@@ -19,7 +19,7 @@ struct Request {
     focus: Focus,
 }
 
-struct Transport {
+pub(super) struct Transport {
     position: f64,
     playing: bool,
     range: Option<(f64, f64)>,
@@ -28,6 +28,7 @@ struct Transport {
 
 impl Session {
     pub fn start_retime(&mut self, range: Option<(f64, f64)>, focus: Focus) -> Result<(), String> {
+        self.stop_meter_preview();
         self.cancel_retime();
         if self.opening() {
             return Err("Wait for the song to open.".into());
@@ -95,12 +96,18 @@ impl Session {
     pub fn audition_retime(&mut self, method: Option<Method>) -> Result<(), String> {
         let range = self.comparison().ok_or("Preview the current timing first.")?.range;
         let doc = self.song.as_ref().ok_or("Open a song first.")?;
-        let beats = method.map(|m| self.proposal(m).map(|sheet| sheet.beats(doc.duration_ms))).transpose()?;
         // A/B switches replace only the click schedule, keeping the song clock running.
-        self.player.set_beats(beats.as_deref().unwrap_or(&doc.beats));
+        if let Some(method) = method {
+            let sheet = self.proposal(method)?;
+            let beats = sheet.beats(doc.duration_ms);
+            let clicks = (!doc.track.is_empty()).then(|| MeterPlan::project(&doc.track, &sheet.lines, &beats, doc.duration_ms).clicks);
+            self.player.set_counted_beats(&beats, clicks);
+        } else {
+            doc.sync_clicks(&mut self.player);
+        }
         if self.retime.transport.is_none() {
             let gains = self.player.gains();
-            self.retime.transport = Some(Transport { position: self.player.position_ms(), playing: self.player.is_playing(), range: self.range, gains });
+            self.retime.transport = Some(self.transport());
             self.range = Some(range);
             self.player.set_loop(self.range);
             if self.retime.selected {
@@ -122,16 +129,27 @@ impl Session {
 
     pub fn stop_retime_audio(&mut self) {
         let Some(old) = self.retime.transport.take() else { return };
+        self.restore_transport(old, false);
+    }
+
+    pub(super) fn transport(&self) -> Transport {
+        Transport { position: self.player.position_ms(), playing: self.player.is_playing(), range: self.range, gains: self.player.gains() }
+    }
+
+    pub(super) fn restore_transport(&mut self, old: Transport, resume: bool) {
         if !old.playing && self.player.is_playing() {
             self.player.play(false);
         }
         if let Some(doc) = &self.song {
-            self.player.set_beats(&doc.beats);
+            doc.sync_clicks(&mut self.player);
         }
         self.player.set_gains(old.gains.0, old.gains.1);
         self.range = old.range;
         self.player.set_loop(old.range);
         self.player.seek(old.position);
+        if resume && old.playing && !self.player.is_playing() {
+            self.player.play(true);
+        }
     }
 
     pub fn apply_retime(&mut self, method: Method) -> Result<(), String> {

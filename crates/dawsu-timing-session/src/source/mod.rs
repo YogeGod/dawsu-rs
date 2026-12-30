@@ -11,8 +11,9 @@ use dawsu_audio::{AudioClip, AudioCodec, decode_prefix_with_cancel, probe_metada
 use dawsu_timing::{CANCELLED, Line};
 #[cfg(test)]
 use export::export_new;
+pub(crate) use export::export_new_named;
 pub(crate) use export::new_map_bytes;
-pub(crate) use export::{export_new_named, timing_text};
+pub use export::timing_text;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -29,6 +30,8 @@ pub struct Source {
     pub map_hash: String,
     pub artist: String,
     pub title: String,
+    /// Selected map's Metadata Version, empty for bare audio or a missing Version.
+    pub difficulty: String,
     pub difficulties: usize,
     pub different: usize,
     pub map_lines: Vec<Line>,
@@ -130,6 +133,7 @@ pub fn load(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Source, String> {
     let mut source = Source {
         artist: artist.trim().into(),
         title: title.trim().into(),
+        difficulty: String::new(),
         audio_path,
         audio_hash,
         clip,
@@ -145,6 +149,7 @@ pub fn load(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Source, String> {
         source.map_key = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
         source.map_path = Some(m.path);
         source.map_hash = m.hash;
+        source.difficulty = m.difficulty;
         source.difficulties = m.difficulties;
         source.different = m.different;
         source.map_lines = m.lines;
@@ -156,4 +161,16 @@ pub fn load(path: &Path, cancel: &dyn Fn() -> bool) -> Result<Source, String> {
         }
     }
     Ok(source)
+}
+
+#[test]
+fn difficulty_comes_from_selected_version_only() {
+    let dir = tests::Temp::new();
+    let audio = dir.put("audio.mp3", include_bytes!("../../../../tests/fixtures/audio-oracle/xing-tagged.mp3"));
+    let map = include_str!("../../../../tests/fixtures/oracle-cases/before-first-line.osu");
+    let unnamed = dir.put("a.osu", map.replace("Version:before-first-line", ""));
+    let selected = dir.put("b.osu", map.replace("Version:before-first-line", "Version:夜 After Hours"));
+    assert_eq!(load(&selected, &|| false).unwrap().difficulty, "夜 After Hours");
+    assert!(load(&unnamed, &|| false).unwrap().difficulty.is_empty());
+    assert!(load(&audio, &|| false).unwrap().difficulty.is_empty());
 }

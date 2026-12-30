@@ -1,9 +1,11 @@
 //! One sound clock for transport, decoded samples and metronome cues.
 use dawsu_audio::AudioClip;
-use dawsu_timing::sheet::Beat;
+use dawsu_timing::{meter::ClickCue, sheet::Beat};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+#[cfg(test)]
+mod counted_tests;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -22,6 +24,7 @@ struct State {
     clip: Option<Arc<AudioClip>>,
     monitor: Option<Arc<AudioClip>>,
     beats: Arc<[Beat]>,
+    clicks: Option<Arc<[ClickCue]>>,
     range: Option<(f64, f64)>,
     gains: (f32, f32),
     speed: f64,
@@ -38,6 +41,7 @@ impl Default for State {
             clip: None,
             monitor: None,
             beats: Arc::default(),
+            clicks: None,
             range: None,
             gains: (0.75, 0.65),
             speed: 1.,
@@ -51,6 +55,13 @@ impl Default for State {
     }
 }
 impl State {
+    fn clicks_changed(&self, old: &Self) -> bool {
+        match (&self.clicks, &old.clicks) {
+            (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
+            (None, None) => !Arc::ptr_eq(&self.beats, &old.beats),
+            _ => true,
+        }
+    }
     fn duration(&self) -> f64 {
         self.clip.as_ref().map_or(0., |c| c.duration_ms())
     }
@@ -114,6 +125,7 @@ impl Player {
     pub fn load(&mut self, clip: Arc<AudioClip>, beats: &[Beat]) {
         self.state.clip = Some(clip);
         self.state.monitor = None;
+        self.state.clicks = None;
         self.state.beats = beats.into();
         self.state.range = None;
         self.state.position = 0.;
@@ -128,6 +140,10 @@ impl Player {
         self.send();
     }
     pub fn set_beats(&mut self, beats: &[Beat]) {
+        self.set_counted_beats(beats, None);
+    }
+    pub(crate) fn set_counted_beats(&mut self, beats: &[Beat], clicks: Option<Arc<[ClickCue]>>) {
+        self.state.clicks = clicks;
         self.state.beats = beats.into();
         self.send();
     }

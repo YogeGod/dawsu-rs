@@ -257,11 +257,9 @@ impl Timeline {
             let top = wave.center_top();
             if (attack - top.x).abs() > 2. * pixel {
                 p.rect_filled(Rect::from_two_pos(top, pos2(attack, top.y - 3.)), 0, TEAL);
-                let tip = pos2(attack, top.y);
-                p.add(egui::Shape::convex_polygon(vec![tip - vec2(4., 3.), tip + vec2(4., -3.), tip + vec2(0., 5.)], TEAL, Stroke::NONE));
             }
             p.vline(attack, wave.y_range(), (1.5, TEAL));
-            p.circle_filled(pos2(attack, wave.bottom() - 3.), 3., TEAL);
+            crate::theme::hit_diamond(&p, pos2(attack, wave.bottom() - 5.), 5., TEAL, Stroke::new(1., BG));
         }
         let center = wave.center().x;
         let color = if locked {

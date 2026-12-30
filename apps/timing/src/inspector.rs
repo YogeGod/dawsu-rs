@@ -28,20 +28,22 @@ impl TimingApp {
         let at_ms = doc.map_or(cursor_ms, |d| edit_time(d, cursor_ms));
         let (split, tick) = if self.timeline.snap_enabled {
             let divisor = self.timeline.divisor();
-            let tick = doc
-                .filter(|_| !self.session.player.is_playing())
-                .and_then(|d| SnapGrid::new(&d.sheet.lines, d.duration_ms, divisor).nearest(cursor_ms))
-                .filter(|t| t.denominator > 1);
+            let tick = doc.and_then(|d| SnapGrid::new(&d.sheet.lines, d.duration_ms, divisor).nearest(cursor_ms));
             (Edit::GridPoint { at_ms: cursor_ms, divisor, downbeat: false }, tick)
         } else {
             (Edit::Split { at_ms }, None)
         };
-        let tick_help = tick.map(|t| {
-            format!(
-                "Split at {}/{} of a beat · {:.3} ms. Count uses the edit beat. Confirm and Lock target a nearby mark or the edit beat.",
-                t.numerator, t.denominator, t.time_ms
-            )
-        });
+        let target = if self.timeline.snap_enabled { tick.map(|t| t.time_ms) } else { beat.map(|b| b.time_ms) };
+        let fraction = tick.filter(|t| t.denominator > 1);
+        let split_help = match (target, fraction) {
+            (Some(ms), Some(t)) => format!(
+                "Split at {ms:.3} ms ({}/{} of a map beat). This can add a red line on the preceding beat and shift beats until the next timing section. Count uses the map beat. Confirm and Lock use a nearby mark or the map beat.",
+                t.numerator, t.denominator
+            ),
+            (Some(ms), None) if self.timeline.snap_enabled => format!("Split at {ms:.3} ms on the selected map beat."),
+            (Some(ms), None) => format!("Split at {ms:.3} ms on the nearest map beat. Free positioning moves only the playhead."),
+            _ => "Create a beat grid before splitting.".to_owned(),
+        };
         let locked = doc.is_some_and(|d| {
             // Lock checks the cursor first, then the beat, just like Sheet::apply.
             let mark_at = |time: f64| {
@@ -56,14 +58,21 @@ impl TimingApp {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Edit beat").font(semibold(14.)));
-            if let (Some(t), Some(help)) = (tick, &tick_help) {
-                ui.colored_label(tick_color(t.denominator), format!("Split {}/{}", t.numerator, t.denominator)).on_hover_text(help.as_str());
+            ui.label(RichText::new("Map beat").font(semibold(14.)));
+            if let Some(t) = fraction {
+                ui.colored_label(tick_color(t.denominator), format!("Split {}/{}", t.numerator, t.denominator)).on_hover_text(split_help.as_str());
             }
             if let Some(beat) = beat {
                 readout::bar(ui, beat);
             }
         });
+        if let Some(ms) = target {
+            ui.horizontal(|ui| {
+                let (color, hint) = if fraction.is_some() { (AMBER, "May shift later beats") } else { (DIM, "Split on map beat") };
+                ui.label(RichText::new(hint).size(12.).color(color)).on_hover_text(split_help.as_str());
+                ui.label(RichText::new(format!("{ms:.3} ms")).monospace().size(12.)).on_hover_text(split_help.as_str());
+            });
+        }
         ui.horizontal(|ui| {
             let wide = width(ui, 4) + 18.;
             let narrow = width(ui, 4) - 18.;
@@ -76,7 +85,7 @@ impl TimingApp {
                     if locked { "Unlock this beat   L" } else { "Lock this beat   L" },
                     false,
                 ),
-                (Symbol::Split, "Split", split, tick_help.as_deref().unwrap_or("Start a new red line here"), true),
+                (Symbol::Split, "Split", split, split_help.as_str(), true),
                 (Symbol::Delete, "Delete", Edit::Delete { at_ms }, "Remove the selected timing edit", false),
             ] {
                 let w = if show_text { wide } else { narrow };
@@ -179,11 +188,16 @@ impl TimingApp {
             });
         });
         if doc.source.map_path.is_some() {
+            let custom = !doc.track.is_empty();
             ui.horizontal(|ui| {
                 let w = width(ui, 2);
-                map = ui.add_sized([w, 24.], Button::new("Use map timing")).clicked();
+                let button = ui.add_sized([w, 24.], Button::new(if custom { "Map + meter" } else { "Use map timing" }));
+                map = if custom { button.on_hover_text(crate::controls::MAP_METER_TIP) } else { button }.clicked();
                 auto = add_enabled(ui, !doc.analysis.lines.is_empty(), Button::new("Use detected").min_size(egui::vec2(w, 24.))).clicked();
             });
+            if custom {
+                ui.label(RichText::new("Map clears local patterns. Undo restores them.").size(12.).color(AMBER));
+            }
             if doc.source.different == 1 {
                 ui.colored_label(AMBER, "1 difficulty has other timing.");
             } else if doc.source.different > 1 {
@@ -262,13 +276,20 @@ impl TimingApp {
         }
         ui.horizontal(|ui| {
             let mut meter = self.meter.unwrap_or_else(|| beat.map_or(4, |b| b.meter));
-            let w = width(ui, 2);
-            if ui.add_sized([w, 24.], DragValue::new(&mut meter).range(1..=32).suffix(" beats / bar")).changed() {
+            let w = width(ui, 3);
+            if ui
+                .add_sized([w, 24.], DragValue::new(&mut meter).range(1..=32).prefix("Map ").suffix("/4"))
+                .on_hover_text("Map beats per bar. For local signatures and click patterns, choose Accents.")
+                .changed()
+            {
                 self.meter = Some(meter);
             }
             if ui.add_sized([w, 24.], Button::new("Set meter")).clicked() {
                 self.session.edit(Edit::Meter { at_ms, meter, scope });
                 self.meter = None;
+            }
+            if ui.add_sized([w, 24.], Button::new("Accents")).on_hover_text("Local time signature and click accents").clicked() {
+                self.open_meter();
             }
         });
         ui.horizontal(|ui| {

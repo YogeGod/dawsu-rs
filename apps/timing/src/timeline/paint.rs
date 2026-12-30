@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod count_tests;
 mod tempo;
 mod ticks;
 use super::*;
@@ -152,6 +154,10 @@ fn raster(columns: &[wave::Column], height: usize, drums: bool) -> egui::ColorIm
 }
 
 impl Cache {
+    pub(super) fn clear_rows(&mut self) {
+        self.waves.retain(|&key, _| key == usize::MAX);
+    }
+
     fn set_gains(&mut self, rows: f32, overview: f32) {
         let gains = [Some(rows), Some(overview)];
         if self.gains != gains {
@@ -207,24 +213,81 @@ impl Cache {
 struct Focus {
     cursor: usize,
     active: usize,
+    edit_row: usize,
     beat: Option<Beat>,
 }
 
 fn focus(grid: &Grid, doc: &Document, now: f64, playing: bool) -> Focus {
     let cursor = grid.index(now);
     if playing {
-        return Focus { cursor, active: cursor, beat: doc.beat_at(now).filter(|b| b.time_ms <= now) };
+        return Focus { cursor, active: cursor, edit_row: cursor, beat: doc.beat_at(now).filter(|b| b.time_ms <= now) };
     }
     let beat = edit_beat(doc, now);
-    Focus { cursor, active: beat.map_or(cursor, |b| grid.index(b.time_ms)), beat }
+    // A short counted bar can contain no editable map beat at all.
+    let edit_row = beat.map_or(cursor, |b| grid.index(b.time_ms));
+    let active = if doc.count.bars.is_empty() { edit_row } else { cursor };
+    Focus { cursor, active, edit_row, beat }
 }
 
 fn show_scope(beat: Option<Beat>, selecting: bool, dragging: bool) -> bool {
     beat.is_some() && !selecting && !dragging
 }
 
+fn accents(doc: &Document, row: Row) -> impl Iterator<Item = &dawsu_timing_session::ClickCue> {
+    let cues = &doc.count.clicks;
+    let first = cues.partition_point(|cue| cue.time_ms < row.start);
+    cues[first..].iter().take_while(move |cue| cue.time_ms < row.end).filter(move |cue| doc.track.at(cue.time_ms).is_some())
+}
+
+fn rail_hits(lane: Rect, clicks: impl Iterator<Item = (f32, u8)>) -> impl Iterator<Item = (Pos2, f32, u8)> {
+    let mut clicks = clicks.peekable();
+    let mut previous = f32::NEG_INFINITY;
+    let size = (lane.height() / 7.).clamp(4., 7.);
+    std::iter::from_fn(move || {
+        let (x, level) = clicks.next()?;
+        let next = clicks.peek().map_or(f32::INFINITY, |&(x, _)| x);
+        // A tempo change can compress only one side of the hit.
+        let spacing = (x - previous).min(next - x);
+        previous = x;
+        let radius = size.min(spacing * 0.35);
+        Some((pos2(x, lane.top() + 4. + size), radius, level))
+    })
+}
+
+fn accent_rail(p: &Painter, doc: &Document, row: Row, lane: Rect) {
+    let clicks = accents(doc, row).map(|cue| (x_at(lane, row, cue.time_ms), cue.level));
+    for (center, radius, level) in rail_hits(lane, clicks) {
+        let color = crate::theme::accent_color(level);
+        let (fill, edge) = if level == 0 { (BG, color) } else { (color, BG) };
+        crate::theme::hit_diamond(p, center, radius, fill, egui::Stroke::new(radius.min(1.), edge));
+    }
+}
+
 fn ruler_row(visible: std::ops::Range<usize>, current: usize, lane: Option<usize>) -> usize {
     lane.map(|i| visible.start + i).filter(|i| visible.contains(i)).unwrap_or_else(|| if visible.contains(&current) { current } else { visible.start })
+}
+
+fn selection_rect(lane: Rect, row: Row, (a, b): (f64, f64)) -> Rect {
+    let left = x_at(lane, row, a.max(row.time(0.)));
+    let right = x_at(lane, row, b.min(row.time(1.)));
+    // Leave a point of clearance above the tallest subdivision's outline.
+    Rect::from_x_y_ranges(left..=right, lane.top()..=lane.bottom() - ticks::strip(lane.height()) - 2.)
+}
+
+#[test]
+fn selected_span_leaves_fine_ticks_clear_at_every_row_height() {
+    let row = Row { start: 500., end: 2500. };
+    for height in [28., 42., 56., 84.] {
+        let lane = Rect::from_min_size(pos2(20., 100.), vec2(600., height));
+        let fill = selection_rect(lane, row, (0., 1500.));
+        assert_eq!(fill.left(), lane.left());
+        assert_eq!(fill.right(), lane.center().x);
+        assert!(fill.contains(lane.center()));
+        for rank in [3., 4., 5.] {
+            let top = lane.bottom() - 1. - ticks::mark_height(rank, height);
+            assert!(fill.bottom() <= top - 1.);
+        }
+    }
 }
 
 fn ruler_ticks(row: Row, lane: Rect) -> Vec<(f32, f64)> {
@@ -306,10 +369,23 @@ impl Timeline {
             p.text(pos2(area.rows.center().x, ruler_y - 2.), Align2::CENTER_CENTER, text, semibold(12.), CYAN).expand(6.)
         });
         let clear = |x: f32, radius: f32| scope.is_none_or(|r| x + radius < r.left() || x - radius > r.right());
-        let bar_number = |i: usize| doc.beat_at(self.grid.row(i).start + 1e-5).map_or_else(|| (i + 1).to_string(), |b| b.bar.to_string());
+        let counted = !doc.count.bars.is_empty();
+        let local = |i: usize| doc.count.bar_at(self.grid.row(i).start.max(0.));
+        let bar_number = |i: usize| {
+            if let Some(bar) = local(i) {
+                return bar.number.to_string();
+            }
+            doc.beat_at(self.grid.row(i).start + 1e-5).map_or_else(|| (i + 1).to_string(), |b| b.bar.to_string())
+        };
         let scale = p.text(pos2(area.rect.left() + 12., ruler_y), Align2::LEFT_CENTER, format!("{}x", self.grid.scale), FontId::monospace(11.), CYAN);
         let zoomed = self.grid.scale > 1;
-        let unit = if zoomed { "ms" } else { "Beat" };
+        let unit = if zoomed {
+            "ms"
+        } else if counted {
+            "Map"
+        } else {
+            "Beat"
+        };
         let bar = bar_number(reference);
         let label = |text| p.layout_no_wrap(text, semibold(11.), DIM);
         let mut title = label(format!("Bar {bar} · {unit}"));
@@ -361,30 +437,40 @@ impl Timeline {
             let x = |t| x_at(lane, row, t);
             let mut signal = lane.shrink2(vec2(0., 1.));
             signal.max.y -= tick_strip;
+            let signature = local(i).filter(|_| doc.track.at(row.start.max(0.)).is_some());
+            if signature.is_some() {
+                signal.min.y += 5.;
+            }
             let y = lane.center().y;
             let bar = bar_number(i);
             let first_line = doc.sheet.lines.partition_point(|l| l.time_ms < row.start - 1e-5);
             let lines = doc.sheet.lines[first_line..].iter().take_while(|l| l.time_ms < row.end - 1e-5);
             let change = lines.clone().next();
             let ink = if active || hovered.is_some() { WHITE } else { DIM };
-            p.text(pos2(lane.left() - 74., y), Align2::RIGHT_CENTER, bar, semibold(13.), if active { CYAN } else { ink });
+            let number_y = if let Some(sig) = signature {
+                p.text(pos2(lane.left() - 74., y + 6.), Align2::RIGHT_CENTER, format!("{}/{}", sig.numerator, sig.denominator), semibold(10.), TEAL);
+                y - 6.
+            } else {
+                y
+            };
+            p.text(pos2(lane.left() - 74., number_y), Align2::RIGHT_CENTER, bar, semibold(13.), if active { CYAN } else { ink });
             let time_y = if change.is_some() { y - 6. } else { y };
             p.text(pos2(lane.left() - 7., time_y), Align2::RIGHT_CENTER, stamp(row.start), FontId::monospace(10.5), ink);
             if let Some(line) = change {
                 p.text(pos2(lane.left() - 7., y + 6.), Align2::RIGHT_CENTER, bpm(line.beat_ms), semibold(11.), VIOLET);
             }
-            ticks::draw(&p, &grid, &doc.beats, row, lane, (i == reference).then_some(area.rows.top() - 1.));
-            let y = signal.center().y;
-            p.hline(lane.x_range(), y, (1., BORDER));
-            self.cache.wave(&p, doc, signal, i, start, end);
             if let Some((a, b)) = self.selection
                 && a < end
                 && b > start
             {
-                let r = Rect::from_x_y_ranges(x(a.max(start))..=x(b.min(end)), lane.y_range());
+                let r = selection_rect(lane, row, (a, b));
                 p.rect_filled(r, 0, GOLD.gamma_multiply(0.16));
                 p.hline(r.x_range(), r.bottom() - 1., (1., GOLD));
             }
+            ticks::draw(&p, &grid, &doc.beats, row, lane, (i == reference).then_some(area.rows.top() - 1.));
+            let y = signal.center().y;
+            p.hline(lane.x_range(), y, (1., BORDER));
+            self.cache.wave(&p, doc, signal, i, start, end);
             if let Some(h) = hovered.filter(|h| h.beat.is_none()) {
                 p.vline(x(h.time), lane.y_range(), (1., CYAN));
             }
@@ -392,7 +478,7 @@ impl Timeline {
             let mut ruler_x = f32::NEG_INFINITY;
             for (j, b) in doc.beats[first..].iter().take_while(|b| b.time_ms <= end).enumerate() {
                 let bx = x(b.time_ms);
-                let focused = active && focus.beat == Some(*b);
+                let focused = i == focus.edit_row && focus.beat == Some(*b);
                 if focused && self.playing {
                     let until = doc.beats.get(first + j + 1).map_or(end, |next| next.time_ms.min(end));
                     p.hline(bx.max(lane.left())..=x(until), lane.top() + 1., (2., CYAN));
@@ -427,16 +513,21 @@ impl Timeline {
                 p.vline(lx, lane.y_range(), (2., RED));
                 p.hline(lx - 3. ..=lx + 3., lane.top() + 1., (2., RED));
             }
-            if i == focus.cursor {
-                let px = x(now);
+            let cursor = (i == focus.cursor).then(|| x(now));
+            if let Some(px) = cursor {
                 guide(&p, lane, px, 2., WHITE);
+            }
+            if counted {
+                accent_rail(&p, doc, row, lane);
+            }
+            if let Some(px) = cursor {
                 p.add(egui::Shape::convex_polygon(
                     vec![pos2(px - 4., lane.top()), pos2(px + 4., lane.top()), pos2(px, lane.top() + 5.)],
                     WHITE,
                     egui::Stroke::NONE,
                 ));
             }
-            if active
+            if i == focus.edit_row
                 && !self.playing
                 && let Some(b) = focus.beat
             {

@@ -2,13 +2,20 @@ use super::*;
 
 impl Session {
     pub(super) fn snapshot(&self) -> Option<Entry> {
-        Some(Entry { sheet: self.song.as_ref()?.sheet.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms })
+        let doc = self.song.as_ref()?;
+        Some(Entry { sheet: doc.sheet.clone(), track: doc.track.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms })
     }
 
     pub(super) fn changed(&mut self, old: Entry, status: String) {
-        let grid_changed = self.song.as_ref().is_some_and(|d| d.sheet != old.sheet);
-        if grid_changed || self.shift_ms != old.shift_ms || self.baseline != old.baseline {
-            self.undo.push(old);
+        self.record(old, status, None);
+    }
+
+    fn record(&mut self, old: Entry, status: String, cursor: Option<(f64, f64)>) {
+        let doc = self.song.as_ref().unwrap();
+        let sheet_changed = doc.sheet != old.sheet;
+        let track_changed = doc.track != old.track;
+        if sheet_changed || track_changed || self.shift_ms != old.shift_ms || self.baseline != old.baseline {
+            self.undo.push(UndoState { entry: old, cursor });
             // Bound history by both actions and data. A dense imported map
             // should not multiply into hundreds of full song copies.
             let mut size = 0;
@@ -18,24 +25,33 @@ impl Session {
                 .rev()
                 .take(256)
                 .take_while(|e| {
-                    size += e.sheet.lines.len() + e.baseline.len() + e.sheet.marks.len();
+                    let e = &e.entry;
+                    size += e.sheet.lines.len() + e.baseline.len() + e.sheet.marks.len() + e.track.changes.len() + usize::from(e.track.whole.is_some());
                     size <= 1_000_000
                 })
                 .count()
                 .max(1);
             self.undo.drain(..self.undo.len() - keep);
             self.redo.clear();
-            self.committed(grid_changed);
+            self.committed(sheet_changed, track_changed, cursor);
         }
         self.message = status;
     }
-    fn committed(&mut self, grid_changed: bool) {
+    fn committed(&mut self, sheet_changed: bool, track_changed: bool, cursor: Option<(f64, f64)>) {
         self.draft_conflict = false;
         self.cancel_retime();
         self.dirty = self.store.is_some();
-        if grid_changed {
+        if sheet_changed {
             self.auto_apply = false;
-            self.rebuild();
+        }
+        if let Some((from, to)) = cursor
+            && !self.player.is_playing()
+            && (self.player.position_ms() - from).abs() <= 1.
+        {
+            self.player.seek(to);
+        }
+        if sheet_changed || track_changed {
+            self.rebuild(sheet_changed);
         } else if let Some(doc) = self.song.as_mut() {
             // Conversion-only changes must not restart the player's click schedule.
             self.revision += 1;
@@ -43,13 +59,39 @@ impl Session {
         }
     }
     pub fn edit(&mut self, edit: Edit) {
+        self.stop_meter_preview();
         let Some(old) = self.snapshot() else {
             self.error = Some("Open a song first.".into());
             return;
         };
         let d = self.song.as_mut().unwrap();
+        let shifted = if let Edit::Shift { delta_ms } = edit {
+            let mut track = d.track.clone();
+            for change in &mut track.changes {
+                change.time_ms += f64::from(delta_ms);
+            }
+            if let Err(e) = track.validate() {
+                self.error = Some(e);
+                return;
+            }
+            Some(track)
+        } else {
+            None
+        };
+        let cursor = match edit {
+            Edit::DragBeat { from_ms, to_ms, lock } if !self.player.is_playing() && (self.player.position_ms() - from_ms).abs() <= 1. => {
+                let target = if lock { to_ms } else { d.snap(to_ms).unwrap_or(to_ms) };
+                (target != from_ms).then_some((from_ms, target))
+            }
+            _ => None,
+        };
         match d.sheet.apply(edit, &d.analysis, d.duration_ms) {
-            Ok(status) => self.changed(old, status),
+            Ok(status) => {
+                if let Some(track) = shifted {
+                    d.track = track;
+                }
+                self.record(old, status, cursor)
+            }
             Err(e) => self.error = Some(e),
         }
     }
@@ -63,6 +105,7 @@ impl Session {
         }
     }
     pub fn set_shift(&mut self, ms: f64) {
+        self.stop_meter_preview();
         if !draft::valid_shift(ms) {
             self.error = Some("Use a shift within 60 seconds of the sound.".into());
             return;
@@ -88,22 +131,28 @@ impl Session {
         self.history(true)
     }
     fn history(&mut self, redo: bool) {
+        self.stop_meter_preview();
         let stack = if redo { &mut self.redo } else { &mut self.undo };
-        let Some(entry) = stack.pop() else {
+        let Some(UndoState { entry, cursor }) = stack.pop() else {
             self.message = if redo { "Nothing to redo." } else { "Nothing to undo." }.into();
             return;
         };
         let current = self.snapshot().unwrap();
-        let grid_changed = current.sheet != entry.sheet;
+        let sheet_changed = current.sheet != entry.sheet;
+        let track_changed = current.track != entry.track;
+        let current = UndoState { entry: current, cursor };
+        let cursor = cursor.map(|(from, to)| if redo { (from, to) } else { (to, from) });
         if redo {
             self.undo.push(current)
         } else {
             self.redo.push(current)
         }
-        self.song.as_mut().unwrap().sheet = entry.sheet;
+        let doc = self.song.as_mut().unwrap();
+        doc.sheet = entry.sheet;
+        doc.track = entry.track;
         self.baseline = entry.baseline;
         self.shift(entry.shift_ms);
-        self.committed(grid_changed);
+        self.committed(sheet_changed, track_changed, cursor);
         self.message = if redo { "Redid the edit." } else { "Undid the edit." }.into();
     }
 
@@ -126,6 +175,7 @@ impl Session {
         self.replace_grid(false)
     }
     fn replace_grid(&mut self, map: bool) {
+        self.stop_meter_preview();
         let Some(old) = self.snapshot() else {
             self.error = Some("Open a song first.".into());
             return;
@@ -143,10 +193,18 @@ impl Session {
                 return;
             }
         };
-        if map {
-            self.baseline = d.source.map_lines.clone()
+        let mut status = if map {
+            self.baseline = d.source.map_lines.clone();
+            if d.track.is_empty() {
+                "Using the map’s timing."
+            } else {
+                d.track = MeterTrack::default();
+                "Applied map timing and meter. Undo restores your local pattern."
+            }
+        } else {
+            "Using the detected beat."
         }
-        let mut status = if map { "Using the map’s timing." } else { "Using the detected beat." }.to_owned();
+        .to_owned();
         if added > 0 {
             let noun = if added == 1 { "line" } else { "lines" };
             status.push_str(&format!(" Added {added} timing {noun} at marks."));
@@ -196,15 +254,22 @@ impl Session {
     }
 
     pub fn seek(&mut self, ms: f64) {
+        self.stop_meter_preview();
         if !ms.is_finite() {
             return;
         }
         if self.range.is_some_and(|(a, b)| ms < a || ms >= b) {
             self.loop_bar(false)
         }
+        // An explicit seek takes ownership of the cursor, even for a sub-ms nudge.
+        // Undo and redo may still restore the timing, but must not undo navigation.
+        for state in self.undo.iter_mut().chain(&mut self.redo) {
+            state.cursor = None;
+        }
         self.player.seek(ms);
     }
     pub fn toggle_play(&mut self) {
+        self.stop_meter_preview();
         if self.song.is_none() {
             self.message = "Open a song first.".into();
             return;
@@ -212,6 +277,7 @@ impl Session {
         self.player.play(!self.player.is_playing());
     }
     pub fn loop_bar(&mut self, on: bool) {
+        self.stop_meter_preview();
         self.range = self.song.as_ref().filter(|_| on).and_then(|d| {
             let (a, b) = d.bar_range(self.player.position_ms().min((d.duration_ms - 0.001).max(0.)))?;
             let start = a.max(0.);
@@ -227,6 +293,7 @@ impl Session {
         self.range
     }
     pub fn next_check(&mut self, worst: bool) {
+        self.stop_meter_preview();
         let Some(d) = &self.song else {
             self.message = "Open a song first.".into();
             return;

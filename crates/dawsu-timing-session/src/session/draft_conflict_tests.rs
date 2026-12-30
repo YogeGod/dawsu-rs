@@ -3,7 +3,7 @@ use super::*;
 fn draft() -> Entry {
     let mut sheet = Sheet::new(vec![Line::new(500., 500., 4)]);
     sheet.marks = vec![Mark { time_ms: 500., locked: true }, Mark { time_ms: 1000., locked: false }];
-    Entry { sheet, baseline: vec![Line::new(480., 500., 4)], shift_ms: 20. }
+    Entry { track: Default::default(), sheet, baseline: vec![Line::new(480., 500., 4)], shift_ms: 20. }
 }
 
 fn copy_lines() -> Vec<Line> {
@@ -97,4 +97,86 @@ fn failed_open_preserves_choice_until_source_switches() {
     assert_eq!(s.snapshot().unwrap(), draft());
     s.demo();
     assert!(s.song.as_ref().unwrap().is_demo && !s.draft_conflict());
+}
+
+fn painted() -> Entry {
+    let mut entry = draft();
+    entry.track.whole = Some(Signature { numerator: 7, denominator: 8, accents: vec![4, 2, 4, 2, 3, 0, 2] });
+    entry
+}
+
+#[test]
+fn map_meter_respects_locks_and_detected_timing_preserves_accents() {
+    let mut s = restored(painted(), vec![Line::new(480.75, 500., 4)]);
+    s.use_map();
+    assert!(s.error.is_some() && s.draft_conflict());
+    assert_eq!(s.snapshot().unwrap(), painted());
+    assert!(!s.can_undo() && !s.saving());
+    s.song.as_mut().unwrap().analysis.lines = vec![Line::new(500., 250., 7)];
+    s.use_analysis();
+    assert!(s.can_undo());
+    assert_eq!(s.snapshot().unwrap().track, painted().track);
+}
+
+#[test]
+fn matching_map_takes_meter_without_forking_or_changing_marks() {
+    let mut s = restored(painted(), painted().baseline);
+    assert!(!s.draft_conflict());
+    assert_eq!(s.song.as_ref().unwrap().source.map_key, "b".repeat(64));
+    s.use_map();
+    assert!(s.snapshot().unwrap().track.is_empty());
+    assert_eq!(s.snapshot().unwrap().sheet, painted().sheet);
+    s.undo();
+    assert_eq!(s.snapshot().unwrap(), painted());
+}
+
+fn reopen(s: &mut Session, name: &str, lines: Vec<Line>) {
+    let doc = Document::demo();
+    let mut source = Arc::unwrap_or_clone(doc.source);
+    source.map_path = Some(s.root.join(name));
+    source.map_lines = lines;
+    source.audio_hash = "a".repeat(64);
+    source.map_key = "b".repeat(64);
+    let store = if s.store.is_none() { Some(Arc::new(Store::open(&s.root, &source.audio_hash).unwrap())) } else { None };
+    s.incoming = Some(Incoming::Song(Box::new(Loaded { source, waveform: doc.waveform, store, preference: DEFAULT_SHIFT_MS })));
+    s.switch_when_saved();
+    assert_eq!(s.error, None);
+    assert!(s.incoming.is_none());
+}
+
+#[test]
+fn converted_maps_keep_separate_drafts_across_saves_switches_and_reopen() {
+    for mode in [MeterExport::Exact, MeterExport::Split7] {
+        let original = painted();
+        let lines = export_lines(&original.baseline, &original.track, 12000., mode).unwrap();
+        let mut s = restored(original.clone(), lines.clone());
+        assert!(s.draft_conflict());
+        let key = s.song.as_ref().unwrap().source.map_key.clone();
+        assert_ne!(key, "b".repeat(64));
+        s.keep_draft();
+        assert!(!s.saving() && s.store.as_ref().unwrap().get(&key).is_none());
+        s.use_map();
+        let mapped = s.snapshot().unwrap();
+        assert!(mapped.track.is_empty() && !s.draft_conflict());
+        assert!(s.message.contains("meter") && s.message.contains("Undo"));
+        assert_eq!(mapped.sheet.lines, source::to_sound(&lines, original.shift_ms));
+        assert_eq!(mapped.sheet.marks, original.sheet.marks);
+        assert!(s.song.as_ref().unwrap().count.bars.is_empty());
+        s.flush().unwrap();
+        s.undo();
+        assert_eq!(s.snapshot().unwrap(), original);
+        s.flush().unwrap();
+        s.redo();
+        assert_eq!(s.snapshot().unwrap(), mapped);
+        s.flush().unwrap();
+        let root = s.root.clone();
+        drop(s);
+        let mut s = Session::silent(root);
+        reopen(&mut s, "Start.osu", original.baseline.clone());
+        assert_eq!(s.snapshot().unwrap(), original);
+        reopen(&mut s, "Copy.osu", lines);
+        assert_eq!(s.song.as_ref().unwrap().source.map_key, key);
+        assert_eq!(s.snapshot().unwrap(), mapped);
+        assert!(!s.draft_conflict());
+    }
 }

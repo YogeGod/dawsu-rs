@@ -64,3 +64,35 @@ fn released_passage_reveals_both_choices_once_in_a_short_inspector() {
     assert!(h.state().retime.is_some());
     assert_eq!(h.state().timeline.selection, Some((2500., 14500.)));
 }
+
+#[test]
+fn split_preview_matches_free_and_snapped_targets_and_keeps_meter_controls_in_reach() {
+    let mut session = Session::silent(std::env::temp_dir().join("timing-split-preview"));
+    session.demo();
+    session.seek(6720.);
+    let mut h = Harness::builder()
+        .with_size([268., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.inspector(ui), TimingApp::new(session));
+    h.run();
+    let _ = h.get_by_label("Split on map beat");
+    let _ = h.get_by_label("6500.000 ms");
+    h.get_by_label("Split").click();
+    h.run();
+    assert!(h.state().session.song.as_ref().unwrap().sheet.lines.iter().any(|line| line.time_ms == 6500.));
+    h.state_mut().session.undo();
+    h.state_mut().session.seek(6720.);
+    h.state_mut().timeline.set_divisor(3);
+    h.run();
+    for label in ["Split 1/3", "6666.667 ms", "May shift later beats", "Set meter", "Accents"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.right() <= 268. && rect.bottom() <= 600., "{label} {rect:?}");
+    }
+    h.state_mut().session.seek(6510.);
+    h.run();
+    let _ = h.get_by_label("6500.000 ms");
+    assert!(h.query_by_label("May shift later beats").is_none());
+    h.get_by_label("Accents").click();
+    h.run();
+    assert!(h.state().meter_editor.is_some());
+}

@@ -11,7 +11,7 @@ pub(super) fn attack_key(ui: &mut Ui, plain: &mut bool) {
         for (color, label, tip) in [(BASS, "Low", "Bass-heavy hits"), (BODY, "Mid", "Midrange hits"), (BRIGHT, "Bright", "Bright attacks")] {
             ui.add_space(3.);
             let (dot, response) = ui.allocate_exact_size(vec2(8., 14.), Sense::hover());
-            ui.painter().circle_filled(dot.center(), 3.5, if *plain { DIM } else { color });
+            hit_diamond(ui.painter(), dot.center(), 4., if *plain { DIM } else { color }, egui::Stroke::NONE);
             response.union(ui.label(label)).on_hover_text(tip);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

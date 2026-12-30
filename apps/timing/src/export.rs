@@ -4,11 +4,29 @@ use super::{
     shell::Pick,
     theme::*,
 };
-use dawsu_timing_session::{CopyImpact, Document, Line, Source, preview_copy};
+use dawsu_timing_session::{CopyImpact, Document, Line, MeterExport, MeterTrack, Source, export_lines, preview_copy};
 use eframe::egui::{self, Ui};
 use std::sync::{Arc, mpsc};
 
+mod meter;
+use meter::Pair;
+#[cfg(test)]
+mod tests;
+
+struct Projection {
+    copy_text: Option<String>,
+    impact: CopyImpact,
+    first_ms: f64,
+    pair: Option<Pair>,
+}
+
 pub(super) struct Preview {
+    copy_text: Option<String>,
+    pub mode: MeterExport,
+    track: Arc<MeterTrack>,
+    first_ms: Option<f64>,
+    pair: Option<Pair>,
+    hints: meter::Hints,
     pub artist: String,
     pub title: String,
     pub difficulty: String,
@@ -17,13 +35,19 @@ pub(super) struct Preview {
     shift: f64,
     revision: u64,
     plot: Plot,
-    worker: Option<mpsc::Receiver<Result<CopyImpact, String>>>,
+    worker: Option<mpsc::Receiver<Result<Projection, String>>>,
     pub(super) impact: Option<Result<CopyImpact, String>>,
 }
 
 impl Preview {
     fn new(d: &Document, shift: f64) -> Self {
         let mut p = Self {
+            copy_text: None,
+            mode: MeterExport::Map,
+            track: Arc::new(d.track.clone()),
+            first_ms: None,
+            pair: None,
+            hints: meter::Hints::new(&d.track),
             artist: d.source.artist.clone(),
             title: d.source.title.clone(),
             difficulty: String::new(),
@@ -35,28 +59,65 @@ impl Preview {
             worker: None,
             impact: None,
         };
-        if !d.is_demo && !p.lines.is_empty() {
-            let (tx, rx) = mpsc::channel();
-            let source = p.source.clone();
-            let lines = p.lines.clone();
-            match std::thread::Builder::new().name("Timing copy preview".into()).spawn(move || {
-                let _ = tx.send(preview_copy(&source, &lines, shift));
-            }) {
-                Ok(_) => p.worker = Some(rx),
-                Err(e) => p.impact = Some(Err(e.to_string())),
-            }
-        }
+
+        p.start(d, MeterExport::Map);
         p
     }
 
+    fn start(&mut self, d: &Document, mode: MeterExport) {
+        // Replacing the receiver prevents an earlier mode from publishing a late answer.
+        self.worker = None;
+        self.copy_text = None;
+        self.impact = None;
+        self.plot = Plot::default();
+        self.mode = mode;
+        self.pair = None;
+        self.first_ms = self.lines.first().map(|l| (l.time_ms - self.shift).round());
+        if self.lines.is_empty() || (d.is_demo && mode == MeterExport::Map) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let source = self.source.clone();
+        let lines = self.lines.clone();
+        let track = self.track.clone();
+        let shift = self.shift;
+        let duration = d.duration_ms;
+        let pair = if mode == MeterExport::Split7 { Pair::local(d) } else { None };
+        match std::thread::Builder::new().name("Timing copy preview".into()).spawn(move || {
+            let project = || {
+                let converted;
+                let output = if mode == MeterExport::Map {
+                    lines.as_ref()
+                } else {
+                    converted = export_lines(&lines, &track, duration, mode)?;
+                    converted.as_slice()
+                };
+                let first_ms = (output.first().ok_or("Set a tempo before exporting.")?.time_ms - shift).round();
+                // Map copies can extend the first bar. Clipboard timing uses the original converted points.
+                let copy_text = (mode != MeterExport::Map).then(|| dawsu_timing_session::timing_text(output, shift)).transpose()?;
+                let impact = preview_copy(&source, output, shift)?;
+                Ok(Projection { copy_text, impact, first_ms, pair: pair.map(|pair| pair.with_split(output)) })
+            };
+            let _ = tx.send(project());
+        }) {
+            Ok(_) => self.worker = Some(rx),
+            Err(e) => self.impact = Some(Err(e.to_string())),
+        }
+    }
+
     pub(super) fn matches(&self, d: &Document, shift: f64) -> bool {
-        Arc::ptr_eq(&self.source, &d.source) && self.shift == shift && self.lines.as_ref() == d.sheet.lines.as_slice()
+        Arc::ptr_eq(&self.source, &d.source) && self.shift == shift && self.lines.as_ref() == d.sheet.lines.as_slice() && self.track.as_ref() == &d.track
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.worker else { return };
         self.impact = Some(match rx.try_recv() {
-            Ok(result) => result,
+            Ok(result) => result.map(|projection| {
+                self.first_ms = Some(projection.first_ms);
+                self.copy_text = projection.copy_text;
+                self.pair = projection.pair;
+                projection.impact
+            }),
             Err(mpsc::TryRecvError::Disconnected) => Err("The copy preview stopped unexpectedly.".into()),
             Err(mpsc::TryRecvError::Empty) => {
                 ctx.request_repaint_after(std::time::Duration::from_millis(33));
@@ -79,7 +140,11 @@ impl TimingApp {
         }
     }
     pub(super) fn copy(&mut self, ctx: &egui::Context) {
-        match self.session.timing_text() {
+        self.copy_result(ctx, self.session.timing_text());
+    }
+
+    fn copy_result(&mut self, ctx: &egui::Context, result: Result<String, String>) {
+        match result {
             Ok(text) => {
                 ctx.copy_text(text);
                 self.session.message = "Red lines copied to the clipboard.".into();
@@ -104,6 +169,7 @@ impl TimingApp {
         let pending = self.picker.is_some();
         let response = modal(egui::Id::unique("export")).show(ctx, |ui| {
             ui.set_width(704.);
+            let body_height = (ctx.content_rect().height() - 126.).clamp(240., 560.);
             enabled_ui(ui, !pending, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Export timing");
@@ -111,29 +177,63 @@ impl TimingApp {
                     ui.colored_label(DIM, "Existing files are never overwritten.");
                 });
                 let compatible = doc.source.audio_path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3") || ext.eq_ignore_ascii_case("ogg"));
+                let options_top = ui.cursor().top();
+                if !p.track.is_empty() {
+                    p.meter_options(ui, doc);
+                }
                 let ready = matches!(p.impact, Some(Ok(_)));
-                let mut valid_name = true;
-                egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 126.).max(120.)).show(ui, |ui| {
-                    let map = doc.source.map_path.as_deref();
+                let converted = p.mode != MeterExport::Map;
+                match &p.impact {
+                    Some(Err(error)) if !converted => {
+                        ui.colored_label(RED, format!("Cannot save as .osu. {error}"));
+                    }
+                    Some(Err(error)) => {
+                        ui.colored_label(RED, error);
+                    }
+                    None if p.worker.is_some() => {
+                        ui.colored_label(DIM, if converted { "Checking converted timing…" } else { "Checking the .osu timing…" });
+                    }
+                    Some(Ok(impact)) => {
+                        if let Some(pair) = &p.pair {
+                            pair.show(ui);
+                        }
+                        if doc.source.map_path.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(DIM, ".osu copy");
+                                slider_warning(ui, impact);
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+                if doc.sheet.lines.is_empty() {
+                    ui.colored_label(AMBER, "Set a tempo before exporting.");
+                }
+                if let Some(err) = &self.session.error {
+                    ui.add(egui::Label::new(egui::RichText::new(err).color(RED)).truncate()).on_hover_text(err);
+                }
+                // Keep the mode selector, metadata and footer anchored as the worker changes the middle.
+                let fields_height = if doc.is_demo { 0. } else { 126. };
+                let options_height = ui.cursor().top() - options_top;
+                let height = (body_height - options_height - fields_height).max(64.);
+                let map = doc.source.map_path.as_deref();
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(height).show(ui, |ui| {
                     if let Some(name) = map.and_then(|path| path.file_name()) {
                         let label = format!("Difficulty · {}", name.to_string_lossy());
                         ui.add(egui::Label::new(label).truncate());
                     }
                     let impact = p.impact.as_ref().and_then(|result| result.as_ref().ok());
-                    let (name, lines, offset) = match impact {
-                        Some(result) => (".osu", result.lines.as_slice(), 0.),
-                        None => ("Sheet", p.lines.as_ref(), p.shift),
-                    };
-                    comparison(ui, doc, name, lines, offset);
-                    let before = doc.source.map_lines.as_slice();
-                    let range = plot_range(before, lines, offset, doc.duration_ms);
-                    let tracks = [Track::new(if map.is_some() { "Original" } else { "" }, before, 0.), Track::new(name, lines, offset)];
-                    let height = (ctx.content_rect().height() - 478.).clamp(116., 166.);
-                    p.plot.show(ui, tracks, range, height);
-                    if let Some(Err(error)) = &p.impact {
-                        ui.colored_label(RED, format!("Cannot save as .osu. {error}"));
-                    } else if p.worker.is_some() {
-                        ui.colored_label(DIM, "Checking the .osu timing…");
+                    if !converted || ready {
+                        let (name, lines, offset) = match impact {
+                            Some(result) => (".osu", result.lines.as_slice(), 0.),
+                            None => ("Sheet", p.lines.as_ref(), p.shift),
+                        };
+                        comparison(ui, doc, name, lines, offset);
+                        let before = doc.source.map_lines.as_slice();
+                        let range = plot_range(before, lines, offset, doc.duration_ms);
+                        let tracks = [Track::new(if map.is_some() { "Original" } else { "" }, before, 0.), Track::new(name, lines, offset)];
+                        let height = (ctx.content_rect().height() - 478. - options_height).clamp(104., 166.);
+                        p.plot.show(ui, tracks, range, height);
                     }
                     ui.horizontal(|ui| {
                         ui.colored_label(DIM, format!("osu! shift  {:+.3} ms", self.session.shift_ms));
@@ -143,73 +243,58 @@ impl TimingApp {
                     ui.separator();
                     if map.is_some() {
                         ui.label("Save the .osu copy beside the original to reuse its song, assets, artist and title.");
-                        if let Some(impact) = impact {
-                            if impact.changed_sliders > 0 {
-                                ui.colored_label(
-                                    AMBER,
-                                    format!(
-                                        "{} of {} sliders may change duration or tail sounds. Hit object starts stay fixed.",
-                                        impact.changed_sliders, impact.total_sliders
-                                    ),
-                                );
-                            } else {
-                                ui.label("All hit object starts stay fixed. No sliders change tempo at their start.");
-                            }
-                            if impact.extended {
-                                ui.colored_label(AMBER, "The .osu starts whole bars earlier to cover existing notes or timing points.");
-                                ui.label(format!("The .osz and Copy red lines keep the first point at {:.0} ms.", (p.lines[0].time_ms - p.shift).round()));
-                            }
+                        if impact.is_some_and(|i| i.extended)
+                            && let Some(first_ms) = p.first_ms
+                        {
+                            ui.colored_label(AMBER, "The .osu starts whole bars earlier to cover existing notes or timing points.");
+                            ui.label(format!("The .osz and Copy red lines keep the first point at {first_ms:.0} ms."));
                         }
                     } else if !doc.is_demo {
                         ui.label("Save the empty .osu beside the song so osu! can find the audio.");
                     }
                     if doc.is_demo {
                         ui.colored_label(AMBER, "Open your own song to save a file. You can copy the example timing.");
-                    } else if !compatible {
-                        ui.colored_label(AMBER, "An .osz needs an MP3 or OGG song.");
-                    } else {
+                    } else if compatible {
                         ui.colored_label(DIM, "Save the .osz outside the original folder. It contains the song and one empty difficulty.");
                     }
-                    if !doc.is_demo {
-                        ui.separator();
-                        ui.horizontal_top(|ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(192.);
-                                let label = ui.colored_label(CYAN, "Difficulty");
-                                ui.add(egui::TextEdit::singleline(&mut p.difficulty).hint_text("Automatic name").desired_width(f32::INFINITY))
-                                    .labelled_by(label.id);
-                                ui.colored_label(DIM, if compatible { "Optional for .osu and .osz" } else { "Optional for .osu" });
-                            });
-                            if map.is_none() || compatible {
-                                ui.vertical(|ui| {
-                                    ui.colored_label(CYAN, if map.is_some() { "Artist and title for the .osz only" } else { "New difficulty" });
-                                    for (name, value) in [("Artist", &mut p.artist), ("Title", &mut p.title)] {
-                                        ui.horizontal(|ui| {
-                                            let label = ui.label(name);
-                                            ui.add_space((40. - label.rect.width()).max(0.));
-                                            ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY)).labelled_by(label.id);
-                                        });
-                                    }
-                                });
-                            }
-                        });
-                        if let Err(message) = dawsu_timing_session::Session::validate_difficulty(&p.difficulty) {
-                            valid_name = false;
-                            ui.colored_label(RED, message);
-                        }
-                    }
-                    if doc.sheet.lines.is_empty() {
-                        ui.colored_label(AMBER, "Set a tempo before exporting.");
-                    }
-                    if let Some(err) = &self.session.error {
-                        ui.add(egui::Label::new(egui::RichText::new(err).color(RED)).truncate());
-                    }
                 });
-                ui.add_space(7.);
+                let mut valid_name = true;
+                if !doc.is_demo {
+                    ui.add_space((options_top + body_height - fields_height - ui.cursor().top()).max(0.));
+                    ui.separator();
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(192.);
+                            let label = ui.colored_label(CYAN, "Difficulty");
+                            ui.add(egui::TextEdit::singleline(&mut p.difficulty).hint_text("Automatic name").desired_width(f32::INFINITY))
+                                .labelled_by(label.id);
+                            ui.colored_label(DIM, if compatible { "Optional for .osu and .osz" } else { "Optional for .osu" });
+                        });
+                        if map.is_none() || compatible {
+                            ui.vertical(|ui| {
+                                ui.colored_label(CYAN, if map.is_some() { "Artist and title for the .osz only" } else { "New difficulty" });
+                                for (name, value) in [("Artist", &mut p.artist), ("Title", &mut p.title)] {
+                                    ui.horizontal(|ui| {
+                                        let label = ui.label(name);
+                                        ui.add_space((40. - label.rect.width()).max(0.));
+                                        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY)).labelled_by(label.id);
+                                    });
+                                }
+                            });
+                        }
+                    });
+                    if let Err(message) = dawsu_timing_session::Session::validate_difficulty(&p.difficulty) {
+                        valid_name = false;
+                        ui.colored_label(RED, message);
+                    } else if !compatible {
+                        ui.colored_label(AMBER, "An .osz needs an MP3 or OGG song.");
+                    }
+                }
+                ui.add_space((options_top + body_height + 7. - ui.cursor().top()).max(0.));
                 ui.horizontal(|ui| {
                     close = ui.button("Close").clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        enabled_ui(ui, !doc.sheet.lines.is_empty(), |ui| {
+                        enabled_ui(ui, !doc.sheet.lines.is_empty() && (!converted || ready), |ui| {
                             enabled_ui(ui, !doc.is_demo && valid_name, |ui| {
                                 if icon_button(
                                     ui,
@@ -242,17 +327,35 @@ impl TimingApp {
                                     pick = Some(Pick::Archive);
                                 }
                             });
-                            copy = icon_button(ui, Symbol::Copy, "Copy red lines", "Copy timing points to the clipboard", true, false, true, 132., BUTTON_H)
-                                .clicked();
+                            copy = icon_button(
+                                ui,
+                                Symbol::Copy,
+                                "Copy red lines",
+                                "Copy timing points to the clipboard",
+                                !converted || p.copy_text.is_some(),
+                                false,
+                                true,
+                                132.,
+                                BUTTON_H,
+                            )
+                            .clicked();
                         });
                     });
                 });
             });
         });
-        if let Some(kind) = pick {
+        if (copy || pick.is_some()) && !p.matches(doc, self.session.shift_ms) {
+            self.session.error = Some("The timing changed. Open Export again to review it.".into());
+            self.preview = None;
+        } else if let Some(kind) = pick {
             self.pick(ctx, kind);
         } else if copy {
-            self.copy(ctx);
+            let text = if p.mode == MeterExport::Map {
+                self.session.timing_text()
+            } else {
+                p.copy_text.take().ok_or_else(|| "Wait for the converted timing before copying.".into())
+            };
+            self.copy_result(ctx, text);
             self.preview = None;
         } else if !pending && (close || response.should_close()) {
             self.preview = None;
@@ -260,9 +363,22 @@ impl TimingApp {
     }
 }
 
+fn slider_warning(ui: &mut Ui, impact: &CopyImpact) {
+    if impact.changed_sliders == 1 && impact.total_sliders == 1 {
+        ui.colored_label(AMBER, "1 slider may change duration or tail sounds. Hit object starts stay fixed.");
+    } else if impact.changed_sliders > 0 {
+        ui.colored_label(
+            AMBER,
+            format!("{} of {} sliders may change duration or tail sounds. Hit object starts stay fixed.", impact.changed_sliders, impact.total_sliders),
+        );
+    } else {
+        ui.label("0 sliders change tempo at their start. Hit object starts stay fixed.");
+    }
+}
+
 fn comparison(ui: &mut Ui, doc: &Document, name: &str, after: &[Line], shift: f64) {
     egui::Grid::new("timing comparison").spacing([18., 3.]).show(ui, |ui| {
-        for heading in ["", "Red lines", "First point", "BPM", "Meter", "First point change"] {
+        for heading in ["", "Red lines", "First point", "BPM", "Meter", "First offset change"] {
             ui.colored_label(DIM, heading);
         }
         ui.end_row();

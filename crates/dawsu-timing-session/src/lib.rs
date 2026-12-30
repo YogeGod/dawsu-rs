@@ -8,13 +8,14 @@ mod source;
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use dawsu_timing::{
     Analysis, Attack, AttackBand, AttackColor, Line, Margin,
+    meter::{ClickCue, CountBar, MeterChange, MeterExport, MeterPlan, MeterTrack, Signature, export_lines},
     retime::{Comparison, FitStats, Focus, Method, OptionFit},
     sheet::{Beat, Check, Count, Edit, Mark, SNAP_DIVISORS, Scope, Sheet, SnapGrid, SnapTick, nearest_attack},
 };
 pub use map_copy::{CopyImpact, preview_copy};
 pub use player::{Filter, Player};
 pub use session::{Document, DrumStatus, Session};
-pub use source::Source;
+pub use source::{Source, timing_text};
 
 /// Map time is sound time minus this shift, unless overridden by the user.
 /// After separate MP3 decoder lead correction, 23 ms gave the best mean beat match within 5 ms across 160 steady songs.

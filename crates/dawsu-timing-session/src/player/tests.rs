@@ -1,6 +1,7 @@
 use super::*;
 use dawsu_audio::RtBenchHarness;
 
+mod listen_accents;
 mod listen_monitor;
 
 fn beat(time_ms: f64, index: u8) -> Beat {

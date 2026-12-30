@@ -38,7 +38,7 @@ impl TimingApp {
     }
 
     pub(super) fn pick(&mut self, ctx: &egui::Context, kind: Pick) {
-        if self.picker.is_some() {
+        if self.picker.is_some() || self.meter_editor.is_some() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -92,9 +92,9 @@ impl TimingApp {
                         path.set_extension(if map { "osu" } else { "osz" });
                     }
                     if map {
-                        self.session.save_as_osu_named(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone());
+                        self.session.save_as_osu_with_meter(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone(), preview.mode);
                     } else {
-                        self.session.export_named(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone());
+                        self.session.export_with_meter(path, preview.artist.clone(), preview.title.clone(), preview.difficulty.clone(), preview.mode);
                     }
                     self.export_metadata = Some((preview.artist, preview.title, preview.difficulty));
                 }
@@ -121,6 +121,13 @@ impl TimingApp {
             self.hint = None;
             self.bpm = None;
             self.meter = None;
+            self.dismiss_meter();
+        }
+    }
+
+    fn dismiss_meter(&mut self) {
+        if self.meter_editor.take().is_some() || self.session.previewing_meter() {
+            self.session.stop_meter_preview();
         }
     }
 
@@ -201,6 +208,7 @@ impl TimingApp {
         }
         // Suspend input and song changes while deciding which snapshot to close with.
         if self.closing.is_some() {
+            self.dismiss_meter();
             self.drum_dialog = false;
             if self.retime.take().is_some() {
                 self.session.cancel_retime();
@@ -211,7 +219,7 @@ impl TimingApp {
         self.session.poll();
         self.sync_song();
         self.poll_picker();
-        if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && !self.help && !self.drum_dialog {
+        if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && self.meter_editor.is_none() && !self.help && !self.drum_dialog {
             if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
                 self.session.open(path);
             }
@@ -229,7 +237,7 @@ impl TimingApp {
             ctx.request_repaint_after(Duration::from_millis(if busy { 33 } else { 250 }));
         }
 
-        if self.retime.is_some() || self.drum_dialog {
+        if self.retime.is_some() || self.drum_dialog || self.meter_editor.is_some() {
             ui.disable();
         }
         let top = egui::Panel::top("transport")
@@ -274,7 +282,7 @@ impl TimingApp {
         }
         egui::CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ui, |ui| {
             if self.session.song.is_some() {
-                if self.preview.is_some() || self.retime.is_some() || self.help || self.picker.is_some() || self.drum_dialog {
+                if self.preview.is_some() || self.retime.is_some() || self.meter_editor.is_some() || self.help || self.picker.is_some() || self.drum_dialog {
                     ui.disable();
                 }
                 self.timeline.show(ui, &mut self.session);
@@ -286,11 +294,12 @@ impl TimingApp {
             let response = modal(egui::Id::unique("keys")).show(&ctx, |ui| {
                 ui.heading("Timing shortcuts");
                 ui.add_space(6.);
-                egui::Grid::new("bindings").min_row_height(18.).spacing([18., 2.]).show(ui, |ui| {
+                egui::Grid::new("bindings").min_row_height(18.).spacing([18., 1.]).show(ui, |ui| {
                     for (key, action) in [
                         ("Space", "Play or pause"),
                         ("Left / Right", "Step one beat, or one tick with grid snap"),
                         ("Up / Down", "Previous or next bar"),
+                        ("M", "Edit time signature and accents"),
                         ("G", "Toggle grid snap on the timeline"),
                         ("Shift + 1–9", "Snap to 1/1 through 1/9 • 1/3 for triplets"),
                         ("[ / ]", "Previous or next division, up to 1/16"),
@@ -325,6 +334,10 @@ impl TimingApp {
         }
         self.show_preview(&ctx);
         self.show_retime(&ctx);
+        self.show_meter(&ctx);
+        if self.meter_editor.is_none() && self.session.previewing_meter() {
+            self.session.stop_meter_preview();
+        }
         self.show_drums(&ctx);
     }
 

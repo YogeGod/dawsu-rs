@@ -6,38 +6,68 @@ Launch the **dawsu! Timing** shortcut if supplied, or double-click `dawsu-timing
 
 Copy the whole mapset to keep its assets together. Drop the copied `.osu` or audio file (MP3, OGG, WAV or FLAC) into the window. **Open folder** picks the first readable difficulty in filename order.
 
-With no draft, a difficulty starts with its existing red lines. **Use map timing** reloads them. **Use detected** replaces the grid with the suggested beats when available. You can undo either choice.
+With no draft, a difficulty starts with its existing red lines. In the inspector, **Use map timing** reloads them when no local pattern is active. **Use detected** replaces the grid with the suggested beats when available. You can undo either choice.
 
 ## Line up two bars
 
 1. Turn on **Click** and play a clear passage. If there’s no grid, tap **T** along with the song and choose **Use tap**, or enter the BPM and choose **Set BPM**. Seek to the downbeat and press **1**.
 2. In the stacked rows, drag beat 1 of the first bar onto the drum hit. With no marks yet, this shifts the whole timing section and anchors that beat. Playback stays at the same time. Drag beat 1 of the next bar onto its downbeat to set the tempo between the two anchors. The first anchor stays put, and the adjustment stops at the next mark if there is one.
-3. Use **Loop** to repeat the bar. Slow playback or isolate **Bass drum** or **Snare + hats** to hear the attack. Dragging snaps to an attack within 8 ms. **Alt+drag** places the beat exactly and locks it. Unlock it before moving it again.
-4. **Move all → Earlier** or **Later** shifts the entire grid, including locked beats. Choose **Whole song** or **From here** for **Half**, **Double**, **3:2**, **2:3** or **Half a beat later**. Use **Set meter** for beats per bar.
+3. Use **Loop** to repeat the bar. Slow playback or filter the mix with **Bass drum** or **Snare + hats**. With Grid snap off, dragging snaps to a mix attack within 8 ms. **Alt+drag** places the beat exactly and locks it. Unlock it before moving it again.
+4. **Move all → Earlier** or **Later** shifts the entire grid, including locked beats and local signature changes. Choose **Whole song** or **From here** for **Half**, **Double**, **3:2**, **2:3** or **Half a beat later**. **Set meter** changes the map’s beats per bar in /4.
 5. **Shift+drag** to select a passage. The inspector scrolls to the passage controls. Choose **Make this one red line** or **Fit closer to drums** with an adjustable tolerance. Fitting keeps the beat count. If the count is wrong, compare **Auto** in **Re-time...**. Use **Worst spot** and **Next to check** to review warnings and every fourth bar. Detection can miss changes or count the wrong pulse. Timing checks cannot guarantee ranking.
 
 ## Snap to the grid
 
-**Grid snap** starts off. The colored ticks still show quarters of a beat (1/4). Choose a divisor to turn snapping on. Try **1/3** for triplets or **1/6** for six ticks per beat. The setting follows you between songs until you close Timing.
+**Grid snap** starts off. The toolbar still shows **1/4** and the rows show four divisions per map beat. Click the fraction beside **Grid snap** to choose a division and enable snapping. Try **1/3** for triplets or **1/6** for six ticks per beat. The setting follows you between songs until you close Timing.
 
 White ticks mark beats, red marks halves, purple marks thirds and sixths, and blue marks quarters. Yellow marks fifths, sevenths, eighths and ninths. Gray marks twelfths and sixteenths. Read each fraction in its simplest form, so 6/12 is a red half.
 
-With snap on, clicks and both ends of a **Shift+drag** selection land on ticks in the overview and stacked rows. Dragging a stacked beat moves the section to a tick and skips mix attacks. **Split** and **Beat 1 is here** use the nearest tick. Hold **Alt** to seek or select freely. **Alt+drag** on a beat still places it exactly and locks it.
+With snap on, clicks and both ends of a **Shift+drag** selection land on ticks in the overview and stacked rows. Dragging a stacked beat snaps to a tick instead of a mix attack. Hold **Alt** to seek or select freely.
+
+**Split** and **Beat 1 is here** use the nearest tick with snap on. Hover over **Split** to check the exact time. Splitting between beats can add a red line on the preceding beat and shift later beats until the next timing section. With snap off, **Split** uses the nearest map beat even if you seek between beats.
 
 ## Check a beat up close
 
-Click a beat in the stacked rows to seek exactly to it. Click between beats to seek to that time. The transport clock shows the playback position. **Edit beat** and **Beat detail** use the nearest beat inside the song, which can be just ahead of the clock. The inspector follows the active red line.
+With snap off, click a stacked beat to seek exactly to it or click between beats to seek freely. The transport clock shows the playback position. **Edit beat** and **Beat detail** use the nearest map beat inside the song, which can be just ahead of the clock. The inspector follows the active red line.
 
-Pause and drag the center line in **Beat detail**. Playback stays put. Both modes snap to mix attacks within 8 ms even when Grid snap is on. Choose what moves before dragging.
+Pause and drag the center line in **Beat detail**. Both modes snap to mix attacks within 8 ms even when Grid snap is on. Choose what moves before dragging.
 
-- **One beat** is the default. Only this beat moves. Timing adjusts the two intervals touching it and resumes the original tempo at the next beat. You need a beat on each side inside the song.
-- **Section** works like dragging in the stacked rows. Other beats can move. With no marks, the whole timing section shifts.
+- **One beat** is the default. Timing adjusts only the two intervals touching this beat and resumes the original tempo at the next beat. You need a playable beat on each side. If paused within 1 ms of the beat, the playhead follows it. Undo and redo follow it while you stay on that beat.
+- **Section** moves other beats like a stacked drag. With no marks, the whole timing section shifts. The playhead stays put.
 
-The view starts at ±60 ms. Scroll over it to zoom up to 16× (±3.75 ms). Right-click or choose **Reset detail zoom** to return to 1× without changing grid zoom. Zero stays on the beat. At high zoom the line connects recorded samples. Zooming doesn’t add detail to the recording.
+Zero stays on the beat. The view spans ±60 ms at 1× and ±3.75 ms at 16×. At high zoom the line connects recorded samples. Zooming doesn’t add detail to the recording.
 
 The teal marker shows the nearest detected attack within 60 ms in the original mix, even when you’re listening to **Drums**. Negative means early, positive means late. If the hit is outside the zoomed view, the label says which way to look. If a snap falls outside the view, zoom out before dragging or hold **Alt** to place and lock the beat. Press **Esc** to cancel.
 
-Orange highlights low hits, pink highlights midrange hits and pale gold highlights bright attacks. A light edge marks the start. These colors describe the mix and can’t identify an instrument for certain. Use the eye beside the color key to hide or show them.
+**Attack colors** describe the original mix. Orange marks bass-heavy hits, pink marks midrange hits and pale gold marks bright attacks. A light edge marks the start. Brighter colors mean stronger hits. They can’t identify an instrument for certain. Use the eye beside the color key to toggle them.
+
+## Zoom a waveform
+
+Open **Waveform zoom** beside **Follow**. Each view has its own **Time** and **Amplitude** controls. **Song overview** goes up to 64×, **Stacked bars** and **Beat detail** to 16×. Amplitude ranges from 0.25× to 16× without changing playback volume. **Bar height** sets rows to 28, 42, 56 or 84 px.
+
+Point at the view you want to adjust. Keyboard zoom defaults to Stacked bars when the pointer is outside the waveforms.
+
+| Input | Action |
+| --- | --- |
+| Wheel | Scroll bars, pan a zoomed overview or zoom Beat detail |
+| Alt+wheel or Ctrl+wheel · Ctrl+Left / Right | Zoom time · zoom out / in |
+| Shift+wheel · Ctrl+Down / Up | Scale amplitude · decrease / increase |
+| Ctrl+0 | Reset both axes of one view |
+
+Right-click **Beat detail** or choose **Reset detail zoom** to reset just that view. Resetting **Stacked bars** also restores row height and centers the playhead. Choose **Follow** to resume following after scrolling without resetting zoom.
+
+## Count local bars and paint the click
+
+Press **M**, choose **Time signature and accents** beside **Click**, or choose **Accents** in the inspector. Local bars control the row layout, bar stepping, loop and metronome. The dawsu! diamonds above the grid show the click pattern. The map beats, BPM and snap divisions stay unchanged.
+
+To practise, open the **Try 7-8** shortcut if supplied. Press **M**, choose **7/8** and **2+2+3**, then **Preview**. Listen for accents on steps 1, 3 and 5. Choose **Apply**, then press **Ctrl+S** to compare export grids.
+
+1. Choose **Whole song** to set the starting pattern and keep later changes. **From here** starts a section at the nearest map beat, or the nearest tick with Grid snap on. Each section lasts until the next change. Select a time in the list to edit it or choose **Remove change**. **Reset to map** followed by **Clear all changes** removes all local patterns.
+2. Set **Beats** from 1 to 32 and choose **/4**, **/8**, **/16** or **/32**. The top number counts notes per bar. The bottom number gives their length. At 120 BPM a quarter note lasts 500 ms, so **7/8** counts seven 250 ms eighth notes in a 1,750 ms bar.
+3. **Clicks** sets evenly spaced steps independently of the bar length, up to 32 per bar and no faster than one per 32nd note. Drag up or down to set a level and across to paint several steps. A hollow diamond with a dash means that step is muted. Left / Right selects a step. Keys **0–4** set **Mute**, **Soft**, **Normal**, **Accent** or **Strong**. **Even** sets every step to Normal. **Reset pattern** restores one click per written note with a strong first click.
+4. Choose **Preview** or press **P** to loop one bar with the click temporarily turned up. **Stop preview** restores playback. **Apply** keeps your usual click volume and mute setting and saves the edits to your draft in one undoable step. **Esc** cancels.
+
+Timing supports up to 4,096 local changes at least 1 ms apart. Accents stay in the draft and never become osu! hitsounds.
 
 ## Hear and see the drums
 
@@ -66,7 +96,6 @@ Compare the red lines and how many distinct hits fall within 5 ms of a beat, hal
 | [ · ] | Previous / next divisor, including 1/12 and 1/16 |
 | T · 1 | Tap tempo · set beat 1 here |
 | N · Enter · L | Next check · confirm beat · lock or unlock beat |
-| Wheel · Ctrl+wheel | Scroll bars · zoom around pointer |
 | Ctrl+Z · Ctrl+Y or Ctrl+Shift+Z | Undo · redo |
 | Ctrl+O · Ctrl+S | Open · preview export |
 
@@ -76,7 +105,17 @@ Compare the red lines and how many distinct hits fall within 5 ms of a beat, hal
 
 ## Choose what to export
 
-Press **Ctrl+S** to compare timing with the original. **Hit object starts stay fixed.** The preview counts sliders whose starting tempo changes. Check their duration and tail sounds in the copy.
+Press **Ctrl+S** to compare timing with the original. **Hit object starts stay fixed.** The preview counts sliders whose starting tempo changes. Check their duration and tail sounds in the copy. Leave **Difficulty** blank for an automatic name or enter a new name.
+
+With a local signature, choose an **Export grid**. The choice affects the files and **Copy red lines** inside Export. The toolbar’s **Copy red lines** always uses the edited map grid.
+
+- **Keep map timing** is the default. It leaves out local signatures.
+- **Match bars** keeps the local barlines by counting each written note as one osu! beat. /4 keeps the BPM, /8 doubles it, /16 multiplies it by four and /32 by eight. For example, 7/8 at 120 BPM becomes seven beats per bar at 240 BPM.
+- **3/4 + 4/4** appears for 7/8. It keeps the BPM and replaces each pair of 7/8 bars with a 3/4 bar followed by a 4/4 bar. **The middle barline comes half a map beat early.** At 120 BPM it falls at 1,500 ms instead of 1,750 ms. Both pairs last 3,500 ms. A change or song end can cut the last bar short. Other local signatures use **Match bars**.
+
+Conversion requires 30–600 BPM, at most 50,000 red lines and at least 1 ms between them. For /32, 75 BPM already converts to 600 BPM. If conversion fails, choose another grid or adjust the timing.
+
+### Save or copy
 
 - **Save as .osu...** creates a new difficulty beside the original, reusing its song, objects and assets. It preserves inherited settings and may extend the first red line backwards by whole bars to cover earlier objects or timing points. Unsafe timing combinations can block the copy. With audio alone, it creates an empty difficulty beside the song.
 - **Copy red lines** puts only the shifted timing rows on the clipboard, rounded to whole milliseconds. It leaves out green lines and the copy’s extra leading bars. Avoid replacing a populated `[TimingPoints]` section with these rows.
@@ -86,7 +125,9 @@ Original files stay untouched. Choose a new filename for each export.
 
 ## Resume a draft
 
-When a restored draft conflicts with the opened difficulty, compare the filename, red-line counts and tempo ranges. **Keep draft** continues with your edits without saving anything. **Use map timing** loads the difficulty’s red lines and can be undone. If a lock prevents the change, review the locked beats first.
+When **Your draft differs from this map** appears, compare the filename, red-line counts and tempo ranges. **Keep draft** keeps your timing, locks and clicks without saving anything. With no local pattern, **Use timing from map** loads the difficulty’s red lines. Locked beats stay in place and may add red lines.
+
+With a local pattern, compare the two meters. **Use map + meter** (**Map + meter** in the inspector) loads the map’s timing and meter and clears local signatures and clicks in one undoable step. This avoids doubling the BPM again when you reopen a **Match bars** copy already at 240 BPM. When map timing conflicts with the song folder’s local pattern, Timing saves subsequent edits to that difficulty separately so the original 120 BPM draft keeps its 7/8 pattern.
 
 Reopen the same source to restore your autosaved timing. Numbered test builds share `%LOCALAPPDATA%\dawsu-timing-test\timing\` across rebuilds. Ordinary builds use `%LOCALAPPDATA%\dawsu-timing\timing\`. Drafts are separate from exported maps.
 

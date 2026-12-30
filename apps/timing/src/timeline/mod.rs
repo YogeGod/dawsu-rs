@@ -150,7 +150,12 @@ impl Timeline {
         }
         let anchor = if changed { 0. } else { self.grid.row(self.top).time(0.5) };
         let scale = self.grid.scale.max(1);
-        self.grid = Grid::new(doc.beats.iter().filter(|b| b.index == 0).map(|b| b.time_ms), doc.duration_ms);
+        let bars = &doc.count.bars;
+        self.grid = if let Some(last) = bars.last() {
+            Grid::new(bars.iter().map(|bar| bar.start_ms).chain([last.end_ms]), doc.duration_ms)
+        } else {
+            Grid::new(doc.beats.iter().filter(|b| b.index == 0).map(|b| b.time_ms), doc.duration_ms)
+        };
         if !changed {
             self.grid.zoom(scale, anchor, 0.5);
             self.top = self.grid.index(anchor);

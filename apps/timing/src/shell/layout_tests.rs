@@ -2,6 +2,70 @@ use super::*;
 use egui_kittest::{Harness, kittest::Queryable};
 
 #[test]
+fn compact_header_leads_with_the_internal_difficulty_name() {
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join(format!("timing-name-{}", std::process::id())));
+    session.demo();
+    let doc = session.song.as_mut().unwrap();
+    doc.is_demo = false;
+    let src = Arc::make_mut(&mut doc.source);
+    src.map_path = Some("unrelated.osu".into());
+    src.artist = "Test Artist".into();
+    src.difficulty = "After Hours".into();
+    src.difficulties = 1;
+    let mut h = Harness::builder()
+        .with_size([1000., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.header(ui), TimingApp::new(session));
+    h.run();
+    let name = h.get_by_label("[After Hours]  •  Test Artist  •  1 difficulty").rect();
+    assert!(name.right() <= h.get_by_label("Start").rect().left());
+}
+
+#[test]
+fn custom_meter_fits_and_steps_local_bars_without_changing_map_steps() {
+    use dawsu_timing_session::{MeterTrack, Session, Signature};
+    use egui::Key;
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1074., 1.5), (1224., 1.25), (1394., 1.5)] {
+        let mut session = Session::silent(std::env::temp_dir().join(format!("timing-meter-layout-{}", std::process::id())));
+        session.demo();
+        session.set_meter_track(MeterTrack { whole: Some(Signature::plain(7, 8)), changes: vec![] }).unwrap();
+        session.seek(500.);
+        let mut h = Harness::builder()
+            .with_size([width, 600.])
+            .with_pixels_per_point(scale)
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), TimingApp::new(session));
+        h.run();
+        let readout = h.get_by_label("7/8  1.1").rect();
+        assert!(readout.right() < h.get_by_label("Undo").rect().left());
+        let meter = h.get_by_label("Time signature and accents").rect();
+        let zoom = h.get_by_label("Waveform zoom").rect();
+        assert!(meter.left() >= h.get_by_label("Click").rect().right());
+        assert!((meter.center().y - zoom.center().y).abs() < 2. && zoom.right() <= width - 12.);
+        if width != 1000. {
+            continue;
+        }
+        for (key, expected) in [(Key::ArrowDown, 2250.), (Key::ArrowUp, 500.), (Key::ArrowRight, 1000.)] {
+            h.key_press(key);
+            h.run();
+            assert_eq!(h.state().session.player.position_ms(), expected);
+        }
+        h.key_press(Key::M);
+        h.run();
+        assert!(h.state().meter_editor.is_some());
+        h.key_press(Key::ArrowDown);
+        h.run();
+        assert_eq!(h.state().session.player.position_ms(), 1000.);
+        h.key_press(Key::Escape);
+        h.run();
+        assert!(h.state().meter_editor.is_none());
+        h.get_by_label("Time signature and accents").click();
+        h.run();
+        assert!(h.state().meter_editor.is_some());
+    }
+}
+
+#[test]
 fn picker_remembers_difficulty_with_artist_and_title_for_both_outputs() {
     let root = std::env::temp_dir().join(format!("timing-picker-{}", std::process::id()));
     for kind in [Pick::Archive, Pick::Map] {

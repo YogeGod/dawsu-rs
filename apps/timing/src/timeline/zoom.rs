@@ -19,6 +19,9 @@ pub(super) struct Zoom {
     scroll: f32,
     time_scroll: [f32; 2],
     gain_scroll: [f32; 3],
+    row_step: bool,
+    was_manual: bool,
+    visible_rows: usize,
 }
 
 impl Zoom {
@@ -82,6 +85,7 @@ impl Timeline {
             View::Overview => self.zoom.scale(steps, None),
             View::Rows => {
                 let power = self.time_zoom(view).ilog2() as i32;
+                self.zoom.row_step = true;
                 self.requested = Some(1 << power.saturating_add(steps).clamp(0, MAX_ZOOM.ilog2() as i32));
             }
             View::Detail => self.detail_zoom = i32::from(self.detail_zoom).saturating_add(steps).clamp(0, 4) as u8,
@@ -103,6 +107,8 @@ impl Timeline {
             }
             View::Rows => {
                 self.reset_zoom();
+                self.zoom.row_step = false;
+                self.follow();
                 self.zoom.height = None;
                 self.zoom.scroll = 0.;
                 self.zoom.time_scroll[1] = 0.;
@@ -213,8 +219,17 @@ impl Timeline {
             }
         }
         self.top = self.top.min(self.grid.len().saturating_sub(area.count));
+        // A step down to 1x still belongs to the pointer. The toolbar reset
+        // and Ctrl+0 request 1x directly, even when already at that scale.
+        let step = std::mem::take(&mut self.zoom.row_step);
+        let reset = self.requested == Some(1) && !step;
+        if reset {
+            self.follow();
+        }
         if let Some(scale) = self.requested.take().filter(|&s| s != self.grid.scale) {
-            let (anchor, f, y) = if let Some(p) = hover.filter(|p| area.rows.contains(*p)) {
+            let (anchor, f, y) = if reset {
+                (now, 0.5, area.count / 2)
+            } else if let Some(p) = hover.filter(|p| area.rows.contains(*p)) {
                 self.manual = true;
                 let y = (((p.y - area.rows.top()) / area.height) as usize).min(area.count - 1).min(self.grid.len() - 1 - self.top);
                 let f = fraction(area.rows, p.x);
@@ -230,12 +245,18 @@ impl Timeline {
             };
             self.grid.zoom(scale, anchor, f);
             self.top = self.grid.index(anchor).saturating_sub(y);
-            self.cache = paint::Cache::default();
+            self.cache.clear_rows();
         }
         let current = self.grid.index(now);
-        if !self.manual && !(self.top..self.top + area.count).contains(&current) {
-            self.top = current.saturating_sub(area.count / 3);
+        if !self.manual {
+            if reset || self.zoom.was_manual || self.zoom.visible_rows != area.count {
+                self.top = current.saturating_sub(area.count / 2);
+            } else if !(self.top..self.top + area.count).contains(&current) {
+                self.top = current.saturating_sub(area.count / 3);
+            }
         }
+        self.zoom.was_manual = self.manual;
+        self.zoom.visible_rows = area.count;
         self.top = self.top.min(self.grid.len().saturating_sub(area.count));
     }
 }

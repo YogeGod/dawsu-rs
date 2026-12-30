@@ -5,6 +5,8 @@ pub struct Document {
     pub waveform: WaveLevels,
     pub analysis: Analysis,
     pub sheet: Sheet,
+    pub track: MeterTrack,
+    pub count: MeterPlan,
     pub beats: Vec<Beat>,
     pub checks: Vec<Check>,
     pub duration_ms: f64,
@@ -14,22 +16,45 @@ pub struct Document {
 }
 
 impl Document {
-    pub(super) fn build(source: Source, waveform: WaveLevels, sheet: Sheet, analysis: Analysis, is_demo: bool) -> Self {
+    pub(super) fn build(source: Source, waveform: WaveLevels, sheet: Sheet, track: MeterTrack, analysis: Analysis, is_demo: bool) -> Self {
         let duration_ms = source.clip.duration_ms();
-        let mut d =
-            Self { source: Arc::new(source), waveform, sheet, analysis, beats: vec![], checks: vec![], duration_ms, revision: 0, is_demo, monitor: None };
+        let mut d = Self {
+            source: Arc::new(source),
+            waveform,
+            sheet,
+            track,
+            count: Default::default(),
+            analysis,
+            beats: vec![],
+            checks: vec![],
+            duration_ms,
+            revision: 0,
+            is_demo,
+            monitor: None,
+        };
         d.rebuild();
         d
     }
     pub(super) fn rebuild(&mut self) {
         self.beats = self.sheet.beats(self.duration_ms);
         self.checks = self.sheet.checks(&self.analysis, self.duration_ms);
+        self.recount();
+    }
+
+    pub(super) fn recount(&mut self) {
+        self.count = MeterPlan::project(&self.track, &self.sheet.lines, &self.beats, self.duration_ms);
     }
 
     pub fn beat_at(&self, ms: f64) -> Option<Beat> {
         self.beats.get(self.beats.partition_point(|b| b.time_ms <= ms).saturating_sub(1)).copied()
     }
     pub fn bar_range(&self, ms: f64) -> Option<(f64, f64)> {
+        if let Some(bar) = self.count.bar_at(ms) {
+            return Some((bar.start_ms, bar.end_ms));
+        }
+        self.map_bar_range(ms)
+    }
+    pub(super) fn map_bar_range(&self, ms: f64) -> Option<(f64, f64)> {
         let i = self.beats.partition_point(|b| b.time_ms <= ms).saturating_sub(1);
         let b = self.beats.get(i)?;
         let start = self.beats[..=i].iter().rev().find(|x| x.index == 0).map_or(b.time_ms - f64::from(b.index) * b.beat_ms, |x| x.time_ms);
@@ -65,6 +90,7 @@ impl Document {
             audio_path: PathBuf::new(),
             map_path: None,
             artist: String::new(),
+            difficulty: String::new(),
             title: "Practice • 120 to 150 BPM".into(),
             difficulties: 0,
             different: 0,
@@ -74,6 +100,6 @@ impl Document {
             map_hash: String::new(),
             map_key: String::new(),
         };
-        Self::build(source, waveform, sheet, Analysis { pulse: lines.clone(), lines, attacks, attack_colors, margins: vec![] }, true)
+        Self::build(source, waveform, sheet, MeterTrack::default(), Analysis { pulse: lines.clone(), lines, attacks, attack_colors, margins: vec![] }, true)
     }
 }

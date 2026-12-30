@@ -5,6 +5,7 @@ mod controls;
 mod drums;
 mod export;
 mod inspector;
+mod meter;
 mod retime;
 mod shell;
 #[cfg(test)]
@@ -79,6 +80,7 @@ pub(crate) struct TimingApp {
     picker: Option<Receiver<shell::Picked>>,
     preview: Option<export::Preview>,
     retime: Option<retime::Dialog>,
+    meter_editor: Option<meter::Editor>,
     drum_dialog: bool,
     export_metadata: Option<(String, String, String)>,
     scope: Scope,
@@ -107,6 +109,7 @@ impl TimingApp {
             picker: None,
             preview: None,
             retime: None,
+            meter_editor: None,
             drum_dialog: false,
             export_metadata: None,
             scope: Scope::FromHere,

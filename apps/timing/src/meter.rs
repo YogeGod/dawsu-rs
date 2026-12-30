@@ -1,0 +1,285 @@
+//! Local bar and click draft. Only Apply hands it to the session.
+mod pattern;
+#[cfg(test)]
+mod tests;
+
+use super::{TimingApp, theme::*, timeline::edit_beat};
+use dawsu_timing_session::{MeterChange, MeterTrack, Signature, SnapGrid, Source};
+use eframe::egui::{self, Button, Key, RichText, Ui, vec2};
+use std::sync::{Arc, Weak};
+
+pub(super) struct Editor {
+    source: Weak<Source>,
+    revision: u64,
+    draft: MeterTrack,
+    base: Signature,
+    anchor: f64,
+    here: Option<f64>,
+    here_meter: u8,
+    grid: bool,
+    selected: Option<usize>,
+    pad: pattern::Pad,
+    confirm: bool,
+    error: Option<String>,
+}
+
+impl TimingApp {
+    pub(super) fn open_meter(&mut self) {
+        let Some(doc) = self.session.song.as_ref() else { return };
+        let now = self.session.player.position_ms();
+        let grid = self.timeline.snap_enabled;
+        let here = if grid {
+            SnapGrid::new(&doc.sheet.lines, doc.duration_ms, self.timeline.divisor()).nearest(now).map(|t| t.time_ms)
+        } else {
+            edit_beat(doc, now).map(|b| b.time_ms)
+        };
+        let lines = &doc.sheet.lines;
+        let first = lines.iter().find(|l| !l.omit_first_bar).or(lines.first());
+        let index = lines.partition_point(|l| l.time_ms <= here.unwrap_or(now)).saturating_sub(1);
+        let selected = doc.track.changes.partition_point(|c| c.time_ms <= now).checked_sub(1);
+        self.meter_editor = Some(Editor {
+            source: Arc::downgrade(&doc.source),
+            revision: doc.revision,
+            draft: doc.track.clone(),
+            base: Signature::plain(first.map_or(4, |l| l.meter.clamp(1, 32)), 4),
+            anchor: first.map_or(0., |l| l.time_ms.max(0.)),
+            here,
+            grid,
+            selected,
+            here_meter: lines.get(index).map_or(4, |l| l.meter.clamp(1, 32)),
+            pad: Default::default(),
+            confirm: false,
+            error: None,
+        });
+    }
+
+    pub(super) fn show_meter(&mut self, ctx: &egui::Context) {
+        let Some(mut editor) = self.meter_editor.take() else { return };
+        let session = &mut self.session;
+        if session.song.as_ref().is_none_or(|d| editor.source.as_ptr() != Arc::as_ptr(&d.source) || editor.revision != d.revision) {
+            session.stop_meter_preview();
+            return;
+        }
+        let mut close = false;
+        let response = modal(egui::Id::unique("local-meter")).show(ctx, |ui| {
+            ui.set_width(864.);
+            ui.spacing_mut().item_spacing = vec2(6., 6.);
+            ui.spacing_mut().button_padding = vec2(7., 4.);
+            ui.horizontal(|ui| {
+                let (mark, _) = ui.allocate_exact_size(vec2(26., 20.), egui::Sense::hover());
+                accent_motif(ui.painter(), mark.center(), 1.25);
+                ui.heading("Time signature and accents");
+                ui.separator();
+                ui.colored_label(DIM, "Local bars and metronome only. Map beats, snap and BPM stay the same.");
+            });
+            ui.separator();
+            let mut changed = false;
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(190.);
+                    changed |= editor.sections(ui);
+                });
+                let (rule, _) = ui.allocate_exact_size(vec2(6., 310.), egui::Sense::hover());
+                ui.painter().vline(rule.center().x, rule.y_range(), (1., EDGE));
+                ui.vertical(|ui| {
+                    ui.set_width(650.);
+                    changed |= editor.controls(ui);
+                });
+            });
+            if changed {
+                editor.error = None;
+                editor.confirm = false;
+                session.stop_meter_preview();
+            }
+            ui.separator();
+            ui.colored_label(DIM, "Export keeps map timing by default. Choose Match bars for shorter beats or 3/4 + 4/4 for pairs of 7/8 bars.");
+            if let Some(message) = &editor.error {
+                ui.add(egui::Label::new(RichText::new(message).color(AMBER)).truncate()).on_hover_text(message);
+            }
+            ui.horizontal(|ui| {
+                let playing = session.previewing_meter();
+                let preview = if playing { "Stop preview" } else { "Preview" };
+                if ui.button(preview).clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::P)) {
+                    if playing {
+                        session.stop_meter_preview();
+                    } else {
+                        let time = editor.selected.map_or(editor.anchor, |i| editor.draft.changes[i].time_ms);
+                        editor.error = session.preview_meter(&editor.draft, time).err();
+                    }
+                }
+                ui.colored_label(if playing { PLAY } else { DIM }, "P · Preview uses audible clicks. Apply keeps your mute and volume.");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if primary(ui, "Apply").clicked() {
+                        session.stop_meter_preview();
+                        match editor.draft.validate().and_then(|()| session.set_meter_track(editor.draft.clone())) {
+                            Ok(()) => close = true,
+                            Err(e) => editor.error = Some(e),
+                        }
+                    }
+                    close |= ui.button("Cancel").clicked();
+                    ui.colored_label(DIM, "Esc");
+                });
+            });
+        });
+        if close || response.should_close() {
+            session.stop_meter_preview();
+        } else {
+            self.meter_editor = Some(editor);
+        }
+    }
+}
+
+impl Editor {
+    fn sections(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        ui.label(RichText::new("Applies until next change").font(semibold(13.)));
+        ui.horizontal(|ui| {
+            if ui.add(toggle("Whole song", self.selected.is_none())).clicked() {
+                self.selected = None;
+                changed = true;
+            }
+            if add_enabled(ui, self.here.is_some(), toggle("From here", self.selected.is_some())).clicked()
+                && let Some(time_ms) = self.here
+            {
+                let i = self.draft.changes.partition_point(|c| c.time_ms < time_ms);
+                let existing =
+                    [i.checked_sub(1), Some(i)].into_iter().flatten().find(|&j| self.draft.changes.get(j).is_some_and(|c| (c.time_ms - time_ms).abs() < 1.));
+                if let Some(j) = existing {
+                    self.selected = Some(j);
+                } else {
+                    let signature = self.draft.at(time_ms).cloned().unwrap_or_else(|| Signature::plain(self.here_meter, 4));
+                    self.draft.changes.insert(i, MeterChange { time_ms, signature });
+                    self.selected = Some(i);
+                }
+                changed = true;
+            }
+        });
+        if let Some(ms) = self.here {
+            ui.colored_label(DIM, format!("{} · {}", if self.grid { "Grid" } else { "Map beat" }, clock(ms)));
+        } else {
+            ui.colored_label(DIM, "No map beat here");
+        }
+        let base = self.draft.whole.as_ref().map_or_else(|| "Map".to_owned(), |s| format!("{}/{}", s.numerator, s.denominator));
+        ui.label(format!("Song · {base}    Changes · {}", self.draft.changes.len()));
+        egui::ScrollArea::vertical().max_height(142.).auto_shrink([false, false]).show_rows(ui, 24., self.draft.changes.len(), |ui, range| {
+            for i in range {
+                let c = &self.draft.changes[i];
+                let label = format!("{}    {}/{}", clock(c.time_ms), c.signature.numerator, c.signature.denominator);
+                if ui.add_sized([168., 24.], Button::new(label).selected(self.selected == Some(i))).clicked() {
+                    self.selected = Some(i);
+                    changed = true;
+                }
+            }
+        });
+        if add_enabled(ui, self.selected.is_some(), Button::new("Remove change")).clicked()
+            && let Some(i) = self.selected.take()
+        {
+            self.draft.changes.remove(i);
+            changed = true;
+        }
+        if self.confirm {
+            ui.horizontal(|ui| {
+                if ui.button("Clear all changes").clicked() {
+                    self.draft = MeterTrack::default();
+                    self.selected = None;
+                    changed = true;
+                }
+                if ui.button("Keep").clicked() {
+                    self.confirm = false;
+                }
+            });
+        } else if add_enabled(ui, !self.draft.is_empty(), Button::new("Reset to map")).clicked() {
+            self.confirm = true;
+        }
+        if changed {
+            self.pad = Default::default();
+        }
+        changed
+    }
+
+    fn controls(&mut self, ui: &mut Ui) -> bool {
+        let mut sig = self.selected.map(|i| &self.draft.changes[i].signature).or(self.draft.whole.as_ref()).unwrap_or(&self.base).clone();
+        let before = sig.clone();
+        let mut preset = false;
+        let scope = self.selected.map_or_else(|| "Song start".to_owned(), |i| clock(self.draft.changes[i].time_ms));
+        ui.horizontal(|ui| {
+            ui.colored_label(CYAN, RichText::new(format!("Meter {}/{}", sig.numerator, sig.denominator)).font(semibold(19.)));
+            ui.label(format!("{scope}   ·   {} clicks per bar", sig.accents.len()));
+            ui.separator();
+            for (n, d, label) in [(4, 4, "4/4"), (5, 8, "5/8"), (6, 8, "6/8"), (7, 8, "7/8")] {
+                if ui.button(label).clicked() {
+                    sig = Signature::plain(n, d);
+                    preset = true;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            let old = sig.numerator;
+            stepper(ui, "Beats", &mut sig.numerator, 32);
+            for (d, label) in [(4, "/4"), (8, "/8"), (16, "/16"), (32, "/32")] {
+                if ui.add(toggle(label, sig.denominator == d)).clicked() {
+                    sig.denominator = d;
+                }
+            }
+            ui.separator();
+            let max = max_clicks(sig.numerator, sig.denominator);
+            let mut count = if sig.accents.len() == usize::from(old) { sig.numerator } else { sig.accents.len() as u8 }.min(max);
+            stepper(ui, "Clicks", &mut count, max);
+            sig.accents.resize(usize::from(count), 2);
+        });
+        ui.horizontal(|ui| {
+            ui.label("Groups");
+            for &(label, starts) in groups(sig.numerator) {
+                if ui.button(label).clicked() {
+                    sig = Signature::plain(sig.numerator, sig.denominator);
+                    for &step in starts {
+                        sig.accents[step] = 3;
+                    }
+                }
+            }
+            if ui.button("Even").clicked() {
+                sig.accents.fill(2);
+            }
+            if ui.button("Reset pattern").clicked() {
+                sig = Signature::plain(sig.numerator, sig.denominator);
+            }
+        });
+        ui.colored_label(DIM, "Click count and levels are independent of meter. Drag across steps to paint.");
+        self.pad.show(ui, &mut sig.accents);
+        if sig == before && !preset {
+            return false;
+        }
+        if let Some(i) = self.selected {
+            self.draft.changes[i].signature = sig;
+        } else {
+            self.draft.whole = Some(sig);
+        }
+        true
+    }
+}
+
+fn max_clicks(n: u8, d: u8) -> u8 {
+    (u16::from(n) * 32 / u16::from(d)).min(32) as u8
+}
+
+fn stepper(ui: &mut Ui, label: &str, value: &mut u8, max: u8) {
+    ui.label(label);
+    if add_enabled(ui, *value > 1, Button::new("−")).accessible_name(format!("Fewer {label}")).clicked() {
+        *value -= 1;
+    }
+    ui.monospace(format!("{value:02}"));
+    if add_enabled(ui, *value < max, Button::new("+")).accessible_name(format!("More {label}")).clicked() {
+        *value += 1;
+    }
+}
+
+fn groups(n: u8) -> &'static [(&'static str, &'static [usize])] {
+    match n {
+        5 => &[("2+3", &[2]), ("3+2", &[3])],
+        6 => &[("3+3", &[3]), ("2+2+2", &[2, 4])],
+        7 => &[("2+2+3", &[2, 4]), ("3+2+2", &[3, 5]), ("2+3+2", &[2, 5])],
+        9 => &[("3+3+3", &[3, 6])],
+        12 => &[("3+3+3+3", &[3, 6, 9])],
+        _ => &[],
+    }
+}

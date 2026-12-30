@@ -17,6 +17,7 @@ impl Session {
     /// Poll only outstanding writes during close. A failed export cancels
     /// close, while a failed draft needs an explicit decision.
     pub fn poll_close(&mut self) -> Result<bool, String> {
+        self.stop_meter_preview();
         self.cancel_drums();
         self.cancel_retime();
         let _ = self.finish_save(false);
@@ -57,12 +58,25 @@ impl Session {
         source::timing_text(&d.sheet.lines, self.shift_ms)
     }
 
+    pub fn timing_text_with_meter(&self, mode: MeterExport) -> Result<String, String> {
+        if mode == MeterExport::Map {
+            return self.timing_text();
+        }
+        let d = self.song.as_ref().ok_or("Open a song first.")?;
+        let lines = export_lines(&d.sheet.lines, &d.track, d.duration_ms, mode)?;
+        source::timing_text(&lines, self.shift_ms)
+    }
+
     pub fn export(&mut self, path: PathBuf, artist: String, title: String) {
         self.export_named(path, artist, title, String::new())
     }
 
     pub fn export_named(&mut self, path: PathBuf, artist: String, title: String, difficulty: String) {
-        self.start_export(path, artist, title, difficulty, false)
+        self.export_with_meter(path, artist, title, difficulty, MeterExport::Map)
+    }
+
+    pub fn export_with_meter(&mut self, path: PathBuf, artist: String, title: String, difficulty: String, mode: MeterExport) {
+        self.start_export(path, artist, title, difficulty, false, mode)
     }
 
     pub fn save_as_osu(&mut self, path: PathBuf, artist: String, title: String) {
@@ -70,7 +84,11 @@ impl Session {
     }
 
     pub fn save_as_osu_named(&mut self, path: PathBuf, artist: String, title: String, difficulty: String) {
-        self.start_export(path, artist, title, difficulty, true)
+        self.save_as_osu_with_meter(path, artist, title, difficulty, MeterExport::Map)
+    }
+
+    pub fn save_as_osu_with_meter(&mut self, path: PathBuf, artist: String, title: String, difficulty: String, mode: MeterExport) {
+        self.start_export(path, artist, title, difficulty, true, mode)
     }
 
     /// Blank selects automatic naming. Only the save worker checks local duplicates.
@@ -91,7 +109,8 @@ impl Session {
         Ok(())
     }
 
-    fn start_export(&mut self, path: PathBuf, artist: String, title: String, difficulty: String, osu: bool) {
+    fn start_export(&mut self, path: PathBuf, artist: String, title: String, difficulty: String, osu: bool, mode: MeterExport) {
+        self.stop_meter_preview();
         if self.retime_progress().is_some() || self.comparison().is_some() {
             self.error = Some("Apply or cancel the timing preview before exporting.".into());
             return;
@@ -110,9 +129,11 @@ impl Session {
         }
         let source = d.source.clone();
         let lines = d.sheet.lines.clone();
+        let conversion = (mode != MeterExport::Map).then(|| (d.track.clone(), d.duration_ms));
         let shift = self.shift_ms;
         self.message = if osu { "Saving a new difficulty…" } else { "Exporting a new archive…" }.into();
         self.export_job = Some(Job::start(move |_| {
+            let lines = if let Some((track, duration)) = conversion { export_lines(&lines, &track, duration, mode)? } else { lines };
             if osu {
                 crate::map_copy::save_as_osu_named(&source, &lines, shift, &artist, &title, &difficulty, &path)?;
             } else {
@@ -132,11 +153,11 @@ impl Session {
         let (Some(store), Some(d)) = (&self.store, &self.song) else { return };
         let store = store.clone();
         let key = d.source.map_key.clone();
-        let entry = Entry { sheet: d.sheet.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms };
+        let entry = self.snapshot().unwrap();
         let root = self.root.clone();
         let write_shift = self.shift_dirty;
         // An existing legacy placeholder already owns a per-song shift. Keep it current until detection succeeds.
-        let preference_only = self.auto_apply && d.sheet.lines.is_empty() && store.get(&key).is_none();
+        let preference_only = self.auto_apply && d.sheet.lines.is_empty() && d.track.is_empty() && store.get(&key).is_none();
         self.last_save = Some(Instant::now());
         self.dirty = false;
         self.shift_dirty = false;
@@ -202,6 +223,7 @@ impl Session {
     /// Shutdown only. Drain an older snapshot, then commit any edits made
     /// while that snapshot was being written. Never wait for beat finding.
     pub fn flush(&mut self) -> Result<(), String> {
+        self.stop_meter_preview();
         // An explicit flush may retry an earlier failure, never spin on a new one.
         self.clear_save_failure();
         let saved = self.finish_save(true).and_then(|()| {
@@ -215,6 +237,7 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.stop_meter_preview();
         self.cancel_drums();
         self.cancel_open();
         if let Some(job) = &self.analyzing {

@@ -3,6 +3,7 @@
 //! All times are sound time, in milliseconds from the first sample.
 
 mod analysis;
+pub mod meter;
 pub mod retime;
 pub mod sheet;
 
