@@ -658,14 +658,27 @@ mod tests {
 
         #[cfg(windows)]
         let (ok_host, crash_host) = {
+            // Let cmd itself answer READY. Starting a PowerShell child can exhaust the host
+            // timeout on CI and leave that child holding the pipe after cmd is killed.
             let ok_script = root.join("fake_ok.cmd");
             let ok_body = "@echo off\r\n\
-                powershell -NoProfile -Command \"[Console]::Out.WriteLine('READY' + [char]9 + 'FakePlug' + [char]9 + '4'); [Console]::Out.Flush(); while ($null -ne ($line = [Console]::In.ReadLine())) { Add-Content -LiteralPath '%~dp0commands.log' -Value $line; $parts = $line.Split([char]9, 2); if ($parts[1] -eq 'QUIT') { break }; [Console]::Out.WriteLine($parts[0] + [char]9 + 'OK'); [Console]::Out.Flush() }\"\r\n";
+                echo READY\tFakePlug\t4\r\n\
+                :next\r\n\
+                set \"line=\"\r\n\
+                set /p line=\r\n\
+                rem The previous command's newline can arrive in a separate write.\r\n\
+                if not defined line set /p line=\r\n\
+                if not defined line exit /b 1\r\n\
+                >>\"%~dp0commands.log\" echo %line%\r\n\
+                for /f \"tokens=1,2 delims=\t\" %%i in (\"%line%\") do (\r\n\
+                    if \"%%j\"==\"QUIT\" exit /b 0\r\n\
+                    echo %%i\tOK\r\n\
+                )\r\n\
+                goto next\r\n";
             fs::write(&ok_script, ok_body).unwrap();
 
             let crash_script = root.join("fake_crash_topmost.cmd");
-            let crash_body = "@echo off\r\n\
-                powershell -NoProfile -Command \"[Console]::Out.WriteLine('READY' + [char]9 + 'CrashPlug' + [char]9 + '4'); [Console]::Out.Flush(); $null = [Console]::In.ReadLine(); exit 1\"\r\n";
+            let crash_body = "@echo off\r\necho READY\tCrashPlug\t4\r\nset /p line=\r\nexit /b 1\r\n";
             fs::write(&crash_script, crash_body).unwrap();
             (ok_script, crash_script)
         };
