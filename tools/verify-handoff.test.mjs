@@ -179,7 +179,7 @@ const checks = readFileSync(join(workflowDir, "checks.yml"), "utf8").replace(/\r
 test("CI runs one build each on Windows and Linux", () => {
   assert.deepEqual(checks.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  build:"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
-  assert.match(checks, /^      matrix:\n        os: \[windows-latest, ubuntu-22\.04\]$/m);
+  assert.match(checks, /^      matrix:\n        os: \[windows-2022, ubuntu-22\.04\]$/m);
 });
 
 test("CI selects Clang for C and C++ on both runners before building", () => {

@@ -32,8 +32,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # VS 2022 supports the runner's Clang 20. The VS 2026 headers require Clang 22.
       matrix:
-        os: [windows-latest, ubuntu-22.04]
+        os: [windows-2022, ubuntu-22.04]
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
