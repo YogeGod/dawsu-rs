@@ -51,7 +51,9 @@ For an authorized tag, prepare these commands for the owner with the verified co
 
 ```powershell
 git tag -a "v$version" $releaseCommit -m "Release v$version"
-git push origin "v$version"
+if ($LASTEXITCODE) { throw "Release tag creation failed" }
+git push origin "refs/tags/v$version"
+if ($LASTEXITCODE) { throw "Release tag push failed" }
 ```
 
 Confirm the remote tag resolves to the tested commit. Check the [release workflow](../../../.github/workflows/release.yml) on that tag. A manual run also needs the matching version and commit. The workflow publishes nothing.

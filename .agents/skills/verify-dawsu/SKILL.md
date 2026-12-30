@@ -12,7 +12,7 @@ Run from the checkout root. See the [project rules](../../../AGENTS.md) for when
 - `node tools/verify-handoff.mjs --auto` checks the branch diff and working tree, including untracked files. It can start at the last verified commit on the branch. When that commit is still current and the tree is clean, only formatting runs.
 - `node tools/verify-handoff.mjs` runs the full set, including workspace tests, the editor build, checks without default features and GUI Test Helper checks.
 
-Read the selected packages and skip reasons in the output. The [script](../../../tools/verify-handoff.mjs) uses `isRustAffectingPath` for assets, fixtures and configuration as well as Rust files. A Markdown-only change runs formatting and the Node suites. An empty diff without a recorded pass runs the full set.
+Read the selected packages and skip reasons in the output. The [script](../../../tools/verify-handoff.mjs) checks paths with `isRustAffectingPath`. Changes confined to `SKILL.md` files here run formatting and the Node suites. Even a Markdown file under `assets/osu-defaults-cc-by-nc/` triggers Rust checks. An empty diff without a recorded pass runs the full set.
 
 When `affectedPackages` can narrow the tests, it includes `dawsu-test-support` and the changed packages. Production changes also pull in dependent packages. Workspace Clippy and feature checks still run, the editor build drops out, and helper tests depend on `touchesTestHelper`. In auto mode a failed format, Clippy or structure check stops later Rust steps.
 

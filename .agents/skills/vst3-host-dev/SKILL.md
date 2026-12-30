@@ -13,15 +13,21 @@ Use x64 MSVC and [CMake 3.22 or newer](../../../native/vst3-host/CMakeLists.txt)
 
 ```powershell
 git clone --depth 1 --branch "$sdkTag" https://github.com/steinbergmedia/vst3sdk.git "$sdk"
+if ($LASTEXITCODE) { throw "VST3 SDK checkout failed" }
 git -C "$sdk" submodule update --init --depth 1 base pluginterfaces public.sdk cmake
+if ($LASTEXITCODE) { throw "VST3 SDK submodule setup failed" }
 ```
 
-With the Visual Studio generator, build Release and confirm the executable exists.
+With the Visual Studio generator, check each CMake exit code before using the executable. A failed rebuild can leave the previous host in place.
 
 ```powershell
 cmake -S native/vst3-host -B native/vst3-host/build "-DVST3_SDK_ROOT=$sdk"
+if ($LASTEXITCODE) { throw "VST3 host configuration failed" }
 cmake --build native/vst3-host/build --config Release
-Get-Item native/vst3-host/build/Release/dawsu_vst3_host.exe
+if ($LASTEXITCODE) { throw "VST3 host build failed" }
+if (-not (Test-Path -LiteralPath native/vst3-host/build/Release/dawsu_vst3_host.exe -PathType Leaf)) {
+    throw "dawsu_vst3_host.exe was not produced"
+}
 ```
 
 For single-configuration Ninja use a separate build directory, add `-G Ninja -DCMAKE_BUILD_TYPE=Release` at configuration and look directly in that directory. For distribution follow [release-dawsu](../release-dawsu/SKILL.md) to stage and hash the exact host.
@@ -35,8 +41,7 @@ For single-configuration Ninja use a separate build directory, add `-G Ninja -DC
 ## Verify the affected paths
 
 ```powershell
-cargo test -p dawsu-audio-instruments --locked
-cargo test -p dawsu-vst3 --locked
+cargo test -p dawsu-audio-instruments -p dawsu-vst3 --locked
 ```
 
 For [application integration](../../../crates/dawsu-application/src/vst3.rs) also run `cargo test -p dawsu-application --locked vst3`. Report live checks separately from Rust tests.
