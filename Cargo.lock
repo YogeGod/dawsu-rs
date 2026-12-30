@@ -1331,6 +1331,7 @@ dependencies = [
  "dawsu-hitsounding",
  "dawsu-test-helper",
  "dawsu-test-support",
+ "dawsu-ui",
  "dawsu-updater",
  "dawsu-vst3",
  "eframe",
@@ -1431,6 +1432,13 @@ version = "2.6.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "serde_json",
+]
+
+[[package]]
+name = "dawsu-ui"
+version = "2.6.0-beta.1"
+dependencies = [
+ "egui",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 //! Lane and folder colours: a lane is grey until the mapper picks a colour; its header, tile and row
 //! shades are that colour mixed into the canvas in OKLCH, so the hue stays.
 
-use eframe::egui::Color32;
+use egui::Color32;
 
 const CANVAS: &str = "#151515"; // --editor-canvas
 
@@ -137,7 +137,7 @@ pub fn cycle_lane_colour(current: Option<&str>, delta: i32) -> Option<String> {
 }
 
 /// JS `Math.round`: halves go up.
-pub(crate) fn js_round(v: f64) -> f64 {
+pub fn js_round(v: f64) -> f64 {
     (v + 0.5).floor()
 }
 

@@ -4,8 +4,6 @@
 //! tried once. Widths only grow while the row's content stays the same, so at one window width
 //! the level never goes back and forth.
 
-use eframe::egui;
-
 /// Which of the toolbar's window-width label switches apply (Default hitsounding, Object lines,
 /// Keysounds Ghosts/Typing, Event Color, and compact Snap at 1680 px; Playhead text, `Insert Vol`,
 /// and full-width Snap at 2040 px). A row's fit key holds it, so widths measured with other labels

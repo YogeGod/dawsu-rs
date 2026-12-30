@@ -93,7 +93,8 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 | Overview (all difficulties) | [`overview_screen.rs`](../apps/gui/src/overview_screen.rs) |
 | Shared Base, Copy hitsounds, Export | [`shared_base.rs`](../apps/gui/src/shared_base.rs), [`copy_dialog.rs`](../apps/gui/src/copy_dialog.rs), [`export.rs`](../apps/gui/src/export.rs) |
 | Preferences | [`prefs.rs`](../apps/gui/src/prefs.rs) |
-| Colours and sizes | [`theme.rs`](../apps/gui/src/theme.rs), [`schemes.rs`](../apps/gui/src/schemes.rs) |
+| Shared colours, sizes and controls | [`theme.rs`](../crates/dawsu-ui/src/theme.rs), [`contrast.rs`](../crates/dawsu-ui/src/contrast.rs), [`controls.rs`](../crates/dawsu-ui/src/controls.rs) |
+| Desktop fonts and colour schemes | [`theme.rs`](../apps/gui/src/theme.rs), [`schemes.rs`](../apps/gui/src/schemes.rs) |
 
 | Behaviour | Open |
 |---|---|
@@ -123,7 +124,7 @@ one and fails the tests when a crate breaks it. Rules for one crate are in the `
 | 4 Engines | `audio`, `audio-instruments`, `vst3`, `export`, `live-sync`, `media-pool`, `mv-client`, `sample-analysis`, `sample-editor`, `sound-sets`, `stems`, `updater` |
 | 5 Editing | `editor`, `editor-composer` |
 | 6 The app without a window | `application` |
-| 7 The window | `apps/gui`, `tests/ui-workbench` |
+| 7 The window | [`ui`](../crates/dawsu-ui/src/lib.rs), `apps/gui`, `tests/ui-workbench` |
 
 Two more stand outside the layers: `test-support` is shared by the tests and never shipped, and
 `test-helper` is the feedback helper in test and beta builds.

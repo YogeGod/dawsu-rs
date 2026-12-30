@@ -2,8 +2,8 @@
 //! setting is a switch, and a checkbox only ticks items in a list. Sliders, drop-downs and folding
 //! headers come from `controls.rs`, and everything that closes has the same X.
 
+use super::one_radius::UI_SOURCES;
 use super::*;
-use std::path::Path;
 
 /// Where you tick items in a list, or a row in a menu of the menu bar, and how many checkboxes the
 /// file has. One more there needs a look too: a setting is a switch.
@@ -20,16 +20,15 @@ const TICKS: [(&str, usize, &str); 10] = [
     ("vst3_pack_list.rs", 2, "the sounds of a pack"),
 ];
 
-fn sources() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    super::one_radius::rust_files(&src, &mut files);
-    let name = |file: &PathBuf| file.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-    // The Test Helper is a window of its own in test builds, with its own look.
-    let files = files.iter().filter(|f| !["smoke_tests/", "test_helper/", "mockups/"].iter().any(|dir| name(f).starts_with(dir)));
-    let all: Vec<_> = files.map(|f| (name(f), fs::read_to_string(f).unwrap())).collect();
-    assert!(all.len() > 100, "the scan reads the app's source ({} files)", all.len());
-    all
+fn sources() -> Vec<(&'static str, &'static str)> {
+    let files: Vec<_> = UI_SOURCES
+        .iter()
+        .filter(|(path, _)| !path.starts_with("apps/gui/src/smoke_tests/") && !path.starts_with("apps/gui/src/mockups/"))
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    assert!(files.iter().filter(|(path, _)| path.starts_with("apps/gui/src/")).count() > 100, "the scan reads the app's source");
+    assert!(files.iter().any(|(path, _)| *path == "crates/dawsu-ui/src/controls.rs"), "the scan reads shared controls");
+    files
 }
 
 #[test]
@@ -37,7 +36,7 @@ fn a_checkbox_only_ticks_items_in_a_list() {
     let mut found = Vec::new();
     for (file, text) in sources() {
         let ticks: usize = [".checkbox(", "Checkbox::new(", "Checkbox::without_text("].map(|call| text.matches(call).count()).iter().sum();
-        let allowed = TICKS.iter().find(|(name, ..)| *name == file).map_or(0, |(_, count, _)| *count);
+        let allowed = TICKS.iter().find(|(name, ..)| Some(*name) == file.strip_prefix("apps/gui/src/")).map_or(0, |(_, count, _)| *count);
         if ticks != allowed {
             found.push(format!("{file}: {ticks}, not {allowed}"));
         }
@@ -48,7 +47,7 @@ fn a_checkbox_only_ticks_items_in_a_list() {
 #[test]
 fn sliders_drop_downs_and_folding_headers_come_from_one_place() {
     let mut found = Vec::new();
-    for (file, text) in sources().into_iter().filter(|(file, _)| file != "controls.rs") {
+    for (file, text) in sources().into_iter().filter(|(file, _)| *file != "crates/dawsu-ui/src/controls.rs") {
         for call in ["egui::Slider::new(", "ComboBox::from_", ".toggle_value(", ".show_header(", ".add_enabled(", ".add_enabled_ui(", "SubMenuButton::new("] {
             if text.contains(call) {
                 found.push(format!("{file}: {call}"));

@@ -1,6 +1,7 @@
 ---
 paths:
   - "apps/gui/**"
+  - "crates/dawsu-ui/**"
 ---
 - Mapset Overview rows paint directly each frame (no offscreen row textures); cull and merge hit marks per pixel column so the paint stays cheap.
 - `partition_point` binary-search viewport culling on all hit/bookmark/timing lanes.

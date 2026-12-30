@@ -29,6 +29,7 @@ dawsu-application = { path = "../../crates/dawsu-application", default-features 
 dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
 dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
+dawsu-ui = { path = "../../crates/dawsu-ui" }
 dawsu-updater = { path = "../../crates/dawsu-updater" }
 dawsu-test-helper = { path = "../../crates/dawsu-test-helper", default-features = false, optional = true }
 # `experimental`: `egui::theme`, for the outline of an empty checkbox (src/theme.rs).

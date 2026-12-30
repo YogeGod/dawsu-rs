@@ -8,7 +8,7 @@ If you are an osu! mapper looking to download and use dawsu!, see [README.md](..
 
 New to the code? Start with the [code tour](code-tour.md): what happens when you draw a hit, and which file to open for what.
 
-- **Rust workspace (`crates/` — 23 crates):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, and GitHub release auto-updates live in the 23 crates under `crates/` (see [Cargo.toml](../Cargo.toml)).
+- **Rust workspace (`crates/`):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, GitHub release auto-updates, and shared UI controls live under `crates/` (see [Cargo.toml](../Cargo.toml)).
 - **Desktop app (`apps/gui/` — `dawsu-native`):** pure-Rust desktop GUI built with `eframe`/`egui` (`0.37.0`, `wgpu`) using O(1) `ViewStateToken` snapshots (`apps/gui/Cargo.toml`). `tests/ui-workbench/` provides a lightweight visual fixture harness.
 - **Native VST3 sidecar (`native/vst3-host/` — Windows-only for now):** out-of-process C++17 VST3 host executable (`dawsu_vst3_host.exe`) built via CMake against the Steinberg VST 3 SDK (`v3.8.1_build_84`). On macOS and Linux, core `dawsu-native` builds and runs cleanly without `dawsu_vst3_host` (`Vst3Manager::is_sidecar_available()` returns `false`, built-in audio preview and pure-Rust `.sf2`/`.sfz` instruments stay available).
 - **Oracles (`tools/lazer-oracle/`, `tools/mv-oracle/`):** `.NET 10` C# oracle referencing osu!lazer (`ppy.osu.Game`) for timing/slider/combo/audio parity, and the Mapset Verifier oracle tooling.

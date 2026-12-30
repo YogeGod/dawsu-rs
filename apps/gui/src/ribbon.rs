@@ -15,6 +15,7 @@ use dawsu_application::{
     drum_view::{DrumView, DrumViewSnapshot},
     view::SceneSnapshot,
 };
+pub(crate) use dawsu_ui::controls::active_face;
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
 mod overflow;
@@ -50,17 +51,6 @@ pub(crate) fn group_row<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) ->
             ui.horizontal_centered(add).inner
         })
         .inner
-}
-
-/// A lit workspace button: a wash of the accent, its edge, and the accent for its icon and text,
-/// which reads on that wash in every color scheme.
-pub(crate) fn active_face(p: &theme::Palette) -> (Color32, Stroke, Color32) {
-    if *p == theme::DARK {
-        return (Color32::from_rgb(24, 52, 65), Stroke::new(1., Color32::from_rgb(47, 85, 104)), p.accent);
-    }
-    let fill = p.canvas.lerp_to_gamma(p.accent_mark(), 0.3);
-    let ink = p.accent_text_on(fill);
-    (fill, Stroke::new(1., fill.lerp_to_gamma(ink, 0.5)), ink)
 }
 
 /// Actions the workspace ribbon asks `Native` to perform after rendering.

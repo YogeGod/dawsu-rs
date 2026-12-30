@@ -3,7 +3,7 @@
 //! Escape leaves it.
 
 use crate::colour::js_round;
-use eframe::egui::{self, Align2, Pos2, Rect, RichText};
+use egui::{Align2, Pos2, Rect, RichText};
 
 pub const VOLUME_MIN: i32 = 5;
 pub const VOLUME_MAX: i32 = 100;

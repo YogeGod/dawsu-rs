@@ -1,11 +1,13 @@
 //! One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
-//! rect in `apps/gui/src` takes `theme::RADIUS_SMALL` (controls), `theme::RADIUS_PANEL`
+//! rect in the GUI and shared UI takes `theme::RADIUS_SMALL` (controls), `theme::RADIUS_PANEL`
 //! (panels, menus, popovers, dialogs) or `theme::RADIUS_MARK` (thin data marks), never a number.
 //! Shapes round on purpose use `theme::radius_round`. This test reads the source and fails on a
 //! number above 0 anywhere in the radius of a painter rect, a `corner_radius(..)`, a
 //! `CornerRadius::same(..)` or a `CornerRadius { .. }` field.
 
+use dawsu_test_support::workspace_root;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// Calls whose radius argument is checked, with the argument's index.
 const CALLS: [(&str, usize); 11] = [
@@ -118,8 +120,9 @@ fn literal_radii(text: &str) -> Vec<(usize, String)> {
     found
 }
 
-pub(super) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
         let path = entry.path();
         if entry.file_type().unwrap().is_dir() {
             rust_files(&path, out);
@@ -129,20 +132,32 @@ pub(super) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+// Keep inline tests and mockups in the radius scan. The Test Helper has its own look.
+pub(super) static UI_SOURCES: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+    let root = workspace_root();
+    let mut sources = Vec::new();
+    for dir in ["apps/gui/src", "crates/dawsu-ui/src"] {
+        let src = root.join(dir);
+        let mut files = Vec::new();
+        rust_files(&src, &mut files);
+        assert!(files.contains(&src.join("controls.rs")), "missing {dir}/controls.rs in UI scan");
+        for file in files {
+            let path = file.strip_prefix(&root).unwrap().to_str().unwrap().replace('\\', "/");
+            if path != "apps/gui/src/smoke_tests/one_radius.rs" && !path.starts_with("apps/gui/src/test_helper/") {
+                sources.push((path, std::fs::read_to_string(file).unwrap()));
+            }
+        }
+    }
+    assert!(sources.iter().filter(|(path, _)| path.starts_with("apps/gui/src/")).count() > 100, "the scan reads the app's source");
+    sources
+});
+
 #[test]
 fn every_corner_radius_comes_from_the_theme() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files = Vec::new();
-    rust_files(&src, &mut files);
-    assert!(files.len() > 100, "the scan reads the app's source ({} files)", files.len());
-    let this = Path::new(file!()).file_name().unwrap();
     let mut literal = Vec::new();
-    // The Test Helper (`beta-helper` feature) is a separate debug window with its own look.
-    let helper = src.join("test_helper");
-    for file in files.iter().filter(|f| f.file_name() != Some(this) && !f.starts_with(&helper)) {
-        let text = std::fs::read_to_string(file).unwrap();
-        for (line, arg) in literal_radii(&text) {
-            literal.push(format!("{}:{line}: {arg}", file.strip_prefix(&src).unwrap().display()));
+    for (file, text) in UI_SOURCES.iter() {
+        for (line, arg) in literal_radii(text) {
+            literal.push(format!("{file}:{line}: {arg}"));
         }
     }
     assert!(literal.is_empty(), "use theme::RADIUS_SMALL / RADIUS_PANEL / RADIUS_MARK, not a number:\n{}", literal.join("\n"));

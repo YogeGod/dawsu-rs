@@ -100,7 +100,8 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
             ],
         ),
         // Layer 7 · UI
-        ("apps/gui", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
+        ("crates/dawsu-ui", &[]),
+        ("apps/gui", &["dawsu-ui", "dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
         ("tests/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
     ];
 
@@ -109,6 +110,10 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         let deps = cargo_production_dependencies(&text);
         if crate_path == "crates/dawsu-foundation" {
             assert!(deps.is_empty(), "dawsu-foundation must have zero dependencies (stdlib only), found: {deps:?}");
+            continue;
+        }
+        if crate_path == "crates/dawsu-ui" {
+            assert_eq!(deps, ["egui"], "shared UI must depend only on egui");
             continue;
         }
         for dep in deps {

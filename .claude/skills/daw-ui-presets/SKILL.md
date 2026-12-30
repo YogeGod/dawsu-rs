@@ -41,7 +41,7 @@ Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask the owne
   - Hollow: `synced:false`.
   - Grey: muted, or `synced:null`.
   - Bars mirror their notes.
-- **Theme tokens, not raw colours** in new UI code (use `apps/gui/src/theme.rs` palette tokens).
+- **Theme tokens, not raw colours** in new UI code (use `crates/dawsu-ui/src/theme.rs` palette tokens).
 - **Every control** has an accessible name and a hit area larger than what is drawn. Draw the dragging, active and focus states, not only hover.
 - **Value controls:** bipolar values fill from the centre, and frequency controls use a log scale.
 
