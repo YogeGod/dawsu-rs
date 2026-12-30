@@ -66,6 +66,18 @@ const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path
 export const SOURCE = Symbol("source");
 export const sourceOf = (tree, rest) => `${tree.folder}\0${fold(rest)}`;
 
+/** A move can split a single box into two. Only use names from the new map or the old safe display path. */
+export function refreshPaths(steps, known) {
+  let changed = false;
+  for (const step of steps) {
+    const path = known.get(step[SOURCE].split("\0")[1]);
+    if (!path || path === step.path) continue;
+    step.path = path;
+    changed = true;
+  }
+  return changed;
+}
+
 /** One way to write a path: C:/x/y, also for C:\x\y, /c/x/y and file:///C:/x/y. */
 function tidy(path) {
   if (path.startsWith("file://")) path = fileURLToPath(path);

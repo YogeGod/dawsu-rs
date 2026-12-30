@@ -183,6 +183,20 @@ test("changes and retained test pulses resolve against each successive map", () 
   }
 });
 
+test("refreshing a map preserves the arrival time of a late test pulse", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TASKS ="), html.indexOf("function curve("));
+  const { paths, receiveSteps } = runInNewContext(model + "\n({ paths, receiveSteps })");
+  const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: Date.now() - 60_000 };
+  receiveSteps({ first: false, steps: [pulse] });
+  const seen = paths.get(1)[0].seen;
+  assert.ok(seen > pulse.time);
+  receiveSteps({ first: true, steps: [{ ...pulse, path: "tests/ui-workbench" }] });
+  assert.equal(paths.get(1).length, 1);
+  assert.equal(paths.get(1)[0].path, "tests/ui-workbench");
+  assert.equal(paths.get(1)[0].seen, seen);
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));

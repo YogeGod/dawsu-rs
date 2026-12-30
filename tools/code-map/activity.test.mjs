@@ -242,8 +242,13 @@ test("direct paths and Cargo packages follow moves in either direction", async (
   ];
   const first = await direct(after);
   const shared = "crates/dawsu-ui/src/theme.rs";
+  const wrapper = "apps/gui/src/theme.rs";
+  const lastReader = () => page.events().flatMap(event => event.steps).findLast(step => step.path === "apps/native/src/theme.rs").agent;
+  await stepsOf("claude", "wrapper.jsonl", claude(work, "Bash", { command: `python tool.py ${wrapper}` }));
+  const wrapperAgent = lastReader();
   const theme = (path) => stepsOf("claude", "theme.jsonl", claude(work, "Read", { file_path: join(work, path) }));
   const onOldMap = await theme(shared);
+  const sharedAgent = lastReader();
   const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench --package dawsu-native" }));
   const old = await run();
   git(repo, "mv", "apps/native", "apps/gui");
@@ -258,6 +263,17 @@ test("direct paths and Cargo packages follow moves in either direction", async (
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
   await server.settle();
   await until("moved workbench on the map", () => /^event: map\ndata: .*tests\/ui-workbench\/src\/main\.rs/m.test(page.bytes));
+  write(join(work, wrapper), "new wrapper\n");
+  await server.settle();
+  await stepsOf("claude", "wrapper.jsonl", "");
+  for (const visitor of [page, await visit()]) {
+    const events = visitor.events();
+    const steps = events.slice(events.findLastIndex(event => event.first)).flatMap(event => event.steps);
+    const activity = agent => steps.filter(step => step.agent === agent).map(step => `${step.task} ${step.path}`);
+    assert.deepEqual(activity(wrapperAgent), [`read ${wrapper}`, `edit ${wrapper}`]);
+    assert.deepEqual(activity(sharedAgent), [`read ${shared}`]);
+    assert.doesNotMatch(visitor.bytes, /SECRET|code-map-steps-/i);
+  }
   assert.deepEqual([old, await run()], [
     ["main test apps/ui-workbench", "main test apps/native"],
     ["main test tests/ui-workbench", "main test apps/gui"],

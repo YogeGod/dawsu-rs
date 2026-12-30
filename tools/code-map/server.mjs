@@ -14,7 +14,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { followLogs, realLogs, REMEMBER_MS, SOURCE, sourceOf } from "./activity.mjs";
+import { followLogs, realLogs, refreshPaths, REMEMBER_MS, SOURCE, sourceOf } from "./activity.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -182,6 +182,7 @@ export async function startServer({
   const changesText = (first, changes) => JSON.stringify({ first, watching: trees.size, changes });
 
   const recentSteps = () => steps.filter((step) => step.time > Date.now() - REMEMBER_MS).sort((a, b) => a.time - b.time).slice(-500);
+  const stepsText = () => JSON.stringify({ first: true, steps: recentSteps() });
   // An edit made by a script looks like reading in the log, so the agent that named the file last made it.
   // The log line often comes after the change, so only the times count.
   function editOf({ branch, time, [SOURCE]: source }) {
@@ -420,6 +421,7 @@ export async function startServer({
       const onMap = new Set(files.map((file) => file.path));
       mapText = JSON.stringify({ main: time, files, moves: MOVES, audit: auditCounts(audit, onMap) });
       sendAll("map", mapText);
+      if (refreshPaths(steps, main.known)) sendAll("steps", stepsText());
     });
     for (const tree of trees.values()) if (tree.failed) trigger(tree);
   }
@@ -471,7 +473,7 @@ export async function startServer({
     answer.on("close", () => visitors.delete(answer));
     send(answer, "map", mapText);
     send(answer, "changes", changesText(true, remembered));
-    if (logs.length) send(answer, "steps", JSON.stringify({ first: true, steps: recentSteps() }));
+    if (logs.length) send(answer, "steps", stepsText());
     visitors.add(answer);
   });
 

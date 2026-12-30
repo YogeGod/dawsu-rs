@@ -353,6 +353,15 @@ function addStep(step, seen) {
   if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) Object.assign(last, step, { seen }); } else steps.push({ ...step, seen });
   paths.set(step.agent, steps.slice(-8));
 }
+function receiveSteps({ first, steps }) {
+  // A refresh can give a step a different path. Keep the time a late report first arrived.
+  const previous = first && new Map(paths);
+  if (first) paths.clear();
+  for (const step of steps) {
+    const prior = first && previous.get(step.agent)?.findLast(s => s.time === step.time && s.task === step.task && s.branch === step.branch);
+    addStep(step, first ? prior?.seen ?? step.time : Date.now());
+  }
+}
 function curve(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
   return long < 2 ? null : { a, b, c: { x: (a.x + b.x) / 2 - dy * bend, y: (a.y + b.y) / 2 + dx * bend } };
@@ -526,10 +535,7 @@ function connect() {
     markNew(); hover();
   });
   events.addEventListener("steps", e => {
-    const data = JSON.parse(e.data);
-    if (data.first) paths.clear();
-    // Some agents report late, so a live step is fresh from the moment it arrives.
-    for (const step of data.steps) addStep(step, data.first ? step.time : Date.now());
+    receiveSteps(JSON.parse(e.data));
     wakeLights();
   });
 }
