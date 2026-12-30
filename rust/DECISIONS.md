@@ -27,7 +27,7 @@ Consequences: no CSS; the look is rebuilt with egui's theming. Text layout, menu
 Status: accepted (2026-11-29)
 Context: a native window cannot host Svelte parts, so the port cannot swap one screen at a time
 inside the Tauri app.
-Decision: a new binary, `apps/native` (dawsu-native), grows screen by screen beside the Tauri
+Decision: a new binary, `apps/gui` (dawsu-native), grows screen by screen beside the Tauri
 app and uses the same Rust crates. The Tauri app keeps shipping until the native app covers every
 feature; then Yoge decides the cutover.
 Consequences: shared view logic that lives in `apps/tauri/src` today (scene snapshot, actions,

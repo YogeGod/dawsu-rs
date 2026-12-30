@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { startServer } from "./server.mjs";
 
 const temp = realpathSync.native(mkdtempSync(join(tmpdir(), "code-map-")));
@@ -100,7 +101,8 @@ before(async () => {
   write(repo, "crates/a/src/one.rs", "SECRET-CODE\ntwo\nthree\n");
   for (const path of ["crates/a/src/two.rs", "crates/a/src/alive.rs", "crates/a/src/tests.rs", "crates/a/src/foo_tests.rs",
     "crates/a/src/contests.rs", "crates/a/tests/x.rs", "crates/dawsu-test-support/src/lib.rs", "crates/dawsu-test-helper/src/lib.rs",
-    "apps/native/src/test_helper/mod.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
+    "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs", "tests/architecture/architecture.rs", "tests/architecture/busy_guard.rs",
+    "apps/gui/src/test_helper/mod.rs", "apps/gui/src/smoke_tests/menu.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
     write(repo, path, "a\nb\n");
   }
   write(repo, "tools/binary.js", Buffer.from([0, 1, 2, 0]));
@@ -129,6 +131,155 @@ after(async () => {
   rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+test("GUI, workbench and architecture paths highlight their own packages on the map", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TOP ="), html.indexOf("// ---- The view ----"));
+  const { nodeOf, isCrate } = runInNewContext(model + "\nbuild(data); ({ nodeOf, isCrate })", { data: page.map() });
+  const highlight = (path) => {
+    let node = nodeOf(path);
+    assert.equal(node.id, path);
+    while (node.parent && !isCrate(node)) node = node.parent;
+    return [node.id, node.count];
+  };
+  for (const path of ["apps/gui", "apps/gui/src/test_helper/mod.rs", "apps/gui/src/smoke_tests/menu.rs"])
+    assert.deepEqual(highlight(path), ["apps/gui", 2]);
+  for (const path of ["tests/ui-workbench", "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs"])
+    assert.deepEqual(highlight(path), ["tests/ui-workbench", 2]);
+  for (const path of ["tests/architecture", "tests/architecture/busy_guard.rs", "crates/dawsu-test-support/src/lib.rs"])
+    assert.deepEqual(highlight(path), ["crates/dawsu-test-support", 3]);
+});
+
+test("changes and retained test pulses resolve against each successive map", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TOP ="), html.indexOf("// ---- The view ----"));
+  const { build, nodeOf, light } = runInNewContext(model + "\n({ build, nodeOf, light })");
+  const old = ["apps/native", "apps/ui-workbench", "crates/dawsu-test-support/tests"];
+  const moved = ["apps/gui", "tests/ui-workbench", "tests/architecture"];
+  const paths = ([gui, bench, tests]) => [`${gui}/src/main.rs`, `${bench}/src/main.rs`, `${tests}/architecture.rs`, `${tests}/busy_guard.rs`];
+  const show = list => build({ ...page.map(), audit: [], files: [...list, "tools/a.mjs"].map(path => ({ path, lines: 1 })) });
+  for (const [from, to] of [[old, moved], [moved, old]]) {
+    show([...paths(from), ...paths(to)]);
+    for (const path of paths(from)) assert.equal(nodeOf(path).id, path);
+    const pulse = { task: "test", path: nodeOf(from[1]).id };
+    assert.equal(pulse.path, from[1]);
+    show([...paths(to), `${to[2]}/other.rs`]);
+    assert.equal(nodeOf(pulse.path).id, to[1]);
+    paths(from).forEach((path, i) => {
+      const change = { path: path.replaceAll("/", "\\"), time: 1 };
+      light(change);
+      assert.equal(nodeOf(paths(to)[i]).live, change);
+    });
+    assert.equal(nodeOf(`${from[0]}/src/main.rs/new.rs`).id, `${to[0]}/src`);
+    assert.equal(nodeOf(`${from[2]}/other.rs`).id, to[2]);
+    assert.notEqual(nodeOf(`${from[0]}-extra/src/main.rs`).id, paths(to)[0]);
+  }
+  for (const name of ["colour", "controls", "fit", "theme", "volume_bubble"]) {
+    const original = `apps/native/src/${name}.rs`, shared = `crates/dawsu-ui/src/${name}.rs`, desktop = `apps/gui/src/${name}.rs`;
+    show([original]);
+    assert.equal(nodeOf(shared).id, original);
+    show([desktop, shared]);
+    assert.equal(nodeOf(original).id, shared);
+    assert.equal(nodeOf(desktop).id, desktop);
+  }
+});
+
+function stepView(now = Date.now) {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TASKS ="), html.indexOf("function curve("));
+  return runInNewContext(model + "\n({ paths, receiveSteps })", { Date: { now } });
+}
+
+test("refreshing a map preserves the arrival time of a late test pulse", () => {
+  const { paths, receiveSteps } = stepView();
+  const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: Date.now() - 60_000 };
+  receiveSteps({ first: false, steps: [pulse] });
+  const seen = paths.get(1)[0].seen;
+  assert.ok(seen > pulse.time);
+  receiveSteps({ first: true, steps: [{ ...pulse, path: "tests/ui-workbench" }] });
+  assert.equal(paths.get(1).length, 1);
+  assert.equal(paths.get(1)[0].path, "tests/ui-workbench");
+  assert.equal(paths.get(1)[0].seen, seen);
+});
+
+test("a late test stays active across a refresh even when the server sorts it before an earlier read", () => {
+  for (const count of [1, 8]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: now - 9000 };
+    const reads = Array.from({ length: count }, (_, i) =>
+      ({ ...pulse, task: "read", path: `crates/a/src/${i}.rs`, time: now - 5000 + i }));
+    live.receiveSteps({ first: false, steps: reads });
+    now += 61_000;
+    live.receiveSteps({ first: false, steps: [pulse] });
+    const refresh = { first: true, steps: [{ ...pulse, path: "tests/ui-workbench" }, ...reads] };
+    now += 5;
+    live.receiveSteps(refresh);
+    const latest = live.paths.get(1).at(-1);
+    assert.equal(latest.path, "tests/ui-workbench");
+    assert.equal(now - latest.seen, 5);
+    const fresh = stepView(() => now);
+    fresh.receiveSteps(refresh);
+    assert.equal(fresh.paths.get(1).at(-1).seen, reads.at(-1).time);
+  }
+});
+
+test("a compound command keeps its step order and last eight paths when the map moves", () => {
+  for (const count of [1, 7]) {
+    const live = stepView(() => 100_000);
+    const read = { agent: 1, branch: "work", task: "read", path: "apps/native/src/main.rs", time: 95_000 };
+    const testStep = { ...read, task: "test", path: "apps/ui-workbench" };
+    const tail = Array.from({ length: count }, (_, i) => ({ ...read, path: `crates/a/src/${i}.rs` }));
+    live.receiveSteps({ first: false, steps: [read, testStep, ...tail] });
+    const moved = [{ ...read, path: "apps/gui/src/main.rs" }, { ...testStep, path: "tests/ui-workbench" }, ...tail];
+    live.receiveSteps({ first: true, steps: moved });
+    assert.deepEqual(Array.from(live.paths.get(1), step => step.path), moved.slice(-8).map(step => step.path));
+  }
+});
+
+test("separate reports in the same millisecond keep their own arrival positions", () => {
+  for (const [task, count] of [["search", 1], ["search", 7], ["edit", 7]]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const first = { agent: 1, branch: "work", task: "edit", path: "apps/native/src/main.rs", time: now };
+    const second = { ...first, path: "crates/a/src/b.rs", time: now + 1000 };
+    const delayed = Array.from({ length: count }, (_, i) => ({ ...first, task, path: `crates/a/src/${i}.rs` }));
+    live.receiveSteps({ first: false, steps: [first] });
+    now += 1000;
+    live.receiveSteps({ first: false, steps: [second] });
+    now += 60_000;
+    live.receiveSteps({ first: false, steps: delayed });
+    const moved = { ...first, path: "apps/gui/src/main.rs" };
+    const refresh = { first: true, steps: [moved, ...delayed, second] };
+    for (let i = 0; i < 2; i++) {
+      now += 5;
+      live.receiveSteps(refresh);
+      assert.deepEqual(Array.from(live.paths.get(1), step => step.path), [moved, second, ...delayed].slice(-8).map(step => step.path));
+      assert.equal(live.paths.get(1).at(-1).seen, 161_000);
+    }
+  }
+});
+
+test("the viewer keeps receipt times for the same 500 newest events as the server", () => {
+  for (const count of [499, 500, 501]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: now - 70_000 };
+    const reads = Array.from({ length: count }, (_, i) =>
+      ({ agent: 2, branch: "other", task: "read", path: `src/${i}.rs`, time: now - 80_000 + Math.floor(i / 10) }));
+    live.receiveSteps({ first: false, steps: [pulse] });
+    now += 2;
+    live.receiveSteps({ first: false, steps: reads });
+    now += 3;
+    const refresh = { first: true, steps: [...reads, { ...pulse, path: "tests/ui-workbench" }].slice(-500) };
+    live.receiveSteps(refresh);
+    assert.equal(live.paths.get(1).at(-1).seen, 100_000);
+    assert.equal(live.paths.get(2).at(-1).seen, 100_002);
+    const fresh = stepView(() => now);
+    fresh.receiveSteps(refresh);
+    assert.equal(fresh.paths.get(1).at(-1).seen, pulse.time);
+  }
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));
@@ -138,11 +289,16 @@ test("the map shows the code files of origin/main and follows it", async () => {
     "crates/a/src/alive.rs": "app 2",
     "crates/a/src/contests.rs": "app 2",
     "crates/dawsu-test-helper/src/lib.rs": "app 2",
-    "apps/native/src/test_helper/mod.rs": "app 2",
+    "apps/gui/src/test_helper/mod.rs": "app 2",
+    "apps/gui/src/smoke_tests/menu.rs": "test 2",
     "crates/a/src/tests.rs": "test 2",
     "crates/a/src/foo_tests.rs": "test 2",
     "crates/a/tests/x.rs": "test 2",
     "crates/dawsu-test-support/src/lib.rs": "test 2",
+    "tests/ui-workbench/src/main.rs": "app 2",
+    "tests/ui-workbench/tests/x.rs": "test 2",
+    "tests/architecture/architecture.rs": "test 2",
+    "tests/architecture/busy_guard.rs": "test 2",
     "tools/x.test.mjs": "test 2",
     "tools/make-test-build.ps1": "tool 2",
     "tools/git-hooks/pre-commit": "tool 2",

@@ -664,7 +664,7 @@ mod tests {
         let mut f = fixture("close-guard", HITS);
         assert!(!f.app.is_busy());
         f.app.refresh_sample_presets().unwrap();
-        // The window-close guard (apps/native/src/closing.rs) refuses while `is_busy()`.
+        // The window-close guard (apps/gui/src/closing.rs) refuses while `is_busy()`.
         assert!(f.app.is_busy(), "a preset job in flight must block closing");
         until(&mut f.app, "the preset job", |a| !a.sample_preset_job_running());
         assert!(!f.app.is_busy());

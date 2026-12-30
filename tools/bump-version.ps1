@@ -97,16 +97,16 @@ Write-Host "==> Windows PE ver: $NumericVersion"
     }
 ))
 
-# 1b. apps/native/Cargo.toml (inherits version.workspace = true, or updates explicit version if present)
-$NativeCargoPath = Join-Path $RepoRoot "apps\native\Cargo.toml"
+# 1b. apps/gui/Cargo.toml (inherits version.workspace = true, or updates explicit version if present)
+$NativeCargoPath = Join-Path $RepoRoot "apps\gui\Cargo.toml"
 if (Test-Path -LiteralPath $NativeCargoPath) {
     $nativeToml = [System.IO.File]::ReadAllText($NativeCargoPath)
     if ($nativeToml -match '(?m)^version\.workspace\s*=\s*true\b') {
-        Write-Host "Verified apps\native\Cargo.toml (inherits workspace version $CleanVersion)"
+        Write-Host "Verified apps\gui\Cargo.toml (inherits workspace version $CleanVersion)"
     } else {
-        [void](Update-FilePatterns -RelativePath "apps\native\Cargo.toml" -Rules @(
+        [void](Update-FilePatterns -RelativePath "apps\gui\Cargo.toml" -Rules @(
             @{
-                Label = "apps/native/Cargo.toml version"
+                Label = "apps/gui/Cargo.toml version"
                 Pattern = '(?m)^(\s*version\s*=\s*")[^"]+(")'
                 Replacement = "`${1}$CleanVersion`${2}"
             }
@@ -191,7 +191,7 @@ Write-Host ""
 Write-Host "==> Summary diff:"
 Push-Location $RepoRoot
 try {
-    & git diff --stat -- Cargo.toml Cargo.lock apps/native/Cargo.toml installer/dawsu.iss docs/PRODUCT.md docs/wiki/Reporting-Bugs.md .github/ISSUE_TEMPLATE/bug_report.yml
+    & git diff --stat -- Cargo.toml Cargo.lock apps/gui/Cargo.toml installer/dawsu.iss docs/PRODUCT.md docs/wiki/Reporting-Bugs.md .github/ISSUE_TEMPLATE/bug_report.yml
 } finally {
     Pop-Location
 }

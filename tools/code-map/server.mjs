@@ -14,12 +14,22 @@ import { dirname, join, posix, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { followLogs, realLogs, REMEMBER_MS } from "./activity.mjs";
+import { followLogs, realLogs, refreshPaths, REMEMBER_MS, SOURCE, sourceOf } from "./activity.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const GONE = "deleted";
+const pathKey = path => process.platform === "win32" ? path.toLowerCase() : path;
+// The original controls and theme moved to dawsu-ui. Their new desktop wrappers are separate files.
+const MOVES = [
+  ...["colour", "controls", "fit", "theme", "volume_bubble"].map(name =>
+    [`apps/native/src/${name}.rs`, `crates/dawsu-ui/src/${name}.rs`, false]),
+  ["apps/native", "apps/gui", true],
+  ["apps/ui-workbench", "tests/ui-workbench", true],
+  ...["", "/architecture.rs", "/busy_guard.rs"].map(suffix =>
+    ["crates/dawsu-test-support/tests" + suffix, "tests/architecture" + suffix, false]),
+].flatMap(([a, b, subtree]) => [[a, b, subtree], [b, a, subtree]]);
 // Git leaves one of these behind when it stops with changed files in the folder.
 const MARKERS = ["MERGE_HEAD", "AUTO_MERGE", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "SQUASH_MSG"];
 
@@ -32,6 +42,7 @@ const TEST = new RegExp([
 ].join("|"));
 
 function kindOf(path) {
+  path = path.replace(/^tests\/ui-workbench\//, "apps/ui-workbench/");
   if (TEST.test(path)) return "test";
   return /^(crates|apps|native)\//.test(path) ? "app" : "tool";
 }
@@ -171,10 +182,12 @@ export async function startServer({
   const changesText = (first, changes) => JSON.stringify({ first, watching: trees.size, changes });
 
   const recentSteps = () => steps.filter((step) => step.time > Date.now() - REMEMBER_MS).sort((a, b) => a.time - b.time).slice(-500);
+  const stepsText = () => JSON.stringify({ first: true, steps: recentSteps() });
   // An edit made by a script looks like reading in the log, so the agent that named the file last made it.
   // The log line often comes after the change, so only the times count.
-  function editOf({ branch, path, time }) {
-    const step = steps.findLast((other) => other.branch === branch && other.path === path && other.time <= time);
+  function editOf({ branch, time, [SOURCE]: source }) {
+    const step = steps.findLast((other) => other.branch === branch && other.time <= time && other[SOURCE] === source);
+    // Keep the log step's display path. It may name only a known parent folder.
     return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, task: "edit", time } : null;
   }
   function addSteps(more, changes = remembered) {
@@ -184,7 +197,11 @@ export async function startServer({
       const edit = editOf(change);
       if (!edit) continue;
       const later = more.findIndex((step) => step.time > edit.time);
-      more.splice(later < 0 ? more.length : later, 0, edit);
+      // Out-of-order logs can put a tied read after a later step. Keep ties ahead of the edit, as in replay.
+      const tail = later < 0 ? [] : more.splice(later);
+      for (const step of tail) if (step.time === edit.time) more.push(step);
+      more.push(edit);
+      for (const step of tail) if (step.time !== edit.time) more.push(step);
       steps.push(edit);
       steps = recentSteps();
     }
@@ -225,7 +242,19 @@ export async function startServer({
     }
     const known = new Map(); // every file and folder on the map, for the paths of the agents
     for (const { path } of files) {
-      for (let part = path; part !== "."; part = posix.dirname(part)) known.set(process.platform === "win32" ? part.toLowerCase() : part, part);
+      for (let part = path; part !== "."; part = posix.dirname(part)) {
+        const key = pathKey(part);
+        known.set(key, part); // Real paths always win over aliases.
+        if (part !== path) known.set(key + "/", part); // Only folders qualify as ancestors.
+        for (const [from, to, subtree] of MOVES) {
+          if (key !== from && !(subtree && key.startsWith(from + "/"))) continue;
+          const alias = to + key.slice(from.length);
+          // Prefer the actual path, then a specific file move, then a directory move.
+          const existing = known.get(alias);
+          if (!existing || (!subtree && pathKey(existing) !== alias)) known.set(alias, part);
+          if (part !== path && !known.has(alias + "/")) known.set(alias + "/", part);
+        }
+      }
     }
     main = { commit, ids, files, known, time: time * 1000 };
   }
@@ -300,7 +329,7 @@ export async function startServer({
       tree.last = now;
       tree.failed = false;
       if (paths.length) {
-        const changes = paths.map((path) => ({ branch: now.branch, path, time: Date.now() }));
+        const changes = paths.map((path) => ({ branch: now.branch, path, time: Date.now(), [SOURCE]: sourceOf(tree, path) }));
         remembered = [...remembered, ...changes].slice(-200);
         sendAll("changes", changesText(false, changes));
         addSteps([], changes);
@@ -394,8 +423,9 @@ export async function startServer({
       if (!main.files) return;
       const { time, files } = main;
       const onMap = new Set(files.map((file) => file.path));
-      mapText = JSON.stringify({ main: time, files, audit: auditCounts(audit, onMap) });
+      mapText = JSON.stringify({ main: time, files, moves: MOVES, audit: auditCounts(audit, onMap) });
       sendAll("map", mapText);
+      if (refreshPaths(steps, main.known)) sendAll("steps", stepsText());
     });
     for (const tree of trees.values()) if (tree.failed) trigger(tree);
   }
@@ -447,7 +477,7 @@ export async function startServer({
     answer.on("close", () => visitors.delete(answer));
     send(answer, "map", mapText);
     send(answer, "changes", changesText(true, remembered));
-    if (logs.length) send(answer, "steps", JSON.stringify({ first: true, steps: recentSteps() }));
+    if (logs.length) send(answer, "steps", stepsText());
     visitors.add(answer);
   });
 

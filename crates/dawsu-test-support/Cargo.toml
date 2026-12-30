@@ -12,3 +12,11 @@ dawsu-foundation = { path = "../dawsu-foundation" }
 # Test-only: reads the lazer oracle's JSON (ADR 0040). No shipped crate depends on it.
 # float_roundtrip: exact float parsing; without it a value can come back one bit off.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[[test]]
+name = "architecture"
+path = "../../tests/architecture/architecture.rs"
+
+[[test]]
+name = "busy_guard"
+path = "../../tests/architecture/busy_guard.rs"

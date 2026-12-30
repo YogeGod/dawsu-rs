@@ -4,7 +4,7 @@
 
 ## Platform
 
-Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over a Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host` on Windows). Windows (x64) is built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; GitHub Actions also tests and packages Linux (`x64`, without third-party VST3 hosting). macOS builds are paused; the last ones are in 2.1. Checks on real Linux and macOS computers are open.
+Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over a Rust workspace (`crates/`, plus `apps/gui` and `tests/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host` on Windows). Windows (x64) is built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; GitHub Actions also tests and packages Linux (`x64`, without third-party VST3 hosting). macOS builds are paused; the last ones are in 2.1. Checks on real Linux and macOS computers are open.
 
 ## Users
 
@@ -31,7 +31,7 @@ Still open:
 ## Stack
 
 - **Workspace crates (`crates/`):** listed by layer in [code-tour.md](code-tour.md#the-crates-from-the-bottom-up). `dawsu-test-support` is for tests only and never shipped; `dawsu-test-helper` (the [GUI Test Helper](wiki/GUI-Test-Helper.md)) is in test and beta builds.
-- **Desktop apps (`apps/` — 2 binaries) & sidecar:** `apps/native` (`dawsu-native`, pure-Rust `eframe`/`egui` `0.37.0`, `rfd`, `image`, O(1) `ViewStateToken` + direct `SceneSnapshot`), `apps/ui-workbench` (zero-audio visual fixture harness), and `native/vst3-host` (C++17 VST3 sidecar built against Steinberg VST 3 SDK).
+- **Desktop app, UI workbench & sidecar:** `apps/gui` (`dawsu-native`, pure-Rust `eframe`/`egui` `0.37.0`, `rfd`, `image`, O(1) `ViewStateToken` + direct `SceneSnapshot`), `tests/ui-workbench` (zero-audio visual fixture harness), and `native/vst3-host` (C++17 VST3 sidecar built against Steinberg VST 3 SDK).
 - **Oracles:** `tools/lazer-oracle` pinning osu!lazer (`ppy.osu.Game` `2026.1026.0`, `.NET 10`) as the behavioural reference, and `tools/mv-oracle` for Mapset Verifier checks.
 
 ## Operating Context
@@ -47,4 +47,4 @@ Repository rules and architecture invariants live in [AGENTS.md](../AGENTS.md), 
 
 ## Evidence on Hand
 
-One-command verification gate (`node tools/verify-handoff.mjs`) runs `cargo fmt --all -- --check`, zero-warning Clippy (`cargo clippy --workspace --all-targets --locked -- -D warnings`), full workspace tests (`cargo test --workspace --locked`, including 51 headless `egui_kittest` smoke modules in `apps/native/src/smoke_tests/`), `dawsu-native` builds (default and `--no-default-features`), and Node tool tests, complemented by multi-platform CI (`checks.yml`, `release.yml`) and pinned `tools/lazer-oracle` fixtures. Real OS window, picker, audio output, third-party VST3/MIDI hardware, and physical macOS/Linux runtime checks remain tracked separately as manual checks and are not claimed by automated tests.
+One-command verification gate (`node tools/verify-handoff.mjs`) runs `cargo fmt --all -- --check`, zero-warning Clippy (`cargo clippy --workspace --all-targets --locked -- -D warnings`), full workspace tests (`cargo test --workspace --locked`, including 51 headless `egui_kittest` smoke modules in `apps/gui/src/smoke_tests/`), `dawsu-native` builds (default and `--no-default-features`), and Node tool tests, complemented by multi-platform CI (`checks.yml`, `release.yml`) and pinned `tools/lazer-oracle` fixtures. Real OS window, picker, audio output, third-party VST3/MIDI hardware, and physical macOS/Linux runtime checks remain tracked separately as manual checks and are not claimed by automated tests.

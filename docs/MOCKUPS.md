@@ -4,7 +4,7 @@ The mockup gallery renders the real dawsu! window (`Native::draw_ui`) headless i
 A mockup can also draw new UI on top of the real app with the real colors (`theme::palette()`).
 Use it to put a picture in a plan that matches what will ship.
 
-The code is in `apps/native/src/mockups/` and is test-only (`#[cfg(test)]`): no release build has it.
+The code is in `apps/gui/src/mockups/` and is test-only (`#[cfg(test)]`): no release build has it.
 
 ## Run it
 
@@ -23,7 +23,7 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
 
 ## Add a mockup (5 steps)
 
-1. In `apps/native/src/mockups/examples.rs`, add
+1. In `apps/gui/src/mockups/examples.rs`, add
    `pub(crate) const MY_THING: Mockup = Mockup { name: "my-thing", size: SIZE, setup: my_thing, overlay: None };`
    and add `&MY_THING` to `ALL`. `name` is the kebab-case PNG file name and `DAWSU_MOCKUP` value;
    `SIZE` is 1600x900.
@@ -34,7 +34,7 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
    `fn(&mut egui::Ui, &Native)` that runs after the app every frame. Call
    `examples::overlay_area(ui, "id", rect, |ui| ...)` (`rect` in PNG pixels) and use `theme::palette()` colors and
    `theme::semibold` fonts. Leave `overlay: None` to show the app as it is.
-4. In `apps/native/src/mockups/mod.rs`, add
+4. In `apps/gui/src/mockups/mod.rs`, add
    `#[test] #[ignore = "makes a picture, checks nothing"] fn render_mockup_my_thing() { render_to_gallery(&examples::MY_THING); }`.
    The `render_` name keeps it in the serialized nextest `gpu` group.
 5. Run `DAWSU_MOCKUP=my-thing cargo test -p dawsu-native --lib mockups -- --ignored --nocapture` and open

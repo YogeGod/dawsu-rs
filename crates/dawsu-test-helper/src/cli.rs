@@ -259,7 +259,7 @@ fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
         Some("build") => {
             let repo = args.get("--repo").ok_or_else(|| usage("checklist build needs --repo".into()))?;
             let runs = args.get("--runs").map(std::path::Path::new);
-            // The same rule as `apps/native/build.rs` for the id the app shows.
+            // The same rule as `apps/gui/build.rs` for the id the app shows.
             if let Some(id) = args.get("--build")
                 && (id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
             {
@@ -286,13 +286,13 @@ fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
     }
 }
 
-/// The app's fonts (`apps/native/assets/fonts/`, as `theme::apply` embeds them), for the
+/// The app's fonts (`apps/gui/assets/fonts/`, as `theme::apply` embeds them), for the
 /// `@font-face` rules of `tokens-css`.
 const FONTS: [(&str, &[u8]); 4] = [
-    ("Lato-Regular.ttf", include_bytes!("../../../apps/native/assets/fonts/Lato-Regular.ttf")),
-    ("Lato-Semibold.ttf", include_bytes!("../../../apps/native/assets/fonts/Lato-Semibold.ttf")),
-    ("Inter-Variable.ttf", include_bytes!("../../../apps/native/assets/fonts/Inter-Variable.ttf")),
-    ("RobotoMono-Regular.ttf", include_bytes!("../../../apps/native/assets/fonts/RobotoMono-Regular.ttf")),
+    ("Lato-Regular.ttf", include_bytes!("../../../apps/gui/assets/fonts/Lato-Regular.ttf")),
+    ("Lato-Semibold.ttf", include_bytes!("../../../apps/gui/assets/fonts/Lato-Semibold.ttf")),
+    ("Inter-Variable.ttf", include_bytes!("../../../apps/gui/assets/fonts/Inter-Variable.ttf")),
+    ("RobotoMono-Regular.ttf", include_bytes!("../../../apps/gui/assets/fonts/RobotoMono-Regular.ttf")),
 ];
 
 /// `tokens-css`: `design-tokens.json` (written by the test build) to `dawsu-tokens.css`. The CSS

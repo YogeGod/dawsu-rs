@@ -194,7 +194,7 @@
     "allowedEnvironment": []
   },
   "architectureRules": [
-    "dawsu-audio and dawsu-osu-format never depend on dawsu-native (ADR 0024); domain logic lives in crates/, apps/native is egui rendering and input only."
+    "dawsu-audio and dawsu-osu-format never depend on dawsu-native (ADR 0024); domain logic lives in crates/, apps/gui is egui rendering and input only."
   ],
   "_areas": "Areas of the product for the plan register (ravenseat plan areas creates them). Projects with no area need no entry: they show as without-area. Old names, still read: modules and projectModuleSuggestion.",
   "areas": [

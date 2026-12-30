@@ -62,6 +62,22 @@ const CALLS = {
 };
 
 const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+// JSON skips symbol keys, while spreading a step into an inferred edit preserves them.
+export const SOURCE = Symbol("source");
+export const sourceOf = (tree, rest) => `${tree.folder}\0${fold(rest)}`;
+
+/** A move can split a single box into two. Only use names from the new map or the old safe display path. */
+export function refreshPaths(steps, known) {
+  let changed = false;
+  for (const step of steps) {
+    const path = known.get(step[SOURCE].split("\0")[1]);
+    if (!path || path === step.path) continue;
+    step.path = path;
+    changed = true;
+  }
+  return changed;
+}
+
 /** One way to write a path: C:/x/y, also for C:\x\y, /c/x/y and file:///C:/x/y. */
 function tidy(path) {
   if (path.startsWith("file://")) path = fileURLToPath(path);
@@ -119,8 +135,12 @@ export function followLogs(logs, { trees, known, branch, report }) {
     log.dir = at.tree.folder;
     let { rest } = at;
     // A new file, or one that is no code, counts for the deepest folder that is on the map.
-    if (task !== "search") while (rest && !known().has(fold(rest))) rest = rest.replace(/\/?[^/]*$/, "");
-    return [{ task, tree: at.tree, path: known().get(fold(rest)) }];
+    let path = known().get(fold(rest));
+    while (!path && task !== "search" && rest.includes("/")) {
+      rest = posix.dirname(rest);
+      path = known().get(fold(rest) + "/");
+    }
+    return [{ task, ...at, path }];
   }
 
   function stepsOfCommand(log, command) {
@@ -128,14 +148,17 @@ export function followLogs(logs, { trees, known, branch, report }) {
     for (const { verb, task, words } of partsOf(command)) {
       const add = (at) => {
         const path = at && known().get(fold(at.rest));
-        if (path) steps.push({ task, tree: at.tree, path });
+        if (path) steps.push({ task, ...at, path });
         return path;
       };
       words.forEach((word, i) => {
         if (verb === "cargo" && /^(-p|--package)$/.test(words[i - 1])) {
           const at = locate(log.dir);
           const name = word.replace(/["']/g, "");
-          if (at) [`crates/${name}`, `apps/${name}`, `apps/${name.replace(/^dawsu-/, "")}`].some((rest) => add({ ...at, rest }));
+          const candidates = [`crates/${name}`, `apps/${name}`, `apps/${name.replace(/^dawsu-/, "")}`];
+          if (name === "dawsu-native") candidates.unshift("apps/gui");
+          if (name === "dawsu-ui-workbench") candidates.unshift("tests/ui-workbench");
+          if (at) candidates.some((rest) => add({ ...at, rest }));
           return;
         }
         for (const piece of pathsIn(word)) {
@@ -157,7 +180,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
         }
       });
     }
-    const name = (step) => `${step.task} ${step.tree.folder} ${step.path}`;
+    const name = (step) => `${step.task} ${sourceOf(step.tree, step.rest)}`;
     return steps.filter((step, i) => steps.findIndex((other) => name(other) === name(step)) === i).slice(0, 10);
   }
 
@@ -178,9 +201,9 @@ export function followLogs(logs, { trees, known, branch, report }) {
         }
       });
     if (!locate(log.dir)) log.dir = last;
-    return steps.filter((step) => step.path).map(({ task, tree, path }) => {
+    return steps.filter((step) => step.path).map(({ task, tree, rest, path }) => {
       log.agent ??= (agents += 1);
-      return { agent: log.agent, branch: branch(tree), task, path, time };
+      return { agent: log.agent, branch: branch(tree), task, path, time, [SOURCE]: sourceOf(tree, rest) };
     });
   }
 

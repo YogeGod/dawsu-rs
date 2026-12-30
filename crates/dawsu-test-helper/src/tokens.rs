@@ -1,7 +1,7 @@
 //! Design tokens for UI mockups (plan 3.7): `design-tokens.json` and the CSS made from it.
 //!
 //! The test build writes `design-tokens.json` into the helper folder when the helper starts
-//! (`apps/native/src/test_helper/tokens.rs`): the default palette (`theme::DARK`, used by mockups,
+//! (`apps/gui/src/test_helper/tokens.rs`): the default palette (`theme::DARK`, used by mockups,
 //! owner decision), the live palette (for reference), the widget colours of each state, text
 //! sizes, spacing, radii and fonts. `dawsu-helper tokens-css` turns it into `dawsu-tokens.css`:
 //! CSS variables from the default palette plus `@font-face` rules with the fonts as base64
@@ -79,7 +79,7 @@ pub struct ModalTokens {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FontToken {
     pub family: String,
-    /// The file name in `apps/native/assets/fonts/`.
+    /// The file name in `apps/gui/assets/fonts/`.
     pub file: String,
     pub weights: Vec<u16>,
     /// `proportional` (UI text) or `monospace` (numbers, times) or `fallback` (symbols).

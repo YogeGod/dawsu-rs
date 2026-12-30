@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Packages a macOS `.app` bundle (`dawsu!.app`) and compressed `.tar.gz` archive.
-# Builds `AppIcon.icns` from `apps/native/icons/icon.png` via `sips` + `iconutil`.
+# Builds `AppIcon.icns` from `apps/gui/icons/icon.png` via `sips` + `iconutil`.
 
 usage() {
   cat <<'EOF'
@@ -104,7 +104,7 @@ if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$BINARY"; then
   exit 1
 fi
 
-ICON_PNG="$REPO_ROOT/apps/native/icons/icon.png"
+ICON_PNG="$REPO_ROOT/apps/gui/icons/icon.png"
 if [ ! -f "$ICON_PNG" ]; then
   echo "App icon PNG not found at $ICON_PNG" >&2
   exit 1

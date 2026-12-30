@@ -113,11 +113,12 @@ const MODES = [
 let mode = MODES[0], hasAudit = false;
 
 // ---- Files and folders ----
-const TOP = /^(crates|apps|native)\/[^/]+\//;
-let root, groups, files = new Map();
+const TOP = /^(?:(crates|apps|native)\/[^/]+|tests\/ui-workbench)\//;
+let root, groups, moves, files = new Map();
 const latest = new Map(); // path -> its newest live change
 
 function build(data) {
+  moves = data.moves ?? [];
   groups = new Map(); files = new Map();
   const group = (parent, id, name) => {
     let g = groups.get(id);
@@ -127,8 +128,18 @@ function build(data) {
   root = group(null, "", "All code");
   for (const f of data.files) {
     const dirs = f.path.split("/"), name = dirs.pop(), top = dirs.slice(0, 2).join("/"), inCrate = TOP.test(f.path);
-    let parent = inCrate ? group(root, top, dirs[0] === "crates" ? dirs[1].replace(/^dawsu-/, "") : top) : group(root, "*", "Tools and scripts");
-    for (let i = inCrate ? 2 : 0; i < dirs.length; i++) parent = group(parent, dirs.slice(0, i + 1).join("/"), dirs[i]);
+    let parent, start;
+    if (top === "tests/architecture") {
+      parent = group(root, "crates/dawsu-test-support", "test-support");
+      start = 1; // Keep the real tests/architecture folder under its Cargo package.
+    } else if (inCrate) {
+      parent = group(root, top, dirs[0] === "crates" ? dirs[1].replace(/^dawsu-/, "") : top);
+      start = 2;
+    } else {
+      parent = group(root, "*", "Tools and scripts");
+      start = 0;
+    }
+    for (let i = start; i < dirs.length; i++) parent = group(parent, dirs.slice(0, i + 1).join("/"), dirs[i]);
     const file = { ...f, id: f.path, name, parent, size: Math.max(1, f.lines) };
     files.set(f.path, file); parent.kids.push(file);
     for (let g = parent; g; g = g.parent) { g.lines += f.lines; g.size += file.size; g.count++; }
@@ -138,8 +149,18 @@ function build(data) {
 }
 // The box of a file or folder. A file that is not on the map yet belongs to its deepest folder that is.
 function nodeOf(path) {
-  if (files.has(path)) return files.get(path);
-  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) if (groups.has(path.slice(0, i))) return groups.get(path.slice(0, i));
+  path = path.replaceAll("\\", "/");
+  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) {
+    const part = path.slice(0, i);
+    const find = id => (i === path.length && files.get(id)) || groups.get(id);
+    const exact = find(part);
+    if (exact) return exact;
+    for (const [from, to, subtree] of moves) {
+      if (part !== from && !(subtree && part.startsWith(from + "/"))) continue;
+      const other = find(to + part.slice(from.length));
+      if (other) return other;
+    }
+  }
   return !TOP.test(path) && !/^(crates|apps|native)$/.test(path) && groups.get("*") || root;
 }
 function light(change) { const node = nodeOf(change.path); if (!(node.live?.time > change.time)) node.live = change; }
@@ -332,6 +353,36 @@ function addStep(step, seen) {
   if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) Object.assign(last, step, { seen }); } else steps.push({ ...step, seen });
   paths.set(step.agent, steps.slice(-8));
 }
+// Remember arrivals before the display combines adjacent paths and keeps just eight steps.
+let arrivals = [];
+function receiveSteps({ first, steps }) {
+  const batch = steps.map(step => ({
+    step, seen: first ? step.time : Date.now(), index: -1,
+    key: JSON.stringify([step.agent, step.time, step.task, step.branch]),
+  }));
+  if (first) {
+    // A refresh can rename paths. Match each occurrence once, starting with the most recent.
+    for (let i = batch.length - 1; i >= 0; i--) {
+      const item = batch[i];
+      item.index = arrivals.findLastIndex(prior => prior?.key === item.key);
+      if (item.index < 0) continue;
+      item.seen = arrivals[item.index].seen;
+      arrivals[item.index] = null;
+    }
+    arrivals.length = 0;
+    paths.clear();
+    batch.sort((a, b) => a.seen - b.seen || a.index - b.index);
+  }
+  for (const { step, key, seen } of batch) {
+    arrivals.push({ key, seen, time: step.time });
+    addStep(step, seen);
+  }
+  if (arrivals.length > 500) {
+    // Keep the server's newest event timestamps, but preserve receipt order among the survivors.
+    const newest = new Set([...arrivals].sort((a, b) => a.time - b.time).slice(-500));
+    arrivals = arrivals.filter(item => newest.has(item));
+  }
+}
 function curve(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
   return long < 2 ? null : { a, b, c: { x: (a.x + b.x) / 2 - dy * bend, y: (a.y + b.y) / 2 + dx * bend } };
@@ -505,10 +556,7 @@ function connect() {
     markNew(); hover();
   });
   events.addEventListener("steps", e => {
-    const data = JSON.parse(e.data);
-    if (data.first) paths.clear();
-    // Some agents report late, so a live step is fresh from the moment it arrives.
-    for (const step of data.steps) addStep(step, data.first ? step.time : Date.now());
+    receiveSteps(JSON.parse(e.data));
     wakeLights();
   });
 }

@@ -3,7 +3,7 @@
 //
 // Usage: node tools/verify-handoff.mjs [--auto] [--ui-only] [--with-everyday] [--nextest | --no-nextest] [--help]
 //
-// Checks (the editor is the native egui app, apps/native, since the W5-3 cutover):
+// Checks (the editor is the native egui app, apps/gui, since the W5-3 cutover):
 //   1. Git working tree cleanliness (warns if dirty)
 //   1b. cargo fmt --all -- --check (also runs under --auto when no Rust file changed; skipped with --ui-only)
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -16,7 +16,7 @@
 //       and the helper's own tests in dawsu-native with it (the GUI Test Helper, test builds only;
 //       the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
-//      With --auto and changes inside crates/ and apps/ only, the slow steps shrink to what the change
+//      With --auto and changes confined to workspace packages, the slow steps shrink to what the change
 //      can break: step 3 tests the changed crates, every crate that uses them, and dawsu-test-support
 //      (its tests scan the whole workspace); step 4 is left out (Clippy and 4b already type-check the
 //      editor); the 4d tests run only when helper code changed. GitHub's checks.yml always runs every
@@ -60,7 +60,7 @@ export function isRustAffectingPath(filePath) {
   if (normalized.startsWith(".cargo/")) return true;
   if (
     // Tests read or embed all kinds of files here: icons, sounds, CSV cases, the VST3 host source.
-    (/^(?:crates|apps|native)\//.test(normalized) && !normalized.endsWith(".md")) ||
+    (/^(?:crates|apps|native|tests\/ui-workbench)\//.test(normalized) && !normalized.endsWith(".md")) ||
     normalized === MOCKUP_TEMPLATE ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
     isReleaseFile(normalized) ||
@@ -71,7 +71,7 @@ export function isRustAffectingPath(filePath) {
   return normalized.startsWith("tests/fixtures/") && !normalized.endsWith(".md");
 }
 
-// The builds without default features (step 4b). The workspace check alone is not enough: apps/ui-workbench
+// The builds without default features (step 4b). The workspace check alone is not enough: tests/ui-workbench
 // turns on dawsu-application's defaults, so only the dawsu-native check compiles the editor without
 // osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/).
 export const FEATURE_OFF_CHECKS = [
@@ -125,10 +125,15 @@ export function autoSkipsRustChecks(changedPaths) {
   return changedPaths.length > 0 && !changedPaths.some(isRustAffectingPath);
 }
 
+const packageDir = /^(?:(?:crates|apps)\/[^/]+|tests\/ui-workbench)(?=\/)/;
+const architectureTest = /^tests\/architecture\/[^/]+\.rs$/;
+
 // Test code only: a change here cannot break another crate.
 export function isTestOnlyPath(filePath) {
-  const inCrate = String(filePath).replaceAll("\\", "/").match(/^(?:crates|apps)\/[^/]+\/(.+\.rs)$/)?.[1];
-  return Boolean(inCrate) && /(?:^|\/)(?:smoke_)?tests\/|(?:^|[/_])tests\.rs$/.test(inCrate);
+  const path = String(filePath).replaceAll("\\", "/");
+  if (architectureTest.test(path)) return true;
+  const dir = path.match(packageDir)?.[0];
+  return Boolean(dir) && path.endsWith(".rs") && /(?:^|\/)(?:smoke_)?tests\/|(?:^|[/_])tests\.rs$/.test(path.slice(dir.length));
 }
 
 // The crates whose tests a change can break, or null for "test everything".
@@ -153,10 +158,10 @@ export function affectedPackages(changedPaths, packages) {
   for (const changed of changedPaths) {
     const path = String(changed).replaceAll("\\", "/");
     // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
-    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/native/assets/fonts/")) return null;
-    const dir = path.match(/^(?:crates|apps)\/[^/]+(?=\/)/)?.[0];
+    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/gui/assets/fonts/")) return null;
+    const dir = path.match(packageDir)?.[0];
     // The updater's tests read dawsu.iss as well.
-    if (isReleaseFile(path) && path !== "installer/dawsu.iss") {
+    if (architectureTest.test(path) || (isReleaseFile(path) && path !== "installer/dawsu.iss")) {
       affected.add("dawsu-test-support");
       continue;
     }
@@ -179,7 +184,7 @@ export function touchesTestHelper(changedPaths, readText) {
   return changedPaths.some(changed => {
     const path = String(changed).replaceAll("\\", "/");
     if (path.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
-    return /^(?:apps\/native|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
+    return /^(?:apps\/gui|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
   });
 }
 
@@ -596,12 +601,12 @@ async function main() {
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
-  // via egui_kittest (apps/native/src/smoke_tests/); OS window/audio/picker flows use the
+  // via egui_kittest (apps/gui/src/smoke_tests/); OS window/audio/picker flows use the
   // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/native/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/gui/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 

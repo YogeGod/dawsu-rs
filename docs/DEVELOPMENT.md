@@ -8,8 +8,8 @@ If you are an osu! mapper looking to download and use dawsu!, see [README.md](..
 
 New to the code? Start with the [code tour](code-tour.md): what happens when you draw a hit, and which file to open for what.
 
-- **Rust workspace (`crates/` — 23 crates):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, and GitHub release auto-updates live in the 23 crates under `crates/` (see [Cargo.toml](../Cargo.toml)).
-- **Desktop app (`apps/native/` — `dawsu-native`):** pure-Rust desktop GUI built with `eframe`/`egui` (`0.37.0`, `wgpu`) using O(1) `ViewStateToken` snapshots (`apps/native/Cargo.toml`). `apps/ui-workbench/` provides a lightweight visual fixture harness.
+- **Rust workspace (`crates/`):** beatmap parsing and byte-preserving `.osu`/`.osb` writes, timing, snapping, undo/redo, compile/decompile, audio playback and time-stretching, stem separation, SoundFont/SFZ keysounding, export, GitHub release auto-updates, and shared UI controls live under `crates/` (see [Cargo.toml](../Cargo.toml)).
+- **Desktop app (`apps/gui/` — `dawsu-native`):** pure-Rust desktop GUI built with `eframe`/`egui` (`0.37.0`, `wgpu`) using O(1) `ViewStateToken` snapshots (`apps/gui/Cargo.toml`). `tests/ui-workbench/` provides a lightweight visual fixture harness.
 - **Native VST3 sidecar (`native/vst3-host/` — Windows-only for now):** out-of-process C++17 VST3 host executable (`dawsu_vst3_host.exe`) built via CMake against the Steinberg VST 3 SDK (`v3.8.1_build_84`). On macOS and Linux, core `dawsu-native` builds and runs cleanly without `dawsu_vst3_host` (`Vst3Manager::is_sidecar_available()` returns `false`, built-in audio preview and pure-Rust `.sf2`/`.sfz` instruments stay available).
 - **Oracles (`tools/lazer-oracle/`, `tools/mv-oracle/`):** `.NET 10` C# oracle referencing osu!lazer (`ppy.osu.Game`) for timing/slider/combo/audio parity, and the Mapset Verifier oracle tooling.
 
@@ -62,7 +62,7 @@ All line endings in the repo must be LF (`\n`). Run the one-command verification
 node tools/verify-handoff.mjs --auto
 ```
 
-`--auto` tests only the crates your change can break; GitHub runs every step in full on the pull request. Leave out `--auto` to check everything. `cargo-nextest` is used when it is installed. Explicit workspace commands:
+`--auto` tests only the crates your change can break. Leave out `--auto` to run the full suite locally. The verifier uses `cargo-nextest` when installed.
 
 ```sh
 cargo fmt --all -- --check
@@ -82,22 +82,21 @@ cargo build --release -p dawsu-native --locked
 cargo run -p dawsu-native --locked -- "path/to/a/copied-difficulty.osu"
 ```
 
-Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/native/src/smoke_tests/`). Set `DAWSU_SHOTS=1` to retake `docs/screenshots/*.png` via `cargo test -p dawsu-native --lib zz_screenshot_capture -- --ignored`.
+Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/gui/src/smoke_tests/`). Set `DAWSU_SHOTS=1` to retake `docs/screenshots/*.png` via `cargo test -p dawsu-native --lib zz_screenshot_capture -- --ignored`.
 
 ## Platform Notes & Packaging
 
-- **Windows local setup:** `tools/setup-worktree.ps1` configures optional Drive E temp/build caches. `apps/native/build.rs` embeds `apps/native/icons/icon.ico` into `dawsu-native.exe` on Windows targets.
+- **Windows local setup:** `tools/setup-worktree.ps1` configures optional Drive E temp/build caches. `apps/gui/build.rs` embeds `apps/gui/icons/icon.ico` into `dawsu-native.exe` on Windows targets.
 - **Local ASIO build on Windows:** pass `--features dawsu-application/asio-local` with `-p dawsu-native`, with `CPAL_ASIO_DIR` set to the Steinberg ASIO SDK, inside an MSVC x64 environment (never used in public releases without matching licence compliance).
 - **Windows release packaging (`tools/package-release.ps1`):** stages `dawsu-native.exe` as `dawsu.exe`, optional `dawsu_vst3_host.exe`, `LICENSE`, and docs in one flat folder, then produces `-portable.zip`, `-setup.exe` (via Inno Setup), and `SHA256SUMS.txt` under `dist/release/`.
-- **macOS release packaging (`tools/package-macos.sh`):** stages `dawsu!.app` (`Contents/MacOS/dawsu`, `Info.plist`, `AppIcon.icns` generated from `apps/native/icons/icon.png` via `sips` + `iconutil`, ad-hoc `codesign`) and docs into `dawsu-v<version>-macos-<arch>.tar.gz`. Distributed `.app` bundles are currently unnotarized, and in-app updates open the GitHub Releases page rather than self-replacing `.app`.
+- **macOS release packaging (`tools/package-macos.sh`):** stages `dawsu!.app` (`Contents/MacOS/dawsu`, `Info.plist`, `AppIcon.icns` generated from `apps/gui/icons/icon.png` via `sips` + `iconutil`, ad-hoc `codesign`) and docs into `dawsu-v<version>-macos-<arch>.tar.gz`. Distributed `.app` bundles are currently unnotarized, and in-app updates open the GitHub Releases page rather than self-replacing `.app`.
 - **Linux release packaging (`tools/package-linux.sh`):** stages `bin/dawsu.bin`, `dawsu.png`, the scripts in `tools/package-linux/` (`dawsu`, `dawsu-install.sh`, `dawsu-create-desktop.sh`), and docs into `dawsu-v<version>-linux-<arch>.tar.gz`. In-app updates open the GitHub Releases page.
 
 ## Developer Tools & CI Workflows
 
 - **Demo mapset (`tools/make-demo-mapset.mjs`):** generates a licence-free 2-difficulty synthetic mapset for QA and screenshots.
 - **osu!lazer oracle (`tools/lazer-oracle/`):** run `dotnet run -c Release --project tools/lazer-oracle -- tests/fixtures/lazer-oracle tests/fixtures/save-pack tests/fixtures/oracle-cases` when format/timing fixtures change (see [tools/lazer-oracle/README.md](../tools/lazer-oracle/README.md)).
-- [checks.yml](../.github/workflows/checks.yml) — runs formatting (`rustfmt`), Clippy (`-D warnings`), `cargo nextest run --workspace --locked`, `cargo build -p dawsu-native --profile test --locked`, `--no-default-features` checks, and Node tool tests on Windows and Linux (macOS is paused) on PRs touching non-Markdown files and on pushes to `main`.
+- [checks.yml](../.github/workflows/checks.yml) builds the app once on Windows and once on Linux for pull requests and pushes to `main`. Both jobs run `cargo build -p dawsu-native --profile test --locked`. Native C and C++ dependencies use `clang-cl` on Windows and `clang` and `clang++` on Linux. The test profile sets compiler options. Tests, formatting and lint checks run locally.
+  Each successful job keeps its app download in GitHub Actions for seven days. The Windows ZIP omits the VST3 host and installer. The Linux tarball contains the standard x64 build. Use the release packages for distribution.
 - [release.yml](../.github/workflows/release.yml) checks the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) and makes two Linux x64 packages on `v*` tags or manual dispatch. The standard package (`dawsu-linux-x64`) uses Ubuntu 22.04 for glibc 2.35 compatibility. The native PipeWire package (`dawsu-linux-x64-pipewire`) uses Ubuntu 24.04. Each Linux job starts the installed program on a virtual screen and keeps the package and a screenshot. The workflow publishes nothing. Windows release files are made with `tools/package-release.ps1`.
-- [application-size.yml](../.github/workflows/application-size.yml) — runs `tools/report-application-loc.rs` on changes to `crates/dawsu-application/src/**`.
-- [security-check.yml](../.github/workflows/security-check.yml) — compares `Cargo.lock` with the public list of known security problems (RustSec). It warns on PRs that change `Cargo.lock` and fails in its weekly run.
 - Outside GitHub actions are locked to an exact commit, with the version in a comment. To update one, change both; `tools/verify-handoff.test.mjs` checks the form.

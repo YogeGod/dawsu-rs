@@ -20,9 +20,9 @@ dawsu\! already surpasses every osu\! hitsounding tool on producer depth—live 
 
 ## **Architecture & Stack Ground Truth**
 
-* **Frontend is 100% Native Rust \+ egui (eframe / winit) in apps/native.** Zero Svelte, Tauri, HTML, or CSS exists in the active app. Where older design specs refer to `dawsu-ui`, map that responsibility to `apps/native`.  
+* **Frontend is 100% Native Rust \+ egui (eframe / winit) in apps/gui.** Zero Svelte, Tauri, HTML, or CSS exists in the active app. Where older design specs refer to `dawsu-ui`, map that responsibility to `apps/gui`.
 * **Modular Crate Boundaries (ADR 0024):**  
-  * `apps/native` — Immediate-mode egui presentation, canvas renderers, pointer FSMs, texture caches, native windowing.  
+  * `apps/gui` — Immediate-mode egui presentation, canvas renderers, pointer FSMs, texture caches, native windowing.
   * `crates/dawsu-application` — Project orchestration, undo/redo transactions, active diff selection, pre-apply snapshots, bookmarks, save/export coordination.  
   * `crates/dawsu-hitsounding` — Domain rules, cross-diff hit matching, copy planning, volume envelopes, conflict resolution, Ranking Criteria diagnostics.  
   * `crates/dawsu-keysounding` — Piano roll domain, MIDI alignment, polyphony/overlap trimming, keysound export.  

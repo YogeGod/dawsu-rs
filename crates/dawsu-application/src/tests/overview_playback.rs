@@ -903,7 +903,7 @@ fn solo_applies_after_export_preview_ends_by_itself() {
     app.listen_export_target(&insane).unwrap();
     app.set_overview_solo(Some(hard.clone())).unwrap();
     wait_listen_frames(&mut app);
-    // Native calls this when the preview stops by itself (`apps/native/src/export.rs`).
+    // Native calls this when the preview stops by itself (`apps/gui/src/export.rs`).
     mark_schedule(&mut app);
     app.stop_export_listen();
     assert!(synced(&app));

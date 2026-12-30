@@ -4,7 +4,7 @@ Operate mode. Preserve the accepted dark DAW arrangement rather than inventing a
 
 ## Platform and toolkit
 
-- **Native UI:** Pure-Rust desktop frontend in `apps/native` built with `eframe` / `egui` `0.37.0` (`wgpu` renderer), native OS file pickers via `rfd`, and image decoding via `image`.
+- **Native UI:** Pure-Rust desktop frontend in `apps/gui` built with `eframe` / `egui` `0.37.0` (`wgpu` renderer), native OS file pickers via `rfd`, and image decoding via `image`.
 - **Non-blocking 60 Hz loop:** `eframe::App::update` stays under 16 ms; disk scans, audio/image decoding, VST3 operations, and Bancho `.osz` size probes run on background workers and report via channels.
 
 ## Colour system and schemes
@@ -15,7 +15,8 @@ The default colour scheme is **Obsidian** (`theme::DARK`), with 6 built-in schem
 
 | Role | Token | Value |
 | --- | --- | --- |
-| Primary backgrounds | `canvas`, `grid_bg`, `volume` | `#0e0e10` |
+| Primary backgrounds | `canvas`, `volume` | `#0e0e10` |
+| Grid background | `grid_bg` | `#232628` |
 | Panel / alternate row / overview | `panel`, `alternate_row`, `overview` | `#151517` |
 | Chrome / group headers | `chrome`, `group` | `#1c1c1f` |
 | Controls / hover / selected | `control` / `hover` / `selected` | `#242428` / `#303036` / `#3a3a41` |
@@ -38,7 +39,7 @@ Custom accent and focus colours automatically elevate to a **4.5:1** contrast fl
 
 Every scheme keeps error text at 4.5:1 on `panel` and `chrome`, side text (`muted`) at 4.5:1 there and on the toolbar, `disabled` at 3:1 on `control`, and the outline of an empty box at 3:1 on `chrome` (`schemes::native_palette`). On any other fill, lift the ink with `schemes::text_on`. The accent as an edge, a mark or a wash is `Palette::accent_mark`. Inside a switched-off `ui`, which egui fades by half, use `theme::off_ink`.
 
-The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `ribbon::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) use `selected`; a pill in the toolbar sets `lit` for the soft blue. Paused Follow is solid yellow.
+The toolbar, the panel buttons, the difficulty strip, Media and the Mixer take a lit button's fill, edge and ink from `controls::active_face`. Tabs and pills (`chrome::pill`, `segmented_tabs`) use `selected`; a pill in the toolbar sets `lit` for the soft blue. Paused Follow is solid yellow.
 
 Selected hits are pink everywhere: the count in the status bar, the transport, the strip and the Inspector, and the box in the Volume lane (`Palette::hit_selection_text`). Only the circles and sliders on the Song row keep the yellow edge of the osu! editor. The Mixer works its colors out from the palette in `mixer/look.rs`; only the Hitsounds orange, the meters and the grey fader caps are its own.
 
@@ -64,18 +65,18 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 
 ## Typography and spacing
 
-- **Typefaces:** Embedded variable `Inter` (`Regular`, `Medium` 500, `SemiBold` 600) for UI chrome and `Roboto Mono` for timestamps, BPM, and numeric readouts.
-- **Text styles:** `Small` 11 px, `Monospace` 12 px, `Body` 13 px, `Button` 13 px Medium, `Heading` 15 px SemiBold (window titles).
+- **Typefaces:** `Lato` (Regular and Semibold) for UI chrome, `Inter` for fallback symbols and `Roboto Mono` for timestamps, BPM, and numeric readouts.
+- **Text styles:** `Small` 11 px, `Monospace` 12 px, `Body` 13 px, `Button` 13 px Regular, `Heading` 15 px SemiBold (window titles).
 - **Geometry:** 1 px structural borders, `item_spacing (8, 6)`, `button_padding (8, 4)`, `window_margin 12`, `menu_margin 6`.
 
 ### Shared style (one look for every window, menu and button)
 
-All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere. One corner radius (owner, 2026-12-12): every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`smoke_tests/one_radius.rs` checks the source).
+Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crates/dawsu-ui/src/shape.rs`. Every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`apps/gui/src/smoke_tests/one_radius.rs` checks both source trees).
 
 | Token | Value | Used for |
 |---|---|---|
-| `RADIUS_SMALL` / `CONTROL` | 3 px radius | buttons, fields, pills, tiles, switches, toolbar groups |
-| `RADIUS_PANEL` / `POPOVER` / `DIALOG` | 4 px radius | panels, cards, menus, popovers, toasts, dialogs, floating windows |
+| `RADIUS_SMALL` / `CONTROL` | 6 px radius | buttons, fields, pills, tiles, switches, toolbar groups |
+| `RADIUS_PANEL` / `POPOVER` / `DIALOG` | 8 px radius | panels, cards, menus, popovers, toasts, dialogs, floating windows |
 | `RADIUS_MARK` | 2 px radius | thin data marks: meter bars, ticks, notes, slider tracks, accent bars |
 | `GAP` | 8 px | spacing unit between controls |
 | `INSET` | 16 px | dialog side inset |
@@ -83,22 +84,22 @@ All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius 
 | `MENU_ROW_H` | 24 px | one menu row |
 | `PANEL_HEADER` | 36 px | panel title rows |
 
-- **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 4 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 4 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
+- **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 8 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 8 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
 - **Menus:** call `theme::menu(ui)` first in every menu and popup list: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight.
-- **Guard:** `apps/native/tests/architecture.rs` (`floating_surfaces_use_the_shared_frames`) fails on a raw `Modal::new`, `Frame::popup`, `Frame::menu` or `Shadow {` outside `theme.rs`, `chrome.rs` and `palette.rs`.
+- **Guard** — `floating_surfaces_use_the_shared_frames` in `apps/gui/tests/architecture.rs` checks both source trees except the desktop Test Helper. Only `apps/gui/src/chrome.rs` and `apps/gui/src/palette.rs` may call `Modal::new`. Only `crates/dawsu-ui/src/theme.rs` may use `Frame::popup`, `Frame::menu` or `Shadow {`.
 - **Status bar** uses the `chrome` fill, the same as the top bar.
 
 ### One look for each control
 
-Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/native/src/controls.rs` and `chrome.rs`; `smoke_tests/one_look.rs` reads the source and fails when a window makes its own.
+Picked by the owner from pictures on 2026-12-23. Shared controls live in `crates/dawsu-ui/src/controls.rs`. The desktop keeps `icon_toggle` in `apps/gui/src/controls.rs` and window controls in `apps/gui/src/chrome.rs`. The source check in `apps/gui/src/smoke_tests/one_look.rs` covers both.
 
 | Control | Look | Use |
 |---|---|---|
 | A setting that is on or off | switch | `chrome::switch_row` |
 | Ticking items in a list | checkbox. Rows in the menu bar keep a tick too | `ui.checkbox` |
 | Pick one | one frame around all choices, the picked one on `selected` with accent text | `controls::Pick`, `pick_value`, `chrome::segmented_tabs` |
-| A button that is on or off (Loop, Unused) | the border of a normal button; lit with the fill of `ribbon::active_face` and an accent edge | `controls::toggle` |
-| A toolbar button with only an icon | no box while it is off, `ribbon::active_face` while it is on | `controls::icon_toggle` |
+| A button that is on or off (Loop, Unused) | the border of a normal button; lit with the fill of `controls::active_face` and an accent edge | `controls::toggle` |
+| A toolbar button with only an icon | no box while it is off, `controls::active_face` while it is on | `controls::icon_toggle` |
 | The tabs of the bottom panel, Volume (Velocity) and Mixer | the picked one on `selected` with an accent line under it, in the same corner whichever is open | `controls::panel_tabs` |
 | Slider | a 4 px line filled with the accent up to a round knob. Hit volume is pink, since pink means selected hits. Snap takes the color of the snap under the mouse | `controls::slider`, `paint_slider` |
 | A button you cannot click | only a 1 px line, no fill | `controls::add_enabled` and `enabled_ui` instead of egui's own; `chrome::off_edge` in a painted button |
@@ -122,9 +123,9 @@ Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/
 
 Default launch window is **`1600×900`**; minimum readable editing layout is **`1024×640`** (both side panels total 532 px by default, leaving 492 px for the timeline).
 
-**Resizable panels:** drag the inner edge of the Left Inspector (220–440 px, default 264), the Side Panel (236–480 px, default 268) or the top edge of the bottom Volume (96–360 px, default 160) / Mixer (160–560 px) panel. The edge shows an accent line and a resize cursor; a double-click gives the default size back. The side panels always leave the timeline at least 420 px (both shrink in proportion on a small window). Sizes are UI settings, not map data: they are saved on release to `panel-sizes.json` in the data folder (`apps/native/src/panel_sizes.rs`). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
+**Resizable panels:** drag the inner edge of the Left Inspector (220–440 px, default 264), the Side Panel (236–480 px, default 268) or the top edge of the bottom Volume (96–360 px, default 160) / Mixer (160–560 px) panel. The edge shows an accent line and a resize cursor; a double-click gives the default size back. The side panels always leave the timeline at least 420 px (both shrink in proportion on a small window). Sizes are UI settings, not map data: they are saved on release to `panel-sizes.json` in the data folder (`apps/gui/src/panel_sizes.rs`). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
 
-**Resizable toolbar groups:** each workspace toolbar group (Modes, Tools, Vol, Audition, Snap, Event Color, Playhead, Default hitsounding, the Keysounds groups) has a dotted grip on its right edge. Drag it to the left and the group drops its labels (icons with tooltips only); drag it back and the labels return; a double-click gives the labels back. Narrow groups are UI settings, saved on release to `toolbar-groups.json` in the data folder (`apps/native/src/toolbar_groups.rs`). `Vol` stays in the row at every width.
+**Resizable toolbar groups:** each workspace toolbar group (Modes, Tools, Vol, Audition, Snap, Event Color, Playhead, Default hitsounding, the Keysounds groups) has a dotted grip on its right edge. Drag it to the left and the group drops its labels (icons with tooltips only); drag it back and the labels return; a double-click gives the labels back. Narrow groups are UI settings, saved on release to `toolbar-groups.json` in the data folder (`apps/gui/src/toolbar_groups.rs`). `Vol` stays in the row at every width.
 
 1. **Top bar (`52 px`):** Clickable musical-note Home logo (returns to Start screen without dropping unsaved edits), application menus (folding into a single `Menus` button when narrow), map chip + `Ctrl+K` Search pill, **window-centered Transport** (jump, cycle, stop, play, tap-record, clickable/`Ctrl+G` time readout, modding timestamp copy, BPM/meter/speed), the `Focus | Studio` switch right of the Transport (the mode in use lit with the accent; `F | S` in a narrow window, never in a `…` menu), and right-side actions (`Export…`, `Save`, Overview `F2`).
 2. **Workspace ribbon (`43 px`, 3 regions, `Focus` / `Studio` presets):**
@@ -146,10 +147,12 @@ Default launch window is **`1600×900`**; minimum readable editing layout is **`
 
 ## Sources
 
-Dependencies are in `apps/native/Cargo.toml`. Modules below are in `apps/native/src/`.
+Shared styles and controls live in `crates/dawsu-ui/src/`. See `theme.rs` (`DARK`, `volume_colour`, `accent_text`), `contrast.rs` (`text_on`), `colour.rs` (lane colours), `fit.rs` (toolbar layout), `shape.rs`, `controls.rs` and `volume_bubble.rs`.
+
+Desktop dependencies are in `apps/gui/Cargo.toml`. Modules below are in `apps/gui/src/`.
 
 - Window sizes: `lib.rs` (`run_app` for the main window, the `Map preview` viewport)
-- Colors and text: `theme.rs` (`DARK`, `volume_colour`, `accent_text`, `apply`), `schemes.rs` (`SCHEMES`, `native_palette`, `text_on`)
+- Desktop fonts and colour schemes — `theme.rs` (`apply`), `schemes.rs` (`SCHEMES`, `native_palette`)
 - Dialogs, top bar and toolbar: `chrome.rs` (`modal_frame`), `top_bar.rs`, `header.rs`, `ribbon.rs`, `workspace_preset.rs`
 - Layout zones and status bar: `editor_screen.rs`, `workspace_zones.rs`, `status.rs`
 - Start screen, write toasts and `.osz` size: `start.rs` and `start/`, `announce.rs`, `budget_bar.rs`

@@ -8,7 +8,7 @@ For what the app does, read [PRODUCT.md](PRODUCT.md). To build and test it, read
 
 One object, `Application` in [dawsu-application](../crates/dawsu-application/src/lib.rs), owns the
 open map, the undo history, playback and the background jobs. The window in
-[apps/native](../apps/native/src/lib.rs) calls its methods and draws a read-only picture of it.
+[apps/gui](../apps/gui/src/lib.rs) calls its methods and draws a read-only picture of it.
 Slow work runs on worker threads. `Application::poll` picks up most results at the start of each
 frame; a few windows, such as the start screen and the browser, have a worker of their own. The
 rules of osu! live in crates that know nothing about the window.
@@ -17,18 +17,19 @@ rules of osu! live in crates that know nothing about the window.
 
 | Step | Where | What it does |
 |---|---|---|
-| 1 | [`timeline.rs`](../apps/native/src/timeline.rs) `Action::Pointer` | Turns the mouse position into a time and a lane |
-| 2 | [`editor_screen.rs`](../apps/native/src/editor_screen.rs), then [`tools.rs`](../apps/native/src/tools.rs) `pointer` | Hands the action to `Application::pointer_in_view` |
+| 1 | [`timeline/pointer.rs`](../apps/gui/src/timeline/pointer.rs) `Action::Pointer` | Turns the mouse position into a time and a lane |
+| 2 | [`editor_screen.rs`](../apps/gui/src/editor_screen.rs), then [`tools.rs`](../apps/gui/src/tools.rs) `pointer` | Hands the action to `Application::pointer_in_view` |
 | 3 | [`app_editing/pointer.rs`](../crates/dawsu-application/src/app_editing/pointer.rs) `pointer_input` | Picks what the press works on: the lanes, the drum rows or the volume lane |
 | 4 | [`dawsu-editor/src/tools.rs`](../crates/dawsu-editor/src/tools.rs) `ToolBox` | Runs the chosen tool (Draw, Select, Erase and so on) as down, moved, up |
 | 5 | [`dawsu-editor-composer/src/lib.rs`](../crates/dawsu-editor-composer/src/lib.rs) `Composer` | Adds the hit. Everything between `begin` and `commit` is one undo step |
-| 6 | [`apps/native/src/lib.rs`](../apps/native/src/lib.rs) `draw_ui` | Sees that `view_state_token` changed, takes a new `snapshot_native_scene`, and draws it |
+| 6 | [`apps/gui/src/lib.rs`](../apps/gui/src/lib.rs) `draw_ui` and `sync_frame_scene` | Sees that `view_state_token` changed, takes a new `snapshot_native_scene`, and draws it |
 
 Most keys and many menu items skip steps 1 to 4. They run a command from
 [`commands.rs`](../crates/dawsu-application/src/commands.rs) through `Application::command` or
-`Application::key`. The other menu items start in
-[`menus.rs`](../apps/native/src/menus.rs); the ones that open a window, such as Export and
-Preferences, are carried out in [`lib.rs`](../apps/native/src/lib.rs).
+`Application::key`. [`frame_shortcuts.rs`](../apps/gui/src/frame_shortcuts.rs) routes keyboard input.
+[`frame_menu.rs`](../apps/gui/src/frame_menu.rs) handles requests from [`menus.rs`](../apps/gui/src/menus.rs)
+to open windows such as Export and Preferences. [`frame_windows.rs`](../apps/gui/src/frame_windows.rs)
+draws those windows above the editor.
 
 A new method on `Application` that changes something you can see must call `bump_view_revision`.
 Without it the window keeps drawing the old picture.
@@ -79,21 +80,24 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 
 | On screen | Open |
 |---|---|
-| Start screen | [`start.rs`](../apps/native/src/start.rs) |
-| Menus, command palette (Ctrl+K) | [`menus_data.rs`](../apps/native/src/menus_data.rs), [`menus.rs`](../apps/native/src/menus.rs), [`palette.rs`](../apps/native/src/palette.rs) |
-| Timeline: what a click or drag does | [`timeline.rs`](../apps/native/src/timeline.rs), [`tools.rs`](../apps/native/src/tools.rs) |
-| Timeline: how it looks | [`timeline_paint.rs`](../apps/native/src/timeline_paint.rs), [`hit_paint.rs`](../apps/native/src/hit_paint.rs) |
-| Volume lane handles | [`volume_handles.rs`](../apps/native/src/volume_handles.rs) |
-| Lane names, folders and the lane menu | [`lanes.rs`](../apps/native/src/lanes.rs), [`lane_menu.rs`](../apps/native/src/lane_menu.rs) |
-| Inspector | [`inspector.rs`](../apps/native/src/inspector.rs), [`inspector_selection.rs`](../apps/native/src/inspector_selection.rs) |
-| Drums view, Drum Map Setup | [`drums.rs`](../apps/native/src/drums.rs), [`drum_setup.rs`](../apps/native/src/drum_setup.rs) |
-| Keysounds and the piano roll | [`keysounds.rs`](../apps/native/src/keysounds.rs), [`roll.rs`](../apps/native/src/roll.rs) |
-| Sample browser, Sample Editor | [`browser/`](../apps/native/src/browser/mod.rs), [`sample_editor/`](../apps/native/src/sample_editor/mod.rs) |
-| Mixer | [`mixer.rs`](../apps/native/src/mixer.rs) |
-| Overview (all difficulties) | [`overview_screen.rs`](../apps/native/src/overview_screen.rs) |
-| Shared Base, Copy hitsounds, Export | [`shared_base.rs`](../apps/native/src/shared_base.rs), [`copy_dialog.rs`](../apps/native/src/copy_dialog.rs), [`export.rs`](../apps/native/src/export.rs) |
-| Preferences | [`prefs.rs`](../apps/native/src/prefs.rs) |
-| Colours and sizes | [`theme.rs`](../apps/native/src/theme.rs), [`schemes.rs`](../apps/native/src/schemes.rs) |
+| Start screen | [`start.rs`](../apps/gui/src/start.rs) |
+| Menus, command palette (Ctrl+K) | [`menus_data.rs`](../apps/gui/src/menus_data.rs), [`menus.rs`](../apps/gui/src/menus.rs), [`palette.rs`](../apps/gui/src/palette.rs) |
+| Timeline layout, zoom and scrolling | [`timeline.rs`](../apps/gui/src/timeline.rs), [`timeline/navigation.rs`](../apps/gui/src/timeline/navigation.rs) |
+| Timeline clicks and drags | [`timeline/pointer.rs`](../apps/gui/src/timeline/pointer.rs), [`tools.rs`](../apps/gui/src/tools.rs) |
+| Timeline drawing | [`timeline/paint.rs`](../apps/gui/src/timeline/paint.rs), [`timeline/paint_rows.rs`](../apps/gui/src/timeline/paint_rows.rs), [`timeline_paint.rs`](../apps/gui/src/timeline_paint.rs), [`hit_paint.rs`](../apps/gui/src/hit_paint.rs) |
+| Volume lane and handles | [`timeline/volume.rs`](../apps/gui/src/timeline/volume.rs), [`volume_handles.rs`](../apps/gui/src/volume_handles.rs) |
+| Lane order, grouping and menus | [`timeline/lane_data.rs`](../apps/gui/src/timeline/lane_data.rs), [`lanes.rs`](../apps/gui/src/lanes.rs), [`lane_menu.rs`](../apps/gui/src/lane_menu.rs) |
+| Inspector | [`inspector.rs`](../apps/gui/src/inspector.rs), [`inspector/dialogs.rs`](../apps/gui/src/inspector/dialogs.rs), [`inspector_selection.rs`](../apps/gui/src/inspector_selection.rs) |
+| Drums view, Drum Map Setup | [`drums.rs`](../apps/gui/src/drums.rs), [`drum_setup.rs`](../apps/gui/src/drum_setup.rs) |
+| Keysounds and the piano roll | [`keysounds.rs`](../apps/gui/src/keysounds.rs), [`roll.rs`](../apps/gui/src/roll.rs), [`roll/actions.rs`](../apps/gui/src/roll/actions.rs) |
+| Piano roll controls and velocity | [`roll/inspector.rs`](../apps/gui/src/roll/inspector.rs), [`roll/velocity.rs`](../apps/gui/src/roll/velocity.rs) |
+| Sample browser, Sample Editor | [`browser/`](../apps/gui/src/browser/mod.rs), [`sample_editor/`](../apps/gui/src/sample_editor/mod.rs) |
+| Mixer | [`mixer.rs`](../apps/gui/src/mixer.rs) |
+| Overview (all difficulties) | [`overview_screen.rs`](../apps/gui/src/overview_screen.rs) |
+| Shared Base, Copy hitsounds, Export | [`shared_base.rs`](../apps/gui/src/shared_base.rs), [`copy_dialog.rs`](../apps/gui/src/copy_dialog.rs), [`export.rs`](../apps/gui/src/export.rs) |
+| Preferences | [`prefs.rs`](../apps/gui/src/prefs.rs), [`prefs/general.rs`](../apps/gui/src/prefs/general.rs), [`prefs/devices.rs`](../apps/gui/src/prefs/devices.rs) |
+| Shared colours, sizes and controls | [`theme.rs`](../crates/dawsu-ui/src/theme.rs), [`contrast.rs`](../crates/dawsu-ui/src/contrast.rs), [`controls.rs`](../crates/dawsu-ui/src/controls.rs) |
+| Desktop fonts and colour schemes | [`theme.rs`](../apps/gui/src/theme.rs), [`schemes.rs`](../apps/gui/src/schemes.rs) |
 
 | Behaviour | Open |
 |---|---|
@@ -112,7 +116,7 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 ## The crates, from the bottom up
 
 A crate may only use crates from its own layer or below.
-[`architecture.rs`](../crates/dawsu-test-support/tests/architecture.rs) holds the exact list for each
+[`architecture.rs`](../tests/architecture/architecture.rs) holds the exact list for each
 one and fails the tests when a crate breaks it. Rules for one crate are in the `AGENTS.md` beside it.
 
 | Layer | Crates (`dawsu-…`) |
@@ -123,7 +127,7 @@ one and fails the tests when a crate breaks it. Rules for one crate are in the `
 | 4 Engines | `audio`, `audio-instruments`, `vst3`, `export`, `live-sync`, `media-pool`, `mv-client`, `sample-analysis`, `sample-editor`, `sound-sets`, `stems`, `updater` |
 | 5 Editing | `editor`, `editor-composer` |
 | 6 The app without a window | `application` |
-| 7 The window | `apps/native`, `apps/ui-workbench` |
+| 7 The window | [`ui`](../crates/dawsu-ui/src/lib.rs), `apps/gui`, `tests/ui-workbench` |
 
 Two more stand outside the layers: `test-support` is shared by the tests and never shipped, and
 `test-helper` is the feedback helper in test and beta builds.

@@ -73,6 +73,10 @@ before(async () => {
   git(repo, "init", "-qb", "main");
   for (const path of [ONE, TWO, "crates/a/src/mark.rs", "apps/native/src/main.rs", "tools/x.mjs"]) write(join(repo, path), "a\n");
   write(join(repo, "SECRET-notes.md"), "a\n");
+  write(join(repo, "apps/ui-workbench/src/main.rs"), "a\n");
+  write(join(repo, "apps/native/src/theme.rs"), "original\n");
+  write(join(repo, "crates/a/src/tied.rs"), "original\n");
+  for (const file of ["architecture.rs", "busy_guard.rs"]) write(join(repo, "crates/dawsu-test-support/tests", file), "a\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
@@ -165,6 +169,17 @@ test("a file that a script changes becomes an edit of the agent that named it", 
   assert.deepEqual(steps.map(({ time, ...step }) => step), [{ agent, branch: "feat/work", task: "edit", path: ONE }]);
 });
 
+test("an inferred edit keeps a new file's activity on its known folder", async () => {
+  const file = join(work, "crates/a/src/not-on-map.rs");
+  assert.deepEqual(await stepsOf("claude", "folder.jsonl", claude(work, "Read", { file_path: file })), ["feat/work read crates/a/src"]);
+  const from = page.events().length;
+  write(file, "new file\n");
+  await server.settle();
+  await stepsOf("claude", "folder.jsonl", "");
+  const edits = page.events().slice(from).flatMap(event => event.steps).filter(step => step.task === "edit");
+  assert.deepEqual(edits.map(step => step.path), ["crates/a/src"]);
+});
+
 test("a log line that comes after the change still makes it an edit", async () => {
   const file = "apps/native/src/main.rs";
   const times = () => [...page.bytes.matchAll(/"branch":"feat\/work","path":"apps\/native\/src\/main\.rs","time":(\d+)/g)].map((match) => Number(match[1]));
@@ -181,6 +196,22 @@ test("a log line that comes after the change still makes it an edit", async () =
   assert.equal(new Set(steps.map((step) => step.agent)).size, 1);
 });
 
+test("live and replayed steps put an inferred edit after its same-time read", async () => {
+  const file = "crates/a/src/tied.rs";
+  write(join(work, file), "changed\n");
+  const change = () => [...page.bytes.matchAll(/^event: changes\ndata: (.*)$/gm)]
+    .flatMap(match => JSON.parse(match[1]).changes).find(item => item.path === file);
+  await until("the watched change", change);
+  const { time } = change();
+  await stepsOf("claude", "tied.jsonl", claude(work, "Bash", { command: "cargo test -p a" }, time + 1)
+    + claude(work, "Read", { file_path: file }, time));
+  const agent = page.events().flatMap(event => event.steps).find(step => step.path === file).agent;
+  for (const visitor of [page, await visit()]) {
+    const steps = visitor.events().flatMap(event => event.steps).filter(step => step.agent === agent);
+    assert.deepEqual(steps.map(step => [step.task, step.path]), [["read", file], ["edit", file], ["test", "crates/a"]]);
+  }
+});
+
 test("odd calls do not hide the others", async () => {
   const cutOff = JSON.parse(gemini(["read_file", { Path: join(work, TWO) }], ["run_command", { CommandLine: `cat ${ONE} && echo and much more` }]));
   cutOff.tool_calls[1].args.CommandLine = cutOff.tool_calls[1].args.CommandLine.slice(0, -10);
@@ -195,6 +226,110 @@ test("odd calls do not hide the others", async () => {
     assert.deepEqual(await stepsOf("claude", "odd.jsonl", claude(work, "PowerShell", { command })), [`feat/work read ${ONE}`], command);
   }
 });
+
+test("a script can name two distinct files that share one box on the old map", async () => {
+  const wrapper = "apps/gui/src/theme.rs", shared = "crates/dawsu-ui/src/theme.rs";
+  const mapped = "apps/native/src/theme.rs";
+  const from = page.events().length;
+  await stepsOf("claude", "reader.jsonl", claude(work, "Read", { file_path: wrapper }));
+  const command = `python sync.py ${shared} ${wrapper} ${wrapper}`;
+  await stepsOf("claude", "sync.jsonl", claude(work, "Bash", { command }));
+  write(join(work, wrapper), "desktop wrapper\n");
+  await server.settle();
+  await stepsOf("claude", "sync.jsonl", "");
+  const steps = page.events().slice(from).flatMap(event => event.steps).filter(step => step.path === mapped);
+  const [reader, script] = steps;
+  assert.notEqual(reader.agent, script.agent);
+  assert.deepEqual(steps.filter(step => step.task === "edit").map(step => step.agent), [script.agent]);
+  assert.equal(steps.filter(step => step.task === "read").length, 3, "only the repeated wrapper is a duplicate");
+});
+
+test("direct paths and Cargo packages follow moves in either direction", async () => {
+  const before = ["apps/native", "apps/ui-workbench", "crates/dawsu-test-support/tests"];
+  const after = ["apps/gui", "tests/ui-workbench", "tests/architecture"];
+  // Keep the agent's steps separate from the main checkout that commits the moves below.
+  const direct = ([gui, bench, tests]) => stepsOf("claude", "moves.jsonl",
+    claude(work, "Bash", { command: `rg fn ${gui}/src/main.rs ${tests}/architecture.rs ${tests}/SECRET.rs ${gui}-extra/src/main.rs` })
+    + claude(work, "Read", { file_path: join(work, bench, "src/main.rs") })
+    + claude(work, "Edit", { file_path: join(work, tests, "busy_guard.rs") })
+    + claude(work, "Write", { file_path: join(work, gui, "src/main.rs/SECRET.rs") }));
+  const expected = ([gui, bench, tests]) => [
+    `feat/work search ${gui}/src/main.rs`, `feat/work search ${tests}/architecture.rs`, `feat/work read ${bench}/src/main.rs`,
+    `feat/work edit ${tests}/busy_guard.rs`, `feat/work edit ${gui}/src`,
+  ];
+  const first = await direct(after);
+  const shared = "crates/dawsu-ui/src/theme.rs";
+  const wrapper = "apps/gui/src/theme.rs";
+  const lastReader = () => page.events().flatMap(event => event.steps).findLast(step => step.path === "apps/native/src/theme.rs").agent;
+  await stepsOf("claude", "wrapper.jsonl", claude(work, "Bash", { command: `python tool.py ${wrapper}` }));
+  const wrapperAgent = lastReader();
+  const theme = (path) => stepsOf("claude", "theme.jsonl", claude(work, "Read", { file_path: join(work, path) }));
+  const onOldMap = await theme(shared);
+  const sharedAgent = lastReader();
+  const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench --package dawsu-native" }));
+  const old = await run();
+  git(repo, "mv", "apps/native", "apps/gui");
+  mkdirSync(join(repo, "crates/dawsu-ui/src"), { recursive: true });
+  git(repo, "mv", "apps/gui/src/theme.rs", shared);
+  write(join(repo, "apps/gui/src/theme.rs"), "desktop wrapper\n");
+  git(repo, "add", "apps/gui/src/theme.rs");
+  mkdirSync(join(repo, "tests"));
+  git(repo, "mv", "apps/ui-workbench", "tests/ui-workbench");
+  git(repo, "mv", before[2], after[2]);
+  git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "move");
+  git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  await server.settle();
+  await until("moved workbench on the map", () => /^event: map\ndata: .*tests\/ui-workbench\/src\/main\.rs/m.test(page.bytes));
+  write(join(work, wrapper), "new wrapper\n");
+  await server.settle();
+  await stepsOf("claude", "wrapper.jsonl", "");
+  for (const visitor of [page, await visit()]) {
+    const events = visitor.events();
+    const steps = events.slice(events.findLastIndex(event => event.first)).flatMap(event => event.steps);
+    const activity = agent => steps.filter(step => step.agent === agent).map(step => `${step.task} ${step.path}`);
+    assert.deepEqual(activity(wrapperAgent), [`read ${wrapper}`, `edit ${wrapper}`]);
+    assert.deepEqual(activity(sharedAgent), [`read ${shared}`]);
+    assert.doesNotMatch(visitor.bytes, /SECRET|code-map-steps-/i);
+  }
+  assert.deepEqual([old, await run()], [
+    ["main test apps/ui-workbench", "main test apps/native"],
+    ["main test tests/ui-workbench", "main test apps/gui"],
+  ]);
+  assert.deepEqual([first, await direct(before)], [expected(before), expected(after)]);
+  assert.deepEqual(onOldMap, ["feat/work read apps/native/src/theme.rs"]);
+  assert.deepEqual(await theme("apps/native/src/theme.rs"), [`feat/work read ${shared}`]);
+  assert.deepEqual(await theme("apps/gui/src/theme.rs"), ["feat/work read apps/gui/src/theme.rs"]);
+
+  await checkScriptEdit(work, work, "feat/work", "apps/ui-workbench/src/main.rs", "tests/ui-workbench/src/main.rs");
+});
+
+test("a reader in another detached worktree cannot claim a script edit", async () => {
+  const writer = join(temp, "SECRET-writer"), reader = join(temp, "SECRET-reader");
+  for (const folder of [writer, reader]) git(repo, "worktree", "add", "--detach", folder);
+  await server.settle();
+  await checkScriptEdit(writer, reader, null, TWO, TWO);
+});
+
+async function checkScriptEdit(writer, reader, branch, file, mapped) {
+  const reads = [`${branch} read ${mapped}`];
+  assert.deepEqual(await stepsOf("claude", "script-move.jsonl", claude(writer, "Bash", { command: `python tool.py ${file}` })), reads);
+  const lastReader = () => page.events().flatMap(event => event.steps).findLast(step => step.path === mapped).agent;
+  const agent = lastReader();
+  assert.deepEqual(await stepsOf("claude", "reader.jsonl", claude(reader, "Bash", { command: `git show HEAD:${mapped}` })), reads);
+  assert.notEqual(lastReader(), agent);
+  write(join(writer, file), "script edit\n");
+  await server.settle();
+  await stepsOf("claude", "script-move.jsonl", "");
+  for (const visitor of [page, await visit()]) {
+    const edits = visitor.events().flatMap(event => event.steps)
+      .filter(step => step.task === "edit" && step.path === mapped && step.branch === branch);
+    assert.deepEqual(edits.map(({ time, ...step }) => step), [{ agent, branch, task: "edit", path: mapped }]);
+    assert.doesNotMatch(visitor.bytes, /SECRET|code-map-steps-/i);
+    for (const [, data] of visitor.bytes.matchAll(/^event: changes\ndata: (.*)$/gm)) {
+      for (const change of JSON.parse(data).changes) assert.deepEqual(Object.keys(change), ["branch", "path", "time"]);
+    }
+  }
+}
 
 test("a new branch on the same commit counts at once", async () => {
   await server.settle();

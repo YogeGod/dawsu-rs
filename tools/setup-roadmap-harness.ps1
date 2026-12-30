@@ -348,7 +348,7 @@ maxTurns: 10
 ---
 You are an independent code auditor for `dawsu-rs`. Do not edit files or run Cargo.
 Inspect `git diff` (and `git diff --cached`) against the slice specification provided by the caller and check every invariant:
-1. ADR 0024 crate boundaries: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native` (`apps/native`).
+1. ADR 0024 crate boundaries: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native` (`apps/gui`).
 2. Real-time audio safety: zero heap allocations, mutexes, disk I/O, or Bezier math on audio callback threads; monotonic `AtomicU64` sample clock preserved.
 3. osu! Ranking Criteria & Scope: zero Drum Detection or Node Graph code/UI/docs reintroduced; `+ Stem` remains a read-only listening aid with zero hit placement; no MP3 active hitsounds; 44-byte silence, >=25 ms, <=5 ms peak delay, and dry-only skin fallback rules intact.
 4. `.osu` v14 integrity: untouched lines byte-identical on Save; no stacked uninherited or inherited timing points; 5% SV slider-end mutes preserved; backups stay in `%LOCALAPPDATA%\dawsu-rs`.
@@ -392,7 +392,8 @@ paths:
 Write-FileUtf8 ".claude/rules/egui-ui.md" @'
 ---
 paths:
-  - "apps/native/**"
+  - "apps/gui/**"
+  - "crates/dawsu-ui/**"
 ---
 - Offscreen `egui::TextureHandle` caching with dirty-flag invalidation for Mapset Overview strips (<=0.2 ms CPU for 8 diffs).
 - `partition_point` binary-search viewport culling on all hit/bookmark/timing lanes.
@@ -405,7 +406,7 @@ paths:
 $HarnessSection = @'
 # dawsu-rs — Agent Operating Manual
 
-Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/dawsu-rs`; local checkout path in `AGENTS.local.md`). The UI app is `apps/native` (package `dawsu-native`).
+Windows Rust + egui 0.37 osu! hitsounding & keysounding DAW (GitHub `YogeGod/dawsu-rs`; local checkout path in `AGENTS.local.md`). The UI app is `apps/gui` (package `dawsu-native`).
 Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`).
 
 ## Build & Verify Commands (Prefer Targeted Crate Scope)
@@ -417,7 +418,7 @@ Model policy: Opus 5.5 (`opus`) for all slices and subagents (`medium` default e
 - Feature-gate check: `cargo check --workspace --no-default-features`
 
 ## Non-Negotiable Guardrails
-1. **ADR 0024 Crate Boundaries**: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native`. Keep presentation in `apps/native`, orchestration/snapshots/undo in `dawsu-application`, rules/matching/diagnostics in `dawsu-hitsounding`, keysound domain in `dawsu-keysounding`, DSP/clock in `dawsu-audio`, VST3/SF2/SFZ in `dawsu-audio-instruments`, `.osu` AST/round-trip in `dawsu-osu-format`.
+1. **ADR 0024 Crate Boundaries**: `dawsu-audio` and `dawsu-osu-format` must NEVER depend on the UI app `dawsu-native`. Keep presentation in `apps/gui`, orchestration/snapshots/undo in `dawsu-application`, rules/matching/diagnostics in `dawsu-hitsounding`, keysound domain in `dawsu-keysounding`, DSP/clock in `dawsu-audio`, VST3/SF2/SFZ in `dawsu-audio-instruments`, `.osu` AST/round-trip in `dawsu-osu-format`.
 2. **Scope & osu! RC Compliance**: Drum Detection and Node Graph are permanently REMOVED (osu! RC forbids generative/automated hitsound placement). Retain `+ Stem` (local CPU stem separation + `T` toggle) strictly as a read-only listening/waveform aid—it must NEVER generate or place hits.
 3. **File Safety & Licensing**: Opening a mapset never edits its files. Store backups, Shared Base, stems, and logs in `%LOCALAPPDATA%\dawsu-rs`. Keep untouched `.osu` lines byte-identical on Save. Keep CC BY-NC default osu! samples isolated under `assets/osu-defaults-cc-by-nc/` behind `bundle-osu-defaults`.
 4. **Windows Path Hygiene**: Strip `\\?\` prefixes from `fs::canonicalize` before rendering paths in UI.
@@ -567,7 +568,7 @@ Write-FileUtf8 "EXECUTION-ROADMAP.md" @'
 # Autonomous Execution Specification: dawsu-rs v1.6.0-alpha.2 to v2.0.0
 
 ## Mission & Scope Contract
-Execute the finalized `dawsu-rs` roadmap in strict phase order from `v1.6.0-alpha.2` through `v2.0.0` on Windows (`x86_64-pc-windows-msvc`, Rust + `egui 0.37`) using **Opus 5.5 (`opus`) for every slice and subagent** (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`). Execute **exactly one incomplete slice per fresh session** from `roadmap-tasks.json`. The UI app is `apps/native` (package `dawsu-native`).
+Execute the finalized `dawsu-rs` roadmap in strict phase order from `v1.6.0-alpha.2` through `v2.0.0` on Windows (`x86_64-pc-windows-msvc`, Rust + `egui 0.37`) using **Opus 5.5 (`opus`) for every slice and subagent** (`medium` default effort; `high` on complex DSP/rendering slices; `low` on `crate-scout`). Execute **exactly one incomplete slice per fresh session** from `roadmap-tasks.json`. The UI app is `apps/gui` (package `dawsu-native`).
 
 - **Permanently Removed:** Drum Detection (`Detect drum hits`) and Node Graph (`Node graph…`, Simple Flow, Raw Blocks, onset-detection graphs) across all crates, UI, shortcuts, persistence, and docs (osu! RC prohibits generative/automated hitsound placement).
 - **Retained (Read-Only):** `+ Stem` (`Separate drums (AI)...` + `T` Song/Drums toggle) strictly as a local-CPU listening and waveform reference aid. It must NEVER emit, suggest, or place hits.

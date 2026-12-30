@@ -1,0 +1,51 @@
+[package]
+name = "dawsu-native"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "dawsu! with a native egui UI: the Rust frontend that replaces the Tauri/Svelte one (rust/DECISIONS.md ADR-002, ADR-003)."
+
+[features]
+pipewire = ["dawsu-application/pipewire"]
+# The last one adds nothing new: its default is the same two features. Without the name, `-p dawsu-native`
+# builds a second copy of dawsu-application.
+default = ["bundle-osu-defaults", "stem-separation", "dawsu-application/default"]
+# osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/); `--no-default-features` leaves them out.
+bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
+stem-separation = ["dawsu-application/stem-separation"]
+inspection = ["eframe/inspection"]
+# Bug & idea helper for public beta builds (mascot, Report a bug, Share an idea; developer tools
+# behind a setting). Never in `default`.
+beta-helper = ["dep:dawsu-test-helper"]
+# GUI Test Helper for the owner's test builds: the beta helper plus the reset test profile and the
+# `dawsu! TEST` title. Never in `default`, and no release path may name it
+# (tests/architecture/architecture.rs).
+test-helper = ["beta-helper", "dep:dawsu-test-helper", "dawsu-test-helper/test-build-marker", "dawsu-test-helper/recorder"]
+
+[dependencies]
+dawsu-application = { path = "../../crates/dawsu-application", default-features = false }
+dawsu-editor = { path = "../../crates/dawsu-editor" }
+dawsu-foundation = { path = "../../crates/dawsu-foundation" }
+dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
+dawsu-ui = { path = "../../crates/dawsu-ui" }
+dawsu-updater = { path = "../../crates/dawsu-updater" }
+dawsu-test-helper = { path = "../../crates/dawsu-test-helper", default-features = false, optional = true }
+# `experimental`: `egui::theme`, for the outline of an empty checkbox (src/theme.rs).
+eframe = { version = "0.37.0", features = ["experimental"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+rfd = "=0.17.2"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+dawsu-test-support = { path = "../../crates/dawsu-test-support" }
+# `wgpu`: `Harness::render` for the env-gated docs screenshot harness (smoke_tests/zz_screenshot_capture.rs).
+egui_kittest = { version = "0.37.0", features = ["wgpu"] }
+# These two only turn on what the whole workspace turns on, so `-p dawsu-native` uses the same copies (see
+# the end of crates/dawsu-application/Cargo.toml). So tests can open GIF pictures; the released editor cannot.
+dawsu-vst3 = { path = "../../crates/dawsu-vst3", features = ["mock-host"] }
+image = { version = "0.25.10", default-features = false, features = ["gif"] }
+# Reads the public beta helper's report zip files back (smoke_tests/test_helper_report.rs).
+zip = { workspace = true }

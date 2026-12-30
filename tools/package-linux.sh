@@ -102,7 +102,7 @@ if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$BINARY"; then
   exit 1
 fi
 
-ICON_PNG="$REPO_ROOT/apps/native/icons/icon.png"
+ICON_PNG="$REPO_ROOT/apps/gui/icons/icon.png"
 if [ ! -f "$ICON_PNG" ]; then
   echo "App icon PNG not found at $ICON_PNG" >&2
   exit 1

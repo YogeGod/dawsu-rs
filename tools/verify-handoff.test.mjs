@@ -47,7 +47,8 @@ test("isRustAffectingPath returns false for docs, scripts, and empty inputs", ()
     "crates/dawsu-hitsounding/drum-map-presets/README.md",
     "tests/fixtures/save-pack/README.md",
     "crates/dawsu-editor-composer/tests/fixtures/classic-3.1.4/PROVENANCE.md",
-    "apps/native/tests/README.md",
+    "apps/gui/tests/README.md",
+    "tests/ui-workbench/AGENTS.md",
     "tools/verify-handoff.mjs",
     "tools/setup-worktree.ps1",
   ];
@@ -59,27 +60,28 @@ test("isRustAffectingPath returns false for docs, scripts, and empty inputs", ()
 test("isRustAffectingPath returns true for Rust, Cargo, clippy, assets, icons, cases, fixtures, and Windows paths", () => {
   const rustPaths = [
     "crates/dawsu-application/src/lib.rs",
-    "apps/native/src/main.rs",
+    "apps/gui/src/main.rs",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/dawsu-application/clippy.toml",
     ".clippy.toml",
     ".cargo/config.toml",
-    "apps/native/assets/fonts/Inter-Variable.ttf",
-    "apps/native/icons/icon.png",
-    "apps/native/src/cases/snap.json",
-    "apps/native/src/cases/tokens.css",
+    "apps/gui/assets/fonts/Inter-Variable.ttf",
+    "apps/gui/icons/icon.png",
+    "tests/ui-workbench/assets/icon.png",
+    "apps/gui/src/cases/snap.json",
+    "apps/gui/src/cases/tokens.css",
     "assets/osu-defaults-cc-by-nc/normal-hitnormal.wav",
     "crates/dawsu-hitsounding/drum-map-presets/Two kicks.dawsudrum",
     "crates/dawsu-application/tests/project-fixture.osu",
-    "apps/native/tests/fixture.osu",
+    "apps/gui/tests/fixture.osu",
     "crates/dawsu-editor/tests/fixtures/command-ids-3.1.x.txt",
     "crates/dawsu-editor-composer/tests/fixtures/classic-3.1.4/create.json",
     "tests/fixtures/save-pack/synthetic/v128-lazer-style.osu",
     "installer/dawsu.iss",
-    "././apps/native/icons/icon.png",
-    ".\\apps\\native\\icons\\icon.ico",
+    "././apps/gui/icons/icon.png",
+    ".\\apps\\gui\\icons\\icon.ico",
     "crates\\dawsu-application\\src\\lib.rs",
   ];
   for (const p of rustPaths) {
@@ -154,8 +156,7 @@ test("the full gate checks the workspace and the editor without default features
   }
 });
 
-// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 6): the helper code is linted and
-// tested with its feature on, in the gate and in CI, or it is never checked.
+// The GUI Test Helper is off by default, so the local gate must explicitly enable it.
 test("the full gate lints and tests the GUI Test Helper with its feature on", () => {
   const scope = "-p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper";
   const helperTests = "-p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper";
@@ -172,18 +173,57 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
   }
 });
 
-test("Windows and Linux are the active test targets while macOS is paused", () => {
-  const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
-  const checks = workflow("checks.yml");
-  assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
-  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: windows-latest", "- os: windows-latest", "- os: ubuntu-22.04", "- os: ubuntu-22.04", "- os: ubuntu-24.04"]);
+const workflowDir = join(repoRoot, ".github", "workflows");
+const checks = readFileSync(join(workflowDir, "checks.yml"), "utf8").replace(/\r/g, "");
+
+test("CI runs one build each on Windows and Linux", () => {
+  assert.deepEqual(checks.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  build:"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
-  assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
+  assert.match(checks, /^      matrix:\n        os: \[windows-2022, ubuntu-22\.04\]$/m);
+});
+
+test("CI selects Clang for C and C++ on both runners before building", () => {
+  const setup = checks.split("      - name: Build app")[0];
+  const windows = setup.split("      - name: Set up Windows")[1].split("      - uses:")[0];
+  const linux = setup.split("      - name: Set up Linux")[1].split("      - name:")[0];
+  for (const variable of ["CC", "CXX"]) {
+    assert.ok(windows.includes(`"${variable}=clang-cl" >> $env:GITHUB_ENV`), variable);
+  }
+  assert.ok(linux.includes('echo "CC=clang" >> "$GITHUB_ENV"'));
+  assert.ok(linux.includes('echo "CXX=clang++" >> "$GITHUB_ENV"'));
+});
+
+test("CI builds only the app with its default features", () => {
+  assert.deepEqual(checks.match(/^ +run: cargo .+$/gm)?.map(line => line.trim()),
+    ["run: cargo build -p dawsu-native --profile test --locked"]);
+  assert.doesNotMatch(checks, /nextest|node --test|test-helper|continue-on-error/);
+});
+
+test("each CI job uploads its existing app build as one archive", () => {
+  assert.ok(checks.includes("./tools/package-release.ps1 -Profile debug -SkipBuild -SkipInstaller -OutputDir dist/ci"));
+  assert.ok(checks.includes("bash tools/package-linux.sh --binary target/debug/dawsu-native --out-dir dist/ci"));
+  assert.ok(checks.includes("dawsu-ci-windows-x64.zip"));
+  assert.ok(checks.includes("dawsu-ci-linux-x64.tar.gz"));
+  const uploads = checks.split("uses: actions/upload-artifact@");
+  assert.equal(uploads.length, 2);
+  assert.ok(uploads[1].includes("path: dist/ci/dawsu-ci-*"));
+  assert.match(uploads[1], /archive: false/);
+  assert.match(uploads[1], /if-no-files-found: error/);
+});
+
+test("only the app build workflow runs on pull requests and pushes to main", () => {
+  const workflows = readdirSync(workflowDir).filter(name => {
+    if (name === "release.yml") return false; // Tag pushes only.
+    const yaml = readFileSync(join(workflowDir, name), "utf8");
+    return /^  (?:pull_request(?:_target)?|push):/m.test(yaml);
+  });
+  assert.deepEqual(workflows, ["checks.yml"]);
+  assert.match(checks, /^  pull_request:$/m);
+  assert.match(checks, /^  push:\n    branches: \[main\]$/m);
 });
 
 test("every outside GitHub action is locked to an exact commit", () => {
-  const dir = join(repoRoot, ".github", "workflows");
-  const uses = readdirSync(dir).flatMap(name => readFileSync(join(dir, name), "utf8").split(/\r?\n/)
+  const uses = readdirSync(workflowDir).flatMap(name => readFileSync(join(workflowDir, name), "utf8").split(/\r?\n/)
     .filter(line => /^[^#]*\buses["']?\s*:/.test(line) && !/uses: \.\//.test(line)).map(line => `${name}: ${line.trim()}`));
   assert.ok(uses.length > 0);
   // A tag such as v5 can be moved to other code later; a commit cannot. The tag stays as a comment.
@@ -218,14 +258,11 @@ test("Linux release jobs keep compiled dependencies separate by Ubuntu version",
   assert.ok(cache?.includes("key: ${{ matrix.os }}"));
 });
 
-test("Linux release is built where the Linux tests run, and started before it is kept", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+test("the standard Linux release uses the CI platform and both packages are started before upload", () => {
   assert.match(linuxRelease, /^    runs-on: \$\{\{ matrix.os \}\}$/m);
   assert.match(linuxRelease, /- os: ubuntu-22\.04\n +suffix: ""/);
-  assert.match(checks, /^          - os: ubuntu-22\.04\r?$/m);
+  assert.ok(checks.includes("ubuntu-22.04"));
   assert.match(linuxRelease, /- os: ubuntu-24\.04\n +suffix: "-pipewire"/);
-  assert.match(checks, /- os: ubuntu-24\.04\s+name: .+\s+part: pipewire/);
-  assert.match(checks, /cargo nextest run -p dawsu-audio --features pipewire --locked/);
   assert.match(linuxRelease, /libpipewire-0\.3-dev/);
   assert.ok(linuxRelease.includes('name: dawsu-linux-x64${{ matrix.suffix }}'));
   const steps = ["cargo build --release", "bash tools/package-linux.sh", "./try/dawsu", "uses: actions/upload-artifact@"];
@@ -243,15 +280,6 @@ test("Setup pins exactly the reviewed manifest", () => {
   assert.equal(sha256(manifest), packDigest);
   assert.equal(manifest.toString().trimEnd().split("\n").length, 165);
   assert.ok(readFileSync(join(repoRoot, "tools/approved-packs.ps1"), "utf8").includes(packDigest));
-});
-
-test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
-  const runLines = checks.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("run: "));
-  for (const check of featureOnChecks({ nextest: true })) {
-    const want = `run: cargo ${check.args.join(" ")}`;
-    assert.ok(runLines.includes(want), `checks.yml has no step "${want}"`);
-  }
 });
 
 test("the full gate runs both tool test files, and they exist", () => {
@@ -293,8 +321,8 @@ test("parsePorcelainZ parses NUL-delimited entries including spaces, arrows, ren
     ["docs/renamed.md", "Cargo.toml"]
   );
   assert.deepEqual(
-    parsePorcelainZ("C  docs/copy.md\0apps/native/icons/icon.png\0"),
-    ["docs/copy.md", "apps/native/icons/icon.png"]
+    parsePorcelainZ("C  docs/copy.md\0apps/gui/icons/icon.png\0"),
+    ["docs/copy.md", "apps/gui/icons/icon.png"]
   );
 });
 
@@ -327,15 +355,27 @@ const samplePackages = [
   { name: "dawsu-audio", dir: "crates/dawsu-audio", deps: ["dawsu-foundation"] },
   { name: "dawsu-hitsounding", dir: "crates/dawsu-hitsounding", deps: ["dawsu-foundation"] },
   { name: "dawsu-application", dir: "crates/dawsu-application", deps: ["dawsu-audio", "dawsu-hitsounding"] },
-  { name: "dawsu-native", dir: "apps/native", deps: ["dawsu-application"] },
+  { name: "dawsu-native", dir: "apps/gui", deps: ["dawsu-application"] },
 ];
 
 test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-test-support", () => {
   const run = (...paths) => affectedPackages(paths, samplePackages);
-  assert.deepEqual(run("apps/native/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("apps/gui/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("apps/gui/src/smoke_tests/x.rs"), ["dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), [...samplePackages.map(p => p.name), "dawsu-test-support"].sort());
   assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-hitsounding", "dawsu-test-support"]);
+});
+
+test("affectedPackages scopes the workbench and workspace architecture tests to their packages", () => {
+  const packages = [...samplePackages, { name: "dawsu-ui-workbench", dir: "tests/ui-workbench", deps: [] }];
+  for (const path of ["tests/ui-workbench/src/main.rs", "tests/ui-workbench/assets/icon.png"]) {
+    assert.deepEqual(affectedPackages([path], packages), ["dawsu-test-support", "dawsu-ui-workbench"]);
+  }
+  for (const path of ["tests/architecture/architecture.rs", "tests\\architecture\\busy_guard.rs"]) {
+    assert.equal(isTestOnlyPath(path), true);
+    assert.deepEqual(affectedPackages([path], packages), ["dawsu-test-support"]);
+  }
 });
 
 test("affectedPackages tests everything when a change is not clearly inside one crate", () => {
@@ -353,9 +393,9 @@ test("affectedPackages tests everything when a change is not clearly inside one 
     "crates/dawsu-audio/build.rs",
     "crates/dawsu-deleted/src/lib.rs",
     ".agents/skills/test-helper/mockup-template.html",
-    "apps/native/assets/fonts/Lato-Regular.ttf",
+    "apps/gui/assets/fonts/Lato-Regular.ttf",
   ]) {
-    assert.equal(affectedPackages(["apps/native/src/roll.rs", path], samplePackages), null, path);
+    assert.equal(affectedPackages(["apps/gui/src/roll.rs", path], samplePackages), null, path);
   }
   assert.equal(affectedPackages([], samplePackages), null);
   assert.equal(affectedPackages(["docs/README.md"], samplePackages), null);
@@ -373,11 +413,11 @@ test("a change to the files that make a release runs the structure tests, which 
     assert.deepEqual(affectedPackages([path], samplePackages), ["dawsu-test-support"], path);
   }
   assert.equal(affectedPackages(["installer/dawsu.iss"], samplePackages), null, "the updater's tests read it too");
-  assert.equal(isRustAffectingPath(".github/workflows/application-size.yml"), false);
+  assert.equal(isRustAffectingPath(".github/workflows/label-helper-reports.yml"), false);
 });
 
 test("isTestOnlyPath accepts only Rust test files", () => {
-  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/native/src/smoke_tests/x.rs"]) {
+  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/gui/src/smoke_tests/x.rs"]) {
     assert.equal(isTestOnlyPath(path), true, path);
   }
   for (const path of ["crates/a/src/lib.rs", "crates/a/src/latests.rs", "crates/a/tests/x.osu", "tests/fixtures/x.rs", "crates/dawsu-test-support/src/lib.rs"]) {
@@ -388,10 +428,10 @@ test("isTestOnlyPath accepts only Rust test files", () => {
 test("touchesTestHelper finds helper code by folder and by feature name", () => {
   const read = path => (path.endsWith("menus.rs") ? '#[cfg(feature = "test-helper")]' : "fn plain() {}");
   assert.equal(touchesTestHelper(["crates/dawsu-test-helper/src/cli.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/test_helper/panel.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/smoke_tests/test_helper_report.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/menus.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
+  assert.equal(touchesTestHelper(["apps/gui/src/test_helper/panel.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/smoke_tests/test_helper_report.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/menus.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
   assert.equal(touchesTestHelper(["crates/dawsu-application/src/preferences.rs"], () => "pub struct HelperPreferences {"), true);
 });
 
@@ -419,18 +459,6 @@ test("--auto stops after a failed format check, Clippy or structure test, and on
   assert.equal(stopEarlyReason([step(clippy.label, "FAIL")], false), "", "without --auto every step runs");
   assert.equal(stopEarlyReason([step(clippy.label, "PASS"), step(tests.label, "FAIL")], true), "");
   assert.equal(stopEarlyReason([step("git status", "WARN")], true), "");
-});
-
-test("GitHub runs every Rust step in full, so a narrowed local run is always completed there", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
-  // The two Windows computers together run every test, and each step belongs to a part that a computer has.
-  assert.deepEqual(checks.match(/slice: --partition .+/g), ["slice: --partition slice:1/2", "slice: --partition slice:2/2"]);
-  assert.deepEqual(new Set(checks.match(/(?<=matrix\.part == ')\w+/g)), new Set(["tests", "checks", "pipewire"]));
-  for (const os of ["windows-latest", "ubuntu-22.04"])
-    for (const part of ["tests", "checks"]) assert.match(checks, new RegExp(`- os: ${os}\\r?\\n            name: .+\\r?\\n            part: ${part}\\b`));
-  for (const step of rustSteps({ nextest: true })) {
-    assert.ok(checks.includes(`run: cargo ${step.args.join(" ")}`), `checks.yml has no step for ${step.label}`);
-  }
 });
 
 test("lastPassedCommit picks the newest commit of the branch that passed", () => {
@@ -763,7 +791,7 @@ test("approved packs require an exact tree, safe paths and pinned hashes", { ski
 // local -SkipBuild checks. Nothing is written in the real repo.
 function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
-  for (const rel of ["tools/package-release.ps1", "tools/approved-packs.ps1", "installer/approved-packs.sha256", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
+  for (const rel of ["tools/package-release.ps1", "tools/approved-packs.ps1", "installer/approved-packs.sha256", "tools/semver-pe.ps1", "Cargo.toml", "apps/gui/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     cpSync(join(repoRoot, rel), join(dir, rel));
   }
@@ -778,7 +806,7 @@ function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
     writeFileSync(join(dir, "target/release/dawsu_vst3_host.exe"), "dummy host");
     // Exercise the real package script without compiling. A successful fake build leaves
     // the planted binary in place so the post-build marker scan must still reject it.
-    writeFileSync(join(dir, "apps/native/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
+    writeFileSync(join(dir, "apps/gui/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
     writeFileSync(join(dir, "cargo.cmd"), [
       "@echo off", "echo invoked %*", "if defined DAWSU_GITHUB_CLIENT_ID exit /b 41",
       "if defined DAWSU_REPORT_RELAY exit /b 42", "exit /b 0", "",
