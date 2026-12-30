@@ -64,19 +64,8 @@ impl Prepared<'_> {
     }
 
     pub(super) fn timed_originals(&self) -> BTreeMap<SampleIdentity, SampleIdentity> {
-        let hits = &self.original.hits;
-        let mut originals: BTreeMap<_, _> = self.remaps.iter().map(|((_, lane), variant)| (variant.clone(), lane.clone())).collect();
-        // Keep the same identity when the pedal is absent or beyond the natural end.
-        if !hits.choke_rules().is_empty() {
-            for lane in hits.lanes() {
-                if let SampleIdentity::File(name) = lane.plays_as()
-                    && hits.choke_rules().contains_key(&name)
-                {
-                    originals.insert(lane.identity.clone(), lane.identity.clone());
-                }
-            }
-        }
-        originals
+        // Only baked variants need a lookup. An uncut lane already has its original identity.
+        self.remaps.iter().map(|((_, lane), variant)| (variant.clone(), lane.clone())).collect()
     }
 
     pub(super) fn selected(&self, lanes: &BTreeSet<SampleIdentity>) -> BTreeSet<SampleIdentity> {

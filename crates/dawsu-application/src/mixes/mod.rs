@@ -298,9 +298,7 @@ pub(crate) fn stage_timed_copy_with_options(
         }
         let layers = placement.layers.as_slice();
         let volume = placement.volume;
-        let exact = layers.iter().any(|(lane, _)| originals.contains_key(lane) || dawsu_hitsounding::listen::gain(lane, 100) != 1.0)
-            || volume < 8
-            || prior.as_ref().is_some_and(|p| p.event.path.contains("-cut-"));
+        let exact = layers.iter().any(|(lane, _)| originals.contains_key(lane) || dawsu_hitsounding::listen::gain(lane, 100) != 1.0) || volume < 8;
         let key = (layers, volume, exact);
         let name = if let Some(name) = rendered.get(&key) {
             String::clone(name)
@@ -324,7 +322,8 @@ pub(crate) fn stage_timed_copy_with_options(
             {
                 (ext, bytes, MixNotes::default())
             } else {
-                let on_disk = |mixed: &RenderedMix| prior.as_ref().is_some_and(|old| old.digest == sha256_hex(&mixed.bytes));
+                let on_disk =
+                    |mixed: &RenderedMix| prior.as_ref().is_some_and(|old| !old.event.path.contains("-cut-") && old.digest == sha256_hex(&mixed.bytes));
                 let mixed = keep::layers(source, None, layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
                 (mixed.extension.to_string(), mixed.bytes, mixed.notes)
             };

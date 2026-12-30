@@ -358,7 +358,7 @@ fn matching_samples_keep_onsets_on_the_song_clock_at_every_speed() {
                 for block in output.chunks_mut(127 * CHANNELS) {
                     h.fill(block);
                 }
-                let onset = output.chunks_exact(CHANNELS).position(|frame| frame[0] != 0.0).unwrap();
+                let onset = output.as_chunks::<CHANNELS>().0.iter().position(|frame| frame[0] != 0.0).unwrap();
                 assert!((onset as f64 - expected).abs() <= 1.0, "{rate} Hz, {speed}x, match {matched}, frame {onset} vs {expected}");
             }
         }

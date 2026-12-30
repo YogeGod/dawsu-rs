@@ -462,33 +462,6 @@ impl Checkpoint {
     }
 }
 
-impl WorkingSnapshot {
-    fn capture(document: &Document) -> Self {
-        Self {
-            saved_rate: document.written.samples_match_playback_rate(),
-            saved_rules: !document.written.choke_rules().is_empty(),
-            hits: document.composer.hitsounds().clone(),
-            disk_order: document.recovery_order.clone(),
-            row_order: document.composer.lanes.clone(),
-            dirty: document.composer.dirty(),
-            hs_mode: document.hs_mode,
-            ticks: tick_changes(document),
-        }
-    }
-
-    fn to_working(&self) -> Working {
-        let mut hits = WorkingHits::capture(&self.hits, &self.disk_order);
-        // A pending edit can undo the last Save and match the original difficulty again.
-        if self.saved_rate != self.hits.samples_match_playback_rate() {
-            hits.samples_match_playback_rate = Some(self.hits.samples_match_playback_rate());
-        }
-        if self.saved_rules && hits.choke_rules.is_none() {
-            hits.choke_rules = Some(SavedRules(Default::default()));
-        }
-        Working { hits, row_order: self.row_order.iter().cloned().map(Sample).collect(), dirty: self.dirty, hs_mode: self.hs_mode, ticks: self.ticks.clone() }
-    }
-}
-
 impl WorkingHits {
     fn apply(&self, mut base: Hitsounds, document: &Document, cancel: &AtomicBool) -> Result<Hitsounds, String> {
         if let Some(enabled) = self.samples_match_playback_rate {
@@ -737,7 +710,7 @@ impl RecoveryCopy {
             if let Some(div) = last_save.beat_divisor {
                 let _ = file.set_value("Editor", "BeatDivisor", &div.to_string());
             }
-            crate::document::apply_sample_rate(&hits, &mut file)?;
+            hits.write_sample_rate_matching(&mut file).map_err(|error| crate::refusals::line(&error))?;
             if file.to_bytes() != document.file.original_bytes() {
                 reproduce_err()?;
             }

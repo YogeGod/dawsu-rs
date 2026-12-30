@@ -335,3 +335,50 @@ fn review406_separate_cycles_can_add_the_same_cut_without_touching_the_first_tic
         }
     }
 }
+
+fn unchanged_named_attack(label: &str, trigger: Option<usize>) {
+    let mut set = fixture(label, NAMED);
+    // 10 ms of silence, then 40 ms of ringing. The two pedals are at +30 and +60 ms.
+    let mut pcm = vec![4096; 2400 * 2];
+    pcm[..480 * 2].fill(0);
+    dawsu_foundation::safe_write::write_new(&set.scratch.path(NAMED), &wav16(48000, 2, &pcm)).unwrap();
+    let snapshot = |set: &Set| {
+        let events = dawsu_osu_format::OsuFile::from_bytes(set.text(0).into_bytes()).storyboard_samples();
+        assert_eq!(events.len(), 3);
+        let hit = events.iter().find(|e| e.path != "mapper.wav").unwrap();
+        assert_eq!((hit.time, hit.volume), (1500., 70.));
+        let path = set.scratch.path(&hit.path);
+        let clip = dawsu_audio::decode(&path).unwrap();
+        let onset = clip.samples.as_chunks::<2>().0.iter().position(|frame| frame[0].abs() > 0.01).unwrap();
+        (onset, std::fs::read(path).unwrap(), hit.path.clone())
+    };
+    export(&mut set, NAMED, None, SingleSampleFormat::MatchMixFormat);
+    let baseline = snapshot(&set);
+    if trigger.is_none() {
+        export(&mut set, NAMED, Some(2), SingleSampleFormat::MatchMixFormat);
+        tick(&set, 1440);
+        assert_eq!(snapshot(&set).0, 480);
+    }
+    export(&mut set, NAMED, trigger, SingleSampleFormat::MatchMixFormat);
+    let after = snapshot(&set);
+    assert_eq!(after.0, baseline.0);
+    assert!(after.1 == baseline.1, "uncut audio changed");
+    if trigger.is_some() {
+        assert_eq!(after.2, baseline.2);
+    }
+}
+
+#[test]
+fn review406_r4_named_earlier_pedal_preserves_attack() {
+    unchanged_named_attack("r4-earlier", Some(0));
+}
+
+#[test]
+fn review406_r4_named_after_eof_preserves_attack() {
+    unchanged_named_attack("r4-late", Some(3));
+}
+
+#[test]
+fn review406_r4_named_clear_restores_uncut_attack() {
+    unchanged_named_attack("r4-clear", None);
+}

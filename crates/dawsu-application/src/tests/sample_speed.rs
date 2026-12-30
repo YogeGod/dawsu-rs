@@ -4,6 +4,21 @@ use std::fs;
 const MAP: &str = include_str!("../../tests/project-fixture.osu");
 
 #[test]
+fn review406_r4_sample_rate_follows_the_map_history_only() {
+    let s = Scratch::new("match-samples-keysounds");
+    let (mut app, _) = open_text(&s, "hard.osu", MAP);
+    app.set_samples_match_playback_rate(true);
+    app.set_keysounds_playback(true);
+    assert!(!app.can_edit_sample_rate());
+    app.set_samples_match_playback_rate(false);
+    assert!(app.samples_match_playback_rate());
+    app.set_keysounds_playback(false);
+    assert!(app.can_edit_sample_rate());
+    app.command("undo");
+    assert!(!app.samples_match_playback_rate() && !app.has_dirty_beatmap());
+}
+
+#[test]
 fn sample_rate_matching_save_reopen_undo_and_switch() {
     let s = Scratch::new("match-samples-save");
     let other = s.path("easy.osu");
@@ -56,6 +71,23 @@ fn sample_rate_matching_is_one_edit_and_preserves_existing_line_spacing() {
     app.command("redo");
     save_through_summary(&mut app, s.path("backups"));
     assert_eq!(fs::read_to_string(path).unwrap(), text.replace("Rate:   1", "Rate:   0"));
+}
+
+#[test]
+fn sample_rate_matching_honours_lazer_integer_values_without_reformatting_them() {
+    // The pinned LegacyBeatmapDecoder compares the parsed integer to 1.
+    for (value, enabled) in [("01", true), ("+1", true), ("2", false), ("true", false)] {
+        let s = Scratch::new("match-samples-integer");
+        let text = MAP.replace("\r\n", "\n").replace("Mode:0", &format!("Mode:0\nSamplesMatchPlaybackRate: {value}"));
+        let (mut app, path) = open_text(&s, "hard.osu", &text);
+        assert_eq!(app.samples_match_playback_rate(), enabled, "{value}");
+        save_through_summary(&mut app, s.path("backups"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        app.set_samples_match_playback_rate(!enabled);
+        save_through_summary(&mut app, s.path("backups"));
+        let updated = Document::read(&path).unwrap();
+        assert_eq!(updated.composer.hitsounds().samples_match_playback_rate(), !enabled);
+    }
 }
 
 #[test]

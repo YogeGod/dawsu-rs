@@ -1,5 +1,7 @@
 //! Capture in the disk order used by recovery, leaving live editing IDs unchanged.
-use super::{DiskOrder, Hitsounds, Sample, WorkingApplied, WorkingHits, WorkingMoment, WorkingPlacement};
+use super::{
+    DiskOrder, Document, Hitsounds, Sample, SavedRules, Working, WorkingApplied, WorkingHits, WorkingMoment, WorkingPlacement, WorkingSnapshot, tick_changes,
+};
 
 use super::{SampleSet, SetValue};
 use serde::{Deserialize, Serialize};
@@ -34,6 +36,33 @@ impl SavedBody {
             },
         );
         Ok(())
+    }
+}
+
+impl WorkingSnapshot {
+    pub(super) fn capture(document: &Document) -> Self {
+        Self {
+            saved_rate: document.written.samples_match_playback_rate(),
+            saved_rules: !document.written.choke_rules().is_empty(),
+            hits: document.composer.hitsounds().clone(),
+            disk_order: document.recovery_order.clone(),
+            row_order: document.composer.lanes.clone(),
+            dirty: document.composer.dirty(),
+            hs_mode: document.hs_mode,
+            ticks: tick_changes(document),
+        }
+    }
+
+    pub(super) fn to_working(&self) -> Working {
+        let mut hits = WorkingHits::capture(&self.hits, &self.disk_order);
+        // A pending edit can undo the last Save and match the original difficulty again.
+        if self.saved_rate != self.hits.samples_match_playback_rate() {
+            hits.samples_match_playback_rate = Some(self.hits.samples_match_playback_rate());
+        }
+        if self.saved_rules && hits.choke_rules.is_none() {
+            hits.choke_rules = Some(SavedRules(Default::default()));
+        }
+        Working { hits, row_order: self.row_order.iter().cloned().map(Sample).collect(), dirty: self.dirty, hs_mode: self.hs_mode, ticks: self.ticks.clone() }
     }
 }
 

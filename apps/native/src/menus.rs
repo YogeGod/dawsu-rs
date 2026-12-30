@@ -580,7 +580,7 @@ fn render_rows(
                                 ui.close();
                             }
                         }
-                        crate::status::speed_switches(ui, app);
+                        crate::status::speed_switches(ui, app, !checks.rules.overview && !checks.rules.keys_mode);
                     })
                     .response
                 })

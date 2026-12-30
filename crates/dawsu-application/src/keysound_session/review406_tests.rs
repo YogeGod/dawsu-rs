@@ -204,6 +204,33 @@ fn review406_r3_corrupt_matching_region_blocks_generate_without_writing_a_partia
     assert!(!scratch.path("mapset/Artist - Song (Mapper) [Keysounds].osu").exists());
 }
 
+fn assigned_layer_with(extra: &str) -> Result<Vec<f32>, String> {
+    let (scratch, app, _) = duet("review406-sfz-extra", 60);
+    let path = scratch.path("tone.sfz");
+    std::fs::write(&path, format!("<region> key=60 sample=note.wav\n{extra}")).unwrap();
+    let inst = SampleInstrument::load(&path).unwrap();
+    let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &app.document().unwrap().file, "test.osu", &ExportSettings::default());
+    performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default())
+}
+
+#[test]
+fn review406_r4_missing_unused_sfz_region_is_not_an_assigned_voice() {
+    let expected = assigned_layer_with("").unwrap();
+    assert_eq!(assigned_layer_with("<region> key=67 sample=absent.wav").unwrap(), expected);
+    assert_eq!(assigned_layer_with("<region> key=60 hivel=20 sample=absent.wav").unwrap(), expected);
+}
+
+#[test]
+fn review406_r4_sfz_silence_is_a_marker_even_in_a_layered_assignment() {
+    assert_eq!(assigned_layer_with("<region> key=60 sample=*silence").unwrap(), assigned_layer_with("").unwrap());
+}
+
+#[test]
+fn review406_r4_real_missing_matching_sfz_region_still_blocks_a_partial_assignment() {
+    let error = assigned_layer_with("<region> key=60 sample=absent.wav").unwrap_err();
+    assert!(error.contains("absent.wav"), "{error}");
+}
+
 #[test]
 fn review406_r3_unrelated_corrupt_region_does_not_block_the_assigned_pitch() {
     let (scratch, app, _) = layered_sample("review406-other-region", 67);

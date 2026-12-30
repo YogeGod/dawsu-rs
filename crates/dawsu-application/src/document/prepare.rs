@@ -353,7 +353,7 @@ pub(crate) fn prepare_save(
     if let Some(div) = beat_divisor_override {
         out.set_value("Editor", "BeatDivisor", &div.to_string()).map_err(|error| refusals::line(&error))?;
     }
-    super::apply_sample_rate(&effective, &mut out)?;
+    effective.write_sample_rate_matching(&mut out).map_err(|error| refusals::line(&error))?;
     let bytes = out.to_bytes();
     let written = effective.clone();
     // The pending files the written difficulty plays go into the mapset with its mixes; the

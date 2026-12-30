@@ -126,7 +126,7 @@ Browse your installed Hitsound and Drum Sample Packs, audition clips on click, a
 
 Click or drag the mini-map to jump anywhere in the song. Step through issues on the left, or use the controls below it to change speed from 25% to 150%.
 
-Turn on **Match samples** in the status bar or **Playback → Speed → Samples match playback rate**. At 50%, a hit lasts twice as long and sounds an octave lower. Turn it off to hear the original sample at any speed. **Keep song pitch** controls the backing track separately.
+In Hitsounds or Drums, turn on **Match samples** in the status bar or choose **Playback → Speed → Samples match playback rate**. At 50%, a hit lasts twice as long and sounds an octave lower. Turn it off to hear the original sample at any speed. **Keep song pitch** controls the backing track separately.
 
 **Save** stores the switch in the open difficulty’s `.osu` file. Each difficulty keeps its own choice. The sample files stay untouched.
 

@@ -684,7 +684,9 @@ impl Application {
     }
 
     pub fn can_edit_sample_rate(&self) -> bool {
-        !self.is_busy()
+        // The switch belongs to the beatmap history. Keysounds has its own Undo stack.
+        !self.keysound.keysounds_playback
+            && !self.is_busy()
             && !self.is_stroke_open()
             && !self.jobs.async_jobs.mapset_overview.playback.export_preview
             && self.document().is_some_and(|d| self.soloed_cues(d).is_none())

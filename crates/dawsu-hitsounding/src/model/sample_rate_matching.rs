@@ -1,5 +1,7 @@
 use super::Hitsounds;
-use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::{OsuFile, Refusal, number::try_parse_int};
+
+const KEY: &str = "SamplesMatchPlaybackRate";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SampleRateMatching {
@@ -9,7 +11,7 @@ pub(crate) struct SampleRateMatching {
 
 impl SampleRateMatching {
     pub(crate) fn read(file: &OsuFile) -> Self {
-        let enabled = file.general("SamplesMatchPlaybackRate").as_deref() == Some("1");
+        let enabled = file.general(KEY).is_some_and(|value| try_parse_int(&value) == 1);
         Self { original: enabled, enabled }
     }
 }
@@ -22,6 +24,15 @@ impl Hitsounds {
 
     pub fn set_samples_match_playback_rate(&mut self, enabled: bool) {
         self.sample_rate_matching.enabled = enabled;
+    }
+
+    /// Save and recovery must agree on the exact bytes, even after undoing a saved switch.
+    pub fn write_sample_rate_matching(&self, file: &mut OsuFile) -> Result<(), Refusal> {
+        let enabled = self.samples_match_playback_rate();
+        if SampleRateMatching::read(file).enabled != enabled {
+            file.set_value("General", KEY, if enabled { "1" } else { "0" })?;
+        }
+        Ok(())
     }
 
     /// Adopt a new disk baseline while retaining the value chosen by Live Sync.

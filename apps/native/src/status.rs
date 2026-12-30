@@ -231,10 +231,11 @@ pub(crate) fn skin_sounds_sign(ui: &mut egui::Ui, app: &Application) -> bool {
             .clicked()
 }
 
+const SAMPLE_RATE_READ_ONLY: &str = "Change this setting in Hitsounds or Drums while editing the open difficulty.";
 const SAMPLE_RATE_TIP: &str = "Hitsounds speed up or slow down with the song. At 50% they last twice as long and sound an octave lower.";
 
 /// The Playback menu and the compact speed picker share the same two independent switches.
-pub(crate) fn speed_switches(ui: &mut egui::Ui, app: &mut Application) {
+pub(crate) fn speed_switches(ui: &mut egui::Ui, app: &mut Application, editing_map: bool) {
     let enabled = !app.is_busy();
     ui.separator();
     let mut pitch = app.preferences().keep_pitch;
@@ -242,7 +243,11 @@ pub(crate) fn speed_switches(ui: &mut egui::Ui, app: &mut Application) {
         app.set_keep_pitch(pitch);
     }
     let mut matched = app.samples_match_playback_rate();
-    if crate::chrome::switch_row(ui, &mut matched, "Samples match playback rate", app.can_edit_sample_rate()).on_hover_text(SAMPLE_RATE_TIP).changed() {
+    if crate::chrome::switch_row(ui, &mut matched, "Samples match playback rate", editing_map && app.can_edit_sample_rate())
+        .on_hover_text(SAMPLE_RATE_TIP)
+        .on_disabled_hover_text(SAMPLE_RATE_READ_ONLY)
+        .changed()
+    {
         app.set_samples_match_playback_rate(matched);
     }
 }
@@ -346,7 +351,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     ui.close();
                                 }
                             }
-                            speed_switches(ui, app);
+                            speed_switches(ui, app, true);
                         })
                         .response
                         .on_hover_text(speed_tip);
@@ -367,6 +372,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         let matched = app.samples_match_playback_rate();
                         if crate::controls::add_enabled(ui, app.can_edit_sample_rate(), small("Match samples".into(), matched))
                             .on_hover_text(SAMPLE_RATE_TIP)
+                            .on_disabled_hover_text(SAMPLE_RATE_READ_ONLY)
                             .clicked()
                         {
                             app.set_samples_match_playback_rate(!matched);

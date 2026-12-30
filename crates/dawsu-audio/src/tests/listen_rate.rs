@@ -53,7 +53,7 @@ fn scheduled_bell() {
             h.gains(1., 1.);
             h.play(true);
             let mut out = vec![0.; 132 * 1024];
-            for block in out.chunks_exact_mut(1024) {
+            for block in out.as_chunks_mut::<1024>().0 {
                 h.fill(block);
             }
             let pcm: Vec<_> = out.iter().map(|x| (x * 32767.) as i16).collect();

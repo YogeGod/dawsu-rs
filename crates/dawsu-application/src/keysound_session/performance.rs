@@ -227,7 +227,6 @@ pub(crate) fn sample_voices(
     if voices.is_empty() {
         return Err("No assigned notes to render.".into());
     }
-    let missing_samples = !inst.missing_samples().is_empty();
     let notes = voices
         .iter()
         .map(|v| dawsu_audio_instruments::SamplerNote { start_ms: v.offset_ms, duration_ms: v.duration_ms, pitch: v.pitch, velocity: v.velocity })
@@ -254,12 +253,9 @@ pub(crate) fn sample_voices(
         if !audio.samples.iter().any(|s| s.is_finite() && *s != 0.) {
             return Err(format!("No audible sample for MIDI pitch {} at velocity {}. Check the instrument mapping.", note.pitch, note.velocity));
         }
-        if !missing_samples && notes.len() == 1 && note.start_ms == 0. {
+        if notes.len() == 1 && note.start_ms == 0. {
             return Ok(audio.samples);
         }
-    }
-    if missing_samples {
-        return Err("Restore missing instrument samples before rendering assigned notes.".into());
     }
     Ok(render(&notes)?.samples)
 }
