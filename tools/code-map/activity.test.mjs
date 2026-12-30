@@ -168,6 +168,17 @@ test("a file that a script changes becomes an edit of the agent that named it", 
   assert.deepEqual(steps.map(({ time, ...step }) => step), [{ agent, branch: "feat/work", task: "edit", path: ONE }]);
 });
 
+test("an inferred edit keeps a new file's activity on its known folder", async () => {
+  const file = join(work, "crates/a/src/not-on-map.rs");
+  assert.deepEqual(await stepsOf("claude", "folder.jsonl", claude(work, "Read", { file_path: file })), ["feat/work read crates/a/src"]);
+  const from = page.events().length;
+  write(file, "new file\n");
+  await server.settle();
+  await stepsOf("claude", "folder.jsonl", "");
+  const edits = page.events().slice(from).flatMap(event => event.steps).filter(step => step.task === "edit");
+  assert.deepEqual(edits.map(step => step.path), ["crates/a/src"]);
+});
+
 test("a log line that comes after the change still makes it an edit", async () => {
   const file = "apps/native/src/main.rs";
   const times = () => [...page.bytes.matchAll(/"branch":"feat\/work","path":"apps\/native\/src\/main\.rs","time":(\d+)/g)].map((match) => Number(match[1]));
@@ -239,17 +250,36 @@ test("direct paths and Cargo packages follow moves in either direction", async (
   assert.deepEqual(await theme("apps/native/src/theme.rs"), [`feat/work read ${shared}`]);
   assert.deepEqual(await theme("apps/gui/src/theme.rs"), ["feat/work read apps/gui/src/theme.rs"]);
 
-  // The watcher sees the old checkout path. The script's step already names the file on the new map.
-  const file = "apps/ui-workbench/src/main.rs", mapped = "tests/ui-workbench/src/main.rs";
-  assert.deepEqual(await stepsOf("claude", "script-move.jsonl", claude(work, "Bash", { command: `python tool.py ${file}` })),
-    [`feat/work read ${mapped}`]);
-  const from = page.events().length;
-  write(join(work, file), "old worktree script edit\n");
+  await checkScriptEdit(work, work, "feat/work", "apps/ui-workbench/src/main.rs", "tests/ui-workbench/src/main.rs");
+});
+
+test("a reader in another detached worktree cannot claim a script edit", async () => {
+  const writer = join(temp, "SECRET-writer"), reader = join(temp, "SECRET-reader");
+  for (const folder of [writer, reader]) git(repo, "worktree", "add", "--detach", folder);
+  await server.settle();
+  await checkScriptEdit(writer, reader, null, TWO, TWO);
+});
+
+async function checkScriptEdit(writer, reader, branch, file, mapped) {
+  const reads = [`${branch} read ${mapped}`];
+  assert.deepEqual(await stepsOf("claude", "script-move.jsonl", claude(writer, "Bash", { command: `python tool.py ${file}` })), reads);
+  const lastReader = () => page.events().flatMap(event => event.steps).findLast(step => step.path === mapped).agent;
+  const agent = lastReader();
+  assert.deepEqual(await stepsOf("claude", "reader.jsonl", claude(reader, "Bash", { command: `git show HEAD:${mapped}` })), reads);
+  assert.notEqual(lastReader(), agent);
+  write(join(writer, file), "script edit\n");
   await server.settle();
   await stepsOf("claude", "script-move.jsonl", "");
-  const edits = page.events().slice(from).flatMap(event => event.steps).filter(step => step.task === "edit");
-  assert.deepEqual(edits.map(step => [step.branch, step.path]), [["feat/work", mapped]]);
-});
+  for (const visitor of [page, await visit()]) {
+    const edits = visitor.events().flatMap(event => event.steps)
+      .filter(step => step.task === "edit" && step.path === mapped && step.branch === branch);
+    assert.deepEqual(edits.map(({ time, ...step }) => step), [{ agent, branch, task: "edit", path: mapped }]);
+    assert.doesNotMatch(visitor.bytes, /SECRET|code-map-steps-/i);
+    for (const [, data] of visitor.bytes.matchAll(/^event: changes\ndata: (.*)$/gm)) {
+      for (const change of JSON.parse(data).changes) assert.deepEqual(Object.keys(change), ["branch", "path", "time"]);
+    }
+  }
+}
 
 test("a new branch on the same commit counts at once", async () => {
   await server.settle();

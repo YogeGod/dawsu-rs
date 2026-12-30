@@ -62,6 +62,10 @@ const CALLS = {
 };
 
 const fold = (path) => (process.platform === "win32" ? path.toLowerCase() : path);
+// JSON skips symbol keys, while spreading a step into an inferred edit preserves them.
+export const SOURCE = Symbol("source");
+export const sourceOf = (tree, rest) => `${tree.folder}\0${fold(rest)}`;
+
 /** One way to write a path: C:/x/y, also for C:\x\y, /c/x/y and file:///C:/x/y. */
 function tidy(path) {
   if (path.startsWith("file://")) path = fileURLToPath(path);
@@ -124,7 +128,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
       rest = posix.dirname(rest);
       path = known().get(fold(rest) + "/");
     }
-    return [{ task, tree: at.tree, path }];
+    return [{ task, ...at, path }];
   }
 
   function stepsOfCommand(log, command) {
@@ -132,7 +136,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
     for (const { verb, task, words } of partsOf(command)) {
       const add = (at) => {
         const path = at && known().get(fold(at.rest));
-        if (path) steps.push({ task, tree: at.tree, path });
+        if (path) steps.push({ task, ...at, path });
         return path;
       };
       words.forEach((word, i) => {
@@ -185,9 +189,9 @@ export function followLogs(logs, { trees, known, branch, report }) {
         }
       });
     if (!locate(log.dir)) log.dir = last;
-    return steps.filter((step) => step.path).map(({ task, tree, path }) => {
+    return steps.filter((step) => step.path).map(({ task, tree, rest, path }) => {
       log.agent ??= (agents += 1);
-      return { agent: log.agent, branch: branch(tree), task, path, time };
+      return { agent: log.agent, branch: branch(tree), task, path, time, [SOURCE]: sourceOf(tree, rest) };
     });
   }
 

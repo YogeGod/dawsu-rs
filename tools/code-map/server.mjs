@@ -14,7 +14,7 @@ import { dirname, join, posix, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, parseArgs } from "node:util";
-import { followLogs, realLogs, REMEMBER_MS } from "./activity.mjs";
+import { followLogs, realLogs, REMEMBER_MS, SOURCE, sourceOf } from "./activity.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -182,14 +182,12 @@ export async function startServer({
   const changesText = (first, changes) => JSON.stringify({ first, watching: trees.size, changes });
 
   const recentSteps = () => steps.filter((step) => step.time > Date.now() - REMEMBER_MS).sort((a, b) => a.time - b.time).slice(-500);
-  const mappedPath = path => main.known?.get(pathKey(path)) ?? path;
   // An edit made by a script looks like reading in the log, so the agent that named the file last made it.
   // The log line often comes after the change, so only the times count.
-  function editOf({ branch, path, time }) {
-    // Both the watcher and a remembered step can predate the current layout.
-    const mapped = mappedPath(path);
-    const step = steps.findLast((other) => other.branch === branch && other.time <= time && mappedPath(other.path) === mapped);
-    return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, path: mapped, task: "edit", time } : null;
+  function editOf({ branch, time, [SOURCE]: source }) {
+    const step = steps.findLast((other) => other.branch === branch && other.time <= time && other[SOURCE] === source);
+    // Keep the log step's display path. It may name only a known parent folder.
+    return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, task: "edit", time } : null;
   }
   function addSteps(more, changes = remembered) {
     steps = [...steps, ...more];
@@ -326,7 +324,7 @@ export async function startServer({
       tree.last = now;
       tree.failed = false;
       if (paths.length) {
-        const changes = paths.map((path) => ({ branch: now.branch, path, time: Date.now() }));
+        const changes = paths.map((path) => ({ branch: now.branch, path, time: Date.now(), [SOURCE]: sourceOf(tree, path) }));
         remembered = [...remembered, ...changes].slice(-200);
         sendAll("changes", changesText(false, changes));
         addSteps([], changes);
