@@ -354,13 +354,19 @@ function addStep(step, seen) {
   paths.set(step.agent, steps.slice(-8));
 }
 function receiveSteps({ first, steps }) {
-  // A refresh can give a step a different path. Keep the time a late report first arrived.
-  const previous = first && new Map(paths);
-  if (first) paths.clear();
-  for (const step of steps) {
-    const prior = first && previous.get(step.agent)?.findLast(s => s.time === step.time && s.task === step.task && s.branch === step.branch);
-    addStep(step, first ? prior?.seen ?? step.time : Date.now());
+  if (!first) {
+    for (const step of steps) addStep(step, Date.now());
+    return;
   }
+  // The server replays by timestamp. Restore live arrival order before keeping each agent's last eight steps.
+  const replay = steps.map(step => {
+    const previous = paths.get(step.agent) ?? [];
+    const index = previous.findLastIndex(s => s.time === step.time && s.task === step.task && s.branch === step.branch);
+    return { step, seen: previous[index]?.seen ?? step.time, index };
+  });
+  paths.clear();
+  replay.sort((a, b) => a.seen - b.seen || a.index - b.index);
+  for (const { step, seen } of replay) addStep(step, seen);
 }
 function curve(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);

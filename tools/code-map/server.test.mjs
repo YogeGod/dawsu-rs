@@ -183,10 +183,14 @@ test("changes and retained test pulses resolve against each successive map", () 
   }
 });
 
-test("refreshing a map preserves the arrival time of a late test pulse", () => {
+function stepView(now = Date.now) {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const model = html.slice(html.indexOf("const TASKS ="), html.indexOf("function curve("));
-  const { paths, receiveSteps } = runInNewContext(model + "\n({ paths, receiveSteps })");
+  return runInNewContext(model + "\n({ paths, receiveSteps })", { Date: { now } });
+}
+
+test("refreshing a map preserves the arrival time of a late test pulse", () => {
+  const { paths, receiveSteps } = stepView();
   const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: Date.now() - 60_000 };
   receiveSteps({ first: false, steps: [pulse] });
   const seen = paths.get(1)[0].seen;
@@ -195,6 +199,28 @@ test("refreshing a map preserves the arrival time of a late test pulse", () => {
   assert.equal(paths.get(1).length, 1);
   assert.equal(paths.get(1)[0].path, "tests/ui-workbench");
   assert.equal(paths.get(1)[0].seen, seen);
+});
+
+test("a late test stays active across a refresh even when the server sorts it before an earlier read", () => {
+  for (const count of [1, 8]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: now - 9000 };
+    const reads = Array.from({ length: count }, (_, i) =>
+      ({ ...pulse, task: "read", path: `crates/a/src/${i}.rs`, time: now - 5000 + i }));
+    live.receiveSteps({ first: false, steps: reads });
+    now += 61_000;
+    live.receiveSteps({ first: false, steps: [pulse] });
+    const refresh = { first: true, steps: [{ ...pulse, path: "tests/ui-workbench" }, ...reads] };
+    now += 5;
+    live.receiveSteps(refresh);
+    const latest = live.paths.get(1).at(-1);
+    assert.equal(latest.path, "tests/ui-workbench");
+    assert.equal(now - latest.seen, 5);
+    const fresh = stepView(() => now);
+    fresh.receiveSteps(refresh);
+    assert.equal(fresh.paths.get(1).at(-1).seen, reads.at(-1).time);
+  }
 });
 
 test("the map shows the code files of origin/main and follows it", async () => {
