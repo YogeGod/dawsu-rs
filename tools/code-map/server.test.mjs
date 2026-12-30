@@ -259,6 +259,27 @@ test("separate reports in the same millisecond keep their own arrival positions"
   }
 });
 
+test("the viewer keeps receipt times for the same 500 newest events as the server", () => {
+  for (const count of [499, 500, 501]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const pulse = { agent: 1, branch: "work", task: "test", path: "apps/ui-workbench", time: now - 70_000 };
+    const reads = Array.from({ length: count }, (_, i) =>
+      ({ agent: 2, branch: "other", task: "read", path: `src/${i}.rs`, time: now - 80_000 + Math.floor(i / 10) }));
+    live.receiveSteps({ first: false, steps: [pulse] });
+    now += 2;
+    live.receiveSteps({ first: false, steps: reads });
+    now += 3;
+    const refresh = { first: true, steps: [...reads, { ...pulse, path: "tests/ui-workbench" }].slice(-500) };
+    live.receiveSteps(refresh);
+    assert.equal(live.paths.get(1).at(-1).seen, 100_000);
+    assert.equal(live.paths.get(2).at(-1).seen, 100_002);
+    const fresh = stepView(() => now);
+    fresh.receiveSteps(refresh);
+    assert.equal(fresh.paths.get(1).at(-1).seen, pulse.time);
+  }
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));

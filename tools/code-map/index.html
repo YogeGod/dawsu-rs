@@ -354,7 +354,7 @@ function addStep(step, seen) {
   paths.set(step.agent, steps.slice(-8));
 }
 // Remember arrivals before the display combines adjacent paths and keeps just eight steps.
-const arrivals = [];
+let arrivals = [];
 function receiveSteps({ first, steps }) {
   const batch = steps.map(step => ({
     step, seen: first ? step.time : Date.now(), index: -1,
@@ -374,10 +374,14 @@ function receiveSteps({ first, steps }) {
     batch.sort((a, b) => a.seen - b.seen || a.index - b.index);
   }
   for (const { step, key, seen } of batch) {
-    arrivals.push({ key, seen });
+    arrivals.push({ key, seen, time: step.time });
     addStep(step, seen);
   }
-  if (arrivals.length > 500) arrivals.splice(0, arrivals.length - 500); // same limit as the server
+  if (arrivals.length > 500) {
+    // Keep the server's newest event timestamps, but preserve receipt order among the survivors.
+    const newest = new Set([...arrivals].sort((a, b) => a.time - b.time).slice(-500));
+    arrivals = arrivals.filter(item => newest.has(item));
+  }
 }
 function curve(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
