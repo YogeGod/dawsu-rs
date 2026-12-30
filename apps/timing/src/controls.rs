@@ -409,3 +409,28 @@ impl TimingApp {
         }
     }
 }
+
+#[test]
+fn review_message_keeps_the_selected_time_after_seeking_away() {
+    use dawsu_timing_session::{Check, Session};
+
+    let mut session = Session::silent(std::env::temp_dir().join("timing-review-message"));
+    session.demo();
+    let doc = session.song.as_mut().unwrap();
+    doc.checks = vec![
+        Check { time_ms: 500., reason: "Check the count".into(), severity: 1. },
+        Check { time_ms: 2910., reason: "Attack 7.6 ms early".into(), severity: 2. },
+        Check { time_ms: doc.duration_ms, reason: "Check the count".into(), severity: 1. },
+    ];
+    let mut app = TimingApp::new(session);
+    app.check(true);
+    assert_eq!(app.session.player.position_ms(), 2910.);
+    assert!(app.session.player.is_playing());
+    app.session.seek(12000.);
+    assert_eq!(app.session.message, "Review 00:02.910 · Attack 7.6 ms early");
+    app.check(false);
+    assert_eq!(app.session.message, "Review 00:16.000 · Check the count");
+    app.session.song.as_mut().unwrap().checks.clear();
+    app.check(false);
+    assert_eq!(app.session.message, "No spots left to check.");
+}

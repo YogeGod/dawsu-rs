@@ -326,7 +326,8 @@ impl Session {
             return;
         };
         let t = c.time_ms;
-        self.message = c.reason.clone();
+        let ms = t.max(0.).round() as u64;
+        self.message = format!("Review {:02}:{:02}.{:03} · {}", ms / 60000, ms / 1000 % 60, ms % 1000, c.reason);
         self.seek(t);
         self.loop_bar(true);
         self.player.play(true);
@@ -340,5 +341,5 @@ fn worst_check_prefers_the_first_of_equal_priorities() {
     session.song.as_mut().unwrap().checks =
         vec![crate::Check { time_ms: 500., reason: "first".into(), severity: 3. }, crate::Check { time_ms: 2500., reason: "last".into(), severity: 3. }];
     session.next_check(true);
-    assert_eq!(session.message, "first");
+    assert_eq!(session.message, "Review 00:00.500 · first");
 }
