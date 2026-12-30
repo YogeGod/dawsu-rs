@@ -173,3 +173,42 @@ fn review406_repeated_pitch_must_cover_both_velocity_layers() {
     let error = performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default()).unwrap_err();
     assert!(error.contains("60") && error.contains("64"), "{error}");
 }
+
+fn layered_sample(name: &str, bad_key: u8) -> (Scratch, Application, u64) {
+    let (scratch, app, id) = duet(name, 60);
+    std::fs::write(scratch.path("bad.wav"), b"not a decodable wave").unwrap();
+    let zones = format!("<region> key=60 sample=note.wav\n<region> key={bad_key} sample=bad.wav");
+    std::fs::write(scratch.path("tone.sfz"), zones).unwrap();
+    (scratch, app, id)
+}
+
+#[test]
+fn review406_r3_corrupt_matching_region_blocks_audition_even_with_one_audible_layer() {
+    let (_scratch, mut app, id) = layered_sample("review406-corrupt-preview", 60);
+    handle(&mut app, &json!({"kind":"hear_performance","trackId":id,"indices":[0]})).unwrap();
+    let audio = app.jobs.async_jobs.keysounds_preview_rx.take().unwrap();
+    let mut result = Ok(Value::Null);
+    until(&mut app, "layered preview", |app| {
+        result = performance::poll_waveform(app);
+        !matches!(&result, Ok(v) if v.is_null())
+    });
+    assert!(matches!(result, Err(ref e) if e.contains("bad.wav")), "the broken layer must be reported");
+    assert!(audio.try_recv().is_err(), "partial preview sent to the mixer");
+}
+
+#[test]
+fn review406_r3_corrupt_matching_region_blocks_generate_without_writing_a_partial_map() {
+    let (scratch, mut app, _) = layered_sample("review406-corrupt-generate", 60);
+    let result = bounce_keysounds(&mut app, json!({"kind":"generate_keysounds","format":"wav16"}));
+    assert!(matches!(result, Err(ref e) if e.contains("bad.wav")), "the broken layer must be reported");
+    assert!(!scratch.path("mapset/Artist - Song (Mapper) [Keysounds].osu").exists());
+}
+
+#[test]
+fn review406_r3_unrelated_corrupt_region_does_not_block_the_assigned_pitch() {
+    let (scratch, app, _) = layered_sample("review406-other-region", 67);
+    let inst = SampleInstrument::load(&scratch.path("tone.sfz")).unwrap();
+    let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &app.document().unwrap().file, "test.osu", &ExportSettings::default());
+    let samples = performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default()).unwrap();
+    assert!(samples.iter().any(|s| s.abs() > 0.01));
+}

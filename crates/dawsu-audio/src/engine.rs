@@ -371,7 +371,12 @@ impl AudioEngine {
     }
 
     pub fn load_at_speed(&self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64) {
-        let schedule = Schedule::prepare(song, cues, speed);
+        self.load_with_sample_speed(song, cues, speed, false);
+    }
+
+    /// When matched, scheduled samples follow the song clock, independently of Keep pitch.
+    pub fn load_with_sample_speed(&self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64, match_speed: bool) {
+        let schedule = Schedule::prepare_with_sample_speed(song, cues, speed, match_speed);
         let slot = Arc::new(OnceLock::new());
         // Only producers touch this mutex. Keep ownership until the callback
         // has released its handle, so old clips and vectors are freed here.

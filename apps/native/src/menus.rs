@@ -580,6 +580,7 @@ fn render_rows(
                                 ui.close();
                             }
                         }
+                        crate::status::speed_switches(ui, app);
                     })
                     .response
                 })

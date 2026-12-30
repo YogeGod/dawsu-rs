@@ -316,3 +316,154 @@ fn review406_named_split_keeps_restored_gain_on_next_save() {
     save_through_summary(&mut app, root.join("backups"));
     verify(38400);
 }
+
+fn compare_late_split(second: SampleIdentity, restart: bool) {
+    let run = |late: bool| {
+        let scratch = Scratch::new("review406-r3-late");
+        let root = scratch.dir();
+        let mut app = fixture(root);
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        let pedal = SampleIdentity::File("pedal.wav".into());
+        composer.apply("Natural split", |hits| {
+            for (ms, lane, level) in [(10000., SampleIdentity::File("a.wav".into()), 80), (10000.25, second.clone(), 40), (11000., pedal.clone(), 70)] {
+                let id = hits.add_moment(SongTime::from_ms(ms), level);
+                hits.add_hit_with_volume(id, lane, level);
+            }
+        });
+        if late {
+            let digest = sha256_hex(&fs::read(root.join("map/a.wav")).unwrap());
+            assert!(composer.set_choke_rules(Rules::from([("a.wav".into(), Rule { digest, triggers: [pedal].into() })])));
+        }
+        let snapshot = || {
+            let (path, gain) = saved_mix(root);
+            let clip = dawsu_audio::decode(&path).unwrap();
+            assert_eq!(clip.samples.len() / clip.channels, 38400);
+            let level = clip.samples[4800 * clip.channels] * gain;
+            assert!(level > 0.);
+            (level, gain, path.file_name().unwrap().to_owned(), sha256_hex(&fs::read(path).unwrap()))
+        };
+        save_through_summary(&mut app, root.join("backups"));
+        let first = snapshot();
+        if restart {
+            drop(app);
+            app = fresh(root);
+        }
+        assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules().len(), usize::from(late));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Unrelated hit", |hits| {
+            let id = hits.add_moment(SongTime::from_ms(12000.), 70);
+            hits.add_hit(id, SampleIdentity::File("pedal.wav".into()));
+        });
+        save_through_summary(&mut app, root.join("backups"));
+        assert_eq!(snapshot(), first, "after edit, late={late}, restart={restart}");
+        first
+    };
+    assert_eq!(run(false), run(true));
+}
+
+#[test]
+fn review406_r3_late_named_split() {
+    compare_late_split(SampleIdentity::File("b.wav".into()), false);
+}
+
+#[test]
+fn review406_r3_late_skin_split_after_restart() {
+    compare_late_split(skin(SampleSet::Normal, Hitsound::Normal), true);
+}
+
+#[cfg(windows)]
+#[test]
+fn review406_r3_unreadable_renamed_candidate() {
+    use std::{cell::Cell, os::windows::fs::OpenOptionsExt};
+
+    let scratch = Scratch::new("review406-r3-locked");
+    let root = scratch.dir();
+    let map = root.join("map");
+    fs::create_dir(&map).unwrap();
+    let source = root.join("a.wav");
+    let other = map.join("other.wav");
+    fs::write(&source, wave(8192)).unwrap();
+    fs::copy(&source, &other).unwrap();
+    let file = map.join("test.osu");
+    let text = include_str!("../../tests/project-fixture.osu").replace("1000,1,8,0:0:0:0:", "1000,1,0,0:0:0:80:other.wav");
+    fs::write(&file, &text).unwrap();
+    let query = Query::Sound(source.clone());
+    let scan = |cancel: &dyn Fn() -> bool| scan_in(std::slice::from_ref(&file), &query, None, cancel);
+    let lock = fs::File::options().read(true).share_mode(0).open(&other).unwrap();
+    assert_eq!(fs::File::open(&other).unwrap_err().raw_os_error(), Some(32));
+    let calls = Cell::new(0);
+    let found = scan(&|| {
+        calls.set(calls.get() + 1);
+        false
+    })
+    .unwrap();
+    let halfway = calls.get() / 2;
+    calls.set(0);
+    assert_eq!(
+        scan(&|| {
+            calls.set(calls.get() + 1);
+            calls.get() > halfway
+        })
+        .unwrap_err(),
+        "Search cancelled"
+    );
+    assert_eq!((found.confirmed, found.exact, found.rows.len()), (0, 0, 1), "{found:?}");
+    let row = &found.rows[0];
+    assert!(row.details.starts_with("Unverified") && row.details.contains("other.wav"), "{row:?}");
+    assert!(row.first_ms.is_none() && row.first_use.is_none() && !row.exact_file);
+
+    fs::copy(source, map.join("direct.wav")).unwrap();
+    fs::write(&file, format!("{text}\n256,192,2000,1,0,0:0:0:80:direct.wav\n")).unwrap();
+    let both = scan(&|| false).unwrap();
+    assert_eq!(both.confirmed, 1, "{both:?}");
+    let row = &both.rows[0];
+    assert_eq!(row.first_ms, Some(2000.));
+    assert_eq!(row.first_use, Some(("Direct".into(), "direct.wav".into())));
+    assert!(row.details.lines().any(|line| line.starts_with("Unverified") && line.contains("other.wav")));
+    drop(lock);
+    assert_eq!(scan(&|| false).unwrap().rows[0].first_ms, Some(1000.));
+}
+
+#[test]
+fn review406_low_indexed_split_keeps_restored_mix_after_restart() {
+    let scratch = Scratch::new("review406-indexed-restored");
+    let root = scratch.dir();
+    drop(fixture(root));
+    let source = root.join("map/soft-hitnormal2.wav");
+    fs::copy(root.join("map/a.wav"), &source).unwrap();
+    fs::copy(root.join("map/b.wav"), root.join("map/soft-hitnormal3.wav")).unwrap();
+    let mut app = fresh(root);
+    app.set_hs_mode(true);
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    let pedal = SampleIdentity::File("pedal.wav".into());
+    composer.apply("Indexed split", |hits| {
+        for (ms, index, level) in [(10000., 2, 80), (10000.25, 3, 40)] {
+            let id = hits.add_moment(SongTime::from_ms(ms), level);
+            hits.add_hit_with_volume(id, standard(SampleSet::Soft, Hitsound::Normal, index), level);
+        }
+        let id = hits.add_moment(SongTime::from_ms(10250.), 70);
+        hits.add_hit(id, pedal.clone());
+    });
+    let digest = sha256_hex(&fs::read(source).unwrap());
+    assert!(composer.set_choke_rules(Rules::from([("soft-hitnormal2.wav".into(), Rule { digest, triggers: [pedal].into() })])));
+    let snapshot = |frames| {
+        let (path, gain) = saved_mix(root);
+        let clip = dawsu_audio::decode(&path).unwrap();
+        assert_eq!(clip.samples.len() / clip.channels, frames);
+        (gain, sha256_hex(&fs::read(&path).unwrap()), path)
+    };
+    save_through_summary(&mut app, root.join("backups"));
+    snapshot(12000);
+    drop(app);
+    let mut app = fresh(root);
+    assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules(Rules::new()));
+    save_through_summary(&mut app, root.join("backups"));
+    let restored = snapshot(38400);
+    drop(app);
+    let mut app = fresh(root);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Unrelated hit", |hits| {
+        let id = hits.add_moment(SongTime::from_ms(15000.), 70);
+        hits.add_hit(id, SampleIdentity::File("pedal.wav".into()));
+    });
+    save_through_summary(&mut app, root.join("backups"));
+    assert_eq!(snapshot(38400), restored);
+}

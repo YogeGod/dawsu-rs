@@ -164,7 +164,7 @@ Use the History tab to inspect every undoable edit and jump cleanly to any earli
 
 ![Step 25: Objects Overview Mini-Map, Issue Jumper & Speeds](../tour-extended/step-25-ext-25-overview-status.png)
 
-Drag the mini-map to pan the entire song, step through or fix issues with ◀ ▶ Fix on the left, adjust horizontal zoom on the right, and click inline 25%–150% speed buttons with Keep Pitch to nail fast bursts accurately.
+Drag the mini-map to pan, step through issues with ◀ ▶ Fix on the left and adjust horizontal zoom on the right. Choose a speed from 25% to 150%. **Pitch** keeps the song in tune. **Match samples** speeds up or slows down the hitsounds, changing their pitch. **Save** remembers this choice for the open difficulty.
 
 ## Chapter 7 · Drums Mode
 

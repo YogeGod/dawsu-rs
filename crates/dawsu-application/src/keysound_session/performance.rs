@@ -235,11 +235,22 @@ pub(crate) fn sample_voices(
     if voices.iter().any(|v| v.pizzicato || !(10.0..=10000.).contains(&v.duration_ms) || !(0.0..=10000.).contains(&v.offset_ms)) {
         return Err("Use 10 ms to 10 second sample notes without playing styles.".into());
     }
+    // The sampler can play the other regions when one fails to decode. An assigned
+    // note must include every matching layer in both the preview and the saved WAV.
+    let mut render = |notes: &[dawsu_audio_instruments::SamplerNote]| {
+        let mut failure = None;
+        let result = inst.render_notes_with(preset, notes, RATE, |path| {
+            decoded.load(path).inspect_err(|error| {
+                failure.get_or_insert_with(|| format!("Could not load {}: {error}", path.display()));
+            })
+        });
+        failure.map_or(result, Err)
+    };
     // A sampler can silently skip a zone. Check each velocity layer in isolation,
     // then render together so choke groups and the original mix are preserved.
     for note in &notes {
         let probe = dawsu_audio_instruments::SamplerNote { start_ms: 0., ..*note };
-        let audio = inst.render_notes_with(preset, &[probe], RATE, |p| decoded.load(p))?;
+        let audio = render(&[probe])?;
         if !audio.samples.iter().any(|s| s.is_finite() && *s != 0.) {
             return Err(format!("No audible sample for MIDI pitch {} at velocity {}. Check the instrument mapping.", note.pitch, note.velocity));
         }
@@ -250,5 +261,5 @@ pub(crate) fn sample_voices(
     if missing_samples {
         return Err("Restore missing instrument samples before rendering assigned notes.".into());
     }
-    Ok(inst.render_notes_with(preset, &notes, RATE, |p| decoded.load(p))?.samples)
+    Ok(render(&notes)?.samples)
 }

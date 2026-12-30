@@ -310,3 +310,118 @@ fn fx_tail_keeps_decaying_across_a_difficulty_switch() {
     // And it fades out: the last 50 ms are far below the second echo.
     assert!(peak(&after, after_ms - 50, after_ms) < second_echo * 0.01, "tail does not decay");
 }
+
+fn load_matching(h: &mut RtBenchHarness, sound: ScheduledSound, speed: f64) {
+    let load = h.prepare_load_with_sample_speed(None, vec![sound], speed, true);
+    h.push_prepared_load(load);
+    h.play(true);
+}
+
+fn sample_ramp() -> ScheduledSound {
+    let samples = (1..=12).map(|i| i as f32 / 32.0).collect();
+    cue(1.5, Arc::new(AudioClip { samples, channels: 1, sample_rate: RATE / 2 }))
+}
+
+#[test]
+fn matching_samples_follow_song_time_on_both_render_paths() {
+    for path in [RenderPath::Plain, RenderPath::FxGraph] {
+        for speed in [0.5, 1.5] {
+            for keep in [false, true] {
+                let mut h = new_harness(path);
+                load_matching(&mut h, sample_ramp(), speed);
+                h.keep_pitch(keep);
+                let out = fill_ms(&mut h, 10);
+                let onset = (12.0 / speed) as usize;
+                let end = (36.0 / speed) as usize;
+                assert!(out[..onset * CHANNELS].iter().all(|&x| x == 0.0));
+                assert_eq!(out[onset * CHANNELS], 1.0 / 32.0);
+                assert_eq!(out[(onset + 4) * CHANNELS], (1.0 + 2.0 * speed as f32) / 32.0);
+                assert!(out[(end - 1) * CHANNELS] > 0.0);
+                assert!(out[end * CHANNELS..].iter().all(|&x| x == 0.0));
+            }
+        }
+    }
+}
+
+#[test]
+fn matching_samples_keep_onsets_on_the_song_clock_at_every_speed() {
+    for rate in [44_100, 48_000, 96_000] {
+        for speed in [0.25, 0.5, 0.75, 1.0, 1.25, 1.5] {
+            for matched in [false, true] {
+                let mut h = RtBenchHarness::new(rate, CHANNELS);
+                let at_ms = 87.37;
+                let load = h.prepare_load_with_sample_speed(None, vec![cue(at_ms, steady_clip(5, 0.25))], speed, matched);
+                h.push_prepared_load(load);
+                h.play(true);
+                let expected = at_ms * f64::from(rate) / (1000.0 * speed);
+                let mut output = vec![0.0; (expected.ceil() as usize + 8) * CHANNELS];
+                for block in output.chunks_mut(127 * CHANNELS) {
+                    h.fill(block);
+                }
+                let onset = output.chunks_exact(CHANNELS).position(|frame| frame[0] != 0.0).unwrap();
+                assert!((onset as f64 - expected).abs() <= 1.0, "{rate} Hz, {speed}x, match {matched}, frame {onset} vs {expected}");
+            }
+        }
+    }
+}
+
+#[test]
+fn matching_samples_seek_into_indexed_tail_and_wrapped_loop() {
+    for path in [RenderPath::Plain, RenderPath::FxGraph] {
+        for speed in [0.5, 1.5] {
+            for (end_ms, seek, expected) in [(None, 4.0, 11.0), (None, 4.5, 0.0), (Some(12.0), 8.0, 3.0)] {
+                let mut h = new_harness(path);
+                load_matching(&mut h, ScheduledSound { end_ms, ..sample_ramp() }, speed);
+                h.seek(seek);
+                assert_eq!(fill_ms(&mut h, 1)[0], expected / 32.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn matching_samples_track_live_sync_through_loop_wrap_and_seek() {
+    for path in [RenderPath::Plain, RenderPath::FxGraph] {
+        let mut h = new_harness(path);
+        load_matching(&mut h, ScheduledSound { end_ms: Some(12.0), ..sample_ramp() }, 1.5);
+        h.seek(1.5);
+        h.set_sync_rate_ratio(1.02);
+        fill_ms(&mut h, 2);
+        h.set_sync_rate_ratio(0.98);
+        let mut four = [0.0; 4 * CHANNELS];
+        h.fill(&mut four);
+        // 16 frames at 1.53x read 12.24 source frames, wrapping once.
+        assert!((four[0] - 1.24 / 32.0).abs() < TOLERANCE);
+        let position = h.position_ms();
+        let next = fill_ms(&mut h, 1)[0];
+        assert!((next - 4.18 / 32.0).abs() < TOLERANCE);
+        h.seek(position);
+        assert!((fill_ms(&mut h, 1)[0] - next).abs() < TOLERANCE);
+    }
+}
+
+#[test]
+fn matching_samples_leave_raw_voices_and_subsequent_default_load_at_native_rate() {
+    for path in [RenderPath::Plain, RenderPath::FxGraph] {
+        for speed in [0.5, 1.5] {
+            let mut h = new_harness(path);
+            let load = h.prepare_load_with_sample_speed(None, vec![], speed, true);
+            h.push_prepared_load(load);
+            h.play(true);
+            h.audition(sample_ramp().clip, 1.0);
+            h.listen(Some(sample_ramp().clip));
+            let raw = fill_ms(&mut h, 4);
+            let load = h.prepare_load(None, vec![sample_ramp()], speed);
+            h.push_prepared_load(load);
+            h.seek(1.5);
+            let default = fill_ms(&mut h, 4);
+            let load = h.prepare_load_with_sample_speed(None, vec![sample_ramp()], speed, false);
+            h.push_prepared_load(load);
+            h.seek(1.5);
+            assert_eq!(fill_ms(&mut h, 4), default);
+            assert_eq!(default[4 * CHANNELS], 3.0 / 32.0);
+            assert!(default[24 * CHANNELS..].iter().all(|&x| x == 0.0));
+            assert!(raw.iter().zip(default).all(|(&x, y)| x == 2.0 * y));
+        }
+    }
+}

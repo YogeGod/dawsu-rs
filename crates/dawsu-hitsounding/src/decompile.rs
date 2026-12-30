@@ -203,6 +203,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
         hidden_lanes: BTreeSet::new(),
         placements: Vec::new(),
         lane_colors: BTreeMap::new(),
+        sample_rate_matching: crate::model::sample_rate_matching::SampleRateMatching::read(file),
         choke_rules: Default::default(),
         object_xs: std::sync::Arc::new(object_xs),
     })

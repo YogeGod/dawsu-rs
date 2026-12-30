@@ -38,10 +38,10 @@ struct ActiveCue {
     source_frame: f64,
 }
 
-fn active_cue_at(cues: &[ScheduledSound], index: usize, position_ms: f64, nominal_speed: f64) -> ActiveCue {
+fn active_cue_at(cues: &[ScheduledSound], index: usize, position_ms: f64, cue_scale: f64) -> ActiveCue {
     let cue = &cues[index];
     let elapsed = (position_ms - cue.at_ms).max(0.0);
-    let mut source_frame = (elapsed / nominal_speed) * cue.clip.sample_rate as f64 / 1000.0;
+    let mut source_frame = (elapsed / cue_scale) * cue.clip.sample_rate as f64 / 1000.0;
     if cue.end_ms.is_some() {
         let len = cue.clip.samples.len() / cue.clip.channels.max(1);
         if len > 0 {
@@ -209,6 +209,7 @@ pub struct Mixer {
     pub song_offset: f64,
     pub cycle: Option<(f64, f64)>,
     pub speed: f64,
+    match_sample_speed: bool,
     /// Live Sync micro-rate trim multiplier (`0.98..=1.02`, default `1.0`), kept separate from
     /// nominal `speed` so `CueIndex` and ringing hitsound voices never jump on PLL updates.
     pub sync_rate_ratio: f64,
@@ -272,6 +273,7 @@ impl Mixer {
             song_offset: 0.0,
             cycle: None,
             speed: 1.0,
+            match_sample_speed: false,
             sync_rate_ratio: 1.0,
             keep_pitch: true,
             limiter_enabled: true,
@@ -387,8 +389,9 @@ impl Mixer {
         let total_frames = out.len() / out_channels;
         let mut offset_frames = 0usize;
         while offset_frames < total_frames {
-            let nominal_speed = clamp_speed(self.speed);
+            let cue_scale = cue_time_scale(clamp_speed(self.speed), self.match_sample_speed);
             let effective_speed = self.effective_speed();
+            let sample_speed = if self.match_sample_speed { effective_speed } else { 1.0 };
             let ms_per_frame = effective_speed * 1000.0 / self.sample_rate.max(1) as f64;
             let sub_frames = self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
             let block = &mut out[offset_frames * out_channels..(offset_frames + sub_frames) * out_channels];
@@ -437,7 +440,7 @@ impl Mixer {
                     graph.clear_buffers(block_frames);
                 }
                 for frame_idx in 0..block_frames {
-                    let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(nominal_speed, effective_speed);
+                    let SongFrame { render_song, stretched_song_frame, song_fade } = self.begin_frame(cue_scale, effective_speed);
 
                     if let Some(graph) = self.fx_graph.as_mut() {
                         if self.playing {
@@ -469,7 +472,7 @@ impl Mixer {
                         }
                     }
 
-                    self.end_frame(ms_per_frame);
+                    self.end_frame(ms_per_frame, sample_speed);
                 }
 
                 if let Some(graph) = self.fx_graph.as_mut() {
@@ -511,7 +514,7 @@ impl Mixer {
                 continue;
             }
             for (frame_idx, frame) in block.chunks_mut(out_channels).enumerate() {
-                let song_frame = self.begin_frame(nominal_speed, effective_speed);
+                let song_frame = self.begin_frame(cue_scale, effective_speed);
                 for (channel, value) in frame.iter_mut().enumerate() {
                     if channel >= 2 {
                         *value = 0.0;
@@ -537,7 +540,7 @@ impl Mixer {
                         *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
                     }
                 }
-                self.end_frame(ms_per_frame);
+                self.end_frame(ms_per_frame, sample_speed);
             }
             offset_frames += sub_frames;
         }
@@ -557,7 +560,6 @@ impl Mixer {
                     song_mix += song.sample(at, side) * self.song_gain * song_frame.song_fade;
                 }
             }
-            // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
             for active in &self.active_cues {
                 let cue = &self.cues[active.index];
                 if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
@@ -578,7 +580,7 @@ impl Mixer {
 
     /// Brings the running sounds up to the position of this frame and picks what the song plays in it.
     #[inline]
-    fn begin_frame(&mut self, nominal_speed: f64, effective_speed: f64) -> SongFrame {
+    fn begin_frame(&mut self, cue_scale: f64, effective_speed: f64) -> SongFrame {
         if self.playing {
             if !self.indexed {
                 self.active_cues.clear();
@@ -587,16 +589,16 @@ impl Mixer {
                     // Direct mixer users may supply their own cue vector.
                     self.active_cues.extend(
                         (0..self.next_cue)
-                            .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
-                            .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
+                            .filter(|&i| self.position_ms < cue_end(&self.cues[i], cue_scale))
+                            .map(|i| active_cue_at(&self.cues, i, self.position_ms, cue_scale)),
                     );
                 } else {
-                    self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
+                    self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, cue_scale, &mut self.active_cues);
                 }
                 self.indexed = true;
             }
             while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
-                self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
+                self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, cue_scale));
                 self.next_cue += 1;
             }
             let position = self.position_ms;
@@ -627,12 +629,12 @@ impl Mixer {
 
     /// Moves every running sound and the position on by one output frame.
     #[inline]
-    fn end_frame(&mut self, ms_per_frame: f64) {
+    fn end_frame(&mut self, ms_per_frame: f64, sample_speed: f64) {
         let out_rate = self.sample_rate.max(1) as f64;
         if self.playing {
             for active in &mut self.active_cues {
                 let cue = &self.cues[active.index];
-                active.source_frame += cue.clip.sample_rate as f64 / out_rate;
+                active.source_frame += cue.clip.sample_rate as f64 / out_rate * sample_speed;
                 if cue.end_ms.is_some() {
                     let len = cue.clip.samples.len() / cue.clip.channels.max(1);
                     if len > 0 && active.source_frame >= len as f64 {
@@ -669,15 +671,27 @@ pub(crate) struct Schedule {
     active: Vec<ActiveCue>,
     index: CueIndex,
     speed: f64,
+    match_sample_speed: bool,
+}
+
+// Song milliseconds per millisecond of source audio. Matched samples share the
+// song clock including Live Sync, so its transient trim never changes the index.
+fn cue_time_scale(speed: f64, match_sample_speed: bool) -> f64 {
+    if match_sample_speed { 1.0 } else { speed }
 }
 
 impl Schedule {
-    pub(crate) fn prepare(song: Option<Arc<AudioClip>>, mut cues: Vec<ScheduledSound>, speed: f64) -> Self {
+    #[cfg(test)]
+    pub(crate) fn prepare(song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64) -> Self {
+        Self::prepare_with_sample_speed(song, cues, speed, false)
+    }
+
+    pub(crate) fn prepare_with_sample_speed(song: Option<Arc<AudioClip>>, mut cues: Vec<ScheduledSound>, speed: f64, match_sample_speed: bool) -> Self {
         let speed = clamp_speed(speed);
         cues.sort_by(|a, b| a.at_ms.total_cmp(&b.at_ms));
         let active = Vec::with_capacity(cues.len());
-        let index = CueIndex::build(&cues, speed);
-        Self { song, cues, active, index, speed }
+        let index = CueIndex::build(&cues, cue_time_scale(speed, match_sample_speed));
+        Self { song, cues, active, index, speed, match_sample_speed }
     }
 
     pub(crate) fn swap_into(mut self, mixer: &mut Mixer) -> Self {
@@ -692,6 +706,7 @@ impl Schedule {
         std::mem::swap(&mut self.active, &mut mixer.active_cues);
         std::mem::swap(&mut self.index, &mut mixer.cue_index);
         std::mem::swap(&mut self.speed, &mut mixer.speed);
+        std::mem::swap(&mut self.match_sample_speed, &mut mixer.match_sample_speed);
         mixer.indexed = false;
         if song_changed || speed_changed {
             mixer.stretcher.reset();

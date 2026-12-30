@@ -250,6 +250,7 @@ pub(crate) fn stage_timed_copy_with_options(
     path: &Path,
     defaults: &Path,
     placements: &[dawsu_hitsounding::copy::SliderCopyPlacement],
+    range: Option<dawsu_hitsounding::copy::range::Section>,
     staged: &mut Vec<StagedMix>,
     details: &mut Vec<String>,
     originals: &BTreeMap<SampleIdentity, SampleIdentity>,
@@ -258,9 +259,6 @@ pub(crate) fn stage_timed_copy_with_options(
     auto_fix: bool,
     single_format: crate::export_manifest::SingleSampleFormat,
     cancel: &dyn Fn() -> bool,
-    // Mixes before this index belong to an earlier part of the write (Generate): their names stay
-    // reserved, but a target never points at them.
-    own_from: usize,
 ) -> Result<(), String> {
     let (source, pending) = (&snapshot.hits, &snapshot.pending);
     if placements.is_empty() {
@@ -269,76 +267,87 @@ pub(crate) fn stage_timed_copy_with_options(
     let root = path.parent().ok_or("Missing mapset folder")?;
     let defaults_list = crate::pending::sample_folder(defaults);
     let mut names = reserved_mix_names(root, staged, pending)?;
-    let events = file.storyboard_samples();
-    let existing: Vec<_> = events.iter().map(|event| event.path.clone()).collect();
-    let mut clips = HashMap::new();
-    let mut rendered = BTreeMap::<&[(SampleIdentity, i32)], String>::new();
+    // Another section may already use the same rendered sound. Keep those
+    // events out of the replacement checks and share only byte-identical audio.
+    let (events, outside): (Vec<_>, Vec<_>) =
+        file.storyboard_samples().into_iter().partition(|event| range.is_none_or(|r| dawsu_hitsounding::copy::range::in_range(r, event.time)));
+    let outside = outside.iter().map(|event| event.path.as_str()).collect::<BTreeSet<_>>();
+    let mut checked = BTreeMap::new();
+    let mut jobs = Vec::new();
     for placement in placements {
         if cancel() {
             return Err("Copy cancelled during timed sample review.".into());
         }
+        let scope = timed::Scope::new(snapshot, path, placement, originals)?;
+        let prior = scope.previous(file, &events, root, &mut checked)?;
+        jobs.push((placement, scope, prior));
+    }
+    let claimed = jobs.iter().filter_map(|(_, _, old)| old.as_ref().map(|p| p.event.time.to_bits())).collect();
+    for (_, scope, prior) in &jobs {
+        if prior.is_none() {
+            scope.check_missing(&events, &claimed)?;
+        }
+    }
+    inputs.extend(checked.iter().map(|(name, digest)| (root.join(name), digest.clone())));
+    let mut clips = HashMap::new();
+    let mut rendered = BTreeMap::new();
+    let mut planned = BTreeSet::new();
+    for (placement, scope, prior) in jobs {
+        if cancel() {
+            return Err("Copy cancelled during timed sample review.".into());
+        }
         let layers = placement.layers.as_slice();
-        let ruled = layers.iter().any(|(lane, _)| originals.contains_key(lane));
-        let scoped = if ruled || events.iter().any(|e| e.time == placement.time.ms() && timed::is_scoped(Path::new(&e.path))) {
-            let scope = timed::Scope::new(snapshot, path, placement, originals)?;
-            let prior = scope.previous(file, &events, root)?;
-            (ruled || prior.is_some()).then_some((scope, prior))
+        let volume = placement.volume;
+        let exact = layers.iter().any(|(lane, _)| originals.contains_key(lane) || dawsu_hitsounding::listen::gain(lane, 100) != 1.0)
+            || volume < 8
+            || prior.as_ref().is_some_and(|p| p.event.path.contains("-cut-"));
+        let key = (layers, volume, exact);
+        let name = if let Some(name) = rendered.get(&key) {
+            String::clone(name)
         } else {
-            None
-        };
-        let name = if let Some((scope, prior)) = scoped {
-            // Apply the role at the actual hit volume (whole-percent rounding), then
-            // compensate for the storyboard's own gain. Mixed volumes already use 100%.
-            let volume = placement.volume.clamp(1, 100);
-            let adjusted;
-            let layers = if volume == 100 {
-                layers
-            } else {
-                adjusted = layers.iter().map(|(lane, _)| (lane.clone(), volume)).collect::<Vec<_>>();
-                &adjusted
-            };
             let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-            let mixed = shortened::layers(source, None, layers, f64::from(volume) / 100., &resolve, &mut clips, cancel)?;
-            let (name, mix) = scope.stage(root, mixed, prior, file, inputs, &mut names)?;
-            staged.push(mix);
-            name
-        } else if let Some(name) = rendered.get(layers) {
-            name.clone()
-        } else {
-            let (ext, bytes, notes) = if !auto_fix
+            let (ext, bytes, notes) = if exact {
+                // Combined layers already carry their own hit gains. A preserved
+                // 5% target scales that mix as a whole. Uniform layers instead
+                // need the object's floor and role rounding exactly once.
+                let adjusted;
+                let (layers, out_gain) = if volume != 100 && layers.iter().all(|(_, v)| *v == 100) {
+                    adjusted = layers.iter().map(|(lane, _)| (lane.clone(), volume)).collect::<Vec<_>>();
+                    (adjusted.as_slice(), f64::from(volume) / 100.)
+                } else {
+                    (layers, 1.)
+                };
+                let mixed = shortened::layers(source, None, layers, out_gain, &resolve, &mut clips, cancel)?;
+                (mixed.extension.to_owned(), mixed.bytes, mixed.notes)
+            } else if !auto_fix
                 && let Some((ext, bytes)) = passthrough_single_layer(source, None, layers, root, pending, defaults, &defaults_list, single_format)
             {
                 (ext, bytes, MixNotes::default())
             } else {
-                let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-                let on_disk = |mixed: &RenderedMix| StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some();
+                let on_disk = |mixed: &RenderedMix| prior.as_ref().is_some_and(|old| old.digest == sha256_hex(&mixed.bytes));
                 let mixed = keep::layers(source, None, layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
                 (mixed.extension.to_string(), mixed.bytes, mixed.notes)
             };
-            let name = if let Some(previous) = staged[own_from..].iter().find(|mix| mix.index.is_none() && !timed::is_scoped(&mix.path) && mix.wav == bytes) {
-                previous.path.file_name().ok_or("Missing staged filename")?.to_string_lossy().into_owned()
-            } else {
-                let (name, mix) = StagedMix::new_generated_ext(root, bytes, notes, &ext, existing.iter(), &mut names)?;
-                staged.push(mix);
-                name
-            };
-            rendered.insert(layers, name.clone());
+            let hash = sha256_hex(&bytes);
+            let (name, reuse) = scope.allocate(&hash, &ext, exact, &mut names, &checked, |name| outside.contains(name) && has_contents(root, name, &bytes))?;
+            if planned.insert(name.clone()) {
+                staged.push(StagedMix { path: root.join(&name), wav: bytes, reuse, overwrite_digest: None, index: None, notes, default_copy: None });
+                checked.insert(name.clone(), hash);
+            }
+            rendered.insert(key, name.clone());
             name
         };
-        // Storyboard events use song time directly, including for pre-v5 difficulties.
         let time = placement.time.ms();
         let role = match placement.role {
             dawsu_foundation::SliderSound::Tick => "tick",
             dawsu_foundation::SliderSound::Slide => "slide",
             _ => return Err("Unsupported timed slider sound.".into()),
         };
-        if !events.iter().any(|event| {
-            event.time == time
-                && event.path == name
-                && event.volume == placement.volume as f32
-                && (event.layer == "0" || event.layer.eq_ignore_ascii_case("Background"))
-        }) {
-            file.insert_storyboard_sample(&format!("Sample,{time},0,\"{name}\",{}", placement.volume));
+        if prior.as_ref().is_none_or(|old| old.event.path != name) {
+            if let Some(old) = prior {
+                file.remove_storyboard_sample(old.event.line).map_err(|_| "A timed slider copy changed during review.")?;
+            }
+            file.insert_storyboard_sample(&format!("Sample,{time},0,\"{name}\",{volume}"));
         }
         details.push(format!("{} · {time} ms · {role} · timed storyboard sample {name}", path.file_name().unwrap_or_default().to_string_lossy()));
     }

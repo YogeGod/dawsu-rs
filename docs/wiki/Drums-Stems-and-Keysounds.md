@@ -92,6 +92,16 @@ Click **Keysounds** on the mode bar (or **Map → Keysounds & VST3…**) to swap
   - Set **Velocity buckets**, **Duration step (ms)**, **Flatten chords**, and **Format** (`Ogg Vorbis` or `16-bit WAV`).
   - Click **Render preview** to inspect deduplication savings (`N MIDI notes → M unique samples`) and the `.osz` `10.0 MB` budget gauge, audition individual rendered samples, then click **Commit N Keysounds to [Keysounds] →** (writes a separate `[Keysounds]` difficulty, backing up any existing one first). **Generate [Keysounds]** writes directly without the preview.
 
+### Assign a chord to mania keys
+
+Open the song’s osu!standard or osu!catch difficulty. In **Keysounds**, open **Key assignments & styles** in the Inspector and use **Choose mania reference** to pick the mania difficulty for the same song.
+
+Select the four notes of a chord where two keys land together. In the example below, **2 + 2** followed by **Assign keys** puts C4 and E4 on key 1, and G4 and C5 on key 4. Use **Hear key 1** or **Hear key 4** to check each pair.
+
+<img src="../screenshots/keysound-assignments.png" alt="The Inspector and piano roll show C4 and E4 on key 1 in teal, and G4 and C5 on key 4 in purple." width="100%">
+
+For a strum, select the staggered notes, pick a key under **Strum on** and click **Keep strum**. That key plays all the selected notes with their original spacing.
+
 ---
 
 **Next:** Check common questions in the [FAQ →](FAQ.md)

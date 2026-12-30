@@ -98,7 +98,7 @@ pub(crate) fn recheck(inputs: &[(PathBuf, String)]) -> Result<(), String> {
     Ok(())
 }
 
-fn source(root: &Path, pending: &Pending, name: &str, digest: &str) -> Result<(PathBuf, Arc<AudioClip>), String> {
+pub(crate) fn source(root: &Path, pending: &Pending, name: &str, digest: &str) -> Result<(PathBuf, Arc<AudioClip>), String> {
     pending::bare_name(name)?;
     let (path, bytes) = if let Some(file) = pending.get(name) {
         (file.path.clone(), file.kept_bytes()?)

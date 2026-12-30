@@ -50,6 +50,7 @@ impl WorkingHits {
             saved_index[old] = new;
         }
         Self {
+            samples_match_playback_rate: hits.sample_rate_override(),
             choke_rules: (!hits.choke_rules().is_empty()).then(|| super::SavedRules(hits.choke_rules().clone())),
             bodies: hits
                 .bodies()

@@ -5,10 +5,12 @@ mod keysounds;
 mod listed;
 mod offers;
 mod read;
+#[cfg(test)]
+mod sample_rate_tests;
 mod write;
 
 pub(super) use read::read_copy;
-use read::{has_choke_data, read_record};
+use read::{needs_v3, read_record};
 
 pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
 pub(super) use listed::{archive_copies, copies_of_others, copies_play, mapset_copies, restorable_copies};
@@ -163,6 +165,7 @@ pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Pla
 #[derive(Clone)]
 struct WorkingSnapshot {
     saved_rules: bool,
+    saved_rate: bool,
     disk_order: DiskOrder,
     hits: Hitsounds,
     row_order: Vec<SampleIdentity>,
@@ -225,6 +228,8 @@ struct SavedRules(#[serde(with = "crate::project::choke")] dawsu_hitsounding::ch
 
 #[derive(Serialize, Deserialize)]
 struct WorkingHits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    samples_match_playback_rate: Option<bool>,
     // An explicit empty list removes rules saved before this edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     choke_rules: Option<SavedRules>,
@@ -460,6 +465,7 @@ impl Checkpoint {
 impl WorkingSnapshot {
     fn capture(document: &Document) -> Self {
         Self {
+            saved_rate: document.written.samples_match_playback_rate(),
             saved_rules: !document.written.choke_rules().is_empty(),
             hits: document.composer.hitsounds().clone(),
             disk_order: document.recovery_order.clone(),
@@ -472,6 +478,10 @@ impl WorkingSnapshot {
 
     fn to_working(&self) -> Working {
         let mut hits = WorkingHits::capture(&self.hits, &self.disk_order);
+        // A pending edit can undo the last Save and match the original difficulty again.
+        if self.saved_rate != self.hits.samples_match_playback_rate() {
+            hits.samples_match_playback_rate = Some(self.hits.samples_match_playback_rate());
+        }
         if self.saved_rules && hits.choke_rules.is_none() {
             hits.choke_rules = Some(SavedRules(Default::default()));
         }
@@ -481,6 +491,9 @@ impl WorkingSnapshot {
 
 impl WorkingHits {
     fn apply(&self, mut base: Hitsounds, document: &Document, cancel: &AtomicBool) -> Result<Hitsounds, String> {
+        if let Some(enabled) = self.samples_match_playback_rate {
+            base.set_samples_match_playback_rate(enabled);
+        }
         if let Some(rules) = &self.choke_rules {
             base.set_choke_rules(rules.0.clone());
         }
@@ -724,6 +737,7 @@ impl RecoveryCopy {
             if let Some(div) = last_save.beat_divisor {
                 let _ = file.set_value("Editor", "BeatDivisor", &div.to_string());
             }
+            crate::document::apply_sample_rate(&hits, &mut file)?;
             if file.to_bytes() != document.file.original_bytes() {
                 reproduce_err()?;
             }
@@ -825,6 +839,7 @@ mod tests {
                     ownership: save.ownership.clone(),
                     original: save.original.clone(),
                     hits: WorkingHits {
+                        samples_match_playback_rate: save.hits.samples_match_playback_rate,
                         choke_rules: save.hits.choke_rules.clone(),
                         bodies: save.hits.bodies.clone(),
                         lanes: save.hits.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
@@ -867,6 +882,7 @@ mod tests {
                     },
                     hs_mode: save.hs_mode,
                     drawn: save.drawn.as_ref().map(|d| WorkingHits {
+                        samples_match_playback_rate: d.samples_match_playback_rate,
                         choke_rules: d.choke_rules.clone(),
                         bodies: d.bodies.clone(),
                         lanes: d.lanes.iter().map(|s| Sample(s.0.clone())).collect(),

@@ -9,6 +9,18 @@ use dawsu_hitsounding::MomentId;
 
 const CIRCLE: &str = "100,100,1000,1,0,0:0:0:0:";
 
+#[test]
+fn sample_rate_matching_export_listens_at_the_targets_own_rate() {
+    let source = difficulty(0, "Hard", SKIN, &[CIRCLE]);
+    let other = difficulty(0, "Easy", SKIN, &[CIRCLE]).replace("Mode:0", "Mode:0\nSamplesMatchPlaybackRate: 1");
+    let mut set = set("match-samples-listen", &source, &[("easy", other)], &[]);
+    assert!(!set.app.samples_match_playback_rate());
+    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
+    set.preview();
+    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
+    assert!(!set.app.samples_match_playback_rate());
+}
+
 fn lane(set: SampleSet, role: Hitsound, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(index) }
 }

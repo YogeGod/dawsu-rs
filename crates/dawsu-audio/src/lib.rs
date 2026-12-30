@@ -14,6 +14,9 @@ mod limiter_history;
 #[cfg(test)]
 #[path = "tests/listen_mix.rs"]
 mod listen_mix;
+#[cfg(test)]
+#[path = "tests/listen_rate.rs"]
+mod listen_rate;
 pub use limiter_history::{LimiterDip, LimiterPass};
 mod mixer;
 mod passage;

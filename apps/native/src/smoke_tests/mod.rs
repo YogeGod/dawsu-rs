@@ -57,6 +57,7 @@ mod look_round;
 mod look_round_screens;
 mod mapper_performance;
 mod mapset_volume_lane;
+mod match_playback_rate;
 mod media_browser;
 mod mix_inspection;
 mod mixer_volume_fx_menu;

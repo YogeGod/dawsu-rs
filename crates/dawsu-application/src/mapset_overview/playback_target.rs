@@ -324,9 +324,8 @@ impl Application {
         }
     }
 
-    /// The audio and drum VST MIDI cues of the applied target: the open difficulty's
-    /// hits, listen mutes and samples, or the closed difficulty's own hits and clips.
-    pub(crate) fn playback_cues(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
+    /// Keep the sample rate switch and the audible cues on the same difficulty during a solo.
+    pub(crate) fn soloed_cues(&self, d: &Document) -> Option<&ClosedDiffCues> {
         let st = &self.jobs.async_jobs.mapset_overview;
         let pb = &st.playback;
         debug_assert!(
@@ -340,6 +339,15 @@ impl Application {
             && !same_path(p, &d.path)
             && let Some(c) = pb.closed.as_ref().filter(|c| same_path(&c.path, p))
         {
+            return Some(c);
+        }
+        None
+    }
+
+    /// The audio and drum VST MIDI cues of the applied target: the open difficulty's
+    /// hits, listen mutes and samples, or the closed difficulty's own hits and clips.
+    pub(crate) fn playback_cues(&self, d: &Document) -> (Vec<ScheduledSound>, Vec<drum_vst::DrumMidiCue>) {
+        if let Some(c) = self.soloed_cues(d) {
             return build_cues(self, &c.hitsounds, &[], |id| self.listen_clip(&c.hitsounds, &c.clips, id).cloned());
         }
         self.scheduled_audio_and_midi(d)

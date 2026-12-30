@@ -406,9 +406,13 @@ impl RtBenchHarness {
     }
 
     pub fn prepare_load(&mut self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64) -> PreparedLoad {
+        self.prepare_load_with_sample_speed(song, cues, speed, false)
+    }
+
+    pub fn prepare_load_with_sample_speed(&mut self, song: Option<Arc<AudioClip>>, cues: Vec<ScheduledSound>, speed: f64, match_speed: bool) -> PreparedLoad {
         let slot = Arc::new(OnceLock::new());
         self.retirements.push(slot.clone());
-        PreparedLoad { schedule: Schedule::prepare(song, cues, speed), slot }
+        PreparedLoad { schedule: Schedule::prepare_with_sample_speed(song, cues, speed, match_speed), slot }
     }
 
     pub fn push_prepared_load(&mut self, load: PreparedLoad) {

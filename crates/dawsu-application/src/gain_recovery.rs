@@ -222,15 +222,9 @@ impl Recovery {
         let mut kept = BTreeMap::new();
         'groups: for saved in previous.moments.iter().filter(|s| !s.source_moments.is_empty()) {
             let Some(object) = objects.get(saved.object) else { continue };
-            // A restored named layer can also carry gain compensation in the numbered WAV.
-            // Rebuilding it with ordinary volume ratios on a later save would undo that gain.
-            if !owned.contains(&object.line())
-                || !saved
-                    .source_moments
-                    .iter()
-                    .flat_map(|m| &m.voices)
-                    .any(|voice| voice.skin || matches!(lane_identity(&voice.lane), Some(SampleIdentity::File(_))))
-            {
+            // Indexed layers can carry the same baked gain compensation as named or skin
+            // layers. Verify the sources and output below before keeping any of them.
+            if !owned.contains(&object.line()) {
                 continue;
             }
             let time = dawsu_foundation::SongTime::from_ms(f64::from_bits(saved.time_bits));

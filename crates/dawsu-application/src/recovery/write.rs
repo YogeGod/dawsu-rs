@@ -69,7 +69,7 @@ impl Checkpoint {
         };
         let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
         let legacy = self.lane_moves.is_empty() && self.skin_returns.is_empty();
-        let version = if has_choke_data(&checkpoint.working, checkpoint.last_save) {
+        let version = if needs_v3(&checkpoint.working, checkpoint.last_save) {
             CHOKE_VERSION
         } else if legacy {
             VERSION

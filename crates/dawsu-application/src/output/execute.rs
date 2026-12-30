@@ -376,7 +376,6 @@ pub(super) fn copy_after(
     if silent == SilentHitnormals::Off {
         others.clear();
     }
-    let earlier = already_staged.len();
     let mut plan = WritePlan {
         label: "Copy hitsounds".into(),
         mixes: already_staged,
@@ -522,6 +521,7 @@ pub(super) fn copy_after(
                     &path,
                     defaults,
                     &target.slider_placements,
+                    copy_opts.range,
                     &mut plan.mixes,
                     &mut plan.details,
                     &originals,
@@ -530,7 +530,6 @@ pub(super) fn copy_after(
                     auto_fix_staged_mixes,
                     single_format,
                     cancel,
-                    earlier,
                 )?;
                 let verify_hits = mixes.verified_hits.unwrap_or(target.expected_hitsounds);
                 // The next target gets no blank at a number where this one plays the skin's hitnormal.

@@ -679,6 +679,28 @@ impl Application {
         self.bump_view_revision();
     }
 
+    pub fn samples_match_playback_rate(&self) -> bool {
+        self.document().is_some_and(|d| self.soloed_cues(d).map_or_else(|| d.composer.hitsounds(), |c| &c.hitsounds).samples_match_playback_rate())
+    }
+
+    pub fn can_edit_sample_rate(&self) -> bool {
+        !self.is_busy()
+            && !self.is_stroke_open()
+            && !self.jobs.async_jobs.mapset_overview.playback.export_preview
+            && self.document().is_some_and(|d| self.soloed_cues(d).is_none())
+    }
+
+    pub fn set_samples_match_playback_rate(&mut self, enabled: bool) {
+        if !self.can_edit_sample_rate() || self.samples_match_playback_rate() == enabled {
+            return;
+        }
+        let Some(d) = self.doc_session.document.as_mut() else { return };
+        d.composer.apply("Samples match playback rate", |hits| hits.set_samples_match_playback_rate(enabled));
+        self.sync_audio();
+        self.refresh_recovery_edit();
+        self.bump_view_revision();
+    }
+
     pub fn set_keep_pitch(&mut self, enabled: bool) {
         if self.shell.preferences.keep_pitch == enabled {
             return;
@@ -721,7 +743,7 @@ impl Application {
             self.sync_keysound_vst_schedules();
             if let Some(a) = &self.playback.audio {
                 a.keep_pitch(self.shell.preferences.keep_pitch);
-                a.load_at_speed(self.active_song_clip(), cues, self.playback.playback_speed);
+                a.load_with_sample_speed(self.active_song_clip(), cues, self.playback.playback_speed, self.samples_match_playback_rate());
                 a.gains(self.playback_song_gain(), self.shell.preferences.master_gain);
                 a.hitsound_gain(self.playback_hitsound_gain());
             }

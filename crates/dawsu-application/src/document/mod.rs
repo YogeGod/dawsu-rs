@@ -26,6 +26,15 @@ pub(crate) use save::{PreparedSave, last_written, sample_digest};
 pub use save::{save_document, save_document_with_cleanup};
 pub use save_report::SaveReport;
 
+/// Save and recovery must agree on the exact bytes, even after undoing a saved switch.
+pub(crate) fn apply_sample_rate(hits: &Hitsounds, file: &mut OsuFile) -> Result<(), String> {
+    let enabled = hits.samples_match_playback_rate();
+    if (file.general("SamplesMatchPlaybackRate").as_deref() == Some("1")) != enabled {
+        file.set_value("General", "SamplesMatchPlaybackRate", if enabled { "1" } else { "0" }).map_err(|error| refusals::line(&error))?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub(crate) struct SlotOverwriteSnapshot {
     pub(crate) name: String,

@@ -114,6 +114,7 @@ mod tests {
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            sample_rate_matching: Default::default(),
             choke_rules: Default::default(),
             object_xs: Default::default(),
         };

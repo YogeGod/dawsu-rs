@@ -70,6 +70,7 @@ pub enum Place {
 
 mod hit_moves;
 mod lane_slots;
+pub(crate) mod sample_rate_matching;
 mod strike;
 mod visibility;
 pub use strike::DrumStrike;
@@ -309,6 +310,7 @@ pub struct MomentId(pub usize);
 /// One difficulty's hitsounds as lanes, moments and slider bodies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hitsounds {
+    pub(crate) sample_rate_matching: sample_rate_matching::SampleRateMatching,
     pub(crate) choke_rules: std::sync::Arc<crate::choke::Rules>,
     pub(crate) lanes: Vec<Lane>,
     pub(crate) moments: Vec<Moment>,
@@ -765,6 +767,7 @@ mod cow_tests {
             hidden_lanes: BTreeSet::new(),
             placements: Vec::new(),
             lane_colors: BTreeMap::new(),
+            sample_rate_matching: Default::default(),
             choke_rules: Default::default(),
             object_xs: Default::default(),
         };

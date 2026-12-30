@@ -61,9 +61,9 @@ pub(super) fn find(files: &mut Files<'_>, info: &Summary, map: &OsuFile, source:
             Ok(matches) => matches,
             Err(_) => {
                 check(files.cancel)?;
-                if same_name(name) {
-                    missing.insert(name.clone());
-                }
+                // Different sizes already return Ok(false). An unreadable candidate
+                // could be a renamed copy, but cannot supply a jump time.
+                missing.insert(name.clone());
                 continue;
             }
         };

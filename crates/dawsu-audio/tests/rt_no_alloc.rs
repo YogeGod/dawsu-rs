@@ -439,3 +439,35 @@ fn choke_rt_and_inspection_match_baked_audio_without_allocating() {
 
 #[path = "rt_no_alloc/limiter_navigation.rs"]
 mod limiter_navigation;
+
+#[test]
+fn matching_samples_seek_and_choke_without_callback_allocations() {
+    for speed in [0.5, 1.5] {
+        let mut h = RtBenchHarness::new(8000, 2);
+        let sound = ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples: vec![0.5; 32], channels: 1, sample_rate: 4000 }),
+            gain: 1.0,
+            strip_id: STRIP_DRY,
+            shape: dawsu_audio::Shape { choke_frames: Some(8), ..Default::default() },
+        };
+        let load = h.prepare_load_with_sample_speed(None, vec![sound], speed, true);
+        h.push_prepared_load(load);
+        h.play(true);
+        h.seek(1.0);
+        let mut out = [0.0; 64];
+        let guard = AllocCountGuard::start();
+        h.fill(&mut out);
+        h.seek(2.0);
+        let mut at_end = [0.0; 2];
+        h.fill(&mut at_end);
+        assert_eq!(guard.finish(), (0, 0));
+        // At 1 ms the source is four frames into its eight-frame release.
+        assert!((out[0] - 0.5 * 3.0 / 7.0).abs() < 1e-6);
+        let silent = (6.0 / speed).ceil() as usize;
+        assert!(out[(silent - 1) * 2] > 0.0);
+        assert!(out[silent * 2..].iter().all(|&x| x == 0.0));
+        assert_eq!(at_end, [0.0; 2]);
+    }
+}

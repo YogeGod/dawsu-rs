@@ -272,9 +272,24 @@ pub(crate) fn prepare_save(
                     staged: &[],
                     hs_circles: Some((&file, &circles)),
                 };
-                for (i, lane) in dawsu_hitsounding::choke::index(written).into_keys() {
+                // The choke index includes triggers past EOF. Only a genuinely shortened
+                // voice needs the compensated renderer when its full tail returns.
+                let mut lengths = std::collections::BTreeMap::new();
+                for ((i, lane), cut) in dawsu_hitsounding::choke::index(written) {
+                    if cancel() {
+                        return Err("Save cancelled".into());
+                    }
                     let time = written.moment(dawsu_hitsounding::MomentId(i)).time();
-                    if let Some(&line) = circles.get(&dawsu_hitsounding::hs::hs_group_time(&file, time)) {
+                    let Some(&line) = circles.get(&dawsu_hitsounding::hs::hs_group_time(&file, time)) else { continue };
+                    let Some(SampleIdentity::File(name)) = written.lane(&lane).map(|l| l.plays_as()) else { continue };
+                    // A removed rule must not require its old source to still exist.
+                    // Mix reuse independently verifies the current voices and output.
+                    let length = lengths.entry(name.clone()).or_insert_with(|| {
+                        let rule = written.choke_rules().get(&name)?;
+                        let (_, clip) = crate::choke_bake::source(root, pending, &name, &rule.digest).ok()?;
+                        Some((clip.sample_rate, clip.samples.len() / clip.channels))
+                    });
+                    if length.is_some_and(|(rate, frames)| dawsu_audio::choke::frames(cut.after_ms, rate) < frames) {
                         mix_files.previous_cuts.entry(line).or_default().insert(lane);
                     }
                 }
@@ -338,6 +353,7 @@ pub(crate) fn prepare_save(
     if let Some(div) = beat_divisor_override {
         out.set_value("Editor", "BeatDivisor", &div.to_string()).map_err(|error| refusals::line(&error))?;
     }
+    super::apply_sample_rate(&effective, &mut out)?;
     let bytes = out.to_bytes();
     let written = effective.clone();
     // The pending files the written difficulty plays go into the mapset with its mixes; the
