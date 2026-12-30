@@ -210,6 +210,23 @@ test("odd calls do not hide the others", async () => {
   }
 });
 
+test("a script can name two distinct files that share one box on the old map", async () => {
+  const wrapper = "apps/gui/src/theme.rs", shared = "crates/dawsu-ui/src/theme.rs";
+  const mapped = "apps/native/src/theme.rs";
+  const from = page.events().length;
+  await stepsOf("claude", "reader.jsonl", claude(work, "Read", { file_path: wrapper }));
+  const command = `python sync.py ${shared} ${wrapper} ${wrapper}`;
+  await stepsOf("claude", "sync.jsonl", claude(work, "Bash", { command }));
+  write(join(work, wrapper), "desktop wrapper\n");
+  await server.settle();
+  await stepsOf("claude", "sync.jsonl", "");
+  const steps = page.events().slice(from).flatMap(event => event.steps).filter(step => step.path === mapped);
+  const [reader, script] = steps;
+  assert.notEqual(reader.agent, script.agent);
+  assert.deepEqual(steps.filter(step => step.task === "edit").map(step => step.agent), [script.agent]);
+  assert.equal(steps.filter(step => step.task === "read").length, 3, "only the repeated wrapper is a duplicate");
+});
+
 test("direct paths and Cargo packages follow moves in either direction", async () => {
   const before = ["apps/native", "apps/ui-workbench", "crates/dawsu-test-support/tests"];
   const after = ["apps/gui", "tests/ui-workbench", "tests/architecture"];

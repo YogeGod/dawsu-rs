@@ -168,7 +168,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
         }
       });
     }
-    const name = (step) => `${step.task} ${step.tree.folder} ${step.path}`;
+    const name = (step) => `${step.task} ${sourceOf(step.tree, step.rest)}`;
     return steps.filter((step, i) => steps.findIndex((other) => name(other) === name(step)) === i).slice(0, 10);
   }
 
