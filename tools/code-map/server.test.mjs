@@ -223,6 +223,19 @@ test("a late test stays active across a refresh even when the server sorts it be
   }
 });
 
+test("a compound command keeps its step order and last eight paths when the map moves", () => {
+  for (const count of [1, 7]) {
+    const live = stepView(() => 100_000);
+    const read = { agent: 1, branch: "work", task: "read", path: "apps/native/src/main.rs", time: 95_000 };
+    const testStep = { ...read, task: "test", path: "apps/ui-workbench" };
+    const tail = Array.from({ length: count }, (_, i) => ({ ...read, path: `crates/a/src/${i}.rs` }));
+    live.receiveSteps({ first: false, steps: [read, testStep, ...tail] });
+    const moved = [{ ...read, path: "apps/gui/src/main.rs" }, { ...testStep, path: "tests/ui-workbench" }, ...tail];
+    live.receiveSteps({ first: true, steps: moved });
+    assert.deepEqual(Array.from(live.paths.get(1), step => step.path), moved.slice(-8).map(step => step.path));
+  }
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));

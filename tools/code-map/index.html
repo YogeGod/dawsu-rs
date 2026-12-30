@@ -361,7 +361,8 @@ function receiveSteps({ first, steps }) {
   // The server replays by timestamp. Restore live arrival order before keeping each agent's last eight steps.
   const replay = steps.map(step => {
     const previous = paths.get(step.agent) ?? [];
-    const index = previous.findLastIndex(s => s.time === step.time && s.task === step.task && s.branch === step.branch);
+    // One log entry can mix tasks and branches. Give its steps the same rank so the stable sort keeps their order.
+    const index = previous.findLastIndex(s => s.time === step.time);
     return { step, seen: previous[index]?.seen ?? step.time, index };
   });
   paths.clear();
