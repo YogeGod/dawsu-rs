@@ -236,6 +236,29 @@ test("a compound command keeps its step order and last eight paths when the map 
   }
 });
 
+test("separate reports in the same millisecond keep their own arrival positions", () => {
+  for (const [task, count] of [["search", 1], ["search", 7], ["edit", 7]]) {
+    let now = 100_000;
+    const live = stepView(() => now);
+    const first = { agent: 1, branch: "work", task: "edit", path: "apps/native/src/main.rs", time: now };
+    const second = { ...first, path: "crates/a/src/b.rs", time: now + 1000 };
+    const delayed = Array.from({ length: count }, (_, i) => ({ ...first, task, path: `crates/a/src/${i}.rs` }));
+    live.receiveSteps({ first: false, steps: [first] });
+    now += 1000;
+    live.receiveSteps({ first: false, steps: [second] });
+    now += 60_000;
+    live.receiveSteps({ first: false, steps: delayed });
+    const moved = { ...first, path: "apps/gui/src/main.rs" };
+    const refresh = { first: true, steps: [moved, ...delayed, second] };
+    for (let i = 0; i < 2; i++) {
+      now += 5;
+      live.receiveSteps(refresh);
+      assert.deepEqual(Array.from(live.paths.get(1), step => step.path), [moved, second, ...delayed].slice(-8).map(step => step.path));
+      assert.equal(live.paths.get(1).at(-1).seen, 161_000);
+    }
+  }
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));

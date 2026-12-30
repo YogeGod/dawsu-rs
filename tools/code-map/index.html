@@ -353,21 +353,31 @@ function addStep(step, seen) {
   if (last?.path === step.path && last.task === step.task) { if (step.time >= last.time) Object.assign(last, step, { seen }); } else steps.push({ ...step, seen });
   paths.set(step.agent, steps.slice(-8));
 }
+// Remember arrivals before the display combines adjacent paths and keeps just eight steps.
+const arrivals = [];
 function receiveSteps({ first, steps }) {
-  if (!first) {
-    for (const step of steps) addStep(step, Date.now());
-    return;
+  const batch = steps.map(step => ({
+    step, seen: first ? step.time : Date.now(), index: -1,
+    key: JSON.stringify([step.agent, step.time, step.task, step.branch]),
+  }));
+  if (first) {
+    // A refresh can rename paths. Match each occurrence once, starting with the most recent.
+    for (let i = batch.length - 1; i >= 0; i--) {
+      const item = batch[i];
+      item.index = arrivals.findLastIndex(prior => prior?.key === item.key);
+      if (item.index < 0) continue;
+      item.seen = arrivals[item.index].seen;
+      arrivals[item.index] = null;
+    }
+    arrivals.length = 0;
+    paths.clear();
+    batch.sort((a, b) => a.seen - b.seen || a.index - b.index);
   }
-  // The server replays by timestamp. Restore live arrival order before keeping each agent's last eight steps.
-  const replay = steps.map(step => {
-    const previous = paths.get(step.agent) ?? [];
-    // One log entry can mix tasks and branches. Give its steps the same rank so the stable sort keeps their order.
-    const index = previous.findLastIndex(s => s.time === step.time);
-    return { step, seen: previous[index]?.seen ?? step.time, index };
-  });
-  paths.clear();
-  replay.sort((a, b) => a.seen - b.seen || a.index - b.index);
-  for (const { step, seen } of replay) addStep(step, seen);
+  for (const { step, key, seen } of batch) {
+    arrivals.push({ key, seen });
+    addStep(step, seen);
+  }
+  if (arrivals.length > 500) arrivals.splice(0, arrivals.length - 500); // same limit as the server
 }
 function curve(a, b) {
   const dx = b.x - a.x, dy = b.y - a.y, long = Math.hypot(dx, dy), bend = Math.min(0.18, 50 / long);
