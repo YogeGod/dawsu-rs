@@ -32,6 +32,7 @@ const TEST = new RegExp([
 ].join("|"));
 
 function kindOf(path) {
+  path = path.replace(/^tests\/ui-workbench\//, "apps/ui-workbench/");
   if (TEST.test(path)) return "test";
   return /^(crates|apps|native)\//.test(path) ? "app" : "tool";
 }

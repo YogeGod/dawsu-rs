@@ -73,6 +73,7 @@ before(async () => {
   git(repo, "init", "-qb", "main");
   for (const path of [ONE, TWO, "crates/a/src/mark.rs", "apps/native/src/main.rs", "tools/x.mjs"]) write(join(repo, path), "a\n");
   write(join(repo, "SECRET-notes.md"), "a\n");
+  write(join(repo, "apps/ui-workbench/src/main.rs"), "a\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
@@ -194,6 +195,17 @@ test("odd calls do not hide the others", async () => {
   for (const command of ["Set-Location -Path crates/a/src; cat one.rs", "cd -P crates/a/src && cat one.rs"]) {
     assert.deepEqual(await stepsOf("claude", "odd.jsonl", claude(work, "PowerShell", { command })), [`feat/work read ${ONE}`], command);
   }
+});
+
+test("cargo finds the workbench before and after origin/main moves it", async () => {
+  const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench" }));
+  const old = await run();
+  mkdirSync(join(repo, "tests"));
+  git(repo, "mv", "apps/ui-workbench", "tests/ui-workbench");
+  git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "move");
+  git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  await until("moved workbench on the map", () => /^event: map\ndata: .*tests\/ui-workbench\/src\/main\.rs/m.test(page.bytes));
+  assert.deepEqual([old, await run()], [["main test apps/ui-workbench"], ["main test tests/ui-workbench"]]);
 });
 
 test("a new branch on the same commit counts at once", async () => {

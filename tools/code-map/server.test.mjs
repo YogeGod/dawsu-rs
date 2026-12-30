@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
 import { startServer } from "./server.mjs";
 
 const temp = realpathSync.native(mkdtempSync(join(tmpdir(), "code-map-")));
@@ -100,6 +101,7 @@ before(async () => {
   write(repo, "crates/a/src/one.rs", "SECRET-CODE\ntwo\nthree\n");
   for (const path of ["crates/a/src/two.rs", "crates/a/src/alive.rs", "crates/a/src/tests.rs", "crates/a/src/foo_tests.rs",
     "crates/a/src/contests.rs", "crates/a/tests/x.rs", "crates/dawsu-test-support/src/lib.rs", "crates/dawsu-test-helper/src/lib.rs",
+    "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs", "tests/architecture/architecture.rs", "tests/architecture/busy_guard.rs",
     "apps/native/src/test_helper/mod.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
     write(repo, path, "a\nb\n");
   }
@@ -129,6 +131,22 @@ after(async () => {
   rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
+test("workbench and architecture paths highlight their own packages on the map", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TOP ="), html.indexOf("// ---- The view ----"));
+  const { nodeOf, isCrate } = runInNewContext(model + "\nbuild(data); ({ nodeOf, isCrate })", { data: page.map() });
+  const highlight = (path) => {
+    let node = nodeOf(path);
+    assert.equal(node.id, path);
+    while (node.parent && !isCrate(node)) node = node.parent;
+    return [node.id, node.count];
+  };
+  for (const path of ["tests/ui-workbench", "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs"])
+    assert.deepEqual(highlight(path), ["tests/ui-workbench", 2]);
+  for (const path of ["tests/architecture", "tests/architecture/busy_guard.rs", "crates/dawsu-test-support/src/lib.rs"])
+    assert.deepEqual(highlight(path), ["crates/dawsu-test-support", 3]);
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));
@@ -143,6 +161,10 @@ test("the map shows the code files of origin/main and follows it", async () => {
     "crates/a/src/foo_tests.rs": "test 2",
     "crates/a/tests/x.rs": "test 2",
     "crates/dawsu-test-support/src/lib.rs": "test 2",
+    "tests/ui-workbench/src/main.rs": "app 2",
+    "tests/ui-workbench/tests/x.rs": "test 2",
+    "tests/architecture/architecture.rs": "test 2",
+    "tests/architecture/busy_guard.rs": "test 2",
     "tools/x.test.mjs": "test 2",
     "tools/make-test-build.ps1": "tool 2",
     "tools/git-hooks/pre-commit": "tool 2",

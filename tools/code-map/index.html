@@ -113,7 +113,7 @@ const MODES = [
 let mode = MODES[0], hasAudit = false;
 
 // ---- Files and folders ----
-const TOP = /^(crates|apps|native)\/[^/]+\//;
+const TOP = /^(?:(crates|apps|native)\/[^/]+|tests\/ui-workbench)\//;
 let root, groups, files = new Map();
 const latest = new Map(); // path -> its newest live change
 
@@ -127,8 +127,18 @@ function build(data) {
   root = group(null, "", "All code");
   for (const f of data.files) {
     const dirs = f.path.split("/"), name = dirs.pop(), top = dirs.slice(0, 2).join("/"), inCrate = TOP.test(f.path);
-    let parent = inCrate ? group(root, top, dirs[0] === "crates" ? dirs[1].replace(/^dawsu-/, "") : top) : group(root, "*", "Tools and scripts");
-    for (let i = inCrate ? 2 : 0; i < dirs.length; i++) parent = group(parent, dirs.slice(0, i + 1).join("/"), dirs[i]);
+    let parent, start;
+    if (top === "tests/architecture") {
+      parent = group(root, "crates/dawsu-test-support", "test-support");
+      start = 1; // Keep the real tests/architecture folder under its Cargo package.
+    } else if (inCrate) {
+      parent = group(root, top, dirs[0] === "crates" ? dirs[1].replace(/^dawsu-/, "") : top);
+      start = 2;
+    } else {
+      parent = group(root, "*", "Tools and scripts");
+      start = 0;
+    }
+    for (let i = start; i < dirs.length; i++) parent = group(parent, dirs.slice(0, i + 1).join("/"), dirs[i]);
     const file = { ...f, id: f.path, name, parent, size: Math.max(1, f.lines) };
     files.set(f.path, file); parent.kids.push(file);
     for (let g = parent; g; g = g.parent) { g.lines += f.lines; g.size += file.size; g.count++; }
