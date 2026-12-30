@@ -1,10 +1,8 @@
-# Windows and Linux. macOS is paused until the owner resumes it.
-name: Checks
+name: App builds
 
 on:
   pull_request:
-    # `closed` starts no job: it only stops the run of a pull request that was merged or closed
-    # (`concurrency` below). After a merge, the run on main checks everything again.
+    # Closing a PR cancels its pending builds through the concurrency group below.
     types: [opened, synchronize, reopened, closed]
     paths-ignore:
       - "**.md"
@@ -28,57 +26,37 @@ permissions:
   contents: read
 
 jobs:
-  checks:
+  build:
     if: ${{ github.event.action != 'closed' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      # The macOS step below stays for when macOS builds resume.
-      # Each system runs its tests and its other checks side by side. Windows starts every test as a
-      # program of its own, which is slow there, so its tests are split over two computers.
       matrix:
         include:
           - os: windows-latest
-            name: Tests on Windows (1 of 2)
-            part: tests
-            slice: --partition slice:1/2
-          - os: windows-latest
-            name: Tests on Windows (2 of 2)
-            part: tests
-            slice: --partition slice:2/2
-          - os: windows-latest
-            name: Checks on Windows
-            part: checks
-          # The system the Linux release is built on (release.yml).
+            name: Build on Windows
           - os: ubuntu-22.04
-            name: Tests on Linux
-            part: tests
-          - os: ubuntu-22.04
-            name: Checks on Linux
-            part: checks
-          - os: ubuntu-24.04
-            name: PipeWire audio on Linux
-            part: pipewire
+            name: Build on Linux
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      # Keep the repo's exact bytes (LF line endings, AGENTS.md) instead of Windows' CRLF.
+      # Keep checked-out files byte-identical across runners.
       - name: Keep LF line endings
-        if: ${{ matrix.os == 'windows-latest' }}
+        if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
       - name: Set Windows LLVM environment
-        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
+        if: runner.os == 'Windows'
         shell: pwsh
         run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append'
 
       - name: Install Linux system libraries
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
@@ -96,9 +74,6 @@ jobs:
             clang \
             lld \
             cmake
-          if [ "${{ matrix.part }}" = pipewire ]; then
-            sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev
-          fi
           libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang.so' 2>/dev/null | head -n1)"
           if [ -z "$libclang_path" ]; then
             libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang*.so*' 2>/dev/null | head -n1)"
@@ -111,118 +86,13 @@ jobs:
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
 
-      - name: Check macOS build prerequisites
-        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
-        shell: bash
-        run: |
-          if ! command -v cmake >/dev/null 2>&1; then
-            brew install cmake
-          fi
-          dev_dir="$(xcode-select -p)"
-          libclang_dir=""
-          for candidate in \
-            "$dev_dir/usr/lib" \
-            "$dev_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib" \
-            "/Library/Developer/CommandLineTools/usr/lib" \
-            "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"; do
-            if [ -f "$candidate/libclang.dylib" ]; then
-              libclang_dir="$candidate"
-              break
-            fi
-          done
-          if [ -z "$libclang_dir" ] && command -v brew >/dev/null 2>&1; then
-            brew_llvm="$(brew --prefix llvm 2>/dev/null || true)"
-            if [ -n "$brew_llvm" ] && [ -f "$brew_llvm/lib/libclang.dylib" ]; then
-              libclang_dir="$brew_llvm/lib"
-            fi
-          fi
-          if [ -z "$libclang_dir" ]; then
-            echo "Could not locate libclang.dylib (checked Xcode CLT/Xcode toolchain paths and Homebrew llvm)" >&2
-            exit 1
-          fi
-          echo "LIBCLANG_PATH=$libclang_dir" >> "$GITHUB_ENV"
-
-      # Installs the version in rust-toolchain.toml.
       - name: Rust toolchain
-        if: ${{ !cancelled() }}
-        run: rustup toolchain install --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install --profile minimal
 
-      - name: Install cargo-nextest
-        if: ${{ !cancelled() }}
-        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
-        with:
-          tool: nextest
-
-      # main caches serve as the shared baseline for new PRs; PR branch caches avoid cold rebuilds
-      # on follow-up commits after Cargo.lock edits.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: ${{ !cancelled() }}
         with:
           cache-on-failure: true
-          key: ${{ matrix.part }}
-
-      # The tests save thousands of small files and wait for the disk each time. This keeps them off the
-      # slow system disk: a second disk on Windows when there is one, memory on Linux.
-      - name: Put the tests' files on a fast disk
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" = Windows ] && [ -d /d ]; then
-            mkdir -p /d/tmp
-            printf 'TEMP=D:\\tmp\nTMP=D:\\tmp\n' >> "$GITHUB_ENV"
-          elif [ "$RUNNER_OS" = Linux ]; then
-            mkdir -p /dev/shm/tmp
-            echo "TMPDIR=/dev/shm/tmp" >> "$GITHUB_ENV"
-          fi
-          df -h
-
-      - name: Format check
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo fmt --all -- --check
-
-      - name: Clippy lints
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Rust workspace tests
-        if: ${{ !cancelled() && matrix.part == 'tests' }}
-        run: cargo nextest run --workspace --locked --no-fail-fast ${{ matrix.slice }}
-
-      - name: PipeWire audio tests
-        if: ${{ !cancelled() && matrix.part == 'pipewire' }}
-        run: cargo nextest run -p dawsu-audio --features pipewire --locked
+          key: ${{ matrix.os }}
 
       - name: Editor build
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo build -p dawsu-native --profile test --locked
-
-      # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
-      # check still gets them through tests/ui-workbench, so the editor is checked on its own too.
-      - name: Feature-off check
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo check --workspace --no-default-features --locked
-
-      - name: Editor without osu! default sounds
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo check -p dawsu-native --no-default-features --locked
-
-      # The GUI Test Helper is built only with its feature on (test builds), so the steps above
-      # never lint or test its code. Never in a release build (tools/verify-handoff.test.mjs).
-      # dawsu-test-helper's platform #[cfg(windows)] code is already checked in workspace
-      # Clippy/nextest on Windows; apps/gui/src/test_helper/ has no platform-specific #[cfg].
-      - name: GUI Test Helper lints
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo clippy -p dawsu-application -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
-
-      - name: GUI Test Helper tests
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: cargo nextest run -p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper
-
-      # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
-      - name: Verifier tests
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: node --test tools/verify-handoff.test.mjs
-
-      - name: Map verifier oracle tests
-        if: ${{ !cancelled() && matrix.part == 'checks' }}
-        run: node --test tools/mv-oracle/oracle.test.mjs

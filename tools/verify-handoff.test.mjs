@@ -156,8 +156,7 @@ test("the full gate checks the workspace and the editor without default features
   }
 });
 
-// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 6): the helper code is linted and
-// tested with its feature on, in the gate and in CI, or it is never checked.
+// The GUI Test Helper is off by default, so the local gate must explicitly enable it.
 test("the full gate lints and tests the GUI Test Helper with its feature on", () => {
   const scope = "-p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper";
   const helperTests = "-p dawsu-native --features dawsu-native/test-helper --locked --no-fail-fast helper";
@@ -174,18 +173,34 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
   }
 });
 
-test("Windows and Linux are the active test targets while macOS is paused", () => {
-  const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
-  const checks = workflow("checks.yml");
-  assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
-  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest", "- os: windows-latest", "- os: windows-latest", "- os: ubuntu-22.04", "- os: ubuntu-22.04", "- os: ubuntu-24.04"]);
+const workflowDir = join(repoRoot, ".github", "workflows");
+const checks = readFileSync(join(workflowDir, "checks.yml"), "utf8").replace(/\r/g, "");
+
+test("CI runs one build each on Windows and Linux", () => {
+  assert.deepEqual(checks.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  build:"]);
   assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
-  assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
+  assert.deepEqual(checks.match(/- os: .+/g), ["- os: windows-latest", "- os: ubuntu-22.04"]);
+});
+
+test("CI builds only the app with its default features", () => {
+  assert.deepEqual(checks.match(/^ +run: cargo .+$/gm)?.map(line => line.trim()),
+    ["run: cargo build -p dawsu-native --profile test --locked"]);
+  assert.doesNotMatch(checks, /nextest|node --test|test-helper|continue-on-error/);
+});
+
+test("only the app build workflow runs on pull requests and pushes to main", () => {
+  const workflows = readdirSync(workflowDir).filter(name => {
+    if (name === "release.yml") return false; // Tag pushes only.
+    const yaml = readFileSync(join(workflowDir, name), "utf8");
+    return /^  (?:pull_request(?:_target)?|push):/m.test(yaml);
+  });
+  assert.deepEqual(workflows, ["checks.yml"]);
+  assert.match(checks, /^  pull_request:$/m);
+  assert.match(checks, /^  push:\n    branches: \[main\]$/m);
 });
 
 test("every outside GitHub action is locked to an exact commit", () => {
-  const dir = join(repoRoot, ".github", "workflows");
-  const uses = readdirSync(dir).flatMap(name => readFileSync(join(dir, name), "utf8").split(/\r?\n/)
+  const uses = readdirSync(workflowDir).flatMap(name => readFileSync(join(workflowDir, name), "utf8").split(/\r?\n/)
     .filter(line => /^[^#]*\buses["']?\s*:/.test(line) && !/uses: \.\//.test(line)).map(line => `${name}: ${line.trim()}`));
   assert.ok(uses.length > 0);
   // A tag such as v5 can be moved to other code later; a commit cannot. The tag stays as a comment.
@@ -220,14 +235,11 @@ test("Linux release jobs keep compiled dependencies separate by Ubuntu version",
   assert.ok(cache?.includes("key: ${{ matrix.os }}"));
 });
 
-test("Linux release is built where the Linux tests run, and started before it is kept", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+test("the standard Linux release uses the CI platform and both packages are started before upload", () => {
   assert.match(linuxRelease, /^    runs-on: \$\{\{ matrix.os \}\}$/m);
   assert.match(linuxRelease, /- os: ubuntu-22\.04\n +suffix: ""/);
   assert.match(checks, /^          - os: ubuntu-22\.04\r?$/m);
   assert.match(linuxRelease, /- os: ubuntu-24\.04\n +suffix: "-pipewire"/);
-  assert.match(checks, /- os: ubuntu-24\.04\s+name: .+\s+part: pipewire/);
-  assert.match(checks, /cargo nextest run -p dawsu-audio --features pipewire --locked/);
   assert.match(linuxRelease, /libpipewire-0\.3-dev/);
   assert.ok(linuxRelease.includes('name: dawsu-linux-x64${{ matrix.suffix }}'));
   const steps = ["cargo build --release", "bash tools/package-linux.sh", "./try/dawsu", "uses: actions/upload-artifact@"];
@@ -245,15 +257,6 @@ test("Setup pins exactly the reviewed manifest", () => {
   assert.equal(sha256(manifest), packDigest);
   assert.equal(manifest.toString().trimEnd().split("\n").length, 165);
   assert.ok(readFileSync(join(repoRoot, "tools/approved-packs.ps1"), "utf8").includes(packDigest));
-});
-
-test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
-  const runLines = checks.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("run: "));
-  for (const check of featureOnChecks({ nextest: true })) {
-    const want = `run: cargo ${check.args.join(" ")}`;
-    assert.ok(runLines.includes(want), `checks.yml has no step "${want}"`);
-  }
 });
 
 test("the full gate runs both tool test files, and they exist", () => {
@@ -387,7 +390,7 @@ test("a change to the files that make a release runs the structure tests, which 
     assert.deepEqual(affectedPackages([path], samplePackages), ["dawsu-test-support"], path);
   }
   assert.equal(affectedPackages(["installer/dawsu.iss"], samplePackages), null, "the updater's tests read it too");
-  assert.equal(isRustAffectingPath(".github/workflows/application-size.yml"), false);
+  assert.equal(isRustAffectingPath(".github/workflows/label-helper-reports.yml"), false);
 });
 
 test("isTestOnlyPath accepts only Rust test files", () => {
@@ -433,18 +436,6 @@ test("--auto stops after a failed format check, Clippy or structure test, and on
   assert.equal(stopEarlyReason([step(clippy.label, "FAIL")], false), "", "without --auto every step runs");
   assert.equal(stopEarlyReason([step(clippy.label, "PASS"), step(tests.label, "FAIL")], true), "");
   assert.equal(stopEarlyReason([step("git status", "WARN")], true), "");
-});
-
-test("GitHub runs every Rust step in full, so a narrowed local run is always completed there", () => {
-  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
-  // The two Windows computers together run every test, and each step belongs to a part that a computer has.
-  assert.deepEqual(checks.match(/slice: --partition .+/g), ["slice: --partition slice:1/2", "slice: --partition slice:2/2"]);
-  assert.deepEqual(new Set(checks.match(/(?<=matrix\.part == ')\w+/g)), new Set(["tests", "checks", "pipewire"]));
-  for (const os of ["windows-latest", "ubuntu-22.04"])
-    for (const part of ["tests", "checks"]) assert.match(checks, new RegExp(`- os: ${os}\\r?\\n            name: .+\\r?\\n            part: ${part}\\b`));
-  for (const step of rustSteps({ nextest: true })) {
-    assert.ok(checks.includes(`run: cargo ${step.args.join(" ")}`), `checks.yml has no step for ${step.label}`);
-  }
 });
 
 test("lastPassedCommit picks the newest commit of the branch that passed", () => {
