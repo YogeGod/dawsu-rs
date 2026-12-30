@@ -18,11 +18,8 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("crates/dawsu-editor-composer/src/lib.rs", 1075),
-    ("crates/dawsu-foundation/src/midi.rs", 827),
-    ("crates/dawsu-hitsounding/src/copy.rs", 936),
-];
+const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] =
+    &[("crates/dawsu-editor-composer/src/lib.rs", 1075), ("crates/dawsu-foundation/src/midi.rs", 827), ("crates/dawsu-hitsounding/src/copy.rs", 936)];
 
 /// Workspace crates and their source folders, except the test-only helper crate.
 fn workspace_source_roots() -> Vec<(String, PathBuf)> {
