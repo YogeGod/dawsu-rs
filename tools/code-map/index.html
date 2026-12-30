@@ -114,10 +114,11 @@ let mode = MODES[0], hasAudit = false;
 
 // ---- Files and folders ----
 const TOP = /^(?:(crates|apps|native)\/[^/]+|tests\/ui-workbench)\//;
-let root, groups, files = new Map();
+let root, groups, moves, files = new Map();
 const latest = new Map(); // path -> its newest live change
 
 function build(data) {
+  moves = data.moves ?? [];
   groups = new Map(); files = new Map();
   const group = (parent, id, name) => {
     let g = groups.get(id);
@@ -148,8 +149,18 @@ function build(data) {
 }
 // The box of a file or folder. A file that is not on the map yet belongs to its deepest folder that is.
 function nodeOf(path) {
-  if (files.has(path)) return files.get(path);
-  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) if (groups.has(path.slice(0, i))) return groups.get(path.slice(0, i));
+  path = path.replaceAll("\\", "/");
+  for (let i = path.length; i > 0; i = path.lastIndexOf("/", i - 1)) {
+    const part = path.slice(0, i);
+    const find = id => (i === path.length && files.get(id)) || groups.get(id);
+    const exact = find(part);
+    if (exact) return exact;
+    for (const [from, to, subtree] of moves) {
+      if (part !== from && !(subtree && part.startsWith(from + "/"))) continue;
+      const other = find(to + part.slice(from.length));
+      if (other) return other;
+    }
+  }
   return !TOP.test(path) && !/^(crates|apps|native)$/.test(path) && groups.get("*") || root;
 }
 function light(change) { const node = nodeOf(change.path); if (!(node.live?.time > change.time)) node.live = change; }

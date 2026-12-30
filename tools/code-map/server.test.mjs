@@ -149,6 +149,32 @@ test("GUI, workbench and architecture paths highlight their own packages on the 
     assert.deepEqual(highlight(path), ["crates/dawsu-test-support", 3]);
 });
 
+test("changes and retained test pulses resolve against each successive map", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  const model = html.slice(html.indexOf("const TOP ="), html.indexOf("// ---- The view ----"));
+  const { build, nodeOf, light } = runInNewContext(model + "\n({ build, nodeOf, light })");
+  const old = ["apps/native", "apps/ui-workbench", "crates/dawsu-test-support/tests"];
+  const moved = ["apps/gui", "tests/ui-workbench", "tests/architecture"];
+  const paths = ([gui, bench, tests]) => [`${gui}/src/main.rs`, `${bench}/src/main.rs`, `${tests}/architecture.rs`, `${tests}/busy_guard.rs`];
+  const show = list => build({ ...page.map(), audit: [], files: [...list, "tools/a.mjs"].map(path => ({ path, lines: 1 })) });
+  for (const [from, to] of [[old, moved], [moved, old]]) {
+    show([...paths(from), ...paths(to)]);
+    for (const path of paths(from)) assert.equal(nodeOf(path).id, path);
+    const pulse = { task: "test", path: nodeOf(from[1]).id };
+    assert.equal(pulse.path, from[1]);
+    show([...paths(to), `${to[2]}/other.rs`]);
+    assert.equal(nodeOf(pulse.path).id, to[1]);
+    paths(from).forEach((path, i) => {
+      const change = { path: path.replaceAll("/", "\\"), time: 1 };
+      light(change);
+      assert.equal(nodeOf(paths(to)[i]).live, change);
+    });
+    assert.equal(nodeOf(`${from[0]}/src/main.rs/new.rs`).id, `${to[0]}/src`);
+    assert.equal(nodeOf(`${from[2]}/other.rs`).id, to[2]);
+    assert.notEqual(nodeOf(`${from[0]}-extra/src/main.rs`).id, paths(to)[0]);
+  }
+});
+
 test("the map shows the code files of origin/main and follows it", async () => {
   const map = page.map();
   const kinds = Object.fromEntries(map.files.map((file) => [file.path, `${file.kind} ${file.lines}`]));

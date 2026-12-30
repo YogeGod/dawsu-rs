@@ -20,6 +20,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const GONE = "deleted";
+const pathKey = path => process.platform === "win32" ? path.toLowerCase() : path;
+// A worktree or a retained step may still use the other layout. Only two test files moved.
+const MOVES = [
+  ["apps/native", "apps/gui", true],
+  ["apps/ui-workbench", "tests/ui-workbench", true],
+  ...["", "/architecture.rs", "/busy_guard.rs"].map(suffix =>
+    ["crates/dawsu-test-support/tests" + suffix, "tests/architecture" + suffix, false]),
+].flatMap(([a, b, subtree]) => [[a, b, subtree], [b, a, subtree]]);
 // Git leaves one of these behind when it stops with changed files in the folder.
 const MARKERS = ["MERGE_HEAD", "AUTO_MERGE", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "SQUASH_MSG"];
 
@@ -172,11 +180,14 @@ export async function startServer({
   const changesText = (first, changes) => JSON.stringify({ first, watching: trees.size, changes });
 
   const recentSteps = () => steps.filter((step) => step.time > Date.now() - REMEMBER_MS).sort((a, b) => a.time - b.time).slice(-500);
+  const mappedPath = path => main.known?.get(pathKey(path)) ?? path;
   // An edit made by a script looks like reading in the log, so the agent that named the file last made it.
   // The log line often comes after the change, so only the times count.
   function editOf({ branch, path, time }) {
-    const step = steps.findLast((other) => other.branch === branch && other.path === path && other.time <= time);
-    return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, task: "edit", time } : null;
+    // Both the watcher and a remembered step can predate the current layout.
+    const mapped = mappedPath(path);
+    const step = steps.findLast((other) => other.branch === branch && other.time <= time && mappedPath(other.path) === mapped);
+    return step && step.task !== "edit" && time - step.time < 60_000 ? { ...step, path: mapped, task: "edit", time } : null;
   }
   function addSteps(more, changes = remembered) {
     steps = [...steps, ...more];
@@ -226,7 +237,17 @@ export async function startServer({
     }
     const known = new Map(); // every file and folder on the map, for the paths of the agents
     for (const { path } of files) {
-      for (let part = path; part !== "."; part = posix.dirname(part)) known.set(process.platform === "win32" ? part.toLowerCase() : part, part);
+      for (let part = path; part !== "."; part = posix.dirname(part)) {
+        const key = pathKey(part);
+        known.set(key, part); // Real paths always win over aliases.
+        if (part !== path) known.set(key + "/", part); // Only folders qualify as ancestors.
+        for (const [from, to, subtree] of MOVES) {
+          if (key !== from && !(subtree && key.startsWith(from + "/"))) continue;
+          const alias = to + key.slice(from.length);
+          if (!known.has(alias)) known.set(alias, part);
+          if (part !== path && !known.has(alias + "/")) known.set(alias + "/", part);
+        }
+      }
     }
     main = { commit, ids, files, known, time: time * 1000 };
   }
@@ -395,7 +416,7 @@ export async function startServer({
       if (!main.files) return;
       const { time, files } = main;
       const onMap = new Set(files.map((file) => file.path));
-      mapText = JSON.stringify({ main: time, files, audit: auditCounts(audit, onMap) });
+      mapText = JSON.stringify({ main: time, files, moves: MOVES, audit: auditCounts(audit, onMap) });
       sendAll("map", mapText);
     });
     for (const tree of trees.values()) if (tree.failed) trigger(tree);

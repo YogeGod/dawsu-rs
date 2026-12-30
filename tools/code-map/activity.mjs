@@ -119,8 +119,12 @@ export function followLogs(logs, { trees, known, branch, report }) {
     log.dir = at.tree.folder;
     let { rest } = at;
     // A new file, or one that is no code, counts for the deepest folder that is on the map.
-    if (task !== "search") while (rest && !known().has(fold(rest))) rest = rest.replace(/\/?[^/]*$/, "");
-    return [{ task, tree: at.tree, path: known().get(fold(rest)) }];
+    let path = known().get(fold(rest));
+    while (!path && task !== "search" && rest.includes("/")) {
+      rest = posix.dirname(rest);
+      path = known().get(fold(rest) + "/");
+    }
+    return [{ task, tree: at.tree, path }];
   }
 
   function stepsOfCommand(log, command) {

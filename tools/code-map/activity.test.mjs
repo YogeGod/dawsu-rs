@@ -74,6 +74,7 @@ before(async () => {
   for (const path of [ONE, TWO, "crates/a/src/mark.rs", "apps/native/src/main.rs", "tools/x.mjs"]) write(join(repo, path), "a\n");
   write(join(repo, "SECRET-notes.md"), "a\n");
   write(join(repo, "apps/ui-workbench/src/main.rs"), "a\n");
+  for (const file of ["architecture.rs", "busy_guard.rs"]) write(join(repo, "crates/dawsu-test-support/tests", file), "a\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
@@ -197,19 +198,46 @@ test("odd calls do not hide the others", async () => {
   }
 });
 
-test("cargo finds the editor and workbench before and after origin/main moves them", async () => {
+test("direct paths and Cargo packages follow moves in either direction", async () => {
+  const before = ["apps/native", "apps/ui-workbench", "crates/dawsu-test-support/tests"];
+  const after = ["apps/gui", "tests/ui-workbench", "tests/architecture"];
+  // Keep the agent's steps separate from the main checkout that commits the moves below.
+  const direct = ([gui, bench, tests]) => stepsOf("claude", "moves.jsonl",
+    claude(work, "Bash", { command: `rg fn ${gui}/src/main.rs ${tests}/architecture.rs ${tests}/SECRET.rs ${gui}-extra/src/main.rs` })
+    + claude(work, "Read", { file_path: join(work, bench, "src/main.rs") })
+    + claude(work, "Edit", { file_path: join(work, tests, "busy_guard.rs") })
+    + claude(work, "Write", { file_path: join(work, gui, "src/main.rs/SECRET.rs") }));
+  const expected = ([gui, bench, tests]) => [
+    `feat/work search ${gui}/src/main.rs`, `feat/work search ${tests}/architecture.rs`, `feat/work read ${bench}/src/main.rs`,
+    `feat/work edit ${tests}/busy_guard.rs`, `feat/work edit ${gui}/src`,
+  ];
+  const first = await direct(after);
   const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench --package dawsu-native" }));
   const old = await run();
   git(repo, "mv", "apps/native", "apps/gui");
   mkdirSync(join(repo, "tests"));
   git(repo, "mv", "apps/ui-workbench", "tests/ui-workbench");
+  git(repo, "mv", before[2], after[2]);
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "move");
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
+  await server.settle();
   await until("moved workbench on the map", () => /^event: map\ndata: .*tests\/ui-workbench\/src\/main\.rs/m.test(page.bytes));
   assert.deepEqual([old, await run()], [
     ["main test apps/ui-workbench", "main test apps/native"],
     ["main test tests/ui-workbench", "main test apps/gui"],
   ]);
+  assert.deepEqual([first, await direct(before)], [expected(before), expected(after)]);
+
+  // The watcher sees the old checkout path. The script's step already names the file on the new map.
+  const file = "apps/ui-workbench/src/main.rs", mapped = "tests/ui-workbench/src/main.rs";
+  assert.deepEqual(await stepsOf("claude", "script-move.jsonl", claude(work, "Bash", { command: `python tool.py ${file}` })),
+    [`feat/work read ${mapped}`]);
+  const from = page.events().length;
+  write(join(work, file), "old worktree script edit\n");
+  await server.settle();
+  await stepsOf("claude", "script-move.jsonl", "");
+  const edits = page.events().slice(from).flatMap(event => event.steps).filter(step => step.task === "edit");
+  assert.deepEqual(edits.map(step => [step.branch, step.path]), [["feat/work", mapped]]);
 });
 
 test("a new branch on the same commit counts at once", async () => {
