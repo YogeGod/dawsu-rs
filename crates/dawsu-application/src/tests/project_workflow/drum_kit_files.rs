@@ -744,3 +744,82 @@ fn cleanup_resolves_the_file_behind_a_numbered_skin_in_undo_history() {
     drums.sync_on_document_open(&mut app);
     check_kit(&app, &drums);
 }
+
+#[test]
+fn unused_alternate_extension_survives_undo_save_and_reopen() {
+    check_alternate_extension(false);
+}
+
+#[test]
+fn published_alternate_extension_survives_erasing_its_last_hit() {
+    check_alternate_extension(true);
+}
+
+fn check_alternate_extension(publish: bool) {
+    use dawsu_hitsounding::drum_kit::{DrumKit, KitLane, encode};
+    let scratch = Scratch::new("alternate-extension-kit");
+    let path = blank(&scratch, "target");
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path.clone());
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    let rim = SampleIdentity::File("rim.wav".into());
+    let mut map = read_dawsudrum(KIT).unwrap();
+    map.rows.truncate(1);
+    map.rows[0].slot = None;
+    // The source row asked for rim.ogg, but the file resolved at capture time was rim.wav.
+    for (key, identity, file) in
+        [("BeatmapFile|rim.ogg", rim.clone(), Some("rim.wav".to_owned())), ("Skin|normal-hitclap", skin(SampleSet::Normal, Hitsound::Clap), None)]
+    {
+        map.rows[0].lane = Some(key.into());
+        let audio = file.clone().into_iter().map(|name| (name, wave(4096))).collect();
+        let kit = DrumKit {
+            name: "Rim".into(),
+            lanes: [(map.rows[0].id.clone(), KitLane { identity, slot: None, file })].into(),
+            map: map.clone(),
+            audio,
+            defaults: Default::default(),
+            silent_by_drum: false,
+            silent_rows: Default::default(),
+        };
+        let source = scratch.path("rim.dawsukit");
+        std::fs::write(&source, encode(&kit).unwrap()).unwrap();
+        app.open_drum_kit(&drums, source).unwrap();
+        finish(&mut app, &mut drums);
+        app.confirm_drum_kit(&drums).unwrap();
+        finish(&mut app, &mut drums);
+    }
+    app.undo_with_layout().unwrap();
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(app.clip_for_lane(&rim).unwrap().samples[0], 0.125);
+    let file = path.with_file_name("rim.wav");
+    if publish {
+        app.set_hs_mode(true);
+        app.doc_session.document.as_mut().unwrap().composer.apply("Rim", |hits| {
+            let id = hits.add_moment(SongTime::from_ms(500.0), 75);
+            hits.add_hit(id, rim.clone());
+        });
+        save_through_summary(&mut app, scratch.path("backups"));
+        assert_eq!(std::fs::read(&file).unwrap(), wave(4096));
+        app.doc_session.document.as_mut().unwrap().composer.apply("Erase rim", |hits| {
+            hits.remove_hit(dawsu_hitsounding::MomentId(0), &rim);
+        });
+    }
+    save_through_summary(&mut app, scratch.path("backups"));
+    if !publish {
+        let saved = stored(&app).pending_samples.unwrap_or_default();
+        assert!(saved.iter().any(|s| s.name == "rim.wav" && s.sha256 == dawsu_foundation::digest::sha256_hex(&wave(4096))));
+        assert!(!file.exists());
+    }
+    app.close_document();
+    drop(app);
+    if publish {
+        assert_eq!(std::fs::read(file).unwrap(), wave(4096));
+    }
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, path);
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(drums.active_map(&app).unwrap().rows[0].lane.as_deref(), Some("BeatmapFile|rim.wav"));
+    assert_eq!(app.clip_for_lane(&rim).unwrap().samples[0], 0.125);
+}

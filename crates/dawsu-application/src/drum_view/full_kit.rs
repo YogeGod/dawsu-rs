@@ -218,11 +218,17 @@ fn bindings(doc: &Document, kit: &mut DrumKit) -> Result<(Hitsounds, Vec<SampleI
         }
     }
     let visible: Vec<_> = lanes.iter().filter(|id| !hits.is_lane_hidden(id)).filter_map(|id| hits.lane(id).cloned()).collect();
-    for row in &kit.map.rows {
+    for row in &mut kit.map.rows {
         let Some(key) = row.lane.as_deref() else { continue };
-        let resolved = crate::drum_view_snapshot::resolve_row_lane_index(&visible, &hits, key).map(|i| &visible[i].identity);
-        if resolved != kit.lanes.get(&row.id).map(|lane| &lane.identity) {
+        let resolved = crate::drum_view_snapshot::resolve_row_lane_index(&visible, &hits, key).map(|i| &visible[i]);
+        if resolved.map(|lane| &lane.identity) != kit.lanes.get(&row.id).map(|lane| &lane.identity) {
             return Err(format!("{} would play another lane. Choose another slot first.", row.name));
+        }
+        // A named row can resolve to a different extension. Save and cleanup need the exact file.
+        if let Some(lane) = resolved
+            && matches!(lane.identity, SampleIdentity::File(_))
+        {
+            row.lane = Some(lane_key(lane));
         }
     }
     Ok((hits, lanes))

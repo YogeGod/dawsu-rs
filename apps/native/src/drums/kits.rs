@@ -107,7 +107,9 @@ impl Kits {
             chrome::modal_frame(ctx, chrome::ModalSpec::new("load-drum-kit", "Load Drum Kit", 468.), &mut open, |m| {
                 m.body(|ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&preview.name).strong()).truncate()).on_hover_text(&preview.name);
-                    ui.weak(format!("{} rows  ·  {} samples", preview.rows, preview.samples));
+                    let rows = if preview.rows == 1 { "row" } else { "rows" };
+                    let samples = if preview.samples == 1 { "sample" } else { "samples" };
+                    ui.weak(format!("{} {rows}  ·  {} {samples}", preview.rows, preview.samples));
                     ui.label("Replace the drum rows and keep existing hits. Save the map to keep the kit. Only samples used by hits go into the map folder.");
                     egui::ScrollArea::vertical().max_height((ui.available_height() - 8.).max(60.)).show(ui, |ui| {
                         if !preview.changes.is_empty() {
