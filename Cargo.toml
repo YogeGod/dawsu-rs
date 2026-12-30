@@ -24,10 +24,10 @@ members = [
     "crates/dawsu-updater",
     "crates/dawsu-test-helper",
     "crates/dawsu-application",
-    "apps/native",
+    "apps/gui",
     "tests/ui-workbench",
 ]
-default-members = ["apps/native"]
+default-members = ["apps/gui"]
 
 [workspace.package]
 version = "2.6.0-beta.1"

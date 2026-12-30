@@ -197,15 +197,19 @@ test("odd calls do not hide the others", async () => {
   }
 });
 
-test("cargo finds the workbench before and after origin/main moves it", async () => {
-  const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench" }));
+test("cargo finds the editor and workbench before and after origin/main moves them", async () => {
+  const run = () => stepsOf("claude", "workbench.jsonl", claude(repo, "Bash", { command: "cargo test -p dawsu-ui-workbench --package dawsu-native" }));
   const old = await run();
+  git(repo, "mv", "apps/native", "apps/gui");
   mkdirSync(join(repo, "tests"));
   git(repo, "mv", "apps/ui-workbench", "tests/ui-workbench");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "move");
   git(repo, "update-ref", "refs/remotes/origin/main", "main");
   await until("moved workbench on the map", () => /^event: map\ndata: .*tests\/ui-workbench\/src\/main\.rs/m.test(page.bytes));
-  assert.deepEqual([old, await run()], [["main test apps/ui-workbench"], ["main test tests/ui-workbench"]]);
+  assert.deepEqual([old, await run()], [
+    ["main test apps/ui-workbench", "main test apps/native"],
+    ["main test tests/ui-workbench", "main test apps/gui"],
+  ]);
 });
 
 test("a new branch on the same commit counts at once", async () => {

@@ -4,7 +4,7 @@ Operate mode. Preserve the accepted dark DAW arrangement rather than inventing a
 
 ## Platform and toolkit
 
-- **Native UI:** Pure-Rust desktop frontend in `apps/native` built with `eframe` / `egui` `0.37.0` (`wgpu` renderer), native OS file pickers via `rfd`, and image decoding via `image`.
+- **Native UI:** Pure-Rust desktop frontend in `apps/gui` built with `eframe` / `egui` `0.37.0` (`wgpu` renderer), native OS file pickers via `rfd`, and image decoding via `image`.
 - **Non-blocking 60 Hz loop:** `eframe::App::update` stays under 16 ms; disk scans, audio/image decoding, VST3 operations, and Bancho `.osz` size probes run on background workers and report via channels.
 
 ## Colour system and schemes
@@ -70,7 +70,7 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 
 ### Shared style (one look for every window, menu and button)
 
-All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere. One corner radius (owner, 2026-12-12): every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`smoke_tests/one_radius.rs` checks the source).
+All tokens live in `apps/gui/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere. One corner radius (owner, 2026-12-12): every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`smoke_tests/one_radius.rs` checks the source).
 
 | Token | Value | Used for |
 |---|---|---|
@@ -85,12 +85,12 @@ All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius 
 
 - **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 4 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 4 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
 - **Menus:** call `theme::menu(ui)` first in every menu and popup list: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight.
-- **Guard:** `apps/native/tests/architecture.rs` (`floating_surfaces_use_the_shared_frames`) fails on a raw `Modal::new`, `Frame::popup`, `Frame::menu` or `Shadow {` outside `theme.rs`, `chrome.rs` and `palette.rs`.
+- **Guard:** `apps/gui/tests/architecture.rs` (`floating_surfaces_use_the_shared_frames`) fails on a raw `Modal::new`, `Frame::popup`, `Frame::menu` or `Shadow {` outside `theme.rs`, `chrome.rs` and `palette.rs`.
 - **Status bar** uses the `chrome` fill, the same as the top bar.
 
 ### One look for each control
 
-Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/native/src/controls.rs` and `chrome.rs`; `smoke_tests/one_look.rs` reads the source and fails when a window makes its own.
+Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/gui/src/controls.rs` and `chrome.rs`; `smoke_tests/one_look.rs` reads the source and fails when a window makes its own.
 
 | Control | Look | Use |
 |---|---|---|
@@ -122,9 +122,9 @@ Picked by the owner from pictures on 2026-12-23. The shared pieces are in `apps/
 
 Default launch window is **`1600×900`**; minimum readable editing layout is **`1024×640`** (both side panels total 532 px by default, leaving 492 px for the timeline).
 
-**Resizable panels:** drag the inner edge of the Left Inspector (220–440 px, default 264), the Side Panel (236–480 px, default 268) or the top edge of the bottom Volume (96–360 px, default 160) / Mixer (160–560 px) panel. The edge shows an accent line and a resize cursor; a double-click gives the default size back. The side panels always leave the timeline at least 420 px (both shrink in proportion on a small window). Sizes are UI settings, not map data: they are saved on release to `panel-sizes.json` in the data folder (`apps/native/src/panel_sizes.rs`). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
+**Resizable panels:** drag the inner edge of the Left Inspector (220–440 px, default 264), the Side Panel (236–480 px, default 268) or the top edge of the bottom Volume (96–360 px, default 160) / Mixer (160–560 px) panel. The edge shows an accent line and a resize cursor; a double-click gives the default size back. The side panels always leave the timeline at least 420 px (both shrink in proportion on a small window). Sizes are UI settings, not map data: they are saved on release to `panel-sizes.json` in the data folder (`apps/gui/src/panel_sizes.rs`). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
 
-**Resizable toolbar groups:** each workspace toolbar group (Modes, Tools, Vol, Audition, Snap, Event Color, Playhead, Default hitsounding, the Keysounds groups) has a dotted grip on its right edge. Drag it to the left and the group drops its labels (icons with tooltips only); drag it back and the labels return; a double-click gives the labels back. Narrow groups are UI settings, saved on release to `toolbar-groups.json` in the data folder (`apps/native/src/toolbar_groups.rs`). `Vol` stays in the row at every width.
+**Resizable toolbar groups:** each workspace toolbar group (Modes, Tools, Vol, Audition, Snap, Event Color, Playhead, Default hitsounding, the Keysounds groups) has a dotted grip on its right edge. Drag it to the left and the group drops its labels (icons with tooltips only); drag it back and the labels return; a double-click gives the labels back. Narrow groups are UI settings, saved on release to `toolbar-groups.json` in the data folder (`apps/gui/src/toolbar_groups.rs`). `Vol` stays in the row at every width.
 
 1. **Top bar (`52 px`):** Clickable musical-note Home logo (returns to Start screen without dropping unsaved edits), application menus (folding into a single `Menus` button when narrow), map chip + `Ctrl+K` Search pill, **window-centered Transport** (jump, cycle, stop, play, tap-record, clickable/`Ctrl+G` time readout, modding timestamp copy, BPM/meter/speed), the `Focus | Studio` switch right of the Transport (the mode in use lit with the accent; `F | S` in a narrow window, never in a `…` menu), and right-side actions (`Export…`, `Save`, Overview `F2`).
 2. **Workspace ribbon (`43 px`, 3 regions, `Focus` / `Studio` presets):**
@@ -146,7 +146,7 @@ Default launch window is **`1600×900`**; minimum readable editing layout is **`
 
 ## Sources
 
-Dependencies are in `apps/native/Cargo.toml`. Modules below are in `apps/native/src/`.
+Dependencies are in `apps/gui/Cargo.toml`. Modules below are in `apps/gui/src/`.
 
 - Window sizes: `lib.rs` (`run_app` for the main window, the `Map preview` viewport)
 - Colors and text: `theme.rs` (`DARK`, `volume_colour`, `accent_text`, `apply`), `schemes.rs` (`SCHEMES`, `native_palette`, `text_on`)

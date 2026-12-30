@@ -20,7 +20,7 @@ One paste = one run of this drill. Same steps, same ledger, every time. The past
 ## 3. Dedupe against the project
 For each tactic, search what already exists before calling it new. Check in this order and stop at the first hit:
 1. `docs/research/idea-mining-ledger.md` (already mined from an earlier source → mark `dup-of <SRC/T>`).
-2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `crates/*/AGENTS.md`, `apps/native/AGENTS.md`, `.claude/rules/`.
+2. Agent rules: `AGENTS.md`, `CLAUDE.md`, `crates/*/AGENTS.md`, `apps/gui/AGENTS.md`, `.claude/rules/`.
 3. Skills and agents: `.claude/skills/`, `.agents/skills/`, `.agents/agents/`, `.claude/agents/`.
 4. Tooling and gates: `tools/`, `crates/*/tests/architecture.rs`, `tests/architecture/*.rs`, `.config/nextest.toml`.
 5. Plans and backlog: `<vault>/backlog.md`, `<vault>/now.md` and `<vault>/plans/` (`<vault>`: `DAWSU_VAULT` or `AGENTS.local.md`), `docs/plans/`, `docs/research/`.

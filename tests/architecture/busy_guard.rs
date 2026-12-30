@@ -1,7 +1,7 @@
 //! Gate (unchecked-state): every background job slot in `AsyncJobsState` must be checked by
 //! `Application::is_busy`, or be listed below with a reason.
 //!
-//! Why: `apps/native/src/closing.rs` lets the window close when `is_busy()` is false. A job
+//! Why: `apps/gui/src/closing.rs` lets the window close when `is_busy()` is false. A job
 //! slot that `is_busy` never reads (R-I129-S2: the sample preset job, `lib.rs:882`) lets the
 //! app quit while the worker still writes into the data folder or the mapset.
 //!
@@ -121,7 +121,7 @@ fn every_background_job_keeps_the_window_open_or_is_listed_with_a_reason() {
     let async_jobs = read("crates/dawsu-application/src/async_jobs.rs");
     let activity = read("crates/dawsu-application/src/async_jobs/activity.rs");
     let found = violations(&async_jobs, &activity);
-    assert!(found.is_empty(), "a background job the window-close guard does not wait for (apps/native/src/closing.rs uses is_busy):\n{}", found.join("\n"));
+    assert!(found.is_empty(), "a background job the window-close guard does not wait for (apps/gui/src/closing.rs uses is_busy):\n{}", found.join("\n"));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn the_close_guard_waits_for_every_job_that_writes_files() {
     let disk = fn_body(&async_jobs, "pub(crate) fn has_disk_write_in_flight(&self)");
     let missing: Vec<_> = WRITES_FILES.iter().filter(|slot| !reads_slot(disk, slot)).collect();
     assert!(missing.is_empty(), "AsyncJobsState::has_disk_write_in_flight does not read: {missing:?}");
-    let closing = read("apps/native/src/closing.rs");
+    let closing = read("apps/gui/src/closing.rs");
     let guard = fn_body(&closing, "pub fn guard(");
     let code: String = guard.lines().map(|line| line.split_once("//").map_or(line, |(code, _)| code)).collect();
     assert!(

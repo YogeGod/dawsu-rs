@@ -136,6 +136,7 @@ export function followLogs(logs, { trees, known, branch, report }) {
           const at = locate(log.dir);
           const name = word.replace(/["']/g, "");
           const candidates = [`crates/${name}`, `apps/${name}`, `apps/${name.replace(/^dawsu-/, "")}`];
+          if (name === "dawsu-native") candidates.unshift("apps/gui");
           if (name === "dawsu-ui-workbench") candidates.unshift("tests/ui-workbench");
           if (at) candidates.some((rest) => add({ ...at, rest }));
           return;

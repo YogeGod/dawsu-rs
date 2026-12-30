@@ -1,5 +1,5 @@
 //! Sample-Browser-style osu! hitsound slot grid (`sample set × sound` + quick index strip) and
-//! multi-row group-editing toolbar for Drum Map Setup (`apps/native/src/drum_setup_table.rs`).
+//! multi-row group-editing toolbar for Drum Map Setup (`apps/gui/src/drum_setup_table.rs`).
 
 use crate::drums::{DrumUi, act};
 use dawsu_application::{

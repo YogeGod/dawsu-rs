@@ -1,15 +1,15 @@
 ---
 name: egui-kittest-smoke
-description: Headless dawsu-native UI smoke tests and screenshots: writing or debugging apps/native/src/smoke_tests/*.rs with egui_kittest, running DAWSU_SHOTS=1 screenshot captures, or inspecting deterministic fixtures in tests/ui-workbench.
+description: Headless dawsu-native UI smoke tests and screenshots: writing or debugging apps/gui/src/smoke_tests/*.rs with egui_kittest, running DAWSU_SHOTS=1 screenshot captures, or inspecting deterministic fixtures in tests/ui-workbench.
 ---
 
 # `egui_kittest` Smoke Tests & UI Workbench
 
-Authoritative helpers live in `apps/native/src/smoke_tests/mod.rs`, `apps/native/src/smoke_tests/zz_screenshot_capture.rs`, `tests/ui-workbench/src/main.rs`, and `.config/nextest.toml`. This skill captures the non-obvious harness contracts, lock guards, and exact commands.
+Authoritative helpers live in `apps/gui/src/smoke_tests/mod.rs`, `apps/gui/src/smoke_tests/zz_screenshot_capture.rs`, `tests/ui-workbench/src/main.rs`, and `.config/nextest.toml`. This skill captures the non-obvious harness contracts, lock guards, and exact commands.
 
 ## 1. Write a new smoke test module
 
-1. Add a focused `#[cfg(test)]` submodule under `apps/native/src/smoke_tests/` and declare `mod <name>;` in `apps/native/src/smoke_tests/mod.rs` (keep standalone test files `<= 1,200` LOC per `architecture.rs`).
+1. Add a focused `#[cfg(test)]` submodule under `apps/gui/src/smoke_tests/` and declare `mod <name>;` in `apps/gui/src/smoke_tests/mod.rs` (keep standalone test files `<= 1,200` LOC per `architecture.rs`).
 2. Isolate every test in a `Scratch::new("<slug>")` directory so tests never touch `%LOCALAPPDATA%` or real osu! folders.
 3. Build the harness with shared helpers from `super::*`:
    - `build_harness(&scratch)` (`DEFAULT_SIZE` = `1600×900`) or `build_harness_with_size(&scratch, CRAMPED_SIZE)` (`1024×640`, or `DEFAULT_WITH_OVERVIEW` = `1600×1024`).
@@ -39,7 +39,7 @@ cargo test -p dawsu-native --lib --locked smoke_tests::<module_name>
 
 ## 2. Retake headless wiki screenshots (`DAWSU_SHOTS=1`)
 
-`apps/native/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`, with the bundled practice mapset and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data). The README does not use them any more: its pictures come from recordings and captures of the program with real maps (owner, 2026-12-25). Do not commit the `readme/*.png` and `sample-editor.png` that this module still writes.
+`apps/gui/src/smoke_tests/zz_screenshot_capture.rs` renders exact `1600×900` PNGs into `docs/screenshots/`, with the bundled practice mapset and a neutral public data folder (guarded by `.dawsu-shots-harness` so it refuses to delete real user data). The README does not use them any more: its pictures come from recordings and captures of the program with real maps (owner, 2026-12-25). Do not commit the `readme/*.png` and `sample-editor.png` that this module still writes.
 
 - Run with `cargo test` (not parallel multi-process without `gpu` serialization) so `warp_snapshot_guard()` serializes the shared neutral data folder:
   - POSIX: `DAWSU_SHOTS=1 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture`

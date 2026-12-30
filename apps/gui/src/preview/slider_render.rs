@@ -1,5 +1,5 @@
 //! Signed-distance-field (SDF) capsule slider renderer with bounded LRU GPU texture cache
-//! for Map Preview (`apps/native/src/preview.rs`).
+//! for Map Preview (`apps/gui/src/preview.rs`).
 //!
 //! Replaces `egui::Shape::line` thick-stroke tessellation, which clipped/beveled sharp red-anchor
 //! corners and double-blended semi-transparent joints and self-intersections.

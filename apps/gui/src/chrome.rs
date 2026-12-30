@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn bundled_window_icon_decodes_at_high_resolution() {
-        let icon = window_icon().expect("bundled apps/native/icons/icon.png must decode");
+        let icon = window_icon().expect("bundled apps/gui/icons/icon.png must decode");
         assert!(icon.width >= 256 && icon.height >= 256, "unexpected icon size {}x{}", icon.width, icon.height);
         assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
     }

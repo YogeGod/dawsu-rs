@@ -17,7 +17,7 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    ```powershell
    pwsh -NoProfile -File tools/bump-version.ps1 <semver>
    ```
-   This atomically updates (with LF line endings) `Cargo.toml`, `Cargo.lock`, `installer/dawsu.iss`, `docs/PRODUCT.md`, `docs/wiki/Reporting-Bugs.md`, and `.github/ISSUE_TEMPLATE/bug_report.yml`, and verifies `apps/native/Cargo.toml` inherits `version.workspace = true`.
+   This atomically updates (with LF line endings) `Cargo.toml`, `Cargo.lock`, `installer/dawsu.iss`, `docs/PRODUCT.md`, `docs/wiki/Reporting-Bugs.md`, and `.github/ISSUE_TEMPLATE/bug_report.yml`, and verifies `apps/gui/Cargo.toml` inherits `version.workspace = true`.
    - `tools/semver-pe.ps1` derives a strictly monotonic 4-part Windows PE numeric version (`Major.Minor.Patch.Build`): `alpha.N -> N`, `beta.N -> 10000+N`, `rc.N -> 20000+N`, stable `-> 30000` (prerelease number must stay in `0..9999`).
 3. Roll `CHANGELOG.md`: move entries under `## Unreleased` into a new `## <semver> (<YYYY-MM-DD>)` heading and reset `## Unreleased` to `Nothing yet.`.
 4. Verify updater version-parsing tests:

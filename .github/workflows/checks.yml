@@ -209,7 +209,7 @@ jobs:
       # The GUI Test Helper is built only with its feature on (test builds), so the steps above
       # never lint or test its code. Never in a release build (tools/verify-handoff.test.mjs).
       # dawsu-test-helper's platform #[cfg(windows)] code is already checked in workspace
-      # Clippy/nextest on Windows; apps/native/src/test_helper/ has no platform-specific #[cfg].
+      # Clippy/nextest on Windows; apps/gui/src/test_helper/ has no platform-specific #[cfg].
       - name: GUI Test Helper lints
         if: ${{ !cancelled() && matrix.part == 'checks' }}
         run: cargo clippy -p dawsu-application -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings

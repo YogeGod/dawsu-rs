@@ -1,5 +1,5 @@
 //! One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
-//! rect in `apps/native/src` takes `theme::RADIUS_SMALL` (controls), `theme::RADIUS_PANEL`
+//! rect in `apps/gui/src` takes `theme::RADIUS_SMALL` (controls), `theme::RADIUS_PANEL`
 //! (panels, menus, popovers, dialogs) or `theme::RADIUS_MARK` (thin data marks), never a number.
 //! Shapes round on purpose use `theme::radius_round`. This test reads the source and fails on a
 //! number above 0 anywhere in the radius of a painter rect, a `corner_radius(..)`, a

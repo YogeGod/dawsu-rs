@@ -1,5 +1,5 @@
 //! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional)
-//! for the Drum Map Setup modal (`apps/native/src/drum_setup.rs`).
+//! for the Drum Map Setup modal (`apps/gui/src/drum_setup.rs`).
 
 use crate::drum_setup::{drum_setup_drag, drum_setup_keys, drum_setup_listen, drum_setup_slots};
 use crate::drum_setup::{format_pitch_short, parse_midi_note_input, sidebar_btn};

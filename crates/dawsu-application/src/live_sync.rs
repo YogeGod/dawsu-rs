@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-/// Read-only snapshot of coarse Live Sync state exposed to `apps/native` via `ViewStateToken`.
+/// Read-only snapshot of coarse Live Sync state exposed to `apps/gui` via `ViewStateToken`.
 ///
 /// Does not carry 60 Hz drift values (read those directly through [`Application::live_sync_drift_ms`]).
 #[derive(Clone, Debug, PartialEq)]
@@ -308,7 +308,7 @@ impl LiveSyncHandle {
 }
 
 impl Application {
-    /// Coarse Live Sync view snapshot for `apps/native`.
+    /// Coarse Live Sync view snapshot for `apps/gui`.
     pub fn live_sync_view(&self) -> LiveSyncView {
         let (mismatch_path, mismatch_name) = match &self.plugins.live_sync.status {
             LiveSyncStatus::MapMismatch { active_osu_path, display_name } => {

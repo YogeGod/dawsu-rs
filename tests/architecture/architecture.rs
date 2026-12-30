@@ -19,11 +19,11 @@ const LEGACY_HOTFIX_MARGIN: usize = 25;
 /// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
 const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
-    ("apps/native/src/inspector.rs", 910),
-    ("apps/native/src/lib.rs", 1464),
-    ("apps/native/src/prefs.rs", 1086),
-    ("apps/native/src/roll.rs", 1366),
-    ("apps/native/src/timeline.rs", 2289),
+    ("apps/gui/src/inspector.rs", 910),
+    ("apps/gui/src/lib.rs", 1464),
+    ("apps/gui/src/prefs.rs", 1086),
+    ("apps/gui/src/roll.rs", 1366),
+    ("apps/gui/src/timeline.rs", 2289),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 936),
@@ -100,7 +100,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
             ],
         ),
         // Layer 7 · UI
-        ("apps/native", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
+        ("apps/gui", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
         ("tests/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
     ];
 
@@ -239,7 +239,7 @@ const MAX_TEST_FILE_LOC: usize = 1200;
 
 /// Production files outside `dawsu-foundation` that still strip `\\?\` themselves.
 /// Route them through `dawsu_foundation::path`; never add new files here.
-const LEGACY_VERBATIM_PREFIX_STRIP: &[(&str, usize)] = &[("apps/native/src/overview_screen.rs", 1)];
+const LEGACY_VERBATIM_PREFIX_STRIP: &[(&str, usize)] = &[("apps/gui/src/overview_screen.rs", 1)];
 
 fn rel_of(path: &Path) -> String {
     path.strip_prefix(workspace_root()).unwrap().to_string_lossy().replace('\\', "/")
@@ -687,7 +687,7 @@ fn release_path_files() -> Vec<(String, String)> {
 
 #[test]
 fn gui_test_helper_stays_out_of_release_builds() {
-    let native = fs::read_to_string(workspace_root().join("apps/native/Cargo.toml")).unwrap();
+    let native = fs::read_to_string(workspace_root().join("apps/gui/Cargo.toml")).unwrap();
     let problems = test_helper_manifest_problems(&native);
     assert!(problems.is_empty(), "GUI Test Helper feature wiring (plan 3.9 item 1):\n{}", problems.join("\n"));
 

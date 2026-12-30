@@ -140,7 +140,7 @@ fn main() {
 
     let manifest_dir = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from).expect("CARGO_MANIFEST_DIR");
     let ico_path = Path::new(&manifest_dir).join("icons/icon.ico");
-    let ico_bytes = fs::read(&ico_path).expect("read apps/native/icons/icon.ico");
+    let ico_bytes = fs::read(&ico_path).expect("read apps/gui/icons/icon.ico");
     let res_bytes = build_res(&ico_bytes);
 
     let out_dir = env::var_os("OUT_DIR").map(PathBuf::from).expect("OUT_DIR");

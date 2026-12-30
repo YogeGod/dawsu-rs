@@ -1,6 +1,6 @@
 # Visual Parity Log (Historical, 2026-12-01)
 
-> **Status (2026-12-03):** Historical side-by-side visual parity log from the completed native `egui 0.37` cutover (`apps/native`). Active visual standards live in [docs/DESIGN.md](../docs/DESIGN.md); polish work is in the design vault's `backlog.md`.
+> **Status (2026-12-03):** Historical side-by-side visual parity log from the completed native `egui 0.37` cutover (`apps/gui`). Active visual standards live in [docs/DESIGN.md](../docs/DESIGN.md); polish work is in the design vault's `backlog.md`.
 
 Measured on 2026-12-01 with both windows at 1600 × 900, before the gaps were worked on. The work order
 and the progress log (Looks 1 to 15): this file at commit edda3c21.

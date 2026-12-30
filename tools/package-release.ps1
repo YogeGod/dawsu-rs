@@ -63,7 +63,7 @@ function Test-TestBuildMarker {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RootCargoTomlPath = Join-Path $RepoRoot "Cargo.toml"
-$CargoTomlPath = Join-Path $RepoRoot "apps\native\Cargo.toml"
+$CargoTomlPath = Join-Path $RepoRoot "apps\gui\Cargo.toml"
 
 $toml = [System.IO.File]::ReadAllText($CargoTomlPath)
 if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {

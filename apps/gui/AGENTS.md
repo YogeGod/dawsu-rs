@@ -1,4 +1,4 @@
-# dawsu-native (`apps/native`)
+# dawsu-native (`apps/gui`)
 
 Pure-Rust `eframe`/`egui` desktop frontend (Layer 7): rendering, input routing, layout chrome, dialogs, and OS file pickers (`rfd`).
 

@@ -102,7 +102,7 @@ before(async () => {
   for (const path of ["crates/a/src/two.rs", "crates/a/src/alive.rs", "crates/a/src/tests.rs", "crates/a/src/foo_tests.rs",
     "crates/a/src/contests.rs", "crates/a/tests/x.rs", "crates/dawsu-test-support/src/lib.rs", "crates/dawsu-test-helper/src/lib.rs",
     "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs", "tests/architecture/architecture.rs", "tests/architecture/busy_guard.rs",
-    "apps/native/src/test_helper/mod.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
+    "apps/gui/src/test_helper/mod.rs", "apps/gui/src/smoke_tests/menu.rs", "tools/x.test.mjs", "tools/make-test-build.ps1", "tools/git-hooks/pre-commit", "README.md"]) {
     write(repo, path, "a\nb\n");
   }
   write(repo, "tools/binary.js", Buffer.from([0, 1, 2, 0]));
@@ -131,7 +131,7 @@ after(async () => {
   rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-test("workbench and architecture paths highlight their own packages on the map", () => {
+test("GUI, workbench and architecture paths highlight their own packages on the map", () => {
   const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
   const model = html.slice(html.indexOf("const TOP ="), html.indexOf("// ---- The view ----"));
   const { nodeOf, isCrate } = runInNewContext(model + "\nbuild(data); ({ nodeOf, isCrate })", { data: page.map() });
@@ -141,6 +141,8 @@ test("workbench and architecture paths highlight their own packages on the map",
     while (node.parent && !isCrate(node)) node = node.parent;
     return [node.id, node.count];
   };
+  for (const path of ["apps/gui", "apps/gui/src/test_helper/mod.rs", "apps/gui/src/smoke_tests/menu.rs"])
+    assert.deepEqual(highlight(path), ["apps/gui", 2]);
   for (const path of ["tests/ui-workbench", "tests/ui-workbench/src/main.rs", "tests/ui-workbench/tests/x.rs"])
     assert.deepEqual(highlight(path), ["tests/ui-workbench", 2]);
   for (const path of ["tests/architecture", "tests/architecture/busy_guard.rs", "crates/dawsu-test-support/src/lib.rs"])
@@ -156,7 +158,8 @@ test("the map shows the code files of origin/main and follows it", async () => {
     "crates/a/src/alive.rs": "app 2",
     "crates/a/src/contests.rs": "app 2",
     "crates/dawsu-test-helper/src/lib.rs": "app 2",
-    "apps/native/src/test_helper/mod.rs": "app 2",
+    "apps/gui/src/test_helper/mod.rs": "app 2",
+    "apps/gui/src/smoke_tests/menu.rs": "test 2",
     "crates/a/src/tests.rs": "test 2",
     "crates/a/src/foo_tests.rs": "test 2",
     "crates/a/tests/x.rs": "test 2",

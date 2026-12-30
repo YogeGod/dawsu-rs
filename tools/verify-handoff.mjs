@@ -3,7 +3,7 @@
 //
 // Usage: node tools/verify-handoff.mjs [--auto] [--ui-only] [--with-everyday] [--nextest | --no-nextest] [--help]
 //
-// Checks (the editor is the native egui app, apps/native, since the W5-3 cutover):
+// Checks (the editor is the native egui app, apps/gui, since the W5-3 cutover):
 //   1. Git working tree cleanliness (warns if dirty)
 //   1b. cargo fmt --all -- --check (also runs under --auto when no Rust file changed; skipped with --ui-only)
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -158,7 +158,7 @@ export function affectedPackages(changedPaths, packages) {
   for (const changed of changedPaths) {
     const path = String(changed).replaceAll("\\", "/");
     // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
-    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/native/assets/fonts/")) return null;
+    if (path === MOCKUP_TEMPLATE || path.startsWith("apps/gui/assets/fonts/")) return null;
     const dir = path.match(packageDir)?.[0];
     // The updater's tests read dawsu.iss as well.
     if (architectureTest.test(path) || (isReleaseFile(path) && path !== "installer/dawsu.iss")) {
@@ -184,7 +184,7 @@ export function touchesTestHelper(changedPaths, readText) {
   return changedPaths.some(changed => {
     const path = String(changed).replaceAll("\\", "/");
     if (path.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
-    return /^(?:apps\/native|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
+    return /^(?:apps\/gui|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
   });
 }
 
@@ -601,12 +601,12 @@ async function main() {
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
-  // via egui_kittest (apps/native/src/smoke_tests/); OS window/audio/picker flows use the
+  // via egui_kittest (apps/gui/src/smoke_tests/); OS window/audio/picker flows use the
   // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/native/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/gui/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 

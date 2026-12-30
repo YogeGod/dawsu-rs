@@ -1,4 +1,4 @@
-//! Structural guardrails for `apps/native` (Layer 7 · UI):
+//! Structural guardrails for `apps/gui` (Layer 7 · UI):
 //! - Allowed `dawsu-*` dependencies only (no direct format/audio/graph/keysounding imports).
 //! - No `thread::sleep` or raw `fs::write(` in non-test production code.
 
@@ -32,7 +32,7 @@ fn no_forbidden_low_level_crate_imports_in_production_sources() {
                 continue;
             }
             for word in banned {
-                assert!(!line.contains(word), "apps/native/src/{rel}:{line_no}: forbidden reference `{word}`: {line}");
+                assert!(!line.contains(word), "apps/gui/src/{rel}:{line_no}: forbidden reference `{word}`: {line}");
             }
         }
     }
@@ -49,8 +49,8 @@ fn no_blocking_sleep_or_raw_fs_write_in_production_sources() {
             if trimmed.starts_with("//") {
                 continue;
             }
-            assert!(!line.contains("thread::sleep"), "apps/native/src/{rel}:{line_no}: blocking `thread::sleep` in UI crate: {line}");
-            assert!(!line.contains("fs::write("), "apps/native/src/{rel}:{line_no}: raw `fs::write(` in UI crate (use `dawsu_foundation::safe_write`): {line}");
+            assert!(!line.contains("thread::sleep"), "apps/gui/src/{rel}:{line_no}: blocking `thread::sleep` in UI crate: {line}");
+            assert!(!line.contains("fs::write("), "apps/gui/src/{rel}:{line_no}: raw `fs::write(` in UI crate (use `dawsu_foundation::safe_write`): {line}");
         }
     }
 }
@@ -78,7 +78,7 @@ fn floating_surfaces_use_the_shared_frames() {
             for word in banned {
                 assert!(
                     !line.contains(word),
-                    "apps/native/src/{}:{line_no}: raw `{word}` (use chrome::modal_frame, theme::popover or theme::surface): {line}",
+                    "apps/gui/src/{}:{line_no}: raw `{word}` (use chrome::modal_frame, theme::popover or theme::surface): {line}",
                     rel.display()
                 );
             }

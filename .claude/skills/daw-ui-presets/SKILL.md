@@ -23,8 +23,8 @@ Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask the owne
 ## 1. Fixed rules (presets never change these)
 
 - **Pure-Rust UI and state:**
-  - `apps/native` renders the timeline, ruler, grid, piano roll, velocity/volume lane, markers, and chrome with `eframe`/`egui`.
-  - Domain and editing state live in `crates/` (exposed to `apps/native` through `ViewStateToken` / `SceneSnapshot`).
+  - `apps/gui` renders the timeline, ruler, grid, piano roll, velocity/volume lane, markers, and chrome with `eframe`/`egui`.
+  - Domain and editing state live in `crates/` (exposed to `apps/gui` through `ViewStateToken` / `SceneSnapshot`).
 - **Commit on release.** Preview on every change. Send one action, which makes one undo step, when the pointer is released.
 - **Colour meanings in dawsu.** Don't reuse these for anything else:
 
@@ -41,7 +41,7 @@ Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask the owne
   - Hollow: `synced:false`.
   - Grey: muted, or `synced:null`.
   - Bars mirror their notes.
-- **Theme tokens, not raw colours** in new UI code (use `apps/native/src/theme.rs` palette tokens).
+- **Theme tokens, not raw colours** in new UI code (use `apps/gui/src/theme.rs` palette tokens).
 - **Every control** has an accessible name and a hit area larger than what is drawn. Draw the dragging, active and focus states, not only hover.
 - **Value controls:** bipolar values fill from the centre, and frequency controls use a log scale.
 

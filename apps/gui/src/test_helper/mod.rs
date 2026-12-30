@@ -65,7 +65,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The commit this test build was made from: `DAWSU_BUILD_COMMIT` as `tools/make-test-build.ps1`
-/// sets it (`<sha>` or `<sha>-dirty`), or `unknown` (see `apps/native/build.rs`).
+/// sets it (`<sha>` or `<sha>-dirty`), or `unknown` (see `apps/gui/build.rs`).
 pub(crate) fn build_id() -> &'static str {
     env!("DAWSU_BUILD_COMMIT")
 }

@@ -47,7 +47,7 @@ test("isRustAffectingPath returns false for docs, scripts, and empty inputs", ()
     "crates/dawsu-hitsounding/drum-map-presets/README.md",
     "tests/fixtures/save-pack/README.md",
     "crates/dawsu-editor-composer/tests/fixtures/classic-3.1.4/PROVENANCE.md",
-    "apps/native/tests/README.md",
+    "apps/gui/tests/README.md",
     "tests/ui-workbench/AGENTS.md",
     "tools/verify-handoff.mjs",
     "tools/setup-worktree.ps1",
@@ -60,28 +60,28 @@ test("isRustAffectingPath returns false for docs, scripts, and empty inputs", ()
 test("isRustAffectingPath returns true for Rust, Cargo, clippy, assets, icons, cases, fixtures, and Windows paths", () => {
   const rustPaths = [
     "crates/dawsu-application/src/lib.rs",
-    "apps/native/src/main.rs",
+    "apps/gui/src/main.rs",
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml",
     "crates/dawsu-application/clippy.toml",
     ".clippy.toml",
     ".cargo/config.toml",
-    "apps/native/assets/fonts/Inter-Variable.ttf",
-    "apps/native/icons/icon.png",
+    "apps/gui/assets/fonts/Inter-Variable.ttf",
+    "apps/gui/icons/icon.png",
     "tests/ui-workbench/assets/icon.png",
-    "apps/native/src/cases/snap.json",
-    "apps/native/src/cases/tokens.css",
+    "apps/gui/src/cases/snap.json",
+    "apps/gui/src/cases/tokens.css",
     "assets/osu-defaults-cc-by-nc/normal-hitnormal.wav",
     "crates/dawsu-hitsounding/drum-map-presets/Two kicks.dawsudrum",
     "crates/dawsu-application/tests/project-fixture.osu",
-    "apps/native/tests/fixture.osu",
+    "apps/gui/tests/fixture.osu",
     "crates/dawsu-editor/tests/fixtures/command-ids-3.1.x.txt",
     "crates/dawsu-editor-composer/tests/fixtures/classic-3.1.4/create.json",
     "tests/fixtures/save-pack/synthetic/v128-lazer-style.osu",
     "installer/dawsu.iss",
-    "././apps/native/icons/icon.png",
-    ".\\apps\\native\\icons\\icon.ico",
+    "././apps/gui/icons/icon.png",
+    ".\\apps\\gui\\icons\\icon.ico",
     "crates\\dawsu-application\\src\\lib.rs",
   ];
   for (const p of rustPaths) {
@@ -295,8 +295,8 @@ test("parsePorcelainZ parses NUL-delimited entries including spaces, arrows, ren
     ["docs/renamed.md", "Cargo.toml"]
   );
   assert.deepEqual(
-    parsePorcelainZ("C  docs/copy.md\0apps/native/icons/icon.png\0"),
-    ["docs/copy.md", "apps/native/icons/icon.png"]
+    parsePorcelainZ("C  docs/copy.md\0apps/gui/icons/icon.png\0"),
+    ["docs/copy.md", "apps/gui/icons/icon.png"]
   );
 });
 
@@ -329,12 +329,13 @@ const samplePackages = [
   { name: "dawsu-audio", dir: "crates/dawsu-audio", deps: ["dawsu-foundation"] },
   { name: "dawsu-hitsounding", dir: "crates/dawsu-hitsounding", deps: ["dawsu-foundation"] },
   { name: "dawsu-application", dir: "crates/dawsu-application", deps: ["dawsu-audio", "dawsu-hitsounding"] },
-  { name: "dawsu-native", dir: "apps/native", deps: ["dawsu-application"] },
+  { name: "dawsu-native", dir: "apps/gui", deps: ["dawsu-application"] },
 ];
 
 test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-test-support", () => {
   const run = (...paths) => affectedPackages(paths, samplePackages);
-  assert.deepEqual(run("apps/native/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("apps/gui/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("apps/gui/src/smoke_tests/x.rs"), ["dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), [...samplePackages.map(p => p.name), "dawsu-test-support"].sort());
   assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-hitsounding", "dawsu-test-support"]);
@@ -366,9 +367,9 @@ test("affectedPackages tests everything when a change is not clearly inside one 
     "crates/dawsu-audio/build.rs",
     "crates/dawsu-deleted/src/lib.rs",
     ".agents/skills/test-helper/mockup-template.html",
-    "apps/native/assets/fonts/Lato-Regular.ttf",
+    "apps/gui/assets/fonts/Lato-Regular.ttf",
   ]) {
-    assert.equal(affectedPackages(["apps/native/src/roll.rs", path], samplePackages), null, path);
+    assert.equal(affectedPackages(["apps/gui/src/roll.rs", path], samplePackages), null, path);
   }
   assert.equal(affectedPackages([], samplePackages), null);
   assert.equal(affectedPackages(["docs/README.md"], samplePackages), null);
@@ -390,7 +391,7 @@ test("a change to the files that make a release runs the structure tests, which 
 });
 
 test("isTestOnlyPath accepts only Rust test files", () => {
-  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/native/src/smoke_tests/x.rs"]) {
+  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/gui/src/smoke_tests/x.rs"]) {
     assert.equal(isTestOnlyPath(path), true, path);
   }
   for (const path of ["crates/a/src/lib.rs", "crates/a/src/latests.rs", "crates/a/tests/x.osu", "tests/fixtures/x.rs", "crates/dawsu-test-support/src/lib.rs"]) {
@@ -401,10 +402,10 @@ test("isTestOnlyPath accepts only Rust test files", () => {
 test("touchesTestHelper finds helper code by folder and by feature name", () => {
   const read = path => (path.endsWith("menus.rs") ? '#[cfg(feature = "test-helper")]' : "fn plain() {}");
   assert.equal(touchesTestHelper(["crates/dawsu-test-helper/src/cli.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/test_helper/panel.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/smoke_tests/test_helper_report.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/menus.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/native/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
+  assert.equal(touchesTestHelper(["apps/gui/src/test_helper/panel.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/smoke_tests/test_helper_report.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/menus.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
   assert.equal(touchesTestHelper(["crates/dawsu-application/src/preferences.rs"], () => "pub struct HelperPreferences {"), true);
 });
 
@@ -776,7 +777,7 @@ test("approved packs require an exact tree, safe paths and pinned hashes", { ski
 // local -SkipBuild checks. Nothing is written in the real repo.
 function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
-  for (const rel of ["tools/package-release.ps1", "tools/approved-packs.ps1", "installer/approved-packs.sha256", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
+  for (const rel of ["tools/package-release.ps1", "tools/approved-packs.ps1", "installer/approved-packs.sha256", "tools/semver-pe.ps1", "Cargo.toml", "apps/gui/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     cpSync(join(repoRoot, rel), join(dir, rel));
   }
@@ -791,7 +792,7 @@ function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
     writeFileSync(join(dir, "target/release/dawsu_vst3_host.exe"), "dummy host");
     // Exercise the real package script without compiling. A successful fake build leaves
     // the planted binary in place so the post-build marker scan must still reject it.
-    writeFileSync(join(dir, "apps/native/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
+    writeFileSync(join(dir, "apps/gui/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
     writeFileSync(join(dir, "cargo.cmd"), [
       "@echo off", "echo invoked %*", "if defined DAWSU_GITHUB_CLIENT_ID exit /b 41",
       "if defined DAWSU_REPORT_RELAY exit /b 42", "exit /b 0", "",

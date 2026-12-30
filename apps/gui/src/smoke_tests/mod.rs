@@ -1,6 +1,6 @@
 //! Headless `egui_kittest` user-journey UI/UX suite for `dawsu-native`.
 //!
-//! Organized into modular `#[cfg(test)]` submodules under `apps/native/src/smoke_tests/`.
+//! Organized into modular `#[cfg(test)]` submodules under `apps/gui/src/smoke_tests/`.
 //! Shared harness helpers live here so every journey drives the real `Native::draw_ui` loop
 //! via AccessKit queries, real keyboard shortcuts, and real pointer gestures.
 

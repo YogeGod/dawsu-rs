@@ -21,7 +21,7 @@ Ported at commit `131fe72a15581049401a588a13684938d4d0e0c7` (release 2026.1026.0
 - `crates/dawsu-hitsounding/src/playfield/catch.rs` follows osu.Game.Rulesets.Catch/Objects/JuiceStream.cs, osu.Game.Rulesets.Catch/Objects/BananaShower.cs and osu.Game.Rulesets.Catch/Beatmaps/CatchBeatmapProcessor.cs
 - `crates/dawsu-osu-format/src/number.rs` and `records.rs` follow osu.Game/Beatmaps/Formats/Parsing.cs and ConvertHitObjectParser.cs
 - `crates/dawsu-editor/src/tempo.rs` (section lookup and snapping) follows osu.Game/Beatmaps/ControlPoints/ControlPointInfo.cs
-- `apps/native/src/theme.rs` (snap colours) follows osu.Game/Screens/Edit/BindableBeatDivisor.cs and osu.Game/Graphics/OsuColour.cs
+- `apps/gui/src/theme.rs` (snap colours) follows osu.Game/Screens/Edit/BindableBeatDivisor.cs and osu.Game/Graphics/OsuColour.cs
 
 ```
 Copyright (c) 2025 ppy Pty Ltd <contact@ppy.sh>.
@@ -130,7 +130,7 @@ Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Li
 
 ## Native UI, audio, and workspace Rust crates
 
-`dawsu-native` (`apps/native`) and the workspace crates under `crates/` use the following direct third-party crates under their permissive licences (MIT, Apache-2.0, Zlib, ISC, BSD, or MPL-2.0, all compatible with `GPL-3.0-or-later`; full transitive licence metadata is recorded in `Cargo.lock`):
+`dawsu-native` (`apps/gui`) and the workspace crates under `crates/` use the following direct third-party crates under their permissive licences (MIT, Apache-2.0, Zlib, ISC, BSD, or MPL-2.0, all compatible with `GPL-3.0-or-later`; full transitive licence metadata is recorded in `Cargo.lock`):
 
 - `eframe` / `egui` 0.37 (Emil Ernerfeldt and egui contributors, MIT OR Apache-2.0) — native UI and `wgpu` rendering
 - `rfd` 0.17.2 (PolyMeilex, MIT) — native OS file dialogs
@@ -149,10 +149,10 @@ Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Li
 
 The isolated VST3 host executable (`dawsu_vst3_host.exe`, built from `native/vst3-host/CMakeLists.txt` and `native/vst3-host/host.cpp`) links against the Steinberg VST 3 SDK (3.8+), which is licensed under the MIT License (Copyright (c) Steinberg Media Technologies GmbH). VST is a trademark of Steinberg Media Technologies GmbH, registered in Europe and other countries.
 
-## Bundled fonts (`apps/native/assets/fonts/`)
+## Bundled fonts (`apps/gui/assets/fonts/`)
 
-- **Inter** (`Inter-Variable.ttf`, Copyright 2020 The Inter Project Authors) — SIL Open Font License 1.1; full licence text in `apps/native/assets/fonts/OFL-Inter.txt`.
-- **Roboto Mono** (`RobotoMono-Regular.ttf`, Copyright 2015 The Roboto Mono Project Authors) — SIL Open Font License 1.1; full licence text in `apps/native/assets/fonts/OFL-RobotoMono.txt`.
+- **Inter** (`Inter-Variable.ttf`, Copyright 2020 The Inter Project Authors) — SIL Open Font License 1.1; full licence text in `apps/gui/assets/fonts/OFL-Inter.txt`.
+- **Roboto Mono** (`RobotoMono-Regular.ttf`, Copyright 2015 The Roboto Mono Project Authors) — SIL Open Font License 1.1; full licence text in `apps/gui/assets/fonts/OFL-RobotoMono.txt`.
 - **Lato** (`Lato-Regular.ttf`, `Lato-Semibold.ttf`) — unmodified faces from the Design C reference.
 
 The three font families share the following license.
@@ -254,7 +254,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Lucide (lucide-icons/lucide)
 
-The UI icons in `apps/native/assets/icons/` (compiled into `dawsu-native`) are Lucide icons. Lucide is used under the ISC Licence; the text below is Lucide's `LICENSE`.
+The UI icons in `apps/gui/assets/icons/` (compiled into `dawsu-native`) are Lucide icons. Lucide is used under the ISC Licence; the text below is Lucide's `LICENSE`.
 
 ```
 ISC License

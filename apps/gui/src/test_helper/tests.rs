@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 #[test]
 fn build_id_is_the_build_commit_or_unknown() {
-    // Same rule as `apps/native/build.rs`: 1-64 ASCII letters, digits or `-`, else `unknown`.
+    // Same rule as `apps/gui/build.rs`: 1-64 ASCII letters, digits or `-`, else `unknown`.
     let commit = std::env::var("DAWSU_BUILD_COMMIT").unwrap_or_default();
     let commit = commit.trim();
     let valid = !commit.is_empty() && commit.len() <= 64 && commit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');

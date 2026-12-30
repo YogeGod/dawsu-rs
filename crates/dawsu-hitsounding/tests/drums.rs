@@ -981,7 +981,7 @@ fn luminance(hex: &str) -> f64 {
 fn every_kind_has_one_readable_standard_color() {
     use dawsu_hitsounding::colors::{DRUM_KIND_COLORS, drum_kind_color, normalize_hex_color};
     // The lane backgrounds of the six built-in schemes (`canvas` and `alternate_row` of Obsidian,
-    // and each scheme's canvas, `apps/native/src/schemes.rs`).
+    // and each scheme's canvas, `apps/gui/src/schemes.rs`).
     let backgrounds = ["#0e0e10", "#151517", "#383838", "#111113", "#13161b"];
     let mut seen = std::collections::HashSet::new();
     for kind in DrumKind::ALL {
