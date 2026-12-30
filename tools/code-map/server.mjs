@@ -197,7 +197,11 @@ export async function startServer({
       const edit = editOf(change);
       if (!edit) continue;
       const later = more.findIndex((step) => step.time > edit.time);
-      more.splice(later < 0 ? more.length : later, 0, edit);
+      // Out-of-order logs can put a tied read after a later step. Keep ties ahead of the edit, as in replay.
+      const tail = later < 0 ? [] : more.splice(later);
+      for (const step of tail) if (step.time === edit.time) more.push(step);
+      more.push(edit);
+      for (const step of tail) if (step.time !== edit.time) more.push(step);
       steps.push(edit);
       steps = recentSteps();
     }

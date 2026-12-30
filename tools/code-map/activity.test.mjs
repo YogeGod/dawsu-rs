@@ -75,6 +75,7 @@ before(async () => {
   write(join(repo, "SECRET-notes.md"), "a\n");
   write(join(repo, "apps/ui-workbench/src/main.rs"), "a\n");
   write(join(repo, "apps/native/src/theme.rs"), "original\n");
+  write(join(repo, "crates/a/src/tied.rs"), "original\n");
   for (const file of ["architecture.rs", "busy_guard.rs"]) write(join(repo, "crates/dawsu-test-support/tests", file), "a\n");
   git(repo, "add", "-A");
   git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "x");
@@ -193,6 +194,22 @@ test("a log line that comes after the change still makes it an edit", async () =
   const steps = page.events().flatMap((event) => event.steps).filter((step) => step.path === file);
   assert.deepEqual(steps.map((step) => step.time), [changed + 1, changed - 1, changed]);
   assert.equal(new Set(steps.map((step) => step.agent)).size, 1);
+});
+
+test("live and replayed steps put an inferred edit after its same-time read", async () => {
+  const file = "crates/a/src/tied.rs";
+  write(join(work, file), "changed\n");
+  const change = () => [...page.bytes.matchAll(/^event: changes\ndata: (.*)$/gm)]
+    .flatMap(match => JSON.parse(match[1]).changes).find(item => item.path === file);
+  await until("the watched change", change);
+  const { time } = change();
+  await stepsOf("claude", "tied.jsonl", claude(work, "Bash", { command: "cargo test -p a" }, time + 1)
+    + claude(work, "Read", { file_path: file }, time));
+  const agent = page.events().flatMap(event => event.steps).find(step => step.path === file).agent;
+  for (const visitor of [page, await visit()]) {
+    const steps = visitor.events().flatMap(event => event.steps).filter(step => step.agent === agent);
+    assert.deepEqual(steps.map(step => [step.task, step.path]), [["read", file], ["edit", file], ["test", "crates/a"]]);
+  }
 });
 
 test("odd calls do not hide the others", async () => {
