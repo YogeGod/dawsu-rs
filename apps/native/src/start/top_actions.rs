@@ -7,6 +7,7 @@ use eframe::egui::{self, Popup, Rect, Sense, pos2, vec2};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     OpenFile,
+    Copies,
     /// A hitsound difficulty for a mapset that is picked in a file window.
     Create,
     OpenFromOsu,
@@ -29,6 +30,9 @@ pub(crate) fn show(ui: &mut egui::Ui, rect: Rect, busy: bool, p: &Palette) -> Op
     }
     crate::chrome::draw(ui, "ChevronDown", arrow.center(), 12.0, if enabled { p.secondary } else { p.disabled });
     Popup::menu(&more).show(|ui| {
+        if ui.button("Find copies by song title").clicked() {
+            ask = Some(Ask::Copies);
+        }
         if ui.button(super::open_song::CREATE).on_hover_text("Pick any difficulty of a mapset, also outside the Songs folder").clicked() {
             ask = Some(Ask::Create);
         }

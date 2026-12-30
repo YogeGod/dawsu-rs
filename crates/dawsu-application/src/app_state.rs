@@ -278,6 +278,7 @@ pub(crate) struct EditorViewState {
     pub(crate) drum_parts: (u64, HashMap<SampleIdentity, dawsu_hitsounding::model::DrumStrike>),
     pub(crate) drum_row_groups: Option<drum_view::DrumRowGroups>,
     pub(crate) drum_move_stroke: Option<drum_editing::DrumMoveStroke>,
+    pub(crate) hit_tail: Option<crate::hit_tail::HitTail>,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
     /// The session set aside while the pack maker uses the Sample Editor.
     pub(crate) sample_editor_aside: Option<Box<sample_editor::SampleEditorState>>,
@@ -326,6 +327,8 @@ pub(crate) struct RecoveryState {
 }
 
 pub(crate) struct KeysoundState {
+    pub(crate) reference: keysound_session::reference::State,
+    pub(crate) assigned_preview: Option<keysound_session::performance::Preview>,
     pub(crate) keysounds: dawsu_keysounding::KeysoundProject,
     pub(crate) keysound_history: keysound_session::KeysoundUndoHistory,
     pub(crate) keysounds_playback: bool,

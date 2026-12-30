@@ -32,20 +32,33 @@ impl Application {
         if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
             return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
         }
+        let selected = self
+            .keysound
+            .keysounds
+            .document
+            .reference
+            .as_ref()
+            .map(|r| crate::keysound_session::reference::sibling(self, &r.name).map(|path| (path, r.clone())))
+            .transpose()?;
         let settings = export_settings_from_payload(&payload);
         let apply_batch_norm = resolve_apply_batch_norm(&payload);
         let generation = self.doc_session.document_generation;
         let (open_path, file_name, folder, pending_taken, ledger, plan) = {
             let document = self.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
             let open_path = document.path.clone();
-            let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu").to_string();
+            let file_name = selected.as_ref().map_or(&document.path, |(path, _)| path).file_name().and_then(|n| n.to_str()).unwrap_or("map.osu").to_string();
             let folder = document.path.parent().ok_or("Active beatmap has no parent folder.")?.to_path_buf();
-            let plan = plan_generate_keysounds(&self.keysound.keysounds.document, &document.file, &file_name, &settings);
+            let reference = crate::keysound_session::reference::file(self)?;
+            self.keysound.keysounds.document.validate_performance(reference)?;
+            let plan = plan_generate_keysounds(&self.keysound.keysounds.document, reference, &file_name, &settings);
             (open_path, file_name, folder, document.pending.taken_names(), document.pending.ledger(), plan)
         };
         let _ = file_name;
         let out_path = folder.join(&plan.file_name);
-        if !preview_only && crate::keysound_ops::same_file_name(&out_path, &open_path) {
+        if !preview_only
+            && (crate::keysound_ops::same_file_name(&out_path, &open_path)
+                || selected.as_ref().is_some_and(|(path, _)| crate::keysound_ops::same_file_name(&out_path, path)))
+        {
             return Err("Cannot overwrite the currently open difficulty with [Keysounds].".into());
         }
         let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
@@ -62,12 +75,22 @@ impl Application {
             self.jobs.busy = true;
             Arc::downgrade(self.jobs.async_jobs.keysound_write.insert(Arc::new((generation, open_path.clone()))))
         };
+        self.jobs.async_jobs.bounce_revision = self.keysound.keysound_history.revision;
         self.jobs.async_jobs.keysounds_bounce = Some(recv);
         self.jobs.async_jobs.keysounds_bounce_result = None;
         self.bump_view_revision();
 
         std::thread::spawn(move || {
             let outcome = (|| -> Result<KeysoundsBounceWorkerDone, String> {
+                let recheck = || -> Result<(), String> {
+                    if let Some((path, want)) = &selected
+                        && crate::keysound_session::reference::read(path)?.0 != *want
+                    {
+                        return Err("Mania reference changed. Select it again.".into());
+                    }
+                    Ok(())
+                };
+                recheck()?;
                 let expected = if preview_only { None } else { crate::original_snapshot::recovery_set::optional(&out_path)? };
                 let (raw_clips, newly_loaded_sf) = render_manifest_clips_standalone(&render_job, &cancel)?;
                 if cancel.is_cancelled() {
@@ -98,6 +121,7 @@ impl Application {
                     if !permitted() {
                         return Err("Render cancelled or difficulty changed.".into());
                     }
+                    recheck()?;
                     let backed_up = crate::keysound_session::write_staged(&data, &out_path, &plan, guard, expected.as_deref())?;
                     Ok(KeysoundsBounceWorkerDone::Generated(Box::new(StagedKeysoundGenerate {
                         doc_generation: generation,

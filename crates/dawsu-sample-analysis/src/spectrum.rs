@@ -215,6 +215,36 @@ impl SpectrumAnalyzer {
     }
 }
 
+/// One isolated 40 ms stereo passage. Hann coherent-gain calibration keeps the
+/// same full-scale sine reference for every source, including inverted stereo.
+pub fn passage_spectrum(samples: &[f32], rate: u32) -> [f32; SPECTRUM_BINS] {
+    let frames = (rate as usize / 25).clamp(2, 16384);
+    let size = (frames * 4).next_power_of_two().max(SPECTRUM_FFT_SIZE);
+    let mut power = vec![0.; size / 2 + 1];
+    for side in 0..2 {
+        let mut re = vec![0.; size];
+        let mut im = vec![0.; size];
+        for (i, x) in re.iter_mut().take(frames).enumerate() {
+            let v = samples.get(2 * i + side).copied().unwrap_or_default();
+            if v.is_finite() {
+                *x = f64::from(v) * (1. - (std::f64::consts::TAU * i as f64 / frames as f64).cos()) * 2. / frames as f64;
+            }
+        }
+        fft(&mut re, &mut im);
+        for (i, v) in power.iter_mut().enumerate() {
+            *v += 0.5 * (re[i] * re[i] + im[i] * im[i]);
+        }
+    }
+    let ratio = (SPECTRUM_MAX_HZ / SPECTRUM_MIN_HZ).powf(0.5 / (SPECTRUM_BINS - 1) as f32);
+    std::array::from_fn(|i| {
+        let center = bin_center_hz(i) * size as f32 / rate.max(1) as f32;
+        let lo = (center / ratio).round() as usize;
+        let hi = (center * ratio).round() as usize;
+        let peak = power.get(lo..=hi.min(size / 2)).unwrap_or_default().iter().copied().fold(1e-12, f64::max);
+        (10. * peak.log10()) as f32
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,5 +318,32 @@ mod tests {
         let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
         let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
         assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
+    }
+
+    #[test]
+    fn mapper_28_one_shot_stereo_energy_ignores_outside_audio() {
+        for rate in [44100, 48000, 96000] {
+            let mut samples = Vec::new();
+            for i in 0..rate / 25 {
+                let v = (std::f32::consts::TAU * 1000. * i as f32 / rate as f32).sin();
+                samples.extend([v, -v]);
+            }
+            let spectrum = passage_spectrum(&samples, rate);
+            let peak = spectrum.iter().copied().fold(-120., f32::max);
+            assert!(peak.abs() < 0.5, "{peak}");
+            let k = spectrum.iter().position(|v| *v == peak).unwrap();
+            assert!((bin_center_hz(k) - 1000.).abs() < 40.);
+            let other: Vec<_> = (0..rate / 25)
+                .flat_map(|i| {
+                    let v = (std::f32::consts::TAU * 3000. * i as f32 / rate as f32).sin();
+                    [v, v]
+                })
+                .collect();
+            assert!(passage_spectrum(&other, rate)[k] < -80.);
+            samples.extend([999., 999.]);
+            assert_eq!(passage_spectrum(&samples, rate), spectrum);
+            samples.fill(0.);
+            assert!(passage_spectrum(&samples, rate).iter().all(|v| *v <= -119.));
+        }
     }
 }

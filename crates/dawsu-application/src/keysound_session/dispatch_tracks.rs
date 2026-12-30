@@ -118,6 +118,17 @@ fn preview_note(app: &mut Application, track_id: Option<u64>, payload: &Value) -
     {
         return json!({ "previewed": true });
     }
+    if let Some(id) = target_track_id
+        && app.keysound.keysounds.document.styles.iter().any(|s| s.track_id == id)
+        && app.keysound.keysounds.document.tracks.iter().any(|t| t.id == id && dawsu_keysounding::performance::supported(t))
+    {
+        let at = payload["startMs"].as_f64().unwrap_or_else(|| app.position_ms());
+        let pluck = app.keysound.keysounds.document.pizzicato(id, at);
+        if let Some(audio) = app.playback.audio.as_ref() {
+            audio.audition(super::performance::live_clip(pitch, super::performance::frames(duration_ms.min(500.)), pluck), 0.8 * f32::from(velocity) / 127.);
+        }
+        return json!({"previewed":true});
+    }
     let live_id = target_track_id.and_then(|tid| app.keysound.keysound_history.track_instances.get(&tid).cloned());
     let track_meta = target_track_id.and_then(|tid| {
         app.keysound.keysounds.document.tracks.iter().find(|t| t.id == tid).map(|t| {

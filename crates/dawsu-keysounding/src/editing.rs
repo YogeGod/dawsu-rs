@@ -293,6 +293,9 @@ fn split_notes_by(notes: &[KeysoundNote], indices: &[usize], next_split_group: u
         let mut cursor = note.start_ms;
         for cut in cuts {
             let mut slice = note.clone();
+            if cursor != note.start_ms {
+                slice.voice_id = None;
+            }
             slice.start_ms = cursor;
             slice.end_ms = cut;
             slice.split_group = Some(group);
@@ -300,6 +303,7 @@ fn split_notes_by(notes: &[KeysoundNote], indices: &[usize], next_split_group: u
             cursor = cut;
         }
         let mut tail = note.clone();
+        tail.voice_id = None;
         tail.start_ms = cursor;
         tail.end_ms = note.end_ms;
         tail.split_group = Some(group);

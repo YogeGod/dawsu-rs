@@ -14,17 +14,21 @@ mod batch;
 mod colors;
 pub mod default_mode;
 mod drag_index;
+mod exact_volumes;
 mod lane_edit;
 mod move_selection;
 mod paint;
 mod paste;
 mod repeat;
+mod replace_hits;
 mod sound_sets;
 mod workflows;
 pub use batch::{BatchCounts, BatchHit, BatchOptions, BatchPlan, BatchRefusal, BatchReport, BatchRow, Lands, Policy};
+pub use exact_volumes::{ROTATE_STEP, VolumeRefusal, rotated};
 pub use paint::MAX_PAINT_STROKE_STEPS;
 pub use paste::{CopiedHits, PasteAt, PasteReport};
 pub use repeat::{BarPosition, MAX_REPEAT_GAP, RepeatCounts, RepeatPreview, RepeatSuggestion};
+pub use replace_hits::{FILL_STEP, ReplaceRefusal, Replacement};
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
 pub use workflows::{RangeOperation, VolumeScope};
 
@@ -62,6 +66,7 @@ pub struct Composer {
     clipboard: Clipboard<paste::ClipboardHit>,
     move_stroke: Option<MoveStroke>,
     move_selection: move_selection::MoveSelection,
+    replaced: replace_hits::Replaced,
     /// Lanes an edit added only to give its new hits a row; undo drops them again while they
     /// have no hits, redo brings them back (see `paste.rs`).
     edit_lanes: Vec<SampleIdentity>,
@@ -118,6 +123,7 @@ impl Composer {
             clipboard: Clipboard::new(),
             move_stroke: None,
             move_selection: Default::default(),
+            replaced: Default::default(),
             edit_lanes: Vec::new(),
         }
     }
@@ -156,19 +162,25 @@ impl Composer {
     }
     pub fn undo(&mut self) {
         self.move_stroke = None;
-        if self.history.undo() {
+        let changed = self.history.undo();
+        if changed {
             self.move_selection.follow(&self.history, &mut self.selected, false);
         }
         self.sync_edit_lanes();
-        self.prune_selection();
+        if !changed || !self.follow_replaced_step(false) {
+            self.prune_selection();
+        }
     }
     pub fn redo(&mut self) {
         self.move_stroke = None;
-        if self.history.redo() {
+        let changed = self.history.redo();
+        if changed {
             self.move_selection.follow(&self.history, &mut self.selected, true);
         }
         self.sync_edit_lanes();
-        self.prune_selection();
+        if !changed || !self.follow_replaced_step(true) {
+            self.prune_selection();
+        }
     }
     pub fn apply(&mut self, label: &str, edit: impl FnOnce(&mut Hitsounds)) {
         self.move_stroke = None;

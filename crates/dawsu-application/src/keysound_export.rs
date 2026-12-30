@@ -40,7 +40,10 @@ pub(crate) fn build_manifest_preview_value(
     is_ogg: bool,
     cancel: &BounceCancelToken,
 ) -> Result<Value, String> {
-    for clip in &mut raw_clips {
+    for (entry, clip) in manifest.iter().zip(&mut raw_clips) {
+        if !entry.voices.is_empty() {
+            continue;
+        }
         dawsu_audio::hit_start::cut_leading_silence(clip, 2);
     }
     let target_dbfs = if is_ogg { BounceAudioFormat::OggVorbis.target_peak_dbfs() } else { BounceAudioFormat::Wav16.target_peak_dbfs() };
@@ -82,6 +85,7 @@ pub(crate) fn build_manifest_preview_value(
             "silent": silent,
             "bytes": bytes,
             "pitches": entry.chord_pitches,
+            "voices":entry.voices,
         }));
     }
     let budget = calculate_osz_budget(base_bytes, bounced_bytes);
@@ -134,6 +138,9 @@ struct ExportPrep {
 }
 
 fn prepare_singular_export(app: &mut Application, payload: &Value, preview_only: bool) -> Result<ExportPrep, String> {
+    if app.keysound.keysounds.document.has_performance_edits() && payload["originalTimeline"] != true {
+        return Err("One sound per note cannot include key assignments or playing styles. Use Generate [Keysounds], or choose Export original notes in Key assignments & styles.".into());
+    }
     if !preview_only && (app.jobs.busy || app.is_stroke_open()) {
         return Err("Finish the current operation before exporting to Hitsounds.".into());
     }
@@ -259,6 +266,7 @@ pub(crate) fn spawn_keysounds_hitsound_export(app: &mut Application, payload: &V
     app.keysound.bounce_cancel.reset();
     let cancel = app.keysound.bounce_cancel.clone();
     let (send, recv) = mpsc::channel();
+    app.jobs.async_jobs.bounce_revision = app.keysound.keysound_history.revision;
     app.jobs.async_jobs.keysounds_bounce = Some(recv);
     app.jobs.async_jobs.keysounds_bounce_result = None;
     app.bump_view_revision();

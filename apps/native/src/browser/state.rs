@@ -6,6 +6,7 @@
 use super::Browser;
 use dawsu_application::browser_query::{BrowserFilters, BrowserResult, FileTags, query_browser};
 use dawsu_application::desktop_services::SampleFingerprintCache;
+use dawsu_application::desktop_services::attack::{AttackCache, AttackQuery, AttackReport, CancelAttack};
 use dawsu_application::media_facets::{FacetIndex, build_facets};
 use dawsu_application::media_pool::{AudioCodec, MediaLocation, MediaPoolCache, MediaPoolIndex, MediaSampleEntry, resolve_location_root};
 use dawsu_application::media_pool_query::{DateFilter, MediaQuery, SortColumn, SortDirection};
@@ -96,6 +97,7 @@ pub(crate) struct SourceCache {
 
 #[derive(Clone, PartialEq)]
 struct QueryKey {
+    attack: Option<AttackQuery>,
     source_gen: u64,
     fp_ptr: usize,
     query: MediaQuery,
@@ -127,6 +129,7 @@ impl QueryKey {
 }
 
 pub(crate) struct QueryCache {
+    pub(crate) attack: Option<AttackReport>,
     key: QueryKey,
     _fp_hold: Option<Arc<SampleFingerprintIndex>>,
     pub(crate) result: BrowserResult,
@@ -158,7 +161,8 @@ pub(crate) struct QueryJob {
     key: QueryKey,
     fp: Option<Arc<SampleFingerprintIndex>>,
     tags: Arc<HashMap<String, FileTags>>,
-    rx: mpsc::Receiver<BrowserResult>,
+    cancel: Option<CancelAttack>,
+    rx: mpsc::Receiver<(BrowserResult, Option<AttackReport>)>,
 }
 
 /// The browser's worker jobs: at most one of each; a newer request replaces an older one.
@@ -214,6 +218,7 @@ fn answer<T>(rx: &mpsc::Receiver<T>, wait: bool) -> Option<Option<T>> {
 /// tests stay in their scratch folders).
 #[derive(Default)]
 pub(crate) struct Services {
+    attack: AttackCache,
     pub(crate) pool: Option<MediaPoolCache>,
     pub(crate) fingerprints: Option<SampleFingerprintCache>,
     pub(crate) thumbs: Option<ThumbCache>,
@@ -269,6 +274,8 @@ pub(crate) fn rows_current(app: &Application, state: &Browser) -> bool {
     let (Some(source), Some(cache), Some(wanted)) = (&state.source, &state.query_cache, &state.wanted) else { return false };
     cache.key.source_gen == state.source_gen
         && cache.key.query == state.query
+        && cache.key.attack == state.attack
+        && (state.attack.is_none() || (source.key == *wanted && state.jobs.query.is_none()))
         && cache.key.name_order == state.name_order
         && cache.key.filters == state.filters
         && source.key.same_place(wanted)
@@ -363,7 +370,9 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
     state.wanted = Some(source_key.clone());
     let wait = state.jobs.wait();
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i128);
+    // Source construction only builds the filtered base rows. Analysis follows on the query worker.
     let query_key = QueryKey {
+        attack: None,
         source_gen: state.source_gen,
         fp_ptr: fp_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
         query: state.query.clone(),
@@ -375,6 +384,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
 
     let root_changed = state.source.as_ref().is_some_and(|c| c.key.location != source_key.location || c.key.active_root != source_key.active_root);
     if root_changed {
+        state.attack = None;
         if state.selected_key.take().is_some() {
             app.cancel_media_preview();
         }
@@ -523,7 +533,8 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         });
         state.source_gen = state.source_gen.wrapping_add(1);
         // The rows for the new entries land with them; a query still running on the old ones is dropped.
-        state.query_cache = Some(QueryCache { key: QueryKey { source_gen: state.source_gen, ..job.query_key }, _fp_hold: job.fp, result, tags: job.tags });
+        state.query_cache =
+            Some(QueryCache { attack: None, key: QueryKey { source_gen: state.source_gen, ..job.query_key }, _fp_hold: job.fp, result, tags: job.tags });
         state.jobs.query = None;
         // Rows of an older search never pick or preview anything; the new ones follow.
         if rows_current(app, state) {
@@ -535,28 +546,55 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         }
     }
 
-    let query_key = QueryKey { source_gen: state.source_gen, query: state.query.clone(), ..query_key };
+    let query_key = QueryKey { attack: state.attack.clone(), source_gen: state.source_gen, query: state.query.clone(), ..query_key };
+    // A drag may change settings every frame. Cancel immediately but let the old worker
+    // finish before dispatching the latest attack, so threads cannot pile up behind I/O.
+    let ready = source_current(state);
+    if let Some(job) = &mut state.jobs.query
+        && job.key.attack.is_some()
+        && (job.key != query_key || !ready)
+    {
+        job.cancel = None;
+    }
     if let Some(source) = state.source.as_ref()
+        && (query_key.attack.is_none() || (ready && !state.jobs.query.as_ref().is_some_and(|j| j.key.attack.is_some())))
         && state.query_cache.as_ref().is_none_or(|c| c.key != query_key)
         && state.jobs.query.as_ref().is_none_or(|j| j.key != query_key)
     {
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
         let (entries, facets, key, job_tags, fp) = (source.searchable.clone(), source.facets.clone(), query_key.clone(), tag_map.clone(), fp_index.clone());
-        let rx = spawn_job("dawsu-browser-query", move || key.search(entries.as_slice(), &facets, &job_tags, fp.as_deref(), now_ms));
-        state.jobs.query = Some(QueryJob { key: query_key.clone(), fp: fp_index, tags: tag_map, rx });
+        let (cancel, work) = key
+            .attack
+            .clone()
+            .map(|request| {
+                let lanes = source.lane_ids.iter().filter_map(|(name, id)| Some((name.clone(), app.lane_clip(id)?))).collect();
+                state.services.attack.prepare(request, key.source_gen, lanes)
+            })
+            .unzip();
+        let rx = spawn_job("dawsu-browser-query", move || {
+            let mut result = key.search(entries.as_slice(), &facets, &job_tags, fp.as_deref(), now_ms);
+            let report = work.map(|work| work.rank(entries.as_slice(), &mut result.rows));
+            (result, report)
+        });
+        state.jobs.query = Some(QueryJob { key: query_key.clone(), fp: fp_index, tags: tag_map, rx, cancel });
     }
     if let Some(job) = &state.jobs.query
         && let Some(result) = answer(&job.rx, wait)
     {
         let job = state.jobs.query.take().expect("checked above");
         // Only an answer for the shown entries and the current query counts.
-        if job.key == query_key {
-            let mut result = result.unwrap_or_else(|| {
+        if job.key == query_key && (job.key.attack.is_none() || job.cancel.is_some()) {
+            let (mut result, attack) = result.unwrap_or_else(|| {
+                if job.key.attack.is_some() {
+                    return (BrowserResult::default(), None);
+                }
                 let source = state.source.as_ref().expect("a query job needs a source");
-                job.key.search(source.searchable.as_slice(), &source.facets, &job.tags, job.fp.as_deref(), now_ms)
+                (job.key.search(source.searchable.as_slice(), &source.facets, &job.tags, job.fp.as_deref(), now_ms), None)
             });
-            kit_order(&mut result, &job.key.query, state.source.as_ref().is_some_and(|s| s.kit_only));
-            state.query_cache = Some(QueryCache { key: job.key, _fp_hold: job.fp, result, tags: job.tags });
+            if job.key.attack.is_none() {
+                kit_order(&mut result, &job.key.query, state.source.as_ref().is_some_and(|s| s.kit_only));
+            }
+            state.query_cache = Some(QueryCache { attack, key: job.key, _fp_hold: job.fp, result, tags: job.tags });
             super::actions::sync_primary(app, state, place.root.as_deref(), false);
             #[cfg(test)]
             {
@@ -564,7 +602,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
             }
         }
     }
-    if state.jobs.busy() {
+    if state.jobs.busy() || (state.attack.is_some() && state.query_cache.as_ref().is_none_or(|c| c.key != query_key)) {
         ctx.request_repaint_after(Duration::from_millis(4));
     }
     place

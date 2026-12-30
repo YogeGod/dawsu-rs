@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Summary {
+    pub performance: Value,
     pub sidecar_available: bool,
     pub revision: u64,
     pub can_undo: bool,

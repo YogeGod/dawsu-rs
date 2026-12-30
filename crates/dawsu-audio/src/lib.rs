@@ -9,7 +9,14 @@ pub mod dll;
 mod engine;
 mod fx_graph;
 pub mod hit_start;
+mod limiter_history;
+#[cfg(test)]
+#[path = "tests/listen_mix.rs"]
+mod listen_mix;
+pub use limiter_history::{LimiterDip, LimiterPass};
 mod mixer;
+mod passage;
+pub use passage::Passage;
 #[cfg(windows)]
 mod mme;
 mod output;

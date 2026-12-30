@@ -5,7 +5,7 @@ use super::persistence::{default_dawsuks_path, unload_instrument, unload_instrum
 use crate::Application;
 use crate::recovery::SavedKeysounds;
 use dawsu_foundation::digest::sha256_hex;
-use dawsu_keysounding::{KeysoundDocument, KeysoundProject};
+use dawsu_keysounding::KeysoundDocument;
 
 pub(super) const DAMAGED: &str = "The keysounds saved here before could not be read. Save replaces them and keeps the old file in the backups folder.";
 
@@ -35,9 +35,16 @@ pub(super) fn replace_document(app: &mut Application, document: KeysoundDocument
 /// Returns false when the copy has to stay on the start screen: it could not be read and holds
 /// nothing else.
 pub(crate) fn restore_unsaved_keysounds(app: &mut Application, saved: &SavedKeysounds) -> bool {
-    let Some(project) = saved.project() else {
-        app.shell.warnings.push("The keysounds in this recovery copy could not be read. The copy is kept.".into());
-        return !saved.is_alone();
+    let project = match saved.project() {
+        Ok(project) => project,
+        Err(error) if error.is_newer() => {
+            app.shell.warnings.push("The keysounds in this recovery copy were saved by a newer dawsu!. Update dawsu! to open them. The copy is kept.".into());
+            return false;
+        }
+        Err(_) => {
+            app.shell.warnings.push("The keysounds in this recovery copy could not be read. The copy is kept.".into());
+            return !saved.is_alone();
+        }
     };
     let on_disk = app.keysound.keysound_history.saved_bytes.as_deref().map(sha256_hex);
     let replaced = replace_document(app, project.document);
@@ -96,7 +103,7 @@ pub(super) fn save_over_damaged_file(app: &mut Application) -> bool {
     }
     let Some(own) = default_dawsuks_path(app) else { return false };
     let Ok(bytes) = std::fs::read(&own) else { return false };
-    if std::str::from_utf8(&bytes).is_ok_and(|text| KeysoundProject::from_json(text).is_ok()) {
+    if !matches!(super::guard::parse(&bytes), Err(super::guard::Unreadable::Damaged(_))) {
         return false;
     }
     app.keysound.keysound_history.project_path = Some(own);

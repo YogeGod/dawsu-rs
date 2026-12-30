@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
+pub mod attack;
+
 pub use dawsu_songs::SongsIndexCache;
 
 /// Bars in the Sample Browser preview outline.

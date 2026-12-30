@@ -19,6 +19,7 @@ mod drums_kits;
 mod drums_piece;
 mod drums_render;
 mod drums_row_defaults;
+pub mod feedback_targets;
 pub mod generate;
 mod green_line_text;
 pub mod hs;
@@ -44,7 +45,7 @@ pub mod volume_raster;
 
 pub use compile::{Compiled, Placement, ProblemKind, SaveProblem, compile, compile_in_range};
 pub use compile_merges::{SetMergeGroup, SetMergeInfo, detect_set_merges};
-pub use cues::{cue_list, cue_list_filtered};
+pub use cues::{cue_list, cue_list_filtered, tagged_cues};
 pub use decompile::{Decompiled, decompile};
 pub use model::{BodyState, Hitsounds, Lane, LaneSource, Moment, MomentId, ObjectId, Place, SliderBody};
 pub use reanchor::{PlaceKind, ReanchorReport, place_kind};

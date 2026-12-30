@@ -312,3 +312,62 @@ fn counting_allocator_catches_alloc_and_dealloc_on_current_thread() {
     assert!(allocs >= 1, "expected Box::new to record an allocation, got {allocs}");
     assert!(deallocs >= 1, "expected drop(Box) to record a deallocation, got {deallocs}");
 }
+
+#[test]
+fn mapper_27_capture_is_transparent_and_allocation_free() {
+    for fx in [false, true] {
+        for speed in [1.0, 0.5] {
+            let run = |capture: bool| {
+                let mut h = RtBenchHarness::new(48000, 2);
+                let mut samples = vec![0.; 96000];
+                samples[4800..5400].fill(1.25);
+                samples[62400..62500].fill(2.);
+                let load = h.prepare_load(Some(Arc::new(AudioClip { samples, channels: 1, sample_rate: 48000 })), vec![], speed);
+                h.push_prepared_load(load);
+                h.keep_pitch(false);
+                if fx {
+                    let graph = MixerFxGraph::new(
+                        48000,
+                        vec![
+                            FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.)] },
+                            FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                            FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.)] },
+                            FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+                        ],
+                    )
+                    .unwrap();
+                    h.set_fx_graph(Some(Box::new(graph)));
+                }
+                h.cycle(Some((0., 1800.)));
+                h.play(true);
+                let pass = capture.then(|| h.measure_loop());
+                let mut out = vec![0.; (1801. * 96. / speed) as usize];
+                let guard = AllocCountGuard::start();
+                for chunk in out.chunks_mut(512) {
+                    h.fill(chunk);
+                }
+                assert_eq!(guard.finish(), (0, 0));
+                if let Some(mut pass) = pass {
+                    let trace = pass.gain_trace().unwrap();
+                    let trough = trace.iter().copied().fold(1., f32::min);
+                    assert!((trough - dawsu_audio::MASTER_LIMITER_CEILING / 2.).abs() < 0.001);
+                    assert!(trace.windows(2).any(|p| p[0] < 0.8 && p[1] > p[0]));
+                    let dips = pass.ranked().unwrap().unwrap();
+                    assert_eq!(dips.len(), 2);
+                    for (dip, time, peak) in [(&dips[0], 1300., 2.), (&dips[1], 100., 1.25)] {
+                        assert!((dip.ms - time).abs() < 0.03, "{dip:?}");
+                        assert!((dip.gain - dawsu_audio::MASTER_LIMITER_CEILING / peak).abs() < 0.001);
+                    }
+                    h.gains(0.5, 1.);
+                    h.fill(&mut out[..8]);
+                    assert!(pass.ranked().is_err());
+                } else {
+                    h.gains(0.5, 1.);
+                    h.fill(&mut out[..8]);
+                }
+                out
+            };
+            assert!(run(true) == run(false));
+        }
+    }
+}

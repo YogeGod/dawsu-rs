@@ -287,7 +287,11 @@ impl crate::Native {
                 .iter()
                 .filter_map(|e| match e {
                     // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
-                    egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
+                    egui::Event::Key { key, pressed, repeat, modifiers, .. }
+                        if !*pressed || !over_graph && !crate::song_objects_ui::parts::owns_key(&self.app, *key, *modifiers) =>
+                    {
+                        Some((*key, *pressed, *repeat, *modifiers))
+                    }
                     _ => None,
                 })
                 .collect()

@@ -32,7 +32,7 @@ impl Document {
             return Ok(());
         }
         match history.steps()[history.position() - 1] {
-            crate::drum_view::LOAD_KIT => {}
+            crate::drum_view::LOAD_KIT | dawsu_editor_composer::Composer::TAIL_STEP => {}
             "Render VST3 drums" => return Ok(()),
             _ => {
                 self.drum_history.remove(&key);
@@ -100,7 +100,8 @@ impl Application {
         let Some(samples) = doc.drum_history.get(&key) else { return };
         let history = &doc.composer.history;
         let index = key.saturating_sub(history.evicted() + 1) as usize;
-        if history.steps().get(index) == Some(&crate::drum_view::LOAD_KIT) {
+        let steps = history.steps();
+        if steps.get(index) == Some(&crate::drum_view::LOAD_KIT) {
             // The kit restores its own clips and lanes.
             return;
         }
@@ -108,6 +109,9 @@ impl Application {
             let lane = SampleIdentity::File(file.name.clone());
             if redo {
                 self.playback.samples.insert(lane, clip.clone());
+            } else if steps.get(index).copied() == Some(dawsu_editor_composer::Composer::TAIL_STEP) {
+                // prepare_render_undo already queued unsaved claims. Keep saved project claims.
+                self.playback.samples.remove(&lane);
             } else if doc.pending.get(&file.name).is_some_and(|p| p.sha256 == file.sha256) {
                 doc.pending.release_matching(&file.name, &file.sha256);
                 self.playback.samples.remove(&lane);

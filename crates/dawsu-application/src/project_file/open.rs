@@ -61,8 +61,17 @@ pub(super) struct Checked {
     missing_files: Vec<NeededFile>,
 }
 
+/// Inspect the active difficulty using Open's validation, without creating a working folder.
+pub(crate) fn inspect(archive: &mut ProjectArchive, cancel: &dyn Fn() -> bool) -> Result<crate::working_copies::Summary, String> {
+    let checked = check(archive, LocalPlaces::default(), cancel)?;
+    let active = checked.manifest.open_difficulty;
+    let mut others: BTreeMap<_, _> = checked.difficulties.into_iter().map(|d| (d.file, d.session)).collect();
+    let session = others.remove(&active).flatten();
+    Ok(crate::working_copies::Summary { active, names: checked.map_files, session, others, save_id: checked.manifest.save_id })
+}
+
 pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cancel: &dyn Fn() -> bool) -> Result<Checked, String> {
-    let manifest = read_manifest(archive)?;
+    let manifest = read_manifest(archive, cancel)?;
     if let Some(outside) = manifest.imported.keys().find(|name| check_map_path(name).is_err()) {
         return Err(damaged(outside));
     }
@@ -75,9 +84,10 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         if !left.remove(name) {
             return Err(damaged(name));
         }
-        archive.read(name, MAX_DATA_BYTES).map_err(text)
+        archive.read_cancellable(name, MAX_DATA_BYTES, cancel).map_err(text)
     };
 
+    let mut has_second = false;
     let mut cleaner = Cleaner::new(Direction::Open(places));
     let (mut difficulties, mut seen, mut named, mut made) = (Vec::new(), BTreeSet::new(), BTreeSet::new(), BTreeMap::new());
     for entry in &manifest.difficulties {
@@ -105,6 +115,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         if let Some(name) = &entry.keysounds {
             let json = String::from_utf8(take(archive, name)?).map_err(|_| damaged(name))?;
             let mut keysounds = KeysoundProject::from_json(&json).map_err(|e| inner(name, &e.to_string()))?;
+            has_second |= keysounds.version == 2;
             cleaner.keysounds(&mut keysounds);
             data.keysounds = Some(keysounds.to_json().map_err(|e| e.to_string())?.into_bytes());
         }
@@ -116,6 +127,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
         }
         difficulties.push(data);
     }
+    super::check_keysound_format(manifest.format, has_second)?;
     if !difficulties.iter().any(|d| d.file == manifest.open_difficulty) {
         return Err(damaged(MANIFEST));
     }

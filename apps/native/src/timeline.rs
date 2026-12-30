@@ -96,6 +96,8 @@ pub struct View {
     /// Point-level song-object selection (`(object_index, time_ms.round() as i64)`) so clicking a
     /// specific slider head/repeat/tail highlights only that circle in yellow.
     pub selected_song_points: std::collections::BTreeSet<(usize, i64)>,
+    /// Exact slider point for entering Step through parts, even at sub-millisecond spacing.
+    pub(crate) clicked_slider_part: Option<(usize, usize)>,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
     /// Placement pops and the drag follow of hit diamonds (`hit_motion`), and the resizable panel sizes.
@@ -156,6 +158,7 @@ impl Default for View {
             zoom_steps: 0,
             slider_lanes: Default::default(),
             selected_song_points: Default::default(),
+            clicked_slider_part: None,
             cache: RenderCache::default(),
             motion: Default::default(),
             sizes: Default::default(),
@@ -675,6 +678,8 @@ pub enum Action {
         object: usize,
         shift: bool,
     },
+    /// Step through parts: go to a part of the selected slider, change its sounds, or end it.
+    SliderPart(crate::song_objects_ui::parts::Ask),
     /// Expand or collapse the `SliderSamples` drawer below `Song · objects`.
     ToggleSliderSamplesDrawer,
     /// Toggle/cycle a slider's `sliderslide` bar (`Alt+Click` Draw / `Double-click` Select).
@@ -1067,8 +1072,8 @@ pub fn show(
     let over_wave_control = !view.ruler_scrubbing && wave_controls && crate::timeline_paint::over_wave_gain_control(ui, song_row);
     let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy() && !over_wave_control;
     crate::song_objects_ui::sync_selected_song_points(view, app);
-    let song_obj_clicked =
-        keys.is_none() && crate::song_objects_ui::hit_test_song_object_click(ui, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
+    let song_obj_clicked = keys.is_none()
+        && crate::song_objects_ui::hit_test_song_object_click(ui, app, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
     let ruler_blocked = song_splitter_active
         || over_slider_drawer
         || over_wave_control
@@ -2087,6 +2092,9 @@ pub fn show(
         ui.input(|i| i.time),
         p,
     );
+    if keys.is_none() {
+        crate::song_objects_ui::parts::show(ui, app, song_row, view, song, &mut actions);
+    }
     actions
 }
 

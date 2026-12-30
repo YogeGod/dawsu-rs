@@ -29,6 +29,7 @@ pub struct PreparedLoad {
 }
 
 pub(crate) enum Command {
+    MeasureLoop(u64),
     Load(Schedule, Retired),
     SetLiveSource(Option<Box<dyn LiveAudioSource>>),
     SetKeysoundsLiveSource(Option<Box<dyn LiveAudioSource>>),
@@ -80,6 +81,7 @@ impl SpectrumTap {
 }
 
 pub(crate) struct EngineHandles {
+    pub(crate) history: Arc<crate::limiter_history::History>,
     pub(crate) cmd_tx: SpscProducer<Command, CMD_RING_CAPACITY>,
     pub(crate) retire_live_rx: SpscConsumer<Box<dyn LiveAudioSource>, RETIRE_LIVE_CAPACITY>,
     pub(crate) retire_fx_rx: SpscConsumer<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>,
@@ -114,7 +116,8 @@ pub(crate) fn build_render_parts(
         Arc::clone(&clock_slot),
     )
     .with_rt_promotion(rt_promotion);
-    (render, EngineHandles { cmd_tx, retire_live_rx, retire_fx_rx, telemetry, spectrum_tap, clock_slot })
+    let history = render.mixer.observer.history.clone();
+    (render, EngineHandles { history, cmd_tx, retire_live_rx, retire_fx_rx, telemetry, spectrum_tap, clock_slot })
 }
 
 pub(crate) struct StreamRender {
@@ -207,7 +210,11 @@ impl StreamRender {
             let Some(command) = self.receive.try_pop() else {
                 break;
             };
+            if !matches!(command, Command::MeasureLoop(_)) {
+                self.mixer.observer.invalidate();
+            }
             match command {
+                Command::MeasureLoop(id) => self.mixer.arm_limiter(id),
                 Command::Load(schedule, slot) => {
                     let prev_speed = self.mixer.speed;
                     let old = schedule.swap_into(&mut self.mixer);
@@ -386,6 +393,11 @@ pub struct RtBenchHarness {
 }
 
 impl RtBenchHarness {
+    pub fn measure_loop(&mut self) -> crate::LimiterPass {
+        let pass = self.handles.history.request();
+        assert!(self.handles.cmd_tx.try_push(Command::MeasureLoop(pass.id())).is_ok());
+        pass
+    }
     pub fn new(sample_rate: u32, channels: usize) -> Self {
         let (render, handles) = build_render_parts(sample_rate, channels, false, None);
         Self { handles, retirements: Vec::with_capacity(16), render }

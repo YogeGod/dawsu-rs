@@ -217,6 +217,7 @@ impl Application {
                 drum_parts: Default::default(),
                 drum_row_groups: None,
                 drum_move_stroke: None,
+                hit_tail: None,
                 sample_editor: Default::default(),
                 sample_editor_aside: None,
             },
@@ -251,6 +252,8 @@ impl Application {
                 autosave_write_hold: None,
             },
             keysound: KeysoundState {
+                reference: Default::default(),
+                assigned_preview: None,
                 keysounds: dawsu_keysounding::KeysoundProject::new("", "Keysounds"),
                 keysound_history: keysound_session::KeysoundUndoHistory::default(),
                 keysounds_playback: false,

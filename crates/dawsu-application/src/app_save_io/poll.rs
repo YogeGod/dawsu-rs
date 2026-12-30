@@ -60,6 +60,7 @@ impl Application {
         self.poll_stem_separation();
         self.poll_async_jobs();
         self.poll_preview_skin_audio();
+        crate::keysound_session::reference::poll(self);
         self.poll_keysound_cue_clips();
         self.keysound.keysound_live.drain_retired();
         let _ = self.collect_retired_audio();
@@ -234,6 +235,7 @@ impl Application {
                     if let Some(document) = &mut self.doc_session.document {
                         document.silent_hitnormals = silent_hitnormals;
                     }
+                    self.editor_view.hit_tail = None;
                     self.close_sample_editor();
                     self.doc_session.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
                     self.sync_shared_base_track();
@@ -316,12 +318,12 @@ impl Application {
                     if !same {
                         self.drop_take();
                     }
+                    self.shell.warnings = loaded.warnings;
                     if preserve.is_none() {
                         keysound_session::reset_for_map(self, Some(&path));
                     }
                     self.playback.samples = loaded.samples;
                     self.playback.drum_sounds = loaded.drum_sounds;
-                    self.shell.warnings = loaded.warnings;
                     if unsaved_keysounds.is_some_and(|saved| !keysound_session::restore_unsaved_keysounds(self, &saved)) {
                         restored_id = None;
                     }

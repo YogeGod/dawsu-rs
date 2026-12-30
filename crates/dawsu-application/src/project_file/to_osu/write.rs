@@ -187,7 +187,16 @@ fn take_session(request: &Request<'_>, name: &str, map: &Path) -> Result<(), Str
     let opened = request.open_keysounds.filter(|(open, _)| *open == name).map(|(_, path)| path.to_path_buf());
     let from: PathBuf = opened.unwrap_or_else(|| stores::keysounds_path(&roots, &from));
     let to = stores::keysounds_path(&roots, map);
-    match (stores::read(&from)?, stores::read(&to)?) {
+    let after = stores::read(&from)?;
+    let before = stores::read(&to)?;
+    if after.is_some()
+        && let Some(bytes) = &before
+        && let Ok(json) = std::str::from_utf8(bytes)
+        && dawsu_keysounding::KeysoundProject::from_json(json).is_err_and(|e| e.is_newer())
+    {
+        return Err(format!("The keysounds of {name} were saved by a newer dawsu!. Update dawsu! to export."));
+    }
+    match (after, before) {
         (None, _) => Ok(()),
         (Some(after), None) => stores::create(&to, &after),
         (Some(after), Some(before)) if after == before => Ok(()),

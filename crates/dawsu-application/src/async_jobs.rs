@@ -98,7 +98,8 @@ pub(crate) struct AsyncJobsState {
     keysounds_vst3_load_result: Option<Result<Value, String>>,
     /// The name of the plug-in that loads there, and the Undo step at which it was picked.
     keysounds_vst3_pick: (String, i64),
-    keysound_write: Option<Arc<(u64, PathBuf)>>,
+    pub(crate) keysound_write: Option<Arc<(u64, PathBuf)>>,
+    pub(crate) bounce_revision: u64,
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
     mixer_fx_add: Option<mpsc::Receiver<MixerFxAddWorkerOutput>>,
@@ -500,6 +501,8 @@ impl Application {
                     }
                     if self.keysound.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
+                    } else if self.jobs.async_jobs.bounce_revision != self.keysound.keysound_history.revision {
+                        Err("Notes changed while previewing. Preview again.".into())
                     } else if generation != self.doc_session.document_generation || self.doc_session.document.is_none() {
                         Err("Difficulty changed while previewing keysounds.".into())
                     } else {

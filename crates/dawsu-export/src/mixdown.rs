@@ -553,6 +553,15 @@ pub fn encode_wav16(samples: &[f32]) -> Result<Vec<u8>, String> {
 
 /// An IEEE 754 32-bit float WAV of interleaved samples at the mix sample rate.
 pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
+    encode_sample_wav32f(samples, MIX_SAMPLE_RATE, MIX_CHANNELS)
+}
+
+/// Lossless PCM for a one-shot at its original sample rate and channel count.
+pub fn encode_sample_wav32f(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<u8>, String> {
+    if !(1..=2).contains(&channels) || rate == 0 || !samples.len().is_multiple_of(channels) {
+        return Err("Invalid WAV format.".into());
+    }
+    let byte_rate = rate.checked_mul(channels as u32 * 4).ok_or("WAV rate too high.")?;
     let data_size = wav_data_size(samples.len(), 4)?;
     let mut wav = Vec::new();
     wav.try_reserve_exact(44 + data_size as usize).map_err(|error| error.to_string())?;
@@ -561,10 +570,10 @@ pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
     wav.extend(b"WAVEfmt ");
     wav.extend(16u32.to_le_bytes());
     wav.extend(3u16.to_le_bytes()); // IEEE float
-    wav.extend((MIX_CHANNELS as u16).to_le_bytes());
-    wav.extend(MIX_SAMPLE_RATE.to_le_bytes());
-    wav.extend((MIX_SAMPLE_RATE * MIX_CHANNELS as u32 * 4).to_le_bytes());
-    wav.extend((MIX_CHANNELS as u16 * 4).to_le_bytes());
+    wav.extend((channels as u16).to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend(byte_rate.to_le_bytes());
+    wav.extend((channels as u16 * 4).to_le_bytes());
     wav.extend(32u16.to_le_bytes());
     wav.extend(b"data");
     wav.extend(data_size.to_le_bytes());

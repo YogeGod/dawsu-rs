@@ -8,6 +8,8 @@ use dawsu_editor::keys::{Key, KeyChord, Mods};
 use dawsu_foundation::Hitsound;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke};
 
+pub mod parts;
+
 /// Selection outline yellow replacing a selected circle's white border (or wrapping a selected
 /// slider body).
 pub const SELECTED_OUTLINE: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
@@ -15,6 +17,9 @@ pub const SELECTED_OUTLINE: Color32 = Color32::from_rgb(0xFF, 0xD6, 0x0A);
 /// Prunes `view.selected_song_points` to objects still present in `app.selected_song_objects()`.
 pub fn sync_selected_song_points(view: &mut View, app: &Application) {
     let selected = app.selected_song_objects();
+    if app.slider_part_node().is_some() {
+        view.selected_song_points.clear();
+    }
     view.selected_song_points.retain(|(object, _)| selected.contains(object));
 }
 
@@ -42,6 +47,7 @@ pub fn circle_outline_color(app: &Application, view: &View, kind: &str, object: 
 #[expect(clippy::too_many_arguments, reason = "Song-bar hit-test pass from timeline::show")]
 pub fn hit_test_song_object_click(
     ui: &egui::Ui,
+    app: &Application,
     song_row: Rect,
     time_left: f32,
     main_right: f32,
@@ -79,12 +85,22 @@ pub fn hit_test_song_object_click(
 
     // 1. Check points (circles + slider heads/tails) in reverse paint order so topmost wins.
     let shown = crate::song_cull::point_range(|i| song.points[i].1, song.points.len(), view_lo, view_hi);
-    for &(_, time, object) in song.points[shown].iter().rev() {
+    for at in shown.rev() {
+        let (_, time, object) = song.points[at];
         let x = time_left + view.x_of(time);
         let dx = pos.x - x;
         let dy = pos.y - object_y;
         let hit_r = radius + 4.0;
         if dx * dx + dy * dy <= hit_r * hit_r {
+            view.clicked_slider_part = song.slider_points.get(&object).and_then(|points| points.binary_search(&at).ok()).map(|node| (object, node));
+            if !shift
+                && let Some((slider, node)) = view.clicked_slider_part
+                && app.slider_part_node().is_some_and(|(active, _)| active == slider)
+            {
+                actions.push(Action::SliderPart(parts::Ask::Go(node)));
+                actions.push(Action::Seek(time));
+                return true;
+            }
             let key = (object, time.round() as i64);
             if shift {
                 if !view.selected_song_points.remove(&key) {
@@ -111,6 +127,7 @@ pub fn hit_test_song_object_click(
         let x2 = time_left + view.x_of(end);
         let rect = Rect::from_min_max(Pos2::new(x1.min(x2) - 4.0, object_y - half_band), Pos2::new(x1.max(x2) + 4.0, object_y + half_band));
         if rect.contains(pos) {
+            view.clicked_slider_part = None;
             if shift {
                 view.selected_song_points.retain(|&(o, _)| o != object);
             } else {
@@ -166,6 +183,12 @@ pub fn paint_selected_song_objects(
     let obj_scale = diameter / crate::wave::OBJECT_SIZE;
     let ring_w = (2.0 * obj_scale).clamp(1.5, 3.5);
     let spin_half = (2.5 * obj_scale).clamp(2.0, 6.0);
+
+    // While a slider is stepped through, only the part that is on is lit.
+    if app.slider_part_node().is_some() {
+        parts::paint_track(app, view, song, song_row, lanes, painter, objects_painter);
+        return;
+    }
 
     // Subtle vertical column accent down through the lanes for each selected point.
     let lanes_painter = painter.with_clip_rect(lanes);
@@ -235,6 +258,9 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
     }
     let mut rest = Vec::with_capacity(presses.len());
     for chord in presses {
+        if parts::key(app, view, timeline_width_px, chord) {
+            continue;
+        }
         let consumed = match (chord.key, chord.mods) {
             (key @ (Key::Left | Key::Right), mods @ (Mods::NONE | Mods::SHIFT)) => {
                 let dir = if key == Key::Left { -1 } else { 1 };

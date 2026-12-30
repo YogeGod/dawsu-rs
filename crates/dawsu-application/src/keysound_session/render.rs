@@ -129,6 +129,13 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                 PreparedKeysoundTrack::Synth
             }
         };
+        if indices.iter().any(|&i| {
+            !manifest[i].voices.is_empty()
+                && (matches!(target, PreparedKeysoundTrack::Vst3 { .. })
+                    || (manifest[i].instrument.soundfont_path.is_some() && !matches!(target, PreparedKeysoundTrack::SoundFont { .. })))
+        }) {
+            return Err("Use the built-in synth for assigned voices and playing styles.".into());
+        }
         track_targets.insert(tid, (indices, target));
     }
     Ok(PreparedKeysoundRenderJob { manifest: manifest.to_vec(), track_targets })
@@ -159,6 +166,10 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                         return Err("Render cancelled.".into());
                     }
                     let entry = &job.manifest[idx];
+                    if !entry.voices.is_empty() {
+                        clips[idx] = Some(super::performance::sample_voices(&instrument, *preset_index, &entry.voices, &mut decoded)?);
+                        continue;
+                    }
                     let samples = render_soundfont_chord(
                         &instrument,
                         *preset_index,
@@ -207,7 +218,11 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                         return Err("Render cancelled.".into());
                     }
                     let entry = &job.manifest[idx];
-                    clips[idx] = Some(synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone());
+                    clips[idx] = Some(if entry.voices.is_empty() {
+                        synth_chord_clip(&entry.chord_pitches, entry.velocity, entry.duration_ms).samples.clone()
+                    } else {
+                        super::performance::synthesize(&entry.voices, Some(cancel))?.samples
+                    });
                 }
             }
         }

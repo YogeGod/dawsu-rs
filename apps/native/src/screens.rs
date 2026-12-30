@@ -23,6 +23,7 @@ impl Native {
             self.start.takes_keys = !other_modal && !self.palette.is_open() && !self.zoom.as_ref().is_some_and(crate::zoom::Zoom::covers_list);
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
                 let screen = ui.max_rect();
+                self.feedback.reminders(ui, &mut self.app);
                 match start::show(ui, &mut self.app, &mut self.start) {
                     Some(start::Ask::Open(path)) => self.open_from_list(ui.ctx(), path),
                     Some(start::Ask::Preferences(tab)) => self.prefs.show_tab(tab),

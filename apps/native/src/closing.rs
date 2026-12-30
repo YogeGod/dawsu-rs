@@ -22,6 +22,16 @@ pub struct Closing {
 }
 
 impl Closing {
+    /// Once the local write finishes, use the normal save/ask/close sequence.
+    pub(crate) fn wait_for_notes(&mut self, ctx: &egui::Context) -> bool {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allowed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending_close_after_save = true;
+            self.waits_for_export = true;
+        }
+        self.pending_close_after_save && !self.allowed
+    }
+
     /// Whether closing now would lose work. The last volume curve changes are written first, because a project
     /// reads them from their file.
     fn finds_unsaved_work(&mut self, app: &mut Application) -> bool {

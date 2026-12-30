@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 pub(crate) mod cue_schedule;
+pub(crate) mod overlap;
 
 /// The Song row's display data for decoded audio, built in the decode worker: the band bins and
 /// the min/max/RMS columns per zoom level.

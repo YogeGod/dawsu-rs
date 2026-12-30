@@ -73,10 +73,10 @@ struct SourceMoment {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Voice {
-    lane: String,
+pub(crate) struct Voice {
+    pub(crate) lane: String,
     volume: i32,
-    digest: String,
+    pub(crate) digest: String,
     /// It played the default sound, not a file of the map. Older builds ignore the field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     skin: bool,
@@ -134,6 +134,17 @@ impl Recovery {
 
     pub(crate) fn has_collisions(&self) -> bool {
         self.current.iter().chain(&self.pending).any(Revision::split)
+    }
+
+    /// Only attribute a mix to sources recorded for this exact map revision.
+    pub(crate) fn layers(&self, digest: &str) -> impl Iterator<Item = (f64, &str, &str, &[Voice])> {
+        self.for_digest(digest).into_iter().flat_map(|revision| &revision.moments).flat_map(|moment| {
+            moment
+                .sources
+                .iter()
+                .filter(move |v| !moment.output.iter().any(|out| out.digest == v.digest))
+                .map(move |v| (f64::from_bits(moment.time_bits), v.lane.as_str(), v.digest.as_str(), moment.output.as_slice()))
+        })
     }
 
     fn for_digest(&self, digest: &str) -> Option<&Revision> {

@@ -99,7 +99,8 @@ impl Application {
         let doc = self.document().ok_or("Open a difficulty first")?;
         let history = &doc.composer.history;
         let position = history.position();
-        if !history.can_redo() || history.steps().get(position).copied() != Some(crate::drum_view::LOAD_KIT) {
+        let tail = history.steps().get(position).copied() == Some(dawsu_editor_composer::Composer::TAIL_STEP);
+        if !history.can_redo() || !tail && history.steps().get(position).copied() != Some(crate::drum_view::LOAD_KIT) {
             return Ok(false);
         }
         if self.is_busy() || self.save_review_pending() {
@@ -123,11 +124,14 @@ impl Application {
         std::thread::Builder::new()
             .name("kit-redo".into())
             .spawn(move || {
-                let result = undo
-                    .map(|done| done.recv())
-                    .transpose()
-                    .map_err(|_| "Drum Kit claim worker stopped.".to_owned())
-                    .and_then(|_| claims.prepare(&root, samples));
+                let result = undo.map(|done| done.recv()).transpose().map_err(|_| "Drum Kit claim worker stopped.".to_owned()).and_then(|_| {
+                    if tail {
+                        for (file, _) in &samples.added {
+                            crate::hit_tail::files::check_slot(&root, &claims.pending, &file.name, Some(&file.sha256))?;
+                        }
+                    }
+                    claims.prepare(&root, samples)
+                });
                 if result.is_ok() {
                     let (accept, reply) = mpsc::channel();
                     if tx.send(Ok((claims.pending.clone(), accept))).is_ok() && reply.recv().is_ok() {
@@ -163,7 +167,7 @@ impl Application {
                             || h.version() != job.history
                             || h.position() != job.position
                             || !h.can_redo()
-                            || h.steps().get(job.position).copied() != Some(crate::drum_view::LOAD_KIT)
+                            || !matches!(h.steps().get(job.position).copied(), Some(crate::drum_view::LOAD_KIT | dawsu_editor_composer::Composer::TAIL_STEP))
                     })
                 {
                     // Dropping accept requests rollback. Stay busy until the worker confirms cleanup.

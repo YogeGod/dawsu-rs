@@ -1,11 +1,11 @@
-//! Keysound domain model and `.dawsuks` v1 project serialization.
+//! Keysound domain model and `.dawsuks` project serialization.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
 /// Current `.dawsuks` project schema version.
-pub const PROJECT_VERSION: u32 = 1;
+pub const PROJECT_VERSION: u32 = 2;
 
 /// Default ticks per quarter note used when synthesizing a tempo map without an imported MIDI.
 pub const DEFAULT_TICKS_PER_QUARTER: u16 = 480;
@@ -14,7 +14,14 @@ pub const DEFAULT_TICKS_PER_QUARTER: u16 = 480;
 #[derive(Debug)]
 pub enum ProjectError {
     Json(serde_json::Error),
-    UnsupportedVersion { found: u32, supported: u32 },
+    UnsupportedVersion { found: u64, supported: u32 },
+}
+
+impl ProjectError {
+    /// A newer dawsu! wrote the file. It is not damaged, so nothing may take its place.
+    pub fn is_newer(&self) -> bool {
+        matches!(self, Self::UnsupportedVersion { found, supported } if *found > u64::from(*supported))
+    }
 }
 
 impl fmt::Display for ProjectError {
@@ -49,6 +56,8 @@ impl From<serde_json::Error> for ProjectError {
 /// never the beatmap's sample volume directly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeysoundNote {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<u64>,
     pub start_ms: f64,
     pub end_ms: f64,
     pub pitch: u8,
@@ -63,7 +72,16 @@ pub struct KeysoundNote {
 
 impl KeysoundNote {
     pub fn new(start_ms: f64, end_ms: f64, pitch: u8, velocity: u8) -> Self {
-        Self { start_ms, end_ms: end_ms.max(start_ms), pitch: pitch.min(127), velocity: velocity.clamp(1, 127), muted: false, split_group: None, color: None }
+        Self {
+            voice_id: None,
+            start_ms,
+            end_ms: end_ms.max(start_ms),
+            pitch: pitch.min(127),
+            velocity: velocity.clamp(1, 127),
+            muted: false,
+            split_group: None,
+            color: None,
+        }
     }
 
     /// Note length in milliseconds (clamped at 0.0).
@@ -256,6 +274,12 @@ pub struct TempoPoint {
 /// The editable keysound document: tracks, tempo map, editor-only time signatures and bookmarks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeysoundDocument {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<crate::performance::Reference>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignments: Vec<crate::performance::Assignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<crate::performance::StyleSpan>,
     #[serde(default)]
     pub tracks: Vec<KeysoundTrack>,
     #[serde(default = "default_tpq")]
@@ -275,6 +299,9 @@ fn default_tpq() -> u16 {
 impl Default for KeysoundDocument {
     fn default() -> Self {
         Self {
+            reference: None,
+            assignments: Vec::new(),
+            styles: Vec::new(),
             tracks: Vec::new(),
             ticks_per_quarter: DEFAULT_TICKS_PER_QUARTER,
             tempo_points: vec![TempoPoint { tick: 0, time_ms: 0.0, us_per_quarter: dawsu_foundation::midi::DEFAULT_US_PER_QUARTER }],
@@ -294,6 +321,8 @@ impl KeysoundDocument {
 
     pub fn delete_track(&mut self, track_id: u64) -> Option<KeysoundTrack> {
         let pos = self.tracks.iter().position(|t| t.id == track_id)?;
+        self.assignments.retain(|a| a.track_id != track_id);
+        self.styles.retain(|s| s.track_id != track_id);
         Some(self.tracks.remove(pos))
     }
 }
@@ -361,7 +390,7 @@ impl Default for ExportSettings {
     }
 }
 
-/// A `.dawsuks` v1 keysound project file.
+/// A `.dawsuks` keysound project file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KeysoundProject {
     pub version: u32,
@@ -376,7 +405,7 @@ pub struct KeysoundProject {
 impl KeysoundProject {
     pub fn new(song_path: impl Into<String>, target_difficulty: impl Into<String>) -> Self {
         Self {
-            version: PROJECT_VERSION,
+            version: 1,
             song_path: song_path.into(),
             target_difficulty: target_difficulty.into(),
             export_settings: ExportSettings::default(),
@@ -384,16 +413,30 @@ impl KeysoundProject {
         }
     }
 
-    /// Serializes this project as pretty-printed `.dawsuks` v1 JSON.
+    /// Undo can remove the last edit that needs the newer format.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(self)
+        let version = if self.document.has_performance_edits() { PROJECT_VERSION } else { 1 };
+        if version == self.version {
+            return serde_json::to_string_pretty(self);
+        }
+        let mut output = self.clone();
+        output.version = version;
+        serde_json::to_string_pretty(&output)
     }
 
-    /// Deserializes a `.dawsuks` v1 JSON string, validating `version == PROJECT_VERSION`.
+    /// Read the version independently, even when a newer file no longer has our fields.
     pub fn from_json(json: &str) -> Result<Self, ProjectError> {
+        #[derive(Deserialize)]
+        struct Header {
+            version: u64,
+        }
+        let Header { version } = serde_json::from_str(json)?;
+        if !(1..=u64::from(PROJECT_VERSION)).contains(&version) {
+            return Err(ProjectError::UnsupportedVersion { found: version, supported: PROJECT_VERSION });
+        }
         let project: Self = serde_json::from_str(json)?;
-        if project.version != PROJECT_VERSION {
-            return Err(ProjectError::UnsupportedVersion { found: project.version, supported: PROJECT_VERSION });
+        if version == 1 && project.document.has_performance_edits() {
+            return Err(ProjectError::Json(serde::de::Error::custom("performance edits require .dawsuks version 2")));
         }
         Ok(project)
     }
@@ -410,6 +453,7 @@ mod tests {
         project.document.tracks[0].name = "Grand Piano".into();
         project.document.tracks[0].color = Some("#5ac8fa".into());
         project.document.tracks[0].notes.push(KeysoundNote {
+            voice_id: None,
             start_ms: 1000.0,
             end_ms: 1500.0,
             pitch: 60,
@@ -434,7 +478,7 @@ mod tests {
     fn rejects_unsupported_project_version() {
         let json = r#"{"version": 99, "song_path": "a.mp3", "target_difficulty": "b.osu"}"#;
         let err = KeysoundProject::from_json(json).unwrap_err();
-        assert!(matches!(err, ProjectError::UnsupportedVersion { found: 99, supported: 1 }));
+        assert!(matches!(err, ProjectError::UnsupportedVersion { found: 99, supported: PROJECT_VERSION }));
     }
 
     #[test]

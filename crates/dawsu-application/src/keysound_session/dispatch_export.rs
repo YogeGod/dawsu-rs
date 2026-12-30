@@ -109,7 +109,10 @@ pub(crate) fn prepare_and_write_wavs(
         let _ = uniform_batch_normalize(&mut raw_clips, target_dbfs);
     }
 
-    for clip in &mut raw_clips {
+    for (entry, clip) in plan.manifest.iter().zip(&mut raw_clips) {
+        if !entry.voices.is_empty() {
+            continue;
+        }
         dawsu_audio::hit_start::cut_leading_silence(clip, 2);
     }
 

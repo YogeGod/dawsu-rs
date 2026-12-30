@@ -166,7 +166,8 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
             track.notes = editing::apply_velocity_ramp(&track.notes, start_ms, end_ms, start_vel, end_vel, curve);
         }
         "sync_to_objects" => {
-            let document = app.doc_session.document.as_ref().ok_or("Open a difficulty first.")?;
+            let reference = super::reference::file(app)?;
+            app.keysound.keysounds.document.validate_performance(reference)?;
             let mut settings = export_settings_from_payload(payload);
             if let Some(max_shift) = payload.get("maxShiftMs").and_then(|v| v.as_f64())
                 && max_shift.is_finite()
@@ -180,15 +181,20 @@ pub(super) fn handle_note_action(app: &mut Application, kind: &str, track_id: Op
                 track.solo = false;
                 let mut scoped = app.keysound.keysounds.document.clone();
                 scoped.tracks = vec![track];
-                preview_sync(&scoped, &document.file, &settings)
+                scoped.assignments.retain(|a| a.track_id == id);
+                scoped.styles.retain(|s| s.track_id == id);
+                preview_sync(&scoped, reference, &settings)
             } else {
-                preview_sync(&app.keysound.keysounds.document, &document.file, &settings)
+                preview_sync(&app.keysound.keysounds.document, reference, &settings)
             };
             let mut touched_tracks = BTreeSet::new();
             for placed in &sync.synced {
                 if let Some(track) = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == placed.track_id)
                     && let Some(note) = track.notes.get_mut(placed.note_index)
                 {
+                    if note.voice_id.is_some() {
+                        continue;
+                    }
                     let dur = note.duration_ms();
                     let new_start = placed.target_time_ms.max(0.0);
                     note.start_ms = new_start;

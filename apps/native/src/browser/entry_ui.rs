@@ -125,9 +125,16 @@ fn breadcrumb(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, roo
     let mut open = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
+        ui.set_max_width(ui.available_width());
+        // A separate selection row would move the list under the pointer between clicks.
+        if let Some(key) = state.selected_key.as_deref()
+            && state.visible_picks == 1
+            && crate::controls::add_enabled(ui, super::state::rows_current(app, state), egui::Button::new(RichText::new("Find uses…").size(11.))).clicked()
+        {
+            state.find_uses = Some(super::actions::import_source(app, &state.location, key).map(|source| source.path));
+        }
         let new_folder = super::state::shows_folders(state);
         let menu_w = if new_folder { 46.0 } else { 22.0 };
-        ui.set_max_width(ui.available_width());
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width() - menu_w - 4.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             for (i, (name, path)) in parts.iter().enumerate() {
                 if i > 0 {

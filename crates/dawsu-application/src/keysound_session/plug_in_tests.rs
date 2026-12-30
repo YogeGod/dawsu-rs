@@ -186,6 +186,7 @@ fn a_file_that_is_no_plug_in_never_reaches_the_host() {
     handle(app, &json!({ "kind": "preview_note", "trackId": 1, "pitch": 60 })).unwrap();
     assert!(app.jobs.async_jobs.keysounds_preview_rx.is_none(), "the preview starts nothing");
     let entry = SampleManifestEntry {
+        voices: Vec::new(),
         filename: "ks.wav".into(),
         track_id: 1,
         instrument: app.keysound.keysounds.document.tracks[0].instrument.clone(),
@@ -466,6 +467,7 @@ fn a_keysound_export_says_when_the_plug_in_keeps_its_settings_back() {
     let app = &mut desk.app;
     app.plugins.vst3.warnings().take_all();
     let entry = SampleManifestEntry {
+        voices: Vec::new(),
         filename: "ks.wav".into(),
         track_id: 1,
         instrument: app.keysound.keysounds.document.tracks[0].instrument.clone(),

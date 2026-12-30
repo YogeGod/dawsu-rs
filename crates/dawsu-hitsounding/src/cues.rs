@@ -19,6 +19,18 @@ pub fn cue_list_filtered(
     soloed: &[SampleIdentity],
     is_hit_muted: impl Fn(usize, &SampleIdentity) -> bool,
 ) -> Vec<Cue> {
+    tagged_cues(hitsounds, muted, soloed, is_hit_muted, |_, _| ()).into_iter().map(|(cue, ())| cue).collect()
+}
+
+/// Preserve per-hit identity across plays_as resolution and the stable time sort.
+/// Slider bodies and ticks have no independent moment key.
+pub fn tagged_cues<T: Default>(
+    hitsounds: &Hitsounds,
+    muted: &[SampleIdentity],
+    soloed: &[SampleIdentity],
+    is_hit_muted: impl Fn(usize, &SampleIdentity) -> bool,
+    tag: impl Fn(usize, &SampleIdentity) -> T,
+) -> Vec<(Cue, T)> {
     let audible = |lane: &SampleIdentity| !muted.contains(lane) && (soloed.is_empty() || soloed.contains(lane));
     let plays = |lane: &SampleIdentity| hitsounds.lane(lane).map_or_else(|| lane.clone(), |l| l.plays_as());
 
@@ -26,7 +38,8 @@ pub fn cue_list_filtered(
     for (moment_idx, m) in hitsounds.moments().iter().enumerate() {
         let sides = sides(place_x(hitsounds, m.place()));
         for lane in m.hits().filter(|l| audible(l) && !is_hit_muted(moment_idx, l)) {
-            cues.push(Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None).with_sides(sides));
+            let key = tag(moment_idx, lane);
+            cues.push((Cue::new(m.time(), plays(lane), gain(lane, m.hit_volume(lane)), None).with_sides(sides), key));
         }
     }
     for b in hitsounds.bodies() {
@@ -40,20 +53,20 @@ pub fn cue_list_filtered(
             }
             let ends: Vec<_> = parts.iter().skip(1).map(|(at, _)| *at).chain([b.end()]).collect();
             for ((start, sample), end) in parts.into_iter().zip(ends) {
-                cues.push(Cue::new(start, sample, gain(b.slide(), b.volume()), Some(end)));
+                cues.push((Cue::new(start, sample, gain(b.slide(), b.volume()), Some(end)), T::default()));
             }
         }
         let whistle = b.whistle_lane();
         if b.whistle() && audible(&whistle) {
-            cues.push(Cue::new(b.start(), plays(&whistle), gain(&whistle, b.volume()), Some(b.end())));
+            cues.push((Cue::new(b.start(), plays(&whistle), gain(&whistle, b.volume()), Some(b.end())), T::default()));
         }
         for (time, lane, volume) in b.tick_events() {
             if audible(lane) {
-                cues.push(Cue::new(time, plays(lane), gain(lane, volume), None));
+                cues.push((Cue::new(time, plays(lane), gain(lane, volume), None), T::default()));
             }
         }
     }
-    cues.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
+    cues.sort_by(|a, b| a.0.time().ms().total_cmp(&b.0.time().ms()));
     cues
 }
 

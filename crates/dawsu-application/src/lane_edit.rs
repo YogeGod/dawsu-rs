@@ -447,7 +447,7 @@ impl Application {
             }
             match doc.composer.history.steps().get(before_pos).copied() {
                 Some("Render VST3 drums") if doc.composer.history.can_redo() => doc.restore_render(next_key)?,
-                Some(crate::drum_view::LOAD_KIT) => {} // Already validated on the worker.
+                Some(crate::drum_view::LOAD_KIT | dawsu_editor_composer::Composer::TAIL_STEP) => {} // Already validated on the worker.
                 _ => {
                     doc.drum_history.remove(&next_key);
                 }

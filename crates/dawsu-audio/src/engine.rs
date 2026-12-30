@@ -117,6 +117,7 @@ pub struct AudioEngine {
     retired_fx_graphs: Mutex<SpscConsumer<Box<MixerFxGraph>, RETIRE_FX_CAPACITY>>,
     heard: Heard,
     telemetry: Arc<AudioTelemetry>,
+    history: Arc<crate::limiter_history::History>,
     spectrum_tap: Arc<SpectrumTap>,
     clock_slot: Arc<ClockSnapshotSlot>,
     pub errors: Arc<AtomicU64>,
@@ -178,6 +179,7 @@ impl AudioEngine {
                 retired_fx_graphs: Mutex::new(handles.retire_fx_rx),
                 heard: Heard::default(),
                 telemetry: handles.telemetry,
+                history: handles.history,
                 spectrum_tap: handles.spectrum_tap,
                 clock_slot: handles.clock_slot,
                 errors,
@@ -219,6 +221,7 @@ impl AudioEngine {
             retired_fx_graphs: Mutex::new(opened.payload.retire_fx_rx),
             heard: Heard::default(),
             telemetry,
+            history: opened.payload.history,
             spectrum_tap: opened.payload.spectrum_tap,
             clock_slot: opened.payload.clock_slot,
             errors,
@@ -329,6 +332,7 @@ impl AudioEngine {
             heard: Heard::default(),
             cmd_tx: Mutex::new(handles.cmd_tx),
             telemetry: handles.telemetry,
+            history: handles.history,
             spectrum_tap: handles.spectrum_tap,
             clock_slot: handles.clock_slot,
             errors,
@@ -554,6 +558,14 @@ impl AudioEngine {
         AudioTelemetryHandle(Arc::clone(&self.telemetry))
     }
 
+    pub fn measure_loop(&self) -> Option<crate::LimiterPass> {
+        if !self.is_stream_alive() {
+            return None;
+        }
+        let pass = self.history.request();
+        self.cmd_tx.lock().ok()?.try_push(Command::MeasureLoop(pass.id())).ok()?;
+        Some(pass)
+    }
     pub fn spectrum_tap(&self) -> Arc<SpectrumTap> {
         Arc::clone(&self.spectrum_tap)
     }

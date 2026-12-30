@@ -34,6 +34,8 @@ mod edit_dialogs;
 mod editor_screen;
 mod event_color;
 mod export;
+mod feedback;
+mod fill_accents;
 mod fit;
 mod folder_dnd;
 mod follow_ui;
@@ -43,8 +45,10 @@ mod header;
 mod hit_card;
 mod hit_motion;
 mod hit_paint;
+mod hit_tail;
 mod hs_labels;
 mod icon_data;
+mod init;
 mod input;
 mod inspector;
 mod inspector_chrome;
@@ -230,6 +234,7 @@ pub struct Native {
     key_bounce: bounce::KeyBounce,
     prefs: prefs::Prefs,
     start: start::Start,
+    feedback: feedback::Feedback,
     /// The zoom between the song list, the Overview and the editor.
     zoom: Option<zoom::Zoom>,
     quick: quick_start::QuickStart,
@@ -305,111 +310,6 @@ pub struct Native {
 }
 
 impl Native {
-    fn new(#[allow(unused_mut)] mut app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
-        #[allow(unused_mut)]
-        let mut prefs = prefs::Prefs::default();
-        #[cfg(not(test))]
-        {
-            if app.preferences().auto_check_updates {
-                prefs.start_update_check(&update_state, true);
-            }
-            // Load the saved Map Preview skin's playback-only hitsounds in production only so
-            // headless smoke_tests remain isolated from %LOCALAPPDATA% and osu.Game.Resources.dll.
-            app.set_preview_skin_audio(skin::read_pick());
-        }
-        let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
-        let sizes = panel_sizes::PanelSizes::read(app.data_root());
-        Self {
-            app,
-            view: timeline::View { song_height, sizes, ..timeline::View::default() },
-            lanes: timeline::Lanes::default(),
-            song: timeline::Song::default(),
-            rows_for: None,
-            song_generation: 0,
-            transport: transport::Transport::default(),
-            follow: follow_ui::FollowState::default(),
-            token: None,
-            inspector: inspector::Inspector::default(),
-            scene: None,
-            palette: palette::Palette::default(),
-            browser: browser::Browser::default(),
-            drums: dawsu_application::drum_view::DrumView::for_editor(),
-            drum_view: None,
-            drum_rev: 0,
-            drum_ui: drums::DrumUi::default(),
-            auto_opened_drum_picker_for: None,
-            keys_mode: false,
-            roll: roll::Roll::default(),
-            roll_for: None,
-            mixer: mixer::Mixer::default(),
-            mixer_rect: None,
-            prompt_open: false,
-            prompt_cache: prompts::PromptCache::default(),
-            tool_picker: None,
-            color_popover: color_popover::ColorPopoverState::default(),
-            slider_popover: slider_popover::SliderPopoverState::default(),
-            folder_menu: folder_dnd::FolderMenuState::default(),
-            export: export::Export::default(),
-            stem_window: stems::StemWindow::default(),
-            kit_bounce: bounce::KitBounce::default(),
-            key_bounce: bounce::KeyBounce::default(),
-            prefs,
-            start: start::Start::default(),
-            zoom: None,
-            // Test builds never auto-open the first-run tour: its "done" marker is in the real
-            // %LOCALAPPDATA%, so on a fresh machine (the release CI runner) it covered the editor
-            // and swallowed the headless tests' clicks and drags.
-            #[cfg(not(test))]
-            quick: quick_start::QuickStart::default(),
-            #[cfg(test)]
-            quick: quick_start::QuickStart::without_auto_open(),
-            closing: closing::Closing::default(),
-            drum_vst: drum_vst::DrumVstWindow::default(),
-            revert: revert::Revert::default(),
-            zones: workspace_zones::ZoneRects::default(),
-            ribbon: diagnostics::Ribbon::default(),
-            map_preview: true,
-            preview_window: false,
-            preview: preview::Preview::default(),
-            midi_import: midi_import::MidiImport::default(),
-            lane_options: popovers::LaneOptions::default(),
-            shared_base: shared_base::SharedBase::default(),
-            toasts: toasts::Stack::default(),
-            add_lane: add_lane::AddLane::default(),
-            lane_menu: lane_menu::LaneMenu::default(),
-            bulk_delete: None,
-            copy: copy_dialog::CopyDialog::default(),
-            generate: prompts::GenerateDialog::default(),
-            export_osz: prompts::ExportOszDialog::default(),
-            time_sig: time_sig::TimeSignatures::default(),
-            edit_dialog: edit_dialogs::EditDialog::default(),
-            quasimode: quasimode::Quasimode::default(),
-            keys_quasimode: quasimode::Quasimode::default(),
-            stroke: false,
-            musical_typing: false,
-            writes: announce::Seen::default(),
-            playback_start: dawsu_application::presentation::PlaybackStart::default(),
-            sound_sets: sound_sets::SoundSets::default(),
-            update_state,
-            strip_matched: std::collections::HashMap::new(),
-            strip_leniency: shared_base::DEFAULT_LENIENCY_MS,
-            selection_stamp: None,
-            last_zoom: initial_zoom,
-            osu_link_rx: None,
-            debug_drawer: debug_drawer::DebugDrawer::default(),
-            sample_editor_ui: sample_editor::SampleEditorUiState::default(),
-            overview: overview_screen::State::default(),
-            #[cfg(test)]
-            open_map_dialog_requests: 0,
-            #[cfg(test)]
-            import_osz_dialog_requests: 0,
-            #[cfg(test)]
-            open_keysound_dialog_requests: 0,
-            #[cfg(test)]
-            attach_stem_dialog_requests: 0,
-        }
-    }
-
     pub(crate) fn pick_and_attach_drum_stem(&mut self) {
         #[cfg(test)]
         {
@@ -476,7 +376,8 @@ impl Native {
             self.overview.arm_origin();
         }
         self.roll.poll_background(&ctx, &mut self.app);
-        let closing = closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
+        let closing = self.feedback.before_close(&ctx, &self.app, &mut self.closing)
+            || closing::guard(&ctx, &mut self.app, &mut self.closing, &self.update_state, &mut self.prefs.update_armed);
         project_title::update(&ctx, &self.app);
         let path = self.app.document().map(|d| d.path.clone());
         perf_probe::probe_end!(other_jobs);
@@ -615,8 +516,9 @@ impl Native {
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
             || self.quick.is_open()
+            || self.start.copies.open
             || closing;
-        let other_modal = blocking_dialog || self.prompt_open;
+        let other_modal = blocking_dialog || self.prompt_open || self.inspector.selection.performance.open();
         // A popup or the field losing focus owns Escape before the overlay and editor shortcuts.
         let text_focus = egui::Id::unique("editor-text-focus");
         let widget_escape = ctx.input(|i| i.key_pressed(egui::Key::Escape))
@@ -1047,7 +949,9 @@ impl Native {
                                 let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
                                 let flex_left = ui.cursor().left();
                                 perf_probe::probe!(segment = "map_chip");
-                                header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                                self.feedback.button(ui, chip_max);
+                                let title_width = chip_max - (ui.cursor().left() - flex_left);
+                                header::map_chip(ui, &mut self.app, self.scene.as_ref(), title_width.max(0.));
                                 perf_probe::probe_end!(segment);
                                 open_palette_from_bar = top_bar::search_button(ui, search_mode);
                                 flex_w = ui.cursor().left() - flex_left;
@@ -1329,6 +1233,7 @@ impl Native {
         }
         perf_probe::probe_end!(windows);
         perf_probe::probe!(drum_windows = "drum_windows");
+        self.inspector.selection.performance.show(&ctx, &mut self.app, &self.drums, blocking_dialog || self.prompt_open || self.palette.is_open());
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
         export::window(&ctx, &mut self.app, &mut self.export, &self.lanes);
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
@@ -1389,12 +1294,17 @@ impl Native {
             }
         }
         browser::window::show_viewport(&ctx, &mut self.app, self.scene.as_ref(), &mut self.browser);
+        if self.start.copies.show(&ctx, &mut self.app, self.browser.find_uses.take()) {
+            self.start.home = false;
+            self.overview.screen = overview_screen::Screen::Editor;
+        }
         self.assign_dropped_drum_lanes();
         if !self.shared_base.modal()
             && let Some(result) = self.app.take_shared_base_apply_all_result()
         {
             toasts::show(shared_base::apply_all_toast(result));
         }
+        self.feedback_frame(&ctx, other_modal);
         self.toasts.ui(&ctx);
         strip::delete::window(&ctx, &mut self.app, &mut self.drums);
         revert::window(&ctx, &mut self.app, &mut self.revert);

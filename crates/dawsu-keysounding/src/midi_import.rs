@@ -44,6 +44,7 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
         for note in &track.notes {
             let ch = note.channel & 0x0F;
             grouped.entry((track.index, ch)).or_default().push(KeysoundNote {
+                voice_id: None,
                 start_ms: note.start_ms,
                 end_ms: note.end_ms.max(note.start_ms),
                 pitch: note.pitch.min(127),

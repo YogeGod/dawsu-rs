@@ -377,6 +377,15 @@ pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addi
     set_skin_volume(hits, id, vol, kept);
 }
 
+/// Whether [`enforce_default_moment`] would leave the hits of moment `id` as they are.
+pub(crate) fn keeps_default_rules(hits: &Hitsounds, id: MomentId) -> bool {
+    let moment = hits.moment(id);
+    let Some(volume) = moment.hits().find(|lane| is_default_skin_lane(hits, lane)).map(|lane| moment.hit_volume(lane)) else { return true };
+    let mut kept = hits.clone();
+    enforce_default_moment(&mut kept, id, None, volume);
+    kept.moment(id).plays_like(moment)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

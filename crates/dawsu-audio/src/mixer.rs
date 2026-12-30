@@ -222,6 +222,7 @@ pub struct Mixer {
     cue_index: CueIndex,
     next_cue: usize,
     indexed: bool,
+    pub(crate) observer: crate::limiter_history::Observer,
     limiter: MasterLimiter,
     pub(crate) stretcher: SongStretcher,
     pub(crate) live_source: Option<Box<dyn LiveAudioSource>>,
@@ -238,6 +239,21 @@ pub struct Mixer {
 }
 
 impl Mixer {
+    pub(crate) fn arm_limiter(&mut self, id: u64) {
+        let valid = self.playing
+            && self.limiter_enabled
+            && self.voices.is_empty()
+            && self.listen.is_none()
+            && self.cycle.is_some_and(|(l, r)| l < r && l.is_finite() && r.is_finite());
+        self.observer.arm(id, self.cycle_wraps, valid);
+        if valid && let Some((l, r)) = self.cycle {
+            self.observer.set_range(l, r);
+        }
+        if self.cycle.is_some_and(|(l, _)| (l - self.position_ms).abs() >= 0.0001) {
+            self.observer.wait_for_left();
+        }
+    }
+
     pub(crate) const LIVE_BLOCK_FRAMES: usize = 512;
 
     pub fn new(sample_rate: u32) -> Self {
@@ -264,6 +280,7 @@ impl Mixer {
             cue_index: CueIndex::default(),
             next_cue: 0,
             indexed: false,
+            observer: crate::limiter_history::Observer::new(sample_rate),
             limiter: MasterLimiter::new(sample_rate),
             stretcher: SongStretcher::new(sample_rate),
             live_source: None,
@@ -480,6 +497,7 @@ impl Mixer {
                         }
                         if self.limiter_enabled {
                             self.limiter.process_frame(frame);
+                            self.observer.observe(block_pos_ms + frame_idx as f64 * ms_per_frame, self.limiter.gain);
                         } else {
                             for value in frame.iter_mut() {
                                 *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
@@ -511,6 +529,7 @@ impl Mixer {
                 }
                 if self.limiter_enabled {
                     self.limiter.process_frame(frame);
+                    self.observer.observe(self.position_ms, self.limiter.gain);
                 } else {
                     for value in frame.iter_mut() {
                         *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };

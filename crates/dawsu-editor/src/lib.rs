@@ -10,6 +10,7 @@ pub mod commands;
 pub mod editing_commands;
 pub mod history;
 pub mod keys;
+pub mod modding;
 pub(crate) mod paint;
 pub mod selection;
 pub mod tempo;

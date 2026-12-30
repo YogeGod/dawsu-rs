@@ -85,7 +85,8 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
         // ComboBox::width is a minimum. Give long folder names a real truncation boundary.
         ui.allocate_ui(egui::vec2(loc_w, 24.0), |ui| {
             let label = RichText::new(loc_label).size(11.5).color(p.text);
-            crate::controls::combo("media-location").width(loc_w).truncate().selected_text(label).show_ui(ui, menu);
+            let combo = crate::controls::combo("media-location").width(loc_w).truncate().selected_text(label).show_ui(ui, menu);
+            ui.ctx().accesskit_node_builder(combo.response.id, |node| node.set_label("Sample location"));
         });
 
         if let Some(next) = switch_location
@@ -327,13 +328,10 @@ mod tests {
         let app = Application::headless_with_projects(data.clone());
         let pool = MediaPoolCache::new(data.join("media-pool"));
         let fingerprints = SampleFingerprintCache::new(data.join("sample-fingerprints"));
-        // The location ComboBox has no accessible name of its own (filed as a finding, not this
-        // test's subject): skip kittest's accessibility check in this small harness.
         let mut harness = Harness::builder()
             .with_size(egui::vec2(320.0, 400.0))
             .with_step_dt(1.0 / 60.0)
             .allow_missing_glyphs()
-            .with_accessibility_check(false)
             .build_ui_state(|ui, (app, browser): &mut (Application, Browser)| show_top_bar(ui, app, browser, &pool, &fingerprints), (app, Browser::default()));
         harness.run();
         harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Mapset Folder")).click();

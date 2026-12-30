@@ -8,6 +8,9 @@ use dawsu_hitsounding::{MomentId, Place};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
+mod parts;
+pub use parts::SliderPart;
+
 static EMPTY_SONG_SELECTION: LazyLock<BTreeSet<usize>> = LazyLock::new(BTreeSet::new);
 
 /// Tracks which beatmap hit objects (by `OsuFile::hit_objects()` index) are currently selected
@@ -17,6 +20,8 @@ pub struct SongObjectSelection {
     doc_gen: u64,
     selected: BTreeSet<usize>,
     anchor: Option<usize>,
+    /// The node of the one selected slider that is being stepped through (`parts`).
+    part: Option<parts::Cursor>,
 }
 
 impl SongObjectSelection {
@@ -24,6 +29,7 @@ impl SongObjectSelection {
         let had = !self.selected.is_empty() || self.anchor.is_some();
         self.selected.clear();
         self.anchor = None;
+        self.part = None;
         had
     }
 
@@ -32,6 +38,7 @@ impl SongObjectSelection {
             self.doc_gen = doc_gen;
             self.selected.clear();
             self.anchor = None;
+            self.part = None;
         }
     }
 }
@@ -79,6 +86,7 @@ impl Application {
         {
             doc.composer.selected.clear();
         }
+        self.editor_view.song_object_selection.part = None;
         self.editor_view.song_object_selection.anchor = filtered.iter().next_back().copied();
         self.editor_view.song_object_selection.selected = filtered;
         self.bump_view_revision();
@@ -101,6 +109,7 @@ impl Application {
             t
         };
         self.editor_view.song_object_selection.sync_doc(doc_gen);
+        self.editor_view.song_object_selection.part = None;
         if shift {
             if !self.editor_view.song_object_selection.selected.remove(&object_index) {
                 self.editor_view.song_object_selection.selected.insert(object_index);
@@ -147,6 +156,7 @@ impl Application {
             doc.composer.selected.clear();
             t
         };
+        self.editor_view.song_object_selection.part = None;
         if !extend {
             self.editor_view.song_object_selection.selected.clear();
         }
@@ -162,6 +172,7 @@ impl Application {
     /// Matches osu! editor multi-select rules: if every matched moment already has the addition,
     /// it is removed from all of them; otherwise it is added to every matched moment missing it
     /// (respecting `default_hitsound_mode`, active sample set, and auditioning when enabled).
+    /// While a slider is stepped through (`slider_part`), only that part changes.
     pub fn toggle_song_objects_addition(&mut self, addition: Hitsound) -> bool {
         if self.jobs.busy || self.is_stroke_open() || !matches!(addition, Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap) {
             return false;
@@ -177,13 +188,14 @@ impl Application {
             let Some(doc) = self.doc_session.document.as_ref() else {
                 return false;
             };
-            let hit_objects = doc.file.hit_objects();
+            let hit_objects = doc.file.hit_objects_shared();
             let selected_lines: BTreeSet<_> =
                 self.editor_view.song_object_selection.selected.iter().filter_map(|&idx| hit_objects.get(idx).map(|o| o.line())).collect();
             if selected_lines.is_empty() {
                 return false;
             }
             let hits = doc.composer.hitsounds();
+            let part = self.editor_view.song_object_selection.part.as_ref();
             let moments: Vec<usize> = hits
                 .moments()
                 .iter()
@@ -193,7 +205,8 @@ impl Application {
                         Place::Circle(o) | Place::SliderNode { object: o, .. } | Place::SpinnerEnd(o) => o,
                         Place::NoObject => return None,
                     };
-                    selected_lines.contains(&obj.line()).then_some(idx)
+                    let on_part = part.is_none_or(|on| matches!(moment.place(), Place::SliderNode { node, .. } if node == on.node));
+                    (on_part && selected_lines.contains(&obj.line())).then_some(idx)
                 })
                 .collect();
             if moments.is_empty() {
