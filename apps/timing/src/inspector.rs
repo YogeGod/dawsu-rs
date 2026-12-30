@@ -288,7 +288,11 @@ impl TimingApp {
                 self.session.edit(Edit::Meter { at_ms, meter, scope });
                 self.meter = None;
             }
-            if ui.add_sized([w, 24.], Button::new("Accents")).on_hover_text("Local time signature and click accents").clicked() {
+            if ui
+                .add_enabled(self.picker.is_none() && self.preview.is_none(), Button::new("Accents").min_size(egui::vec2(w, 24.)))
+                .on_hover_text("Local time signature and click accents")
+                .clicked()
+            {
                 self.open_meter();
             }
         });

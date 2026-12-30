@@ -378,7 +378,7 @@ fn old_empty_draft_gets_the_detected_grid_even_after_an_earlier_flush() {
     until(&mut s, |s| s.song.is_some());
     s.cancel();
     let key = s.song.as_ref().unwrap().source.map_key.clone();
-    let blank = Entry { track: Default::default(), sheet: Sheet::new(vec![]), baseline: vec![], shift_ms: 18. };
+    let blank = Entry { click_setup: Default::default(), track: Default::default(), sheet: Sheet::new(vec![]), baseline: vec![], shift_ms: 18. };
     s.store = Some(Arc::new(s.store.as_ref().unwrap().save(key.clone(), blank).unwrap()));
     s.open(path);
     until(&mut s, |s| !s.opening());

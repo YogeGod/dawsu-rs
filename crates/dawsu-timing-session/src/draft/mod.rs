@@ -1,6 +1,6 @@
 //! A lease survives until the last writer has returned. A disk change is never
 //! resolved by accepting whichever sheet happened to finish saving last.
-use crate::{DEFAULT_SHIFT_MS, Line, MeterTrack, Sheet};
+use crate::{ClickSetup, DEFAULT_SHIFT_MS, Line, MeterTrack, Sheet};
 use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,6 +17,8 @@ pub(super) struct Entry {
     pub sheet: Sheet,
     #[serde(default, skip_serializing_if = "MeterTrack::is_empty")]
     pub track: MeterTrack,
+    #[serde(default, skip_serializing_if = "ClickSetup::is_default")]
+    pub click_setup: ClickSetup,
     pub baseline: Vec<Line>,
     pub shift_ms: f64,
 }
@@ -149,6 +151,7 @@ impl Store {
                 for entry in book.entries.values() {
                     entry.sheet.validate()?;
                     entry.track.validate()?;
+                    entry.click_setup.validate()?;
                     if !valid_shift(entry.shift_ms) {
                         return Err("The draft has an invalid shift.".into());
                     }
@@ -166,6 +169,7 @@ impl Store {
     pub fn save(&self, key: String, entry: Entry) -> Result<Self, String> {
         entry.sheet.validate()?;
         entry.track.validate()?;
+        entry.click_setup.validate()?;
         if !valid_shift(entry.shift_ms) {
             return Err("Invalid shift.".into());
         }
@@ -228,7 +232,13 @@ mod tests {
         let hash = "a".repeat(64);
         let book = Store::open(&root, &hash).unwrap();
         assert!(Store::open(&root, &hash).is_err());
-        let a = Entry { track: Default::default(), sheet: Sheet::new(vec![Line::new(500.125, 60000. / 137., 4)]), baseline: vec![], shift_ms: 22. };
+        let a = Entry {
+            click_setup: Default::default(),
+            track: Default::default(),
+            sheet: Sheet::new(vec![Line::new(500.125, 60000. / 137., 4)]),
+            baseline: vec![],
+            shift_ms: 22.,
+        };
         let b = Entry { shift_ms: 15., ..a.clone() };
         let first = book.save("song".into(), a.clone()).unwrap();
         let second = first.save("folder".into(), b.clone()).unwrap();

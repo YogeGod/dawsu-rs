@@ -26,6 +26,12 @@ pub(super) struct Transport {
     gains: (f32, f32),
 }
 
+impl Transport {
+    pub(super) fn preview_song_gain(&self, click_only: bool) -> f32 {
+        if click_only { 0. } else { self.gains.0 }
+    }
+}
+
 impl Session {
     pub fn start_retime(&mut self, range: Option<(f64, f64)>, focus: Focus) -> Result<(), String> {
         self.stop_meter_preview();
@@ -101,7 +107,7 @@ impl Session {
             let sheet = self.proposal(method)?;
             let beats = sheet.beats(doc.duration_ms);
             let clicks = (!doc.track.is_empty()).then(|| MeterPlan::project(&doc.track, &sheet.lines, &beats, doc.duration_ms).clicks);
-            self.player.set_counted_beats(&beats, clicks);
+            self.player.set_click_track(&beats, clicks, doc.click_setup);
         } else {
             doc.sync_clicks(&mut self.player);
         }

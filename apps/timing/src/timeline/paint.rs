@@ -8,6 +8,13 @@ use std::collections::HashMap;
 
 use crate::theme::{ACCENT_INK, AMBER as GOLD, BG, BORDER, CYAN, DIM, INK as WHITE, MAJOR, PANEL, RADIUS_MARK, RED, TEAL, VIOLET, semibold};
 
+impl Row {
+    // Zoom bisection can put a split just shy of the bar or meter change.
+    fn label_ms(self) -> f64 {
+        self.start + 1e-5
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Span {
     start: f64,
@@ -370,12 +377,12 @@ impl Timeline {
         });
         let clear = |x: f32, radius: f32| scope.is_none_or(|r| x + radius < r.left() || x - radius > r.right());
         let counted = !doc.count.bars.is_empty();
-        let local = |i: usize| doc.count.bar_at(self.grid.row(i).start.max(0.));
+        let local = |i: usize| doc.count.bar_at(self.grid.row(i).label_ms().max(0.));
         let bar_number = |i: usize| {
             if let Some(bar) = local(i) {
                 return bar.number.to_string();
             }
-            doc.beat_at(self.grid.row(i).start + 1e-5).map_or_else(|| (i + 1).to_string(), |b| b.bar.to_string())
+            doc.beat_at(self.grid.row(i).label_ms()).map_or_else(|| (i + 1).to_string(), |b| b.bar.to_string())
         };
         let scale = p.text(pos2(area.rect.left() + 12., ruler_y), Align2::LEFT_CENTER, format!("{}x", self.grid.scale), FontId::monospace(11.), CYAN);
         let zoomed = self.grid.scale > 1;
@@ -437,7 +444,7 @@ impl Timeline {
             let x = |t| x_at(lane, row, t);
             let mut signal = lane.shrink2(vec2(0., 1.));
             signal.max.y -= tick_strip;
-            let signature = local(i).filter(|_| doc.track.at(row.start.max(0.)).is_some());
+            let signature = local(i).filter(|_| doc.track.at(row.label_ms().max(0.)).is_some());
             if signature.is_some() {
                 signal.min.y += 5.;
             }

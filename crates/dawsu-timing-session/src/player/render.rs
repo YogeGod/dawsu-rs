@@ -89,21 +89,16 @@ impl LiveAudioSource for Crossfade {
     }
 }
 
-fn tick(hz: f32) -> Arc<AudioClip> {
-    let samples = (0..960)
-        .map(|i| {
-            let t = i as f32 / 48000.;
-            0.55 * (std::f32::consts::TAU * hz * t).cos() * (-280. * t).exp() * (1. - t * 50.)
-        })
-        .collect();
-    Arc::new(AudioClip { samples, channels: 1, sample_rate: 48000 })
+fn classic(level: u8) -> Arc<AudioClip> {
+    crate::click_sound::sample(Default::default(), level)
 }
+
 pub(super) fn clicks(beats: &[Beat], duration: f64, gain: f32, sides: [f32; 2]) -> Vec<ScheduledSound> {
     if gain == 0. || beats.is_empty() {
         return Vec::new();
     }
-    let bar = tick(1760.);
-    let beat = tick(1100.);
+    let bar = classic(4);
+    let beat = classic(2);
     beats
         .iter()
         .filter(|b| (0.0..duration).contains(&b.time_ms))
@@ -119,6 +114,9 @@ pub(super) fn clicks(beats: &[Beat], duration: f64, gain: f32, sides: [f32; 2]) 
 }
 
 pub(super) fn schedule(state: &State) -> Vec<ScheduledSound> {
+    if !state.setup.is_default() {
+        return super::sounds::schedule(state);
+    }
     match &state.clicks {
         Some(plan) => counted_clicks(plan, state.duration(), state.gains.1, [1.; 2]),
         None => clicks(&state.beats, state.duration(), state.gains.1, [1.; 2]),
@@ -129,7 +127,7 @@ pub(super) fn counted_clicks(clicks: &[ClickCue], duration: f64, gain: f32, side
     if !gain.is_finite() || gain <= 0. || clicks.is_empty() {
         return Vec::new();
     }
-    let voices = [(tick(800.), 0.24), (tick(1100.), 0.43), (tick(1400.), 0.67), (tick(1760.), 1.)];
+    let voices = [(classic(1), 0.24), (classic(2), 0.43), (classic(3), 0.67), (classic(4), 1.)];
     let mut previous = 0f64;
     let mut envelope = 0f32;
     clicks
@@ -139,7 +137,7 @@ pub(super) fn counted_clicks(clicks: &[ClickCue], duration: f64, gain: f32, side
             let (clip, level) = &voices[usize::from(c.level - 1)];
             // Even /32 at 600 BPM leaves 12.5 ms between attacks. Explicit
             // section changes can be closer. Bound their overlapping tick tails
-            // by the exponential in tick(), ignoring its extra linear fade.
+            // by the Classic exponential envelope, ignoring its extra linear fade.
             let gap = (c.time_ms - previous).max(0.) as f32;
             envelope = if gap >= 20. { 0. } else { envelope * (-0.28 * gap).exp() };
             previous = c.time_ms;

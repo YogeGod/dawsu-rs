@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod conversion;
-pub use conversion::{MeterExport, export_lines};
+pub use conversion::{MeterExport, export_file_lines, export_lines};
 #[cfg(test)]
 mod tests;
 

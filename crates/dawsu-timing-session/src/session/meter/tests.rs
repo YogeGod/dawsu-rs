@@ -12,6 +12,57 @@ fn demo() -> Session {
 }
 
 #[test]
+fn click_only_switches_live_without_restarting_or_changing_the_draft() {
+    let mut s = demo();
+    s.seek(1100.);
+    s.loop_bar(true);
+    s.player.set_gains(0.37, 0.81);
+    let before = s.snapshot();
+    s.set_preview_click_only(true);
+    assert_eq!(s.player.gains(), (0.37, 0.81));
+    assert!(!s.player.is_playing());
+    s.preview_meter_mix(&custom(), muted_kit(), 3000., true).unwrap();
+    assert_eq!(s.player.gains(), (0., 0.81));
+    s.player.seek(2810.);
+    let clock = s.player.tap_clock();
+    for (solo, gain) in [(false, 0.37), (true, 0.)] {
+        s.set_preview_click_only(solo);
+        assert_eq!(s.player.gains(), (gain, 0.81));
+        assert_eq!(s.player.tap_clock(), clock);
+        assert_eq!(s.player.position_ms(), 2810.);
+        assert_eq!(s.loop_range(), Some((2250., 4000.)));
+    }
+    s.stop_meter_preview();
+    assert_eq!(s.player.gains(), (0.37, 0.81));
+    assert_eq!(s.player.position_ms(), 1100.);
+    assert_eq!(s.loop_range(), Some((500., 2500.)));
+    assert!(!s.player.is_playing());
+    assert_eq!(s.snapshot(), before);
+}
+
+#[test]
+fn solo_retry_uses_original_mix_and_restores_muted_cue_on_error_or_apply() {
+    let mut s = demo();
+    s.seek(900.);
+    s.player.set_gains(0.42, 0.);
+    s.player.play(true);
+    s.preview_meter_mix(&custom(), muted_kit(), 3000., true).unwrap();
+    assert_eq!(s.player.gains(), (0., 0.65));
+    s.preview_meter(&custom(), 3000.).unwrap();
+    assert_eq!(s.player.gains(), (0.42, 0.65));
+    s.set_preview_click_only(true);
+    assert!(s.preview_meter_mix(&custom(), muted_kit(), f64::NAN, true).is_err());
+    assert_eq!(s.player.gains(), (0.42, 0.));
+    assert_eq!(s.player.position_ms(), 900.);
+    assert!(s.player.is_playing() && !s.previewing_meter());
+    s.preview_meter_mix(&custom(), muted_kit(), 3000., true).unwrap();
+    s.set_meter_and_sound(custom(), muted_kit()).unwrap();
+    assert_eq!(s.player.gains(), (0.42, 0.));
+    assert_eq!(s.player.position_ms(), 900.);
+    assert!(s.player.is_playing() && !s.previewing_meter());
+}
+
+#[test]
 fn local_meter_loops_and_converts_only_on_request() {
     let mut s = demo();
     s.seek(501.);
@@ -251,4 +302,88 @@ fn a_precise_seek_after_a_drag_cancels_cursor_following() {
     s.seek(6500.);
     s.redo();
     assert_eq!(s.player.position_ms(), 6500.);
+}
+
+fn muted_kit() -> ClickSetup {
+    let mut setup = ClickSetup::preset(ClickKit::Oak);
+    setup.slots[1] = ClickSlot { kit: ClickKit::Hat, pitch: -6, volume: 0 };
+    setup
+}
+
+#[test]
+fn sound_and_pattern_share_one_edit_without_affecting_map_output() {
+    let mut s = demo();
+    let original = s.snapshot().unwrap();
+    let text = s.timing_text().unwrap();
+    let json = serde_json::to_value(&original).unwrap();
+    assert!(json.get("click_setup").is_none());
+    assert_eq!(serde_json::from_value::<Entry>(json).unwrap(), original);
+    s.set_meter_and_sound(custom(), muted_kit()).unwrap();
+    s.set_meter_and_sound(custom(), muted_kit()).unwrap();
+    assert_eq!(s.timing_text().unwrap(), text);
+    s.undo();
+    assert_eq!(s.snapshot().unwrap(), original);
+    assert!(!s.can_undo());
+    s.redo();
+    assert_eq!(s.snapshot().unwrap().click_setup, muted_kit());
+    s.set_meter_track(MeterTrack::default()).unwrap();
+    assert_eq!(s.snapshot().unwrap().click_setup, muted_kit());
+}
+
+#[test]
+fn waiting_sound_only_survives_reopen_and_automatic_timing() {
+    let root = folder();
+    let mut s = open_waiting(root.clone());
+    s.set_meter_and_sound(MeterTrack::default(), muted_kit()).unwrap();
+    assert!(s.auto_apply);
+    s.flush().unwrap();
+    drop(s);
+    let mut s = open_waiting(root);
+    assert_eq!(s.snapshot().unwrap().click_setup, muted_kit());
+    assert!(!s.saving());
+    s.set_meter_and_sound(MeterTrack::default(), ClickSetup::default()).unwrap();
+    let lines = vec![Line::new(500., 500., 4)];
+    s.analyzed(Analysis { lines: lines.clone(), ..Default::default() });
+    s.undo();
+    assert_eq!(s.snapshot().unwrap().sheet.lines, lines);
+    assert_eq!(s.snapshot().unwrap().click_setup, muted_kit());
+}
+
+#[test]
+fn timed_analysis_keeps_sound_preview_and_invalid_retry_restores_transport() {
+    let mut s = demo();
+    s.seek(700.);
+    s.player.set_gains(0.25, 0.);
+    let rev = s.song.as_ref().unwrap().revision;
+    let bare = MeterTrack::default();
+    s.preview_meter_with_sound(&bare, muted_kit(), 3000.).unwrap();
+    let range = s.loop_range();
+    let position = s.player.position_ms();
+    s.analyzed(Analysis::default());
+    let doc = s.song.as_ref().unwrap();
+    assert!(doc.revision > rev && doc.analysis.attacks.is_empty());
+    assert!(s.previewing_meter() && s.player.is_playing());
+    assert_eq!(s.loop_range(), range);
+    assert_eq!(s.player.position_ms(), position);
+    let mut bad = muted_kit();
+    bad.slots[0].volume = 101;
+    assert!(s.preview_meter_with_sound(&bare, bad, 4000.).is_err());
+    assert!(!s.previewing_meter() && !s.player.is_playing());
+    assert_eq!(s.loop_range(), None);
+    assert_eq!(s.player.position_ms(), 700.);
+    assert_eq!(s.player.gains(), (0.25, 0.));
+    assert!(s.set_meter_and_sound(custom(), bad).is_err());
+    assert!(!s.can_undo());
+    let mut entry = s.snapshot().unwrap();
+    assert!(entry.click_setup.is_default());
+    entry.click_setup = bad;
+    let hash = "a".repeat(64);
+    let store = Store::open(&s.root, &hash).unwrap();
+    assert!(store.save("song".into(), entry.clone()).is_err());
+    drop(store);
+    let book = serde_json::json!({"version":1,"audio_hash":hash,"entries":{"song":entry}});
+    let path = s.root.join("timing").join(format!("{hash}.json"));
+    std::fs::write(&path, book.to_string()).unwrap();
+    assert!(Store::open(&s.root, &hash).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), book.to_string());
 }

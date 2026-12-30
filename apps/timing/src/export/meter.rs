@@ -74,6 +74,10 @@ pub(super) struct Pair {
     pub(super) split: Option<f64>,
 }
 
+pub(super) fn bar_start_label(sound_ms: Option<f64>) -> String {
+    sound_ms.map_or_else(|| "No second bar".into(), |ms| format!("Bar 2 starts at {ms:.2} ms"))
+}
+
 impl Pair {
     pub(super) fn local(d: &Document) -> Option<Self> {
         let bars = &d.count.bars;
@@ -113,7 +117,7 @@ impl Pair {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.), egui::Sense::hover());
         let p = ui.painter();
         let left = r.left() + 66.;
-        let right = r.right() - 150.;
+        let right = r.right() - 240.;
         let x = |ms| left + (right - left) * ((ms - self.start) / (self.end - self.start)) as f32;
         for (row, name, middle, labels, color) in [(0., "Local", self.local, ["7/8", "7/8"], VIOLET), (1., "Export", self.split, ["3/4", "4/4"], CYAN)] {
             let y = r.top() + 11. + row * 23.;
@@ -131,7 +135,7 @@ impl Pair {
                 }
             }
             p.vline(right, (y - 10.)..=(y + 10.), (1., color));
-            let time = middle.map_or_else(|| "No middle barline".into(), |ms| format!("{ms:.2} ms"));
+            let time = bar_start_label(middle);
             p.text(pos2(r.right(), y), Align2::RIGHT_CENTER, time, FontId::monospace(12.), color);
         }
     }

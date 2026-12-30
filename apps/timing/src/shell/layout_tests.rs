@@ -2,6 +2,190 @@ use super::*;
 use egui_kittest::{Harness, kittest::Queryable};
 
 #[test]
+fn click_sounds_fits_beside_accents_and_opens_by_button_or_shift_m() {
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1000., 1.5), (1120., 1.25), (1260., 1.5), (1400., 1.)] {
+        let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-sound-toolbar"));
+        session.demo();
+        let mut h = Harness::builder()
+            .with_size([width, 600.])
+            .with_pixels_per_point(scale)
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), TimingApp::new(session));
+        h.run();
+        let row = ["Click volume", "Time signature and accents", "Click sounds", "Tap  T", "Waveform zoom"].map(|s| h.get_by_label(s).rect());
+        for pair in row.windows(2) {
+            assert!(pair[0].right() <= pair[1].left() && (pair[0].center().y - pair[1].center().y).abs() < 2., "{width} {scale} {row:?}");
+        }
+        assert!(row[4].right() <= width - 12., "{width} {scale} {row:?}");
+        if width == 1000. {
+            h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::M);
+            h.run();
+            assert!(h.state().meter_editor.is_none());
+            if scale == 1. {
+                h.get_by_label("Click sounds").click();
+            } else {
+                h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::M);
+            }
+            h.run();
+            assert!(h.state().meter_editor.is_some());
+            assert!(h.get_by_label("Audition Strong").rect().bottom() <= 600.);
+            assert!(!h.state().session.player.is_playing());
+        }
+    }
+}
+
+#[test]
+fn beat_one_starts_an_empty_grid_even_when_snap_is_on() {
+    for keyboard in [false, true] {
+        let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-first-snap"));
+        session.demo();
+        let doc = session.song.as_mut().unwrap();
+        doc.sheet.lines.clear();
+        doc.sheet.marks.clear();
+        doc.beats.clear();
+        session.seek(713.);
+        let mut app = TimingApp::new(session);
+        app.timeline.snap_enabled = true;
+        let mut h =
+            Harness::builder().with_size([1000., 600.]).with_context_setup(crate::theme::apply).build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), app);
+        h.run();
+        if keyboard {
+            h.key_press(egui::Key::Num1);
+        } else {
+            h.get_by_label("Beat 1 is here").click();
+        }
+        h.run();
+        assert!(h.state().timeline.snap_enabled);
+        let session = &h.state().session;
+        assert!(session.error.is_none(), "{:?}", session.error);
+        let sheet = &session.song.as_ref().unwrap().sheet;
+        assert_eq!(sheet.lines.len(), 1);
+        assert_eq!(sheet.lines[0].time_ms, 713.);
+        assert_eq!(sheet.marks[0].time_ms, 713.);
+    }
+}
+
+#[test]
+fn pending_picker_blocks_accents_and_click_sounds() {
+    use egui_kittest::kittest::NodeT;
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-picker-accents"));
+    session.demo();
+    let mut app = TimingApp::new(session);
+    let (_sender, receiver) = mpsc::channel();
+    app.picker = Some(receiver);
+    let mut h =
+        Harness::builder().with_size([1440., 1000.]).with_context_setup(crate::theme::apply).build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), app);
+    h.run();
+    for label in ["Accents", "Click sounds"] {
+        assert!(h.get_by_label(label).accesskit_node().is_disabled());
+    }
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::M);
+    h.run();
+    assert!(h.state().meter_editor.is_none());
+}
+
+#[test]
+fn speed_stays_at_bottom_right_beside_long_status_messages() {
+    for size in [[1000., 600.], [1440., 810.]] {
+        let session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-speed-layout"));
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_context_setup(crate::theme::apply)
+            .build_ui_state(|ui, app: &mut TimingApp| app.draw(ui), TimingApp::new(session));
+        h.run();
+        let speeds = ["25%", "50%", "75%", "100%"];
+        for label in speeds {
+            assert!(h.query_by_label(label).is_none());
+        }
+        h.get_by_label("Try example").click();
+        h.run();
+        assert_eq!(h.state().speed, 1.);
+        assert!(h.get_by_label("25%").rect().left() > size[0] - 250.);
+        let message = "Long status message. ".repeat(30) + "Ready.";
+        h.state_mut().session.message = message.clone();
+        h.state_mut().session.error = Some("Long error ".repeat(60));
+        h.run();
+        let row = speeds.map(|label| h.get_by_label(label).rect());
+        assert!(row[0].left() > size[0] - 250. && row[3].right() <= size[0]);
+        assert!(h.get_by_label(&message).rect().right() <= row[0].left());
+        assert!(h.get_by_label("Dismiss").rect().bottom() <= row[0].top());
+        for rect in row {
+            assert!(rect.top() >= size[1] - 40. && rect.bottom() <= size[1] && rect.height() >= 22.);
+        }
+        for pair in row.windows(2) {
+            assert!(pair[0].right() <= pair[1].left() && (pair[0].center().y - pair[1].center().y).abs() < 1.);
+        }
+        for (label, speed) in speeds.into_iter().zip([0.25, 0.5, 0.75, 1.]) {
+            h.get_by_label(label).click();
+            h.run();
+            assert_eq!(h.state().speed, speed);
+            assert_eq!(h.state().session.message, message);
+        }
+        h.get_by_label("Dismiss").click();
+        h.run();
+        assert!(h.state().session.error.is_none());
+        assert!(h.get_by_label("100%").rect().top() >= size[1] - 40.);
+    }
+}
+
+#[test]
+fn compact_loaded_header_gives_the_song_the_secondary_brand_space() {
+    let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join("timing-compact-brand"));
+    session.demo();
+    let mut h = Harness::builder()
+        .with_size([1000., 600.])
+        .with_context_setup(crate::theme::apply)
+        .build_ui_state(|ui, app: &mut TimingApp| app.header(ui), TimingApp::new(session));
+    h.run();
+    assert!(h.query_by_label("Timing").is_none());
+    assert!(h.get_by_label("dawsu!").rect().right() <= h.get_by_label("Open").rect().left());
+}
+
+#[test]
+fn successful_file_exports_reuse_only_artist_and_title() {
+    use dawsu_timing_session::{Line, Session};
+    use std::{
+        fs,
+        time::{Instant, SystemTime, UNIX_EPOCH},
+    };
+    let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("timing-next-name-{}-{id}", std::process::id()));
+    let set = root.join("set");
+    fs::create_dir_all(&set).unwrap();
+    let audio = set.join("song.mp3");
+    fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/audio-oracle/xing-tagged.mp3"), &audio).unwrap();
+    let mut app = TimingApp::new(Session::silent(root.clone()));
+    app.session.open(audio);
+    let start = Instant::now();
+    while app.session.song.is_none() || app.session.progress().is_some() {
+        app.poll_session();
+        assert!(app.session.error.is_none() && start.elapsed() < Duration::from_secs(30), "{:?}", app.session.error);
+        std::thread::yield_now();
+    }
+    app.sync_song();
+    app.session.song.as_mut().unwrap().sheet.lines = vec![Line::new(0., 500., 4)];
+    for (kind, path) in [(Pick::Map, set.join("copy.osu")), (Pick::Archive, root.join("copy.osz"))] {
+        app.open_preview();
+        let p = app.preview.as_mut().unwrap();
+        p.artist = "Artist".into();
+        p.title = "Title".into();
+        p.difficulty = "Hard".into();
+        app.reply_to_picker(kind, path.clone());
+        app.poll_picker();
+        assert!(app.session.export_running());
+        while app.session.export_running() {
+            app.poll_session();
+            assert!(app.session.error.is_none() && start.elapsed() < Duration::from_secs(30), "{:?}", app.session.error);
+            std::thread::yield_now();
+        }
+        assert!(path.is_file());
+        app.open_preview();
+        let p = app.preview.as_ref().unwrap();
+        assert_eq!((p.artist.as_str(), p.title.as_str(), p.difficulty.as_str()), ("Artist", "Title", ""));
+    }
+}
+
+#[test]
 fn compact_header_leads_with_the_internal_difficulty_name() {
     let mut session = dawsu_timing_session::Session::silent(std::env::temp_dir().join(format!("timing-name-{}", std::process::id())));
     session.demo();
@@ -158,7 +342,7 @@ fn start_actions_and_loaded_controls_fit_desktop_widths() {
         }
         h.get_by_label("Try example").click();
         h.run();
-        for row in [["Start", "Loop", "Stop", "Play", "Export..."], ["Song volume", "Click volume", "50%", "Tap  T", "Follow"]] {
+        for row in [["Start", "Loop", "Stop", "Play", "Export..."], ["Song volume", "Click volume", "Time signature and accents", "Tap  T", "Follow"]] {
             let rects = row.map(|s| h.get_by_label(s).rect());
             for pair in rects.windows(2) {
                 assert!(

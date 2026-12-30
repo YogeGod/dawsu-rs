@@ -135,3 +135,162 @@ fn accent_diamonds_leave_room_for_the_selected_outline() {
     assert_eq!(pattern::radius(2., 25.), 0.);
     assert_eq!([0, 1, 2, 3, 4].map(accent_color), [DIM, CYAN, TEAL, VIOLET, BRIGHT]);
 }
+
+#[test]
+fn click_only_is_local_to_this_preview_and_never_starts_playback() {
+    let mut h = editor(false);
+    h.get_by_label("Click only").click();
+    h.run();
+    assert!(h.state().meter_editor.as_ref().unwrap().click_only);
+    assert!(!h.state().session.player.is_playing());
+    assert!(!h.state().session.previewing_meter());
+    h.get_by_label("Click sounds").click();
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    assert!(h.state().session.previewing_meter());
+    for label in ["Stop preview", "Click only", "Apply", "Cancel"] {
+        let rect = h.get_by_label(label).rect();
+        assert!(rect.right() <= 1000. && rect.bottom() <= 600., "{label}: {rect:?}");
+    }
+    h.get_by_label("Click only").click();
+    h.run();
+    assert!(!h.state().meter_editor.as_ref().unwrap().click_only);
+    assert!(h.state().session.previewing_meter());
+    h.get_by_label("Click only").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(!h.state().session.previewing_meter());
+    assert_eq!(h.state().session.player.position_ms(), 835.);
+    assert!(!h.state().session.can_undo());
+    h.state_mut().open_click_sounds();
+    h.run();
+    assert!(!h.state().meter_editor.as_ref().unwrap().click_only);
+}
+
+#[test]
+fn sound_tab_auditions_without_transport_and_previews_map_then_cancels() {
+    let mut h = editor(false);
+    h.state_mut().open_click_sounds();
+    h.run();
+    for label in ["Pattern", "Set Woodblock", "Audition Strong", "Audition Accent", "Audition Normal", "Audition Soft", "Reset Soft", "Apply", "Cancel"] {
+        let r = h.get_by_label(label).rect();
+        assert!(r.left() >= 0. && r.top() >= 0. && r.right() <= 1000. && r.bottom() <= 600., "{label}: {r:?}");
+    }
+    for label in ["Set Woodblock", "Audition Soft", "Audition Soft"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(h.state().session.player.position_ms(), 835.);
+    assert!(!h.state().session.player.is_playing());
+    assert_eq!(h.state().meter_editor.as_ref().unwrap().setup.preset_kit(), Some(ClickKit::Block));
+    h.key_press(Key::P);
+    h.run();
+    assert!(h.state().session.previewing_meter());
+    h.key_press(Key::Escape);
+    h.run();
+    assert!(h.state().meter_editor.is_none());
+    assert!(!h.state().session.previewing_meter());
+    assert!(h.state().session.song.as_ref().unwrap().click_setup.is_default());
+    assert!(!h.state().session.can_undo());
+}
+
+#[test]
+fn mixed_voices_and_pattern_share_one_undo() {
+    let mut h = editor(false);
+    for label in ["7/8", "Click sounds", "Set Pocket kit", "Soft family", "Soft Cowbell", "Pattern", "Apply"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    let doc = h.state().session.song.as_ref().unwrap();
+    assert_eq!(doc.track.whole.as_ref().unwrap().numerator, 7);
+    assert_eq!(doc.click_setup.slots[0].kit, ClickKit::Bell);
+    assert_eq!(doc.click_setup.slots[3].kit, ClickKit::DrumKit);
+    assert_eq!(doc.click_setup.preset_kit(), None);
+    h.state_mut().session.undo();
+    let doc = h.state().session.song.as_ref().unwrap();
+    assert!(doc.track.is_empty() && doc.click_setup.is_default());
+}
+
+#[test]
+fn analysis_refreshes_first_sheet_without_losing_dialog_edits() {
+    use egui_kittest::kittest::NodeT;
+
+    let mut h = editor(false);
+    let app = h.state_mut();
+    let doc = app.session.song.as_mut().unwrap();
+    let lines = std::mem::take(&mut doc.sheet.lines);
+    let beats = std::mem::take(&mut doc.beats);
+    app.open_meter();
+    h.run();
+    for label in ["7/8", "Click sounds", "Set Sticks"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    let doc = h.state_mut().session.song.as_mut().unwrap();
+    doc.sheet.lines = lines;
+    doc.beats = beats;
+    doc.revision += 1;
+    h.run();
+    let e = h.state().meter_editor.as_ref().unwrap();
+    assert_eq!(e.anchor, 500.);
+    assert_eq!(e.here, Some(1000.));
+    assert_eq!(e.draft.whole.as_ref().unwrap().numerator, 7);
+    assert_eq!(e.setup.preset_kit(), Some(ClickKit::Stick));
+    let doc = h.state_mut().session.song.as_mut().unwrap();
+    doc.click_setup = ClickSetup::preset(ClickKit::Oak);
+    doc.revision += 1;
+    h.run();
+    assert!(h.get_by_label("Apply").accesskit_node().is_disabled());
+    assert_eq!(h.state().session.song.as_ref().unwrap().click_setup.preset_kit(), Some(ClickKit::Oak));
+    assert!(h.state().meter_editor.is_some());
+}
+
+#[test]
+fn audition_outline_only_follows_a_recent_request_in_this_view() {
+    assert!(!sounds::active(None, 1., 10));
+    assert!(sounds::active(Some((1., 10)), 1.1, 11));
+    assert!(!sounds::active(Some((1., 10)), 1.16, 11));
+    assert!(!sounds::active(Some((1., 10)), 1.1, 12));
+}
+
+#[test]
+fn voice_columns_stay_aligned_across_names_and_pitch_extremes() {
+    let mut h = editor(false);
+    h.state_mut().open_click_sounds();
+    let slots = &mut h.state_mut().meter_editor.as_mut().unwrap().setup.slots;
+    slots[0].pitch = -12;
+    slots[2].kit = ClickKit::Tambourine;
+    slots[3].volume = 9;
+    h.run();
+    for column in ["Audition {}", "{} family", "{} pitch", "{} volume", "Reset {}"] {
+        let [first, rest @ ..] = ["Strong", "Accent", "Normal", "Soft"].map(|name| h.get_by_label(&column.replace("{}", name)).rect().left());
+        for x in rest {
+            assert!((first - x).abs() < 1., "{column}: {first} vs {x}");
+        }
+    }
+}
+
+#[test]
+fn audition_requests_only_the_clicked_level_and_reset_preserves_its_family() {
+    let mut setup = ClickSetup::preset(ClickKit::Rim);
+    setup.slots[2].pitch = -12;
+    setup.slots[2].volume = 40;
+    let mut h = Harness::builder().with_size([1000., 600.]).with_context_setup(crate::theme::apply).build_ui_state(
+        |ui, state: &mut (ClickSetup, Vec<u8>)| {
+            if let Some(level) = sounds::show(ui, &mut state.0) {
+                state.1.push(level);
+            }
+        },
+        (setup, Vec::new()),
+    );
+    h.run();
+    assert!(h.state().1.is_empty());
+    for label in ["Audition Accent", "Audition Accent", "Audition Strong", "Reset Accent"] {
+        h.get_by_label(label).click();
+        h.run();
+    }
+    assert_eq!(h.state().1, [3, 3, 4]);
+    assert_eq!(h.state().0.preset_kit(), Some(ClickKit::Rim));
+}

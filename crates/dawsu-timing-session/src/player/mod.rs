@@ -1,4 +1,5 @@
 //! One sound clock for transport, decoded samples and metronome cues.
+use crate::ClickSetup;
 use dawsu_audio::AudioClip;
 use dawsu_timing::{meter::ClickCue, sheet::Beat};
 use std::sync::{Arc, Mutex};
@@ -7,6 +8,9 @@ use std::thread;
 #[cfg(test)]
 mod counted_tests;
 mod render;
+#[cfg(test)]
+mod sound_tests;
+mod sounds;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -25,6 +29,9 @@ struct State {
     monitor: Option<Arc<AudioClip>>,
     beats: Arc<[Beat]>,
     clicks: Option<Arc<[ClickCue]>>,
+    setup: ClickSetup,
+    audition: Option<(ClickSetup, u8)>,
+    audition_id: u64,
     range: Option<(f64, f64)>,
     gains: (f32, f32),
     speed: f64,
@@ -42,6 +49,9 @@ impl Default for State {
             monitor: None,
             beats: Arc::default(),
             clicks: None,
+            setup: ClickSetup::default(),
+            audition: None,
+            audition_id: 0,
             range: None,
             gains: (0.75, 0.65),
             speed: 1.,
@@ -56,6 +66,9 @@ impl Default for State {
 }
 impl State {
     fn clicks_changed(&self, old: &Self) -> bool {
+        if self.setup != old.setup {
+            return true;
+        }
         match (&self.clicks, &old.clicks) {
             (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
             (None, None) => !Arc::ptr_eq(&self.beats, &old.beats),
@@ -126,6 +139,9 @@ impl Player {
         self.state.clip = Some(clip);
         self.state.monitor = None;
         self.state.clicks = None;
+        self.state.setup = ClickSetup::default();
+        self.state.audition = None;
+        self.state.audition_id += 1;
         self.state.beats = beats.into();
         self.state.range = None;
         self.state.position = 0.;
@@ -143,6 +159,25 @@ impl Player {
         self.set_counted_beats(beats, None);
     }
     pub(crate) fn set_counted_beats(&mut self, beats: &[Beat], clicks: Option<Arc<[ClickCue]>>) {
+        self.set_click_track(beats, clicks, ClickSetup::default());
+    }
+    pub fn audition_click(&mut self, setup: ClickSetup, level: u8) {
+        if !(1..=4).contains(&level) || setup.slots[usize::from(level - 1)].volume == 0 || setup.validate().is_err() {
+            self.stop_click_audition();
+            return;
+        }
+        self.state.audition = Some((setup, level));
+        self.state.audition_id += 1;
+        self.send();
+    }
+    pub fn stop_click_audition(&mut self) {
+        if self.state.audition.take().is_some() {
+            self.state.audition_id += 1;
+            self.send();
+        }
+    }
+    pub(crate) fn set_click_track(&mut self, beats: &[Beat], clicks: Option<Arc<[ClickCue]>>, setup: ClickSetup) {
+        self.state.setup = setup;
         self.state.clicks = clicks;
         self.state.beats = beats.into();
         self.send();

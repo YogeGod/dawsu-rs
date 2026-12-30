@@ -3,7 +3,7 @@ use super::*;
 fn draft() -> Entry {
     let mut sheet = Sheet::new(vec![Line::new(500., 500., 4)]);
     sheet.marks = vec![Mark { time_ms: 500., locked: true }, Mark { time_ms: 1000., locked: false }];
-    Entry { track: Default::default(), sheet, baseline: vec![Line::new(480., 500., 4)], shift_ms: 20. }
+    Entry { click_setup: Default::default(), track: Default::default(), sheet, baseline: vec![Line::new(480., 500., 4)], shift_ms: 20. }
 }
 
 fn copy_lines() -> Vec<Line> {
@@ -179,4 +179,39 @@ fn converted_maps_keep_separate_drafts_across_saves_switches_and_reopen() {
         assert_eq!(s.snapshot().unwrap(), mapped);
         assert!(!s.draft_conflict());
     }
+}
+
+#[test]
+fn sound_only_edits_and_history_leave_the_map_timing_choice_open() {
+    let mut s = restored(draft(), copy_lines());
+    assert!(s.draft_conflict());
+    let setup = ClickSetup::preset(ClickKit::Stick);
+    s.set_meter_and_sound(draft().track, setup).unwrap();
+    assert!(s.draft_conflict());
+    assert_eq!(s.snapshot().unwrap().click_setup, setup);
+    s.undo();
+    assert!(s.draft_conflict());
+    assert_eq!(s.snapshot().unwrap(), draft());
+    s.redo();
+    assert!(s.draft_conflict());
+    assert_eq!(s.snapshot().unwrap().click_setup, setup);
+    s.use_map();
+    assert!(!s.draft_conflict());
+    let mapped = s.snapshot().unwrap();
+    assert_eq!(mapped.sheet.lines, source::to_sound(&copy_lines(), draft().shift_ms));
+    assert_eq!(mapped.click_setup, setup);
+}
+
+#[test]
+fn map_adoption_preserves_sound_only_draft_at_a_separate_destination() {
+    let mut entry = draft();
+    entry.click_setup = ClickSetup::preset(ClickKit::Stick);
+    let mut s = restored(entry.clone(), vec![Line::new(480., 250., 7)]);
+    assert!(s.draft_conflict());
+    assert_ne!(s.song.as_ref().unwrap().source.map_key, "b".repeat(64));
+    s.use_map();
+    assert!(s.error.is_none());
+    assert_eq!(s.snapshot().unwrap().click_setup, entry.click_setup);
+    s.undo();
+    assert_eq!(s.snapshot().unwrap(), entry);
 }

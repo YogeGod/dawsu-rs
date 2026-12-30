@@ -1,16 +1,23 @@
 //! Local bar and click draft. Only Apply hands it to the session.
 mod pattern;
+mod sounds;
 #[cfg(test)]
 mod tests;
 
 use super::{TimingApp, theme::*, timeline::edit_beat};
-use dawsu_timing_session::{MeterChange, MeterTrack, Signature, SnapGrid, Source};
+use dawsu_timing_session::{ClickKit, ClickSetup, Document, MeterChange, MeterTrack, Signature, SnapGrid, Source};
 use eframe::egui::{self, Button, Key, RichText, Ui, vec2};
 use std::sync::{Arc, Weak};
 
 pub(super) struct Editor {
     source: Weak<Source>,
     revision: u64,
+    original: (MeterTrack, ClickSetup),
+    setup: ClickSetup,
+    sounds: bool,
+    click_only: bool,
+    opened_at: f64,
+    conflict: bool,
     draft: MeterTrack,
     base: Signature,
     anchor: f64,
@@ -25,40 +32,56 @@ pub(super) struct Editor {
 
 impl TimingApp {
     pub(super) fn open_meter(&mut self) {
+        self.open_editor(false);
+    }
+
+    pub(super) fn open_click_sounds(&mut self) {
+        self.open_editor(true);
+    }
+
+    fn open_editor(&mut self, sounds: bool) {
         let Some(doc) = self.session.song.as_ref() else { return };
         let now = self.session.player.position_ms();
-        let grid = self.timeline.snap_enabled;
-        let here = if grid {
-            SnapGrid::new(&doc.sheet.lines, doc.duration_ms, self.timeline.divisor()).nearest(now).map(|t| t.time_ms)
-        } else {
-            edit_beat(doc, now).map(|b| b.time_ms)
-        };
-        let lines = &doc.sheet.lines;
-        let first = lines.iter().find(|l| !l.omit_first_bar).or(lines.first());
-        let index = lines.partition_point(|l| l.time_ms <= here.unwrap_or(now)).saturating_sub(1);
         let selected = doc.track.changes.partition_point(|c| c.time_ms <= now).checked_sub(1);
-        self.meter_editor = Some(Editor {
+        let mut editor = Editor {
             source: Arc::downgrade(&doc.source),
             revision: doc.revision,
+            original: (doc.track.clone(), doc.click_setup),
+            setup: doc.click_setup,
+            sounds,
+            click_only: false,
+            opened_at: now,
+            conflict: false,
             draft: doc.track.clone(),
-            base: Signature::plain(first.map_or(4, |l| l.meter.clamp(1, 32)), 4),
-            anchor: first.map_or(0., |l| l.time_ms.max(0.)),
-            here,
-            grid,
+            base: Signature::plain(4, 4),
+            anchor: 0.,
+            here: None,
+            grid: self.timeline.snap_enabled,
             selected,
-            here_meter: lines.get(index).map_or(4, |l| l.meter.clamp(1, 32)),
+            here_meter: 4,
             pad: Default::default(),
             confirm: false,
             error: None,
-        });
+        };
+        editor.refresh_map(doc, self.timeline.divisor());
+        self.meter_editor = Some(editor);
     }
 
     pub(super) fn show_meter(&mut self, ctx: &egui::Context) {
         let Some(mut editor) = self.meter_editor.take() else { return };
         let session = &mut self.session;
-        if session.song.as_ref().is_none_or(|d| editor.source.as_ptr() != Arc::as_ptr(&d.source) || editor.revision != d.revision) {
+        let Some(doc) = session.song.as_ref().filter(|d| editor.source.as_ptr() == Arc::as_ptr(&d.source)) else {
+            session.player.stop_click_audition();
             session.stop_meter_preview();
             return;
+        };
+        if editor.revision != doc.revision {
+            editor.refresh_map(doc, self.timeline.divisor());
+            editor.conflict = editor.original.0 != doc.track || editor.original.1 != doc.click_setup;
+            if editor.conflict {
+                session.player.stop_click_audition();
+                session.stop_meter_preview();
+            }
         }
         let mut close = false;
         let response = modal(egui::Id::unique("local-meter")).show(ctx, |ui| {
@@ -70,48 +93,79 @@ impl TimingApp {
                 accent_motif(ui.painter(), mark.center(), 1.25);
                 ui.heading("Time signature and accents");
                 ui.separator();
-                ui.colored_label(DIM, "Local bars and metronome only. Map beats, snap and BPM stay the same.");
+                let was_sounds = editor.sounds;
+                if ui.add(toggle("Pattern", !was_sounds)).clicked() {
+                    editor.sounds = false;
+                }
+                if ui.add(toggle("Click sounds", was_sounds)).clicked() {
+                    editor.sounds = true;
+                }
+                if was_sounds != editor.sounds {
+                    session.player.stop_click_audition();
+                }
+                ui.colored_label(DIM, "Saved with this song · M / Shift+M");
             });
             ui.separator();
             let mut changed = false;
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(190.);
-                    changed |= editor.sections(ui);
+            if editor.sounds {
+                let before = editor.setup;
+                if let Some(level) = sounds::show(ui, &mut editor.setup) {
+                    session.stop_meter_preview();
+                    session.player.audition_click(editor.setup, level);
+                }
+                changed = before != editor.setup;
+            } else {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(190.);
+                        changed |= editor.sections(ui);
+                    });
+                    let (rule, _) = ui.allocate_exact_size(vec2(6., 310.), egui::Sense::hover());
+                    ui.painter().vline(rule.center().x, rule.y_range(), (1., EDGE));
+                    ui.vertical(|ui| {
+                        ui.set_width(650.);
+                        changed |= editor.controls(ui);
+                    });
                 });
-                let (rule, _) = ui.allocate_exact_size(vec2(6., 310.), egui::Sense::hover());
-                ui.painter().vline(rule.center().x, rule.y_range(), (1., EDGE));
-                ui.vertical(|ui| {
-                    ui.set_width(650.);
-                    changed |= editor.controls(ui);
-                });
-            });
+            }
             if changed {
                 editor.error = None;
                 editor.confirm = false;
+                session.player.stop_click_audition();
                 session.stop_meter_preview();
             }
             ui.separator();
-            ui.colored_label(DIM, "Export keeps map timing by default. Choose Match bars for shorter beats or 3/4 + 4/4 for pairs of 7/8 bars.");
-            if let Some(message) = &editor.error {
+            if editor.conflict {
+                ui.colored_label(AMBER, "The saved pattern or sounds changed. Cancel and reopen to edit the latest version.");
+            } else if let Some(message) = &editor.error {
                 ui.add(egui::Label::new(RichText::new(message).color(AMBER)).truncate()).on_hover_text(message);
+            } else if editor.sounds {
+                ui.colored_label(DIM, "Sounds apply to every section. Map beats use Strong and Normal. Mute stays silent.");
+            } else {
+                ui.colored_label(DIM, "Export keeps map timing by default. Choose Match bars for shorter beats or 3/4 + 4/4 for pairs of 7/8 bars.");
             }
             ui.horizontal(|ui| {
                 let playing = session.previewing_meter();
                 let preview = if playing { "Stop preview" } else { "Preview" };
                 if ui.button(preview).clicked() || ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::P)) {
+                    session.player.stop_click_audition();
                     if playing {
                         session.stop_meter_preview();
                     } else {
                         let time = editor.selected.map_or(editor.anchor, |i| editor.draft.changes[i].time_ms);
-                        editor.error = session.preview_meter(&editor.draft, time).err();
+                        editor.error = session.preview_meter_mix(&editor.draft, editor.setup, time, editor.click_only).err();
                     }
                 }
-                ui.colored_label(if playing { PLAY } else { DIM }, "P · Preview uses audible clicks. Apply keeps your mute and volume.");
+                if ui.add(toggle("Click only", editor.click_only)).on_hover_text("Mute the song during preview. Switch back to hear the mix.").clicked() {
+                    editor.click_only = !editor.click_only;
+                    session.set_preview_click_only(editor.click_only);
+                }
+                ui.colored_label(if playing { PLAY } else { DIM }, "P · Preview one bar. Apply keeps your mute and volume.");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if primary(ui, "Apply").clicked() {
+                    if enabled_ui(ui, !editor.conflict, |ui| primary(ui, "Apply")).inner.clicked() {
+                        session.player.stop_click_audition();
                         session.stop_meter_preview();
-                        match editor.draft.validate().and_then(|()| session.set_meter_track(editor.draft.clone())) {
+                        match session.set_meter_and_sound(editor.draft.clone(), editor.setup) {
                             Ok(()) => close = true,
                             Err(e) => editor.error = Some(e),
                         }
@@ -122,6 +176,7 @@ impl TimingApp {
             });
         });
         if close || response.should_close() {
+            session.player.stop_click_audition();
             session.stop_meter_preview();
         } else {
             self.meter_editor = Some(editor);
@@ -130,6 +185,19 @@ impl TimingApp {
 }
 
 impl Editor {
+    fn refresh_map(&mut self, doc: &Document, divisor: u8) {
+        self.revision = doc.revision;
+        let now = self.opened_at;
+        let lines = &doc.sheet.lines;
+        self.here =
+            if self.grid { SnapGrid::new(lines, doc.duration_ms, divisor).nearest(now).map(|t| t.time_ms) } else { edit_beat(doc, now).map(|b| b.time_ms) };
+        let first = lines.iter().find(|l| !l.omit_first_bar).or(lines.first());
+        let index = lines.partition_point(|l| l.time_ms <= self.here.unwrap_or(now)).saturating_sub(1);
+        self.base = Signature::plain(first.map_or(4, |l| l.meter.clamp(1, 32)), 4);
+        self.anchor = first.map_or(0., |l| l.time_ms.max(0.));
+        self.here_meter = lines.get(index).map_or(4, |l| l.meter.clamp(1, 32));
+    }
+
     fn sections(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         ui.label(RichText::new("Applies until next change").font(semibold(13.)));

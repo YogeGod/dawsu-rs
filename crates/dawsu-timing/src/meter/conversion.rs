@@ -24,6 +24,16 @@ fn speed_limit(bpm: f64) -> String {
 }
 
 pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: MeterExport) -> Result<Vec<Line>, String> {
+    convert(lines, track, duration_ms, mode, None)
+}
+
+/// Cover map zero for pickups and resolve close generated barlines on the file grid.
+/// The grid origin and all returned times are in sound milliseconds.
+pub fn export_file_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: MeterExport, grid_origin: f64) -> Result<Vec<Line>, String> {
+    convert(lines, track, duration_ms, mode, Some(grid_origin))
+}
+
+fn convert(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: MeterExport, grid: Option<f64>) -> Result<Vec<Line>, String> {
     if mode == MeterExport::Map {
         return Ok(lines.to_vec());
     }
@@ -49,8 +59,21 @@ pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: 
     let clock = QuarterClock::new(lines);
     let anchor = lines.iter().find(|l| !l.omit_first_bar).unwrap_or(&lines[0]).time_ms;
     let changes = &track.changes[..track.changes.partition_point(|c| c.time_ms < duration_ms)];
+    // A first point at the change would extrapolate its new tempo backwards.
+    // Cover both audible time and osu! time, keeping the original bar phase.
+    let pickup = if let Some(change) = changes.first().filter(|c| c.time_ms <= lines[0].time_ms + EPS) {
+        let shift = grid.unwrap_or_default();
+        if !(-60_000.0..=60_000.).contains(&shift) {
+            return Err("Choose a valid map shift for the pickup.".into());
+        }
+        let first = shift.min(0.);
+        (first < change.time_ms).then_some(first)
+    } else {
+        None
+    };
     let mut result = Vec::with_capacity(lines.len());
     let mut used_split = false;
+    let mut previous = None;
     let mut start = 0;
     for i in 0..=changes.len() {
         let until = changes.get(i).map_or(f64::INFINITY, |c| c.time_ms);
@@ -63,19 +86,42 @@ pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: 
         } else if let Some(sig) = &track.whole {
             (anchor, sig)
         } else {
+            if let Some(first) = pickup {
+                let line = lines[0];
+                let bar = line.beat_ms * f64::from(line.meter);
+                let time_ms = line.time_ms - ((line.time_ms - first) / bar).ceil() * bar;
+                result.push(Line { time_ms, ..line });
+            }
             result.extend_from_slice(originals);
+            previous = result.last().map(|line| (line.time_ms, Marker::Original));
             continue;
         };
         let split = mode == MeterExport::Split7 && (sig.numerator, sig.denominator) == (7, 8);
-        used_split |= split && until > 0.;
         let section = Section { clock: &clock, sig, split, origin_q: clock.quarter(origin), end: until.min(duration_ms) };
         let mut times: Vec<_> = originals.iter().map(|l| l.time_ms).collect();
+        let mut first = lines[0].time_ms;
         if i > 0 {
+            if i == 1
+                && pickup.is_some()
+                && let Some(last) = result.last()
+                && origin - last.time_ms <= EPS
+            {
+                return Err(too_close(last.time_ms, origin));
+            }
+            first = origin;
             times.push(origin);
+        } else if let Some(zero) = pickup {
+            if split {
+                let pair = section.cycle(zero, 7.);
+                let middle = clock.time(pair + 3.);
+                first = if middle <= zero { middle } else { clock.time(pair) };
+            } else {
+                let width = f64::from(sig.numerator) * 4. / f64::from(sig.denominator);
+                times.push(clock.time(section.cycle(zero, width)));
+            }
         }
         if split {
             // Start at the pair containing the earliest pickup, even for negative quarters.
-            let first = if i == 0 { lines[0].time_ms } else { origin };
             let mut pair = section.cycle(first, 7.);
             while clock.time(pair) < section.end {
                 for q in [pair, pair + 3.] {
@@ -98,7 +144,12 @@ pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: 
                 if (before - t).abs() <= EPS || (after - t).abs() <= EPS {
                     continue;
                 }
-                if t - before < 1. && before >= lines[0].time_ms && before < section.end {
+                // Even an implicit downbeat must remain distinct on the file grid.
+                if t - before < 1.
+                    && before >= lines[0].time_ms
+                    && before < section.end
+                    && ((before - origin).abs() <= EPS || rounded_boundary(before, t, grid).is_none())
+                {
                     return Err(too_close(before, t));
                 }
                 if after < section.end - EPS {
@@ -111,18 +162,39 @@ pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: 
             let index = lines.partition_point(|l| l.time_ms <= time + EPS).saturating_sub(1);
             let base = lines[index];
             let t = if (base.time_ms - time).abs() <= EPS { base.time_ms } else { time };
-            if let Some(last) = result.last() {
-                if (t - last.time_ms).abs() <= EPS {
+            let marker = if t == base.time_ms {
+                Marker::Original
+            } else if i > 0 && (t - origin).abs() <= EPS {
+                Marker::Change
+            } else {
+                Marker::Generated
+            };
+            // Keep the ideal time for deduplication, phase and all subsequent comparisons.
+            let mut output_time = t;
+            if let Some((prev, kind)) = previous {
+                if (t - prev).abs() <= EPS {
                     continue;
                 }
-                if t - last.time_ms < 1. {
-                    return Err(too_close(last.time_ms, t));
+                if t - prev < 1. {
+                    let blocked = || too_close(prev, t);
+                    match (kind, marker) {
+                        (Marker::Original, Marker::Generated) => output_time = rounded_boundary(t, prev, grid).ok_or_else(blocked)?,
+                        (Marker::Generated, Marker::Original) => {
+                            result.last_mut().ok_or_else(blocked)?.time_ms = rounded_boundary(prev, t, grid).ok_or_else(blocked)?;
+                        }
+                        _ => return Err(blocked()),
+                    }
                 }
             }
+            if output_time != t && output_time >= section.end {
+                return Err(format!("The rounded barline at {output_time:.6} ms would reach the end of the section."));
+            }
+            previous = Some((t, marker));
             if result.len() >= MAX_LINES {
                 return Err(TOO_MANY.into());
             }
-            result.push(section.project(t, base.beat_ms)?);
+            result.push(Line { time_ms: output_time, ..section.project(t, base.beat_ms)? });
+            used_split |= split && section.end > 0. && t < section.end;
         }
     }
     if mode == MeterExport::Split7 && !used_split {
@@ -131,6 +203,34 @@ pub fn export_lines(lines: &[Line], track: &MeterTrack, duration_ms: f64, mode: 
     let output = Sheet::new(result);
     output.validate()?;
     Ok(output.lines)
+}
+
+#[derive(Clone, Copy)]
+enum Marker {
+    Original,
+    Change,
+    Generated,
+}
+
+fn rounded_boundary(boundary: f64, original: f64, grid: Option<f64>) -> Option<f64> {
+    let origin = grid?;
+    let source = original - origin;
+    let raw = boundary - origin;
+    let tick = raw.round();
+    let sound = tick + origin;
+    // Reject ties and require identical integer output for modern and legacy maps.
+    if origin.abs() <= 60_000.
+        && source.fract() == 0.
+        && source + origin == original
+        && (sound - original).abs() >= 1.
+        && (sound - boundary).abs() < 0.5 - EPS
+        && sound - origin == tick
+        && (raw - 24.).round() == tick - 24.
+    {
+        Some(sound)
+    } else {
+        None
+    }
 }
 
 fn too_close(a: f64, b: f64) -> String {

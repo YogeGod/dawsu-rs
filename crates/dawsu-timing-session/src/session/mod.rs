@@ -280,7 +280,7 @@ impl Session {
                     format!("{:x}", hash.finalize())
                 });
                 let own = specific.as_deref().and_then(|key| store.get(key));
-                let (sheet, track, shift, baseline, message, auto) = if let Some(entry) = own.or_else(|| store.get(&source.map_key)) {
+                let (sheet, track, click_setup, shift, baseline, message, auto) = if let Some(entry) = own.or_else(|| store.get(&source.map_key)) {
                     // Older builds saved the untouched waiting sheet when only the shift changed.
                     let auto = source.map_lines.is_empty() && entry.baseline.is_empty() && entry.sheet == Sheet::new(vec![]);
                     draft_conflict = source.map_path.is_some()
@@ -289,7 +289,7 @@ impl Session {
                         && entry.sheet.lines != source::to_sound(&source.map_lines, entry.shift_ms);
                     // Resolve the save destination now, without writing on open.
                     if let Some(key) = specific
-                        && (own.is_some() || (draft_conflict && !entry.track.is_empty()))
+                        && (own.is_some() || (draft_conflict && (!entry.track.is_empty() || !entry.click_setup.is_default())))
                     {
                         source.map_key = key;
                     }
@@ -302,7 +302,7 @@ impl Session {
                     } else {
                         "Restored your timing."
                     };
-                    (entry.sheet.clone(), entry.track.clone(), entry.shift_ms, entry.baseline.clone(), msg, auto)
+                    (entry.sheet.clone(), entry.track.clone(), entry.click_setup, entry.shift_ms, entry.baseline.clone(), msg, auto)
                 } else {
                     let shift = self.preferred.unwrap_or(preference);
                     let auto = source.map_lines.is_empty();
@@ -314,13 +314,14 @@ impl Session {
                     (
                         sheet,
                         MeterTrack::default(),
+                        ClickSetup::default(),
                         shift,
                         source.map_lines.clone(),
                         if auto { "Finding the beat. You can already play or edit." } else { "Using the map’s timing." },
                         auto,
                     )
                 };
-                (Document::build(source, waveform, sheet, track, Analysis::default(), false), Some(store), shift, baseline, message.into(), auto)
+                (Document::build(source, waveform, sheet, track, click_setup, Analysis::default(), false), Some(store), shift, baseline, message.into(), auto)
             }
         };
         if let Some(job) = &self.analyzing {
@@ -332,9 +333,7 @@ impl Session {
         self.revision += 1;
         doc.revision = self.revision;
         self.player.load(doc.source.clip.clone(), &doc.beats);
-        if !doc.track.is_empty() {
-            doc.sync_clicks(&mut self.player);
-        }
+        doc.sync_clicks(&mut self.player);
         self.song = Some(doc);
         self.store = store;
         self.last_save = None;
@@ -361,25 +360,30 @@ impl Session {
     fn analyzed(&mut self, found: Analysis) {
         let Some(doc) = self.song.as_mut() else { return };
         doc.analysis = found;
-        if self.auto_apply {
-            let sheet = Sheet::new(doc.analysis.lines.clone());
-            if let Err(e) = sheet.validate() {
-                self.error = Some(e)
-            } else {
-                if !sheet.lines.is_empty() {
-                    // Shift and meter edits can precede detection. Keep their individual
-                    // settings, but never restore the waiting sheet.
-                    for entry in self.undo.iter_mut().chain(&mut self.redo) {
-                        entry.entry.sheet.clone_from(&sheet);
-                    }
-                    self.dirty =
-                        self.store.as_ref().is_some_and(|store| !self.undo.is_empty() || !self.redo.is_empty() || store.get(&doc.source.map_key).is_some());
-                    self.auto_apply = false;
+        if !self.auto_apply {
+            // Only the checks depend on this result. Preserve the active preview and loop.
+            doc.checks = doc.sheet.checks(&doc.analysis, doc.duration_ms);
+            self.revision += 1;
+            doc.revision = self.revision;
+            return;
+        }
+        let sheet = Sheet::new(doc.analysis.lines.clone());
+        if let Err(e) = sheet.validate() {
+            self.error = Some(e)
+        } else {
+            if !sheet.lines.is_empty() {
+                // Shift, meter and sound edits can precede detection. Keep their individual
+                // settings, but never restore the waiting sheet.
+                for entry in self.undo.iter_mut().chain(&mut self.redo) {
+                    entry.entry.sheet.clone_from(&sheet);
                 }
-                doc.sheet = sheet;
-                self.message =
-                    if doc.sheet.lines.is_empty() { "No clear beat. Tap the tempo or set beat 1." } else { "Listen to the click and check the count." }.into();
+                self.dirty =
+                    self.store.as_ref().is_some_and(|store| !self.undo.is_empty() || !self.redo.is_empty() || store.get(&doc.source.map_key).is_some());
+                self.auto_apply = false;
             }
+            doc.sheet = sheet;
+            self.message =
+                if doc.sheet.lines.is_empty() { "No clear beat. Tap the tempo or set beat 1." } else { "Listen to the click and check the count." }.into();
         }
         self.rebuild(true);
     }

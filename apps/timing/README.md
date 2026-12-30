@@ -12,7 +12,7 @@ With no draft, a difficulty starts with its existing red lines. In the inspector
 
 1. Turn on **Click** and play a clear passage. If there’s no grid, tap **T** along with the song and choose **Use tap**, or enter the BPM and choose **Set BPM**. Seek to the downbeat and press **1**.
 2. In the stacked rows, drag beat 1 of the first bar onto the drum hit. With no marks yet, this shifts the whole timing section and anchors that beat. Playback stays at the same time. Drag beat 1 of the next bar onto its downbeat to set the tempo between the two anchors. The first anchor stays put, and the adjustment stops at the next mark if there is one.
-3. Use **Loop** to repeat the bar. Slow playback or filter the mix with **Bass drum** or **Snare + hats**. With Grid snap off, dragging snaps to a mix attack within 8 ms. **Alt+drag** places the beat exactly and locks it. Unlock it before moving it again.
+3. Use **Loop** to repeat the bar. Choose **25%**, **50%**, **75%** or **100%** under **Speed** at the bottom. Filter the mix with **Bass drum** or **Snare + hats**. With Grid snap off, dragging snaps to a mix attack within 8 ms. **Alt+drag** places the beat exactly and locks it. Unlock it before moving it again.
 4. **Move all → Earlier** or **Later** shifts the entire grid, including locked beats and local signature changes. Choose **Whole song** or **From here** for **Half**, **Double**, **3:2**, **2:3** or **Half a beat later**. **Set meter** changes the map’s beats per bar in /4.
 5. **Shift+drag** to select a passage. The inspector scrolls to the passage controls. Choose **Make this one red line** or **Fit closer to drums** with an adjustable tolerance. Fitting keeps the beat count. If the count is wrong, compare **Auto** in **Re-time...**. Use **Worst spot** and **Next to check** to review warnings and every fourth bar. Detection can miss changes or count the wrong pulse. Timing checks cannot guarantee ranking.
 
@@ -58,16 +58,23 @@ Right-click **Beat detail** or choose **Reset detail zoom** to reset just that v
 
 ## Count local bars and paint the click
 
-Press **M**, choose **Time signature and accents** beside **Click**, or choose **Accents** in the inspector. Local bars control the row layout, bar stepping, loop and metronome. The dawsu! diamonds above the grid show the click pattern. The map beats, BPM and snap divisions stay unchanged.
+Press **M** to open **Pattern**, or choose **Accents** in the inspector. Local bars control the row layout, bar stepping, loop and metronome. The dawsu! diamonds above the grid show the click pattern. The map beats, BPM and snap divisions stay unchanged.
 
 To practise, open the **Try 7-8** shortcut if supplied. Press **M**, choose **7/8** and **2+2+3**, then **Preview**. Listen for accents on steps 1, 3 and 5. Choose **Apply**, then press **Ctrl+S** to compare export grids.
 
 1. Choose **Whole song** to set the starting pattern and keep later changes. **From here** starts a section at the nearest map beat, or the nearest tick with Grid snap on. Each section lasts until the next change. Select a time in the list to edit it or choose **Remove change**. **Reset to map** followed by **Clear all changes** removes all local patterns.
 2. Set **Beats** from 1 to 32 and choose **/4**, **/8**, **/16** or **/32**. The top number counts notes per bar. The bottom number gives their length. At 120 BPM a quarter note lasts 500 ms, so **7/8** counts seven 250 ms eighth notes in a 1,750 ms bar.
 3. **Clicks** sets evenly spaced steps independently of the bar length, up to 32 per bar and no faster than one per 32nd note. Drag up or down to set a level and across to paint several steps. A hollow diamond with a dash means that step is muted. Left / Right selects a step. Keys **0–4** set **Mute**, **Soft**, **Normal**, **Accent** or **Strong**. **Even** sets every step to Normal. **Reset pattern** restores one click per written note with a strong first click.
-4. Choose **Preview** or press **P** to loop one bar with the click temporarily turned up. **Stop preview** restores playback. **Apply** keeps your usual click volume and mute setting and saves the edits to your draft in one undoable step. **Esc** cancels.
 
-Timing supports up to 4,096 local changes at least 1 ms apart. Accents stay in the draft and never become osu! hitsounds.
+Timing supports up to 4,096 local changes at least 1 ms apart.
+
+### Choose the click sounds
+
+Press **Shift+M** or choose **Click sounds** beside **Click**. Pick one of 15 sets, starting with **Classic**, or mix sounds across **Strong**, **Accent**, **Normal** and **Soft**. Adjust each level’s pitch by up to 12 semitones either way and its volume from 0 to 100%. Use the audition button on a row to hear that sound alone while paused.
+
+On either tab, choose **Preview** or press **P** to loop one bar with the song and the proposed clicks temporarily turned up. **Stop preview** restores playback and your usual click settings. **Apply** saves the pattern and sounds together in the song’s local draft as one undoable edit. **Esc** cancels. Accents and click sounds never become osu! hitsounds.
+
+If a dense passage hides quiet notes, turn on **Click only** for **Preview** on either tab. Use **Normal** for essential subdivisions.
 
 ## Hear and see the drums
 

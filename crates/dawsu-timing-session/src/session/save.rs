@@ -63,7 +63,7 @@ impl Session {
             return self.timing_text();
         }
         let d = self.song.as_ref().ok_or("Open a song first.")?;
-        let lines = export_lines(&d.sheet.lines, &d.track, d.duration_ms, mode)?;
+        let lines = export_file_lines(&d.sheet.lines, &d.track, d.duration_ms, mode, self.shift_ms)?;
         source::timing_text(&lines, self.shift_ms)
     }
 
@@ -133,7 +133,7 @@ impl Session {
         let shift = self.shift_ms;
         self.message = if osu { "Saving a new difficulty…" } else { "Exporting a new archive…" }.into();
         self.export_job = Some(Job::start(move |_| {
-            let lines = if let Some((track, duration)) = conversion { export_lines(&lines, &track, duration, mode)? } else { lines };
+            let lines = if let Some((track, duration)) = conversion { export_file_lines(&lines, &track, duration, mode, shift)? } else { lines };
             if osu {
                 crate::map_copy::save_as_osu_named(&source, &lines, shift, &artist, &title, &difficulty, &path)?;
             } else {
@@ -157,7 +157,7 @@ impl Session {
         let root = self.root.clone();
         let write_shift = self.shift_dirty;
         // An existing legacy placeholder already owns a per-song shift. Keep it current until detection succeeds.
-        let preference_only = self.auto_apply && d.sheet.lines.is_empty() && d.track.is_empty() && store.get(&key).is_none();
+        let preference_only = self.auto_apply && d.sheet.lines.is_empty() && d.track.is_empty() && d.click_setup.is_default() && store.get(&key).is_none();
         self.last_save = Some(Instant::now());
         self.dirty = false;
         self.shift_dirty = false;

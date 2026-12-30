@@ -1,14 +1,16 @@
 //! The open song of the standalone timing tool. All interactive times are sound milliseconds.
+mod click_sound;
 mod draft;
 mod map_copy;
 mod player;
 mod session;
 mod source;
 
+pub use click_sound::{ClickKit, ClickSetup, ClickSlot};
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use dawsu_timing::{
     Analysis, Attack, AttackBand, AttackColor, Line, Margin,
-    meter::{ClickCue, CountBar, MeterChange, MeterExport, MeterPlan, MeterTrack, Signature, export_lines},
+    meter::{ClickCue, CountBar, MeterChange, MeterExport, MeterPlan, MeterTrack, Signature, export_file_lines, export_lines},
     retime::{Comparison, FitStats, Focus, Method, OptionFit},
     sheet::{Beat, Check, Count, Edit, Mark, SNAP_DIVISORS, Scope, Sheet, SnapGrid, SnapTick, nearest_attack},
 };

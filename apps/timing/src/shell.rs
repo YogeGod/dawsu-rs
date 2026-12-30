@@ -195,6 +195,24 @@ impl TimingApp {
         }
     }
 
+    fn poll_session(&mut self) {
+        if !self.session.export_running() {
+            self.session.poll();
+            return;
+        }
+        // An earlier error can still be displayed while a retry succeeds.
+        let previous_error = self.session.error.take();
+        self.session.poll();
+        if self.session.error.is_none() {
+            self.session.error = previous_error;
+            if !self.session.export_running()
+                && let Some((_, _, difficulty)) = &mut self.export_metadata
+            {
+                difficulty.clear();
+            }
+        }
+    }
+
     pub(super) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let close = ctx.input(|i| i.viewport().close_requested());
@@ -216,7 +234,7 @@ impl TimingApp {
             self.close_dialog(&ctx, close);
             return;
         }
-        self.session.poll();
+        self.poll_session();
         self.sync_song();
         self.poll_picker();
         if self.picker.is_none() && self.preview.is_none() && self.retime.is_none() && self.meter_editor.is_none() && !self.help && !self.drum_dialog {
@@ -300,6 +318,7 @@ impl TimingApp {
                         ("Left / Right", "Step one beat, or one tick with grid snap"),
                         ("Up / Down", "Previous or next bar"),
                         ("M", "Edit time signature and accents"),
+                        ("Shift + M", "Choose and audition click sounds"),
                         ("G", "Toggle grid snap on the timeline"),
                         ("Shift + 1–9", "Snap to 1/1 through 1/9 • 1/3 for triplets"),
                         ("[ / ]", "Previous or next division, up to 1/16"),
@@ -355,7 +374,7 @@ impl TimingApp {
             let dismiss = ui
                 .horizontal(|ui| {
                     let dismiss = ui.button("Dismiss").clicked();
-                    ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate()).on_hover_text(error);
+                    ui.add(egui::Label::new(RichText::new(error).color(RED)).truncate().show_tooltip_when_elided(false)).on_hover_text(error);
                     dismiss
                 })
                 .inner;
@@ -364,25 +383,35 @@ impl TimingApp {
             }
         }
         ui.horizontal(|ui| {
-            if let Some(error) = self.session.player.error() {
-                ui.colored_label(AMBER, "Audio unavailable").on_hover_text(error);
-                ui.separator();
-            }
-            if let Some(reason) = self.session.save_error() {
-                ui.colored_label(RED, "Save failed").on_hover_text(reason);
-                if ui.button("Retry save").clicked() {
-                    self.session.retry_save();
-                }
-            } else if self.session.saving() {
-                ui.colored_label(CYAN, "Saving...");
-            }
-            let text = if self.session.message.is_empty() {
-                "Drag a beat onto a drum. Alt locks it in place. Shift selects a passage."
+            if self.session.song.is_some() {
+                let width = ui.available_width() - 260. - ui.spacing().item_spacing.x;
+                ui.allocate_ui_with_layout(egui::vec2(width, 24.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(width);
+                    self.status_message(ui);
+                });
+                self.playback_speed(ui);
             } else {
-                &self.session.message
-            };
-            ui.add(egui::Label::new(RichText::new(text).color(DIM)).truncate()).on_hover_text(text);
+                self.status_message(ui);
+            }
         });
+    }
+
+    fn status_message(&mut self, ui: &mut Ui) {
+        if let Some(error) = self.session.player.error() {
+            ui.colored_label(AMBER, "Audio unavailable").on_hover_text(error);
+            ui.separator();
+        }
+        if let Some(reason) = self.session.save_error() {
+            ui.colored_label(RED, "Save failed").on_hover_text(reason);
+            if ui.button("Retry save").clicked() {
+                self.session.retry_save();
+            }
+        } else if self.session.saving() {
+            ui.colored_label(CYAN, "Saving...");
+        }
+        let text =
+            if self.session.message.is_empty() { "Drag a beat onto a drum. Alt locks it in place. Shift selects a passage." } else { &self.session.message };
+        ui.add(egui::Label::new(RichText::new(text).color(DIM)).truncate().show_tooltip_when_elided(false)).on_hover_text(text);
     }
 }
 

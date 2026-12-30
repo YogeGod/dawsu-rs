@@ -2,6 +2,24 @@ use super::*;
 use dawsu_timing_session::{MeterChange, MeterTrack, Signature};
 
 #[test]
+fn zoomed_row_labels_use_the_new_bar_and_signature_at_a_change() {
+    let mut session = Session::silent(std::env::temp_dir().join(format!("timing-label-{}-{:?}", std::process::id(), std::thread::current().id())));
+    session.demo();
+    let change = MeterChange { time_ms: 625., signature: Signature::plain(3, 16) };
+    session.set_meter_track(MeterTrack { whole: None, changes: vec![change] }).unwrap();
+    let doc = session.song.as_ref().unwrap();
+    let mut timeline = Timeline::default();
+    timeline.refresh(doc);
+    let grid = &mut timeline.grid;
+    grid.zoom(2, 625., 0.065);
+    let i = grid.index(625.);
+    let at = grid.row(i).label_ms().max(0.);
+    assert_eq!(doc.count.bar_at(at), doc.count.bar_at(625.));
+    assert_eq!(doc.track.at(at), Some(&Signature::plain(3, 16)));
+    assert!(doc.track.at(grid.row(i - 1).label_ms()).is_none());
+}
+
+#[test]
 fn dense_rail_keeps_the_first_hit_and_fits_uneven_clicks() {
     let row = Row { start: 500., end: 2500. };
     for height in [28., 56., 112.] {

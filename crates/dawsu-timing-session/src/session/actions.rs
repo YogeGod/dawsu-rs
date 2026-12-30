@@ -3,7 +3,13 @@ use super::*;
 impl Session {
     pub(super) fn snapshot(&self) -> Option<Entry> {
         let doc = self.song.as_ref()?;
-        Some(Entry { sheet: doc.sheet.clone(), track: doc.track.clone(), baseline: self.baseline.clone(), shift_ms: self.shift_ms })
+        Some(Entry {
+            sheet: doc.sheet.clone(),
+            track: doc.track.clone(),
+            click_setup: doc.click_setup,
+            baseline: self.baseline.clone(),
+            shift_ms: self.shift_ms,
+        })
     }
 
     pub(super) fn changed(&mut self, old: Entry, status: String) {
@@ -14,7 +20,9 @@ impl Session {
         let doc = self.song.as_ref().unwrap();
         let sheet_changed = doc.sheet != old.sheet;
         let track_changed = doc.track != old.track;
-        if sheet_changed || track_changed || self.shift_ms != old.shift_ms || self.baseline != old.baseline {
+        let sound_changed = doc.click_setup != old.click_setup;
+        let conversion_changed = self.shift_ms != old.shift_ms || self.baseline != old.baseline;
+        if sheet_changed || track_changed || sound_changed || conversion_changed {
             self.undo.push(UndoState { entry: old, cursor });
             // Bound history by both actions and data. A dense imported map
             // should not multiply into hundreds of full song copies.
@@ -33,12 +41,14 @@ impl Session {
                 .max(1);
             self.undo.drain(..self.undo.len() - keep);
             self.redo.clear();
-            self.committed(sheet_changed, track_changed, cursor);
+            self.committed(sheet_changed, track_changed, sound_changed, conversion_changed, cursor);
         }
         self.message = status;
     }
-    fn committed(&mut self, sheet_changed: bool, track_changed: bool, cursor: Option<(f64, f64)>) {
-        self.draft_conflict = false;
+    fn committed(&mut self, sheet_changed: bool, track_changed: bool, sound_changed: bool, conversion_changed: bool, cursor: Option<(f64, f64)>) {
+        if sheet_changed || track_changed || conversion_changed {
+            self.draft_conflict = false;
+        }
         self.cancel_retime();
         self.dirty = self.store.is_some();
         if sheet_changed {
@@ -53,6 +63,9 @@ impl Session {
         if sheet_changed || track_changed {
             self.rebuild(sheet_changed);
         } else if let Some(doc) = self.song.as_mut() {
+            if sound_changed {
+                doc.sync_clicks(&mut self.player);
+            }
             // Conversion-only changes must not restart the player's click schedule.
             self.revision += 1;
             doc.revision = self.revision;
@@ -140,6 +153,8 @@ impl Session {
         let current = self.snapshot().unwrap();
         let sheet_changed = current.sheet != entry.sheet;
         let track_changed = current.track != entry.track;
+        let sound_changed = current.click_setup != entry.click_setup;
+        let conversion_changed = current.shift_ms != entry.shift_ms || current.baseline != entry.baseline;
         let current = UndoState { entry: current, cursor };
         let cursor = cursor.map(|(from, to)| if redo { (from, to) } else { (to, from) });
         if redo {
@@ -150,9 +165,10 @@ impl Session {
         let doc = self.song.as_mut().unwrap();
         doc.sheet = entry.sheet;
         doc.track = entry.track;
+        doc.click_setup = entry.click_setup;
         self.baseline = entry.baseline;
         self.shift(entry.shift_ms);
-        self.committed(sheet_changed, track_changed, cursor);
+        self.committed(sheet_changed, track_changed, sound_changed, conversion_changed, cursor);
         self.message = if redo { "Redid the edit." } else { "Undid the edit." }.into();
     }
 

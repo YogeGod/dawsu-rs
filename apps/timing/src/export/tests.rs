@@ -139,6 +139,17 @@ fn converted_preview_keeps_the_input_snapshot_and_rejects_late_answers() {
 }
 
 #[test]
+fn paired_labels_identify_absolute_second_bar_starts() {
+    let app = example();
+    let d = app.session.song.as_ref().unwrap();
+    let lines = export_file_lines(&d.sheet.lines, &d.track, d.duration_ms, MeterExport::Split7, 23.).unwrap();
+    let pair = Pair::local(d).unwrap().with_split(&lines);
+    assert_eq!(meter::bar_start_label(pair.local), "Bar 2 starts at 2250.00 ms");
+    assert_eq!(meter::bar_start_label(pair.split), "Bar 2 starts at 2000.00 ms");
+    assert_eq!(meter::bar_start_label(None), "No second bar");
+}
+
+#[test]
 fn real_pair_follows_tempo_and_stops_at_a_signature_change() {
     let mut app = example();
     let d = app.session.song.as_mut().unwrap();
@@ -207,4 +218,38 @@ fn converted_actions_wait_for_success_and_map_still_allows_copy() {
         let button = h.get_by_label(label);
         assert!(!button.accesskit_node().is_disabled() && button.rect().bottom() <= 600.);
     }
+}
+
+#[test]
+fn meter_summary_requires_complete_alternating_pairs() {
+    let summary = |meters: &[u8]| {
+        let lines: Vec<_> = meters.iter().enumerate().map(|(i, &meter)| Line::new(i as f64 * 1500., 500., meter)).collect();
+        meter_summary(&lines)
+    };
+    assert_eq!(summary(&[]), "—");
+    assert_eq!(summary(&[7]), "7/4");
+    assert_eq!(summary(&[7, 7]), "7/4");
+    assert_eq!(summary(&[3]), "3/4");
+    assert_eq!(summary(&[3, 4, 3, 4]), "3/4\u{a0}+\u{a0}4/4");
+    assert_eq!(summary(&[3, 4, 3]), "3/4 …");
+    assert_eq!(summary(&[3, 4, 5, 4]), "3/4 …");
+    assert_eq!(summary(&[4, 3]), "4/4 …");
+}
+
+#[test]
+fn preview_summarizes_reopened_pairs_and_resets_to_demo_sheet() {
+    let mut app = example();
+    let d = app.session.song.as_mut().unwrap();
+    Arc::make_mut(&mut d.source).map_lines = vec![Line::new(0., 500., 3), Line::new(1500., 500., 4)];
+    let mut p = Preview::new(d, 0.);
+    assert_eq!(p.original_meter, "3/4\u{a0}+\u{a0}4/4");
+    p.start(d, MeterExport::Exact);
+    let result = p.worker.take().unwrap().recv().unwrap();
+    let (tx, rx) = mpsc::channel();
+    tx.send(result).unwrap();
+    p.worker = Some(rx);
+    p.poll(&egui::Context::default());
+    assert_eq!(p.output_meter, "7/4");
+    p.start(d, MeterExport::Map);
+    assert_eq!(p.output_meter, meter_summary(&d.sheet.lines));
 }

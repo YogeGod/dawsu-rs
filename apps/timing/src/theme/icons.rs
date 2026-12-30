@@ -58,6 +58,7 @@ pub enum Symbol {
     Export,
     Click,
     Accents,
+    Sounds,
     Tap,
     Downbeat,
     ZoomOut,
@@ -131,6 +132,11 @@ impl Symbol {
         let path = |points: &[(f32, f32)]| p.add(egui::Shape::line(points.iter().copied().map(pt).collect(), Stroke::new(1.6, ink)));
         match self {
             Self::Accents => accent_motif(p, center, 1.),
+            Self::Sounds => {
+                path(&[(-1., -6.), (-5., -2.5), (-8., -2.5), (-8., 2.5), (-5., 2.5), (-1., 6.), (-1., -6.)]);
+                path(&[(2., -3.), (3.3, -1.6), (3.7, 0.), (3.3, 1.6), (2., 3.)]);
+                path(&[(4.8, -5.8), (6.6, -3.4), (7.4, 0.), (6.6, 3.4), (4.8, 5.8)]);
+            }
             Self::WaveZoom => {
                 path(&[(-8., 0.), (-6., 0.), (-4., -4.), (-2., 5.), (0., -7.), (2., 2.), (4., -2.), (6., 0.), (8., 0.)]);
                 path(&[(-8., -3.), (-8., -7.), (-4., -7.)]);

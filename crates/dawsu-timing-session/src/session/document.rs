@@ -6,6 +6,7 @@ pub struct Document {
     pub analysis: Analysis,
     pub sheet: Sheet,
     pub track: MeterTrack,
+    pub click_setup: ClickSetup,
     pub count: MeterPlan,
     pub beats: Vec<Beat>,
     pub checks: Vec<Check>,
@@ -16,13 +17,22 @@ pub struct Document {
 }
 
 impl Document {
-    pub(super) fn build(source: Source, waveform: WaveLevels, sheet: Sheet, track: MeterTrack, analysis: Analysis, is_demo: bool) -> Self {
+    pub(super) fn build(
+        source: Source,
+        waveform: WaveLevels,
+        sheet: Sheet,
+        track: MeterTrack,
+        click_setup: ClickSetup,
+        analysis: Analysis,
+        is_demo: bool,
+    ) -> Self {
         let duration_ms = source.clip.duration_ms();
         let mut d = Self {
             source: Arc::new(source),
             waveform,
             sheet,
             track,
+            click_setup,
             count: Default::default(),
             analysis,
             beats: vec![],
@@ -100,6 +110,14 @@ impl Document {
             map_hash: String::new(),
             map_key: String::new(),
         };
-        Self::build(source, waveform, sheet, MeterTrack::default(), Analysis { pulse: lines.clone(), lines, attacks, attack_colors, margins: vec![] }, true)
+        Self::build(
+            source,
+            waveform,
+            sheet,
+            MeterTrack::default(),
+            ClickSetup::default(),
+            Analysis { pulse: lines.clone(), lines, attacks, attack_colors, margins: vec![] },
+            true,
+        )
     }
 }

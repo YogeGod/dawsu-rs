@@ -80,7 +80,30 @@ struct Output {
     filters: Filters,
     fade_done: Option<Arc<AtomicBool>>,
     status: Status,
+    audition_id: u64,
 }
+fn live_source(
+    previous: Option<&render::Song>,
+    next: &render::Song,
+    continuous: bool,
+    fade_done: &mut Option<Arc<AtomicBool>>,
+) -> Option<Box<dyn dawsu_audio::LiveAudioSource>> {
+    if let Some(from) = previous {
+        let changed = !Arc::ptr_eq(&from.0, &next.0) || from.1 != next.1;
+        if continuous && changed {
+            let (fade, done) = render::crossfade(from.clone(), next.clone());
+            *fade_done = Some(done);
+            return Some(fade);
+        }
+        if !changed && fade_done.is_none() {
+            return None;
+        }
+    }
+    // A completed blend needs only its destination, even on a playing transport.
+    *fade_done = None;
+    Some(Box::new(next.clone()))
+}
+
 impl Output {
     fn fail(&mut self, error: String) {
         self.applied = State::default();
@@ -109,12 +132,16 @@ impl Output {
                 return Err("Audio output disconnected. Check your device and press Play to retry.".into());
             }
         }
+        let audition = state.audition.is_some() && self.audition_id != state.audition_id;
+        if audition {
+            self.status.error = None;
+        }
         if self.status.error.is_some() {
             return Ok(());
         }
         let song = self.filters.update(state, self.monitoring && self.applied.load_id == state.load_id)?;
         if self.engine.is_none() {
-            if !self.status.playing || song.is_none() {
+            if !audition && (!self.status.playing || song.is_none()) {
                 return Ok(());
             }
             let engine = open().map_err(|e| format!("Could not open audio output. {e} Press Play to retry."))?;
@@ -144,21 +171,10 @@ impl Output {
         if !(continuous && fading)
             && let Some(clip) = song.or_else(|| self.source.as_ref().map(|s| s.0.clone()))
         {
-            let changed = self.source.as_ref().is_none_or(|s| !Arc::ptr_eq(&s.0, &clip));
-            if changed || self.source.as_ref().is_some_and(|s| s.1 != state.gains.0) || self.fade_done.is_some() {
-                let next = render::Song(clip.clone(), state.gains.0);
-                if continuous
-                    && changed
-                    && let Some(previous) = &self.source
-                {
-                    let (fade, done) = render::crossfade(previous.clone(), next);
-                    engine.set_live_source(Some(fade));
-                    self.fade_done = Some(done);
-                } else {
-                    engine.set_live_source(Some(Box::new(next)));
-                    self.fade_done = None;
-                }
-                self.source = Some(render::Song(clip, state.gains.0));
+            let next = render::Song(clip, state.gains.0);
+            if let Some(source) = live_source(self.source.as_ref(), &next, continuous, &mut self.fade_done) {
+                engine.set_live_source(Some(source));
+                self.source = Some(next);
                 self.monitoring = state.monitor.is_some();
             }
         }
@@ -202,8 +218,28 @@ pub(super) fn run(mailbox: Arc<Mutex<Mailbox>>) {
         if let Some(next) = request {
             state = next;
         }
+        let already_open = output.engine.is_some();
         if let Err(e) = output.update(&state, || AudioEngine::open(None)) {
+            output.audition_id = state.audition_id;
             output.fail(e);
+        } else if already_open
+            && output.audition_id != state.audition_id
+            && let Some(engine) = &output.engine
+        {
+            output.audition_id = state.audition_id;
+            engine.stop_auditions();
+            if let Some(request) = state.audition {
+                let (clip, gain) = super::sounds::audition(request);
+                // Opening a device, scheduling a song or generating a voice
+                // can outlast the request. Never replay a superseded hit.
+                let current = {
+                    let inbox = mailbox.lock().unwrap();
+                    !inbox.closed && inbox.request.as_ref().is_none_or(|next| next.audition_id == state.audition_id)
+                };
+                if current {
+                    engine.audition(clip, gain);
+                }
+            }
         }
         mailbox.lock().unwrap().status = Status { error: output.status.error.clone(), ..output.status };
         thread::park_timeout(Duration::from_millis(6));
@@ -213,6 +249,34 @@ pub(super) fn run(mailbox: Arc<Mutex<Mailbox>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn click_only_fades_the_same_source_once_in_each_direction() {
+        let clip = Arc::new(AudioClip { samples: vec![1.; 4800], channels: 1, sample_rate: 48000 });
+        let mut previous = render::Song(clip.clone(), 0.75);
+        let mut done = None;
+        for target in [0., 0.75] {
+            let next = render::Song(clip.clone(), target);
+            let mut source = live_source(Some(&previous), &next, true, &mut done).unwrap();
+            let mut left = [0.; 256];
+            let mut right = [0.; 256];
+            source.process_timeline_block(&mut left, &mut right, 48000, true, 10., 1.);
+            assert_eq!(left, right);
+            for (i, sample) in left.iter().enumerate() {
+                let t = i.min(240) as f32 / 240.;
+                assert!((sample - (previous.1 * (1. - t) + target * t)).abs() < 1e-6);
+            }
+            assert_eq!(left[240], target);
+            assert!(done.as_ref().unwrap().load(Ordering::Relaxed));
+            // Retire the blend once. Repeating the transport state must not start another.
+            assert!(live_source(Some(&next), &next, true, &mut done).is_some());
+            assert!(done.is_none());
+            assert!(live_source(Some(&next), &next, true, &mut done).is_none());
+            assert!(live_source(Some(&next), &previous, false, &mut done).is_some());
+            assert!(done.is_none());
+            previous = next;
+        }
+    }
+
     #[test]
     fn monitor_bypasses_filter_and_exits_to_mix_while_filter_pending() {
         let clip = |v| Arc::new(AudioClip { samples: vec![v; 4800], channels: 1, sample_rate: 48000 });
@@ -227,6 +291,20 @@ mod tests {
         assert!(Arc::ptr_eq(&filters.update(&state, false).unwrap().unwrap(), &bass));
         state.filter = Filter::High;
         assert!(Arc::ptr_eq(&filters.update(&state, true).unwrap().unwrap(), &mix));
+    }
+    #[test]
+    fn paused_audition_opens_output_once_and_cancel_prevents_retry() {
+        let mut output = Output::default();
+        let mut player = super::super::Player::silent();
+        player.audition_click(Default::default(), 2);
+        let error = output.update(&player.state, || Err("No device".into())).unwrap_err();
+        assert!(error.contains("No device"));
+        assert!(!output.status.playing);
+        output.fail(error);
+        player.stop_click_audition();
+        output.update(&player.state, || panic!("cancelled audition opened output")).unwrap();
+        player.audition_click(Default::default(), 2);
+        assert!(output.update(&player.state, || Err("Retry".into())).unwrap_err().contains("Retry"));
     }
     #[test]
     fn failed_open_stops_and_only_retries_on_request() {

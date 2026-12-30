@@ -4,7 +4,9 @@ use super::{
     shell::Pick,
     theme::*,
 };
-use dawsu_timing_session::{CopyImpact, Document, Line, MeterExport, MeterTrack, Source, export_lines, preview_copy};
+#[cfg(test)]
+use dawsu_timing_session::export_lines;
+use dawsu_timing_session::{CopyImpact, Document, Line, MeterExport, MeterTrack, Source, export_file_lines, preview_copy};
 use eframe::egui::{self, Ui};
 use std::sync::{Arc, mpsc};
 
@@ -27,6 +29,9 @@ pub(super) struct Preview {
     first_ms: Option<f64>,
     pair: Option<Pair>,
     hints: meter::Hints,
+    original_meter: String,
+    sheet_meter: String,
+    output_meter: String,
     pub artist: String,
     pub title: String,
     pub difficulty: String,
@@ -48,6 +53,9 @@ impl Preview {
             first_ms: None,
             pair: None,
             hints: meter::Hints::new(&d.track),
+            original_meter: meter_summary(&d.source.map_lines),
+            sheet_meter: meter_summary(&d.sheet.lines),
+            output_meter: String::new(),
             artist: d.source.artist.clone(),
             title: d.source.title.clone(),
             difficulty: String::new(),
@@ -69,6 +77,7 @@ impl Preview {
         self.worker = None;
         self.copy_text = None;
         self.impact = None;
+        self.output_meter.clone_from(&self.sheet_meter);
         self.plot = Plot::default();
         self.mode = mode;
         self.pair = None;
@@ -89,7 +98,7 @@ impl Preview {
                 let output = if mode == MeterExport::Map {
                     lines.as_ref()
                 } else {
-                    converted = export_lines(&lines, &track, duration, mode)?;
+                    converted = export_file_lines(&lines, &track, duration, mode, shift)?;
                     converted.as_slice()
                 };
                 let first_ms = (output.first().ok_or("Set a tempo before exporting.")?.time_ms - shift).round();
@@ -116,6 +125,7 @@ impl Preview {
                 self.first_ms = Some(projection.first_ms);
                 self.copy_text = projection.copy_text;
                 self.pair = projection.pair;
+                self.output_meter = meter_summary(&projection.impact.lines);
                 projection.impact
             }),
             Err(mpsc::TryRecvError::Disconnected) => Err("The copy preview stopped unexpectedly.".into()),
@@ -228,7 +238,7 @@ impl TimingApp {
                             Some(result) => (".osu", result.lines.as_slice(), 0.),
                             None => ("Sheet", p.lines.as_ref(), p.shift),
                         };
-                        comparison(ui, doc, name, lines, offset);
+                        comparison(ui, doc, name, lines, offset, [&p.original_meter, &p.output_meter]);
                         let before = doc.source.map_lines.as_slice();
                         let range = plot_range(before, lines, offset, doc.duration_ms);
                         let tracks = [Track::new(if map.is_some() { "Original" } else { "" }, before, 0.), Track::new(name, lines, offset)];
@@ -376,13 +386,29 @@ fn slider_warning(ui: &mut Ui, impact: &CopyImpact) {
     }
 }
 
-fn comparison(ui: &mut Ui, doc: &Document, name: &str, after: &[Line], shift: f64) {
+fn meter_summary(lines: &[Line]) -> String {
+    let Some(first) = lines.first() else {
+        return "—".into();
+    };
+    if lines.iter().all(|line| line.meter == first.meter) {
+        format!("{}/4", first.meter)
+    } else if lines.len().is_multiple_of(2) && lines.as_chunks::<2>().0.iter().all(|pair| pair[0].meter == 3 && pair[1].meter == 4) {
+        // Keep the pair together in the narrow comparison column.
+        "3/4\u{a0}+\u{a0}4/4".into()
+    } else {
+        format!("{}/4 …", first.meter)
+    }
+}
+
+fn comparison(ui: &mut Ui, doc: &Document, name: &str, after: &[Line], shift: f64, meters: [&str; 2]) {
     egui::Grid::new("timing comparison").spacing([18., 3.]).show(ui, |ui| {
         for heading in ["", "Red lines", "First point", "BPM", "Meter", "First offset change"] {
             ui.colored_label(DIM, heading);
         }
         ui.end_row();
-        for (label, lines, offset, color) in [("Original", doc.source.map_lines.as_slice(), 0., VIOLET), (name, after, shift, CYAN)] {
+        for (label, lines, offset, color, meter) in
+            [("Original", doc.source.map_lines.as_slice(), 0., VIOLET, meters[0]), (name, after, shift, CYAN, meters[1])]
+        {
             if label == "Original" && doc.source.map_path.is_none() {
                 continue;
             }
@@ -391,7 +417,7 @@ fn comparison(ui: &mut Ui, doc: &Document, name: &str, after: &[Line], shift: f6
             if let Some(first) = lines.first() {
                 ui.monospace(format!("{:.3} ms", first.time_ms - offset));
                 ui.monospace(format!("{:.3}", first.bpm()));
-                ui.monospace(format!("{}/4", first.meter));
+                ui.monospace(meter);
             } else {
                 for _ in 0..3 {
                     ui.colored_label(DIM, "—");
