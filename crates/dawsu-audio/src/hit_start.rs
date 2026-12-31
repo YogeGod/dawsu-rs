@@ -53,5 +53,5 @@ pub fn cut_leading_silence(pcm: &mut Vec<f32>, channels: usize) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hit_start.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/hit_start.rs"]
 mod tests;

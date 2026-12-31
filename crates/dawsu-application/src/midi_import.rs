@@ -413,5 +413,5 @@ pub fn export_midi_file(path: &Path, composer: &Composer, bpm: f64, keysounds: O
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_import.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/midi_import.rs"]
 mod tests;

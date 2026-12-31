@@ -701,5 +701,5 @@ fn parse_tagged_reply(line: &str, expected_id: u64) -> Result<HostReply, HostErr
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/host.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/host.rs"]
 mod tests;

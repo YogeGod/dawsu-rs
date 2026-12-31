@@ -504,5 +504,5 @@ impl MixerFxManager {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mixer_fx_ops.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/mixer_fx_ops.rs"]
 mod tests;

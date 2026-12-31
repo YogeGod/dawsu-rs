@@ -202,5 +202,5 @@ pub fn resolve_all_chords(doc: &mut KeysoundDocument, osu: &OsuFile, tolerance_m
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/chords.rs"]
+#[path = "../../../tests/crates/dawsu-keysounding/unit/chords.rs"]
 mod tests;

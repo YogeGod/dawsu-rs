@@ -73,5 +73,5 @@ pub fn parse(input: &str) -> Vec<Group> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/modding.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/modding.rs"]
 mod tests;

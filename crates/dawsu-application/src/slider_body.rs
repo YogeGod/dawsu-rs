@@ -688,5 +688,5 @@ fn sync_slider_body_volume(hits: &mut dawsu_hitsounding::Hitsounds, index: usize
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/slider_body.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/slider_body.rs"]
 mod tests;

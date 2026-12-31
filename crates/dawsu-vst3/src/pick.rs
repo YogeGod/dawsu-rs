@@ -189,5 +189,5 @@ impl Vst3Manager {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pick.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/pick.rs"]
 mod tests;

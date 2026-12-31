@@ -54,5 +54,5 @@ pub(super) fn show(ui: &mut egui::Ui, color: egui::Color32) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/build_label.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/build_label.rs"]
 mod tests;

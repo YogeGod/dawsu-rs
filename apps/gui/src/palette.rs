@@ -378,5 +378,5 @@ fn active_row_fill(p: &crate::theme::Palette) -> egui::Color32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/palette.rs"]
+#[path = "../../../tests/apps/gui/unit/palette.rs"]
 mod tests;

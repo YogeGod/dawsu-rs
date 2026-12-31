@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
-#[path = "../tests/unit/silent_rows/tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/silent_rows/tests.rs"]
 mod tests;
 
 /// A picked row. Auto-detect gives its rows ids by their position, so an id alone can come to mean

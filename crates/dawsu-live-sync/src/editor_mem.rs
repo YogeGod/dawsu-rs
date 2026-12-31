@@ -558,10 +558,10 @@ pub(crate) mod win {
 
     #[cfg(test)]
     mod tests {
-        include!("../tests/unit/editor_mem_win_tests.rs");
+        include!("../../../tests/crates/dawsu-live-sync/unit/editor_mem_win_tests.rs");
     }
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/editor_mem.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/editor_mem.rs"]
 mod tests;

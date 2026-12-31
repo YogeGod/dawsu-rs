@@ -199,5 +199,5 @@ pub fn query_browser(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/browser_query/tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/browser_query/tests.rs"]
 pub(crate) mod tests;

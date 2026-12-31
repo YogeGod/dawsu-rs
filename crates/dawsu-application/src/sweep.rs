@@ -659,13 +659,13 @@ pub(crate) fn removed_status(count: usize) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sweep.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sweep.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/sweep/archive_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sweep/archive_tests.rs"]
 mod archive_tests;
 mod finalize;
 #[cfg(test)]
-#[path = "../tests/unit/sweep/ownership_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sweep/ownership_tests.rs"]
 mod ownership_tests;

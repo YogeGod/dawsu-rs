@@ -67,5 +67,5 @@ fn number(v: f64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/copy/storyboard.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/copy/storyboard.rs"]
 mod tests;

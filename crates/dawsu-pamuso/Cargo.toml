@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-pamuso"
 version.workspace = true
 edition.workspace = true
@@ -12,3 +13,19 @@ cc = "1.11.2"
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "lock"
+path = "../../tests/crates/dawsu-pamuso/lock.rs"
+
+[[test]]
+name = "memory"
+path = "../../tests/crates/dawsu-pamuso/memory.rs"
+
+[[test]]
+name = "read"
+path = "../../tests/crates/dawsu-pamuso/read.rs"
+
+[[test]]
+name = "temp_folder"
+path = "../../tests/crates/dawsu-pamuso/temp_folder.rs"

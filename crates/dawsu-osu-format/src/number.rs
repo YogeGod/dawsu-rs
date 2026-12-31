@@ -69,5 +69,5 @@ pub fn try_parse_int(s: &str) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/number.rs"]
+#[path = "../../../tests/crates/dawsu-osu-format/unit/number.rs"]
 mod tests;

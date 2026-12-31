@@ -436,5 +436,5 @@ fn bank_str_to_osu(bank: &str) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tick_render.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/tick_render.rs"]
 mod tests;

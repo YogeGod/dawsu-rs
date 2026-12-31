@@ -390,5 +390,5 @@ fn sanitize_f32(v: f32) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_editor_vst_chain.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_editor_vst_chain.rs"]
 mod tests;

@@ -125,5 +125,5 @@ fn apply_addition_only_normal(lanes: &mut Vec<SampleIdentity>, target_set: Sampl
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/copy/silence.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/copy/silence.rs"]
 mod tests;

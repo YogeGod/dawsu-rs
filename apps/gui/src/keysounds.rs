@@ -719,5 +719,5 @@ pub fn key_code(key: eframe::egui::Key) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/keysounds.rs"]
+#[path = "../../../tests/apps/gui/unit/keysounds.rs"]
 mod tests;

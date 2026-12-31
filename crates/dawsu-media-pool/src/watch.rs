@@ -93,5 +93,5 @@ impl FolderWatch {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/watch.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/watch.rs"]
 mod tests;

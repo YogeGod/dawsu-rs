@@ -404,5 +404,5 @@ impl MixerFxGraph {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fx_graph.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/fx_graph.rs"]
 mod tests;

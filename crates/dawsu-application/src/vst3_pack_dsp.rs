@@ -321,5 +321,5 @@ pub fn apply_recipe_change(target: &SampleEditRecipe, old: &SampleEditRecipe, ne
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/vst3_pack_dsp.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/vst3_pack_dsp.rs"]
 mod tests;

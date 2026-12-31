@@ -318,5 +318,5 @@ pub fn format_kept_hitnormals_note(kept: &[f64]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/placement.rs"]
+#[path = "../../../tests/crates/dawsu-sound-sets/unit/placement.rs"]
 mod tests;

@@ -585,5 +585,5 @@ pub fn encode_sample_wav32f(samples: &[f32], rate: u32, channels: usize) -> Resu
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mixdown.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/mixdown.rs"]
 mod tests;

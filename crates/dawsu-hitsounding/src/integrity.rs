@@ -310,5 +310,5 @@ fn diff(want: &Moment, have: &Moment, folder_files: &[String]) -> Option<Finding
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/integrity.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/integrity.rs"]
 mod tests;

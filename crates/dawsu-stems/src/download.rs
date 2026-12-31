@@ -254,5 +254,5 @@ pub fn ensure_onnxruntime_library(data_root: &Path, cancel: &AtomicBool, mut on_
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/download.rs"]
+#[path = "../../../tests/crates/dawsu-stems/unit/download.rs"]
 mod tests;

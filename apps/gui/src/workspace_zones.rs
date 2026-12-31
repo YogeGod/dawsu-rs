@@ -430,5 +430,5 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/workspace_zones.rs"]
+#[path = "../../../tests/apps/gui/unit/workspace_zones.rs"]
 mod tests;

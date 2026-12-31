@@ -171,5 +171,5 @@ pub(crate) fn show_notices(app: &mut Application) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/announce.rs"]
+#[path = "../../../tests/apps/gui/unit/announce.rs"]
 mod tests;

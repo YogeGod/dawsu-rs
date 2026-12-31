@@ -43,5 +43,5 @@ pub fn repaint_policy(s: RepaintState) -> Option<Duration> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/repaint.rs"]
+#[path = "../../../tests/apps/gui/unit/repaint.rs"]
 mod tests;

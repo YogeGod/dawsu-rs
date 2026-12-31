@@ -589,5 +589,5 @@ impl SongsIndex {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/songs_filter_filter_tests.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/songs_filter_filter_tests.rs"]
 pub(crate) mod filter_tests;

@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-keysounding"
 version.workspace = true
 edition.workspace = true
@@ -12,3 +13,15 @@ dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 dawsu-osu-format = { path = "../dawsu-osu-format" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-keysounding/architecture.rs"
+
+[[test]]
+name = "performance"
+path = "../../tests/crates/dawsu-keysounding/performance.rs"
+
+[[test]]
+name = "versions"
+path = "../../tests/crates/dawsu-keysounding/versions.rs"

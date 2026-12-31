@@ -219,5 +219,5 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/roll_tracks.rs"]
+#[path = "../../../tests/apps/gui/unit/roll_tracks.rs"]
 mod tests;

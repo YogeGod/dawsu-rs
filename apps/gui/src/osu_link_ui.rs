@@ -102,5 +102,5 @@ impl Native {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osu_link_ui.rs"]
+#[path = "../../../tests/apps/gui/unit/osu_link_ui.rs"]
 mod tests;

@@ -316,5 +316,5 @@ fn reveal_ms(view: &mut View, ms: f64, width_px: f32) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/song_objects_ui.rs"]
+#[path = "../../../tests/apps/gui/unit/song_objects_ui.rs"]
 mod tests;

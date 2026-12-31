@@ -16,5 +16,5 @@ pub(super) fn for_target(options: &CopyOptions, index: usize) -> Cow<'_, CopyOpt
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/copy/keep_volumes.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/copy/keep_volumes.rs"]
 mod tests;

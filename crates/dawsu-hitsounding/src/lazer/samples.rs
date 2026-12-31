@@ -232,5 +232,5 @@ pub fn convert_sound_type(sound_type: i32, bank: &SampleBankInfo) -> Vec<LegacyS
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lazer/samples.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/lazer/samples.rs"]
 mod tests;

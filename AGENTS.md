@@ -34,12 +34,18 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
 ## Refactoring and moving files
 
 - Keep `apps/` for user-facing applications, `crates/` for reusable libraries and `native/` for native components.
-- Keep project-wide tests and testing tools in the root `tests/` folder.
-  - `tests/ui-workbench/` for manual UI testing.
-  - `tests/architecture/` for automated architecture checks.
-  - `tests/fixtures/` for shared test files.
-- Put Rust unit tests in the package's `tests/unit/` folder, mirroring the path under `src/`. Keep `#[test]` out of `src/`.
-- In `src/live_sync_merge.rs`, for example, use `#[cfg(test)] #[path = "../tests/unit/live_sync_merge.rs"] mod tests;`. Adjust the relative path for nested files. Keep the module name so tests retain their names and access to private items.
+- Keep all tests in the single repository-root `tests/`. Mirror each source package under `tests/apps/gui/` or `tests/crates/<package>/`, including its integration tests, helpers and package-specific fixtures.
+- Put Rust unit tests under the corresponding `unit/` directory, mirroring `src/`. Use `tests/ui-workbench/unit/` for the workbench. Keep `#[test]` out of `src/`.
+- In `crates/dawsu-application/src/live_sync_merge.rs`, load the test file as a child module to preserve test names and access to private items. Adjust the relative path for nested files.
+
+  ```rust
+  #[cfg(test)]
+  #[path = "../../../tests/crates/dawsu-application/unit/live_sync_merge.rs"]
+  mod tests;
+  ```
+
+- Register each integration test target with an explicit `[[test]]` entry in the owning `Cargo.toml`, using a manifest-relative `path`. Cargo does not discover these targets outside the package.
+- Keep shared architecture checks in `tests/architecture/` and shared fixtures in `tests/fixtures/`. Mirror tools under `tests/tools/` and native components under [tests/native/](tests/native/README.md).
 - Preserve existing behaviour when refactoring.
 - When moving or renaming files, update imports, Cargo manifests, build scripts, CI workflows, documentation and architecture checks.
 - Move the corresponding `AGENTS.md` with its module and update its references.
@@ -68,7 +74,7 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
 - Keep `apps/` focused on user interaction and application startup.
 - Keep reusable logic and shared functionality in `crates/`.
 - Keep platform-specific native components in `native/`.
-- Keep project-wide tests and testing tools in `tests/`.
+- Keep all tests and shared testing tools in the repository-root `tests/`.
 - Keep each crate focused on a single responsibility.
 - Respect crate boundaries and avoid circular dependencies.
 - Reuse existing functionality before adding new dependencies.

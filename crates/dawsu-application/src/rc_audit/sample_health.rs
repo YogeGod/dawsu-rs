@@ -226,5 +226,5 @@ pub(super) fn disk_state(root: &Path) -> DiskState {
         .collect()
 }
 #[cfg(test)]
-#[path = "../../tests/unit/rc_audit/sample_health.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/rc_audit/sample_health.rs"]
 mod tests;

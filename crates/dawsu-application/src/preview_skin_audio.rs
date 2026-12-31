@@ -250,5 +250,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/preview_skin_audio.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/preview_skin_audio.rs"]
 mod tests;

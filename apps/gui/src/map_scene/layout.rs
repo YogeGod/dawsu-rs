@@ -212,5 +212,5 @@ pub(crate) fn layout(q: f32, input: &Inputs<'_>) -> Layout {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/layout.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/layout.rs"]
 mod tests;

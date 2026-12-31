@@ -60,5 +60,5 @@ pub fn record(ctx: &egui::Context, id: egui::Id, level: usize, need: f32, avail:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fit.rs"]
+#[path = "../../../tests/crates/dawsu-ui/unit/fit.rs"]
 mod tests;

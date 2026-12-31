@@ -123,5 +123,5 @@ impl Lines {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/start/lines.rs"]
+#[path = "../../../../tests/apps/gui/unit/start/lines.rs"]
 mod tests;

@@ -445,5 +445,5 @@ fn hard_link_unsupported(e: &std::io::Error) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mailbox/tests.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/mailbox/tests.rs"]
 mod tests;

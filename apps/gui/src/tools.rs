@@ -648,5 +648,5 @@ pub fn pointer(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tools.rs"]
+#[path = "../../../tests/apps/gui/unit/tools.rs"]
 mod tests;

@@ -227,5 +227,5 @@ impl VelocityZones {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/drum_view/velocity_zones.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/drum_view/velocity_zones.rs"]
 mod tests;

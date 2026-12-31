@@ -100,5 +100,5 @@ pub(super) fn idle(p: &Painter, rect: Rect, pose: Pose, now: f64) {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/test_helper/mascot/drum.rs"]
+#[path = "../../../../../tests/apps/gui/unit/test_helper/mascot/drum.rs"]
 mod tests;

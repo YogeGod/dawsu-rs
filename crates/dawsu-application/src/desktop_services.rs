@@ -498,9 +498,9 @@ pub fn audio_output_settings(app: &Application, requested: Option<OutputBackend>
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/desktop_services_background_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/desktop_services_background_tests.rs"]
 mod background_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/desktop_services_sample_fingerprint_cache_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/desktop_services_sample_fingerprint_cache_tests.rs"]
 mod sample_fingerprint_cache_tests;

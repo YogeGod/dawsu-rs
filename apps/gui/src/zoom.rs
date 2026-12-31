@@ -310,5 +310,5 @@ pub(crate) fn editor_place(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/zoom/tests.rs"]
+#[path = "../../../tests/apps/gui/unit/zoom/tests.rs"]
 mod tests;

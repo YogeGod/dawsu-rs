@@ -96,5 +96,5 @@ pub fn late_label(attack: AttackTimes) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/browser/wave_paint.rs"]
+#[path = "../../../../tests/apps/gui/unit/browser/wave_paint.rs"]
 mod tests;

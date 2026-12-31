@@ -415,5 +415,5 @@ pub fn default_track_colour(combo: Color32) -> Color32 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/preview/slider_render.rs"]
+#[path = "../../../../tests/apps/gui/unit/preview/slider_render.rs"]
 mod tests;

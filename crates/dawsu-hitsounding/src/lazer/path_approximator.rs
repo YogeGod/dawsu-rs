@@ -249,5 +249,5 @@ fn catmull_find_point(v1: Vector2, v2: Vector2, v3: Vector2, v4: Vector2, t: f32
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lazer/path_approximator.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/lazer/path_approximator.rs"]
 mod tests;

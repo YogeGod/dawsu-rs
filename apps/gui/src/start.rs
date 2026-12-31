@@ -546,8 +546,8 @@ fn intake(ctx: &egui::Context, app: &mut Application, start: &mut Start) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/start/list_tests.rs"]
+#[path = "../../../tests/apps/gui/unit/start/list_tests.rs"]
 mod list_tests;
 #[cfg(test)]
-#[path = "../tests/unit/start/tests.rs"]
+#[path = "../../../tests/apps/gui/unit/start/tests.rs"]
 mod tests;

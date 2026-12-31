@@ -177,5 +177,5 @@ pub fn quieter_db(ratio: f32) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/rc_master.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/rc_master.rs"]
 mod tests;

@@ -223,5 +223,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/controller_transform.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/controller_transform.rs"]
 mod tests;

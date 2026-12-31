@@ -87,5 +87,5 @@ pub fn detect_set_merges(hits: &Hitsounds) -> Vec<SetMergeInfo> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/compile_merges.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/compile_merges.rs"]
 mod tests;

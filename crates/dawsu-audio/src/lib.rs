@@ -12,10 +12,10 @@ mod fx_graph;
 pub mod hit_start;
 mod limiter_history;
 #[cfg(test)]
-#[path = "../tests/unit/tests/listen_mix.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/tests/listen_mix.rs"]
 mod listen_mix;
 #[cfg(test)]
-#[path = "../tests/unit/tests/listen_rate.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/tests/listen_rate.rs"]
 mod listen_rate;
 pub use limiter_history::{LimiterDip, LimiterPass};
 mod mixer;
@@ -104,5 +104,5 @@ impl AudioClip {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib_peak_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/lib_peak_tests.rs"]
 mod peak_tests;

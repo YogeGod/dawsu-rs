@@ -769,5 +769,5 @@ impl crate::Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_library_osu_target_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_library_osu_target_tests.rs"]
 mod osu_target_tests;

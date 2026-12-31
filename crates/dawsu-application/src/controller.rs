@@ -425,5 +425,5 @@ fn point(input: PointerInput) -> (f64, i32) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/controller.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/controller.rs"]
 mod tests;

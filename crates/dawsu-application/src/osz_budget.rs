@@ -125,5 +125,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osz_budget.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/osz_budget.rs"]
 mod tests;

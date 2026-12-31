@@ -302,5 +302,5 @@ fn diamond_size(row_h: f32) -> (f32, f32) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hit_paint.rs"]
+#[path = "../../../tests/apps/gui/unit/hit_paint.rs"]
 mod tests;

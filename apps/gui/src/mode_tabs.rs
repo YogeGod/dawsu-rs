@@ -331,5 +331,5 @@ pub fn mode_bar_compact(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mode_tabs.rs"]
+#[path = "../../../tests/apps/gui/unit/mode_tabs.rs"]
 mod tests;

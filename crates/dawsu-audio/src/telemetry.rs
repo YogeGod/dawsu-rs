@@ -196,5 +196,5 @@ pub(crate) fn unpack_listen_progress(packed: u64) -> Option<(f64, f64)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/telemetry.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/telemetry.rs"]
 mod tests;

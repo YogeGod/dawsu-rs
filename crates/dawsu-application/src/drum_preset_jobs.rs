@@ -316,5 +316,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_preset_jobs.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_preset_jobs.rs"]
 mod tests;

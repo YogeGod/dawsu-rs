@@ -77,5 +77,5 @@ pub fn hover_pin(ui: &egui::Ui, ruler: Rect, marks: &[Bookmark], x_of: impl Fn(f
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/bookmark_pins.rs"]
+#[path = "../../../tests/apps/gui/unit/bookmark_pins.rs"]
 mod tests;

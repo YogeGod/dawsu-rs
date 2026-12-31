@@ -377,5 +377,5 @@ fn file_name(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/drum_view/defaults.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/drum_view/defaults.rs"]
 mod tests;

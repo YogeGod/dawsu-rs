@@ -493,5 +493,5 @@ pub fn inspector_track_color_pill(ui: &mut egui::Ui, current: Option<&str>, labe
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/color_popover.rs"]
+#[path = "../../../tests/apps/gui/unit/color_popover.rs"]
 mod tests;

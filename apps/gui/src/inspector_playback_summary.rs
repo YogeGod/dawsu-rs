@@ -180,5 +180,5 @@ pub fn show_playback_summary(ui: &mut egui::Ui, summary: &MomentPlaybackSummary)
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/inspector_playback_summary.rs"]
+#[path = "../../../tests/apps/gui/unit/inspector_playback_summary.rs"]
 mod tests;

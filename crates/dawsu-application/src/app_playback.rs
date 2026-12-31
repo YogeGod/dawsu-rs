@@ -754,5 +754,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/app_playback.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/app_playback.rs"]
 mod tests;

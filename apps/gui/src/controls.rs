@@ -16,5 +16,5 @@ pub fn icon_toggle(ui: &mut Ui, icon: &str, size: egui::Vec2, icon_size: f32, on
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/controls.rs"]
+#[path = "../../../tests/apps/gui/unit/controls.rs"]
 mod tests;

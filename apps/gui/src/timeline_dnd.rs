@@ -720,5 +720,5 @@ pub fn apply_os_audio_drop(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline_dnd.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline_dnd.rs"]
 mod tests;

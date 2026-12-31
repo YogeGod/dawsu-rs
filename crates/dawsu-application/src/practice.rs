@@ -307,5 +307,5 @@ pub fn materialize_practice_mapset(active_folder: Option<&Path>) -> Result<PathB
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/practice.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/practice.rs"]
 mod tests;

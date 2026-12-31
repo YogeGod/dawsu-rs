@@ -351,5 +351,5 @@ impl LaneMenu {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lane_menu.rs"]
+#[path = "../../../tests/apps/gui/unit/lane_menu.rs"]
 mod tests;

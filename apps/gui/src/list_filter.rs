@@ -308,5 +308,5 @@ pub fn stay_open_menu_config() -> egui::containers::menu::MenuConfig {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/list_filter.rs"]
+#[path = "../../../tests/apps/gui/unit/list_filter.rs"]
 mod tests;

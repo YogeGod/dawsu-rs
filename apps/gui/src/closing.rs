@@ -174,5 +174,5 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/closing.rs"]
+#[path = "../../../tests/apps/gui/unit/closing.rs"]
 mod tests;

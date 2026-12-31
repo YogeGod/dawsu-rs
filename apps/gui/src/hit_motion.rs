@@ -233,5 +233,5 @@ fn count_changes(old: &[f64], new: &[f64]) -> (usize, usize) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hit_motion.rs"]
+#[path = "../../../tests/apps/gui/unit/hit_motion.rs"]
 mod tests;

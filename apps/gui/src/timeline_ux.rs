@@ -657,5 +657,5 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline_ux.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline_ux.rs"]
 mod tests;

@@ -217,5 +217,5 @@ fn path_in(folder: &Path, file_name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/default_sounds.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/default_sounds.rs"]
 mod tests;

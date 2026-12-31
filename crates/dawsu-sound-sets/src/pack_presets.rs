@@ -247,5 +247,5 @@ pub fn built_in_pack_presets() -> Vec<PackPreset> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pack_presets/tests.rs"]
+#[path = "../../../tests/crates/dawsu-sound-sets/unit/pack_presets/tests.rs"]
 mod tests;

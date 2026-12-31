@@ -6,4 +6,5 @@ Isolated C++17 VST3 instrument & effect host sidecar (`dawsu_vst3_host.exe`, Pro
 - Keep `Shm`, `ShmEvent`, `ShmProcessContext`, magic (`DVH4`), flags, and stdin/stdout commands in exact lockstep with `crates/dawsu-audio-instruments/src/{host,shm}.rs`.
 - Win32 UI safety: keep `OWNER` as a Protocol v4 no-op — never call `SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner)` across processes (attaches input queues and deadlocks `SHOW`/`LOWER`/`HIDE` against `dawsu-native`'s UI thread). Use `HWND_TOPMOST`/`HWND_NOTOPMOST`, `LOWER`, and `SW_RESTORE`.
 - Audio/DSP safety: set `data.processMode = kOffline` for offline bounce (`--offline`); run `RefreshLatencyAndTail()` under `processLock` while active; sanitize `NaN`/`Inf` to `0.0f` on both processed output and `hardBypassFallback`.
+- Keep checks of the C++ host under `tests/native/vst3-host/`. Its source checks run in the Rust client's host test module.
 - Smoke check built binary with `--scan <plugin.vst3>` and verify Rust-side host tests with `cargo test -p dawsu-audio-instruments --locked`.

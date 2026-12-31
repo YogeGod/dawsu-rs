@@ -426,5 +426,5 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/persistence.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/persistence.rs"]
 mod tests;

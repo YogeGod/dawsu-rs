@@ -163,7 +163,7 @@ pub(super) fn check(archive: &mut ProjectArchive, places: LocalPlaces<'_>, cance
 }
 
 /// A data entry that is damaged, or that a newer dawsu! wrote. Every record's own reader says
-/// "unsupported" for a version it does not know; `tests/bad_files.rs` holds each one to that.
+/// "unsupported" for a version it does not know; `tests/crates/dawsu-application/unit/project_file/tests/bad_files.rs` holds each one to that.
 fn inner(name: &str, error: &str) -> String {
     if error.contains("nsupported") {
         return "This project was saved by a newer dawsu!. Update dawsu! to open it.".into();

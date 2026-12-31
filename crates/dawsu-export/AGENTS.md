@@ -6,4 +6,4 @@ Layer 4 output engine: owns audio encoding (`vorbis`, `mixdown`), custom sample 
 - Compare encoders on the same platform. Test file workflows on scratch copies.
 - Enforce `check_map_path` + canonical root containment before reading or writing relative mapset paths (`has_contents`, `hitsound_only`). Check all names before creating output, reuse byte-identical files, and publish new files with `dawsu_foundation::safe_write`.
 - Keep `PlannedFile` verification/cache internals private; preserve 3-stage fail-fast pre-write verification order (`verify_planned_files_pre_write`).
-- Depend only on `dawsu-audio`, `dawsu-foundation`, `dawsu-hitsounding`, `dawsu-osu-format`, `serde`, `vorbis_rs` (enforced by `tests/architecture.rs`). Never depend on `dawsu-application` or a UI toolkit.
+- Depend only on `dawsu-audio`, `dawsu-foundation`, `dawsu-hitsounding`, `dawsu-osu-format`, `serde`, `vorbis_rs` (enforced by `tests/crates/dawsu-export/architecture.rs`). Never depend on `dawsu-application` or a UI toolkit.

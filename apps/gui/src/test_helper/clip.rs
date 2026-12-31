@@ -68,5 +68,5 @@ impl Clip {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/clip.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/clip.rs"]
 mod tests;

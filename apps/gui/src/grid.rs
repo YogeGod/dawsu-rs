@@ -355,5 +355,5 @@ pub(crate) fn paint_editor_lines(painter: &Painter, band: Rect, marks: &[Mark], 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/grid.rs"]
+#[path = "../../../tests/apps/gui/unit/grid.rs"]
 mod tests;

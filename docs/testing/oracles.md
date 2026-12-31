@@ -7,7 +7,7 @@ Run from the checkout root. Follow the [project](../../AGENTS.md) and [hitsoundi
 ## Map cases
 
 - For a rule missing from the save pack, copy the header from [before-first-line.osu](../../tests/fixtures/oracle-cases/before-first-line.osu) and isolate one behavior. Preserve CRLF. [Git attributes](../../.gitattributes) keep exact bytes and [oracle_result](../../crates/dawsu-test-support/src/lib.rs) checks the raw input hash.
-- For `raster-*.osu`, edit `raster_curve` in [common/mod.rs](../../crates/dawsu-hitsounding/tests/common/mod.rs), the timing and objects in [volume_raster.rs](../../crates/dawsu-hitsounding/tests/volume_raster.rs), and the expected kept sounds and covered count in [oracle.rs](../../crates/dawsu-hitsounding/tests/oracle.rs). Use the same name throughout. Update both raster count assertions.
+- For `raster-*.osu`, edit `raster_curve` in [common/mod.rs](../../tests/crates/dawsu-hitsounding/common/mod.rs), the timing and objects in [volume_raster.rs](../../tests/crates/dawsu-hitsounding/volume_raster.rs), and the expected kept sounds and covered count in [oracle.rs](../../tests/crates/dawsu-hitsounding/oracle.rs). Use the same name throughout. Update both raster count assertions.
 - For either kind, update the total case count in `the_hand_made_slider_velocity_cases_match_lazer` and the [case catalog](../../tests/fixtures/oracle-cases/README.md).
 
 To write raster maps, set `DAWSU_WRITE_RASTER_CASES=1` only for the following command. Any value enables writing, including `0`. Unset it before checking the bytes.
@@ -43,7 +43,7 @@ dotnet run -c Release --project tools/lazer-oracle -- --audio tests/fixtures/laz
 cargo test -p dawsu-audio --locked --test oracle
 ```
 
-For copied songs, use the [local audio command](../../tools/lazer-oracle/README.md) with output under `target/`. The [audio test](../../crates/dawsu-audio/tests/oracle.rs) reads only committed fixture locations. Check `header.mp3_oldgaps` is `1`, compare sample rate and channels exactly, and report duration and threshold onset differences in frames and milliseconds against the test tolerance.
+For copied songs, use the [local audio command](../../tools/lazer-oracle/README.md) with output under `target/`. The [audio test](../../tests/crates/dawsu-audio/oracle.rs) reads only committed fixture locations. Check `header.mp3_oldgaps` is `1`, compare sample rate and channels exactly, and report duration and threshold onset differences in frames and milliseconds against the test tolerance.
 
 ## Update the lazer pin
 
@@ -60,13 +60,13 @@ Regenerate both map and audio snapshots. Verify the new `header.lazer_version` a
 
 Keep GPL-licensed MV in a separate loopback process. Consume JSON only and keep its source and message text out of dawsu! code. Follow the [setup notes](../../tools/mv-oracle/README.md) for the source checkout and executable overrides. Build once per `MV_SHA`. The first restore needs NuGet access.
 
-Before [generating cases](../../crates/dawsu-application/tests/it/mv_cases.rs), set `MV_SONGS_DIR` to copied sets or an empty scratch directory to avoid the live Songs default. The generator clears `target/mv-oracle/cases` and its sibling `work`. If overriding `MV_CASES_DIR`, reserve both directories for this run and pass the same cases path to `run.mjs` with `--cases`.
+Before [generating cases](../../tests/crates/dawsu-application/it/mv_cases.rs), set `MV_SONGS_DIR` to copied sets or an empty scratch directory to avoid the live Songs default. The generator clears `target/mv-oracle/cases` and its sibling `work`. If overriding `MV_CASES_DIR`, reserve both directories for this run and pass the same cases path to `run.mjs` with `--cases`.
 
 ```
 node tools/mv-oracle/build.mjs
 cargo test -p dawsu-application --locked --test it write_mv_oracle_cases -- --ignored --nocapture
 node tools/mv-oracle/run.mjs
-node --test tools/mv-oracle/oracle.test.mjs
+node --test tests/tools/mv-oracle/oracle.test.mjs
 ```
 
 Check `manifest.txt` for refused writes and `target/mv-oracle/report.json` for actual case counts. Require a positive pass count and exit 0 without `--allow-skip`. The [runner](../../tools/mv-oracle/run.mjs) exits 2 for missing inputs or skipped cases unless a failure takes precedence. [Verdict logic](../../tools/mv-oracle/oracle.mjs) skips unreadable originals and fails unreadable outputs or new Problem, Warning or Error issues with exit 1.

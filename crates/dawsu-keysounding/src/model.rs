@@ -443,5 +443,5 @@ impl KeysoundProject {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/model.rs"]
+#[path = "../../../tests/crates/dawsu-keysounding/unit/model.rs"]
 mod tests;

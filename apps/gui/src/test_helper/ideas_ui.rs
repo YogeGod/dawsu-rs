@@ -420,5 +420,5 @@ fn actions(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/ideas_ui.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/ideas_ui.rs"]
 mod tests;

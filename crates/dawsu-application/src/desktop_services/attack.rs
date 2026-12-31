@@ -154,5 +154,5 @@ impl AttackWork {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/desktop_services/attack.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/desktop_services/attack.rs"]
 mod tests;

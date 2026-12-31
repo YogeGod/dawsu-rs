@@ -200,5 +200,5 @@ pub fn paint_hit_underlines(painter: &egui::Painter, underlines: &[(f32, f32, f3
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline_merges.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline_merges.rs"]
 mod tests;

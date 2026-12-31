@@ -245,5 +245,5 @@ fn file_error(action: &str, path: &Path, error: impl std::fmt::Display) -> Strin
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hitsound_only/tests.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/hitsound_only/tests.rs"]
 mod tests;

@@ -53,5 +53,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_editor_kit.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_editor_kit.rs"]
 mod tests;

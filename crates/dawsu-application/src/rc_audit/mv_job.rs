@@ -54,5 +54,5 @@ impl Checks {
     }
 }
 #[cfg(test)]
-#[path = "../../tests/unit/rc_audit/mv_job.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/rc_audit/mv_job.rs"]
 mod tests;

@@ -132,5 +132,5 @@ fn about(drum: &SilentDrum) -> (String, String) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/drum_defaults/silent.rs"]
+#[path = "../../../../tests/apps/gui/unit/drum_defaults/silent.rs"]
 mod tests;

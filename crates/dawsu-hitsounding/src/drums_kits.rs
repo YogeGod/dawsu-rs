@@ -685,5 +685,5 @@ pub fn match_instrument_kit(plugin_name: &str) -> (&'static str, Vec<Articulatio
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drums_kits.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/drums_kits.rs"]
 mod tests;

@@ -671,5 +671,5 @@ fn send_sequenced_command_with_retry(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/engine.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/engine.rs"]
 mod tests;

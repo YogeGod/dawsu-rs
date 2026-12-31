@@ -370,5 +370,5 @@ pub fn enforce_same_pitch_note_off_gap_frames(events: &mut [crate::MidiEvent], s
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_state.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/midi_state.rs"]
 mod tests;

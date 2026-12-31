@@ -359,5 +359,5 @@ fn apply(effective: &mut Hitsounds, written: &Hitsounds, base: &OsuFile, unit: U
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/roll_back.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/roll_back.rs"]
 mod tests;

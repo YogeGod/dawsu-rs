@@ -278,5 +278,5 @@ impl Application {
 
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)] // Lists scratch mapset folders.
-#[path = "../tests/unit/unused_sounds.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/unused_sounds.rs"]
 mod tests;

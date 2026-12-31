@@ -340,5 +340,5 @@ impl DrumView {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_view_presets.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_view_presets.rs"]
 mod tests;

@@ -412,7 +412,7 @@ mod enabled {
 
     #[cfg(test)]
     mod tests {
-        include!("../tests/unit/stem_separation_enabled_tests.rs");
+        include!("../../../tests/crates/dawsu-application/unit/stem_separation_enabled_tests.rs");
     }
 }
 

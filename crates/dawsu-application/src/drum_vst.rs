@@ -462,5 +462,5 @@ pub fn gain_to_midi_velocity(gain: f32) -> u8 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_vst.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_vst.rs"]
 mod tests;

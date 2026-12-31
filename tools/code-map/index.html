@@ -129,7 +129,12 @@ function build(data) {
   for (const f of data.files) {
     const dirs = f.path.split("/"), name = dirs.pop(), top = dirs.slice(0, 2).join("/"), inCrate = TOP.test(f.path);
     let parent, start;
-    if (top === "tests/architecture") {
+    if (top === "tests/crates" || top === "tests/apps" || top === "tests/native") {
+      const owner = dirs.slice(1, 3).join("/");
+      const pkg = group(root, owner, dirs[1] === "crates" ? dirs[2].replace(/^dawsu-/, "") : owner);
+      parent = group(pkg, dirs.slice(0, 3).join("/"), "tests");
+      start = 3;
+    } else if (top === "tests/architecture") {
       parent = group(root, "crates/dawsu-test-support", "test-support");
       start = 1; // Keep the real tests/architecture folder under its Cargo package.
     } else if (inCrate) {

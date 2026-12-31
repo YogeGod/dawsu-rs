@@ -237,5 +237,5 @@ pub fn paint_note_volume_bar(painter: &egui::Painter, note_rect: Rect, velocity:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/event_color.rs"]
+#[path = "../../../tests/apps/gui/unit/event_color.rs"]
 mod tests;

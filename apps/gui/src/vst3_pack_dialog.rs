@@ -503,5 +503,5 @@ impl PackDialog {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/vst3_pack_dialog.rs"]
+#[path = "../../../tests/apps/gui/unit/vst3_pack_dialog.rs"]
 mod tests;

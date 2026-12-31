@@ -230,5 +230,5 @@ pub(super) fn checklist(ui: &mut egui::Ui, notes: &mut Notes, r: &Review, action
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/feedback/list/tests.rs"]
+#[path = "../../../../tests/apps/gui/unit/feedback/list/tests.rs"]
 mod tests;

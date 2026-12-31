@@ -292,5 +292,5 @@ impl Drop for PollTimer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/directsound.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/directsound.rs"]
 mod tests;

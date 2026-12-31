@@ -178,5 +178,5 @@ pub(super) fn ago(then_ms: u64, now_ms: u64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/start/recent.rs"]
+#[path = "../../../../tests/apps/gui/unit/start/recent.rs"]
 mod tests;

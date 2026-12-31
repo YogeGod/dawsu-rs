@@ -71,7 +71,7 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 
 ### Shared style (one look for every window, menu and button)
 
-Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crates/dawsu-ui/src/shape.rs`. Every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`apps/gui/tests/unit/smoke_tests/one_radius.rs` checks both source trees).
+Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crates/dawsu-ui/src/shape.rs`. Every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`tests/apps/gui/unit/smoke_tests/one_radius.rs` checks both source trees).
 
 | Token | Value | Used for |
 |---|---|---|
@@ -86,12 +86,12 @@ Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crat
 
 - **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 8 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 8 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
 - **Menus:** call `theme::menu(ui)` first in every menu and popup list: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight.
-- **Guard** — `floating_surfaces_use_the_shared_frames` in `apps/gui/tests/architecture.rs` checks both source trees except the desktop Test Helper. Only `apps/gui/src/chrome.rs` and `apps/gui/src/palette.rs` may call `Modal::new`. Only `crates/dawsu-ui/src/theme.rs` may use `Frame::popup`, `Frame::menu` or `Shadow {`.
+- **Guard** — `floating_surfaces_use_the_shared_frames` in `tests/apps/gui/architecture.rs` checks both source trees except the desktop Test Helper. Only `apps/gui/src/chrome.rs` and `apps/gui/src/palette.rs` may call `Modal::new`. Only `crates/dawsu-ui/src/theme.rs` may use `Frame::popup`, `Frame::menu` or `Shadow {`.
 - **Status bar** uses the `chrome` fill, the same as the top bar.
 
 ### One look for each control
 
-Picked by the owner from pictures on 2026-12-23. Shared controls live in `crates/dawsu-ui/src/controls.rs`. The desktop keeps `icon_toggle` in `apps/gui/src/controls.rs` and window controls in `apps/gui/src/chrome.rs`. The source check in `apps/gui/tests/unit/smoke_tests/one_look.rs` covers both.
+Picked by the owner from pictures on 2026-12-23. Shared controls live in `crates/dawsu-ui/src/controls.rs`. The desktop keeps `icon_toggle` in `apps/gui/src/controls.rs` and window controls in `apps/gui/src/chrome.rs`. The source check in `tests/apps/gui/unit/smoke_tests/one_look.rs` covers both.
 
 | Control | Look | Use |
 |---|---|---|

@@ -468,5 +468,5 @@ pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static s
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/transport.rs"]
+#[path = "../../../tests/apps/gui/unit/transport.rs"]
 mod tests;

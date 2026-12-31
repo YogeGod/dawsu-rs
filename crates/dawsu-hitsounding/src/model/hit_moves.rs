@@ -65,5 +65,5 @@ impl Hitsounds {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/model/hit_moves.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/model/hit_moves.rs"]
 mod tests;

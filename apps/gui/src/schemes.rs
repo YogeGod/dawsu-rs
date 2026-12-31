@@ -753,5 +753,5 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/schemes.rs"]
+#[path = "../../../tests/apps/gui/unit/schemes.rs"]
 mod tests;

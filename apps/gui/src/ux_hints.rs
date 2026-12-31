@@ -138,5 +138,5 @@ fn has_enabled_hover(id: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/ux_hints.rs"]
+#[path = "../../../tests/apps/gui/unit/ux_hints.rs"]
 mod tests;

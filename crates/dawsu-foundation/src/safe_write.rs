@@ -449,5 +449,5 @@ fn write_temporary_with(target: &Path, write: impl Fn(&mut File) -> std::io::Res
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/safe_write.rs"]
+#[path = "../../../tests/crates/dawsu-foundation/unit/safe_write.rs"]
 mod tests;

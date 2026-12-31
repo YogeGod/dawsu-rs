@@ -56,7 +56,7 @@ pub fn orphaned_hit_times(hits: &Hitsounds, hs_mode: bool) -> Vec<f64> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/problems.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/problems.rs"]
 mod tests;
 
 /// Where F8 / Shift+F8 (and the status bar's Next problem) last stopped in `output_problems()`.

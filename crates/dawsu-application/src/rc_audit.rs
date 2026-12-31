@@ -229,5 +229,5 @@ impl Checks {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/rc_audit.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/rc_audit.rs"]
 mod tests;

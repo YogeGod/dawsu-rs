@@ -553,5 +553,5 @@ pub fn points_fingerprint(points: &[(&'static str, f64, usize)]) -> u64 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wave.rs"]
+#[path = "../../../tests/apps/gui/unit/wave.rs"]
 mod tests;

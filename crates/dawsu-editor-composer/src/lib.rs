@@ -574,5 +574,5 @@ fn nearest_moment(h: &Hitsounds, time: f64, tolerance: f64) -> Option<MomentId> 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-editor-composer/unit/lib.rs"]
 mod tests;

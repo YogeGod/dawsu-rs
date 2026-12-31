@@ -322,5 +322,5 @@ pub mod vst3_pack;
 pub use crate::async_jobs::DrumConversionReview;
 
 #[cfg(test)]
-#[path = "../tests/unit/bounce_plan.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/bounce_plan.rs"]
 mod tests;

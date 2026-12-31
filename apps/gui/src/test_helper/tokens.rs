@@ -142,5 +142,5 @@ pub(crate) fn save(root: &Path, json: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/tokens.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/tokens.rs"]
 mod tests;

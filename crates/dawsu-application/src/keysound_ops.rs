@@ -589,5 +589,5 @@ pub(crate) fn clear_instrument(app: &mut Application, track_id: Option<u64>) -> 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/keysound_ops.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/keysound_ops.rs"]
 mod tests;

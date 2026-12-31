@@ -730,5 +730,5 @@ pub fn unique_lane_names(names: impl IntoIterator<Item = String>) -> Vec<String>
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/shared_base.rs"]
+#[path = "../../../tests/apps/gui/unit/shared_base.rs"]
 mod tests;

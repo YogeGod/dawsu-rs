@@ -152,5 +152,5 @@ fn finish(app: &mut Application, browser: &mut Browser, map: &Path, then: Import
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/browser/imports.rs"]
+#[path = "../../../../tests/apps/gui/unit/browser/imports.rs"]
 mod tests;

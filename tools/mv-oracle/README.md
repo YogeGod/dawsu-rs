@@ -22,7 +22,7 @@ The run prints one line per case and ends with `mv oracle: N of M cases passed`.
 
 ## Cases
 
-`crates/dawsu-application/tests/it/mv_cases.rs` copies each input set twice, into `before/` and `after/`, then runs one dawsu! write path on `after/`.
+`tests/crates/dawsu-application/it/mv_cases.rs` copies each input set twice, into `before/` and `after/`, then runs one dawsu! write path on `after/`.
 
 - **Inputs:**
   - each `.osu` from `tests/fixtures/save-pack` and `tests/fixtures/oracle-cases`, each in its own folder;
@@ -50,4 +50,4 @@ MV runs with `MAPSET_VERIFIER_CUSTOM_CHECKS_ENABLED=false`, its own `TEMP`/`TMP`
 
 ## Tests
 
-Run `node --test tools/mv-oracle/oracle.test.mjs` to test the issue keys, the before/after count diff and the case results.
+Run `node --test tests/tools/mv-oracle/oracle.test.mjs` to test the issue keys, the before/after count diff and the case results.

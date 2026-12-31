@@ -235,5 +235,5 @@ fn format_timestamp(ms: f64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/diff_merge.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/diff_merge.rs"]
 mod tests;

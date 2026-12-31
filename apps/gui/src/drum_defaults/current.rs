@@ -216,5 +216,5 @@ fn after_text(after: &AfterApply, has_lane: bool) -> (String, bool) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/drum_defaults/current.rs"]
+#[path = "../../../../tests/apps/gui/unit/drum_defaults/current.rs"]
 mod tests;

@@ -94,5 +94,5 @@ fn own_title(list: &[u8]) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wav_title.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/wav_title.rs"]
 mod tests;

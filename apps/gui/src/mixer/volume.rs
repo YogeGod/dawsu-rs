@@ -95,5 +95,5 @@ pub fn readout(ui: &mut egui::Ui, rect: Rect, id: egui::Id, name: &str, gain: f6
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mixer/volume.rs"]
+#[path = "../../../../tests/apps/gui/unit/mixer/volume.rs"]
 mod tests;

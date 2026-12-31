@@ -635,9 +635,9 @@ fn lookup_stars(cache: &SongsIndexCache, songs_dir: &Path, folder: &Path, paths:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mapset_overview.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/mapset_overview.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/mapset_overview_job_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/mapset_overview_job_tests.rs"]
 mod job_tests;

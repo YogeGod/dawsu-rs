@@ -140,5 +140,5 @@ pub(crate) fn show(ctx: &egui::Context, bubble: &Bubble, mascot: Rect, now: f64,
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/bubble.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/bubble.rs"]
 mod tests;

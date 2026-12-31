@@ -548,5 +548,5 @@ pub fn sample_tag(title: Option<&str>, filename: &str, features: Option<Acoustic
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_classify.rs"]
+#[path = "../../../tests/crates/dawsu-sample-analysis/unit/drum_classify.rs"]
 mod tests;

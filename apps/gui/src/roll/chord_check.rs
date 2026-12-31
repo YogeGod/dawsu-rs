@@ -92,5 +92,5 @@ pub(super) fn jump(roll: &mut super::Roll, app: &mut Application, row: &ChordChe
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/roll/chord_check.rs"]
+#[path = "../../../../tests/apps/gui/unit/roll/chord_check.rs"]
 mod tests;

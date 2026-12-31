@@ -30,5 +30,5 @@ fn partition(len: usize, pred: impl Fn(usize) -> bool) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/song_cull.rs"]
+#[path = "../../../tests/apps/gui/unit/song_cull.rs"]
 mod tests;

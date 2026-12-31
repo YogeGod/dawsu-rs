@@ -36,5 +36,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_guide_preferences.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_guide_preferences.rs"]
 mod tests;

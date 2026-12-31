@@ -330,5 +330,5 @@ fn only_match(hits: &Hitsounds, saved: &PlacementRecord, applied: &[Applied], st
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/links.rs"]
+#[path = "../../../tests/crates/dawsu-sound-sets/unit/links.rs"]
 mod tests;

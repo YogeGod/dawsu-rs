@@ -32,5 +32,5 @@ fn loudness(lane: &SampleIdentity) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/listen.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/listen.rs"]
 mod tests;

@@ -376,5 +376,5 @@ pub fn merge(current: Option<&Checklist>, ticks: &Ticks, fresh: Vec<Item>, key: 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/checklist/tests.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/checklist/tests.rs"]
 mod tests;

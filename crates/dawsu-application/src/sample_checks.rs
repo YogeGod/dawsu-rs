@@ -436,5 +436,5 @@ fn parse_pcm_wav(wav: &[u8]) -> Option<ParsedWav> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_checks.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_checks.rs"]
 mod tests;

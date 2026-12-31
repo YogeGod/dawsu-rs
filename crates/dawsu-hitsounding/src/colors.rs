@@ -178,5 +178,5 @@ impl Hitsounds {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/colors.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/colors.rs"]
 mod tests;

@@ -336,5 +336,5 @@ fn decode(bytes: &[u8]) -> Vec<(String, Thumb)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/thumbs/tests.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/thumbs/tests.rs"]
 mod tests;

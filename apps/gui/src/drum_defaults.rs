@@ -206,5 +206,5 @@ fn status_text(rows: usize, others: usize, maps: usize) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_defaults.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_defaults.rs"]
 mod tests;

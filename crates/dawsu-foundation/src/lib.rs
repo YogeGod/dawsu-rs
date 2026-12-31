@@ -60,5 +60,5 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib_natural_cmp_tests.rs"]
+#[path = "../../../tests/crates/dawsu-foundation/unit/lib_natural_cmp_tests.rs"]
 mod natural_cmp_tests;

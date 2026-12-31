@@ -371,5 +371,5 @@ impl CopyDialog {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/copy_dialog.rs"]
+#[path = "../../../tests/apps/gui/unit/copy_dialog.rs"]
 mod tests;

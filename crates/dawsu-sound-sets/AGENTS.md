@@ -5,5 +5,5 @@ Layer 4 sound-set domain engine: owns `.dawsuset` library indexing/lookup/versio
 - `.dawsuset` format model, parsing, and low-level snapshot/placement maths stay in `dawsu-hitsounding::sound_sets`.
 - Application owns only session glue: `Application` state, undo/redo, pending files, audio decode, `view_revision`, and disk writes.
 - Keep `compute_update_prompts` lazy on `load_entries` (zero disk reads during 60 Hz poll while scanning or up-to-date) and gate D6b snapshot fallback retries strictly on `snapshot.files.is_empty() && previous.is_some()`.
-- Depend only on `dawsu-foundation`, `dawsu-osu-format`, `dawsu-hitsounding`, `serde`, `serde_json` (checked by `tests/architecture.rs`). Never on `dawsu-application` or a UI toolkit.
+- Depend only on `dawsu-foundation`, `dawsu-osu-format`, `dawsu-hitsounding`, `serde`, `serde_json` (checked by `tests/crates/dawsu-sound-sets/architecture.rs`). Never on `dawsu-application` or a UI toolkit.
 - Keep persisted JSON field names (snapshot record, project links) stable. Write files only through `dawsu_foundation::safe_write`. Never trust `DirEntry::metadata()`; read live `fs::metadata`. Test with scratch folders.

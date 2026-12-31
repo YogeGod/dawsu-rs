@@ -142,5 +142,5 @@ fn write_long_titles(dir: &Path) -> PathBuf {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/fixtures.rs"]
+#[path = "../unit/fixtures.rs"]
 mod tests;

@@ -104,4 +104,4 @@ fn verifier_result(ui: &mut egui::Ui, app: &mut Application, outcome: &Outcome, 
 }
 
 #[cfg(test)]
-include!("../tests/unit/difficulty_checks.rs");
+include!("../../../tests/apps/gui/unit/difficulty_checks.rs");

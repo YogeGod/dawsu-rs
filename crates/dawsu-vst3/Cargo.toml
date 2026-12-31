@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-vst3"
 version.workspace = true
 edition.workspace = true
@@ -19,3 +20,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-vst3/architecture.rs"

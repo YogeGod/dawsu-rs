@@ -242,5 +242,5 @@ impl Dock {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dock.rs"]
+#[path = "../../../tests/apps/gui/unit/dock.rs"]
 mod tests;

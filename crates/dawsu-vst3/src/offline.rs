@@ -234,5 +234,5 @@ impl OfflineRenderer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/offline.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/offline.rs"]
 mod tests;

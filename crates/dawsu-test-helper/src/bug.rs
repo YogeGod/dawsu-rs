@@ -192,5 +192,5 @@ pub fn write_bug(bugs_root: &Path, now_ms: u64, rec: &Recorder, note: &str, stat
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/bug/tests.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/bug/tests.rs"]
 mod tests;

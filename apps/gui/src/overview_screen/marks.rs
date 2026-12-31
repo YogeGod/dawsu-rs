@@ -285,5 +285,5 @@ pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, look: &Look,
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/marks.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/marks.rs"]
 pub(crate) mod tests;

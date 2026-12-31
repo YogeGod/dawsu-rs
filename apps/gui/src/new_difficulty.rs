@@ -302,5 +302,5 @@ impl Inspector {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/new_difficulty.rs"]
+#[path = "../../../tests/apps/gui/unit/new_difficulty.rs"]
 mod tests;

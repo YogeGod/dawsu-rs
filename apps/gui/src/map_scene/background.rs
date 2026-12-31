@@ -125,5 +125,5 @@ pub(crate) fn cover(size: Vec2, area: Vec2) -> egui::Rect {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/background.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/background.rs"]
 mod tests;

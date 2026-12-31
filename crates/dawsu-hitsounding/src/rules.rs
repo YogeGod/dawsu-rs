@@ -633,5 +633,5 @@ pub fn read_sample_file_name(name: &str) -> Option<SampleIdentity> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/rules.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/rules.rs"]
 mod tests;

@@ -106,4 +106,4 @@ pub(super) fn confirm(editor: isize, path: &Path, hash: &str, token: &Weak<()>) 
 }
 
 #[cfg(test)]
-include!("../../tests/unit/osu_link/confirm.rs");
+include!("../../../../tests/crates/dawsu-application/unit/osu_link/confirm.rs");

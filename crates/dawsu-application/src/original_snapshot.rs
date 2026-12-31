@@ -5,7 +5,7 @@ pub(crate) mod created;
 mod delete;
 mod jobs;
 #[cfg(test)]
-#[path = "../tests/unit/original_snapshot/process_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/original_snapshot/process_tests.rs"]
 mod process_tests;
 pub(crate) mod recovery_set;
 use crate::pending::mapset_key;
@@ -546,5 +546,5 @@ pub(crate) fn undo_revert(data_root: &Path, mapset_folder: &Path) -> Result<usiz
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/original_snapshot.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/original_snapshot.rs"]
 mod tests;

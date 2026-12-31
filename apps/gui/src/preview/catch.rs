@@ -61,5 +61,5 @@ pub fn paint(painter: &egui::Painter, model: &Model, time: f64, scale: f64, at: 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/preview/catch.rs"]
+#[path = "../../../../tests/apps/gui/unit/preview/catch.rs"]
 mod tests;

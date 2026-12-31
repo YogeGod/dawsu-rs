@@ -746,5 +746,5 @@ pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, time
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/scanner.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/scanner.rs"]
 mod tests;

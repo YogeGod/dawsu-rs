@@ -322,5 +322,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_save_io/export_lanes.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_save_io/export_lanes.rs"]
 mod tests;

@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-audio"
 version.workspace = true
 edition.workspace = true
@@ -33,3 +34,31 @@ windows = { version = "=0.62.2", features = [
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-audio/architecture.rs"
+
+[[test]]
+name = "decode_parity"
+path = "../../tests/crates/dawsu-audio/decode_parity.rs"
+
+[[test]]
+name = "exclusive_schedule"
+path = "../../tests/crates/dawsu-audio/exclusive_schedule.rs"
+
+[[test]]
+name = "mixer"
+path = "../../tests/crates/dawsu-audio/mixer.rs"
+
+[[test]]
+name = "oracle"
+path = "../../tests/crates/dawsu-audio/oracle.rs"
+
+[[test]]
+name = "rt_no_alloc"
+path = "../../tests/crates/dawsu-audio/rt_no_alloc.rs"
+
+[[test]]
+name = "stretch"
+path = "../../tests/crates/dawsu-audio/stretch.rs"

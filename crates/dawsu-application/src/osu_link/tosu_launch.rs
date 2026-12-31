@@ -253,5 +253,5 @@ impl crate::Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/osu_link/tosu_launch.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/osu_link/tosu_launch.rs"]
 mod tests;

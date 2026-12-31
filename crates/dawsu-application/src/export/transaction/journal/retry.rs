@@ -110,4 +110,4 @@ impl Journal {
 }
 
 #[cfg(test)]
-include!("../../../../tests/unit/export/transaction/journal/retry.rs");
+include!("../../../../../../tests/crates/dawsu-application/unit/export/transaction/journal/retry.rs");

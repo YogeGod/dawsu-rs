@@ -728,5 +728,5 @@ fn still_plays(cue: &ScheduledSound, active: &ActiveCue, position: f64) -> bool 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mixer.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/mixer.rs"]
 pub(crate) mod tests;

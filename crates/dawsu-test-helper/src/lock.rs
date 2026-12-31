@@ -34,5 +34,5 @@ impl AppLock {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lock.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/lock.rs"]
 mod tests;

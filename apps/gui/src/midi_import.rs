@@ -247,5 +247,5 @@ impl MidiImport {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_import.rs"]
+#[path = "../../../tests/apps/gui/unit/midi_import.rs"]
 mod tests;

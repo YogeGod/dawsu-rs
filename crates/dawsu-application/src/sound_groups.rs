@@ -144,5 +144,5 @@ pub(crate) fn group_lanes_by_sound(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sound_groups.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sound_groups.rs"]
 mod tests;

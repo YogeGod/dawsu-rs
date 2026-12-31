@@ -128,5 +128,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_save_io/folder_watch_export_watch_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_save_io/folder_watch_export_watch_tests.rs"]
 mod export_watch_tests;

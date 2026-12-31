@@ -135,5 +135,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/guide.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/guide.rs"]
 mod tests;

@@ -117,5 +117,5 @@ pub fn show(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_bubble.rs"]
+#[path = "../../../tests/crates/dawsu-ui/unit/volume_bubble.rs"]
 mod tests;

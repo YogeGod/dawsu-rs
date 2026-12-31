@@ -232,5 +232,5 @@ impl Spectrum {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/spectrum.rs"]
+#[path = "../../../tests/apps/gui/unit/spectrum.rs"]
 mod tests;

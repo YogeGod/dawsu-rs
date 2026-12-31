@@ -159,5 +159,5 @@ impl FollowMode {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/transport.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/transport.rs"]
 mod tests;

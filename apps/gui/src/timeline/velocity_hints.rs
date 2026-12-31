@@ -35,5 +35,5 @@ pub(crate) fn paint(painter: &Painter, seg: Rect, panel_bottom: f32, colour: Col
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/timeline/velocity_hints.rs"]
+#[path = "../../../../tests/apps/gui/unit/timeline/velocity_hints.rs"]
 mod tests;

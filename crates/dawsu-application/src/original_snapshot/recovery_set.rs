@@ -400,5 +400,5 @@ pub(crate) fn update_records(data: &Path, folder: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/original_snapshot/recovery_set.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/original_snapshot/recovery_set.rs"]
 mod tests;

@@ -312,5 +312,5 @@ fn kept_lines(changed: usize, in_use: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/written.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/written.rs"]
 mod tests;

@@ -15,4 +15,4 @@ Thin use-case orchestrator (Layer 6): owns `Application` session state (9 cohesi
 
 ## Tests
 
-- **One program for the integration tests:** put a new file in `tests/it/` and add it to `tests/it/main.rs`. Every other file directly in `tests/` becomes a program of its own that links the whole application again.
+- Keep one integration test target. Add modules under `tests/crates/dawsu-application/it/` and register them in its `main.rs` so Cargo links the application only once.

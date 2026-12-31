@@ -127,5 +127,5 @@ fn paint_drop_line(ui: &egui::Ui, clip: Rect, row_rects: &[Rect], gap: usize, ac
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_setup_drag.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_setup_drag.rs"]
 mod tests;

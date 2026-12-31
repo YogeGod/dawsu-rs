@@ -324,5 +324,5 @@ pub fn thumbnail(path: &Path, fit: [u32; 2]) -> Result<([u32; 2], Vec<u8>), Idea
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/ideas/store/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-test-helper/unit/ideas/store/tests.rs"]
 mod tests;

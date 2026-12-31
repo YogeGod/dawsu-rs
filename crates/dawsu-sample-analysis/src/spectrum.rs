@@ -246,5 +246,5 @@ pub fn passage_spectrum(samples: &[f32], rate: u32) -> [f32; SPECTRUM_BINS] {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/spectrum.rs"]
+#[path = "../../../tests/crates/dawsu-sample-analysis/unit/spectrum.rs"]
 mod tests;

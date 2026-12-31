@@ -110,5 +110,5 @@ impl BoxTool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/box_tool.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/box_tool.rs"]
 mod tests;

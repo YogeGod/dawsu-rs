@@ -35,5 +35,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/set_merges.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/set_merges.rs"]
 mod tests;

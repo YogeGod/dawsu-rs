@@ -333,5 +333,5 @@ fn read_pick_cached(id: &mut Option<String>) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/skin.rs"]
+#[path = "../../../tests/apps/gui/unit/skin.rs"]
 mod tests;

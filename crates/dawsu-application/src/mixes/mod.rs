@@ -392,5 +392,5 @@ pub(super) fn replace_moment(target: &mut Hitsounds, moment: MomentId, samples: 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mixes/mod.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mixes/mod.rs"]
 mod tests;

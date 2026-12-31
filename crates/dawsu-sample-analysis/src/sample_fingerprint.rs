@@ -213,5 +213,5 @@ fn system_time_to_ms(ts: SystemTime) -> i128 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_fingerprint.rs"]
+#[path = "../../../tests/crates/dawsu-sample-analysis/unit/sample_fingerprint.rs"]
 mod tests;

@@ -5,39 +5,39 @@ mod dispatch_export;
 mod dispatch_notes;
 mod dispatch_tracks;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/generation_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/generation_tests.rs"]
 mod generation_tests;
 mod guard;
 mod history;
 pub(crate) mod performance;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/performance_listen.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/performance_listen.rs"]
 mod performance_listen;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/performance_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/performance_tests.rs"]
 mod performance_tests;
 mod persistence;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/plug_in_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/plug_in_tests.rs"]
 mod plug_in_tests;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/recording_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/recording_tests.rs"]
 mod recording_tests;
 pub(crate) mod reference;
 mod render;
 mod replace;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/replace_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/replace_tests.rs"]
 mod replace_tests;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/review406_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/review406_tests.rs"]
 mod review406_tests;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/soundfont_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/soundfont_tests.rs"]
 mod soundfont_tests;
 mod staged;
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/version_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/version_tests.rs"]
 mod version_tests;
 
 use crate::Application;
@@ -297,5 +297,5 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/keysound_session/mod.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/keysound_session/mod.rs"]
 mod tests;

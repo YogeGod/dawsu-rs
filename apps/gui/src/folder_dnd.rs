@@ -496,5 +496,5 @@ fn menu_row(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/folder_dnd.rs"]
+#[path = "../../../tests/apps/gui/unit/folder_dnd.rs"]
 mod tests;

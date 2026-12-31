@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-editor-composer"
 version.workspace = true
 edition.workspace = true
@@ -12,3 +13,27 @@ dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 [dev-dependencies]
 dawsu-osu-format = { path = "../dawsu-osu-format" }
 serde_json = { workspace = true }
+
+[[test]]
+name = "batch"
+path = "../../tests/crates/dawsu-editor-composer/batch.rs"
+
+[[test]]
+name = "editing"
+path = "../../tests/crates/dawsu-editor-composer/editing.rs"
+
+[[test]]
+name = "fill_and_accents"
+path = "../../tests/crates/dawsu-editor-composer/fill_and_accents.rs"
+
+[[test]]
+name = "paste_in_another_difficulty"
+path = "../../tests/crates/dawsu-editor-composer/paste_in_another_difficulty.rs"
+
+[[test]]
+name = "repeat"
+path = "../../tests/crates/dawsu-editor-composer/repeat.rs"
+
+[[test]]
+name = "sound_sets"
+path = "../../tests/crates/dawsu-editor-composer/sound_sets.rs"

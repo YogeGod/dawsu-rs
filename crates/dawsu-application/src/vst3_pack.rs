@@ -691,5 +691,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/vst3_pack.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/vst3_pack.rs"]
 mod tests;

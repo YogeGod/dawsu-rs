@@ -194,5 +194,5 @@ pub fn apply_slider_end_mutes(hits: &mut Hitsounds, candidates: &[SliderEndMuteC
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/slider_end_mute.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/slider_end_mute.rs"]
 mod tests;

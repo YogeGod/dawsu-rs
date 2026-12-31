@@ -252,5 +252,5 @@ impl SongStretcher {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/stretcher_streaming_stretch_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/stretcher_streaming_stretch_tests.rs"]
 mod streaming_stretch_tests;

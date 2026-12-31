@@ -481,5 +481,5 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/status.rs"]
+#[path = "../../../tests/apps/gui/unit/status.rs"]
 mod tests;

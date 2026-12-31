@@ -64,5 +64,5 @@ pub(super) fn measure(samples: &[f32], rate: u32, channels: usize) -> (Option<Sa
     (issue, Some((delay, silent)))
 }
 #[cfg(test)]
-#[path = "../../tests/unit/sample_checks/stereo.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/sample_checks/stereo.rs"]
 mod tests;

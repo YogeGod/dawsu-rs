@@ -576,5 +576,5 @@ fn pick_save_wav_path(target_label: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/sample_editor/mod.rs"]
+#[path = "../../../../tests/apps/gui/unit/sample_editor/mod.rs"]
 mod tests;

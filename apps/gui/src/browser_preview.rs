@@ -410,5 +410,5 @@ fn card(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/browser_preview.rs"]
+#[path = "../../../tests/apps/gui/unit/browser_preview.rs"]
 mod tests;

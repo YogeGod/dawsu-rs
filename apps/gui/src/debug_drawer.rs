@@ -278,5 +278,5 @@ pub fn parse_theme_ron(text: &str, base: Palette) -> Palette {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/debug_drawer.rs"]
+#[path = "../../../tests/apps/gui/unit/debug_drawer.rs"]
 mod tests;

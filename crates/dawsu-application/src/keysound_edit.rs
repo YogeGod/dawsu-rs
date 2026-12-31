@@ -76,5 +76,5 @@ pub(crate) fn handle_edit_action(app: &mut Application, kind: &str, track_id: Op
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/keysound_edit.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/keysound_edit.rs"]
 mod tests;

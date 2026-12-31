@@ -237,5 +237,5 @@ impl SampleTagStore {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_tags.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_tags.rs"]
 mod tests;

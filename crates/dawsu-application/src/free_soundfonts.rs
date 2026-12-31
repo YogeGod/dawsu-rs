@@ -176,5 +176,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/free_soundfonts.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/free_soundfonts.rs"]
 mod tests;

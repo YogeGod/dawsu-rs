@@ -34,5 +34,5 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/tests/mod.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/export/tests/mod.rs"]
 mod tests;

@@ -587,5 +587,5 @@ fn resolve_preset_zones(bag_start: usize, bag_end: usize, pbags: &[usize], pgens
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sf2.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/sf2.rs"]
 mod tests;

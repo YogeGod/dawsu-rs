@@ -127,5 +127,5 @@ pub(crate) fn show(ui: &egui::Ui, rect: Rect, names_w: f32, song: (&[(f64, u8)],
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/strip.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/strip.rs"]
 mod tests;

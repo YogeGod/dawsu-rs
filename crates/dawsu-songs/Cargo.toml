@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-songs"
 version.workspace = true
 edition.workspace = true
@@ -9,3 +10,7 @@ dawsu-foundation = { path = "../dawsu-foundation" }
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-songs/architecture.rs"

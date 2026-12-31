@@ -658,5 +658,5 @@ pub fn commit_to_keysounds(notes: &[RecordedMidiNote], project: &mut KeysoundPro
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_record.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/midi_record.rs"]
 mod tests;

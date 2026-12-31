@@ -558,5 +558,5 @@ fn export_active(app: &mut Application, drums: &mut DrumView, suggested_name: &s
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_setup.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_setup.rs"]
 mod tests;

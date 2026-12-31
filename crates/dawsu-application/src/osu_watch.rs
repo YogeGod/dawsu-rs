@@ -248,5 +248,5 @@ fn snapshot_sibling_stamps(active_path: &Path) -> BTreeMap<PathBuf, (u64, System
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osu_watch.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/osu_watch.rs"]
 mod tests;

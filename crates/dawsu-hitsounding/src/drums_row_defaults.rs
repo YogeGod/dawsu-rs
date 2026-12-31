@@ -111,5 +111,5 @@ pub fn row_choice_for(map: &DrumMap, row: usize, (set, sound): (SampleSet, Hitso
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drums_row_defaults.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/drums_row_defaults.rs"]
 mod tests;

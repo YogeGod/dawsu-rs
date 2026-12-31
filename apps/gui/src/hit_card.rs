@@ -132,5 +132,5 @@ pub fn show(ctx: &egui::Context, timing: &mut Timing, hit: Option<(usize, f64)>,
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hit_card.rs"]
+#[path = "../../../tests/apps/gui/unit/hit_card.rs"]
 mod tests;

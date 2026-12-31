@@ -331,5 +331,5 @@ pub(crate) fn show(ui: &mut egui::Ui, view: &mut ChecklistView, palette: &theme:
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/checklist_ui.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/checklist_ui.rs"]
 mod tests;

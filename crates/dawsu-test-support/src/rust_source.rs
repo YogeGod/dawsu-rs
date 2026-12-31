@@ -519,5 +519,5 @@ pub fn cargo_production_dependencies(manifest_text: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/rust_source.rs"]
+#[path = "../../../tests/crates/dawsu-test-support/unit/rust_source.rs"]
 mod tests;

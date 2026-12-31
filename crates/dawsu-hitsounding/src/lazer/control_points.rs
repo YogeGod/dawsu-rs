@@ -262,5 +262,5 @@ fn insert_sorted<T>(list: &mut Vec<T>, item: T, key: impl Fn(&T) -> f64) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lazer/control_points.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/lazer/control_points.rs"]
 mod tests;

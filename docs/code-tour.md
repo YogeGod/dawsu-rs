@@ -4,9 +4,9 @@ Start here to read or change the code by hand. It shows how the parts fit and wh
 For what the app does, read [PRODUCT.md](PRODUCT.md). To build and test it, read
 [DEVELOPMENT.md](DEVELOPMENT.md).
 
-For unit tests, look under the same package's `tests/unit/` folder. For example,
+For unit tests, look under `tests/apps/gui/unit/` or `tests/crates/<package>/unit/` at the repository root. For example,
 [`src/live_sync_merge.rs`](../crates/dawsu-application/src/live_sync_merge.rs) loads
-[its tests](../crates/dawsu-application/tests/unit/live_sync_merge.rs) as a private module.
+[its tests](../tests/crates/dawsu-application/unit/live_sync_merge.rs) as a private module.
 
 ## The idea in short
 

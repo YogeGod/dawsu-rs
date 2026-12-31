@@ -752,5 +752,5 @@ pub(crate) fn legacy_sample(identity: &SampleIdentity) -> LegacySample {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/model_cow_tests.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/model_cow_tests.rs"]
 mod cow_tests;

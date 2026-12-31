@@ -105,5 +105,5 @@ fn legacy_to_identity(sample: &LegacySample) -> SampleIdentity {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mania_import.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/mania_import.rs"]
 mod tests;

@@ -1,5 +1,5 @@
 //! The one list of what dawsu! keeps about a map in its data folder, and whether a project file
-//! holds it. A new store must be added here: `tests/store_list.rs` fails until it is.
+//! holds it. A new store must be added here: `tests/crates/dawsu-application/unit/project_file/tests/store_list.rs` fails until it is.
 
 use super::{DataRoots, MAX_DATA_BYTES};
 use crate::original_snapshot::recovery_set::{Change, optional};

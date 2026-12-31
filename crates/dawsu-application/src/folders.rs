@@ -121,5 +121,5 @@ pub fn open_external_url(url: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/folders.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/folders.rs"]
 mod tests;

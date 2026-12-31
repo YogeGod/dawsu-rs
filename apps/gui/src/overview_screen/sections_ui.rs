@@ -165,5 +165,5 @@ pub(crate) fn paint_row_band(painter: &egui::Painter, band: (f32, f32), (top, bo
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/sections_ui.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/sections_ui.rs"]
 mod tests;

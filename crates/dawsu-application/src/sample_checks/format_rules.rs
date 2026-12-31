@@ -90,5 +90,5 @@ fn audio_filename(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/sample_checks/format_rules.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/sample_checks/format_rules.rs"]
 mod tests;

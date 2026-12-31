@@ -233,40 +233,16 @@ fn code_part(line: &str) -> &str {
     line.split("//").next().unwrap_or("")
 }
 
-/// All `.rs` files under `dir` (NTFS-safe: `file_type()`, never `metadata()`).
-fn rs_files_under(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            out.extend(rs_files_under(&path));
-        } else if kind.is_file() && path.extension().is_some_and(|e| e == "rs") {
-            out.push(path);
-        }
-    }
-    out.sort();
-    out
-}
-
 /// Every production `.rs` file of the workspace with its repo-relative path and text.
 fn production_sources() -> Vec<(String, String)> {
     workspace_source_roots().into_iter().flat_map(|(_, src)| production_files(&src)).map(|path| (rel_of(&path), fs::read_to_string(&path).unwrap())).collect()
 }
 
-/// Unit and integration tests in every package, plus workspace-wide architecture checks.
+/// Only the workbench's own sources are production Rust under the root test tree.
 fn standalone_test_files() -> Vec<PathBuf> {
-    let root = workspace_root();
-    let mut out = rs_files_under(&root.join("tests/architecture"));
-    for (rel, _) in workspace::source_roots(&root) {
-        out.extend(rs_files_under(&root.join(rel).join("tests")));
-    }
-    out
+    let tests = workspace_root().join("tests");
+    let workbench = tests.join("ui-workbench/src");
+    production_files(&tests).into_iter().filter(|path| !path.starts_with(&workbench)).collect()
 }
 
 /// 1-based lines of production code that call raw `fs::write(` / `std::fs::write(`.
@@ -376,6 +352,11 @@ fn standalone_test_files_respect_loc_cap_and_ratchet() {
         .collect();
     assert!(values.contains_key("tests/architecture/architecture.rs"));
     assert!(values.contains_key("tests/architecture/busy_guard.rs"));
+    assert!(values.contains_key("tests/apps/gui/architecture.rs"));
+    assert!(values.contains_key("tests/crates/dawsu-application/it/main.rs"));
+    assert!(values.contains_key("tests/crates/dawsu-test-support/unit/rust_source.rs"));
+    assert!(values.contains_key("tests/native/vst3-host/host.rs"));
+    assert!(values.contains_key("tests/ui-workbench/unit/fixtures.rs"));
     assert!(!values.contains_key("tests/ui-workbench/src/main.rs"));
     let failures = ratchet_failures("standalone test file LOC (split the file)", &values, &[], MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "test-file LOC cap ({MAX_TEST_FILE_LOC}) violations:\n{}", failures.join("\n"));
@@ -728,9 +709,9 @@ fn crates_declaring_architecture_tests_in_agents_md_have_them() {
         let Ok(agents) = fs::read_to_string(&agents_path) else {
             continue;
         };
-        if agents.contains("`tests/architecture.rs`") {
-            let test_path = root.join(rel).join("tests/architecture.rs");
-            assert!(test_path.is_file(), "{} declares `tests/architecture.rs` without {}", agents_path.display(), test_path.display());
+        let test_path = format!("tests/{rel}/architecture.rs");
+        if agents.contains(&test_path) {
+            assert!(root.join(&test_path).is_file(), "{} declares a missing {test_path}", agents_path.display());
         }
     }
 }

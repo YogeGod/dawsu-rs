@@ -340,5 +340,5 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/media_facets/tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/media_facets/tests.rs"]
 mod tests;

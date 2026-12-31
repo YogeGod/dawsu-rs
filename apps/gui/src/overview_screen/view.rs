@@ -295,5 +295,5 @@ pub(crate) fn bar_beat(sections: &[(f64, f64, u32)], ms: f64) -> Option<(i64, u3
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/view.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/view.rs"]
 mod tests;

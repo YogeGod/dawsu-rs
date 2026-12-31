@@ -113,5 +113,5 @@ impl Drop for DenormalGuard {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/denormal.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/denormal.rs"]
 mod tests;

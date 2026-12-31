@@ -157,5 +157,5 @@ fn has_hit_near(sorted: &[f64], target: f64, tol: f64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/preview_diff.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/preview_diff.rs"]
 mod tests;

@@ -431,5 +431,5 @@ pub fn apply_visuals(ctx: &egui::Context) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/theme.rs"]
+#[path = "../../../tests/crates/dawsu-ui/unit/theme.rs"]
 mod tests;

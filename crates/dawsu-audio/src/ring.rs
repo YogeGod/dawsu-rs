@@ -181,5 +181,5 @@ impl<T, const N: usize> SpscConsumer<T, N> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/ring.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/ring.rs"]
 mod tests;

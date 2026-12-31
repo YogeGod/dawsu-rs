@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-audio-instruments"
 version.workspace = true
 edition.workspace = true
@@ -15,3 +16,11 @@ serde_json = { workspace = true }
 [dev-dependencies]
 dawsu-audio = { path = "../dawsu-audio" }
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-audio-instruments/architecture.rs"
+
+[[test]]
+name = "instruments_integration"
+path = "../../tests/crates/dawsu-audio-instruments/instruments_integration.rs"

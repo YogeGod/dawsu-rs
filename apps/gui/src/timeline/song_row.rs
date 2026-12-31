@@ -225,5 +225,5 @@ pub(super) fn paint(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/timeline/song_row.rs"]
+#[path = "../../../../tests/apps/gui/unit/timeline/song_row.rs"]
 mod tests;

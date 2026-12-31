@@ -394,5 +394,5 @@ mod imp {
 pub use imp::ShmChannel;
 
 #[cfg(all(test, windows))]
-#[path = "../tests/unit/shm.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/shm.rs"]
 mod tests;

@@ -239,5 +239,5 @@ pub(crate) fn read_pack_preset(id: &str) -> Result<DrumMap, String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/hitsound_pack_presets.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/hitsound_pack_presets.rs"]
 mod tests;

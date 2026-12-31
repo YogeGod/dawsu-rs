@@ -387,5 +387,5 @@ pub(crate) fn keeps_default_rules(hits: &Hitsounds, id: MomentId) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/default_mode.rs"]
+#[path = "../../../tests/crates/dawsu-editor-composer/unit/default_mode.rs"]
 mod tests;

@@ -208,5 +208,5 @@ pub fn write_stereo_wav_atomic(path: &Path, left: &[f32], right: &[f32], sample_
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/audio.rs"]
+#[path = "../../../tests/crates/dawsu-stems/unit/audio.rs"]
 mod tests;

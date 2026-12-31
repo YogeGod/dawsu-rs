@@ -285,5 +285,5 @@ fn get_f64(root: &Value, path: &[&str]) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/protocol.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/protocol.rs"]
 mod tests;

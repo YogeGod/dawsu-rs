@@ -519,5 +519,5 @@ pub(crate) fn set_moment(h: &mut Hitsounds, id: MomentId, lanes: &[SampleIdentit
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/copy.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/copy.rs"]
 mod tests;

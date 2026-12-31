@@ -200,5 +200,5 @@ pub fn attack_times(samples: &[f32], channels: usize, sample_rate: u32) -> Attac
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/wave.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/wave.rs"]
 mod tests;

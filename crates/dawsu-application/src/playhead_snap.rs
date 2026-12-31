@@ -132,5 +132,5 @@ fn step_object_times(objects: &[SongTime], current_ms: f64, direction: i32, coun
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/playhead_snap.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/playhead_snap.rs"]
 mod tests;

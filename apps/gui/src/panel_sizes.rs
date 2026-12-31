@@ -388,5 +388,5 @@ pub fn horizontal_grip(ui: &egui::Ui, app: &Application, view: &mut crate::timel
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/panel_sizes.rs"]
+#[path = "../../../tests/apps/gui/unit/panel_sizes.rs"]
 mod tests;

@@ -101,5 +101,5 @@ pub(crate) fn section_with(ui: &mut egui::Ui, copies: &[DefaultCopy], write: &BT
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/default_copies.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/default_copies.rs"]
 mod tests;

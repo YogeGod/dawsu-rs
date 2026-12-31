@@ -394,5 +394,5 @@ pub fn normalize_custom_folders(folders: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/media_pool.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/media_pool.rs"]
 mod tests;

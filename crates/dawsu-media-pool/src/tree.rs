@@ -74,5 +74,5 @@ fn sort(node: &mut FolderNode) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tree.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/tree.rs"]
 mod tests;

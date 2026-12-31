@@ -306,5 +306,5 @@ pub(crate) fn sound_name(lane: &SampleIdentity) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/integrity.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/integrity.rs"]
 mod tests;

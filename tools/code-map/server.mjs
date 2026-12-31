@@ -27,9 +27,29 @@ const MOVES = [
     [`apps/native/src/${name}.rs`, `crates/dawsu-ui/src/${name}.rs`, false]),
   ["apps/native", "apps/gui", true],
   ["apps/ui-workbench", "tests/ui-workbench", true],
+  ["tests/ui-workbench/tests/unit", "tests/ui-workbench/unit", true],
   ...["", "/architecture.rs", "/busy_guard.rs"].map(suffix =>
     ["crates/dawsu-test-support/tests" + suffix, "tests/architecture" + suffix, false]),
 ].flatMap(([a, b, subtree]) => [[a, b, subtree], [b, a, subtree]]);
+
+// Worktrees on either side of the root test move may be open together.
+function movesFor(files) {
+  const moves = [...MOVES];
+  const owners = new Set();
+  for (const { path } of files) {
+    const owner = path.match(/^(?:tests\/)?((?:apps|crates)\/[^/]+)\//)?.[1];
+    if (owner) owners.add(owner);
+    const tool = path.match(/^(?:tests\/)?(tools\/(?:.*\/)?(?:[^/]+\.test\.mjs|test_[^/]+\.py))$/)?.[1];
+    if (tool) {
+      const name = tool.replace("tools/report-relay/test/", "tools/report-relay/");
+      const old = name.replace("tools/report-relay/", "tools/report-relay/test/");
+      moves.push([old, "tests/" + name, false], ["tests/" + name, old, false]);
+    }
+  }
+  for (const owner of owners) moves.push([`${owner}/tests`, `tests/${owner}`, true], [`tests/${owner}`, `${owner}/tests`, true]);
+  return moves;
+}
+
 // Git leaves one of these behind when it stops with changed files in the folder.
 const MARKERS = ["MERGE_HEAD", "AUTO_MERGE", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "SQUASH_MSG"];
 
@@ -42,6 +62,7 @@ const TEST = new RegExp([
 ].join("|"));
 
 function kindOf(path) {
+  if (path.startsWith("tests/ui-workbench/unit/")) return "test";
   path = path.replace(/^tests\/ui-workbench\//, "apps/ui-workbench/");
   if (TEST.test(path)) return "test";
   return /^(crates|apps|native)\//.test(path) ? "app" : "tool";
@@ -240,13 +261,14 @@ export async function startServer({
       if (!path || lines === "-" || !CODE.test(path)) continue;
       files.push({ path, lines: Number(lines), kind: kindOf(path), changed: changed.get(path) ?? 0 });
     }
+    const moves = movesFor(files);
     const known = new Map(); // every file and folder on the map, for the paths of the agents
     for (const { path } of files) {
       for (let part = path; part !== "."; part = posix.dirname(part)) {
         const key = pathKey(part);
         known.set(key, part); // Real paths always win over aliases.
         if (part !== path) known.set(key + "/", part); // Only folders qualify as ancestors.
-        for (const [from, to, subtree] of MOVES) {
+        for (const [from, to, subtree] of moves) {
           if (key !== from && !(subtree && key.startsWith(from + "/"))) continue;
           const alias = to + key.slice(from.length);
           // Prefer the actual path, then a specific file move, then a directory move.
@@ -256,7 +278,7 @@ export async function startServer({
         }
       }
     }
-    main = { commit, ids, files, known, time: time * 1000 };
+    main = { commit, ids, files, known, moves, time: time * 1000 };
   }
 
   // ---- One worktree ----
@@ -423,7 +445,7 @@ export async function startServer({
       if (!main.files) return;
       const { time, files } = main;
       const onMap = new Set(files.map((file) => file.path));
-      mapText = JSON.stringify({ main: time, files, moves: MOVES, audit: auditCounts(audit, onMap) });
+      mapText = JSON.stringify({ main: time, files, moves: main.moves, audit: auditCounts(audit, onMap) });
       sendAll("map", mapText);
       if (refreshPaths(steps, main.known)) sendAll("steps", stepsText());
     });

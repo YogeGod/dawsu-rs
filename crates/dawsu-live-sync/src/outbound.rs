@@ -106,5 +106,5 @@ pub fn extract_executable_path(cmd_line: &str) -> &str {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/outbound.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/outbound.rs"]
 mod tests;

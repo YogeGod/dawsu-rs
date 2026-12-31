@@ -99,5 +99,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/default_copies/review/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/default_copies/review/tests.rs"]
 mod tests;

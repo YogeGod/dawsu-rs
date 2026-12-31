@@ -144,5 +144,5 @@ fn build(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_playback/cue_schedule.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_playback/cue_schedule.rs"]
 mod tests;

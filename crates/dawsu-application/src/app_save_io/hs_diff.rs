@@ -347,5 +347,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_save_io/hs_diff.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_save_io/hs_diff.rs"]
 mod tests;

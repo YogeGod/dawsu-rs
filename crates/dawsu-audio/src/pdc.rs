@@ -246,5 +246,5 @@ impl DelayLine {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pdc.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/pdc.rs"]
 mod tests;

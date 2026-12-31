@@ -808,5 +808,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/live_sync.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/live_sync.rs"]
 mod tests;

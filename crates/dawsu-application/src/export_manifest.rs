@@ -591,5 +591,5 @@ fn find_case_insensitive_file(dir: &Path, target_lower: &str) -> std::io::Result
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/export_manifest.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/export_manifest.rs"]
 mod tests;

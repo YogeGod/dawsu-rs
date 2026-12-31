@@ -39,5 +39,5 @@ fn is_local_drive(letter: u8) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/project_file/local_file.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/project_file/local_file.rs"]
 mod tests;

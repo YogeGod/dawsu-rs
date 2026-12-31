@@ -313,5 +313,5 @@ fn tag_chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/browser_filters.rs"]
+#[path = "../../../tests/apps/gui/unit/browser_filters.rs"]
 mod tests;

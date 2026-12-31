@@ -174,5 +174,5 @@ pub(super) fn to_open(facts: &Facts, peek: Option<&MapsetPeek>) -> Option<PathBu
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/start/song.rs"]
+#[path = "../../../../tests/apps/gui/unit/start/song.rs"]
 mod tests;

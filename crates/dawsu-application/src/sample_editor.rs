@@ -794,5 +794,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_editor.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_editor.rs"]
 pub(crate) mod tests;

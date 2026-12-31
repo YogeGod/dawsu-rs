@@ -147,5 +147,5 @@ impl UnsavedLanes {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/drum_view/lane_moves.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/drum_view/lane_moves.rs"]
 mod tests;

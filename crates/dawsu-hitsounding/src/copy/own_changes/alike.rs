@@ -24,5 +24,5 @@ pub fn alike(old: &OsuFile, new: &OsuFile) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/copy/own_changes/alike.rs"]
+#[path = "../../../../../tests/crates/dawsu-hitsounding/unit/copy/own_changes/alike.rs"]
 mod tests;
