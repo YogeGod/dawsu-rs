@@ -90,7 +90,7 @@ Every overwritten <code>.osu</code> is backed up to dawsu!'s app data folder (<c
 <tr>
 <td width="50%" valign="top">
 <b>Unsaved hits and keysounds survive a crash</b><br>
-dawsu! keeps a recovery copy while you work, and the start screen offers it.
+dawsu! keeps a recovery copy while you work. When you open the map again, it asks whether to continue with it. The start screen offers it, too.
 </td>
 <td width="50%" valign="top">
 <b>Rename and move what you like</b><br>
