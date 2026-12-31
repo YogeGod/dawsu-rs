@@ -1,13 +1,13 @@
 //! The idea store (plan 3.7, S6): one folder per UI idea, `ideas\<idea_id>\`, holding
 //! `idea.md` (the owner's text), `context.png` (the dragged box, when there was one),
 //! `element.json` (the element pointed at and/or the box, when there was one) and `status.json`.
-//! Claude's skill adds `mockup.html` and `mockup.png` (S7).
+//! The listener adds `mockup.html` and `mockup.png` (S7).
 //!
 //! The folder is made with `create_dir` (never reused) and its first files with
 //! `safe_write::create`; only `status.json` is rewritten, with `safe_write::write_new`.
 //!
-//! **`status.json` is read by the test-helper skill**, so its `status` words are the plan's own:
-//! `new`, `mockup asked`, `mockup ready`, `queue asked`, `sent to queue`. The skill acts on a
+//! **`status.json` is read by the listener**, so its `status` words are the plan's own:
+//! `new`, `mockup asked`, `mockup ready`, `queue asked`, `sent to queue`. The listener acts on a
 //! `queue_request` only while the status says `queue asked` with no `task_id` (plan 3.8).
 //! Statuses move only by [`IdeaStatus::apply`]: an owner click (`AskMockup`, `AskQueue`) or
 //! Claude's answer to one (`MockupReady`, `Queued`). An answer never moves an idea the owner
@@ -26,7 +26,7 @@ pub const IDEA_FILE: &str = "idea.md";
 pub const CONTEXT_FILE: &str = "context.png";
 pub const ELEMENT_FILE: &str = "element.json";
 pub const STATUS_FILE: &str = "status.json";
-/// Written by Claude's skill (S7).
+/// Written by the listener (S7).
 pub const MOCKUP_PNG: &str = "mockup.png";
 pub const MOCKUP_HTML: &str = "mockup.html";
 /// Thumbnails fit in this box (pixels), aspect kept; plan 3.7: 160 px.

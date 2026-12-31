@@ -21,7 +21,7 @@
   The PNG can still show an error page: look at it before sending mockup_ready.
 
 .EXAMPLE
-  pwsh -NoProfile -File .agents/skills/test-helper/scripts/render-mockup.ps1 -IdeaDir "$env:LOCALAPPDATA\dawsu-rs\test-helper\ideas\20261211T045700123Z" -Scale 1.25
+  pwsh -NoProfile -File tools/test-helper/render-mockup.ps1 -IdeaDir "$env:LOCALAPPDATA\dawsu-rs\test-helper\ideas\20261211T045700123Z" -Scale 1.25
 #>
 param(
     [Parameter(Mandatory = $true)] [string] $IdeaDir,

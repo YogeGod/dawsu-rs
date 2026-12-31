@@ -44,7 +44,7 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
 
 - `/plan-doc`: copy the PNG to `docs/plans/img/<plan-id>-<name>.png` and link it in the plan
   with `![what it shows](img/<plan-id>-<name>.png)`. Never link into `target/`: it is not committed.
-- `/grill-with-pics`: first copy the PNG to `docs/plans/img/` (agents may not read `target/`),
+- For a visual choice, vary one detail at a time and label the alternatives at equal scale. Copy the PNG to `docs/plans/img/` (agents may not read `target/`),
   then show it to the owner before the question popup opens. For two options,
   make one mockup per option (`my-thing-a`, `my-thing-b`) and render both in one run.
 - When the feature ships, delete its overlay. The same mockup then shows the real UI.

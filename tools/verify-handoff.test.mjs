@@ -28,13 +28,15 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const verifierPath = join(repoRoot, "tools", "verify-handoff.mjs");
 
-for (const skill of ["gemini-api-cli", "idea-mine", "test-helper"]) {
-  test(`Claude skill matches .agents/skills/${skill}/SKILL.md`, () => {
-    const readSkill = (root) =>
-      readFileSync(join(repoRoot, root, "skills", skill, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
-    assert.equal(readSkill(".claude"), readSkill(".agents"), `Sync .claude/skills/${skill}/SKILL.md from .agents`);
-  });
-}
+test("Test Helper mockup instructions point to the shipped template and renderer", () => {
+  const dir = join(repoRoot, "tools", "test-helper");
+  const guide = readFileSync(join(dir, "README.md"), "utf8");
+  for (const file of ["mockup-template.html", "render-mockup.ps1"]) {
+    assert.ok(existsSync(join(dir, file)), file);
+    assert.ok(guide.includes(`](${file})`), file);
+  }
+  assert.equal(autoSkipsRustChecks(["tools/test-helper/mockup-template.html"]), false);
+});
 
 test("isRustAffectingPath returns false for docs, scripts, and empty inputs", () => {
   const nonRustPaths = [
@@ -331,7 +333,7 @@ test("isRustAffectingPath counts every file that Rust tests read or embed next t
     "native/vst3-host/host.cpp",
     "crates/dawsu-sound-sets/hitsound-packs/kick.wav",
     "crates/dawsu-application/src/tests/project_workflow/drum_clicks.csv",
-    ".agents/skills/test-helper/mockup-template.html",
+    "tools/test-helper/mockup-template.html",
   ]) {
     assert.equal(isRustAffectingPath(path), true, path);
   }
@@ -392,7 +394,7 @@ test("affectedPackages tests everything when a change is not clearly inside one 
     "crates/dawsu-audio/Cargo.toml",
     "crates/dawsu-audio/build.rs",
     "crates/dawsu-deleted/src/lib.rs",
-    ".agents/skills/test-helper/mockup-template.html",
+    "tools/test-helper/mockup-template.html",
     "apps/gui/assets/fonts/Lato-Regular.ttf",
   ]) {
     assert.equal(affectedPackages(["apps/gui/src/roll.rs", path], samplePackages), null, path);

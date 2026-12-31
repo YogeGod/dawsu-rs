@@ -152,7 +152,7 @@ fn status_transitions_follow_the_owner_clicks_and_never_go_back() {
 }
 
 #[test]
-fn status_json_uses_the_plan_words_the_skill_reads() {
+fn status_json_uses_the_plan_words_the_listener_reads() {
     let words: Vec<String> = [Stage::New, Stage::MockupAsked, Stage::MockupReady, Stage::QueueAsked, Stage::SentToQueue]
         .into_iter()
         .map(|s| serde_json::to_value(status(s)).unwrap()["status"].as_str().unwrap().to_owned())

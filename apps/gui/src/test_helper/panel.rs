@@ -65,7 +65,7 @@ pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
 pub(crate) const LISTENING: &str = "Claude: listening";
 /// The status line while no session reads them (owner decision: only that Claude Code chat answers).
 #[cfg(feature = "test-helper")]
-pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test helper in Claude Code (/test-helper)";
+pub(crate) const NOT_LISTENING: &str = "Claude not connected: ask Claude Code to follow tools/test-helper/README.md";
 /// The note under a message sent while no session reads.
 #[cfg(feature = "test-helper")]
 pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";

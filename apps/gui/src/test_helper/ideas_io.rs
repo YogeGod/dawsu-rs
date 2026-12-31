@@ -3,7 +3,7 @@
 //! "Create HTML/PNG mockup" and "Send to queue", Claude's `mockup_ready` and `queued`, and
 //! decoding thumbnails. The idea store and its rules are in `dawsu_test_helper::ideas::store`.
 //!
-//! A request's status is saved *before* its outbox file is written (the skill reads
+//! A request's status is saved *before* its outbox file is written (the listener reads
 //! `status.json` when `dawsu-helper wait` wakes it) and put back when the file could not be
 //! written, so the button works again. Inbound answers name an idea id only; the folder is
 //! found with the containment check (`resolve_idea_dir`), and an answer never moves an idea
@@ -102,7 +102,7 @@ pub(crate) fn inbound(ideas: &Path, message: &Message) -> Vec<IdeaNews> {
     };
     match store::update_status(ideas, id, &event, utc_now_ms()) {
         Ok(change) => vec![IdeaNews::Note(format!("Idea {id}: {}.", change.new.label())), list(ideas)],
-        // A mockup that comes after "Send to queue": the status stays (the skill acts on
+        // A mockup that comes after "Send to queue": the status stays (the listener acts on
         // "queue asked"), and the new picture shows in the list.
         Err(IdeaError::Refused { .. }) if matches!(event, Event::MockupReady { .. }) => {
             vec![IdeaNews::Note(format!("Idea {id}: the mockup is ready.")), list(ideas)]
@@ -193,7 +193,7 @@ mod tests {
         handle(&ideas, IdeaCmd::AskQueue(id.clone()), &mut |_| true);
         let news = inbound(&ideas, &Message::MockupReady { idea_id: id.clone(), html_only: false });
         assert!(news.iter().any(|n| matches!(n, IdeaNews::List(_))), "the list is read again for the new picture");
-        assert_eq!(load_status(&ideas.join(&id)).unwrap().status, Stage::QueueAsked, "the skill's gate stays");
+        assert_eq!(load_status(&ideas.join(&id)).unwrap().status, Stage::QueueAsked, "the listener's gate stays");
         let news = inbound(&ideas, &Message::Queued { idea_id: "20261211T045700999Z".into(), task_id: "T-1".into() });
         assert!(matches!(&news[..], [IdeaNews::Note(t)] if t.contains("not used")), "{news:?}");
         assert!(!ideas.join("20261211T045700999Z").exists());

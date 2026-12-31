@@ -138,7 +138,7 @@ fn helper_send_to_queue_waits_for_the_confirm_click_and_writes_one_queue_request
     assert!(fs::read_to_string(dir.join("status.json")).unwrap().contains("queue asked"));
     assert!(h.query_by_label("queue asked").is_some());
 
-    // Claude's skill added the proposal (from another app session: the status is on disk).
+    // The listener added the proposal (from another app session: the status is on disk).
     inbound(&root, Message::Queued { idea_id: id.clone(), task_id: "T-7".into() });
     step_until_helper(&mut h, WAIT, "queued moves the idea on", |p| p.panel.ideas.list[0].status.status == Stage::SentToQueue);
     h.run_steps(2);

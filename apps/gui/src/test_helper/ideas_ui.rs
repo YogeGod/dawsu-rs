@@ -3,7 +3,7 @@
 //! and saves it. The list shows every idea newest first with a 160 px thumbnail, its status and
 //! its first line. The selected idea has "Create HTML/PNG mockup" and "Send to queue"; the
 //! second one asks for a confirm click first ("This adds a proposal to the work queue."). The app
-//! never runs `ravenseat`: it writes a `queue_request` and Claude's skill adds the proposal.
+//! never runs `ravenseat`: it writes a `queue_request` and the listener adds the proposal.
 //!
 //! Drawing only, on the egui thread. Files, pictures and thumbnails are the worker's
 //! (`ideas_io.rs`); at most [`THUMB_CACHE_CAP`] thumbnail textures are kept.
