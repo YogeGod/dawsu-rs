@@ -516,4 +516,5 @@ impl Transport for DryRun {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/send/tests.rs"]
 mod tests;

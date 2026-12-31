@@ -441,4 +441,5 @@ pub(super) fn files_inside(planned: &[PlannedFile], files: &[String], range: Ran
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/output/cycle/tests.rs"]
 mod tests;

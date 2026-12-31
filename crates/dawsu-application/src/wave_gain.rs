@@ -51,4 +51,5 @@ impl Application {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/wave_gain/tests.rs"]
 mod tests;

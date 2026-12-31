@@ -221,11 +221,5 @@ impl Drop for Scratch {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_save_pack_has_its_17_files() {
-        assert_eq!(save_pack_files().len(), 17);
-    }
-}
+#[path = "../tests/unit/lib.rs"]
+mod tests;

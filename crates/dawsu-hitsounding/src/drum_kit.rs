@@ -45,6 +45,7 @@ mod planner;
 pub use codec::{decode, encode};
 pub use planner::plan;
 #[cfg(test)]
+#[path = "../tests/unit/drum_kit/tests/mod.rs"]
 mod tests;
 
 use crate::drums::{MAX_AUDIO, MAX_AUDIO_BYTES, MAX_AUDIO_TOTAL, is_valid_drum_name};

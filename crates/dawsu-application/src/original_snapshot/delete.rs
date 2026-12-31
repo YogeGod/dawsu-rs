@@ -339,4 +339,5 @@ impl Application {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/original_snapshot/delete/tests.rs"]
 mod tests;

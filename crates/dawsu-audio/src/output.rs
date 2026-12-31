@@ -233,103 +233,13 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 }
 
 #[cfg(test)]
-mod asio_tests {
-    #[test]
-    fn invalidated_and_incompatible_streams_report_loss_once() {
-        use cpal::ErrorKind;
-        for kind in [ErrorKind::StreamInvalidated, ErrorKind::UnsupportedConfig] {
-            let state = StreamHealth::default();
-            state.error(ErrorKind::DeviceChanged);
-            assert!(state.alive());
-            assert!(!state.take_loss());
-            state.error(kind);
-            assert!(!state.alive(), "{kind:?}");
-            assert!(state.take_loss());
-            state.error(ErrorKind::StreamInvalidated);
-            assert!(!state.take_loss());
-        }
-    }
-
-    #[test]
-    fn stream_loss_is_terminal_and_reported_once() {
-        let state = StreamHealth::default();
-        state.error(cpal::ErrorKind::Xrun);
-        state.native_exit(true);
-        assert!(state.alive());
-        state.error(cpal::ErrorKind::DeviceNotAvailable);
-        assert!(!state.alive());
-        assert!(state.take_loss());
-        state.error(cpal::ErrorKind::DeviceNotAvailable);
-        assert!(!state.take_loss());
-        let reopened = StreamHealth::default();
-        assert!(reopened.alive());
-        reopened.native_exit(false);
-        assert!(reopened.take_loss());
-        assert!(!reopened.take_loss());
-    }
-
-    use super::*;
-    use crate::AudioEngine;
-    use serde::Deserialize;
-
-    #[test]
-    fn saved_asio_backend_is_readable_even_without_local_sdk_support() {
-        let saved = serde::de::value::StrDeserializer::<serde::de::value::Error>::new("asio");
-        assert_eq!(OutputBackend::deserialize(saved).unwrap(), OutputBackend::Asio);
-        assert_eq!(OutputBackend::available().contains(&OutputBackend::Asio), cfg!(all(windows, feature = "asio-local")),);
-        assert!(AudioEngine::open_output(OutputBackend::Asio, None, None).is_err());
-    }
-
-    #[cfg(all(windows, feature = "asio-local"))]
-    #[test]
-    fn asio_registration_listing_uses_cpal_ids_without_opening_drivers() {
-        let devices = AudioEngine::output_devices(OutputBackend::Asio).unwrap();
-        for device in &devices {
-            let id = device.id.parse::<cpal::DeviceId>().unwrap();
-            assert_eq!(id.host(), cpal::HostId::Asio);
-            assert_eq!(id.id(), device.name);
-        }
-        assert!(AudioEngine::open_output(OutputBackend::Asio, Some("wasapi:invalid"), None).is_err());
-        println!("{} ASIO registrations from the SDK name query", devices.len());
-    }
-}
+#[path = "../tests/unit/output_asio_tests.rs"]
+mod asio_tests;
 
 #[cfg(test)]
-mod buffer_tests {
-    use super::*;
-
-    #[test]
-    fn buffer_requests_use_frames_and_respect_reported_device_limits() {
-        use cpal::{BufferSize, SupportedBufferSize};
-        let limited = SupportedBufferSize::Range { min: 128, max: 512 };
-        assert_eq!(buffer_request(OutputBackend::System, 2, 48_000, &SupportedBufferSize::Unknown), Ok(BufferSize::Fixed(96)));
-        assert!(buffer_request(OutputBackend::Mme, 5, 48_000, &SupportedBufferSize::Unknown).unwrap_err().contains("10 and 500"));
-        assert_eq!(buffer_request(OutputBackend::System, 10, 48_000, &limited), Ok(BufferSize::Fixed(480)));
-        assert_eq!(buffer_request(OutputBackend::System, 11, 44_100, &SupportedBufferSize::Unknown), Ok(BufferSize::Fixed(485)));
-        assert!(buffer_request(OutputBackend::System, 30, 48_000, &limited).unwrap_err().contains("1440 frames"));
-        assert!(buffer_request(OutputBackend::System, 1, 48_000, &SupportedBufferSize::Unknown).is_err());
-        assert!(buffer_request(OutputBackend::System, 501, 48_000, &SupportedBufferSize::Unknown).is_err());
-    }
-}
+#[path = "../tests/unit/output_buffer_tests.rs"]
+mod buffer_tests;
 
 #[cfg(all(test, target_os = "linux", feature = "pipewire"))]
-mod linux_tests {
-    use super::*;
-    use cpal::HostId;
-
-    #[test]
-    fn only_the_default_follows_the_running_sound_server() {
-        assert_eq!(selected_host(None, None).unwrap(), None);
-        assert_eq!(selected_host(Some("hw:0,0"), None).unwrap(), Some(HostId::Alsa));
-        assert_eq!(selected_host(None, Some("alsa:hw:0,0")).unwrap(), Some(HostId::Alsa));
-        assert_eq!(selected_host(None, Some("pipewire:output_default")).unwrap(), Some(HostId::PipeWire));
-        assert!(selected_host(None, Some("invalid")).is_err());
-    }
-
-    #[test]
-    fn names_distinguish_pipewire_nodes_from_legacy_alsa_devices() {
-        let name = output_name(HostId::PipeWire, "Speakers");
-        assert_ne!(name, output_name(HostId::Alsa, "Speakers"));
-        assert_eq!(selected_host(Some(&name), None).unwrap(), Some(HostId::PipeWire));
-    }
-}
+#[path = "../tests/unit/output_linux_tests.rs"]
+mod linux_tests;

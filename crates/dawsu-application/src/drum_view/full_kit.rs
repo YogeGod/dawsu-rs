@@ -11,6 +11,7 @@ use dawsu_hitsounding::{
 
 use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
+#[path = "../../tests/unit/drum_view/full_kit/tests.rs"]
 mod tests;
 
 #[derive(Default)]

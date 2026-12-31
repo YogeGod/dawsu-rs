@@ -1,0 +1,94 @@
+use super::*;
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_test_support::Scratch;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+fn clip() -> AudioClip {
+    AudioClip { samples: vec![0.4; 4410], channels: 1, sample_rate: 44_100 }
+}
+
+#[test]
+fn a_kit_sound_sets_the_open_session_aside_and_brings_it_back() {
+    let mut app = Application::headless();
+    let file = SampleEditTarget::StandaloneFile { path: "kick.wav".into(), label: "kick.wav".into() };
+    app.open_sample_editor_with_clip(file, Arc::new(clip()), SampleEditRecipe::default()).unwrap();
+    let mine = SampleEditRecipe { reverse: true, ..Default::default() };
+    app.sample_editor_set_recipe(mine.clone(), true);
+
+    let kit = SampleEditRecipe { fade_in_ms: 5.0, ..Default::default() };
+    app.open_kit_sound_editor("Snare".into(), clip(), kit.clone()).unwrap();
+    app.open_kit_sound_editor("Kick".into(), clip(), kit.clone()).unwrap();
+    assert_eq!(app.kit_sound_recipe(), Some(&kit));
+    app.close_kit_sound_editor();
+    let back = app.sample_editor_snapshot().expect("the earlier session is open again");
+    assert_eq!((back.target_label.as_str(), &back.recipe, back.can_undo), ("kick.wav", &mine, true));
+
+    // Closing the map closes both.
+    app.open_kit_sound_editor("Kick".into(), clip(), kit).unwrap();
+    app.close_sample_editor();
+    assert!(!app.sample_editor_is_open());
+    app.close_kit_sound_editor();
+    assert!(!app.sample_editor_is_open());
+}
+
+const MAP: &str = "osu file format v14\n\n[General]\nMode: 0\n\n[Metadata]\nTitle: Test\nArtist: A\nCreator: C\nVersion: Normal\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n0,500,4,1,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
+
+fn wait_for_jobs(app: &mut Application) {
+    crate::tests::until(app, "the jobs", |app| !app.has_active_background_jobs());
+    assert!(app.error().is_none(), "{:?}", app.error());
+}
+
+/// A map with a clap of its own, which is open in the Sample Editor with an edit.
+fn editing_the_clap_lane(scratch: &Scratch) -> (Application, PathBuf) {
+    let folder = scratch.path("mapset");
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("test.osu");
+    std::fs::write(&map, MAP).unwrap();
+    let samples: Vec<f32> = (0..4410).map(|i| (i as f32 * 0.06).sin() * 0.4).collect();
+    std::fs::write(folder.join("normal-hitclap.wav"), crate::sample_checks::encode_pcm16_wav(&samples, 44_100, 1).unwrap()).unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.request_open(map.clone());
+    wait_for_jobs(&mut app);
+    let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+    let row = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &clap).expect("clap lane");
+    app.open_sample_editor_for_lane(row).unwrap();
+    app.sample_editor_set_recipe(SampleEditRecipe { trim_start_ms: 10.0, ..Default::default() }, true);
+    wait_for_jobs(&mut app);
+    (app, map)
+}
+
+fn assert_bounces_into_its_lane(app: &mut Application) {
+    let new = app.sample_editor_bounce_replace_lane(false).unwrap();
+    let clip = app.clip_for_lane(&new).unwrap();
+    assert!(clip.samples.len() < 4410, "the lane plays the shorter sound");
+}
+
+#[test]
+fn a_lane_set_aside_by_the_pack_maker_bounces_after_a_save() {
+    let scratch = Scratch::new("kit-aside-save");
+    let (mut app, map) = editing_the_clap_lane(&scratch);
+    app.open_kit_sound_editor("Snare".into(), clip(), SampleEditRecipe::default()).unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(dawsu_hitsounding::MomentId(1), 55));
+    app.save();
+    wait_for_jobs(&mut app);
+    assert_ne!(std::fs::read_to_string(&map).unwrap(), MAP, "saved");
+    app.close_kit_sound_editor();
+    assert_bounces_into_its_lane(&mut app);
+}
+
+#[test]
+fn an_open_lane_bounces_after_changes_from_osu() {
+    let scratch = Scratch::new("editor-osu-merge");
+    let (mut app, map) = editing_the_clap_lane(&scratch);
+    std::fs::write(&map, MAP.replace("2000,1,0,", "2000,1,2,")).unwrap();
+    let before = app.document_generation();
+    app.spawn_live_sync_disk_parse();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while app.document_generation() == before {
+        app.poll_live_sync_disk_merge();
+        assert!(Instant::now() < deadline, "the change from osu! did not arrive");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_bounces_into_its_lane(&mut app);
+}

@@ -794,5 +794,5 @@ pub(crate) fn selected_details(state: &Browser) -> Option<SelectedDetails> {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "../../tests/unit/browser/tests.rs"]
 mod tests;

@@ -37,6 +37,7 @@ pub mod rules;
 pub mod slider_end_mute;
 pub mod sound_sets;
 #[cfg(test)]
+#[path = "../tests/unit/test_hits.rs"]
 mod test_hits;
 pub mod tick_render;
 pub mod verify;

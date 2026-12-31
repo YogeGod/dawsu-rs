@@ -71,7 +71,7 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 
 ### Shared style (one look for every window, menu and button)
 
-Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crates/dawsu-ui/src/shape.rs`. Every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`apps/gui/src/smoke_tests/one_radius.rs` checks both source trees).
+Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crates/dawsu-ui/src/shape.rs`. Every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`apps/gui/tests/unit/smoke_tests/one_radius.rs` checks both source trees).
 
 | Token | Value | Used for |
 |---|---|---|
@@ -91,7 +91,7 @@ Use the tokens in `crates/dawsu-ui/src/theme.rs` and the rounded shapes in `crat
 
 ### One look for each control
 
-Picked by the owner from pictures on 2026-12-23. Shared controls live in `crates/dawsu-ui/src/controls.rs`. The desktop keeps `icon_toggle` in `apps/gui/src/controls.rs` and window controls in `apps/gui/src/chrome.rs`. The source check in `apps/gui/src/smoke_tests/one_look.rs` covers both.
+Picked by the owner from pictures on 2026-12-23. Shared controls live in `crates/dawsu-ui/src/controls.rs`. The desktop keeps `icon_toggle` in `apps/gui/src/controls.rs` and window controls in `apps/gui/src/chrome.rs`. The source check in `apps/gui/tests/unit/smoke_tests/one_look.rs` covers both.
 
 | Control | Look | Use |
 |---|---|---|

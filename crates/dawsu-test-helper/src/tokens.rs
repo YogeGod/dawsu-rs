@@ -219,4 +219,5 @@ pub fn find_network_url(text: &str) -> Option<&'static str> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/tokens/tests.rs"]
 pub(crate) mod tests;
