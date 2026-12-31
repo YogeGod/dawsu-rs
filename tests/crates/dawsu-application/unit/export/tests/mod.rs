@@ -1,7 +1,7 @@
 use super::*;
 use crate::tests::{SilentProcessor, poll_until, until};
 use dawsu_foundation::SampleIdentity;
-use dawsu_test_support::{Scratch, wav16};
+use dawsu_test_support::{Scratch, data_beside, wav16};
 
 const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:DIFF\n\n[Events]\nEVENTS\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
@@ -27,7 +27,7 @@ fn mapset(name: &str) -> Mapset {
 fn opened(source: &std::path::Path) -> Application {
     let mut app = Application::headless();
     // Backups and receipts stay in the fixture, never in the real data folder.
-    let data = source.parent().unwrap().join("data");
+    let data = data_beside(source.parent().unwrap());
     app.shell.data_root = data.clone();
     app.doc_session.project_root = Some(data.join("projects"));
     app.request_open(source.to_path_buf());

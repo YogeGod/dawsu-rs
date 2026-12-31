@@ -37,7 +37,7 @@ fn mapset_with(name: &str, hit: &str, files: &[&str], extras: &[SampleIdentity])
     let source = scratch.path("source.osu").canonicalize().unwrap();
     let target = scratch.path("target.osu").canonicalize().unwrap();
     let mut app = Application::headless();
-    let data = source.parent().unwrap().join("data");
+    let data = dawsu_test_support::data_beside(source.parent().unwrap());
     app.shell.data_root = data.clone();
     app.doc_session.project_root = Some(data.join("projects"));
     open(&mut app, source);

@@ -258,7 +258,12 @@ fn review406_low_preserved_five_percent_tick_keeps_named_layer_balance() {
     for (name, frame) in [(NAMED, [16384, 0]), ("snare.wav", [0, 16384])] {
         write_new(&set.scratch.path(name), &wav16(48000, 2, &frame.repeat(4800))).unwrap();
     }
-    set.app.doc_session.document.as_mut().unwrap().composer.apply("Layer snare", |hits| {
+    let document = set.app.doc_session.document.as_mut().unwrap();
+    // The map knows the new file, as after a scan of the folder watch. A scan during the export would
+    // make the check outdated.
+    document.files.push("snare.wav".into());
+    document.files.sort();
+    document.composer.apply("Layer snare", |hits| {
         let at = dawsu_hitsounding::MomentId(1);
         hits.add_folder_samples(&["snare.wav".to_owned()]);
         hits.set_volume(at, 80);

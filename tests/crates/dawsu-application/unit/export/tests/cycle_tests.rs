@@ -19,18 +19,6 @@ fn one(name: &str, easy: &[&str]) -> Set {
     set(name, &difficulty(0, "HS", SKIN, &CLAPS), &[("easy", difficulty(0, "Easy", SKIN, easy))], &[])
 }
 
-/// Opens the map again with the data folder at `data`, beside the mapset as in use. An .osz takes every
-/// file of the mapset, and dawsu! holds some in its data folder open.
-fn move_data(set: &mut Set, data: PathBuf) {
-    let source = set.app.document().unwrap().path.clone();
-    set.app = Application::headless();
-    std::fs::remove_dir_all(source.parent().unwrap().join("data")).unwrap();
-    set.app = Application::headless_with_projects(data);
-    set.app.request_open(source);
-    wait_main(&mut set.app);
-    assert_eq!(set.app.error(), None);
-}
-
 /// The markers at `range`, with loop playback off, and Export of that range.
 fn section(set: &mut Set, range: (f64, f64)) -> ExportOptions {
     set.app.set_locators(range.0, range.1, false);
@@ -407,7 +395,6 @@ fn a_folder_and_an_osz_get_the_whole_map_and_the_mapset_stays() {
     let mut direct = one("cycle-direct", &PLAIN);
     export_section(&mut direct, MIDDLE);
     let mut set = one("cycle-isolated", &PLAIN);
-    move_data(&mut set, elsewhere.path("data"));
     let before = mapset_files(&set);
     let to_folder = elsewhere.path("only");
     let options = section(&mut set, MIDDLE);
@@ -444,7 +431,6 @@ fn a_replaced_sound_that_plays_outside_the_section_is_refused_wherever_it_goes()
             let sounds = ["soft-hitclap2.wav", "soft-hitnormal2.wav"];
             let mut set = set(&name, &difficulty(0, "HS", SKIN, &[&hs]), &[("easy", difficulty(0, "Easy", SKIN, &[&easy]))], &sounds);
             let elsewhere = Scratch::new(&format!("{name}-to"));
-            move_data(&mut set, elsewhere.path("data"));
             let new = dawsu_export::mixdown::encode_wav16(&[0.75; 4096]).unwrap();
             // The ledger gives the replacement its place in the mapset.
             set.app.doc_session.document.as_mut().unwrap().pending.replace_in_place("soft-hitclap2.wav", &new).unwrap();
