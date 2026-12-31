@@ -19,19 +19,24 @@ struct CheckpointDataRef<'a> {
     keysounds: Option<SavedKeysounds>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     lane_moves: &'a [LaneMove],
+    /// The copy that the session went on from: its work is in this one, too. Only `archive_line`
+    /// reads it, and older builds ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    goes_on_from: Option<&'a str>,
 }
 
 impl Checkpoint {
     pub(crate) fn write(&self, root: &Path) -> Result<RecoveryOffer, String> {
-        self.write_with(root, None, || Ok(()))
+        self.write_with(root, None, None, || Ok(()))
     }
 
-    /// As [`Self::write`], with the unsaved keysounds. `before_create` runs right before the file is
-    /// created and can stop it.
+    /// As [`Self::write`], with the unsaved keysounds and the restored copy that the session went on
+    /// from. `before_create` runs right before the file is created and can stop it.
     pub(crate) fn write_with(
         &self,
         root: &Path,
         keysounds: Option<UnsavedKeysounds>,
+        goes_on_from: Option<&str>,
         before_create: impl FnOnce() -> Result<(), String>,
     ) -> Result<RecoveryOffer, String> {
         let created_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_millis() as u64;
@@ -65,6 +70,7 @@ impl Checkpoint {
                 .collect::<Result<_, _>>()?,
             keysounds: keysounds.map(UnsavedKeysounds::into_saved).transpose()?,
             lane_moves: &self.lane_moves,
+            goes_on_from,
         };
         let offer = RecoveryOffer { id, mapset: self.mapset.clone(), difficulty: self.difficulty.clone(), created_ms, source: self.source.clone() };
         let legacy = self.lane_moves.is_empty() && self.skin_returns.is_empty();

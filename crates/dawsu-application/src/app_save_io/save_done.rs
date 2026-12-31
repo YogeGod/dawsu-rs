@@ -80,7 +80,7 @@ impl Application {
                         recovery::Checkpoint::after_save_projected(d, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode, report.projected.as_ref())
                     });
                     if let Some(id) = &self.recovery.restored_recovery {
-                        match recovery::archive(&self.shell.data_root, id) {
+                        match recovery::archive_line(&self.shell.data_root, id) {
                             Ok(()) => self.recovery.restored_recovery = None,
                             Err(error) => archive_error = Some(error),
                         }

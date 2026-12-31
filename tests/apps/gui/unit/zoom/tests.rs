@@ -369,3 +369,38 @@ fn a_click_reaches_the_editor_while_the_picture_fades() {
     }
     assert!(harness.state().app.visual_position_ms() != before, "the ruler took the click");
 }
+
+#[test]
+fn a_zoom_waits_for_the_unsaved_work_question() {
+    let scratch = Scratch::new("zoom-map-question");
+    let (mut harness, hitsounds) = list(&scratch);
+    let hard = hitsounds.with_file_name("dawsu! - Journey (Tests) [Hard].osu");
+    // Crash with unsaved keysounds on [Hard].
+    {
+        let mut crashed = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        crashed.request_open(hard.clone());
+        let deadline = std::time::Instant::now() + WAIT;
+        while crashed.is_busy() {
+            crashed.poll();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        crashed.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        crashed.autosave_recovery_now();
+    }
+    // Open [Hitsounds] first so a document is already open when returning to Start.
+    go_in(&mut harness, &hitsounds);
+    let ctx = harness.ctx.clone();
+    harness.state_mut().go_to_songs(&ctx);
+    step_until(&mut harness, WAIT, |n| n.zoom.is_none());
+    wait_for_rows(&mut harness, &hard);
+
+    open(&mut harness, &hard);
+    step_until(&mut harness, WAIT, |n| n.app.project_question().is_some());
+    // Staying on the question past IDLE_FRAMES must not abort the zoom back to the list.
+    harness.run_steps(10);
+    assert_eq!(way(harness.state()), "in", "zoom must wait while the question is open");
+    harness.get_by_label("Continue").click();
+    step_until(&mut harness, WAIT, |n| n.app.has_dirty_keysounds() && !n.app.is_busy() && n.zoom.is_none());
+    assert!(!harness.state().start.home, "answering Continue must leave the Start screen");
+}

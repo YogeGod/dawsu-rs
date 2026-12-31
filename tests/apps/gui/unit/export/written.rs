@@ -39,6 +39,10 @@ fn a_picked_folder_gets_a_folder_of_its_own_inside() {
     assert_eq!(folder_in(songs.clone(), name), songs.join("1 A - B-hitsound-only"));
     let before = songs.join("1 A - B-hitsound-only");
     assert_eq!(folder_in(before.clone(), name), before, "a second export into the same folder does not nest");
+    if cfg!(windows) {
+        let other_case = songs.join("1 a - b-hitsound-only");
+        assert_eq!(folder_in(other_case.clone(), name), other_case, "different case on Windows does not nest");
+    }
     let project = "Journey (0123abcd)-hitsound-only";
     assert_eq!(folder_in(songs.clone(), project.as_ref()), songs.join(project));
 }

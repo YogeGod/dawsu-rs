@@ -46,7 +46,7 @@ impl Application {
     /// loading, for when the open fails.
     pub(super) fn start_switch(&mut self, source: &OpenSource) -> bool {
         let Some(mut switch) = self.doc_session.switch.take() else { return false };
-        let (OpenSource::Map(path) | OpenSource::Moved(path, _)) = source else { return false };
+        let (OpenSource::Map(path) | OpenSource::Moved(path, _) | OpenSource::Recovery(_, Some(path))) = source else { return false };
         let Some(document) = self.doc_session.document.as_ref() else { return false };
         let Some(folder) = document.path.parent() else { return false };
         if !same_path(path, &switch.target) || !path.parent().is_some_and(|other| same_path(other, folder)) {

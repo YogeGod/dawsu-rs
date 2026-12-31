@@ -217,7 +217,15 @@ impl Application {
                     // read on the open thread may include what that copy listed.
                     let had_autosave = self.recovery.autosave_id.is_some() || self.recovery.autosave_job.is_some();
                     self.drop_autosave();
-                    let keep = if had_autosave { None } else { loaded.outgoing_keep };
+                    let drop_restored = std::mem::take(&mut self.recovery.drop_restored_recovery);
+                    let keep_restored_on_reload = preserve.as_ref().is_some_and(|p| !p.forced || self.has_dirty_keysounds());
+                    let outgoing_clean = self.doc_session.project_file.is_none() && !self.needs_recovery_copy();
+                    let had_restored = self.recovery.restored_recovery.is_some();
+                    if !keep_restored_on_reload && (drop_restored || outgoing_clean) {
+                        self.archive_restored_copy();
+                    }
+                    let archived_restored = had_restored && self.recovery.restored_recovery.is_none();
+                    let keep = if had_autosave || archived_restored { None } else { loaded.outgoing_keep };
                     self.forget_unneeded_pending(keep);
                     self.enter_project(loaded.belongs);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));

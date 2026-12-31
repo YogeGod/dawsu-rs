@@ -268,6 +268,30 @@ fn a_map_with_unsaved_work_asks_before_it_opens() {
 }
 
 #[test]
+fn opening_a_difficulty_from_overview_waits_for_the_unsaved_work_question() {
+    let scratch = Scratch::new("kittest-overview-map-question");
+    let (hitsounds, hard) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, hard.clone());
+    let app = &mut harness.state_mut().app;
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.autosave_recovery_now();
+    drop(harness);
+
+    let mut harness = build_harness(&scratch);
+    super::open_copied_map_to_overview(&mut harness, hitsounds);
+    assert_eq!(harness.state().overview.screen, crate::overview_screen::Screen::Overview);
+    harness.state_mut().overview_open(hard, 1000.0);
+    step_until(&mut harness, WAIT, |n| n.app.project_question().is_some());
+    // Waiting past IDLE_FRAMES while the modal is open must not drop the pending overview transition.
+    harness.run_steps(10);
+    harness.get_by_label("Continue").click();
+    step_until(&mut harness, WAIT, |n| n.app.has_dirty_keysounds() && !n.app.is_busy());
+    harness.run_steps(3);
+    assert_eq!(harness.state().overview.screen, crate::overview_screen::Screen::Editor);
+}
+
+#[test]
 fn a_dropped_project_file_opens() {
     let scratch = Scratch::new("kittest-project-drop");
     let project = scratch.path("Thrash.DAWSUHS");

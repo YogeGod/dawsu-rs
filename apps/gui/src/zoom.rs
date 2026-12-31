@@ -185,7 +185,7 @@ impl Native {
             return;
         }
         let at = now(ctx);
-        let under_way = self.app.is_busy() || self.app.has_pending_open();
+        let under_way = self.app.is_busy() || self.app.has_pending_open() || self.app.project_question().is_some() || self.app.moved_question().is_some();
         let on = match &mut zoom.way {
             Way::In { path, generation, began, idle, landed } => {
                 let open = self.app.document().filter(|_| self.app.document_generation() != *generation);

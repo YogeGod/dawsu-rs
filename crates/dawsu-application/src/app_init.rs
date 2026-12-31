@@ -244,6 +244,7 @@ impl Application {
             recovery: RecoveryState {
                 checkpoint: None,
                 restored_recovery: None,
+                drop_restored_recovery: false,
                 autosave_job: None,
                 autosave_id: None,
                 autosaved_key: None,

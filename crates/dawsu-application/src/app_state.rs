@@ -57,7 +57,8 @@ pub(crate) enum OpenSource {
     /// A difficulty, an `.osz` or a project file.
     Map(PathBuf),
     MapBatch(Vec<PathBuf>),
-    Recovery(PathBuf),
+    /// Recovery copy file, and the map path when continuing an open or switch.
+    Recovery(PathBuf, Option<PathBuf>),
     Practice,
     /// A map, once the question whether it is a renamed or moved one is answered.
     Moved(PathBuf, moved::Answer),
@@ -340,6 +341,8 @@ pub(crate) struct SaveExportState {
 pub(crate) struct RecoveryState {
     pub(crate) checkpoint: Option<recovery::Checkpoint>,
     pub(crate) restored_recovery: Option<String>,
+    /// The mapper chose to drop the open difficulty's restored work on close, switch, Revert or reload.
+    pub(crate) drop_restored_recovery: bool,
     /// The timed recovery copy being written, at most one at a time.
     pub(crate) autosave_job: Option<recovery::AutosaveJob>,
     /// This session's timed recovery copy on disk.

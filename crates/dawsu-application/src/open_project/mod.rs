@@ -141,18 +141,20 @@ impl Application {
         let data = &self.shell.data_root;
         let source = match (go_on, work) {
             (None, _) => {
+                self.doc_session.switch = None;
                 self.keep_project_work();
                 return;
             }
             (Some(true), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Continue(folder))),
             (Some(false), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Saved(folder))),
-            (Some(true), Work::Copy { id, .. }) => recovery::pending_path(data, &id).map(OpenSource::Recovery),
+            (Some(true), Work::Copy { id, .. }) => recovery::pending_path(data, &id).map(|path| OpenSource::Recovery(path, Some(file))),
             // An older copy that also fits is asked about next.
             (Some(false), Work::Copy { id, .. }) => recovery::archive(data, &id).map(|()| OpenSource::Map(file)),
         };
         match source {
             Ok(source) => self.open_now(source),
             Err(error) => {
+                self.doc_session.switch = None;
                 self.keep_project_work();
                 self.shell.error = Some(error);
             }
@@ -193,6 +195,7 @@ impl Application {
 
     /// The mapper drops the unsaved work: the next close, or open of something else, leaves it.
     pub fn drop_project_work(&mut self) {
+        self.recovery.drop_restored_recovery = true;
         if let Some(project) = &mut self.doc_session.project_file {
             project.let_go = true;
         }
@@ -200,6 +203,7 @@ impl Application {
 
     /// The close or open did not happen after all.
     pub(crate) fn keep_project_work(&mut self) {
+        self.recovery.drop_restored_recovery = false;
         if let Some(project) = &mut self.doc_session.project_file {
             project.let_go = false;
         }
@@ -222,11 +226,13 @@ impl Application {
                 if saving_as {
                     if self.doc_session.project_file.is_none() {
                         self.copy_detected_defaults_into_project(&project.state.origin.project_id);
+                        self.archive_restored_copy();
                     }
                     // Its unsaved work went along to the new project.
                     self.drop_project_work();
                 }
                 self.leave_project();
+                self.recovery.drop_restored_recovery = false;
                 if let Some(folder) = project.replaces.take() {
                     let_go(&self.shell.data_root, &folder);
                 }
@@ -261,10 +267,10 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// Puts the recovery copy that the open difficulty came from away.
+    /// Puts the recovery copy that the open difficulty came from away, with those before it.
     pub(crate) fn archive_restored_copy(&mut self) {
         if let Some(id) = &self.recovery.restored_recovery
-            && recovery::archive(&self.shell.data_root, id).is_ok()
+            && recovery::archive_line(&self.shell.data_root, id).is_ok()
         {
             self.recovery.restored_recovery = None;
         }

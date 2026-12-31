@@ -820,7 +820,7 @@ fn a_save_cut_off_after_returning_a_sample_to_the_skin_can_finish() {
     again.shell.preferences.default_samples = kit.scratch.path("skin");
     open(&mut again, map);
     wait(&mut again);
-    drop_unsaved(&mut again);
+    assert!(again.project_question().is_none(), "a cut-off skin return copy that cannot restore must not ask");
     assert_eq!(again.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
     kit.save(&mut again);
     assert!(!kit.dir.join(EMPTY).exists());

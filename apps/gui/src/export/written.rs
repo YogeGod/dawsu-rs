@@ -30,7 +30,10 @@ pub(super) fn hitsound_only_folder(data_root: &Path, source: &Path, chosen: Opti
 /// Where a hitsound-only Export goes when the mapper picks a folder: into a folder called `name`
 /// in it, so nothing lands loose in osu!'s Songs folder. One that has the name already is it.
 fn folder_in(picked: PathBuf, name: &OsStr) -> PathBuf {
-    if picked.file_name() == Some(name) { picked } else { picked.join(name) }
+    let matches = picked.file_name().is_some_and(|picked_name| {
+        if cfg!(windows) { picked_name.to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase() } else { picked_name == name }
+    });
+    if matches { picked } else { picked.join(name) }
 }
 
 /// What an Export inside a project does not do.
