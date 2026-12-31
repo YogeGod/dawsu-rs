@@ -4,5 +4,5 @@ Layer 5 editing composer: manual timeline editing operations, batch transforms (
 
 - Depend only on `dawsu-foundation`, `dawsu-editor`, `dawsu-hitsounding` (and `dawsu-keysounding` if needed; enforced by `tests/architecture/architecture.rs`). Never depend on audio, `dawsu-application`, or UI toolkits.
 - Route every document mutation through `EditHistory` so multi-hit, batch, and sound-set actions undo and redo cleanly in one step.
-- Split `src/lib.rs` (legacy >800 LOC ratchet with minimal headroom) into focused submodules before adding new methods.
+- Keep the `ToolTarget` implementation in `src/tools.rs` and lane, selection and moment volume edits in `src/volume.rs`.
 - Verify changes with `cargo test -p dawsu-editor-composer --locked`.

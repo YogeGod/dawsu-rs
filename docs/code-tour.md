@@ -21,7 +21,7 @@ rules of osu! live in crates that know nothing about the window.
 | 2 | [`editor_screen.rs`](../apps/gui/src/editor_screen.rs), then [`tools.rs`](../apps/gui/src/tools.rs) `pointer` | Hands the action to `Application::pointer_in_view` |
 | 3 | [`app_editing/pointer.rs`](../crates/dawsu-application/src/app_editing/pointer.rs) `pointer_input` | Picks what the press works on: the lanes, the drum rows or the volume lane |
 | 4 | [`dawsu-editor/src/tools.rs`](../crates/dawsu-editor/src/tools.rs) `ToolBox` | Runs the chosen tool (Draw, Select, Erase and so on) as down, moved, up |
-| 5 | [`dawsu-editor-composer/src/lib.rs`](../crates/dawsu-editor-composer/src/lib.rs) `Composer` | Adds the hit. Everything between `begin` and `commit` is one undo step |
+| 5 | [`dawsu-editor-composer/src/tools.rs`](../crates/dawsu-editor-composer/src/tools.rs) `ToolTarget for Composer` | Adds the hit. Everything between `begin` and `commit` is one undo step |
 | 6 | [`apps/gui/src/lib.rs`](../apps/gui/src/lib.rs) `draw_ui` and `sync_frame_scene` | Sees that `view_state_token` changed, takes a new `snapshot_native_scene`, and draws it |
 
 Most keys and many menu items skip steps 1 to 4. They run a command from
@@ -64,7 +64,7 @@ own plan, its own way into the mixing, and its own write step:
 1. [`export/check.rs`](../crates/dawsu-application/src/export/check.rs) runs the check you see in
    the Export window.
 2. [`output/plan.rs`](../crates/dawsu-application/src/output/plan.rs) plans every difficulty, with
-   [`copy.rs`](../crates/dawsu-hitsounding/src/copy.rs) matching the hits by time.
+   [`copy/target.rs`](../crates/dawsu-hitsounding/src/copy/target.rs) calling [`matching.rs`](../crates/dawsu-hitsounding/src/copy/matching.rs) to match hits by time.
 3. [`output/left_out.rs`](../crates/dawsu-application/src/output/left_out.rs) keeps the old sound
    where a hit does not fit a difficulty.
 4. [`output/execute.rs`](../crates/dawsu-application/src/output/execute.rs) writes the plan.

@@ -6,4 +6,5 @@ Layer 3 hitsound domain: hitsound model, compile/decompile, osu!lazer geometry/s
 - Respect osu! Ranking Criteria: never add automated hitsound placement (enforced by `architecture.rs`); preserve 5% slider-end mutes and byte-identical untouched `.osu` lines.
 - Keep canonical lane/sample naming (`lane_name`, `project_lane_key`, `slot_name`, `played_beatmap_files`) centralized in `rules.rs` so `dawsu-export`, `dawsu-sound-sets`, `dawsu-editor-composer`, and `dawsu-application` share one source of truth.
 - Verify timing, slider, combo, or hitsound rule changes with `cargo test -p dawsu-hitsounding --locked` and [the lazer oracle](../../docs/testing/oracles.md).
-- Split legacy/near-cap files (`copy.rs`, `model.rs`, `compile.rs`, `drums.rs`) into submodules before expanding them.
+- Keep copy options and multi-target coordination in `copy.rs` and per-target planning in `copy/target.rs`.
+- Split near-cap files (`model.rs`, `compile.rs`, `drums.rs`) into submodules before expanding them.

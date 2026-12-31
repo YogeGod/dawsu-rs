@@ -3,7 +3,7 @@
 //! - External dependency freeze on `dawsu-application`.
 //! - No `OnceLock<Result<` in production code across the workspace.
 //! - `Application` raw `pub` field ratchet (no new raw `pub` view fields).
-//! - Single workspace-wide 800 non-test LOC cap + legacy file ratchet (+25 LOC hotfix margin).
+//! - Single workspace-wide 800 non-test LOC cap.
 //! - Standalone test files <= 1,200 LOC; no raw `fs::write(`, `DirEntry::metadata` or hand-written
 //!   `\\?\` strips (legacy ratchet) in production code; Drum Detection / Node Graph stay removed.
 
@@ -15,11 +15,6 @@ use std::path::{Path, PathBuf};
 
 const MAX_NON_TEST_LOC: usize = 800;
 const LEGACY_HOTFIX_MARGIN: usize = 25;
-
-/// Legacy production `.rs` files that exceeded 800 non-test LOC when this ratchet was added.
-/// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] =
-    &[("crates/dawsu-editor-composer/src/lib.rs", 1075), ("crates/dawsu-foundation/src/midi.rs", 827), ("crates/dawsu-hitsounding/src/copy.rs", 936)];
 
 /// Workspace crates and their source folders, except the test-only helper crate.
 fn workspace_source_roots() -> Vec<(String, PathBuf)> {
@@ -219,8 +214,8 @@ fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
         })
         .collect();
     assert!(values.contains_key("tests/ui-workbench/src/main.rs"));
-    let failures = ratchet_failures("non-test LOC (split into focused submodules)", &values, LEGACY_MAX_NON_TEST_LOC, MAX_NON_TEST_LOC, LEGACY_HOTFIX_MARGIN);
-    assert!(failures.is_empty(), "non-test LOC cap ({MAX_NON_TEST_LOC}) / legacy ratchet violations:\n{}", failures.join("\n"));
+    let failures = ratchet_failures("non-test LOC (split into focused submodules)", &values, &[], MAX_NON_TEST_LOC, LEGACY_HOTFIX_MARGIN);
+    assert!(failures.is_empty(), "non-test LOC cap ({MAX_NON_TEST_LOC}) violations:\n{}", failures.join("\n"));
 }
 
 // ---------------------------------------------------------------------------------------------
