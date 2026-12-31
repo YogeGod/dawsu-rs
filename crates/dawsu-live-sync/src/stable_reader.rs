@@ -82,7 +82,6 @@ impl Drop for DirectOsuReader {
 }
 
 #[cfg(windows)]
-#[path = "."]
 pub(crate) mod win {
     use super::DirectEvent;
     use crate::aob::{AobPattern, MAX_CSHARP_STRING_CHARS, decode_csharp_string, resolve_songs_folder, scan_chunked_region};
@@ -759,6 +758,7 @@ pub(crate) mod win {
     }
 
     #[cfg(test)]
-    #[path = "../tests/unit/stable_reader_win_tests.rs"]
-    mod tests;
+    mod tests {
+        include!("../tests/unit/stable_reader_win_tests.rs");
+    }
 }

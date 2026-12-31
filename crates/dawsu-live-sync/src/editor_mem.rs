@@ -198,7 +198,6 @@ pub fn validate_osu_sample_set(raw: i32) -> Option<i32> {
 }
 
 #[cfg(windows)]
-#[path = "."]
 pub(crate) mod win {
     use super::{LiveEdgeSound, LiveHitObject, LiveObjectKind, valid_osu_beat_divisor, validate_osu_sample_set};
     use crate::aob::AobPattern;
@@ -558,8 +557,9 @@ pub(crate) mod win {
     }
 
     #[cfg(test)]
-    #[path = "../tests/unit/editor_mem_win_tests.rs"]
-    mod tests;
+    mod tests {
+        include!("../tests/unit/editor_mem_win_tests.rs");
+    }
 }
 
 #[cfg(test)]

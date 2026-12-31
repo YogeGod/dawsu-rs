@@ -73,7 +73,6 @@ pub struct StemSeparationStatus {
 }
 
 #[cfg(feature = "stem-separation")]
-#[path = "."]
 mod enabled {
     use super::{StemSeparationJobState, StemSeparationStatus};
     use crate::Application;
@@ -412,8 +411,9 @@ mod enabled {
     }
 
     #[cfg(test)]
-    #[path = "../tests/unit/stem_separation_enabled_tests.rs"]
-    mod tests;
+    mod tests {
+        include!("../tests/unit/stem_separation_enabled_tests.rs");
+    }
 }
 
 #[cfg(feature = "stem-separation")]
