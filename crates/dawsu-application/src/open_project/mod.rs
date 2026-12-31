@@ -5,6 +5,7 @@ mod content;
 mod load;
 mod save;
 #[cfg(test)]
+#[path = "../../tests/unit/open_project/tests.rs"]
 mod tests;
 mod to_osu;
 

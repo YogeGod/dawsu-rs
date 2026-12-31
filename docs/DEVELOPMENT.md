@@ -82,7 +82,7 @@ cargo build --release -p dawsu-native --locked
 cargo run -p dawsu-native --locked -- "path/to/a/copied-difficulty.osu"
 ```
 
-Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/gui/src/smoke_tests/`). See [screenshot capture precautions](testing/ui.md#retake-documentation-screenshots) before overwriting local images.
+Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/gui/tests/unit/smoke_tests/`). See [screenshot capture precautions](testing/ui.md#retake-documentation-screenshots) before overwriting local images.
 
 ## Platform Notes & Packaging
 

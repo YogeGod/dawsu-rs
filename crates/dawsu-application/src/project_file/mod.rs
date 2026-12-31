@@ -14,6 +14,7 @@ mod pack;
 mod paths;
 mod stores;
 #[cfg(test)]
+#[path = "../../tests/unit/project_file/tests/mod.rs"]
 mod tests;
 pub mod to_osu;
 pub(crate) mod working;

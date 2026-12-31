@@ -359,4 +359,5 @@ fn windows_version() -> Option<(u32, u32)> {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/report/tests.rs"]
 mod tests;

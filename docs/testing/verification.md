@@ -14,7 +14,7 @@ When `affectedPackages` can narrow the tests, it includes `dawsu-test-support` a
 - The script detects nextest. Force the runner with `--nextest` or `--no-nextest`.
 - `--ui-only` skips formatting, Rust and Node tests. `--with-everyday` adds a reminder. Neither launches the editor.
 - If a running Windows editor locks a shared build output, set `CARGO_TARGET_DIR` to a private target directory for this checkout.
-- To isolate the [workspace structure tests](../../tests/architecture/), run `cargo test -p dawsu-test-support --locked --test architecture --test busy_guard`. [Cargo registers both targets here](../../crates/dawsu-test-support/Cargo.toml).
+- Run `cargo test -p dawsu-test-support --locked` for all [workspace structure tests](../../tests/architecture/), including the unit test layout check in the library.
 
 ## Check what actually ran
 

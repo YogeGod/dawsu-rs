@@ -197,10 +197,12 @@ fn raw_string_prefix(slice: &[u8]) -> Option<(usize, usize)> {
 
 #[test]
 fn unsafe_is_confined_to_stable_reader() {
-    let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let src_dir = root.join("src");
     let stable_reader = src_dir.join("stable_reader.rs");
     let mut files = Vec::new();
     collect_rs_files(&src_dir, &mut files);
+    collect_rs_files(&root.join("tests/unit"), &mut files);
     assert!(files.contains(&stable_reader));
     for path in files {
         if path == stable_reader {

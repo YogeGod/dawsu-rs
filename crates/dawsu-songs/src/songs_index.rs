@@ -517,95 +517,13 @@ pub(crate) fn test_index(sets: Vec<TestSet>, player_name: &str) -> SongsIndex {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/songs_index/tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]
-mod stars_for_tests {
-    use super::*;
-    use dawsu_test_support::Scratch;
-
-    fn stars(osu: f64, taiko: f64) -> DiffStats {
-        DiffStats { stars: [osu, taiko, 0.0, 0.0], ..DiffStats::default() }
-    }
-
-    /// A Songs folder holding the files on disk, and an index of it.
-    fn songs(scratch: &Scratch) -> (PathBuf, SongsIndex) {
-        let songs_dir = scratch.path("Songs");
-        for (folder, files) in [("1 Artist - Song", ["Hard", "Easy", "Taiko"]), ("2 Other - Song", ["Hard", "x", "y"])] {
-            fs::create_dir_all(songs_dir.join(folder)).unwrap();
-            for f in files {
-                fs::write(songs_dir.join(folder).join(format!("{f}.osu")), b"osu file format v14\n").unwrap();
-            }
-        }
-        let mut index = test_index(
-            vec![
-                TestSet {
-                    folder: "1 Artist - Song",
-                    diffs: vec![("Hard", 0, stars(4.5, 0.0)), ("Easy", 0, stars(0.0, 0.0)), ("Taiko", 1, stars(2.0, 3.1))],
-                    ..TestSet::default()
-                },
-                TestSet { folder: "2 Other - Song", diffs: vec![("Hard", 0, stars(6.2, 0.0))], ..TestSet::default() },
-            ],
-            "",
-        );
-        index.songs_dir = songs_dir.clone();
-        (songs_dir, index)
-    }
-
-    #[test]
-    fn stars_for_matches_folder_then_file_and_maps_zero_to_none() {
-        let scratch = Scratch::new("stars-for-match");
-        let (songs_dir, index) = songs(&scratch);
-        let set = songs_dir.join("1 Artist - Song");
-        assert_eq!(index.stars_for(&set.join("Hard.osu")), Some(4.5));
-        assert_eq!(index.stars_for(&songs_dir.join("2 Other - Song").join("Hard.osu")), Some(6.2));
-        assert_eq!(index.stars_for(&set.join("Taiko.osu")), Some(3.1), "own-mode stars");
-        assert_eq!(index.stars_for(&set.join("Easy.osu")), None, "0 is unrated");
-        assert_eq!(index.stars_for(&set.join("Missing.osu")), None);
-        assert_eq!(index.stars_for(&songs_dir.join("3 Unknown").join("Hard.osu")), None);
-        // A copy of the set outside the Songs folder is not the indexed map.
-        let copy = scratch.path("Copies").join("1 Artist - Song");
-        fs::create_dir_all(&copy).unwrap();
-        fs::write(copy.join("Hard.osu"), b"osu file format v14\n").unwrap();
-        assert_eq!(index.stars_for(&copy.join("Hard.osu")), None);
-    }
-
-    #[test]
-    fn stars_for_matches_unc_and_case_variants() {
-        let scratch = Scratch::new("stars-for-unc");
-        let (songs_dir, mut index) = songs(&scratch);
-        let canonical = fs::canonicalize(&songs_dir).unwrap();
-        // Index side canonical (with `\\?\` on Windows), lookup side plain, and the reverse.
-        index.songs_dir = canonical.clone();
-        assert_eq!(index.stars_for(&songs_dir.join("1 artist - song").join("HARD.OSU")), Some(4.5));
-        index.songs_dir = songs_dir.clone();
-        assert_eq!(index.stars_for(&canonical.join("1 ARTIST - SONG").join("hard.osu")), Some(4.5));
-        #[cfg(windows)]
-        {
-            let plain = dawsu_foundation::path::display_path(&canonical);
-            let verbatim = PathBuf::from(format!(r"\\?\{plain}"));
-            assert_eq!(index.stars_for(&verbatim.join("1 Artist - Song").join("Hard.osu")), Some(4.5));
-            index.songs_dir = verbatim;
-            assert_eq!(index.stars_for(&PathBuf::from(&plain).join("1 Artist - Song").join("Hard.osu")), Some(4.5));
-        }
-    }
-}
+#[path = "../tests/unit/songs_index_stars_for_tests.rs"]
+mod stars_for_tests;
 
 #[cfg(test)]
-mod songs_folder_check_tests {
-    use super::check_songs_folder;
-    use dawsu_test_support::Scratch;
-
-    /// R-UX-START M5: a missing or non-folder Songs path is an error, not an empty index.
-    #[test]
-    fn a_missing_or_file_songs_folder_is_an_error() {
-        let scratch = Scratch::new("songs-folder-check");
-        let songs = scratch.path("Songs");
-        assert!(check_songs_folder(&songs).is_err(), "a missing folder must be an error");
-        std::fs::write(&songs, b"not a folder").unwrap();
-        assert!(check_songs_folder(&songs).is_err(), "a file must be an error");
-        let real = scratch.path("Real Songs");
-        std::fs::create_dir_all(&real).unwrap();
-        assert!(check_songs_folder(&real).is_ok(), "an empty folder is fine");
-    }
-}
+#[path = "../tests/unit/songs_index_songs_folder_check_tests.rs"]
+mod songs_folder_check_tests;

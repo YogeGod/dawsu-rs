@@ -133,7 +133,7 @@ export function isTestOnlyPath(filePath) {
   const path = String(filePath).replaceAll("\\", "/");
   if (architectureTest.test(path)) return true;
   const dir = path.match(packageDir)?.[0];
-  return Boolean(dir) && path.endsWith(".rs") && /(?:^|\/)(?:smoke_)?tests\/|(?:^|[/_])tests\.rs$/.test(path.slice(dir.length));
+  return Boolean(dir) && path.startsWith(`${dir}/tests/`) && path.endsWith(".rs");
 }
 
 // The crates whose tests a change can break, or null for "test everything".
@@ -601,12 +601,12 @@ async function main() {
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
-  // via egui_kittest (apps/gui/src/smoke_tests/); OS window/audio/picker flows use the
+  // via egui_kittest (apps/gui/tests/unit/smoke_tests/); OS window/audio/picker flows use the
   // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/gui/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/gui/tests/unit/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 

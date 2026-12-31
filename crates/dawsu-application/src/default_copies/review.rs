@@ -99,4 +99,5 @@ impl Application {
 }
 
 #[cfg(test)]
+#[path = "../../tests/unit/default_copies/review/tests.rs"]
 mod tests;

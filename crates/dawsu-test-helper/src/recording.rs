@@ -217,4 +217,5 @@ impl Recorder {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/recording/tests.rs"]
 pub(crate) mod tests;

@@ -38,7 +38,8 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
   - `tests/ui-workbench/` for manual UI testing.
   - `tests/architecture/` for automated architecture checks.
   - `tests/fixtures/` for shared test files.
-- Keep unit tests alongside the code they test.
+- Put Rust unit tests in the package's `tests/unit/` folder, mirroring the path under `src/`. Keep `#[test]` out of `src/`.
+- In `src/live_sync_merge.rs`, for example, use `#[cfg(test)] #[path = "../tests/unit/live_sync_merge.rs"] mod tests;`. Adjust the relative path for nested files. Keep the module name so tests retain their names and access to private items.
 - Preserve existing behaviour when refactoring.
 - When moving or renaming files, update imports, Cargo manifests, build scripts, CI workflows, documentation and architecture checks.
 - Move the corresponding `AGENTS.md` with its module and update its references.

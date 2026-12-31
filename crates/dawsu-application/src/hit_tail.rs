@@ -320,4 +320,5 @@ impl Application {
     }
 }
 #[cfg(test)]
+#[path = "../tests/unit/hit_tail/tests.rs"]
 mod tests;

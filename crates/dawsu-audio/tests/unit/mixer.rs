@@ -1,0 +1,526 @@
+use super::*;
+use crate::fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+pub(crate) fn clip(value: f32, frames: usize) -> Arc<AudioClip> {
+    Arc::new(AudioClip { samples: vec![value; frames * 2], channels: 2, sample_rate: 1000 })
+}
+
+/// Song and hitsounds into the master, which has the effects `on_master`.
+fn fx_graph(sample_rate: u32, on_master: Vec<FxInsertSpec>) -> Box<MixerFxGraph> {
+    let strips = vec![
+        FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+        FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+        FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+        FxStripSpec { id: STRIP_MASTER, inserts: on_master, outputs: vec![] },
+    ];
+    Box::new(MixerFxGraph::new(sample_rate, strips).unwrap())
+}
+
+fn render(mixer: &mut Mixer, frames: usize) -> Vec<f32> {
+    let mut out = vec![0.0; frames * 2];
+    mixer.render(&mut out, 2);
+    out
+}
+
+#[test]
+fn prepared_overlap_index_matches_scan_across_blocks_and_long_tails() {
+    let clip = Arc::new(AudioClip { samples: vec![0.1; 4], channels: 1, sample_rate: 1000 });
+    let cues: Vec<_> = (0..500)
+        .map(|i| ScheduledSound {
+            at_ms: i as f64,
+            end_ms: (i % 69 == 0).then_some(i as f64 + 92.0),
+            clip: clip.clone(),
+            gain: 1.0,
+            strip_id: 0,
+            shape: Default::default(),
+        })
+        .collect();
+    let index = CueIndex::build(&cues, 0.75);
+    for time in (0..550).map(|i| i as f64 + 0.5) {
+        let limit = cues.partition_point(|cue| cue.at_ms <= time);
+        let expected: Vec<_> = (0..limit).filter(|&i| cue_end(&cues[i], 0.75) > time).collect();
+        let mut found = Vec::new();
+        index.overlaps(&cues, limit, time, 0.75, &mut found);
+        let found_indices: Vec<usize> = found.iter().map(|c| c.index).collect();
+        assert_eq!(found_indices, expected, "seek to {time}");
+    }
+}
+
+#[test]
+fn listen_replaces_and_stops_its_one_clip_and_leaves_auditions_alone() {
+    let mut mixer = Mixer::new(1000);
+    mixer.listen_from(Some(clip(0.25, 10)), 0.0, false);
+    assert_eq!(render(&mut mixer, 2), [0.25; 4]);
+    // A second Listen replaces the first instead of mixing with it.
+    mixer.listen_from(Some(clip(0.5, 10)), 0.0, false);
+    assert_eq!(render(&mut mixer, 1), [0.5; 2]);
+    mixer.audition(clip(0.125, 10), 1.0);
+    assert_eq!(render(&mut mixer, 1), [0.625; 2]);
+    mixer.listen_from(None, 0.0, false);
+    assert_eq!(render(&mut mixer, 1), [0.125; 2]);
+    // A clip that runs out ends on its own.
+    mixer.listen_from(Some(clip(0.25, 2)), 0.0, false);
+    render(&mut mixer, 3);
+    assert!(mixer.listen.is_none());
+}
+
+#[test]
+fn master_limiter_is_transparent_below_ceiling_and_prevents_overload_clipping() {
+    let mut mixer = Mixer::new(1000);
+    mixer.playing = true;
+    // Below ceiling (0.5): output is bit-exact.
+    mixer.song = Some(Arc::new(AudioClip { samples: vec![0.5; 20], channels: 2, sample_rate: 1000 }));
+    let mut quiet = vec![0.0; 8];
+    mixer.render(&mut quiet, 2);
+    assert_eq!(quiet, vec![0.5; 8]);
+
+    // Overload: stereo song (L=0.86, R=0.43) + click (L=0.50, R=0.25) -> L=1.36, R=0.68.
+    let mut mixer = Mixer::new(1000);
+    mixer.playing = true;
+    mixer.song = Some(Arc::new(AudioClip { samples: [0.86_f32, 0.43].repeat(300), channels: 2, sample_rate: 1000 }));
+    mixer.cues = vec![ScheduledSound {
+        at_ms: 0.0,
+        end_ms: None,
+        clip: Arc::new(AudioClip { samples: [0.50_f32, 0.25].repeat(2), channels: 2, sample_rate: 1000 }),
+        gain: 1.0,
+        strip_id: 0,
+        shape: Default::default(),
+    }];
+    let mut out = vec![0.0; 600];
+    mixer.render(&mut out, 2);
+    // Peak frame is limited to the 0.98 ceiling and keeps the exact 2:1 stereo ratio.
+    assert!((out[0] - MasterLimiter::CEILING).abs() < 1e-5, "got {}", out[0]);
+    assert!((out[1] - MasterLimiter::CEILING * 0.5).abs() < 1e-5, "got {}", out[1]);
+    assert!(out.iter().all(|s| s.abs() <= MasterLimiter::CEILING + 1e-5));
+    // After the 2 ms click ends and ~250 ms of release passes, gain returns to unity (0.86).
+    let tail_l = out[out.len() - 2];
+    assert!((tail_l - 0.86).abs() < 0.01, "expected release back to 0.86, got {tail_l}");
+
+    // Seek resets gain reduction immediately.
+    let mut seek_mixer = Mixer::new(1000);
+    seek_mixer.playing = true;
+    seek_mixer.song = Some(Arc::new(AudioClip { samples: vec![1.5; 40], channels: 2, sample_rate: 1000 }));
+    let mut hot = vec![0.0; 4];
+    seek_mixer.render(&mut hot, 2);
+    assert!(seek_mixer.limiter.gain < 0.7);
+    seek_mixer.seek(0.0);
+    assert_eq!(seek_mixer.limiter.gain, 1.0);
+}
+
+#[test]
+fn default_song_and_hitsounds_never_clip_red_through_master_limiter() {
+    const MIXER_RED_CLIP_THRESHOLD: f32 = 0.98;
+    let mut mixer = Mixer::new(48_000);
+    mixer.playing = true;
+    mixer.song_gain = 0.7;
+    mixer.hitsound_gain = 1.0;
+    mixer.master_gain = 1.0;
+    mixer.song = Some(Arc::new(AudioClip { samples: [0.98_f32, -0.98].repeat(128), channels: 2, sample_rate: 48_000 }));
+    mixer.cues = vec![ScheduledSound {
+        at_ms: 0.0,
+        end_ms: None,
+        clip: Arc::new(AudioClip { samples: [0.95_f32, -0.95].repeat(64), channels: 2, sample_rate: 48_000 }),
+        gain: 1.0,
+        strip_id: 0,
+        shape: Default::default(),
+    }];
+    let mut out = vec![0.0_f32; 256];
+    mixer.render(&mut out, 2);
+    let peak = out.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()));
+    assert!(peak.is_finite() && peak > 0.5, "expected audible output, got {peak}");
+    assert!(peak <= MASTER_LIMITER_CEILING + 1e-6, "peak {peak} exceeded MASTER_LIMITER_CEILING ({MASTER_LIMITER_CEILING})");
+    assert!(peak < MIXER_RED_CLIP_THRESHOLD, "default song + hitsounds must stay below red-clip threshold {MIXER_RED_CLIP_THRESHOLD}, got {peak}");
+}
+
+#[test]
+fn master_limiter_sanitizes_inf_and_nan_without_nan_output() {
+    let mut limiter = MasterLimiter::new(48_000);
+    let mut frame = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 0.5];
+    limiter.process_frame(&mut frame);
+    assert!(frame.iter().all(|s| s.is_finite()), "limiter output must stay finite: {frame:?}");
+    assert_eq!(frame[0], 0.0);
+    assert_eq!(frame[1], 0.0);
+    assert_eq!(frame[2], 0.0);
+    assert!((frame[3] - 0.5).abs() < 1e-6);
+}
+
+#[derive(Default)]
+pub(crate) struct ConstantLiveSource {
+    pub(crate) left_value: f32,
+    pub(crate) right_value: f32,
+    pub(crate) last_sample_rate: Arc<AtomicU32>,
+    pub(crate) last_playing: Arc<AtomicBool>,
+}
+
+impl LiveAudioSource for ConstantLiveSource {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
+        self.last_sample_rate.store(sample_rate, Ordering::Relaxed);
+        self.last_playing.store(is_playing, Ordering::Relaxed);
+        left.fill(self.left_value);
+        right.fill(self.right_value);
+    }
+}
+
+#[test]
+fn mock_live_source_mixes_cleanly_through_master_limiter() {
+    let rate_seen = Arc::new(AtomicU32::new(0));
+    let playing_seen = Arc::new(AtomicBool::new(false));
+
+    // 1. Quiet live source passes through transparently when below ceiling.
+    let mut mixer = Mixer::new(48_000);
+    mixer.playing = false;
+    mixer.set_live_source(Some(Box::new(ConstantLiveSource {
+        left_value: 0.25,
+        right_value: -0.125,
+        last_sample_rate: rate_seen.clone(),
+        last_playing: playing_seen.clone(),
+    })));
+    let mut quiet = vec![0.0_f32; 8];
+    mixer.render(&mut quiet, 2);
+    assert_eq!(rate_seen.load(Ordering::Relaxed), 48_000);
+    assert!(!playing_seen.load(Ordering::Relaxed));
+    for &frame in quiet.as_chunks::<2>().0 {
+        assert_eq!(frame, [0.25, -0.125]);
+    }
+
+    // 2. Live source + song overload is caught by MasterLimiter, preserving 2:1 stereo ratio.
+    let mut mixer = Mixer::new(1000);
+    mixer.playing = true;
+    mixer.song = Some(Arc::new(AudioClip { samples: [0.60_f32, 0.30].repeat(64), channels: 2, sample_rate: 1000 }));
+    mixer.set_live_source(Some(Box::new(ConstantLiveSource {
+        left_value: 0.90,
+        right_value: 0.45,
+        last_sample_rate: rate_seen.clone(),
+        last_playing: playing_seen.clone(),
+    })));
+    let mut out = vec![0.0_f32; 64];
+    mixer.render(&mut out, 2);
+    assert!(playing_seen.load(Ordering::Relaxed));
+    assert!((out[0] - MasterLimiter::CEILING).abs() < 1e-5, "expected left limited to ceiling, got {}", out[0]);
+    assert!((out[1] - MasterLimiter::CEILING * 0.5).abs() < 1e-5, "expected right to preserve 2:1 ratio, got {}", out[1]);
+    assert!(out.iter().all(|s| s.is_finite() && s.abs() <= MasterLimiter::CEILING + 1e-5));
+
+    // 3. Non-finite samples from a live source are sanitized and do not poison output.
+    let mut mixer = Mixer::new(48_000);
+    mixer.set_live_source(Some(Box::new(ConstantLiveSource {
+        left_value: f32::NAN,
+        right_value: f32::INFINITY,
+        last_sample_rate: rate_seen,
+        last_playing: playing_seen,
+    })));
+    let mut sanitized = vec![0.0_f32; 8];
+    mixer.render(&mut sanitized, 2);
+    assert_eq!(sanitized, vec![0.0_f32; 8]);
+}
+
+#[test]
+fn drum_and_keysounds_live_sources_sum_sanitize_and_reset_together() {
+    let rate_a = Arc::new(AtomicU32::new(0));
+    let play_a = Arc::new(AtomicBool::new(false));
+    let rate_b = Arc::new(AtomicU32::new(0));
+    let play_b = Arc::new(AtomicBool::new(false));
+    let resets_a = Arc::new(AtomicU32::new(0));
+    let resets_b = Arc::new(AtomicU32::new(0));
+
+    struct ResetCountSource {
+        l: f32,
+        r: f32,
+        resets: Arc<AtomicU32>,
+    }
+    impl LiveAudioSource for ResetCountSource {
+        fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
+            left.fill(self.l);
+            right.fill(self.r);
+        }
+        fn reset(&mut self) {
+            self.resets.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let mut mixer = Mixer::new(48_000);
+    mixer.limiter_enabled = false;
+    mixer.set_live_source(Some(Box::new(ResetCountSource { l: 0.2, r: -0.1, resets: resets_a.clone() })));
+    mixer.set_keysounds_live_source(Some(Box::new(ResetCountSource { l: 0.3, r: 0.25, resets: resets_b.clone() })));
+
+    let mut out = vec![0.0_f32; 8];
+    mixer.render(&mut out, 2);
+    for &frame in out.as_chunks::<2>().0 {
+        assert!((frame[0] - 0.5).abs() < 1e-6);
+        assert!((frame[1] - 0.15).abs() < 1e-6);
+    }
+
+    mixer.seek(500.0);
+    assert_eq!(resets_a.load(Ordering::Relaxed), 1);
+    assert_eq!(resets_b.load(Ordering::Relaxed), 1);
+
+    // Non-finite samples in keysound source sanitize to 0.0 without poisoning drum source.
+    mixer.set_live_source(Some(Box::new(ConstantLiveSource { left_value: 0.25, right_value: 0.125, last_sample_rate: rate_a, last_playing: play_a })));
+    mixer.set_keysounds_live_source(Some(Box::new(ConstantLiveSource {
+        left_value: f32::NAN,
+        right_value: f32::NEG_INFINITY,
+        last_sample_rate: rate_b,
+        last_playing: play_b,
+    })));
+    mixer.render(&mut out, 2);
+    for &frame in out.as_chunks::<2>().0 {
+        assert!((frame[0] - 0.25).abs() < 1e-6);
+        assert!((frame[1] - 0.125).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn mixer_cycle_wrap_splits_live_block_and_resets_once() {
+    struct WrapRecorder {
+        was_reset: bool,
+    }
+    impl LiveAudioSource for WrapRecorder {
+        fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
+            left.fill(0.0);
+            right.fill(0.0);
+        }
+        fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, _position_ms: f64, _speed: f64) {
+            if std::mem::take(&mut self.was_reset) {
+                // Simulate re-trigger at cycle.left sounding immediately in sub-block 2.
+                left.fill(0.5);
+                right.fill(0.5);
+            } else {
+                left.fill(0.1);
+                right.fill(0.1);
+            }
+        }
+        fn reset(&mut self) {
+            self.was_reset = true;
+        }
+    }
+
+    let rate = 48_000u32;
+    let ms_per_frame = 1000.0 / f64::from(rate);
+    let cycle_left = 100.0;
+    let cycle_right = 500.0;
+    let mut mixer = Mixer::new(rate);
+    mixer.playing = true;
+    mixer.limiter_enabled = false;
+    mixer.cycle = Some((cycle_left, cycle_right));
+    mixer.seek(cycle_right - 64.0 * ms_per_frame);
+    mixer.set_live_source(Some(Box::new(WrapRecorder { was_reset: false })));
+
+    let mut out = vec![0.0_f32; 256 * 2];
+    mixer.render(&mut out, 2);
+
+    // Pre-wrap (frames 0..64) has 0.1; post-wrap (frames 64..256) has re-triggered 0.5 at cycle.left.
+    assert!((out[0] - 0.1).abs() < 1e-6);
+    assert!((out[63 * 2] - 0.1).abs() < 1e-6);
+    assert!((out[64 * 2] - 0.5).abs() < 1e-6);
+    assert!((out[255 * 2] - 0.5).abs() < 1e-6);
+    assert_eq!(mixer.cycle_wraps, 1);
+    let expected_pos = cycle_left + 192.0 * ms_per_frame;
+    assert!((mixer.position_ms - expected_pos).abs() < 1e-6, "expected {}, got {}", expected_pos, mixer.position_ms);
+}
+
+#[test]
+fn mixer_render_clamps_out_of_range_and_nan_speed() {
+    struct UnityFx;
+    impl AudioEffectProcessor for UnityFx {
+        fn process_block(
+            &mut self,
+            _left: &mut [f32],
+            _right: &mut [f32],
+            _sample_rate: u32,
+            _is_playing: bool,
+            _position_ms: f64,
+            _speed: f64,
+            _bypassed: bool,
+        ) {
+        }
+    }
+
+    let sr = 48_000u32;
+    let frames = 480usize; // 10.0 ms at 48 kHz
+    let mut out = vec![0.0_f32; frames * 2];
+
+    // Direct path: out-of-range high speed clamps to 2.0x; NaN falls back to 1.0x.
+    let mut direct = Mixer::new(sr);
+    direct.playing = true;
+    direct.speed = 4.0;
+    direct.render(&mut out, 2);
+    assert!((direct.position_ms - 20.0).abs() < 1e-6, "expected clamped 2.0x advance (20.0 ms), got {}", direct.position_ms);
+
+    direct.seek(0.0);
+    direct.speed = f64::NAN;
+    out.fill(0.0);
+    direct.render(&mut out, 2);
+    assert!((direct.position_ms - 10.0).abs() < 1e-6, "expected NaN fallback 1.0x advance (10.0 ms), got {}", direct.position_ms);
+    assert!(out.iter().all(|s| s.is_finite()));
+
+    // MixerFxGraph path: identical clamped position advance and finite output.
+    let mut fx_mixer = Mixer::new(sr);
+    fx_mixer.set_fx_graph(Some(fx_graph(sr, vec![FxInsertSpec::new(Box::new(UnityFx))])));
+    fx_mixer.playing = true;
+    fx_mixer.speed = 4.0;
+    out.fill(0.0);
+    fx_mixer.render(&mut out, 2);
+    assert!((fx_mixer.position_ms - 20.0).abs() < 1e-6, "expected FX clamped 2.0x advance (20.0 ms), got {}", fx_mixer.position_ms);
+
+    fx_mixer.seek(0.0);
+    fx_mixer.speed = f64::NAN;
+    out.fill(0.0);
+    fx_mixer.render(&mut out, 2);
+    assert!((fx_mixer.position_ms - 10.0).abs() < 1e-6, "expected FX NaN fallback 1.0x advance (10.0 ms), got {}", fx_mixer.position_ms);
+    assert!(out.iter().all(|s| s.is_finite()));
+}
+
+#[test]
+fn listen_from_supports_start_frame_and_looping_in_direct_and_fx_paths() {
+    let sr = 48_000u32;
+    let clip = Arc::new(AudioClip { samples: vec![0.1, 0.2, 0.3, 0.4], channels: 1, sample_rate: sr });
+
+    // Direct path: start at frame 2, looping across 6 output frames -> [0.3, 0.4, 0.1, 0.2, 0.3, 0.4].
+    let mut direct = Mixer::new(sr);
+    direct.limiter_enabled = false;
+    direct.listen_from(Some(clip.clone()), 2.0, true);
+    let mut out = vec![0.0_f32; 6];
+    direct.render(&mut out, 1);
+    let expected = [0.3, 0.4, 0.1, 0.2, 0.3, 0.4];
+    for (i, (&got, &exp)) in out.iter().zip(expected.iter()).enumerate() {
+        assert!((got - exp).abs() < 1e-5, "direct frame {i}: got {got}, expected {exp}");
+    }
+    assert!(direct.listen.is_some(), "looping listen voice should remain active");
+
+    // Non-looping ends cleanly after remaining frames.
+    direct.listen_from(Some(clip.clone()), 2.0, false);
+    let mut one_shot = vec![0.0_f32; 4];
+    direct.render(&mut one_shot, 1);
+    assert!((one_shot[0] - 0.3).abs() < 1e-5);
+    assert!((one_shot[1] - 0.4).abs() < 1e-5);
+    assert!(one_shot[2].abs() < 1e-5);
+    assert!(direct.listen.is_none(), "non-looping listen voice should clear at end");
+
+    // FX-graph path: same start-frame + looping behavior.
+    let mut fx_mixer = Mixer::new(sr);
+    fx_mixer.limiter_enabled = false;
+    fx_mixer.set_fx_graph(Some(fx_graph(sr, vec![])));
+    fx_mixer.listen_from(Some(clip), 2.0, true);
+    let mut fx_out = vec![0.0_f32; 6];
+    fx_mixer.render(&mut fx_out, 1);
+    for (i, (&got, &exp)) in fx_out.iter().zip(expected.iter()).enumerate() {
+        assert!((got - exp).abs() < 1e-5, "fx frame {i}: got {got}, expected {exp}");
+    }
+    assert!(fx_mixer.listen.is_some(), "fx looping listen voice should remain active");
+}
+
+#[test]
+fn sync_rate_ratio_preserves_nominal_cue_playback_and_forwards_effective_speed_to_live_sources() {
+    use std::sync::atomic::AtomicU64;
+
+    struct SpeedCapture {
+        last_speed_bits: Arc<AtomicU64>,
+    }
+    impl LiveAudioSource for SpeedCapture {
+        fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _rate: u32, _playing: bool) {
+            left.fill(0.0);
+            right.fill(0.0);
+        }
+        fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _rate: u32, _playing: bool, _pos_ms: f64, speed: f64) {
+            self.last_speed_bits.store(speed.to_bits(), Ordering::Relaxed);
+            left.fill(0.0);
+            right.fill(0.0);
+        }
+    }
+
+    let rate = 1000u32; // 1 frame == 1 ms at 1.0x
+    let ramp: Vec<f32> = (0..100).map(|i| i as f32 * 0.005).collect();
+    let cue_clip = Arc::new(AudioClip { samples: ramp, channels: 1, sample_rate: rate });
+
+    let drum_speed = Arc::new(AtomicU64::new(0));
+    let ks_speed = Arc::new(AtomicU64::new(0));
+    let mut mixer = Mixer::new(rate);
+    mixer.limiter_enabled = false;
+    mixer.playing = true;
+    mixer.song_gain = 0.0;
+    mixer.set_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&drum_speed) })));
+    mixer.set_keysounds_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&ks_speed) })));
+    Schedule::prepare(None, vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: cue_clip, gain: 1.0, strip_id: 0, shape: Default::default() }], 1.5)
+        .swap_into(&mut mixer);
+
+    // Render 10 frames at nominal 1.5x (position advances 15.0 ms -> cue source frame = 15.0 / 1.5 = 10.0).
+    let mut first = vec![0.0_f32; 10 * 2];
+    mixer.render(&mut first, 2);
+    assert!((mixer.position_ms - 15.0).abs() < 1e-6);
+    assert!((f64::from_bits(drum_speed.load(Ordering::Relaxed)) - 1.5).abs() < 1e-9);
+    assert!((f64::from_bits(ks_speed.load(Ordering::Relaxed)) - 1.5).abs() < 1e-9);
+
+    // Apply +2% sync trim: live sources receive 1.53x, while the ringing cue still reads
+    // elapsed / nominal_speed (15.0 / 1.5 = frame 10 -> 0.05) with zero backward/forward jump.
+    mixer.set_sync_rate_ratio(1.02);
+    let mut next = vec![0.0_f32; 10 * 2];
+    mixer.render(&mut next, 2);
+    assert!((f64::from_bits(drum_speed.load(Ordering::Relaxed)) - 1.53).abs() < 1e-9);
+    assert!((f64::from_bits(ks_speed.load(Ordering::Relaxed)) - 1.53).abs() < 1e-9);
+    assert!((next[0] - 0.05).abs() < 1e-5, "ringing cue must not jump when sync_rate_ratio changes, got {}", next[0]);
+    assert!((mixer.position_ms - 30.3).abs() < 1e-6, "position must advance by 10 * 1.53 = 15.3 ms, got {}", mixer.position_ms);
+
+    // FX graph path also skips stretcher when song_gain == 0.0.
+    let mut fx_muted = Mixer::new(48_000);
+    fx_muted.set_fx_graph(Some(fx_graph(48_000, vec![])));
+    fx_muted.song = Some(clip(0.5, 4800));
+    fx_muted.speed = 1.5;
+    fx_muted.keep_pitch = true;
+    fx_muted.song_gain = 0.0;
+    fx_muted.playing = true;
+    fx_muted.set_sync_rate_ratio(1.02);
+    let mut fx_out = vec![0.0_f32; 512 * 2];
+    fx_muted.render(&mut fx_out, 2);
+    assert_eq!(fx_muted.stretcher.prime_count(), 0, "FX graph path must skip stretcher when song_gain == 0.0");
+}
+
+#[test]
+fn one_output_channel_plays_the_average_of_both_sides() {
+    struct Nothing;
+    impl AudioEffectProcessor for Nothing {
+        fn process_block(&mut self, _: &mut [f32], _: &mut [f32], _: u32, _: bool, _: f64, _: f64, _: bool) {}
+    }
+    type Start<'a> = &'a dyn Fn(&mut Mixer, Arc<AudioClip>);
+    let hit = |mixer: &mut Mixer, clip, sides| {
+        mixer.cues =
+            vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip, gain: 1.0, strip_id: STRIP_DRY, shape: Shape { sides, cut_ms: None, choke_frames: None } }];
+    };
+    let play = |start: Start, frame: &[f32], with_effect: bool| {
+        let mut mixer = Mixer::new(1000);
+        mixer.limiter_enabled = false;
+        mixer.playing = true;
+        if with_effect {
+            let strips = vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![FxInsertSpec::new(Box::new(Nothing))], outputs: vec![] },
+            ];
+            mixer.set_fx_graph(Some(Box::new(MixerFxGraph::new(1000, strips).unwrap())));
+        }
+        start(&mut mixer, Arc::new(AudioClip { samples: frame.repeat(8), channels: frame.len(), sample_rate: 1000 }));
+        let mut out = [0.0_f32; 4];
+        mixer.render(&mut out, 1);
+        (out[1] * 1000.0).round() / 1000.0
+    };
+    let song = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.song = Some(clip);
+    let audition = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.audition(clip, 1.0);
+    let listen = |mixer: &mut Mixer, clip: Arc<AudioClip>| mixer.listen_from(Some(clip), 0.0, false);
+    let plain_hit = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 1.0]);
+    let quieter_right = |mixer: &mut Mixer, clip: Arc<AudioClip>| hit(mixer, clip, [1.0, 0.5]);
+    let (right, mono): (&[f32], &[f32]) = (&[0.0, 0.8], &[0.8]);
+    let cases: [(&str, Start, &[f32], f32); 9] = [
+        ("song", &song, right, 0.4),
+        ("hit", &plain_hit, right, 0.4),
+        ("hit with a quieter right side", &quieter_right, right, 0.2),
+        ("audition", &audition, right, 0.4),
+        ("Listen", &listen, right, 0.4),
+        ("mono song", &song, mono, 0.8),
+        ("mono hit", &plain_hit, mono, 0.8),
+        ("mono audition", &audition, mono, 0.8),
+        ("mono Listen", &listen, mono, 0.8),
+    ];
+    let heard: Vec<_> = cases.iter().map(|(name, start, frame, _)| (*name, play(*start, frame, false), play(*start, frame, true))).collect();
+    let expected: Vec<_> = cases.iter().map(|(name, _, _, loud)| (*name, *loud, *loud)).collect();
+    assert_eq!(heard, expected, "without and with an effect");
+}

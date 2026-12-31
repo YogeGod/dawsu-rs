@@ -126,6 +126,7 @@ mod song_object_select;
 pub mod stem_separation;
 mod sweep;
 #[cfg(test)]
+#[path = "../tests/unit/tests/mod.rs"]
 mod tests;
 mod tick_sounds;
 mod unsaved_sample;

@@ -72,8 +72,8 @@ test("isRustAffectingPath returns true for Rust, Cargo, clippy, assets, icons, c
     "apps/gui/assets/fonts/Inter-Variable.ttf",
     "apps/gui/icons/icon.png",
     "tests/ui-workbench/assets/icon.png",
-    "apps/gui/src/cases/snap.json",
-    "apps/gui/src/cases/tokens.css",
+    "apps/gui/tests/unit/cases/snap.json",
+    "apps/gui/tests/unit/cases/tokens.css",
     "assets/osu-defaults-cc-by-nc/normal-hitnormal.wav",
     "crates/dawsu-hitsounding/drum-map-presets/Two kicks.dawsudrum",
     "crates/dawsu-application/tests/project-fixture.osu",
@@ -332,7 +332,7 @@ test("isRustAffectingPath counts every file that Rust tests read or embed next t
   for (const path of [
     "native/vst3-host/host.cpp",
     "crates/dawsu-sound-sets/hitsound-packs/kick.wav",
-    "crates/dawsu-application/src/tests/project_workflow/drum_clicks.csv",
+    "crates/dawsu-application/tests/unit/tests/project_workflow/drum_clicks.csv",
     "tools/test-helper/mockup-template.html",
   ]) {
     assert.equal(isRustAffectingPath(path), true, path);
@@ -362,8 +362,9 @@ const samplePackages = [
 
 test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-test-support", () => {
   const run = (...paths) => affectedPackages(paths, samplePackages);
+  assert.deepEqual(run("crates/dawsu-foundation/tests/unit/midi.rs"), ["dawsu-foundation", "dawsu-test-support"]);
   assert.deepEqual(run("apps/gui/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
-  assert.deepEqual(run("apps/gui/src/smoke_tests/x.rs"), ["dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("apps/gui/tests/unit/smoke_tests/x.rs"), ["dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates/dawsu-foundation/src/midi.rs"), [...samplePackages.map(p => p.name), "dawsu-test-support"].sort());
   assert.deepEqual(run("crates/dawsu-hitsounding/tests/copy.rs", "docs/PRODUCT.md"), ["dawsu-hitsounding", "dawsu-test-support"]);
@@ -419,10 +420,10 @@ test("a change to the files that make a release runs the structure tests, which 
 });
 
 test("isTestOnlyPath accepts only Rust test files", () => {
-  for (const path of ["crates/a/tests/x.rs", "crates/a/src/tests/x.rs", "crates/a/src/b/tests.rs", "crates/a/src/osz_tests.rs", "apps/gui/src/smoke_tests/x.rs"]) {
+  for (const path of ["crates/a/tests/x.rs", "crates/a/tests/unit/b.rs", "tests/ui-workbench/tests/unit/x.rs", "apps/gui/tests/unit/smoke_tests/x.rs"]) {
     assert.equal(isTestOnlyPath(path), true, path);
   }
-  for (const path of ["crates/a/src/lib.rs", "crates/a/src/latests.rs", "crates/a/tests/x.osu", "tests/fixtures/x.rs", "crates/dawsu-test-support/src/lib.rs"]) {
+  for (const path of ["crates/a/src/lib.rs", "crates/a/src/latests.rs", "crates/a/src/osz_tests.rs", "crates/a/tests/x.osu", "tests/fixtures/x.rs", "crates/dawsu-test-support/src/lib.rs"]) {
     assert.equal(isTestOnlyPath(path), false, path);
   }
 });
@@ -431,7 +432,7 @@ test("touchesTestHelper finds helper code by folder and by feature name", () => 
   const read = path => (path.endsWith("menus.rs") ? '#[cfg(feature = "test-helper")]' : "fn plain() {}");
   assert.equal(touchesTestHelper(["crates/dawsu-test-helper/src/cli.rs"], read), true);
   assert.equal(touchesTestHelper(["apps/gui/src/test_helper/panel.rs"], read), true);
-  assert.equal(touchesTestHelper(["apps/gui/src/smoke_tests/test_helper_report.rs"], read), true);
+  assert.equal(touchesTestHelper(["apps/gui/tests/unit/smoke_tests/test_helper_report.rs"], read), true);
   assert.equal(touchesTestHelper(["apps/gui/src/menus.rs"], read), true);
   assert.equal(touchesTestHelper(["apps/gui/src/roll.rs", "crates/dawsu-audio/src/lib.rs"], read), false);
   assert.equal(touchesTestHelper(["crates/dawsu-application/src/preferences.rs"], () => "pub struct HelperPreferences {"), true);

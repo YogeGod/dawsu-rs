@@ -16,20 +16,11 @@ use std::path::{Path, PathBuf};
 const MAX_NON_TEST_LOC: usize = 800;
 const LEGACY_HOTFIX_MARGIN: usize = 25;
 
-/// Workspace crates and their source folders, except the test-only helper crate.
+mod workspace;
+
+/// Production checks exclude the test-only support crate.
 fn workspace_source_roots() -> Vec<(String, PathBuf)> {
-    let root = workspace_root();
-    let mut roots = Vec::new();
-    for group in ["crates", "apps", "tests"] {
-        for entry in fs::read_dir(root.join(group)).unwrap() {
-            let dir = entry.unwrap().path();
-            if dir.join("Cargo.toml").is_file() && !dir.ends_with("dawsu-test-support") {
-                roots.push((format!("{group}/{}", dir.file_name().unwrap().to_str().unwrap()), dir.join("src")));
-            }
-        }
-    }
-    roots.sort();
-    roots
+    workspace::source_roots(&workspace_root()).into_iter().filter(|(rel, _)| rel != "crates/dawsu-test-support").collect()
 }
 
 #[test]
@@ -268,18 +259,12 @@ fn production_sources() -> Vec<(String, String)> {
     workspace_source_roots().into_iter().flat_map(|(_, src)| production_files(&src)).map(|path| (rel_of(&path), fs::read_to_string(&path).unwrap())).collect()
 }
 
-/// Standalone test files: `tests/**/*.rs` and every file under `src/` that is not production
-/// (`src/tests/**`, parent-gated `#[cfg(test)] mod x;` files such as `src/tests.rs`).
+/// Unit and integration tests in every package, plus workspace-wide architecture checks.
 fn standalone_test_files() -> Vec<PathBuf> {
     let root = workspace_root();
-    let mut crate_dirs: Vec<PathBuf> = workspace_source_roots().into_iter().map(|(rel, _)| root.join(rel)).collect();
-    crate_dirs.push(root.join("crates/dawsu-test-support"));
     let mut out = rs_files_under(&root.join("tests/architecture"));
-    for dir in crate_dirs {
-        out.extend(rs_files_under(&dir.join("tests")));
-        let src = dir.join("src");
-        let production: BTreeSet<PathBuf> = production_files(&src).into_iter().collect();
-        out.extend(rs_files_under(&src).into_iter().filter(|p| !production.contains(p)));
+    for (rel, _) in workspace::source_roots(&root) {
+        out.extend(rs_files_under(&root.join(rel).join("tests")));
     }
     out
 }

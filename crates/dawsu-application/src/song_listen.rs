@@ -254,4 +254,5 @@ impl Application {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/song_listen/tests.rs"]
 mod tests;

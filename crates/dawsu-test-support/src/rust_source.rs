@@ -1,10 +1,8 @@
 //! Lexer-aware Rust source helpers shared by architecture guardrail tests.
 //!
 //! Strips `#[cfg(test)]` items accurately (including mid-file helpers and struct fields) while
-//! ignoring comments, string literals, raw strings, and char literals such as `'{'` / `'}'`,
-//! and detects parent-gated `#[cfg(test)] mod <name>;` test files under `src/`.
+//! ignoring comments, string literals, raw strings, and char literals such as `'{'` / `'}'`.
 
-use std::collections::HashSet;
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -85,47 +83,27 @@ pub fn non_test_loc(source: &str) -> usize {
     non_test_lines(source).len()
 }
 
-/// Collects production `.rs` files under `src`, excluding `src/tests/**` and any file/directory
-/// gated by `#[cfg(test)] mod <name>;` in its parent (`hitsound_only.rs` declaring
-/// `#[cfg(test)] mod tests;` lives in `hitsound_only/tests.rs`).
+// Keep the architecture guard next to the other workspace checks while using this module's private lexer.
+#[cfg(test)]
+#[path = "../../../tests/architecture/unit_layout.rs"]
+mod unit_layout;
+
+/// Every Rust file under a package's src directory is production code. Test modules use
+/// explicit paths outside src, so their module names must never hide a source file.
 pub fn production_files(src: &Path) -> Vec<PathBuf> {
-    let mut excluded_paths = HashSet::new();
     let mut out = Vec::new();
-    walk_src_dir(src, src, &mut excluded_paths, &mut out);
-    out.sort();
-    out
-}
-
-fn walk_src_dir(root_src: &Path, dir: &Path, excluded: &mut HashSet<PathBuf>, out: &mut Vec<PathBuf>) {
-    let mut entries: Vec<PathBuf> =
-        fs::read_dir(dir).unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display())).map(|e| e.expect("dir entry").path()).collect();
-    entries.sort();
-
-    // First pass: scan the files for `#[cfg(test)] mod <name>;`. The modules of `lib.rs`, `main.rs` and
-    // `mod.rs` are in `dir` itself, those of `foo.rs` in `foo/`.
-    for path in entries.iter().filter(|p| p.extension().is_some_and(|e| e == "rs") && p.is_file()) {
-        let is_mod_root = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| matches!(n, "lib.rs" | "main.rs" | "mod.rs"));
-        let child_dir = if is_mod_root { dir.to_path_buf() } else { path.with_extension("") };
-        let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        for mod_name in parent_gated_test_mods(&text) {
-            excluded.insert(child_dir.join(format!("{mod_name}.rs")));
-            excluded.insert(child_dir.join(mod_name));
-        }
-    }
-
-    for path in entries {
-        if excluded.contains(&path) {
-            continue;
-        }
-        if path.is_dir() {
-            if path == root_src.join("tests") {
-                continue;
-            }
-            walk_src_dir(root_src, &path, excluded, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
+    for entry in fs::read_dir(src).unwrap_or_else(|e| panic!("read_dir {}: {e}", src.display())) {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        let path = entry.path();
+        if kind.is_dir() {
+            out.extend(production_files(&path));
+        } else if kind.is_file() && path.extension().is_some_and(|e| e == "rs") {
             out.push(path);
         }
     }
+    out.sort();
+    out
 }
 
 /// Finds external module names declared under `#[cfg(test)] mod <name>;` in `source`.
@@ -541,167 +519,5 @@ pub fn cargo_production_dependencies(manifest_text: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips_mid_file_cfg_test_helpers_and_fields_preserving_line_numbers() {
-        let src = "\
-struct App {
-    pub(crate) a: usize,
-    #[cfg(test)]
-    hold: Option<Vec<(usize, usize)>>,
-    pub(crate) b: usize,
-}
-
-#[cfg(test)]
-pub fn helper<'a>(s: &'a str) -> char {
-    let _open = '{';
-    let _close = '}';
-    let _raw = r#\" } not end of block \"#;
-    /* nested /* } comment */ } */
-    let _ = s;
-    '}'
-}
-
-pub fn live_code<'a>(s: &'a str) -> &'a str {
-    s
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn works() {
-        let _ = \"}\";
-    }
-}
-";
-        let lines = non_test_lines(src);
-        let texts: Vec<&str> = lines.iter().map(|(_, t)| t.as_str()).collect();
-        assert_eq!(
-            texts,
-            vec![
-                "struct App {",
-                "    pub(crate) a: usize,",
-                "    pub(crate) b: usize,",
-                "}",
-                "",
-                "",
-                "pub fn live_code<'a>(s: &'a str) -> &'a str {",
-                "    s",
-                "}",
-                "",
-            ]
-        );
-        // Verify line number of `pub fn live_code` is preserved verbatim (line 18).
-        let live_line = lines.iter().find(|(_, t)| t.contains("pub fn live_code")).unwrap();
-        assert_eq!(live_line.0, 18);
-    }
-
-    #[test]
-    fn handles_cfg_test_use_with_braces_and_external_mod() {
-        let src = "\
-#[cfg(test)]
-use std::collections::{HashMap, HashSet};
-#[cfg(test)]
-pub(crate) mod smoke_tests;
-
-pub fn keep() {}
-";
-        assert_eq!(parent_gated_test_mods(src), vec!["smoke_tests"]);
-        let lines = non_test_lines(src);
-        assert!(lines.iter().any(|(_, t)| t == "pub fn keep() {}"));
-        assert!(!lines.iter().any(|(_, t)| t.contains("HashMap")));
-        assert!(!lines.iter().any(|(_, t)| t.contains("smoke_tests")));
-    }
-
-    #[test]
-    fn ignores_cfg_test_inside_comments_and_raw_strings() {
-        let src = "\
-// #[cfg(test)]
-pub fn a() {
-    let _s = r#\"#[cfg(test)] fn fake() {}\"#;
-}
-";
-        assert_eq!(non_test_loc(src), 4);
-    }
-
-    #[test]
-    fn strips_cfg_test_blocks_and_control_flow_without_swallowing_production_code() {
-        let src = "\
-pub fn run(flag: bool) -> i32 {
-    #[cfg(test)]
-    {
-        let _x = 1;
-    }
-    #[cfg(not(test))]
-    {
-        let _prod = 2;
-    }
-    #[cfg(test)]
-    if flag {
-        let _a = 3;
-    } else {
-        let _b = 4;
-    }
-    #[cfg(test)]
-    while false {
-        break;
-    }
-    42
-}
-";
-        let lines = non_test_lines(src);
-        let texts: Vec<&str> = lines.iter().map(|(_, t)| t.as_str()).collect();
-        assert!(texts.iter().any(|l| l.contains("let _prod = 2;")));
-        assert!(texts.iter().any(|l| l.trim() == "42"));
-        assert!(!texts.iter().any(|l| l.contains("_x") || l.contains("_a") || l.contains("_b") || l.contains("break")));
-    }
-
-    #[test]
-    fn handles_escaped_backslash_and_quote_char_and_byte_literals_before_braces() {
-        let src = "\
-#[cfg(test)]
-fn escaped_chars(c: char, b: u8) -> bool {
-    let a = '\\\\'; let b1 = '}';
-    let q = '\\''; let b2 = '}';
-    let ba = b'\\\\'; let bb1 = b'}';
-    let bq = b'\\''; let bb2 = b'{';
-    matches!(c, '\\'' | '}') || matches!(b, b'\\\\' | b'}') || a == b1 || q == b2 || ba == bb1 || bq == bb2
-}
-
-pub fn after_escaped() {}
-";
-        let lines = non_test_lines(src);
-        assert!(lines.iter().any(|(_, t)| t == "pub fn after_escaped() {}"));
-        assert!(!lines.iter().any(|(_, t)| t.contains("escaped_chars") || t.contains("matches!")));
-    }
-
-    #[test]
-    fn cargo_production_dependencies_parses_tables_targets_and_subtables() {
-        let manifest = r#"
-[package]
-name = "example"
-
-[dependencies]
-serde = "1"
-dawsu-foundation = { path = "../dawsu-foundation" }
-
-[dependencies.foo-bar]
-version = "0.1"
-
-[target.'cfg(windows)'.dependencies]
-windows = "0.62"
-
-[target.'cfg(unix)'.dependencies.libc]
-version = "0.2"
-
-[dev-dependencies]
-dawsu-test-support = { path = "../dawsu-test-support" }
-
-[target.'cfg(windows)'.dev-dependencies]
-ignored-dev = "1"
-"#;
-        assert_eq!(cargo_production_dependencies(manifest), vec!["dawsu-foundation", "foo-bar", "libc", "serde", "windows"]);
-    }
-}
+#[path = "../tests/unit/rust_source.rs"]
+mod tests;

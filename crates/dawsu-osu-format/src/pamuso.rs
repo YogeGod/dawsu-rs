@@ -194,4 +194,5 @@ thread_local! {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/pamuso/tests.rs"]
 pub(crate) mod tests;

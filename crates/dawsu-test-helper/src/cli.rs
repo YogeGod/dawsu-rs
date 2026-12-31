@@ -355,4 +355,5 @@ fn queued(dirs: &HelperDirs, args: &Args) -> CliResult {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/cli/tests.rs"]
 mod tests;
