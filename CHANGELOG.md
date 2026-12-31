@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- **Unsaved work comes back when you open the map.** After a crash, dawsu! now asks **Continue your unsaved work?** when you open the difficulty, however you open it. Choose **Continue** to get your hits and keysounds back, or **Drop it** to open the map as it was last saved. Work that you continue and then discard is not offered again. Before, only a small button on the start screen offered them.
+- **A hitsound-only export stays together.** **Choose folder…** now makes a folder of its own inside the one you pick, such as osu!'s Songs folder. Before, the difficulty, the song and the samples landed loose in it, and osu! left the samples behind.
 - **Snap by half a bar or a whole bar.** Choose **½ Bar** or **Whole Bar** for steps of two or four beats. You can also reach them with the snap wheel or arrow keys.
 - **Preview grid colors.** In **Preferences → Colors**, see how the grid looks against your background. Turn on **osu!stable snap colors** to color the grid and ruler by beat division in Hitsounds and Drums.
 - **Place hits more precisely.** The new drumstick cursor puts the click at the bead, including when you hold **Alt**. Outlined diamonds stay centered on their times as you scroll and keep their size as you zoom horizontally.

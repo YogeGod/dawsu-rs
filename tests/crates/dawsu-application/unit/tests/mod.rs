@@ -92,6 +92,25 @@ pub(crate) fn open(app: &mut Application, path: impl Into<PathBuf>) {
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
 }
 
+/// Answers "Drop it" when the open found a recovery copy, so the map opens as it was last saved.
+#[track_caller]
+pub(crate) fn drop_unsaved(app: &mut Application) {
+    if app.project_question().is_some() {
+        app.answer_project_question(Some(false));
+        wait(app);
+        assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    }
+}
+
+/// Opens the map as it was last saved while its recovery copy stays where it is, for tests that
+/// need the copy afterwards. As Revert does, it asks nothing.
+#[track_caller]
+pub(crate) fn open_beside_copy(app: &mut Application, path: impl Into<PathBuf>) {
+    app.start_open(OpenSource::Map(path.into()), false);
+    wait(app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+}
+
 /// An editor with `text` open as the file `name`, and that file.
 #[track_caller]
 pub(crate) fn open_text(scratch: &Scratch, name: &str, text: &str) -> (Application, PathBuf) {

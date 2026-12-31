@@ -277,7 +277,8 @@ impl Native {
         let in_overview = self.app.preferences().open_mapset_in_overview;
         let st = &mut self.overview;
         // An open that runs while the Start screen shows comes from Start (§ 8.2 M1).
-        if showing_start && (self.app.is_busy() || self.app.has_pending_open()) {
+        let open_under_way = self.app.is_busy() || self.app.has_pending_open() || self.app.project_question().is_some() || self.app.moved_question().is_some();
+        if showing_start && open_under_way {
             st.arm_origin();
         }
         if let Some((path, generation)) = doc.clone().filter(|d| st.seen.as_ref() != Some(d)) {
@@ -308,7 +309,7 @@ impl Native {
             st.folder = Some(folder);
         } else if st.origin || st.pending.is_some() {
             // A cancelled prompt, a failed or refused open: nothing is under way any more.
-            if self.app.is_busy() || self.app.has_pending_open() {
+            if open_under_way {
                 st.idle = 0;
             } else {
                 st.idle += 1;
@@ -337,7 +338,9 @@ impl Native {
             return;
         }
         // A second Enter / double-click on the row already opening: keep that open, no toast.
-        if self.overview.pending.as_ref().is_some_and(|p| p.path == path) && (self.app.is_busy() || self.app.has_pending_open()) {
+        if self.overview.pending.as_ref().is_some_and(|p| p.path == path)
+            && (self.app.is_busy() || self.app.has_pending_open() || self.app.project_question().is_some() || self.app.moved_question().is_some())
+        {
             if let Some(p) = self.overview.pending.as_mut() {
                 p.ms = ms;
             }

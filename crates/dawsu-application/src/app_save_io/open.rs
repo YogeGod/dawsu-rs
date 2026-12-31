@@ -1,7 +1,7 @@
 use super::{export_lanes, load, recorded_pending, switch::Switch};
 use crate::app_state::Loaded;
 use crate::export::transaction::settle::Look;
-use crate::open_project::{Belongs, Choice, Found, OpenFailed};
+use crate::open_project::{Belongs, Choice, Found, OpenFailed, ProjectQuestion};
 use crate::project_file::is_project_file;
 use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, pending, recovery, refusals, safe_child, sweep};
 use dawsu_audio::AudioEngine;
@@ -82,6 +82,7 @@ impl Application {
         self.bump_view_revision();
         if let Some(path) = self.doc_session.document.as_ref().map(|d| d.path.clone()) {
             self.shell.pending_open = None;
+            self.recovery.drop_restored_recovery = true;
             self.start_open(OpenSource::Map(path), false);
         }
     }
@@ -155,6 +156,9 @@ impl Application {
         self.doc_session.external_osu_changed = false;
         self.doc_session.keep_edits = None;
         self.doc_session.lost_sliders = None;
+        if forced {
+            self.recovery.drop_restored_recovery = true;
+        }
         self.start_open_inner(OpenSource::Map(path), false, Some(preserve));
     }
 
@@ -211,6 +215,10 @@ impl Application {
         let here = self.project_place();
         let last_saves = self.save_export.last_saves.clone();
         let search = self.search_for_earlier_work(&source, preserve.as_ref());
+        // Only an open that the mapper asked for asks about unsaved work: no reload, Revert or restore,
+        // and not the difficulty that is open already, whose copies are of this session.
+        let asks_about_copies = keep_settings && preserve.is_none() && matches!(source, OpenSource::Map(_) | OpenSource::MapBatch(_));
+        let open_map = self.doc_session.document.as_ref().map(|d| d.path.clone());
         let legacy_root = here.roots.as_ref().and_then(|roots| roots.legacy.clone());
         let progress = JobProgress { label: "Opening the project…", unit: "files", current: Arc::new(Mutex::new(None)) };
         self.jobs.job_progress = Some(progress.clone());
@@ -293,16 +301,20 @@ impl Application {
                         extra_imported = ok_paths;
                         if is_project_file(&first) { here.open_file(&first, Choice::Ask, &cancelled, &mut report)? } else { direct(first, None)? }
                     }
-                    OpenSource::Recovery(copy) => direct(recovery::read_copy(&copy)?.source().to_owned(), Some(copy))?,
+                    OpenSource::Recovery(copy, _) => direct(recovery::read_copy(&copy)?.source().to_owned(), Some(copy))?,
                     OpenSource::Practice => direct(crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None)?,
                 };
                 let is_practice = crate::practice::is_practice_mapset_path(&found.map);
-                // Before anything reads or claims what dawsu! keeps for the map.
-                let moved = if !is_practice && found.recovery.is_none() && matches!(found.belongs, Belongs::Map) {
-                    search.run(&found.map, answer.as_ref())?
-                } else {
-                    Default::default()
-                };
+                // Before anything reads, moves or claims what dawsu! keeps for the map.
+                let is_plain_map = !is_practice && found.recovery.is_none() && matches!(found.belongs, Belongs::Map);
+                if is_plain_map
+                    && asks_about_copies
+                    && !open_map.is_some_and(|open| crate::practice::same_normalized_path(&open, &found.map))
+                    && let Some(copy) = recovery::newest_of_map(&data_root, &found.map)
+                {
+                    return Err(OpenFailed::Ask(ProjectQuestion::of_map(found.map, &copy)));
+                }
+                let moved = if is_plain_map { search.run(&found.map, answer.as_ref())? } else { Default::default() };
                 let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&found.map)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };

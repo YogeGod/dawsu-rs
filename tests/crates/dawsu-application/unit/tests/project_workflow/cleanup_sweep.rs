@@ -558,7 +558,7 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     second.shell.data_root = data_root;
     second.doc_session.project_root = project_root;
     second.shell.preferences.default_samples = scratch.path("skin");
-    open(&mut second, map);
+    open_beside_copy(&mut second, map);
     second.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 70));
     // The copy is still there when the cleanup runs, and its lane names the file.
     let copies: Vec<String> = std::fs::read_dir(second.shell.data_root.join("recovery"))

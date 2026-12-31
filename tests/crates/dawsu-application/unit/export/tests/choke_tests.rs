@@ -215,6 +215,7 @@ fn choke_direct_reopen_hides_only_new_unchanged_output_rows() {
     set.write(id);
     assert_eq!(rows(&set.app), before);
     reopen(&mut set.app);
+    crate::tests::drop_unsaved(&mut set.app);
     assert!(set.app.document().unwrap().export_outputs.contains(&variant));
     assert_eq!(rows(&set.app), before);
     let replacement = dawsu_export::mixdown::encode_wav16(&[0.75; 4096]).unwrap();

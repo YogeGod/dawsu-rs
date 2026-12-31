@@ -273,7 +273,8 @@ fn keysounds_that_were_saved_again_are_one_undo_away() {
     note(&mut app, 2000.0);
     app.autosave_recovery_now();
     drop(app);
-    let mut other = desk.open();
+    let mut other = desk.window();
+    open_beside_copy(&mut other, desk.map.clone());
     note(&mut other, 3000.0);
     save_keysounds(&mut other);
     drop(other);
@@ -448,4 +449,602 @@ fn a_note_drawn_during_a_reload_that_finds_another_difficulty_is_kept() {
     wait(&mut app);
     assert_eq!(notes(&app), [1000.0, 2000.0]);
     assert!(app.has_dirty_keysounds() && app.external_osu_changed(), "{}", app.status());
+}
+
+/// Opens the map in a new window, which has to ask about its unsaved work first.
+fn asked(desk: &Desk) -> Application {
+    let app = desk.open();
+    assert!(app.project_question().is_some() && app.document().is_none(), "{}", app.status());
+    app
+}
+
+fn answer(app: &mut Application, go_on: bool) {
+    app.answer_project_question(Some(go_on));
+    wait(app);
+    assert!(app.error().is_none(), "{:?}", app.error());
+}
+
+/// The window is gone, and only its recovery copy knows its last edits.
+fn crash(mut app: Application) {
+    app.autosave_recovery_now();
+    drop(app);
+}
+
+#[test]
+fn opening_a_map_after_a_crash_asks_and_continue_brings_the_notes_back() {
+    let desk = Desk::new("keysound-ask-continue");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    assert!(!app.status().contains("project"), "{}", app.status());
+    answer(&mut app, true);
+    assert_eq!(notes(&app), [1000.0]);
+    assert!(app.has_dirty_keysounds());
+    save(&mut app);
+    assert!(desk.copies().is_empty());
+    drop(app);
+    assert_eq!(notes(&desk.open()), [1000.0]);
+}
+
+#[test]
+fn dropped_work_goes_to_the_archive_and_is_not_asked_about_again() {
+    let desk = Desk::new("keysound-ask-drop");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, false);
+    assert!(app.document().is_some() && notes(&app).is_empty() && !app.is_dirty());
+    assert!(desk.copies().is_empty());
+    assert_eq!(std::fs::read_dir(desk.scratch.path("data/recovery/archive")).unwrap().count(), 1);
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some());
+}
+
+#[test]
+fn cancel_opens_nothing_and_keeps_the_copy() {
+    let desk = Desk::new("keysound-ask-cancel");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    app.answer_project_question(None);
+    assert!(app.document().is_none() && app.project_question().is_none() && !app.is_busy());
+    assert_eq!(desk.copies().len(), 1);
+    drop(app);
+    drop(asked(&desk));
+}
+
+#[test]
+fn unsaved_hits_ask_too() {
+    let desk = Desk::new("hits-ask");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    assert_eq!(volume(&app), 63);
+    assert!(app.has_dirty_beatmap());
+}
+
+/// The first of several maps that open together asks like one that opens alone.
+#[test]
+fn the_first_of_several_maps_asks_too() {
+    let desk = Desk::new("keysound-ask-batch");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = desk.window();
+    app.request_open_many(vec![desk.map.clone(), other]);
+    wait(&mut app);
+    assert!(app.project_question().is_some() && app.document().is_none());
+}
+
+#[test]
+fn after_the_newest_copy_the_older_one_is_asked_about() {
+    let desk = Desk::new("keysound-ask-older");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let first = desk.copies().remove(0);
+    let aside = desk.scratch.path("aside.json");
+    std::fs::rename(&first, &aside).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    let mut app = desk.open();
+    note(&mut app, 2000.0);
+    crash(app);
+    std::fs::rename(&aside, &first).unwrap();
+
+    let mut app = asked(&desk);
+    answer(&mut app, false);
+    assert_eq!(desk.copies(), std::slice::from_ref(&first), "the newest one went first");
+    assert!(app.project_question().is_some() && app.document().is_none());
+    answer(&mut app, true);
+    assert_eq!(notes(&app), [1000.0]);
+}
+
+/// The second copy goes on from the first. That one stays as the way back, but only until the work is
+/// saved or thrown away: asked about later, it would bring older notes over the saved ones.
+#[test]
+fn after_two_crashes_the_end_of_the_work_puts_both_copies_away() {
+    for saves in [true, false] {
+        let desk = Desk::new("keysound-ask-two-crashes");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        crash(app);
+        let mut app = asked(&desk);
+        answer(&mut app, true);
+        note(&mut app, 2000.0);
+        crash(app);
+        assert_eq!(desk.copies().len(), 2);
+        let mut app = asked(&desk);
+        answer(&mut app, true);
+        assert_eq!(notes(&app), [1000.0, 2000.0]);
+        if saves {
+            save(&mut app);
+        } else {
+            app.request_open(desk.map.clone());
+            app.discard_and_open();
+            wait(&mut app);
+        }
+        assert!(app.project_question().is_none() && desk.copies().is_empty(), "saves: {saves}, {:?}", desk.copies());
+        drop(app);
+        let app = desk.open();
+        assert!(app.project_question().is_none());
+        assert_eq!(notes(&app), if saves { vec![1000.0, 2000.0] } else { Vec::new() });
+    }
+}
+
+/// The start screen still has it, and says there why it cannot come back.
+#[test]
+fn a_copy_that_no_longer_fits_is_not_asked_about() {
+    let desk = Desk::new("hits-ask-changed");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    crash(app);
+    desk.add_circle_in_osu();
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some());
+    assert_eq!(desk.copies().len(), 1);
+}
+
+#[test]
+fn a_copy_of_another_difficulty_is_not_asked_about() {
+    let mut desk = Desk::new("keysound-ask-other");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    desk.map = other;
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some());
+    assert_eq!(desk.copies().len(), 1);
+}
+
+#[test]
+fn reload_and_revert_never_ask_about_the_own_copy() {
+    for restored in [false, true] {
+        let desk = Desk::new("keysound-ask-own");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        app.autosave_recovery_now();
+        if restored {
+            app = desk.crash_and_restore(app);
+        }
+        app.reload_from_disk();
+        wait(&mut app);
+        assert!(app.project_question().is_none() && app.error().is_none(), "restored: {restored}");
+        note(&mut app, 2000.0);
+        app.autosave_recovery_now();
+        app.revert_document();
+        wait(&mut app);
+        assert!(app.project_question().is_none() && app.document().is_some(), "restored: {restored}");
+    }
+}
+
+#[test]
+fn opening_the_open_map_again_never_asks_about_the_own_copy() {
+    let desk = Desk::new("keysound-ask-reopen");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    app.autosave_recovery_now();
+    app.request_open(desk.map.clone());
+    assert!(app.has_pending_open());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.project_question().is_none() && notes(&app).is_empty(), "{:?}", app.error());
+}
+
+/// The copy is that of the other window, which still has the notes.
+#[test]
+fn a_map_open_in_another_window_does_not_ask() {
+    let desk = Desk::new("keysound-ask-elsewhere");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mapset = desk.map.parent().unwrap().canonicalize().unwrap();
+    let marks = desk.scratch.path("data/sessions").join(crate::pending::mapset_key(&mapset));
+    std::fs::create_dir_all(&marks).unwrap();
+    let mark = std::fs::File::create(marks.join("other-0.lock")).unwrap();
+    mark.try_lock().unwrap();
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some());
+    drop(app);
+    drop(mark);
+    drop(asked(&desk));
+}
+
+#[test]
+fn restored_work_thrown_away_on_purpose_does_not_come_back() {
+    // Discard when opening another map.
+    let desk = Desk::new("keysound-ask-discard-restored");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.request_open(other.clone());
+    assert!(app.has_pending_open());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.document().unwrap().path.ends_with("other.osu"));
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some() && notes(&app).is_empty(), "discarded copy must not come back");
+    drop(app);
+
+    // Cancelling the next map's question keeps the open map's restored copy safe.
+    let desk = Desk::new("keysound-ask-discard-cancel-keeps");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut other_app = desk.window();
+    open(&mut other_app, other.clone());
+    note(&mut other_app, 2000.0);
+    crash(other_app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.request_open(other.clone());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.project_question().is_some(), "other asks about its own copy");
+    app.answer_project_question(None);
+    assert_eq!(notes(&app), [1000.0]);
+    assert_eq!(desk.copies().len(), 2, "cancelling other must not drop the open map's copy");
+    drop(app);
+    drop(asked(&desk));
+
+    // Quit without saving (drop_project_work + close_document).
+    let desk = Desk::new("keysound-ask-quit-restored");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.drop_project_work();
+    app.close_document();
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some(), "quit without saving must not ask again");
+    drop(app);
+
+    // Revert to saved difficulty.
+    let desk = Desk::new("keysound-ask-revert-restored");
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.revert_document();
+    wait(&mut app);
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some(), "reverted copy must not ask again");
+    drop(app);
+
+    // Reload from disk discarding restored hits.
+    let desk = Desk::new("hits-ask-reload-restored");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.reload_from_disk();
+    wait(&mut app);
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some(), "reloaded copy must not ask again");
+    drop(app);
+
+    // Undo back to clean, then close cleanly.
+    let desk = Desk::new("hits-ask-undo-restored");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.command("undo");
+    assert!(!app.is_dirty());
+    app.close_document();
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some(), "undone copy must not ask again");
+}
+
+#[test]
+fn asking_about_unsaved_work_does_not_move_records_or_drop_recent_updates() {
+    let desk = Desk::new("keysound-ask-before-moved");
+    let other = desk.map.with_file_name("other.osu");
+    let other_text = format!("{}256,192,3500,1,0,0:0:0:0:\r\n", String::from_utf8_lossy(FIXTURE).replace("Version: Hard", "Version: Other"));
+    std::fs::write(&other, &other_text).unwrap();
+    let mut app = desk.window();
+    open(&mut app, other.clone());
+    let other_canon = app.document().unwrap().path.clone();
+    let projects = app.doc_session.project_root.clone().unwrap();
+    app.save_session().unwrap();
+    app.close_document();
+    drop(app);
+
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    crash(app);
+
+    let renamed = desk.map.with_file_name("renamed.osu");
+    std::fs::rename(&other, &renamed).unwrap();
+    let old_session = crate::project::Project::files(&projects, &other_canon).remove(0);
+    assert!(old_session.is_file());
+
+    let mut app = desk.window();
+    app.shell.preferences.recent = vec![other_canon.clone()];
+    open(&mut app, desk.map.clone());
+    assert!(app.project_question().is_some() && app.document().is_none());
+    assert!(old_session.is_file(), "asking must not move another difficulty's session on disk");
+    app.answer_project_question(None);
+    assert!(old_session.is_file(), "cancel must leave records untouched");
+
+    open(&mut app, desk.map.clone());
+    assert!(app.project_question().is_some());
+    answer(&mut app, false);
+    assert!(app.document().is_some());
+    let renamed_canon = renamed.canonicalize().unwrap();
+    assert!(
+        app.preferences().recent.iter().any(|p| crate::project_file::moved::is_same_path(p, &renamed_canon)),
+        "Recent must follow the renamed sibling after Drop it: {:?}",
+        app.preferences().recent
+    );
+}
+
+#[test]
+fn reopening_the_open_map_through_another_spelling_never_asks_about_an_inflight_autosave() {
+    let desk = Desk::new("keysound-ask-linked-inflight");
+    let linked = desk.scratch.path("linked-mapset");
+    #[cfg(windows)]
+    {
+        let plain = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J", &plain(&linked), &plain(desk.map.parent().unwrap())]).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(desk.map.parent().unwrap(), &linked).unwrap();
+
+    let mut app = desk.open();
+    note(&mut app, 1000.0);
+    app.poll();
+    assert!(app.recovery.autosave_job.is_some());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while desk.copies().is_empty() {
+        assert!(Instant::now() < deadline, "timed out waiting for in-flight autosave file");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.recovery.autosave_job.is_some() && app.recovery.autosave_id.is_none());
+
+    app.request_open(linked.join("copy.osu"));
+    assert!(app.has_pending_open());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.project_question().is_none() && app.document().is_some() && notes(&app).is_empty(), "{:?}", app.error());
+}
+
+#[test]
+fn live_sync_auto_switch_waits_while_an_unsaved_work_question_is_open() {
+    let desk = Desk::new("keysound-ask-live-sync");
+    let b = desk.map.with_file_name("b.osu");
+    let c = desk.map.with_file_name("c.osu");
+    std::fs::write(&b, FIXTURE).unwrap();
+    std::fs::write(&c, FIXTURE).unwrap();
+    let mut dirty = desk.window();
+    open(&mut dirty, b.clone());
+    note(&mut dirty, 1000.0);
+    crash(dirty);
+
+    let mut app = desk.open();
+    let open_path = app.document().unwrap().path.clone();
+    app.set_live_sync_auto_switch_diff(true);
+    app.plugins.live_sync.status = crate::LiveSyncStatus::MapMismatch { active_osu_path: b.clone(), display_name: "B".into() };
+    app.maybe_auto_switch_live_sync_diff();
+    wait(&mut app);
+    assert_eq!(app.project_question().map(|q| q.file.clone()), Some(b.clone()));
+
+    app.plugins.live_sync.status = crate::LiveSyncStatus::MapMismatch { active_osu_path: c, display_name: "C".into() };
+    app.maybe_auto_switch_live_sync_diff();
+    assert!(!app.is_busy(), "Live Sync must not open another map while the question is open");
+    assert_eq!(app.document().unwrap().path, open_path);
+    assert_eq!(app.project_question().map(|q| q.file.clone()), Some(b));
+}
+
+#[test]
+fn a_copy_whose_replacement_sample_changed_on_disk_is_not_asked_about() {
+    let desk = Desk::new("keysound-ask-changed-overwrite");
+    let sample = desk.map.with_file_name("soft-hitclap2.wav");
+    std::fs::write(&sample, wave(1000)).unwrap();
+    let mut app = desk.open();
+    app.doc_session.document.as_mut().unwrap().pending.replace_in_place("soft-hitclap2.wav", &wave(2000)).unwrap();
+    crash(app);
+    std::fs::write(&sample, wave(3000)).unwrap();
+
+    let app = desk.open();
+    assert!(app.project_question().is_none() && app.document().is_some(), "unrestorable overwrite copy must not ask");
+    assert_eq!(desk.copies().len(), 1, "start screen still keeps the card");
+}
+
+/// A plug-in that finishes loading, or drums that finish rendering, can change the open map while
+/// the box waits. That is asked about first, and then the box comes again.
+#[test]
+fn work_that_lands_while_the_box_waits_is_asked_about_first() {
+    for go_on in [true, false] {
+        let desk = Desk::new("keysound-ask-late-edit");
+        let other = desk.map.with_file_name("other.osu");
+        std::fs::write(&other, FIXTURE).unwrap();
+        let mut app = desk.window();
+        open(&mut app, other.clone());
+        hit(&mut app, 41);
+        crash(app);
+
+        let mut app = desk.open();
+        app.request_open(other.clone());
+        wait(&mut app);
+        assert!(app.project_question().is_some() && !app.is_dirty());
+        note(&mut app, 7000.0);
+        app.answer_project_question(Some(go_on));
+        wait(&mut app);
+        assert!(app.has_pending_open() && app.project_question().is_none(), "go on: {go_on}");
+        assert_eq!(notes(&app), [7000.0]);
+        assert_eq!(desk.copies().len(), 1, "the copy of the other map waits for its own answer");
+
+        save(&mut app);
+        assert!(app.project_question().is_some(), "saved, and the other map asks again");
+        answer(&mut app, go_on);
+        assert_eq!(volume(&app), if go_on { 41 } else { 100 });
+        drop(app);
+        assert_eq!(notes(&desk.open()), [7000.0]);
+    }
+}
+
+/// osu! saves the open map while the box of the next one waits. The watch on the file tells that only
+/// once, so it waits for the answer.
+#[test]
+fn a_save_in_osu_is_loaded_once_the_box_is_answered() {
+    let desk = Desk::new("keysound-ask-osu-save");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.window();
+    open(&mut app, other.clone());
+    hit(&mut app, 41);
+    crash(app);
+
+    let mut app = desk.open();
+    app.request_open(other);
+    wait(&mut app);
+    app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    desk.add_circle_in_osu();
+    let is_as_on_disk = |app: &Application| app.document().unwrap().file.original_bytes() == std::fs::read(&desk.map).unwrap();
+    for _ in 0..10 {
+        app.poll();
+        assert!(app.project_question().is_some() && !app.is_busy(), "nothing loads behind the box");
+    }
+    assert!(!is_as_on_disk(&app));
+
+    app.answer_project_question(None);
+    until(&mut app, "the reload", |app| !app.is_busy() && is_as_on_disk(app));
+}
+
+/// Discard is for the open that was asked for. When that one does not happen, closing without an
+/// answer keeps the restored work, as it did before.
+#[test]
+fn an_open_that_does_not_happen_after_discard_keeps_the_restored_copy() {
+    for fails in [true, false] {
+        let desk = Desk::new("keysound-ask-discard-no-open");
+        let other = desk.map.with_file_name("other.osu");
+        if !fails {
+            std::fs::write(&other, FIXTURE).unwrap();
+            let mut app = desk.window();
+            open(&mut app, other.clone());
+            hit(&mut app, 41);
+            crash(app);
+        }
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        crash(app);
+        let mut app = asked(&desk);
+        answer(&mut app, true);
+        let copies = desk.copies();
+
+        app.request_open(other);
+        app.discard_and_open();
+        wait(&mut app);
+        assert_eq!((app.error().is_some(), app.project_question().is_some()), (fails, !fails));
+        app.answer_project_question(None);
+        assert_eq!(notes(&app), [1000.0]);
+        app.close_document();
+        assert_eq!(desk.copies(), copies, "fails: {fails}");
+    }
+}
+
+/// Reload from disk drops the hits and keeps the unsaved keysounds. Its timed copy is gone then, so
+/// the restored one is all that a crash leaves.
+#[test]
+fn a_reload_that_keeps_restored_keysounds_keeps_their_copy() {
+    let desk = Desk::new("keysound-ask-reload-keeps");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.reload_from_disk();
+    wait(&mut app);
+    assert_eq!((volume(&app), notes(&app)), (100, vec![1000.0]));
+    drop(app);
+
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    assert_eq!(notes(&app), [1000.0]);
+    save(&mut app);
+    assert!(desk.copies().is_empty());
+}
+
+/// Restored work that went along to a new project is not asked about at the map again.
+#[test]
+fn restored_work_goes_along_to_a_new_project() {
+    let desk = Desk::new("keysound-ask-save-as");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+
+    let taken = desk.scratch.path("Taken.dawsuhs");
+    std::fs::create_dir_all(&taken).unwrap();
+    app.save_project_as(taken);
+    wait(&mut app);
+    assert!(app.error().is_some() && app.project_file().is_none());
+    assert_eq!(desk.copies().len(), 1, "nothing was saved, so the copy stays");
+
+    app.set_error(None);
+    let project = desk.scratch.path("Song.dawsuhs");
+    app.save_project_as(project.clone());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.is_saving_project() || app.is_busy() {
+        assert!(Instant::now() < deadline, "{}", app.status());
+        app.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(app.error().is_none(), "{:?}", app.error());
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && notes(&app).is_empty());
+    drop(app);
+    let mut app = desk.window();
+    open(&mut app, project);
+    assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
 }

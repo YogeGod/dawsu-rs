@@ -44,7 +44,7 @@ impl Application {
 
     pub(crate) fn poll_osu_watch(&mut self) {
         // The watch tells about a change once, and a busy map cannot load it.
-        if self.is_mapset_busy() || self.is_stroke_open() || self.doc_session.moved_question.is_some() {
+        if self.is_mapset_busy() || self.is_stroke_open() || self.doc_session.moved_question.is_some() || self.doc_session.project_question.is_some() {
             return;
         }
         let Some(document) = &self.doc_session.document else {

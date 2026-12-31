@@ -10,7 +10,8 @@ impl Application {
     /// it is on disk, this session's timed copy is removed, so one card is left.
     pub fn write_recovery_copy(&mut self) -> Result<Option<RecoveryOffer>, String> {
         let keysounds = recovery::UnsavedKeysounds::of(self);
-        let result = self.recovery.checkpoint.as_ref().map(|copy| copy.write_with(&self.shell.data_root, keysounds, || Ok(()))).transpose();
+        let goes_on_from = self.recovery.restored_recovery.as_deref();
+        let result = self.recovery.checkpoint.as_ref().map(|copy| copy.write_with(&self.shell.data_root, keysounds, goes_on_from, || Ok(()))).transpose();
         if let Ok(Some(_)) = &result {
             self.drop_autosave();
         }
@@ -66,6 +67,7 @@ impl Application {
         // A failed write is tried again at the next interval, not on the next poll.
         self.recovery.autosave_last = Some(now);
         let snapshot = checkpoint.clone();
+        let goes_on_from = self.recovery.restored_recovery.clone();
         let root = self.shell.data_root.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
@@ -73,7 +75,7 @@ impl Application {
         let hold = self.recovery.autosave_write_hold.clone();
         let (send, rx) = mpsc::channel();
         let handle = std::thread::spawn(move || {
-            let result = snapshot.write_with(&root, keysounds, || {
+            let result = snapshot.write_with(&root, keysounds, goes_on_from.as_deref(), || {
                 if worker_cancel.load(Ordering::Relaxed) {
                     return Err("The recovery copy was cancelled.".into());
                 }
@@ -167,7 +169,7 @@ impl Application {
             return Err("Restore a recovery copy from the start screen.".into());
         }
         let path = recovery::pending_path(&self.shell.data_root, id)?;
-        self.open_now(OpenSource::Recovery(path));
+        self.open_now(OpenSource::Recovery(path, None));
         Ok(())
     }
     /// Moves a stopped session's copy to `recovery/archive/`, so its card leaves the start screen.
@@ -273,7 +275,12 @@ impl Application {
 
     /// Last part of a close: no map is open any more. The cleanup of unused samples may still run.
     fn forget_open_map(&mut self) {
+        let drop_restored = std::mem::take(&mut self.recovery.drop_restored_recovery);
+        if drop_restored || (self.doc_session.project_file.is_none() && !self.needs_recovery_copy()) {
+            self.archive_restored_copy();
+        }
         self.close_project();
+        self.recovery.restored_recovery = None;
         self.doc_session.document = None;
         self.clear_lane_selection();
         self.invalidate_shared_base();

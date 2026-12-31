@@ -57,6 +57,46 @@ pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
     found
 }
 
+/// The part of a copy that says which one it goes on from.
+#[derive(Deserialize)]
+struct Before {
+    #[serde(default)]
+    goes_on_from: Option<String>,
+}
+
+/// Archives a copy and the ones before it that it goes on from.
+pub(crate) fn archive_line(data_root: &Path, id: &str) -> Result<(), String> {
+    let before = read_record::<Before>(&pending_path(data_root, id)?).ok().and_then(|copy| copy.checkpoint.goes_on_from);
+    archive(data_root, id)?;
+    if let Some(before) = before {
+        // The mapper can have put it away on the start screen.
+        let _ = archive_line(data_root, &before);
+    }
+    Ok(())
+}
+
+/// The newest copy of exactly this difficulty that can be restored. `None` while another dawsu!
+/// window has the mapset open: the copy can be of that one.
+pub(crate) fn newest_of_map(data_root: &Path, map: &Path) -> Option<RecoveryCopy> {
+    let map = map.canonicalize().ok()?;
+    let mapset = map.parent()?;
+    let mut copies = restorable_copies(data_root, mapset).readable;
+    copies.retain(|copy| copy.source() == map);
+    if copies.is_empty() || crate::project_file::moved::is_open_elsewhere(data_root, mapset) {
+        return None;
+    }
+    let bytes = fs::read(&map).ok()?;
+    let (file, sha256) = (dawsu_osu_format::OsuFile::read(bytes.clone()).file, sha256_hex(&bytes));
+    let ledger = crate::pending::Pending::for_mapset(data_root, mapset).ledger();
+    // What a restore checks before it changes anything: a copy that it refuses would keep the map shut.
+    copies.retain(|copy| {
+        copy.check_name(data_root, &map, &file, &sha256).is_ok()
+            && copy.verified_overwrites(mapset).is_ok()
+            && crate::pending::return_to_skin::check(&map, ledger.as_ref(), &copy.checkpoint.skin_returns).is_ok()
+    });
+    copies.into_iter().max_by_key(RecoveryCopy::created_ms)
+}
+
 /// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
 /// written, is skipped; any other read failure is an error that names the copy.
 pub(crate) fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {

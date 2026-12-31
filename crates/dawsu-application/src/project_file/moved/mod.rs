@@ -15,6 +15,7 @@ use crate::open_project::{OpenFailed, Roots};
 use crate::original_snapshot::snapshot_dir;
 use crate::preferences::recent_key as text;
 use crate::project::Project;
+use crate::project_file::stores;
 use dawsu_foundation::display_path;
 use dawsu_foundation::path::difficulty_range;
 use std::path::{Path, PathBuf};
@@ -118,6 +119,11 @@ pub(crate) fn gone_difficulties(projects: &Path, data: &Path, folder: &Path) -> 
 /// became [Hard]. False when nothing proves it.
 pub(crate) fn is_another_since(data: &Path, map: &Path, now: &dawsu_osu_format::OsuFile, then: std::time::SystemTime) -> bool {
     find::is_another(data, map, now, then)
+}
+
+/// Whether another dawsu! window has the mapset in `folder` open.
+pub(crate) fn is_open_elsewhere(data: &Path, folder: &Path) -> bool {
+    stores::open_marks(data, folder).iter().any(|marks| crate::pending::is_open_elsewhere(marks))
 }
 
 /// Whether the disk of `path` is connected.

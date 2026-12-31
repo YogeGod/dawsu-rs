@@ -1,9 +1,9 @@
 //! Gives the records of a map that was renamed or moved the names of its new place.
 
 use super::find::{Plan, has_export, has_work};
-use super::{Search, disk_is_there, is_same_path};
+use super::{Search, disk_is_there, is_open_elsewhere, is_same_path};
 use crate::original_snapshot::{META_FILE, acquire_for_save};
-use crate::pending::{is_open_elsewhere, ownership::try_exclusive};
+use crate::pending::ownership::try_exclusive;
 use crate::project::Project;
 use crate::project_file::{DataRoots, stores};
 use dawsu_foundation::safe_write::{self, BackupPolicy};
@@ -99,7 +99,7 @@ pub(super) fn bring(roots: &DataRoots<'_>, search: &Search, plan: &Plan, opened:
 
 /// Holds the mapset at its old place, unless something else works on it.
 fn lock_old_place(roots: &DataRoots<'_>, folder: &Path) -> Result<fs::File, String> {
-    if stores::open_marks(roots, folder).iter().any(|marks| is_open_elsewhere(marks)) {
+    if is_open_elsewhere(roots.data, folder) {
         return Err("it is open at its old place in another dawsu! window".into());
     }
     let [lock, _] = stores::lock_files(roots, folder);

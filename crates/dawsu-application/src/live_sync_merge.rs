@@ -485,7 +485,14 @@ impl Application {
     }
 
     pub(crate) fn maybe_auto_switch_live_sync_diff(&mut self) {
-        if !self.shell.preferences.live_sync_auto_switch_diff || self.is_dirty() || self.take_waits() || self.is_busy() {
+        if !self.shell.preferences.live_sync_auto_switch_diff
+            || self.is_dirty()
+            || self.take_waits()
+            || self.is_busy()
+            || self.has_pending_open()
+            || self.project_question().is_some()
+            || self.moved_question().is_some()
+        {
             return;
         }
         let LiveSyncStatus::MapMismatch { active_osu_path, .. } = &self.plugins.live_sync.status else {

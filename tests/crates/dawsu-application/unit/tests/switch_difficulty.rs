@@ -310,3 +310,67 @@ fn only_the_passage_comes_along() {
     assert!(!app.is_dirty() && !app.document().unwrap().composer.history.can_undo());
     assert_eq!(app.document().unwrap().composer.hitsounds().moments()[0].volume(), 100);
 }
+
+#[test]
+fn a_switch_to_a_difficulty_with_unsaved_work_handles_cancel_continue_and_drop() {
+    let mut set = set("switch-unsaved-copy");
+    let make_copy = |set: &Set, version: &str, vol: i32| {
+        let mut other = Application::headless_with_projects(set.scratch.path("data"));
+        open(&mut other, set.path(version));
+        other.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), vol));
+        other.autosave_recovery_now();
+        drop(other);
+    };
+    make_copy(&set, "Normal", 42);
+    make_copy(&set, "Aleph-1", 43);
+
+    // Cancel clears the pending switch so a later ordinary open starts at the beginning.
+    set.app.seek(30_000.0);
+    set.ask("Normal");
+    wait(&mut set.app);
+    assert!(set.app.project_question().is_some() && set.is_open("Hitsounds"));
+    set.app.answer_project_question(None);
+    assert!(set.app.project_question().is_none() && set.is_open("Hitsounds"));
+    assert!(set.app.doc_session.switch.is_none(), "cancel must clear the pending switch");
+    let normal = set.path("Normal");
+    set.app.request_open(normal);
+    wait(&mut set.app);
+    assert!(set.app.project_question().is_some());
+    set.app.answer_project_question(Some(false));
+    set.opened("Normal");
+    assert_eq!(set.app.position_ms(), 0.0, "a cancelled switch must not leak into a later ordinary open");
+
+    // Continue keeps the passage and the song that is loading.
+    let hitsounds = set.path("Hitsounds");
+    open(&mut set.app, hitsounds);
+    set.song_arrives();
+    set.app.seek(30_000.0);
+    set.hold_song(true);
+    set.ask("Aleph-1");
+    wait(&mut set.app);
+    assert!(set.app.project_question().is_some());
+    set.app.answer_project_question(Some(true));
+    set.opened("Aleph-1");
+    assert!(set.app.has_dirty_beatmap());
+    assert_eq!(set.app.document().unwrap().composer.hitsounds().moments()[0].volume(), 43);
+    assert!(set.app.is_song_loading(), "continuing a switch keeps the loading song");
+    set.stays_at(30_000.0);
+    set.song_arrives();
+    set.stays_at(30_000.0);
+
+    // Drop it archives the copy and keeps the passage (also after discarding dirty edits on Aleph-1).
+    make_copy(&set, "Normal", 44);
+    set.app.seek(30_000.0);
+    set.hold_song(true);
+    set.ask("Normal");
+    assert!(set.app.has_pending_open());
+    set.app.discard_and_open();
+    wait(&mut set.app);
+    assert!(set.app.project_question().is_some());
+    set.app.answer_project_question(Some(false));
+    set.opened("Normal");
+    assert!(!set.app.has_dirty_beatmap());
+    set.stays_at(30_000.0);
+    set.song_arrives();
+    set.stays_at(30_000.0);
+}

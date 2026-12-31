@@ -10,6 +10,7 @@ mod tests;
 mod to_osu;
 
 pub use load::ProjectQuestion;
+use load::Work;
 pub(crate) use load::{Belongs, Choice, Found, Here, OpenFailed, SaveAs};
 pub(crate) use save::ProjectSave;
 pub use to_osu::ToOsu;
@@ -129,17 +130,40 @@ impl Application {
         self.doc_session.project_question.as_ref()
     }
 
-    /// `Some(true)` goes on with the unsaved work, `Some(false)` drops it and opens the file.
+    /// `Some(true)` goes on with the unsaved work, `Some(false)` drops it and opens the file. The
+    /// recovery copy of a map then goes to the archive.
     pub fn answer_project_question(&mut self, go_on: Option<bool>) {
         if self.is_mapset_busy() {
             return;
         }
-        let Some(ProjectQuestion { file, folder, .. }) = self.doc_session.project_question.take() else { return };
+        let Some(ProjectQuestion { file, work, .. }) = self.doc_session.project_question.take() else { return };
         self.bump_view_revision();
-        match go_on {
-            Some(true) => self.open_now(OpenSource::Project(file, Choice::Continue(folder))),
-            Some(false) => self.open_now(OpenSource::Project(file, Choice::Saved(folder))),
-            None => self.keep_project_work(),
+        // A plug-in or a render can have changed the open map while this waited, after `begin_open`
+        // looked. That is asked about first, and then this question comes again.
+        if go_on.is_some() && !self.recovery.drop_restored_recovery && self.asks_before_opening(&file) {
+            self.resume_open(file);
+            return;
+        }
+        let data = &self.shell.data_root;
+        let source = match (go_on, work) {
+            (None, _) => {
+                self.doc_session.switch = None;
+                self.keep_project_work();
+                return;
+            }
+            (Some(true), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Continue(folder))),
+            (Some(false), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Saved(folder))),
+            (Some(true), Work::Copy { id, .. }) => recovery::pending_path(data, &id).map(|path| OpenSource::Recovery(path, Some(file))),
+            // An older copy that also fits is asked about next.
+            (Some(false), Work::Copy { id, .. }) => recovery::archive(data, &id).map(|()| OpenSource::Map(file)),
+        };
+        match source {
+            Ok(source) => self.open_now(source),
+            Err(error) => {
+                self.doc_session.switch = None;
+                self.keep_project_work();
+                self.shell.error = Some(error);
+            }
         }
     }
 
@@ -177,6 +201,7 @@ impl Application {
 
     /// The mapper drops the unsaved work: the next close, or open of something else, leaves it.
     pub fn drop_project_work(&mut self) {
+        self.recovery.drop_restored_recovery = true;
         if let Some(project) = &mut self.doc_session.project_file {
             project.let_go = true;
         }
@@ -184,6 +209,7 @@ impl Application {
 
     /// The close or open did not happen after all.
     pub(crate) fn keep_project_work(&mut self) {
+        self.recovery.drop_restored_recovery = false;
         if let Some(project) = &mut self.doc_session.project_file {
             project.let_go = false;
         }
@@ -206,11 +232,13 @@ impl Application {
                 if saving_as {
                     if self.doc_session.project_file.is_none() {
                         self.copy_detected_defaults_into_project(&project.state.origin.project_id);
+                        self.archive_restored_copy();
                     }
                     // Its unsaved work went along to the new project.
                     self.drop_project_work();
                 }
                 self.leave_project();
+                self.recovery.drop_restored_recovery = false;
                 if let Some(folder) = project.replaces.take() {
                     let_go(&self.shell.data_root, &folder);
                 }
@@ -245,10 +273,10 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// Puts the recovery copy that the open difficulty came from away.
+    /// Puts the recovery copy that the open difficulty came from away, with those before it.
     pub(crate) fn archive_restored_copy(&mut self) {
         if let Some(id) = &self.recovery.restored_recovery
-            && recovery::archive(&self.shell.data_root, id).is_ok()
+            && recovery::archive_line(&self.shell.data_root, id).is_ok()
         {
             self.recovery.restored_recovery = None;
         }
@@ -271,7 +299,8 @@ impl Application {
             OpenFailed::Error(error) => Some(error),
             // The open goes on after the answer, so what the mapper dropped for it stays dropped.
             OpenFailed::Ask(question) => {
-                self.shell.status = "This project has unsaved work.".into();
+                let what = if question.difficulty().is_some() { "difficulty" } else { "project" };
+                self.shell.status = format!("This {what} has unsaved work.");
                 self.doc_session.project_question = Some(question);
                 None
             }

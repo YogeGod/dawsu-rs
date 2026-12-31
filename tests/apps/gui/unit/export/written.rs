@@ -31,3 +31,18 @@ fn the_hitsound_only_folder_is_in_the_data_folder_named_after_the_mapset() {
     assert_eq!(hitsound_only_folder(Path::new("data"), &source, None), Path::new("data").join("exports").join("1 A - B-hitsound-only"));
     assert_eq!(hitsound_only_folder(Path::new("data"), &source, Some(Path::new("mine"))), Path::new("mine"));
 }
+
+#[test]
+fn a_picked_folder_gets_a_folder_of_its_own_inside() {
+    let name = "1 A - B-hitsound-only".as_ref();
+    let songs = Path::new("osu!").join("Songs");
+    assert_eq!(folder_in(songs.clone(), name), songs.join("1 A - B-hitsound-only"));
+    let before = songs.join("1 A - B-hitsound-only");
+    assert_eq!(folder_in(before.clone(), name), before, "a second export into the same folder does not nest");
+    if cfg!(windows) {
+        let other_case = songs.join("1 a - b-hitsound-only");
+        assert_eq!(folder_in(other_case.clone(), name), other_case, "different case on Windows does not nest");
+    }
+    let project = "Journey (0123abcd)-hitsound-only";
+    assert_eq!(folder_in(songs.clone(), project.as_ref()), songs.join(project));
+}

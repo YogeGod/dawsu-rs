@@ -162,8 +162,8 @@ pub(super) fn snapshot(roots: &DataRoots<'_>, folder: &Path) -> PathBuf {
 }
 
 /// Where the windows that have a mapset open, which can be gone, leave their mark.
-pub(super) fn open_marks(roots: &DataRoots<'_>, folder: &Path) -> Vec<PathBuf> {
-    spellings(folder).iter().map(|folder| roots.data.join("sessions").join(pending::mapset_key(folder))).collect()
+pub(super) fn open_marks(data: &Path, folder: &Path) -> Vec<PathBuf> {
+    spellings(folder).iter().map(|folder| data.join("sessions").join(pending::mapset_key(folder))).collect()
 }
 
 /// The records of the last Exports into a mapset that is gone.

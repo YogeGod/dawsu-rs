@@ -208,6 +208,13 @@ fn same_map_different_authored_voices_survive_project_write_failure_and_retry() 
     }
 }
 
+/// [`reopen`] beside a recovery copy that is needed afterwards.
+fn reopen_beside_copy(app: &Application, map: &Path) -> Application {
+    let mut reopened = Application::headless_with_projects(app.shell.data_root.clone());
+    open_beside_copy(&mut reopened, map);
+    reopened
+}
+
 fn project_only_retry(staged: bool, restart: bool) {
     let scratch = Scratch::new("hs-project-only");
     let (mut original, path) = fixture(&scratch, "1000,Snare,80", false);
@@ -240,7 +247,7 @@ fn project_only_retry(staged: bool, restart: bool) {
         .unwrap();
         settings.gain_recovery.as_mut().unwrap().stage(&saved, revision);
         project.save(settings).unwrap();
-        assert_eq!(voices(&reopen(&app, &path)), expected);
+        assert_eq!(voices(&reopen_beside_copy(&app, &path)), expected);
     }
     let project_path = app.doc_session.project.as_ref().unwrap().path().to_path_buf();
     let old = std::fs::read(&project_path).unwrap();
@@ -256,7 +263,7 @@ fn project_only_retry(staged: bool, restart: bool) {
     assert!(app.has_dirty_beatmap());
     assert_eq!(std::fs::read(&path).unwrap(), saved);
     assert_eq!(std::fs::read(&project_path).unwrap(), old);
-    assert_eq!(voices(&reopen(&app, &path)), expected);
+    assert_eq!(voices(&reopen_beside_copy(&app, &path)), expected);
     assert_eq!(app.recovery_offers().unwrap().len(), 1);
     std::fs::remove_file(backups).unwrap();
     if restart {
@@ -581,7 +588,8 @@ fn starter_round_trip(mode: crate::HsStarterMode) {
         }
         settings.gain_recovery = serde_json::from_value(record).unwrap();
         app.doc_session.project.as_mut().unwrap().save(settings).unwrap();
-        let recovered = reopen(&app, &path);
+        let mut recovered = reopen(&app, &path);
+        drop_unsaved(&mut recovered);
         let cues = full_audio(&recovered);
         assert!(cues.iter().all(|c| f64::from_bits(c.0).fract() == 0.));
         if legacy {
@@ -654,7 +662,7 @@ fn same_bytes_crash() {
         let expected_sample = if published { std::fs::read(&replacement).unwrap() } else { original };
         assert_eq!(std::fs::read(&sample).unwrap(), expected_sample);
         let mut cold = Application::headless_with_projects(scratch.path("data"));
-        open(&mut cold, path.clone());
+        open_beside_copy(&mut cold, path.clone());
         let found = voices(&cold);
         assert_eq!(found, if published { decoded.clone() } else { old }, "{point}");
         drop(cold);
@@ -696,6 +704,7 @@ fn same_bytes_crash() {
         } else {
             assert_eq!(found, decoded);
             open(&mut retry, path.clone());
+            drop_unsaved(&mut retry);
             assert_eq!(std::fs::read(&sample).unwrap(), expected_sample);
         }
         let bytes = std::fs::read(&replacement).unwrap();
