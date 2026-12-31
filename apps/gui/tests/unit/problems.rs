@@ -45,7 +45,7 @@ fn the_strip_keys_move_between_marks() {
 
 #[test]
 fn the_problem_map_equals_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/problems.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/problems.json")).unwrap();
     for x in c["strips"].as_array().unwrap() {
         let data = data_of(&x[0]);
         let s = problem_strip(data.as_ref(), x[1].as_f64().unwrap());

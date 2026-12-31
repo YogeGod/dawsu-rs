@@ -8,7 +8,7 @@ fn hsb_of(v: &Value) -> Hsb {
 /// Recorded with Node from Tauri's `theme.js` (`cases/theme.json`).
 #[test]
 fn the_schemes_equal_the_recorded_js() {
-    let cases: Value = serde_json::from_str(include_str!("../../src/cases/theme.json")).unwrap();
+    let cases: Value = serde_json::from_str(include_str!("cases/theme.json")).unwrap();
     for case in cases["hsb"].as_array().unwrap() {
         assert_eq!(hex_to_hsb(case[0].as_str().unwrap()), hsb_of(&case[1]), "{case}");
     }

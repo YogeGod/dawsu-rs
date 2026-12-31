@@ -3,7 +3,7 @@ use serde_json::Value;
 
 /// Recorded from the originals (lib/mixer.js, lib/mixerFx.js) run in Node, 2026-11-30.
 fn cases() -> Value {
-    serde_json::from_str(include_str!("../../src/cases/mixer.json")).unwrap()
+    serde_json::from_str(include_str!("cases/mixer.json")).unwrap()
 }
 
 fn f(v: &Value) -> f64 {

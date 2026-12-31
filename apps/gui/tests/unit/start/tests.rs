@@ -35,7 +35,7 @@ fn creation_waits_for_capture_without_blocking_start_frames() {
 
 #[test]
 fn the_start_screen_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../../src/cases/start.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("../cases/start.json")).unwrap();
     for x in c["recent"].as_array().unwrap() {
         let (name, diff) = recent_map_name(x[0].as_str().unwrap());
         assert_eq!((name.as_str(), diff.as_str()), (x[1][0].as_str().unwrap(), x[1][1].as_str().unwrap()), "{x}");
@@ -88,7 +88,7 @@ fn one_mapset_is_counted_in_the_singular() {
 
 #[test]
 fn the_songs_filter_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../../src/cases/start-filters.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("../cases/start-filters.json")).unwrap();
     for x in c["filters"].as_array().unwrap() {
         let f = &x[0];
         let (min, max) = (f["starsMin"].as_f64().unwrap(), f["starsMax"].as_f64().unwrap());

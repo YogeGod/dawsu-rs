@@ -16,7 +16,7 @@ fn fix_targets_the_issue_under_the_playhead_else_seeks_to_the_first_fixable() {
 
 #[test]
 fn the_ribbon_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/diff-ribbon.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/diff-ribbon.json")).unwrap();
     assert_eq!(c["height"].as_f64().unwrap() as f32, RIBBON_HEIGHT);
     assert_eq!(c["max"].as_u64().unwrap() as usize, MAX_ROWS);
     for x in c["rects"].as_array().unwrap() {

@@ -3,7 +3,7 @@ use serde_json::Value;
 
 #[test]
 fn the_dock_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/inspector-dock.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/inspector-dock.json")).unwrap();
     let strings = |v: &Value| -> Vec<String> { v.as_array().map(|a| a.iter().map(|x| x.as_str().unwrap().to_string()).collect()).unwrap_or_default() };
     let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
     for x in c["normalize"].as_array().unwrap() {

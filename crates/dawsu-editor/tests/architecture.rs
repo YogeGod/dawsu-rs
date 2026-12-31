@@ -9,12 +9,20 @@ fn manifest_dir() -> PathBuf {
 }
 
 fn sources() -> Vec<(String, String)> {
-    let dir = manifest_dir().join("src");
+    let root = manifest_dir();
+    let mut dirs = vec![root.join("src"), root.join("tests/unit")];
     let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "rs") {
-            out.push((path.file_name().unwrap().to_string_lossy().into_owned(), fs::read_to_string(&path).unwrap()));
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            let path = entry.path();
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "rs") {
+                let name = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+                out.push((name, fs::read_to_string(path).unwrap()));
+            }
         }
     }
     out
@@ -81,7 +89,7 @@ fn no_ui_toolkit_lazer_package_or_domain_reference_in_the_sources() {
                 }
             }
             let names_lazer = line.to_lowercase().contains("lazer");
-            if names_lazer && name != "tempo.rs" {
+            if names_lazer && name != "src/tempo.rs" {
                 panic!("{name}:{}: names lazer outside the ported snap file: {line}", n + 1);
             }
             if names_lazer {

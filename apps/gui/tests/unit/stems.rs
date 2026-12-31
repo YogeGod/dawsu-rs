@@ -58,7 +58,7 @@ fn status_of(case: &Value) -> Status {
 
 #[test]
 fn the_stem_separation_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/stems.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/stems.json")).unwrap();
     for x in c["bytes"].as_array().unwrap() {
         assert_eq!(format_bytes(x[0].as_f64().unwrap_or(f64::NAN)), x[1].as_str().unwrap(), "{x}");
     }

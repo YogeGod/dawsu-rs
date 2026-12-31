@@ -11,7 +11,7 @@ fn name(group: Group) -> &'static str {
 
 #[test]
 fn the_snap_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/snap.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/snap.json")).unwrap();
     let u = |v: &Value| v.as_u64().unwrap() as u32;
     for x in c["stops"].as_array().unwrap() {
         let (b, d) = (u(&x[0]), u(&x[1]));

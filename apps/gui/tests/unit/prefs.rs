@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_scan_summary_equals_the_recorded_js() {
-    let cases: serde_json::Value = serde_json::from_str(include_str!("../../src/cases/scan-summary.json")).unwrap();
+    let cases: serde_json::Value = serde_json::from_str(include_str!("cases/scan-summary.json")).unwrap();
     for x in cases.as_array().unwrap() {
         let n = |i: usize| x[i].as_u64().unwrap() as usize;
         assert_eq!(scan_summary(n(0), n(1), n(2)), x[3].as_str().unwrap(), "{x}");
@@ -11,7 +11,7 @@ fn the_scan_summary_equals_the_recorded_js() {
 
 #[test]
 fn the_audio_checks_equal_the_recorded_js() {
-    let cases: serde_json::Value = serde_json::from_str(include_str!("../../src/cases/audio-prefs.json")).unwrap();
+    let cases: serde_json::Value = serde_json::from_str(include_str!("cases/audio-prefs.json")).unwrap();
     for x in cases.as_array().unwrap() {
         let s = |i: usize| x[i].as_str().unwrap();
         assert_eq!(buffer_error(s(0), s(1)), s(5), "{x}");

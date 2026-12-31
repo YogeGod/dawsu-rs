@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_bounce_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/bounce.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/bounce.json")).unwrap();
     let f = |v: &Value| v.as_f64().unwrap();
     for x in c["mb"].as_array().unwrap() {
         assert_eq!(format_megabytes(f(&x[0])), x[1].as_str().unwrap(), "{x}");

@@ -40,7 +40,6 @@ fn every_file_that_keys_data_by_a_map_is_known() {
                 code.contains("path_digest(") || code.contains("mapset_key(") || code.contains("sha256_hex(") && code.contains("to_string_lossy()")
             });
             let name = path.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
-            // Test modules with a `#[path]` are listed as production files.
             if keyed && !name.contains("/tests/") && !name.ends_with("tests.rs") {
                 found.insert(name);
             }

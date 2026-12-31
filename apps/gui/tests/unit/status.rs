@@ -3,7 +3,7 @@ use serde_json::Value;
 
 #[test]
 fn the_status_bar_helpers_equal_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/status.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/status.json")).unwrap();
     for x in c["counts"].as_array().unwrap() {
         let n = x[0].as_u64().unwrap() as usize;
         assert_eq!(issue_label(n), x[1].as_str().unwrap());

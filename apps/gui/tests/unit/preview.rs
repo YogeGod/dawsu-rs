@@ -93,7 +93,7 @@ fn model_of(v: &Value) -> Model {
 
 #[test]
 fn the_preview_equals_the_recorded_js() {
-    let c: Value = serde_json::from_str(include_str!("../../src/cases/map-preview.json")).unwrap();
+    let c: Value = serde_json::from_str(include_str!("cases/map-preview.json")).unwrap();
     let model = model_of(&c["model"]);
     let point = |got: Option<(f64, f64)>, want: &Value| match got {
         Some((x, y)) => close(x, &want[0]) && close(y, &want[1]),

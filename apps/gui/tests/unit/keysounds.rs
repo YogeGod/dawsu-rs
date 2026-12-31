@@ -3,7 +3,7 @@ use super::*;
 /// Recorded from the originals (lib/midi.js, lib/rollPaint.js, lib/rollSnap.js, lib/keysounds.js)
 /// run in Node, 2026-11-30.
 fn cases() -> Value {
-    serde_json::from_str(include_str!("../../src/cases/keysounds.json")).unwrap()
+    serde_json::from_str(include_str!("cases/keysounds.json")).unwrap()
 }
 
 fn f(v: &Value) -> f64 {

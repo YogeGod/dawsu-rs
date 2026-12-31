@@ -27,7 +27,7 @@ fn the_active_row_group_label_is_readable_in_every_scheme() {
 /// `filterAndRank` with recent commands and `recordRecent`, recorded with Node.
 #[test]
 fn recent_commands_rank_as_the_js_does() {
-    let c: serde_json::Value = serde_json::from_str(include_str!("../../src/cases/palette-recent.json")).unwrap();
+    let c: serde_json::Value = serde_json::from_str(include_str!("cases/palette-recent.json")).unwrap();
     let entries: Vec<Entry> = c["entries"]
         .as_array()
         .unwrap()

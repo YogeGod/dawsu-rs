@@ -14,7 +14,7 @@ fn id(issue: &Issue) -> String {
 
 #[test]
 fn coverage_review_equals_the_recorded_js() {
-    let cases: Value = serde_json::from_str(include_str!("../../src/cases/coverage.json")).unwrap();
+    let cases: Value = serde_json::from_str(include_str!("cases/coverage.json")).unwrap();
     let ids = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
     for c in cases.as_array().unwrap() {
         let moments: Vec<(f64, bool, usize)> =
