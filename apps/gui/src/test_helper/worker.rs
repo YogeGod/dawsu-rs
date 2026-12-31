@@ -39,7 +39,7 @@ const LISTENER_CHECK: Duration = Duration::from_secs(1);
 /// Chat lines kept in `chat.jsonl` and in the panel.
 pub(crate) const HISTORY_KEEP: usize = 200;
 /// Shown when the outbox is full: no Claude Code session reads it.
-pub(crate) const NOT_READING: &str = "Claude is not reading. Start the test-helper skill in a Claude Code session.";
+pub(crate) const NOT_READING: &str = "Claude is not reading. Ask Claude Code to follow tools/test-helper/README.md.";
 /// Shown when another dawsu! test build owns the helper folder.
 pub(crate) const OTHER_WINDOW: &str = "Helper is open in another window.";
 

@@ -1,6 +1,6 @@
 # work-scout
 
-Watches how agents work in this repo and drafts skills, scripts, hooks and rule lines that remove repeated steps. Proposals only: nothing is installed without the owner.
+Watches how agents work in this repo and drafts guides, scripts, hooks and rule lines that remove repeated steps. Proposals only: nothing is installed without the owner.
 
 ## How it runs
 1. A `SessionEnd` hook runs `run.mjs`. It returns in under 0.1 s and starts a detached child at most once per 20 h. Track worktrees (`.claude/worktrees/`) never trigger it.

@@ -43,7 +43,7 @@ import { fileURLToPath } from "node:url";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Embedded by a dawsu-test-helper test, although it sits outside every crate.
-const MOCKUP_TEMPLATE = ".agents/skills/test-helper/mockup-template.html";
+const MOCKUP_TEMPLATE = "tools/test-helper/mockup-template.html";
 
 // The structure tests in dawsu-test-support scan the files that make a release.
 function isReleaseFile(path) {

@@ -117,11 +117,11 @@ fn tokens_round_trip_through_json() {
     assert_eq!(read_tokens(json.as_bytes()).unwrap(), tokens);
 }
 
-/// The skill's mockup template: no network URL, a CSP that blocks the network, the tokens CSS
-/// beside it, and the places the skill fills.
+/// The listener's mockup template: no network URL, a CSP that blocks the network, the tokens CSS
+/// beside it, and the places the listener fills.
 #[test]
 fn the_mockup_template_names_no_network_url() {
-    let template = include_str!("../../../../.agents/skills/test-helper/mockup-template.html");
+    let template = include_str!("../../../../tools/test-helper/mockup-template.html");
     assert_eq!(find_network_url(template), None);
     assert!(template.contains("default-src 'none'"), "a CSP blocks every load not allowed by name");
     assert!(template.contains(&format!("href=\"{CSS_FILE}\"")), "links the tokens CSS in the same folder");

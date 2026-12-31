@@ -1,13 +1,3 @@
----
-name: daw-ui-presets
-description: >
-  DAW interaction and look conventions for dawsu!, with a preset for each major DAW (Logic,
-  Studio One, Cubase, Bitwig 6, Ableton, REAPER, FL Studio) plus dawsu's own DAW and osu!
-  presets. Use when designing or changing dawsu's timeline, piano roll, velocity lane, ruler
-  markers, meters, tool keys, mouse-wheel or modifier gestures; when building /grill-with-pics
-  options for those; or when asked "how do other DAWs do X".
----
-
 # DAW UI presets for dawsu!
 
 Full evidence and per-row sources live in the project's DAW UI presets research notes (see `AGENTS.local.md` for local vault paths if configured).

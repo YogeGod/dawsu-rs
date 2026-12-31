@@ -9,5 +9,5 @@ Layer 2 osu! file adapter: byte-preserving `.osu` parser/writer (`OsuFile`), cas
 - `OsuFile::from_bytes`: bytes that are in memory already, anything that runs while the mapper edits, or only a setting. Never asks pamuso, gives no warnings.
 - `OsuFile::to_bytes`: comparisons, checksums and checks. Never asks pamuso.
 - `OsuFile::bytes_to_write`: every map dawsu! made that goes to the disk or into an `.osz`. The same bytes, with pamuso's text for its lines.
-- `src/file.rs` is near the size limit: put new features into `src/file/`. Verify format/timing changes against `tools/lazer-oracle` (`.agents/skills/osu-oracle-workflow/SKILL.md`).
+- `src/file.rs` is near the size limit: put new features into `src/file/`. Verify format/timing changes against [the lazer oracle](../../docs/testing/oracles.md).
 - Verify changes with `cargo test -p dawsu-osu-format --locked`.

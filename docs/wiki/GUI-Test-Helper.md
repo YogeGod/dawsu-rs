@@ -50,12 +50,12 @@ The script stops with "Close the test build first" when the test build is still 
 
 ## 2. Start the Claude Code side
 
-Open a Claude Code session in the repo and ask it to use the **test-helper** skill. The session waits for your messages with `dawsu-helper wait` and answers in the chat box. The app and the session talk only through files on this PC (see [Where the files are](#where-the-files-are)). There is no network port and no API key in the app.
+Open a Claude Code session in the repo and ask it to follow [`tools/test-helper/README.md`](../../tools/test-helper/README.md). The session waits for your messages with `dawsu-helper wait` and answers in the chat box. The app and the session talk only through files on this PC (see [Where the files are](#where-the-files-are)). There is no network port and no API key in the app.
 
 Only that Claude Code session answers. A line above the message box shows whether it reads your messages:
 
 - **Claude: listening** — the session runs `dawsu-helper wait` (or answered in the last 15 seconds).
-- **Claude not connected: start the test helper in Claude Code (/test-helper)** — nobody reads. A message you send now still goes out, with the note "Sent. Claude will see it when it connects."
+- **Claude not connected: ask Claude Code to follow tools/test-helper/README.md** — nobody reads. A message you send now still goes out, with the note "Sent. Claude will see it when it connects."
 
 Replies that Claude wrote while dawsu! was closed show in the chat the next time it starts, marked "Claude (earlier reply)". When the message folder fills up with no session reading it, the panel shows "Claude is not reading".
 
@@ -96,7 +96,7 @@ Limits:
 > [!IMPORTANT]
 > The app sends nothing off this PC. It only writes files in its own folder.
 >
-> When the Claude Code session reads a bug or idea folder, those pictures, notes and paths go to the model provider as part of that session, as with any file Claude reads. The skill reads only the bug or idea folder. It never opens the map, its `.osu` files or its audio unless you ask for that in the Claude Code chat. Bug folders store the map's path only, never a copy of the map.
+> When the Claude Code session reads a bug or idea folder, those pictures, notes and paths go to the model provider as part of that session, as with any file Claude reads. The listener reads only the bug or idea folder. It never opens the map, its `.osu` files or its audio unless you ask for that in the Claude Code chat. Bug folders store the map's path only, never a copy of the map.
 
 ## 6. How close a test build is to a release
 

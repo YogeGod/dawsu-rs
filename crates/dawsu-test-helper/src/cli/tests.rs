@@ -273,7 +273,7 @@ fn mockup_ready_checks_the_files_and_refuses_a_network_url() {
     assert!(app_receives(&dirs).is_empty());
 }
 
-/// The queue step of the skill: claim, then `queued`; a second delivery of the same request stops
+/// The queue step of the listener: claim, then `queued`; a second delivery of the same request stops
 /// at the claim.
 #[test]
 fn queued_needs_the_claim_and_a_repeated_request_stops_at_the_claim() {

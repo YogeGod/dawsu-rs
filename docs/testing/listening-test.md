@@ -1,6 +1,6 @@
 # Listening test
 
-For a change that can sound wrong while every test is green. GPT-6.3 Astra writes the test and judges it by ear, in a fresh session that did not build the change. Code that names or sorts sounds has its own answer key: [dawsu-sample-analysis](../../../crates/dawsu-sample-analysis/AGENTS.md).
+For a change that can sound wrong while every test is green. GPT-6.3 Astra writes the test and judges it by ear, in a fresh session that did not build the change. Code that names or sorts sounds has its own answer key: [dawsu-sample-analysis](../../crates/dawsu-sample-analysis/AGENTS.md).
 
 ## 1. Ask one question
 

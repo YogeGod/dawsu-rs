@@ -130,5 +130,4 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
 - [Testing guidelines](docs/good-tests.md) - writing effective tests.
 - [Test fixtures](tests/fixtures/) - shared test resources.
 - [osu!lazer oracle](tools/lazer-oracle/README.md) - behaviour verification against osu!lazer.
-- [Agent skills](.agents/skills/) - project-specific agent workflows.
-- [Verification guide](.agents/skills/verify-dawsu/SKILL.md) - verification commands and procedures.
+- [Verification guide](docs/testing/verification.md) - verification commands and procedures.
