@@ -7,6 +7,7 @@ use dawsu_application::osz_budget::format_mb;
 use dawsu_application::{Application, DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The size of the map after Export, once it is known, and what osu!lazer takes.
@@ -26,6 +27,12 @@ pub(super) fn hitsound_only_folder(data_root: &Path, source: &Path, chosen: Opti
     data_root.join("exports").join(format!("{label}-hitsound-only"))
 }
 
+/// Where a hitsound-only Export goes when the mapper picks a folder: into a folder called `name`
+/// in it, so nothing lands loose in osu!'s Songs folder. One that has the name already is it.
+fn folder_in(picked: PathBuf, name: &OsStr) -> PathBuf {
+    if picked.file_name() == Some(name) { picked } else { picked.join(name) }
+}
+
 /// What an Export inside a project does not do.
 const IN_OSU: &str = "The map in osu! stays as it is. File > Export to osu!… writes it.";
 
@@ -33,9 +40,9 @@ fn small(ui: &mut egui::Ui, text: impl Into<String>, ink: egui::Color32) -> egui
     ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).wrap_mode(egui::TextWrapMode::Wrap))
 }
 
-/// "Save as" with its three outputs. `mapset` is the name of the map's folder, `folder` is the hitsound-only folder, as it is shown, and
-/// `unsaved` the open difficulty when it has changes that are not in its file. A project shows its own name: its folder is always `map`.
-pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, mapset: &str, folder: &str, unsaved: Option<&str>) {
+/// "Save as" with its three outputs. `mapset` is the name of the map's folder, `folder` is the hitsound-only folder, as it is shown,
+/// `own_name` the name of that folder inside a picked one, and `unsaved` the open difficulty when it has changes that are not in its file. A project shows its own name: its folder is always `map`.
+pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, mapset: &str, folder: &str, own_name: &OsStr, unsaved: Option<&str>) {
     let p = crate::theme::palette();
     ui.horizontal(|ui| {
         ui.set_min_height(32.0);
@@ -76,7 +83,7 @@ pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, map
             if super::rows::small_button(ui, "Choose folder…", false, 0.0).clicked()
                 && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
             {
-                c.hitsound_only_dir = Some(folder);
+                c.hitsound_only_dir = Some(folder_in(folder, own_name));
             }
             ui.add(egui::Label::new(RichText::new(folder).size(12.0).color(p.secondary)).truncate()).on_hover_text(folder);
         });

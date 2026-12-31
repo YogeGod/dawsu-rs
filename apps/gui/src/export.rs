@@ -587,12 +587,13 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
 fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) -> Option<bool> {
     let cycle = section::draw(ui, export.choices.cycle, section::markers(app));
     let source = export.for_map.clone().unwrap_or_default();
-    let chosen = export.choices.hitsound_only_dir.clone().or_else(|| app.project_hitsound_only_folder());
-    let folder = written::hitsound_only_folder(app.data_root(), &source, chosen.as_deref());
+    let default = written::hitsound_only_folder(app.data_root(), &source, app.project_hitsound_only_folder().as_deref());
+    let folder = export.choices.hitsound_only_dir.as_ref().unwrap_or(&default);
     let folder = crate::prompts::display_path(&folder.to_string_lossy());
+    let own_name = default.file_name().unwrap_or_default();
     let mapset = source.parent().map(name_of).filter(|name| !name.is_empty()).unwrap_or_else(|| "this mapset".into());
     let unsaved = app.document().filter(|_| app.has_dirty_beatmap()).map(|document| difficulty_name(&document.path));
-    written::save_as(ui, app, &mut export.choices, &mapset, &folder, unsaved.as_deref());
+    written::save_as(ui, app, &mut export.choices, &mapset, &folder, own_name, unsaved.as_deref());
     if written::warning_line(ui, warnings, has_fold) {
         export.reveal_warnings = true;
     }
