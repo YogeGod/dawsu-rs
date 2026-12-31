@@ -159,6 +159,19 @@ test("changes and retained test pulses resolve against each successive map", () 
   const moved = ["apps/gui", "tests/ui-workbench", "tests/architecture"];
   const paths = ([gui, bench, tests]) => [`${gui}/src/main.rs`, `${bench}/src/main.rs`, `${tests}/architecture.rs`, `${tests}/busy_guard.rs`];
   const show = list => build({ ...page.map(), audit: [], files: [...list, "tools/a.mjs"].map(path => ({ path, lines: 1 })) });
+  show(["native/vst3-host/host.cpp", "tests/native/vst3-host/host.rs"]);
+  assert.equal(nodeOf("tests/native/vst3-host/host.rs").parent.parent.id, "native/vst3-host");
+  for (const [before, after] of [
+    ["apps/gui/tests/unit/menu.rs", "tests/apps/gui/unit/menu.rs"],
+    ["crates/a/tests/x.rs", "tests/crates/a/x.rs"],
+    ["tests/ui-workbench/tests/unit/x.rs", "tests/ui-workbench/unit/x.rs"],
+    ["tools/x.test.mjs", "tests/tools/x.test.mjs"],
+  ]) {
+    show([before]);
+    assert.equal(nodeOf(after).id, before);
+    show([after]);
+    assert.equal(nodeOf(before).id, after);
+  }
   for (const [from, to] of [[old, moved], [moved, old]]) {
     show([...paths(from), ...paths(to)]);
     for (const path of paths(from)) assert.equal(nodeOf(path).id, path);

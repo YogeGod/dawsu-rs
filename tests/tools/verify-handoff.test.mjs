@@ -405,7 +405,8 @@ const samplePackages = [
 test("affectedPackages tests the changed crate, every crate that uses it, and dawsu-test-support", () => {
   const run = (...paths) => affectedPackages(paths, samplePackages);
   assert.deepEqual(run("tests/crates/dawsu-foundation/unit/midi.rs"), ["dawsu-foundation", "dawsu-test-support"]);
-  assert.deepEqual(run("tests\\crates\\dawsu-audio\\fixtures\\tone.wav"), ["dawsu-audio", "dawsu-test-support"]);
+  assert.deepEqual(run("tests\\crates\\dawsu-audio\\fixtures\\tone.wav"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);
+  assert.deepEqual(run("tests/crates/dawsu-application/unit/tests/project_workflow/drum_clicks.csv"), ["dawsu-application", "dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("apps/gui/src/roll.rs"), ["dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("tests/apps/gui/unit/smoke_tests/x.rs"), ["dawsu-native", "dawsu-test-support"]);
   assert.deepEqual(run("crates\\dawsu-audio\\src\\lib.rs"), ["dawsu-application", "dawsu-audio", "dawsu-native", "dawsu-test-support"]);

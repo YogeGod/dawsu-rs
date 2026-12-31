@@ -161,8 +161,7 @@ export function affectedPackages(changedPaths, packages) {
     const path = String(changed).replaceAll("\\", "/");
     // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
     if (path === MOCKUP_TEMPLATE || path.startsWith("apps/gui/assets/fonts/")) return null;
-    const testDir = path.match(packageTest)?.[1];
-    const dir = testDir ?? path.match(packageDir)?.[0];
+    const dir = path.match(packageTest)?.[1] ?? path.match(packageDir)?.[0];
     // The updater's tests read dawsu.iss as well.
     if (architectureTest.test(path) || (isReleaseFile(path) && path !== "installer/dawsu.iss")) {
       affected.add("dawsu-test-support");
@@ -174,7 +173,8 @@ export function affectedPackages(changedPaths, packages) {
     }
     const name = byDir.get(dir);
     if (!name || /\/(?:Cargo\.toml|build\.rs)$/.test(path)) return null;
-    if (testDir || path.endsWith(".md") || isTestOnlyPath(path)) affected.add(name);
+    // Other packages can embed fixtures from this tree (e.g. the GUI reads drum_clicks.csv).
+    if (path.endsWith(".md") || isTestOnlyPath(path)) affected.add(name);
     else addWithUsers(name);
   }
   if (affected.size === 0) return null;
