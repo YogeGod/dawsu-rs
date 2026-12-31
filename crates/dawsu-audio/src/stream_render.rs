@@ -529,5 +529,5 @@ impl RtBenchHarness {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/stream_render.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/stream_render.rs"]
 mod tests;

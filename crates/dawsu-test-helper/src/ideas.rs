@@ -95,5 +95,5 @@ pub fn queue_claim(ideas_root: &Path, idea_id: &str, now_ms: u64) -> Result<Queu
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/ideas.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/ideas.rs"]
 mod tests;

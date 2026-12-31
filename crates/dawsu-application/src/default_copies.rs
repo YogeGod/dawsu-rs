@@ -347,5 +347,5 @@ fn left_out_words(name: &str, mark: &Mark, slot: Option<&SampleIdentity>) -> Str
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/default_copies.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/default_copies.rs"]
 mod tests;

@@ -28,5 +28,5 @@ pub fn entry_edit(shown: f64, typed: f64, absolute: bool) -> EntryEdit {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/inspector_entry.rs"]
+#[path = "../../../tests/apps/gui/unit/inspector_entry.rs"]
 mod tests;

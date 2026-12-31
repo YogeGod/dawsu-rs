@@ -276,5 +276,5 @@ fn sanitize_duration_ms(ms: f64) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/probe.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/probe.rs"]
 mod tests;

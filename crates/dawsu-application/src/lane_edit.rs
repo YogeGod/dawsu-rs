@@ -795,5 +795,5 @@ fn encode_clip_wav16(clip: &dawsu_audio::AudioClip) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lane_edit.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/lane_edit.rs"]
 mod tests;

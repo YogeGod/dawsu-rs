@@ -352,5 +352,5 @@ pub fn modal(state: &StemWindow) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/stems.rs"]
+#[path = "../../../tests/apps/gui/unit/stems.rs"]
 mod tests;

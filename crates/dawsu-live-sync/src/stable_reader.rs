@@ -759,6 +759,6 @@ pub(crate) mod win {
 
     #[cfg(test)]
     mod tests {
-        include!("../tests/unit/stable_reader_win_tests.rs");
+        include!("../../../tests/crates/dawsu-live-sync/unit/stable_reader_win_tests.rs");
     }
 }

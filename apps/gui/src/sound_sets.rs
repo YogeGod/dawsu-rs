@@ -459,5 +459,5 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sound_sets.rs"]
+#[path = "../../../tests/apps/gui/unit/sound_sets.rs"]
 mod tests;

@@ -206,5 +206,5 @@ pub(super) fn blocked(block: Block) -> Option<&'static str> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/words.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/words.rs"]
 mod tests;

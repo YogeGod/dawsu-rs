@@ -217,5 +217,5 @@ fn short(report: &IntegrityReport) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/differences.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/differences.rs"]
 mod tests;

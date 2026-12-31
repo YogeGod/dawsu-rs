@@ -361,5 +361,5 @@ fn sample_set_code(bank: &str) -> i32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_envelope.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/volume_envelope.rs"]
 mod tests;

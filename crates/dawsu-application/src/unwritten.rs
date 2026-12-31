@@ -421,5 +421,5 @@ fn check(document: &Document, record: &Record, same_times: bool) -> Result<Check
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/unwritten.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/unwritten.rs"]
 mod tests;

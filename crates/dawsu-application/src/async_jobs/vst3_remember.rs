@@ -582,5 +582,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/async_jobs/vst3_remember.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/async_jobs/vst3_remember.rs"]
 mod tests;

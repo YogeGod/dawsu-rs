@@ -397,5 +397,5 @@ pub fn linear_to_db(linear: f32) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cleanup.rs"]
+#[path = "../../../tests/crates/dawsu-sample-editor/unit/cleanup.rs"]
 mod tests;

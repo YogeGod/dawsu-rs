@@ -58,5 +58,5 @@ impl DiffSounds {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mapset_overview/sounds.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mapset_overview/sounds.rs"]
 mod tests;

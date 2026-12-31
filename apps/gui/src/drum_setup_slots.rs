@@ -445,5 +445,5 @@ pub(crate) fn apply_color_to_targets(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_setup_slots.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_setup_slots.rs"]
 mod tests;

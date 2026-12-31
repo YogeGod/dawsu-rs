@@ -264,5 +264,5 @@ impl<D: Clone> EditHistory<D> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/history_cap_tests.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/history_cap_tests.rs"]
 mod cap_tests;

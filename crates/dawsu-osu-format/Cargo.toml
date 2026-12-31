@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-osu-format"
 version.workspace = true
 edition.workspace = true
@@ -13,3 +14,23 @@ zip = { workspace = true }
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "format"
+path = "../../tests/crates/dawsu-osu-format/format.rs"
+
+[[test]]
+name = "hit_object_memo"
+path = "../../tests/crates/dawsu-osu-format/hit_object_memo.rs"
+
+[[test]]
+name = "osz"
+path = "../../tests/crates/dawsu-osu-format/osz.rs"
+
+[[test]]
+name = "project_archive"
+path = "../../tests/crates/dawsu-osu-format/project_archive.rs"
+
+[[test]]
+name = "values_and_samples"
+path = "../../tests/crates/dawsu-osu-format/values_and_samples.rs"

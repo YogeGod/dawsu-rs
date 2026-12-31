@@ -121,5 +121,5 @@ pub(crate) fn atomic_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-stems/unit/lib.rs"]
 mod tests;

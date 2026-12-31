@@ -106,5 +106,5 @@ pub fn measure(clip: &AudioClip, window_ms: u32) -> Option<Attack> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/attack_match.rs"]
+#[path = "../../../tests/crates/dawsu-sample-analysis/unit/attack_match.rs"]
 mod tests;

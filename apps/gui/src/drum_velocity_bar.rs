@@ -174,5 +174,5 @@ pub fn show(ui: &mut egui::Ui, zones: &mut VelocityZones, colors: &[Color32], pl
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_velocity_bar.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_velocity_bar.rs"]
 mod tests;

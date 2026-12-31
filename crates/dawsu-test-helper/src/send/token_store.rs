@@ -174,5 +174,5 @@ impl TokenStore for CredentialStore {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/send/token_store.rs"]
+#[path = "../../../../tests/crates/dawsu-test-helper/unit/send/token_store.rs"]
 mod tests;

@@ -558,5 +558,5 @@ pub(crate) fn extract_lazer_resources(bytes: &[u8], wanted: &[(&str, &str)], val
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/skin_textures.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/skin_textures.rs"]
 mod tests;

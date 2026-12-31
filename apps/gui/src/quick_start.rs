@@ -464,5 +464,5 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/quick_start.rs"]
+#[path = "../../../tests/apps/gui/unit/quick_start.rs"]
 mod tests;

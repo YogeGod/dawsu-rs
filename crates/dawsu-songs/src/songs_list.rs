@@ -109,5 +109,5 @@ impl<'a> SongRow<'a> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/songs_list.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/songs_list.rs"]
 mod tests;

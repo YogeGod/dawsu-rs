@@ -103,5 +103,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mapset_overview/sections.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mapset_overview/sections.rs"]
 mod tests;

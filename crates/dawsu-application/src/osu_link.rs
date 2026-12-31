@@ -628,5 +628,5 @@ fn request_reload<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity, automa
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osu_link.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/osu_link.rs"]
 mod tests;

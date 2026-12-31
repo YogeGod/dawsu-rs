@@ -478,5 +478,5 @@ fn system_time_to_ms(ts: SystemTime) -> i128 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/index.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/index.rs"]
 mod tests;

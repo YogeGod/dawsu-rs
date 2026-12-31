@@ -476,5 +476,5 @@ pub fn verify_planned_files_pre_write<'a>(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/verify.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/verify.rs"]
 mod tests;

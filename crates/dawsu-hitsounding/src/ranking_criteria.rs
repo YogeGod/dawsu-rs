@@ -245,5 +245,5 @@ pub fn check(hits: &Hitsounds, file: &OsuFile, hs_mode: bool) -> Vec<Finding> {
     out
 }
 #[cfg(test)]
-#[path = "../tests/unit/ranking_criteria.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/ranking_criteria.rs"]
 mod tests;

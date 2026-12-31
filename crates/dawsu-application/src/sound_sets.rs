@@ -585,5 +585,5 @@ pub(crate) fn restore_links(document: &mut super::Document, links: &mut Links, s
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sound_sets.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sound_sets.rs"]
 pub(crate) mod tests;

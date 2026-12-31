@@ -572,5 +572,5 @@ impl Ord for EditTime {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/workflows.rs"]
+#[path = "../../../tests/crates/dawsu-editor-composer/unit/workflows.rs"]
 mod tests;

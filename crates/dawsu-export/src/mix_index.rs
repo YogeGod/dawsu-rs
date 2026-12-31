@@ -467,5 +467,5 @@ impl IndexedMixes {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mix_index.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/mix_index.rs"]
 mod tests;

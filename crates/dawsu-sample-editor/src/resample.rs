@@ -186,5 +186,5 @@ pub fn resample_kaiser_sinc(clip: &AudioClip, target_sr: u32) -> AudioClip {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/resample.rs"]
+#[path = "../../../tests/crates/dawsu-sample-editor/unit/resample.rs"]
 mod tests;

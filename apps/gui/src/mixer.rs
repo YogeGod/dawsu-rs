@@ -560,5 +560,5 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     master(ui, master_rect, app, mixer, [master_l, master_r], f64::from(master_peak), phase_corr);
 }
 #[cfg(test)]
-#[path = "../tests/unit/mixer.rs"]
+#[path = "../../../tests/apps/gui/unit/mixer.rs"]
 mod tests;

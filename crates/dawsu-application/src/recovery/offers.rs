@@ -39,5 +39,5 @@ pub(crate) fn offers(root: &Path, known: &mut KnownOffers) -> Result<Vec<Recover
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/recovery/offers.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/recovery/offers.rs"]
 mod tests;

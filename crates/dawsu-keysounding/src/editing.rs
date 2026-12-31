@@ -370,5 +370,5 @@ fn sort_notes(notes: &mut [KeysoundNote]) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/editing.rs"]
+#[path = "../../../tests/crates/dawsu-keysounding/unit/editing.rs"]
 mod tests;

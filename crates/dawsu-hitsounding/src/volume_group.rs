@@ -184,5 +184,5 @@ fn clamp_level(volume: f64) -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_group.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/volume_group.rs"]
 mod tests;

@@ -47,5 +47,5 @@ pub(crate) fn paint(painter: &Painter, rect: Rect, m: &Mapping, kiai: &[(f64, f6
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/time_ruler.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/time_ruler.rs"]
 mod tests;

@@ -59,5 +59,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/slider_end_mute_action.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/slider_end_mute_action.rs"]
 mod tests;

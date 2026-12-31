@@ -98,5 +98,5 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_import.rs"]
+#[path = "../../../tests/crates/dawsu-keysounding/unit/midi_import.rs"]
 mod tests;

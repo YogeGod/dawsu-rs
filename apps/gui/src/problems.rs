@@ -315,5 +315,5 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<Mark> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/problems.rs"]
+#[path = "../../../tests/apps/gui/unit/problems.rs"]
 mod tests;

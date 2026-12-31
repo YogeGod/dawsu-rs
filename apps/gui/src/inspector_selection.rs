@@ -800,5 +800,5 @@ fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &s
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/inspector_selection.rs"]
+#[path = "../../../tests/apps/gui/unit/inspector_selection.rs"]
 mod tests;

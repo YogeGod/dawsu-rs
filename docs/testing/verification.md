@@ -2,6 +2,12 @@
 
 Run from the checkout root. See the [project rules](../../AGENTS.md) for when to verify and the [build notes](../DEVELOPMENT.md) for prerequisites.
 
+## Find a test
+
+All tests live under [tests/](../../tests/). Look in [apps/gui](../../tests/apps/gui/) or [crates](../../tests/crates/) for a package's tests and fixtures. Unit tests mirror the source tree under `unit/`. Run them through the owning package, for example `cargo test -p dawsu-application --locked`. Each integration target needs a `[[test]]` entry in that package's manifest.
+
+Tool tests mirror `tools/` under [tests/tools/](../../tests/tools/). Run individual suites from the repository root with `node --test tests/tools/report-relay/relay.test.mjs` or `python -B tests/tools/play-rules/test_play_rules.py`.
+
 ## Choose the scope
 
 - `node tools/verify-handoff.mjs --auto` checks the branch diff and working tree, including untracked files. It can start at the last verified commit on the branch. When that commit is still current and the tree is clean, only formatting runs.
@@ -18,7 +24,7 @@ When `affectedPackages` can narrow the tests, it includes `dawsu-test-support` a
 
 ## Check what actually ran
 
-Use a verified, nonempty directory of copied maps for `DAWSU_CORPUS`. Exclude links and live Songs folders. Check the [drum](../../crates/dawsu-hitsounding/tests/drums.rs) and [sound set](../../crates/dawsu-hitsounding/tests/sound_sets.rs) inputs before setting `DAWSU_DRUM_CORPUS`.
+Use a verified, nonempty directory of copied maps for `DAWSU_CORPUS`. Exclude links and live Songs folders. Check the [drum](../../tests/crates/dawsu-hitsounding/drums.rs) and [sound set](../../tests/crates/dawsu-hitsounding/sound_sets.rs) inputs before setting `DAWSU_DRUM_CORPUS`.
 
 For a corpus audit, use `cargo test -p dawsu-hitsounding --locked -- --show-output` to see successful tests that printed a skip and returned early. Report the actual map count and missing inputs separately from runner totals. For snapshot preparation and lazer comparisons, follow the [oracle workflow](oracles.md).
 

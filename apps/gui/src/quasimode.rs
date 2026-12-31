@@ -325,5 +325,5 @@ impl crate::Native {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/quasimode.rs"]
+#[path = "../../../tests/apps/gui/unit/quasimode.rs"]
 mod tests;

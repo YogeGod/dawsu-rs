@@ -1,7 +1,7 @@
 //! The test-build marker (plan 3.9 item 4). An editor exe that links this crate holds these
 //! bytes. `tools/package-release.ps1`, `tools/package-linux.sh`, `tools/package-macos.sh` and
 //! `release.yml` refuse to ship an exe that holds them (also with `-SkipBuild`), and
-//! `tools/make-test-build.ps1` checks that a test exe has them. `tools/verify-handoff.test.mjs`
+//! `tools/make-test-build.ps1` checks that a test exe has them. `tests/tools/verify-handoff.test.mjs`
 //! reads the bytes from this file, so change the scans together with them.
 //!
 //! The scans look for the bytes, never for the feature name: release paths must not name it

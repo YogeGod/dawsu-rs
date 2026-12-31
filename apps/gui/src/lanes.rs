@@ -421,5 +421,5 @@ pub fn draw_lane_icon(painter: &eframe::egui::Painter, rect: eframe::egui::Rect,
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lanes.rs"]
+#[path = "../../../tests/apps/gui/unit/lanes.rs"]
 mod tests;

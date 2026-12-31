@@ -115,5 +115,5 @@ pub(super) fn summary(path: &Path, file: &OsuFile, status: RowStatus, hitsounds:
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mapset_overview/read.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mapset_overview/read.rs"]
 mod tests;

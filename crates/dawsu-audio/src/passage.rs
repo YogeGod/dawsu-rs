@@ -66,5 +66,5 @@ impl Passage {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/passage.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/passage.rs"]
 mod tests;

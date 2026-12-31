@@ -223,5 +223,5 @@ fn silent(ui: &mut egui::Ui, c: &mut Choices, silent_hitnormals: bool, by_drum: 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/settings_panel.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/settings_panel.rs"]
 mod tests;

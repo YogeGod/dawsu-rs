@@ -96,5 +96,5 @@ pub fn query_media_pool(entries: &[MediaSampleEntry], query: &MediaQuery, finger
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/media_pool_query.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/media_pool_query.rs"]
 mod tests;

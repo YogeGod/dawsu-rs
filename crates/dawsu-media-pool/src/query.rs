@@ -421,5 +421,5 @@ pub fn compare_names(a: &str, b: &str) -> Ordering {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/query.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/query.rs"]
 pub(crate) mod tests;

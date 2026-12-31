@@ -320,5 +320,5 @@ fn check(operation: &str, status: u32) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mme.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/mme.rs"]
 mod tests;

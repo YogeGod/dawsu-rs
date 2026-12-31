@@ -209,5 +209,5 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/last_export.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/export/last_export.rs"]
 mod tests;

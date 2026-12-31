@@ -109,5 +109,5 @@ pub fn show_bancho_budget_bar(ui: &mut egui::Ui, heading: &str, total_bytes: Opt
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/budget_bar.rs"]
+#[path = "../../../tests/apps/gui/unit/budget_bar.rs"]
 mod tests;

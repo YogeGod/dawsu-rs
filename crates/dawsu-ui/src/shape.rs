@@ -66,5 +66,5 @@ fn squircle_points(rect: egui::Rect, radius: CornerRadius, inset: f32) -> Vec<eg
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/shape.rs"]
+#[path = "../../../tests/crates/dawsu-ui/unit/shape.rs"]
 mod tests;

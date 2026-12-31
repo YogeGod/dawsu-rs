@@ -299,5 +299,5 @@ fn json_len(c: char) -> usize {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/protocol.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/protocol.rs"]
 mod tests;

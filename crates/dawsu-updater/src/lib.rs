@@ -19,5 +19,5 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_SHA256SUMS_BYTES: u64 = 1024 * 1024;
 
 #[cfg(test)]
-#[path = "../tests/unit/tests.rs"]
+#[path = "../../../tests/crates/dawsu-updater/unit/tests.rs"]
 mod tests;

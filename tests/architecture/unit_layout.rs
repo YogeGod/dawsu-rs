@@ -31,14 +31,18 @@ fn first_test_line(source: &str) -> Option<usize> {
 fn unit_tests_stay_out_of_src() {
     let root = workspace_root();
     let mut violations = Vec::new();
-    for (_, src) in workspace::source_roots(&root) {
+    for (package, src) in workspace::source_roots(&root) {
+        let local = root.join(&package).join("tests");
+        if local.is_dir() && fs::read_dir(&local).unwrap().next().is_some() {
+            violations.push(format!("{package}/tests/"));
+        }
         for path in production_files(&src) {
             if let Some(line) = first_test_line(&fs::read_to_string(&path).unwrap()) {
                 violations.push(format!("{}:{line}", path.strip_prefix(&root).unwrap().display()));
             }
         }
     }
-    assert!(violations.is_empty(), "Move #[test] functions to the package's tests/unit folder:\n{}", violations.join("\n"));
+    assert!(violations.is_empty(), "Move tests to the matching package in the root tests/ tree, with unit tests under unit/:\n{}", violations.join("\n"));
 }
 
 #[test]
@@ -48,7 +52,7 @@ fn detects_test_attributes_only_in_code() {
 const EXAMPLE: &str = "\"#[test]\"";
 const RAW: &str = r#"a " #[test]"#;
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-test-support/unit/lib.rs"]
 mod tests;"##;
     assert_eq!(first_test_line(allowed), None);
     assert_eq!(first_test_line("#[test] fn planted() {}"), Some(1));

@@ -543,5 +543,5 @@ pub(crate) fn saved_history(root: &std::path::Path) -> Vec<ChatLine> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/worker.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/worker.rs"]
 mod tests;

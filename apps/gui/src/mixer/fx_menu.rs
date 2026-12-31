@@ -183,5 +183,5 @@ fn slot_rows(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mixer/fx_menu.rs"]
+#[path = "../../../../tests/apps/gui/unit/mixer/fx_menu.rs"]
 pub(super) mod tests;

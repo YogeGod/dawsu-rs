@@ -579,5 +579,5 @@ fn prepare_sound_manifest_job_safe(app: &mut Application, plan: &GeneratePlan) -
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/async_jobs.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/async_jobs.rs"]
 mod tests;

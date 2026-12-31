@@ -713,5 +713,5 @@ fn slider_span_duration_ms(start_ms: f64, length: Option<f64>, slider_multiplier
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/generate.rs"]
+#[path = "../../../tests/crates/dawsu-keysounding/unit/generate.rs"]
 mod tests;

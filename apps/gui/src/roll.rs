@@ -553,5 +553,5 @@ fn sustain_spans_of(answer: &Value) -> Vec<(f64, f64)> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/roll.rs"]
+#[path = "../../../tests/apps/gui/unit/roll.rs"]
 mod tests;

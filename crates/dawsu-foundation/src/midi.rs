@@ -409,5 +409,5 @@ fn build_timed_track(index: usize, track: &MidiTrack, tempo_map: &TempoMap) -> T
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi.rs"]
+#[path = "../../../tests/crates/dawsu-foundation/unit/midi.rs"]
 mod tests;

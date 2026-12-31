@@ -50,5 +50,5 @@ pub fn connected(last_seen_ms: u64, now_ms: u64) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/listener.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/listener.rs"]
 mod tests;

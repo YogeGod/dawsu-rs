@@ -15,7 +15,7 @@
 mod own_volume;
 mod place;
 #[cfg(test)]
-#[path = "../tests/unit/volume_raster/tests.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/volume_raster/tests.rs"]
 mod tests;
 
 use crate::decompile::{Decompiled, decompile};

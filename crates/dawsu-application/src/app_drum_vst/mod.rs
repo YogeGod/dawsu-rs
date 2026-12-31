@@ -8,9 +8,9 @@ pub(crate) use bounce::{DrumVstProcessedSample, build_drum_vst_preview_json, dec
 pub const VST_DRUM_LANE_PREFIX: &str = "vst-drum-";
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_drum_vst/mod.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_drum_vst/mod.rs"]
 pub(crate) mod tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_drum_vst/mod_osu_name_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_drum_vst/mod_osu_name_tests.rs"]
 mod osu_name_tests;

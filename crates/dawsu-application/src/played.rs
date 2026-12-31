@@ -87,5 +87,5 @@ pub(crate) fn needed_alone(files: &[&OsuFile], storyboards: &[(String, OsuFile)]
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/played.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/played.rs"]
 mod tests;

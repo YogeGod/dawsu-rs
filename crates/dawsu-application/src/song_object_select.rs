@@ -312,5 +312,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/song_object_select.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/song_object_select.rs"]
 mod tests;

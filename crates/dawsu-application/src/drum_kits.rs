@@ -12,7 +12,7 @@ use std::{
 mod destination;
 mod files;
 #[cfg(test)]
-#[path = "../tests/unit/drum_kits/tests/mod.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_kits/tests/mod.rs"]
 mod tests;
 
 #[derive(Clone, Debug)]

@@ -166,5 +166,5 @@ pub fn resolve_songs_folder(game_dir: &Path, memory_songs_folder: Option<&str>) 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/aob.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/aob.rs"]
 mod tests;

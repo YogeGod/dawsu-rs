@@ -156,5 +156,5 @@ fn decode_source(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/decode_decode_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/decode_decode_tests.rs"]
 mod decode_tests;

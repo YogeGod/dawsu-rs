@@ -233,13 +233,13 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/output_asio_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/output_asio_tests.rs"]
 mod asio_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/output_buffer_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/output_buffer_tests.rs"]
 mod buffer_tests;
 
 #[cfg(all(test, target_os = "linux", feature = "pipewire"))]
-#[path = "../tests/unit/output_linux_tests.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/output_linux_tests.rs"]
 mod linux_tests;

@@ -87,5 +87,5 @@ fn process_image_of_window(hwnd: isize) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/osu_link/running_osu.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/osu_link/running_osu.rs"]
 mod tests;

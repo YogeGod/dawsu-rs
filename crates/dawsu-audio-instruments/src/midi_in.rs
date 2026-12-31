@@ -162,5 +162,5 @@ impl Drop for MidiInputRouter {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/midi_in.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/midi_in.rs"]
 mod tests;

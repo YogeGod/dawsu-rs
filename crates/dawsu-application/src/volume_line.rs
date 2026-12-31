@@ -264,5 +264,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_line.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/volume_line.rs"]
 mod tests;

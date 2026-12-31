@@ -221,5 +221,5 @@ impl Drop for Scratch {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-test-support/unit/lib.rs"]
 mod tests;

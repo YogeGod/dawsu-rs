@@ -167,5 +167,5 @@ impl SongsIndexCache {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cache_songs_index_cache_tests.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/cache_songs_index_cache_tests.rs"]
 mod songs_index_cache_tests;

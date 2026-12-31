@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-hitsounding"
 version.workspace = true
 edition.workspace = true
@@ -15,3 +16,99 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+
+[[test]]
+name = "cleanup"
+path = "../../tests/crates/dawsu-hitsounding/cleanup.rs"
+
+[[test]]
+name = "copy"
+path = "../../tests/crates/dawsu-hitsounding/copy.rs"
+
+[[test]]
+name = "copy_left_out"
+path = "../../tests/crates/dawsu-hitsounding/copy_left_out.rs"
+
+[[test]]
+name = "copy_moments"
+path = "../../tests/crates/dawsu-hitsounding/copy_moments.rs"
+
+[[test]]
+name = "copy_range"
+path = "../../tests/crates/dawsu-hitsounding/copy_range.rs"
+
+[[test]]
+name = "copy_snapshot"
+path = "../../tests/crates/dawsu-hitsounding/copy_snapshot.rs"
+
+[[test]]
+name = "domain"
+path = "../../tests/crates/dawsu-hitsounding/domain.rs"
+
+[[test]]
+name = "drums"
+path = "../../tests/crates/dawsu-hitsounding/drums.rs"
+
+[[test]]
+name = "drums_cradle"
+path = "../../tests/crates/dawsu-hitsounding/drums_cradle.rs"
+
+[[test]]
+name = "folder_lookup"
+path = "../../tests/crates/dawsu-hitsounding/folder_lookup.rs"
+
+[[test]]
+name = "generate"
+path = "../../tests/crates/dawsu-hitsounding/generate.rs"
+
+[[test]]
+name = "hs"
+path = "../../tests/crates/dawsu-hitsounding/hs.rs"
+
+[[test]]
+name = "import_slider_heads"
+path = "../../tests/crates/dawsu-hitsounding/import_slider_heads.rs"
+
+[[test]]
+name = "integrity"
+path = "../../tests/crates/dawsu-hitsounding/integrity.rs"
+
+[[test]]
+name = "left_out_state"
+path = "../../tests/crates/dawsu-hitsounding/left_out_state.rs"
+
+[[test]]
+name = "oracle"
+path = "../../tests/crates/dawsu-hitsounding/oracle.rs"
+
+[[test]]
+name = "own_changes"
+path = "../../tests/crates/dawsu-hitsounding/own_changes.rs"
+
+[[test]]
+name = "playfield"
+path = "../../tests/crates/dawsu-hitsounding/playfield.rs"
+
+[[test]]
+name = "rules_invariants"
+path = "../../tests/crates/dawsu-hitsounding/rules_invariants.rs"
+
+[[test]]
+name = "sample_rate_matching"
+path = "../../tests/crates/dawsu-hitsounding/sample_rate_matching.rs"
+
+[[test]]
+name = "second_slice"
+path = "../../tests/crates/dawsu-hitsounding/second_slice.rs"
+
+[[test]]
+name = "slice"
+path = "../../tests/crates/dawsu-hitsounding/slice.rs"
+
+[[test]]
+name = "sound_sets"
+path = "../../tests/crates/dawsu-hitsounding/sound_sets.rs"
+
+[[test]]
+name = "volume_raster"
+path = "../../tests/crates/dawsu-hitsounding/volume_raster.rs"

@@ -391,5 +391,5 @@ fn footer(ui: &mut egui::Ui, app: &Application, window: &ToOsu, asked: &mut Aske
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/to_osu.rs"]
+#[path = "../../../tests/apps/gui/unit/to_osu.rs"]
 mod tests;

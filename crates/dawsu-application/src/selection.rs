@@ -347,5 +347,5 @@ fn resolve_moment_playback_with_mutes<'a>(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/selection.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/selection.rs"]
 mod tests;

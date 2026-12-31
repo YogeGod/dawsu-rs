@@ -282,5 +282,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mixer_write.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/mixer_write.rs"]
 pub(crate) mod tests;

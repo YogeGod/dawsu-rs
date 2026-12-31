@@ -243,5 +243,5 @@ fn show_crash_dialog(saved_path: Option<&Path>, message: &str) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/crash.rs"]
+#[path = "../../../tests/apps/gui/unit/crash.rs"]
 mod tests;

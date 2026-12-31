@@ -227,5 +227,5 @@ pub(crate) fn shade(base: &str, place: usize, strength: Option<u8>) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/timeline/drum_rows.rs"]
+#[path = "../../../../tests/apps/gui/unit/timeline/drum_rows.rs"]
 mod tests;

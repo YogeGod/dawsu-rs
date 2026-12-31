@@ -147,5 +147,5 @@ impl TimeSignatures {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/time_sig.rs"]
+#[path = "../../../tests/apps/gui/unit/time_sig.rs"]
 mod tests;

@@ -220,5 +220,5 @@ pub(crate) fn lane_names(painter: &Painter, right: f32, lanes: &[String], lane_h
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/paint.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/paint.rs"]
 mod tests;

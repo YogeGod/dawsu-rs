@@ -330,5 +330,5 @@ impl AuthoredMoment {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/gain_recovery/follow.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/gain_recovery/follow.rs"]
 mod tests;

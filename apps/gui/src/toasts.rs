@@ -265,5 +265,5 @@ fn save_offer(ui: &mut egui::Ui, offer: &Offer) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/toasts.rs"]
+#[path = "../../../tests/apps/gui/unit/toasts.rs"]
 mod tests;

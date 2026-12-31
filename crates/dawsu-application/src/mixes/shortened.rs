@@ -88,5 +88,5 @@ pub(super) fn render(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mixes/shortened.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mixes/shortened.rs"]
 mod tests;

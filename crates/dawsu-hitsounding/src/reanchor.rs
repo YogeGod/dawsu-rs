@@ -519,5 +519,5 @@ impl Hitsounds {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/reanchor.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/reanchor.rs"]
 mod tests;

@@ -306,5 +306,5 @@ pub(super) fn earlier_roles(
 
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)] // Lists a scratch mapset folder.
-#[path = "../../tests/unit/mixes/keep.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mixes/keep.rs"]
 mod tests;

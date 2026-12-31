@@ -699,5 +699,5 @@ impl Panel {
 
 #[cfg(test)]
 #[cfg(feature = "test-helper")]
-#[path = "../../tests/unit/test_helper/panel.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/panel.rs"]
 mod tests;

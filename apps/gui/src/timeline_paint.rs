@@ -562,5 +562,5 @@ pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline_paint.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline_paint.rs"]
 mod tests;

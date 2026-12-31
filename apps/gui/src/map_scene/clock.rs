@@ -47,5 +47,5 @@ impl Clock {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/clock.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/clock.rs"]
 mod tests;

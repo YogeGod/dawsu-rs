@@ -525,5 +525,5 @@ pub fn modal(kit: &KitBounce, keys: &KeyBounce) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/bounce.rs"]
+#[path = "../../../tests/apps/gui/unit/bounce.rs"]
 mod tests;

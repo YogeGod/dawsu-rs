@@ -625,5 +625,5 @@ fn render_rows(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/menus.rs"]
+#[path = "../../../tests/apps/gui/unit/menus.rs"]
 mod tests;

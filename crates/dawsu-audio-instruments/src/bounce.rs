@@ -132,5 +132,5 @@ fn write_wav_header(out: &mut Vec<u8>, audio_format: u16, bits_per_sample: u16, 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/bounce.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/bounce.rs"]
 mod tests;

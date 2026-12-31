@@ -5,7 +5,7 @@ pub mod dynamics;
 pub mod eq;
 pub mod hit_tail;
 #[cfg(test)]
-#[path = "../tests/unit/hit_tail_tests.rs"]
+#[path = "../../../tests/crates/dawsu-sample-editor/unit/hit_tail_tests.rs"]
 mod hit_tail_tests;
 pub mod layer;
 pub mod pitch_time;
@@ -26,5 +26,5 @@ pub use resample::{MAX_DURATION_SECS, MAX_OUTPUT_SAMPLE_RATE, PreparedClip, Samp
 pub use waveform::{WaveformSummary, build_waveform_summary};
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-sample-editor/unit/lib.rs"]
 mod tests;

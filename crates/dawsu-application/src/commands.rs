@@ -658,5 +658,5 @@ pub fn catalogue() -> CommandCatalog<Application> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/commands.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/commands.rs"]
 mod tests;

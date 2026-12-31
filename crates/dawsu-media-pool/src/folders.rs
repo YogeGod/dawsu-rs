@@ -121,5 +121,5 @@ fn problem_of(error: &std::io::Error) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/folders.rs"]
+#[path = "../../../tests/crates/dawsu-media-pool/unit/folders.rs"]
 mod tests;

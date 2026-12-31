@@ -46,5 +46,5 @@ fn shorten(source: &AudioClip, frames: usize) -> AudioClip {
     AudioClip { samples, channels, sample_rate: rate }
 }
 #[cfg(test)]
-#[path = "../tests/unit/hit_tail_choke_tests.rs"]
+#[path = "../../../tests/crates/dawsu-sample-editor/unit/hit_tail_choke_tests.rs"]
 mod choke_tests;

@@ -712,5 +712,5 @@ fn export(app: &Application, drums: &DrumView, suggested_name: &str) -> Result<(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drums.rs"]
+#[path = "../../../tests/apps/gui/unit/drums.rs"]
 mod tests;

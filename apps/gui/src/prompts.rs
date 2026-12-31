@@ -668,5 +668,5 @@ pub fn review_sample_warnings(review: &serde_json::Value) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/prompts_review_tests.rs"]
+#[path = "../../../tests/apps/gui/unit/prompts_review_tests.rs"]
 mod review_tests;

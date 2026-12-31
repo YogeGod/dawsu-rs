@@ -142,5 +142,5 @@ pub(crate) fn bind_navigation_and_tools(registry: &mut CommandRegistry<Applicati
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/commands_catalogue.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/commands_catalogue.rs"]
 mod tests;

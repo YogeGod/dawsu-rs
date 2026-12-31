@@ -289,5 +289,5 @@ fn apply_stacking_old(objects: &mut [PlayfieldObject], threshold: f32) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/playfield.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/playfield.rs"]
 mod tests;

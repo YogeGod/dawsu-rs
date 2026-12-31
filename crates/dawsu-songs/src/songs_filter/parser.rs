@@ -684,5 +684,5 @@ fn apply_search_text(c: &mut Criteria, value: &str) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/songs_filter/parser.rs"]
+#[path = "../../../../tests/crates/dawsu-songs/unit/songs_filter/parser.rs"]
 mod tests;

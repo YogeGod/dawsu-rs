@@ -201,5 +201,5 @@ impl Observer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/limiter_history.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/limiter_history.rs"]
 mod tests;

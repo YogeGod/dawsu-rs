@@ -165,5 +165,5 @@ pub fn save_failure(name: &str, error: &dawsu_foundation::Error) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/save.rs"]
+#[path = "../../../tests/crates/dawsu-sound-sets/unit/save.rs"]
 mod tests;

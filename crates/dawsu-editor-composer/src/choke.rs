@@ -13,5 +13,5 @@ impl Composer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/choke.rs"]
+#[path = "../../../tests/crates/dawsu-editor-composer/unit/choke.rs"]
 mod tests;

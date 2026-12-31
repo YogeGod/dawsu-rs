@@ -84,5 +84,5 @@ pub(crate) fn of_picture(rgba: &[u8]) -> Option<Color32> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/map_scene/hue.rs"]
+#[path = "../../../../tests/apps/gui/unit/map_scene/hue.rs"]
 mod tests;

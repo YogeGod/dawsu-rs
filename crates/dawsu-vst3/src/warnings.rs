@@ -167,5 +167,5 @@ impl SilenceCheck {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/warnings.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/warnings.rs"]
 mod tests;

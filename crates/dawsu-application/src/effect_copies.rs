@@ -127,5 +127,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/effect_copies.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/effect_copies.rs"]
 mod tests;

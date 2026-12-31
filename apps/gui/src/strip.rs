@@ -334,5 +334,5 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/strip.rs"]
+#[path = "../../../tests/apps/gui/unit/strip.rs"]
 mod tests;

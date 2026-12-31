@@ -194,5 +194,5 @@ thread_local! {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/pamuso/tests.rs"]
+#[path = "../../../tests/crates/dawsu-osu-format/unit/pamuso/tests.rs"]
 pub(crate) mod tests;

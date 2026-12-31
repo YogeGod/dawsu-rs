@@ -334,5 +334,5 @@ fn calculate_length(mut path: Vec<Vector2>, optimised_length: f64, expected_dist
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lazer/slider_path.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/lazer/slider_path.rs"]
 mod tests;

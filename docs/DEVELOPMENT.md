@@ -71,8 +71,8 @@ cargo test --workspace --locked
 cargo build -p dawsu-native --profile test --locked
 cargo check --workspace --no-default-features --locked
 cargo check -p dawsu-native --no-default-features --locked
-node --test tools/verify-handoff.test.mjs
-node --test tools/mv-oracle/oracle.test.mjs
+node --test tests/tools/verify-handoff.test.mjs
+node --test tests/tools/mv-oracle/oracle.test.mjs
 ```
 
 Build or run the editor directly against a **copied** difficulty:
@@ -82,7 +82,7 @@ cargo build --release -p dawsu-native --locked
 cargo run -p dawsu-native --locked -- "path/to/a/copied-difficulty.osu"
 ```
 
-Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`apps/gui/tests/unit/smoke_tests/`). See [screenshot capture precautions](testing/ui.md#retake-documentation-screenshots) before overwriting local images.
+Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`tests/apps/gui/unit/smoke_tests/`). See [screenshot capture precautions](testing/ui.md#retake-documentation-screenshots) before overwriting local images.
 
 ## Platform Notes & Packaging
 
@@ -118,4 +118,4 @@ For an authorized Gemini CLI check, preview synthetic data with `gemini-api gene
 - [checks.yml](../.github/workflows/checks.yml) builds the app once on Windows and once on Linux for pull requests and pushes to `main`. Both jobs run `cargo build -p dawsu-native --profile test --locked`. Native C and C++ dependencies use `clang-cl` on Windows and `clang` and `clang++` on Linux. The test profile sets compiler options. Tests, formatting and lint checks run locally.
   Each successful job keeps its app download in GitHub Actions for seven days. The Windows ZIP omits the VST3 host and installer. The Linux tarball contains the standard x64 build. Use the release packages for distribution.
 - [release.yml](../.github/workflows/release.yml) checks the Windows portable package (`x64`, including `dawsu_vst3_host.exe`) and makes two Linux x64 packages on `v*` tags or manual dispatch. The standard package (`dawsu-linux-x64`) uses Ubuntu 22.04 for glibc 2.35 compatibility. The native PipeWire package (`dawsu-linux-x64-pipewire`) uses Ubuntu 24.04. Each Linux job starts the installed program on a virtual screen and keeps the package and a screenshot. The workflow publishes nothing. Windows release files are made with `tools/package-release.ps1`.
-- Outside GitHub actions are locked to an exact commit, with the version in a comment. To update one, change both; `tools/verify-handoff.test.mjs` checks the form.
+- Outside GitHub actions are locked to an exact commit, with the version in a comment. To update one, change both; `tests/tools/verify-handoff.test.mjs` checks the form.

@@ -100,5 +100,5 @@ pub(crate) fn problems(mixes: &[StagedMix], expected: &Hitsounds, path: &Path) -
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mix_notes.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/mix_notes.rs"]
 mod tests;

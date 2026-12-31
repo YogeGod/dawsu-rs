@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 mod changes;
 mod choices;
 #[cfg(test)]
-#[path = "../tests/unit/smoke_tests/export_window_cycle.rs"]
+#[path = "../../../tests/apps/gui/unit/smoke_tests/export_window_cycle.rs"]
 mod cycle_smoke;
 pub(crate) mod default_copies;
 mod found;
@@ -21,7 +21,7 @@ pub(crate) mod rows;
 mod section;
 mod settings_panel;
 #[cfg(test)]
-#[path = "../tests/unit/smoke_tests/export_window.rs"]
+#[path = "../../../tests/apps/gui/unit/smoke_tests/export_window.rs"]
 pub(crate) mod smoke;
 mod verify_text;
 pub(crate) mod words;

@@ -435,5 +435,5 @@ pub(crate) fn commit_staged_hitsound_export(app: &mut Application, stage: Staged
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/keysound_export.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/keysound_export.rs"]
 mod tests;

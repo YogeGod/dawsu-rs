@@ -602,5 +602,5 @@ fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/live_sync_merge.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/live_sync_merge.rs"]
 mod tests;

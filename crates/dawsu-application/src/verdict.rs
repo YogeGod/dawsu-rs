@@ -75,5 +75,5 @@ impl WritePlan {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/verdict.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/verdict.rs"]
 mod tests;

@@ -225,5 +225,5 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/popovers.rs"]
+#[path = "../../../tests/apps/gui/unit/popovers.rs"]
 mod tests;

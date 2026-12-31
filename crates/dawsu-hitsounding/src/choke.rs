@@ -81,5 +81,5 @@ pub fn index_for(hits: &Hitsounds, rules: &Rules) -> Index {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/choke.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/choke.rs"]
 mod tests;

@@ -286,5 +286,5 @@ pub fn centered_in_slot(ui: &mut egui::Ui, slot: Rect, center_x: f32, add: impl 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/top_bar.rs"]
+#[path = "../../../tests/apps/gui/unit/top_bar.rs"]
 mod tests;

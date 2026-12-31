@@ -155,5 +155,5 @@ impl Drop for LiveSyncSource {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/source.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/source.rs"]
 mod tests;

@@ -43,5 +43,5 @@ impl ClockLock {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/clock_lock/confirmation.rs"]
+#[path = "../../../../tests/crates/dawsu-live-sync/unit/clock_lock/confirmation.rs"]
 mod tests;

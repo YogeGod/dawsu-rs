@@ -181,5 +181,5 @@ pub fn verify(folder: &Path, addr: SocketAddr) -> Outcome {
     }
 }
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-mv-client/unit/lib.rs"]
 mod tests;

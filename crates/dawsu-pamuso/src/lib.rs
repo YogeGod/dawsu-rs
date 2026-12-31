@@ -282,5 +282,5 @@ fn places(given: &[bool], written: Vec<Range<usize>>, count: usize) -> Option<Ve
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/lib.rs"]
+#[path = "../../../tests/crates/dawsu-pamuso/unit/lib.rs"]
 mod tests;

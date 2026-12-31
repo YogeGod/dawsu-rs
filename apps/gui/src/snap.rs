@@ -265,5 +265,5 @@ pub fn triplets_button(ui: &mut egui::Ui, on: bool, compact: bool) -> egui::Resp
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/snap.rs"]
+#[path = "../../../tests/apps/gui/unit/snap.rs"]
 mod tests;

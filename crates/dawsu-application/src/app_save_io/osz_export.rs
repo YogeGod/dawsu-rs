@@ -113,5 +113,5 @@ fn format_byte_size(bytes: u64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_save_io/osz_export.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_save_io/osz_export.rs"]
 mod tests;

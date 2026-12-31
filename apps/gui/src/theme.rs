@@ -59,5 +59,5 @@ impl StyleProvider<CheckboxStyle> for ClearBox {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/theme.rs"]
+#[path = "../../../tests/apps/gui/unit/theme.rs"]
 mod tests;

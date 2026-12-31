@@ -49,5 +49,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/chord_check.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/chord_check.rs"]
 mod tests;

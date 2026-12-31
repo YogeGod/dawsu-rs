@@ -156,5 +156,5 @@ pub fn show(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline_guide.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline_guide.rs"]
 mod tests;

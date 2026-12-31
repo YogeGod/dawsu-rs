@@ -17,7 +17,7 @@ The same map works in osu!stable and osu!lazer. A video from OBS or another reco
 
 `python measure.py stable-1.wav stable-2.mp4 --json stable.json` prints the rules and says whether both recordings agree. It refuses a recording with other sounds in it.
 
-`python -B test_play_rules.py` checks the script itself: a pretend game with known rules plays the map, and the script has to find those rules.
+From the repository root, `python -B tests/tools/play-rules/test_play_rules.py` checks the script itself: a pretend game with known rules plays the map, and the script has to find those rules.
 
 ## How it works
 

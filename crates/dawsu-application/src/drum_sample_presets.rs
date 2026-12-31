@@ -336,5 +336,5 @@ pub(crate) fn import_drum_file(data_root: &Path, path: &Path) -> Result<DrumMap,
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_sample_presets.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_sample_presets.rs"]
 mod tests;

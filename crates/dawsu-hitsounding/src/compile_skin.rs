@@ -102,5 +102,5 @@ pub(crate) fn body_plays_same(folder_files: &[String], body: &SliderBody, from: 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/compile_skin.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/compile_skin.rs"]
 mod tests;

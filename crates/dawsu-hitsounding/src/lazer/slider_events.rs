@@ -60,5 +60,5 @@ pub fn generate(start_time: f64, span_duration: f64, velocity: f64, tick_distanc
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/lazer/slider_events.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/lazer/slider_events.rs"]
 mod tests;

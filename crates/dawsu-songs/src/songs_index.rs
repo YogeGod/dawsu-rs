@@ -517,13 +517,13 @@ pub(crate) fn test_index(sets: Vec<TestSet>, player_name: &str) -> SongsIndex {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/songs_index/tests/mod.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/songs_index/tests/mod.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/songs_index_stars_for_tests.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/songs_index_stars_for_tests.rs"]
 mod stars_for_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/songs_index_songs_folder_check_tests.rs"]
+#[path = "../../../tests/crates/dawsu-songs/unit/songs_index_songs_folder_check_tests.rs"]
 mod songs_folder_check_tests;

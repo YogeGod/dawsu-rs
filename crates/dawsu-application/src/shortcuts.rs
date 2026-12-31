@@ -359,5 +359,5 @@ impl Application {
     }
 }
 #[cfg(test)]
-#[path = "../tests/unit/shortcuts.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/shortcuts.rs"]
 mod tests;

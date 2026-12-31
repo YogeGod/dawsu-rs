@@ -300,5 +300,5 @@ pub fn build(input: &BuildInput<'_>) -> Result<BuildReport, String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/checklist/builder/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-test-helper/unit/checklist/builder/tests.rs"]
 mod tests;

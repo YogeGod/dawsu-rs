@@ -303,5 +303,5 @@ pub(crate) fn contrast(a: Color32, b: Color32) -> f64 {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/rows.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/rows.rs"]
 mod tests;

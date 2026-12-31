@@ -36,7 +36,7 @@ then puts it in the public media repository and links it in the issue.
 ## Tests
 
 ```powershell
-node --test tools/report-relay/test/relay.test.mjs
+node --test tests/tools/report-relay/relay.test.mjs
 ```
 
 The tests stub `fetch`, so they never reach GitHub.

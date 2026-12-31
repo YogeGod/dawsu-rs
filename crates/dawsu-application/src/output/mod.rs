@@ -358,5 +358,5 @@ impl WritePlan {
 use dawsu_hitsounding::copy::CopyOptions;
 
 #[cfg(test)]
-#[path = "../../tests/unit/output/mod.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/output/mod.rs"]
 mod tests;

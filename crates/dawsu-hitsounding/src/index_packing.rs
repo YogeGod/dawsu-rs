@@ -296,5 +296,5 @@ impl CustomIndexPool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/index_packing.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/index_packing.rs"]
 mod tests;

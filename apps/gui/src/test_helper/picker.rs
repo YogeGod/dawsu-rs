@@ -185,5 +185,5 @@ pub(crate) fn paint_outline(painter: &egui::Painter, rect: Rect, color: egui::Co
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/picker.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/picker.rs"]
 mod tests;

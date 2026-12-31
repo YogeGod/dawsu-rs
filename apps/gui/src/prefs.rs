@@ -601,5 +601,5 @@ pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> Strin
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/prefs.rs"]
+#[path = "../../../tests/apps/gui/unit/prefs.rs"]
 mod tests;

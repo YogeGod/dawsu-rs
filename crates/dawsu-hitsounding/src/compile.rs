@@ -795,5 +795,5 @@ impl Context<'_> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/compile.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/compile.rs"]
 mod tests;

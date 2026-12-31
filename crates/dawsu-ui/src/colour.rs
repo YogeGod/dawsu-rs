@@ -206,5 +206,5 @@ pub fn colour32(hex: &str, alpha: u8) -> Color32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/colour.rs"]
+#[path = "../../../tests/crates/dawsu-ui/unit/colour.rs"]
 mod tests;

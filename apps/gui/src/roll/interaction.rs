@@ -447,5 +447,5 @@ pub(super) fn handle_input(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/roll/interaction.rs"]
+#[path = "../../../../tests/apps/gui/unit/roll/interaction.rs"]
 mod tests;

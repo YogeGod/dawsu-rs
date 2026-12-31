@@ -73,7 +73,7 @@ mod menus_data;
 mod midi_import;
 mod mixer;
 #[cfg(test)]
-#[path = "../tests/unit/mockups/mod.rs"]
+#[path = "../../../tests/apps/gui/unit/mockups/mod.rs"]
 mod mockups;
 mod mode_tabs;
 mod osu_link_ui;
@@ -102,7 +102,7 @@ mod skin;
 mod slider_lanes;
 mod slider_popover;
 #[cfg(test)]
-#[path = "../tests/unit/smoke_tests/mod.rs"]
+#[path = "../../../tests/apps/gui/unit/smoke_tests/mod.rs"]
 mod smoke_tests;
 mod snap;
 mod song_cull;

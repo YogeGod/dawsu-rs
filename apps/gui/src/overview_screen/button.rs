@@ -96,4 +96,4 @@ pub(crate) fn icon(ui: &egui::Ui, rect: Rect, id: egui::Id, name: &str, label: &
 }
 
 #[cfg(test)]
-include!("../../tests/unit/overview_screen/button.rs");
+include!("../../../../tests/apps/gui/unit/overview_screen/button.rs");

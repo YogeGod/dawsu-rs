@@ -162,5 +162,5 @@ pub fn lane_slider(ui: &mut Ui, rect: Rect, row_height: f32) -> Option<f32> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/zoom_sliders.rs"]
+#[path = "../../../tests/apps/gui/unit/zoom_sliders.rs"]
 mod tests;

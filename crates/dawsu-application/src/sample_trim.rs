@@ -117,5 +117,5 @@ impl StageJob {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_trim.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_trim.rs"]
 mod tests;

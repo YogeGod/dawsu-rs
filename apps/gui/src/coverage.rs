@@ -291,5 +291,5 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/coverage.rs"]
+#[path = "../../../tests/apps/gui/unit/coverage.rs"]
 mod tests;

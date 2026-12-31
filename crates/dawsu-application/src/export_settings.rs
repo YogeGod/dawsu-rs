@@ -219,5 +219,5 @@ pub(crate) fn legacy_key(labels: &[String]) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/export_settings.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/export_settings.rs"]
 mod tests;

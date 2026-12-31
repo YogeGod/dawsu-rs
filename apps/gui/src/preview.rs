@@ -496,5 +496,5 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/preview.rs"]
+#[path = "../../../tests/apps/gui/unit/preview.rs"]
 mod tests;

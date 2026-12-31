@@ -355,5 +355,5 @@ fn queued(dirs: &HelperDirs, args: &Args) -> CliResult {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cli/tests.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/cli/tests.rs"]
 mod tests;

@@ -387,5 +387,5 @@ fn file_changes(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSummary, sections:
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/rows.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/rows.rs"]
 mod tests;

@@ -154,5 +154,5 @@ pub(super) fn paint_grip(painter: &egui::Painter, rect: Rect, top: f32, active: 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/timeline/overview.rs"]
+#[path = "../../../../tests/apps/gui/unit/timeline/overview.rs"]
 mod tests;

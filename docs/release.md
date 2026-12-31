@@ -16,7 +16,7 @@ Review every match before applying the [bump](../tools/bump-version.ps1). The dr
 pwsh -NoProfile -File tools/bump-version.ps1 -Version $version
 ```
 
-Check [Cargo.toml](../Cargo.toml), [GUI version inheritance](../apps/gui/Cargo.toml), Cargo.lock, [Setup](../installer/dawsu.iss), [Product](PRODUCT.md), [Reporting Bugs](wiki/Reporting-Bugs.md) and the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml). Investigate unrelated dependency changes. Move Unreleased entries in the [changelog](../CHANGELOG.md) under `## <semver> (<YYYY-MM-DD>)` and reset Unreleased to `Nothing yet.` Run `cargo test -p dawsu-updater --locked` for the [updater tests](../crates/dawsu-updater/tests/unit/tests.rs).
+Check [Cargo.toml](../Cargo.toml), [GUI version inheritance](../apps/gui/Cargo.toml), Cargo.lock, [Setup](../installer/dawsu.iss), [Product](PRODUCT.md), [Reporting Bugs](wiki/Reporting-Bugs.md) and the [bug report template](../.github/ISSUE_TEMPLATE/bug_report.yml). Investigate unrelated dependency changes. Move Unreleased entries in the [changelog](../CHANGELOG.md) under `## <semver> (<YYYY-MM-DD>)` and reset Unreleased to `Nothing yet.` Run `cargo test -p dawsu-updater --locked` for the [updater tests](../tests/crates/dawsu-updater/unit/tests.rs).
 
 ## Build the Windows candidate
 

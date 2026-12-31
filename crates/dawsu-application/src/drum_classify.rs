@@ -167,5 +167,5 @@ fn row_guid(n: u64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_classify.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_classify.rs"]
 mod tests;

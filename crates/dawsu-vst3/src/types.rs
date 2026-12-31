@@ -351,5 +351,5 @@ impl From<HostError> for Vst3Error {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/types.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/types.rs"]
 mod tests;

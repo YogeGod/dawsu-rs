@@ -224,5 +224,5 @@ pub fn hud_readout(mode: TransformMode, delta_v: f64, bounds: ValueBounds, suffi
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_transform.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/volume_transform.rs"]
 mod tests;

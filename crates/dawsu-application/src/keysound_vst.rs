@@ -669,5 +669,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/keysound_vst.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/keysound_vst.rs"]
 mod tests;

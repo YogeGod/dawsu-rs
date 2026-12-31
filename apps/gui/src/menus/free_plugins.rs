@@ -148,5 +148,5 @@ pub fn show(ctx: &egui::Context, app: &mut Application) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/menus/free_plugins.rs"]
+#[path = "../../../../tests/apps/gui/unit/menus/free_plugins.rs"]
 mod tests;

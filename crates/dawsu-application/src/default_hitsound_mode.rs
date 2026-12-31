@@ -124,5 +124,5 @@ impl crate::drum_view::DrumView {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/default_hitsound_mode.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/default_hitsound_mode.rs"]
 mod tests;

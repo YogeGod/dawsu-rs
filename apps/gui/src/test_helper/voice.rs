@@ -31,5 +31,5 @@ impl Line {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/voice.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/voice.rs"]
 mod tests;

@@ -490,10 +490,10 @@ impl Default for Recorder {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/recorder_fake.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/recorder_fake.rs"]
 pub(crate) mod fake;
 
 #[cfg(test)]
 #[cfg(feature = "test-helper")]
-#[path = "../../tests/unit/test_helper/recorder/tests.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/recorder/tests.rs"]
 mod tests;

@@ -164,5 +164,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/skin_only.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/skin_only.rs"]
 mod tests;

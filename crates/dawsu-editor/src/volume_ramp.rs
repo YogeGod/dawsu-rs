@@ -38,5 +38,5 @@ pub fn ramp<K: Clone>(items: &[(f64, K)], start: (f64, i32), end: (f64, i32), sh
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_ramp.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/volume_ramp.rs"]
 mod tests;

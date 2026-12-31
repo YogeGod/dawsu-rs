@@ -266,5 +266,5 @@ impl crate::Application {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/live_sync/diagnostics.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/live_sync/diagnostics.rs"]
 mod tests;

@@ -625,10 +625,10 @@ pub fn paste_status(report: dawsu_editor_composer::PasteReport) -> Option<String
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/presentation_modding_timestamp_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/presentation_modding_timestamp_tests.rs"]
 mod modding_timestamp_tests;
 
 /// T2/T4 (build 3 findings 73, 40): a user never sees fewer hits than the map has.
 #[cfg(test)]
-#[path = "../tests/unit/presentation_hidden_hits_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/presentation_hidden_hits_tests.rs"]
 mod hidden_hits_tests;

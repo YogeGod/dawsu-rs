@@ -290,5 +290,5 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/waveform.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/waveform.rs"]
 mod tests;

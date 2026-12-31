@@ -675,5 +675,5 @@ impl LegacyPreferences {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/preferences.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/preferences.rs"]
 mod tests;

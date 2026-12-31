@@ -196,5 +196,5 @@ fn list(ui: &mut egui::Ui, own: &Own) -> Option<Ask> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/own.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/own.rs"]
 mod tests;

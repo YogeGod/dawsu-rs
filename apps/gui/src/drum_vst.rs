@@ -329,5 +329,5 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_vst.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_vst.rs"]
 mod tests;

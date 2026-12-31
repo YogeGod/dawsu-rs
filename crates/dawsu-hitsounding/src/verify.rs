@@ -335,5 +335,5 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/verify.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/verify.rs"]
 mod tests;

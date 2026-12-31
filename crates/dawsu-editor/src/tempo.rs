@@ -274,5 +274,5 @@ fn closest_object(objects: &[SongTime], time: SongTime) -> Option<SongTime> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/tempo.rs"]
+#[path = "../../../tests/crates/dawsu-editor/unit/tempo.rs"]
 mod tests;

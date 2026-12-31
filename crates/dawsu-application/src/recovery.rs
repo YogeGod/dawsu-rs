@@ -6,7 +6,7 @@ mod listed;
 mod offers;
 mod read;
 #[cfg(test)]
-#[path = "../tests/unit/recovery/sample_rate_tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/recovery/sample_rate_tests.rs"]
 mod sample_rate_tests;
 mod write;
 
@@ -791,5 +791,5 @@ impl WorkingHits {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/recovery.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/recovery.rs"]
 mod tests;

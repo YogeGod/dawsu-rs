@@ -482,5 +482,5 @@ fn sidecar_binary_names() -> &'static [&'static str] {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/manager.rs"]
+#[path = "../../../tests/crates/dawsu-vst3/unit/manager.rs"]
 mod tests;

@@ -316,5 +316,5 @@ pub fn collect_editor_chords(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/input.rs"]
+#[path = "../../../tests/apps/gui/unit/input.rs"]
 mod tests;

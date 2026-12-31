@@ -46,5 +46,5 @@ pub fn difficulty_range(name: &str) -> Option<Range<usize>> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/path.rs"]
+#[path = "../../../tests/crates/dawsu-foundation/unit/path.rs"]
 mod tests;

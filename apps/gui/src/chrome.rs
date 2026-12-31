@@ -653,5 +653,5 @@ pub fn switch_text(ui: &mut egui::Ui, on: &mut bool, label: egui::RichText, enab
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/chrome.rs"]
+#[path = "../../../tests/apps/gui/unit/chrome.rs"]
 mod tests;

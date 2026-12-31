@@ -306,5 +306,5 @@ pub fn show_pack_dialog(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_setup_presets.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_setup_presets.rs"]
 mod tests;

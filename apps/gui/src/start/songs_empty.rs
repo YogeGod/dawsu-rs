@@ -98,5 +98,5 @@ pub(super) fn choose_songs_folder(app: &mut Application) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/start/songs_empty.rs"]
+#[path = "../../../../tests/apps/gui/unit/start/songs_empty.rs"]
 mod tests;

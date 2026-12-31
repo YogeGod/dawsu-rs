@@ -559,5 +559,5 @@ fn sha1(bytes: &[u8]) -> [u8; 20] {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/ws_client.rs"]
+#[path = "../../../tests/crates/dawsu-live-sync/unit/ws_client.rs"]
 mod tests;

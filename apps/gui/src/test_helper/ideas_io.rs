@@ -147,5 +147,5 @@ fn crop(image: &ColorImage, pixels_per_point: f32, box_points: WireRect) -> Resu
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/ideas_io.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/ideas_io.rs"]
 mod tests;

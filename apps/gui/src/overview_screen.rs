@@ -454,5 +454,5 @@ fn openable(row: &DiffSummary) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/overview_screen.rs"]
+#[path = "../../../tests/apps/gui/unit/overview_screen.rs"]
 mod tests;

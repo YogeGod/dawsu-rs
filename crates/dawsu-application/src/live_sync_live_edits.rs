@@ -644,5 +644,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/live_sync_live_edits.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/live_sync_live_edits.rs"]
 pub(crate) mod tests;

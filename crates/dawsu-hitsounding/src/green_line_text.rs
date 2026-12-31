@@ -35,5 +35,5 @@ pub(crate) fn time_text(ms: f64) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/green_line_text.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/green_line_text.rs"]
 mod tests;

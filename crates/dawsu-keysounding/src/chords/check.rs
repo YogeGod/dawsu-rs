@@ -111,5 +111,5 @@ fn nearest_within(times: &[f64], ms: f64, tol: f64) -> Option<f64> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/chords/check.rs"]
+#[path = "../../../../tests/crates/dawsu-keysounding/unit/chords/check.rs"]
 mod tests;

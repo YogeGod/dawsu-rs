@@ -43,5 +43,5 @@ impl super::Mixer {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cycle.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/cycle.rs"]
 mod tests;

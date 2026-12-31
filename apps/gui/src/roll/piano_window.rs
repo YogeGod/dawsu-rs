@@ -372,5 +372,5 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/roll/piano_window.rs"]
+#[path = "../../../../tests/apps/gui/unit/roll/piano_window.rs"]
 mod tests;

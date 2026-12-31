@@ -4,7 +4,7 @@ Use the [GUI harness](../../apps/gui/AGENTS.md) for editor workflows and [dawsu-
 
 ## Exercise a workflow
 
-Register the test module in [smoke_tests/mod.rs](../../apps/gui/tests/unit/smoke_tests/mod.rs). Import the shared helpers with `use super::*;`. See the [architecture tests](../../tests/architecture/architecture.rs) for file limits.
+Register the test module in [smoke_tests/mod.rs](../../tests/apps/gui/unit/smoke_tests/mod.rs). Import the shared helpers with `use super::*;`. See the [architecture tests](../../tests/architecture/architecture.rs) for file limits.
 
 1. Create a fresh `Scratch::new("slug")` and use `build_harness(&scratch)`. For narrow layouts use `build_harness_with_size(&scratch, CRAMPED_SIZE)`.
 2. Use `copy_fixture_map` or `copy_synthetic_multi_diff`. Choose `open_copied_map` for the editor or `open_copied_map_to_overview` for the default landing screen.
@@ -22,13 +22,13 @@ cargo test -p dawsu-native --lib --locked smoke_tests::
 
 ## Retake documentation screenshots
 
-The [capture tests](../../apps/gui/tests/unit/smoke_tests/zz_screenshot_capture.rs) overwrite PNGs in [docs/screenshots](../screenshots/) without comparing pixels. Check for local edits first. Set `DAWSU_SHOTS=1` only for this command. Without it, the tests return successfully without writing anything.
+The [capture tests](../../tests/apps/gui/unit/smoke_tests/zz_screenshot_capture.rs) overwrite PNGs in [docs/screenshots](../screenshots/) without comparing pixels. Check for local edits first. Set `DAWSU_SHOTS=1` only for this command. Without it, the tests return successfully without writing anything.
 
 ```
 cargo test -p dawsu-native --lib --locked zz_screenshot_capture -- --ignored --nocapture
 ```
 
-- Run one capture at a time across checkouts. The [shared harness](../../apps/gui/tests/unit/mockups/harness.rs) reuses a data directory and its lock is process-local. If that directory already exists without `.dawsu-shots-harness`, stop. Never add the marker yourself.
+- Run one capture at a time across checkouts. The [shared harness](../../tests/apps/gui/unit/mockups/harness.rs) reuses a data directory and its lock is process-local. If that directory already exists without `.dawsu-shots-harness`, stop. Never add the marker yourself.
 - The song list also requires `DAWSU_SHOTS_SONGS` pointing to copied songs. Leave it unset to preserve that image. Keep generated `readme/*.png` and `sample-editor.png` out of commits. The README uses live captures.
 - Check the printed `saved` paths and dimensions against the capture constants. Inspect each new PNG for clipping, overlap and private paths. “Audio unavailable” is expected without an audio device or VST3 scan.
 

@@ -684,5 +684,5 @@ pub fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time: f64) 
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_save_io/load_open_audit_tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_save_io/load_open_audit_tests.rs"]
 mod open_audit_tests;

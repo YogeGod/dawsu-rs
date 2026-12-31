@@ -123,5 +123,5 @@ fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pi
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/workspace_preset.rs"]
+#[path = "../../../tests/apps/gui/unit/workspace_preset.rs"]
 mod tests;

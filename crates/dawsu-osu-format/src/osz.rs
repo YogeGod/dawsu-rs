@@ -400,5 +400,5 @@ fn write_zip(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osz.rs"]
+#[path = "../../../tests/crates/dawsu-osu-format/unit/osz.rs"]
 mod tests;

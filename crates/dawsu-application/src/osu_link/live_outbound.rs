@@ -403,5 +403,5 @@ fn shell_execute_open(uri: &str) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/osu_link/live_outbound.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/osu_link/live_outbound.rs"]
 mod tests;

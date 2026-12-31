@@ -78,5 +78,5 @@ pub fn report_start_failure(err: &eframe::Error) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/gpu_memory.rs"]
+#[path = "../../../tests/apps/gui/unit/gpu_memory.rs"]
 mod tests;

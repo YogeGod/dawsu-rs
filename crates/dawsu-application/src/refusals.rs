@@ -127,5 +127,5 @@ pub(crate) fn snap(beats: u32, divisions: u32, error: SnapSpacingError) -> Strin
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/refusals.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/refusals.rs"]
 mod tests;

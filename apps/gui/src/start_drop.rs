@@ -64,5 +64,5 @@ pub fn paint_overlay(ctx: &egui::Context, busy: bool) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/start_drop.rs"]
+#[path = "../../../tests/apps/gui/unit/start_drop.rs"]
 mod tests;

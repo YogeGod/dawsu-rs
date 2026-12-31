@@ -55,5 +55,5 @@ fn legacy_from(override_path: Option<&Path>, local_app_data: Option<OsString>) -
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/data_folder.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/data_folder.rs"]
 mod tests;

@@ -217,5 +217,5 @@ impl Recorder {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/recording/tests.rs"]
+#[path = "../../../tests/crates/dawsu-test-helper/unit/recording/tests.rs"]
 pub(crate) mod tests;

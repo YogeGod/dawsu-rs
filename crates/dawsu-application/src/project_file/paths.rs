@@ -289,5 +289,5 @@ pub(crate) fn keysounds_lack_files(bytes: &[u8]) -> Result<bool, String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/project_file/paths.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/project_file/paths.rs"]
 mod tests;

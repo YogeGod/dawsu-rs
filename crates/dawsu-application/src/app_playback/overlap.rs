@@ -172,5 +172,5 @@ pub fn measure_test_loop(samples: Vec<f32>, rate: u32, left: f64, right: f64) ->
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/app_playback/overlap/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/app_playback/overlap/tests.rs"]
 mod tests;

@@ -527,5 +527,5 @@ pub fn compute_update_prompts(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/library.rs"]
+#[path = "../../../tests/crates/dawsu-sound-sets/unit/library.rs"]
 pub(crate) mod tests;

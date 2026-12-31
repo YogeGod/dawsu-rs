@@ -82,5 +82,5 @@ fn place_x(hitsounds: &Hitsounds, place: Place) -> f32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/cues.rs"]
+#[path = "../../../tests/crates/dawsu-hitsounding/unit/cues.rs"]
 mod tests;

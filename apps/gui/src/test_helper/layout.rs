@@ -44,5 +44,5 @@ pub(crate) fn save(root: &Path, layout: &Layout) -> Result<(), String> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/layout.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/layout.rs"]
 mod tests;

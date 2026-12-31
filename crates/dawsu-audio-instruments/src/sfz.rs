@@ -728,5 +728,5 @@ pub(crate) fn mix_voice_into_stereo(out_stereo: &mut [f32], out_rate: u32, clip:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sfz.rs"]
+#[path = "../../../tests/crates/dawsu-audio-instruments/unit/sfz.rs"]
 mod tests;

@@ -77,4 +77,4 @@ impl Routes {
 }
 
 #[cfg(test)]
-include!("../../tests/unit/midi_record/routing.rs");
+include!("../../../../tests/crates/dawsu-application/unit/midi_record/routing.rs");

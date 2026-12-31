@@ -55,5 +55,5 @@ fn rest<T>(section: &str, lines: &Lines, held: Vec<Option<T>>, parse: fn(LineId,
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/file/with_pamuso/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-osu-format/unit/file/with_pamuso/tests.rs"]
 mod tests;

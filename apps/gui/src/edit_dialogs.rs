@@ -189,5 +189,5 @@ impl EditDialog {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/edit_dialogs.rs"]
+#[path = "../../../tests/apps/gui/unit/edit_dialogs.rs"]
 mod tests;

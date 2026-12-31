@@ -198,5 +198,5 @@ pub(super) fn match_moments(source_times: &[f64], target_times: &[f64], leniency
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/copy/matching.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/copy/matching.rs"]
 mod tests;

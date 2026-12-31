@@ -587,5 +587,5 @@ impl Helper {
 
 #[cfg(test)]
 #[cfg(feature = "test-helper")]
-#[path = "../../tests/unit/test_helper/tests.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/tests.rs"]
 mod tests;

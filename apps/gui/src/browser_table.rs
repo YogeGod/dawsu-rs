@@ -734,5 +734,5 @@ fn sample_table_row(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/browser_table.rs"]
+#[path = "../../../tests/apps/gui/unit/browser_table.rs"]
 mod tests;

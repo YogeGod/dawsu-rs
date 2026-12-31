@@ -678,5 +678,5 @@ pub(crate) fn select_across_drum_groups(composer: &mut Composer, rows: &[usize],
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_editing.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/drum_editing.rs"]
 mod tests;

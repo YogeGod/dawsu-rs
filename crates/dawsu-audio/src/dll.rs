@@ -247,5 +247,5 @@ impl ClockSnapshotSlot {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/dll.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/dll.rs"]
 mod tests;

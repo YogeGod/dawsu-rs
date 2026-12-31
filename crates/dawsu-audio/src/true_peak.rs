@@ -120,5 +120,5 @@ fn oversampled_peak(samples: &[f32], channels: usize, start_frame: usize, end_fr
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/true_peak.rs"]
+#[path = "../../../tests/crates/dawsu-audio/unit/true_peak.rs"]
 mod tests;

@@ -343,5 +343,5 @@ pub fn compact_toggle_chip(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/inspector_chrome.rs"]
+#[path = "../../../tests/apps/gui/unit/inspector_chrome.rs"]
 mod tests;

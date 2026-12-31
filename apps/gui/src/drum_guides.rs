@@ -224,5 +224,5 @@ pub(super) fn sync_stem(app: &dawsu_application::Application, painter: &Painter,
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/drum_guides.rs"]
+#[path = "../../../tests/apps/gui/unit/drum_guides.rs"]
 mod tests;

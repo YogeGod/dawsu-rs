@@ -96,4 +96,4 @@ private conversations. The server takes nothing from them but the kind of step a
 
 ## Test
 
-`node --test "tools/code-map/*.test.mjs"` (under a minute; not part of `tools/verify-handoff.mjs` or GitHub's checks)
+`node --test tests/tools/code-map/activity.test.mjs tests/tools/code-map/server.test.mjs` (under a minute; not part of `tools/verify-handoff.mjs` or GitHub's checks)

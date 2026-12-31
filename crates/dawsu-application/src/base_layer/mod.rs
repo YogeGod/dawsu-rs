@@ -9,10 +9,10 @@ mod rules;
 mod scan;
 mod store;
 #[cfg(test)]
-#[path = "../../tests/unit/base_layer/tests.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/base_layer/tests.rs"]
 mod tests;
 #[cfg(test)]
-#[path = "../../tests/unit/base_layer/tests_m3.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/base_layer/tests_m3.rs"]
 mod tests_m3;
 mod track;
 

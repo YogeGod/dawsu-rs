@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-editor"
 version.workspace = true
 edition.workspace = true
@@ -9,3 +10,27 @@ publish.workspace = true
 # The module map allows dawsu-foundation only: no domain module, engine, use case or UI toolkit.
 [dependencies]
 dawsu-foundation = { path = "../dawsu-foundation" }
+
+[[test]]
+name = "architecture"
+path = "../../tests/crates/dawsu-editor/architecture.rs"
+
+[[test]]
+name = "commands"
+path = "../../tests/crates/dawsu-editor/commands.rs"
+
+[[test]]
+name = "history"
+path = "../../tests/crates/dawsu-editor/history.rs"
+
+[[test]]
+name = "selection_clipboard"
+path = "../../tests/crates/dawsu-editor/selection_clipboard.rs"
+
+[[test]]
+name = "timeline"
+path = "../../tests/crates/dawsu-editor/timeline.rs"
+
+[[test]]
+name = "tools"
+path = "../../tests/crates/dawsu-editor/tools.rs"

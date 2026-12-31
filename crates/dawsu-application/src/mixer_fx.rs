@@ -293,5 +293,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/mixer_fx.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/mixer_fx.rs"]
 pub(crate) mod tests;

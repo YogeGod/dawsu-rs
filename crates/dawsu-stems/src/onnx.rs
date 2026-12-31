@@ -77,5 +77,5 @@ pub fn run_htdemucs_onnx(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/onnx.rs"]
+#[path = "../../../tests/crates/dawsu-stems/unit/onnx.rs"]
 mod tests;

@@ -598,5 +598,5 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/inspector.rs"]
+#[path = "../../../tests/apps/gui/unit/inspector.rs"]
 pub(crate) mod tests;

@@ -26,7 +26,7 @@
 //      it: the fix changes the code, so they would have to run again anyway.
 //      A green run on a clean tree is noted in the shared .git folder. The next --auto run on a later
 //      commit of the branch checks only what changed since then.
-//   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
+//   4c. node --test tests/tools/verify-handoff.test.mjs and node --test tests/tools/mv-oracle/oracle.test.mjs
 //       (they run next to the cargo steps)
 //       (skipped with --ui-only only: the first file runs this script with --ui-only)
 //   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
@@ -60,7 +60,8 @@ export function isRustAffectingPath(filePath) {
   if (normalized.startsWith(".cargo/")) return true;
   if (
     // Tests read or embed all kinds of files here: icons, sounds, CSV cases, the VST3 host source.
-    (/^(?:crates|apps|native|tests\/ui-workbench)\//.test(normalized) && !normalized.endsWith(".md")) ||
+    (/^(?:crates|apps|native|tests\/(?:apps|crates|native|ui-workbench))\//.test(normalized) && !normalized.endsWith(".md")) ||
+    normalized.startsWith("tests/crates/dawsu-test-helper/fixtures/run-logs/") ||
     normalized === MOCKUP_TEMPLATE ||
     normalized.startsWith("assets/osu-defaults-cc-by-nc/") ||
     isReleaseFile(normalized) ||
@@ -114,7 +115,7 @@ const EDITOR_BUILD = {
 };
 
 // The tool tests (step 4c), run with `node --test <file>` from the repo root.
-export const NODE_TEST_FILES = ["tools/verify-handoff.test.mjs", "tools/mv-oracle/oracle.test.mjs"];
+export const NODE_TEST_FILES = ["tests/tools/verify-handoff.test.mjs", "tests/tools/mv-oracle/oracle.test.mjs"];
 
 export function nodeTestLabel(file) {
   return `Node tests (node --test ${file})`;
@@ -126,14 +127,15 @@ export function autoSkipsRustChecks(changedPaths) {
 }
 
 const packageDir = /^(?:(?:crates|apps)\/[^/]+|tests\/ui-workbench)(?=\/)/;
+const packageTest = /^tests\/((?:crates|apps)\/[^/]+)\//;
 const architectureTest = /^tests\/architecture\/[^/]+\.rs$/;
 
 // Test code only: a change here cannot break another crate.
 export function isTestOnlyPath(filePath) {
   const path = String(filePath).replaceAll("\\", "/");
-  if (architectureTest.test(path)) return true;
-  const dir = path.match(packageDir)?.[0];
-  return Boolean(dir) && path.startsWith(`${dir}/tests/`) && path.endsWith(".rs");
+  return path.endsWith(".rs") && (
+    architectureTest.test(path) || packageTest.test(path) || path.startsWith("tests/ui-workbench/unit/")
+  );
 }
 
 // The crates whose tests a change can break, or null for "test everything".
@@ -159,7 +161,8 @@ export function affectedPackages(changedPaths, packages) {
     const path = String(changed).replaceAll("\\", "/");
     // Embedded by dawsu-test-helper, which does not depend on the crate or folder they sit in.
     if (path === MOCKUP_TEMPLATE || path.startsWith("apps/gui/assets/fonts/")) return null;
-    const dir = path.match(packageDir)?.[0];
+    const testDir = path.match(packageTest)?.[1];
+    const dir = testDir ?? path.match(packageDir)?.[0];
     // The updater's tests read dawsu.iss as well.
     if (architectureTest.test(path) || (isReleaseFile(path) && path !== "installer/dawsu.iss")) {
       affected.add("dawsu-test-support");
@@ -171,7 +174,7 @@ export function affectedPackages(changedPaths, packages) {
     }
     const name = byDir.get(dir);
     if (!name || /\/(?:Cargo\.toml|build\.rs)$/.test(path)) return null;
-    if (path.endsWith(".md") || isTestOnlyPath(path)) affected.add(name);
+    if (testDir || path.endsWith(".md") || isTestOnlyPath(path)) affected.add(name);
     else addWithUsers(name);
   }
   if (affected.size === 0) return null;
@@ -183,8 +186,9 @@ export function affectedPackages(changedPaths, packages) {
 export function touchesTestHelper(changedPaths, readText) {
   return changedPaths.some(changed => {
     const path = String(changed).replaceAll("\\", "/");
-    if (path.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
-    return /^(?:apps\/gui|crates\/dawsu-application)\/.*\.rs$/.test(path) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
+    const ownerPath = path.replace(/^tests\//, "");
+    if (ownerPath.startsWith("crates/dawsu-test-helper/") || path.includes("/test_helper")) return true;
+    return /^(?:apps\/gui|crates\/dawsu-application)\/.*\.rs$/.test(ownerPath) && /(?:test|beta)-helper|HelperPreferences/.test(readText(path));
   });
 }
 
@@ -552,7 +556,7 @@ async function main() {
     }
   }
 
-  // 1b. The format check. Never with --ui-only: tools/verify-handoff.test.mjs runs this script with
+  // 1b. The format check. Never with --ui-only: tests/tools/verify-handoff.test.mjs runs this script with
   // --ui-only and expects a pass whatever the formatting of the tree.
   if (opts.uiOnly) {
     section(FMT_CHECK.label);
@@ -563,7 +567,7 @@ async function main() {
   }
 
   // 4c. The tool tests start here and run next to the cargo steps; their results come after them.
-  // Never with --ui-only: tools/verify-handoff.test.mjs runs this script with --ui-only, so running
+  // Never with --ui-only: tests/tools/verify-handoff.test.mjs runs this script with --ui-only, so running
   // them there would start this script again without end.
   const nodeSkip = opts.uiOnly ? "--ui-only passed" : alreadyPassed ? "this commit already passed" : "";
   const nodeTests = nodeSkip ? [] : NODE_TEST_FILES.map(startNodeTest);
@@ -601,12 +605,12 @@ async function main() {
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
-  // via egui_kittest (apps/gui/tests/unit/smoke_tests/); OS window/audio/picker flows use the
+  // via egui_kittest (tests/apps/gui/unit/smoke_tests/); OS window/audio/picker flows use the
   // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/gui/tests/unit/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (tests/apps/gui/unit/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 
@@ -634,10 +638,10 @@ async function main() {
     const headCrates = countCratesAtRef("HEAD");
     const diskCrates = countCratesOnDisk();
     if (baseCrates !== null && headCrates !== null && baseCrates !== headCrates) {
-      notes.push(`[crates/ count changed] ${baseRef}: ${baseCrates} -> HEAD: ${headCrates} (verify any new crate includes AGENTS.md and tests/architecture.rs)`);
+      notes.push(`[crates/ count changed] ${baseRef}: ${baseCrates} -> HEAD: ${headCrates} (check the crate's AGENTS.md and tests/crates/<crate>/architecture.rs)`);
     }
     if (headCrates !== null && diskCrates !== headCrates) {
-      notes.push(`[crates/ count changed in working tree] HEAD: ${headCrates} -> disk: ${diskCrates} (verify any new crate includes AGENTS.md and tests/architecture.rs)`);
+      notes.push(`[crates/ count changed in working tree] HEAD: ${headCrates} -> disk: ${diskCrates} (check the crate's AGENTS.md and tests/crates/<crate>/architecture.rs)`);
     }
   }
 

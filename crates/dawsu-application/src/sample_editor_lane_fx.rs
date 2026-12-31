@@ -149,5 +149,5 @@ impl Application {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/sample_editor_lane_fx.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/sample_editor_lane_fx.rs"]
 mod tests;

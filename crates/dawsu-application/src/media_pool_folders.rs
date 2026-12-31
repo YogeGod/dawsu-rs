@@ -85,5 +85,5 @@ impl NewFolderJob {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/media_pool_folders.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/media_pool_folders.rs"]
 mod tests;

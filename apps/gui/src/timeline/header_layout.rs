@@ -342,5 +342,5 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/timeline/header_layout.rs"]
+#[path = "../../../../tests/apps/gui/unit/timeline/header_layout.rs"]
 mod tests;

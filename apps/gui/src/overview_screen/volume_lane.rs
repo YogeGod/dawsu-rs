@@ -374,5 +374,5 @@ pub(crate) fn retain(lanes: &mut LaneState, exists: impl Fn(&Path) -> bool) {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/overview_screen/volume_lane.rs"]
+#[path = "../../../../tests/apps/gui/unit/overview_screen/volume_lane.rs"]
 mod tests;

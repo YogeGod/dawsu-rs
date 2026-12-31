@@ -612,5 +612,5 @@ pub fn from_keysound_notes(notes: &[crate::keysounds::Note], roll: &crate::roll:
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/volume_handles.rs"]
+#[path = "../../../tests/apps/gui/unit/volume_handles.rs"]
 mod tests;

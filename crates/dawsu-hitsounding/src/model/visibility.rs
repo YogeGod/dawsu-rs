@@ -99,5 +99,5 @@ impl Hitsounds {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/model/visibility.rs"]
+#[path = "../../../../tests/crates/dawsu-hitsounding/unit/model/visibility.rs"]
 mod tests;

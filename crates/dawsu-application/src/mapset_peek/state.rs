@@ -76,5 +76,5 @@ pub fn map_progress(rows: &[DiffSummary]) -> MapProgress {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/mapset_peek/state.rs"]
+#[path = "../../../../tests/crates/dawsu-application/unit/mapset_peek/state.rs"]
 mod tests;

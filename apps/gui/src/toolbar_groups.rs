@@ -176,5 +176,5 @@ fn save(ctx: &egui::Context) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/toolbar_groups.rs"]
+#[path = "../../../tests/apps/gui/unit/toolbar_groups.rs"]
 mod tests;

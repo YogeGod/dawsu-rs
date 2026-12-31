@@ -128,5 +128,5 @@ fn status_text(build: &str, error: Option<&str>) -> String {
 
 #[cfg(test)]
 #[cfg(feature = "test-helper")]
-#[path = "../../tests/unit/test_helper/profile.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/profile.rs"]
 mod tests;

@@ -154,5 +154,5 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/slider_export.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/slider_export.rs"]
 mod tests;

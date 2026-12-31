@@ -17,7 +17,7 @@ mod song_data;
 pub use song_data::{Song, object_line_times, song};
 mod song_row;
 #[cfg(test)]
-#[path = "../tests/unit/timeline/ux_smoke.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline/ux_smoke.rs"]
 mod ux_smoke;
 mod velocity_hints;
 mod view_default;
@@ -600,5 +600,5 @@ pub fn show(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/timeline.rs"]
+#[path = "../../../tests/apps/gui/unit/timeline.rs"]
 pub(crate) mod tests;

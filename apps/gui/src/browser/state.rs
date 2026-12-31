@@ -654,4 +654,4 @@ fn build_location_entries(
 }
 
 #[cfg(test)]
-include!("../../tests/unit/browser/state.rs");
+include!("../../../../tests/apps/gui/unit/browser/state.rs");

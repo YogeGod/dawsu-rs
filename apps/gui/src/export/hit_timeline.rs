@@ -543,5 +543,5 @@ fn bottom_bar(ui: &mut egui::Ui, bar: Rect, timeline: &HitTimeline, look: &mut L
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/export/hit_timeline_tests.rs"]
+#[path = "../../../../tests/apps/gui/unit/export/hit_timeline_tests.rs"]
 mod tests;

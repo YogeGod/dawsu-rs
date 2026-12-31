@@ -320,5 +320,5 @@ impl Application {
     }
 }
 #[cfg(test)]
-#[path = "../tests/unit/hit_tail/tests.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/hit_tail/tests.rs"]
 mod tests;

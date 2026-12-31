@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "dawsu-application"
 version.workspace = true
 edition.workspace = true
@@ -43,7 +44,7 @@ dawsu-vst3 = { path = "../dawsu-vst3", features = ["mock-host"] }
 # `--workspace` and `-p dawsu-application -p dawsu-native`. The editor already turns these on; named
 # here, a test build of this crate alone uses the same copies. No shipped build sees them. When
 # "a test run of the big crates uses the builds of the whole workspace" fails
-# (tools/verify-handoff.test.mjs), it prints what to change here.
+# (tests/tools/verify-handoff.test.mjs), it prints what to change here.
 # libloading and unicode-ident have no features. Named here, they get the same debug info as in the
 # workspace build; they can go once the root Cargo.toml has `[profile.dev.build-override] debug = false`.
 [target.'cfg(windows)'.dev-dependencies]
@@ -88,3 +89,11 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[[test]]
+name = "data_folder_override"
+path = "../../tests/crates/dawsu-application/data_folder_override.rs"
+
+[[test]]
+name = "it"
+path = "../../tests/crates/dawsu-application/it/main.rs"

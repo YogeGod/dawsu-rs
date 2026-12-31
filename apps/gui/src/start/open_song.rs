@@ -422,5 +422,5 @@ fn slot(ui: &mut egui::Ui, rect: Rect, song: &Open<'_>, sorted: &Sorted, timing:
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/start/open_song.rs"]
+#[path = "../../../../tests/apps/gui/unit/start/open_song.rs"]
 mod tests;

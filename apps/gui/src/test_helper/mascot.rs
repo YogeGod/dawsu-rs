@@ -426,5 +426,5 @@ pub(crate) fn paint_thinking(painter: &egui::Painter, rect: egui::Rect, now: f64
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/test_helper/mascot.rs"]
+#[path = "../../../../tests/apps/gui/unit/test_helper/mascot.rs"]
 mod tests;

@@ -143,5 +143,5 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/revert.rs"]
+#[path = "../../../tests/apps/gui/unit/revert.rs"]
 mod tests;

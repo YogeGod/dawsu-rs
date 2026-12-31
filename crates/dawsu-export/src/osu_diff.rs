@@ -508,5 +508,5 @@ pub fn compute_osu_line_diff(old_bytes: &[u8], new_bytes: &[u8], max_entries: us
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/osu_diff.rs"]
+#[path = "../../../tests/crates/dawsu-export/unit/osu_diff.rs"]
 mod tests;

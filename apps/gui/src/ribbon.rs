@@ -597,5 +597,5 @@ pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, r
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/ribbon.rs"]
+#[path = "../../../tests/apps/gui/unit/ribbon.rs"]
 mod tests;

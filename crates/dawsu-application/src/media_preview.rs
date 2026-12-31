@@ -430,5 +430,5 @@ fn decode_preview_background(path: &Path, generation: u64, cancel: &AtomicBool) 
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/media_preview.rs"]
+#[path = "../../../tests/crates/dawsu-application/unit/media_preview.rs"]
 mod tests;
