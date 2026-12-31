@@ -355,6 +355,7 @@ fn standalone_test_files_respect_loc_cap_and_ratchet() {
     assert!(values.contains_key("tests/apps/gui/architecture.rs"));
     assert!(values.contains_key("tests/crates/dawsu-application/it/main.rs"));
     assert!(values.contains_key("tests/crates/dawsu-test-support/unit/rust_source.rs"));
+    assert!(values.contains_key("tests/native/vst3-host/host.rs"));
     assert!(values.contains_key("tests/ui-workbench/unit/fixtures.rs"));
     assert!(!values.contains_key("tests/ui-workbench/src/main.rs"));
     let failures = ratchet_failures("standalone test file LOC (split the file)", &values, &[], MAX_TEST_FILE_LOC, LEGACY_HOTFIX_MARGIN);

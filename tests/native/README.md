@@ -1,5 +1,5 @@
 # Native tests
 
-There are currently no automated tests for the native components. Put future tests in `tests/native/<component>/`, matching the directory under `native/`. For example, C++ tests for the [VST3 host](../../native/vst3-host/AGENTS.md) belong in `tests/native/vst3-host/`.
+Mirror each component under `tests/native/<component>/`. The [VST3 host checks](vst3-host/host.rs) read [host.cpp](../../native/vst3-host/host.cpp). The Rust client includes them in its existing [test module](../crates/dawsu-audio-instruments/unit/host.rs) so they can compare the private protocol constants.
 
-Keep Rust tests for the host client with [dawsu-audio-instruments](../crates/dawsu-audio-instruments/).
+Run those checks with `cargo test -p dawsu-audio-instruments --locked host_cpp_`. Keep tests of the client itself with [dawsu-audio-instruments](../crates/dawsu-audio-instruments/).

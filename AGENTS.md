@@ -45,7 +45,7 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
   ```
 
 - Register each integration test target with an explicit `[[test]]` entry in the owning `Cargo.toml`, using a manifest-relative `path`. Cargo does not discover these targets outside the package.
-- Keep shared architecture checks in `tests/architecture/` and shared fixtures in `tests/fixtures/`. Put tool tests under `tests/tools/` and future native tests under [tests/native/](tests/native/README.md).
+- Keep shared architecture checks in `tests/architecture/` and shared fixtures in `tests/fixtures/`. Mirror tools under `tests/tools/` and native components under [tests/native/](tests/native/README.md).
 - Preserve existing behaviour when refactoring.
 - When moving or renaming files, update imports, Cargo manifests, build scripts, CI workflows, documentation and architecture checks.
 - Move the corresponding `AGENTS.md` with its module and update its references.
