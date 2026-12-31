@@ -1,8 +1,8 @@
 use super::{export_lanes, load, recorded_pending, switch::Switch};
 use crate::app_state::Loaded;
 use crate::export::transaction::settle::Look;
-use crate::open_project::{Belongs, Choice, Found, OpenFailed};
-use crate::project_file::is_project_file;
+use crate::open_project::{Belongs, Choice, Found, OpenFailed, ProjectQuestion};
+use crate::project_file::{is_project_file, moved::is_same_path};
 use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, pending, recovery, refusals, safe_child, sweep};
 use dawsu_audio::AudioEngine;
 use std::path::{Path, PathBuf};
@@ -211,6 +211,11 @@ impl Application {
         let here = self.project_place();
         let last_saves = self.save_export.last_saves.clone();
         let search = self.search_for_earlier_work(&source, preserve.as_ref());
+        // Only an open that the mapper asked for asks about unsaved work: no reload, Revert or restore.
+        let asks_about_copies = keep_settings && preserve.is_none() && matches!(source, OpenSource::Map(_) | OpenSource::MapBatch(_));
+        let own_copies: Vec<String> = self.recovery.autosave_id.iter().chain(&self.recovery.restored_recovery).cloned().collect();
+        // A copy that is still being written has no name yet, but it is of the open difficulty.
+        let copy_in_work = self.recovery.autosave_job.as_ref().and(self.doc_session.document.as_ref()).map(|d| d.path.clone());
         let legacy_root = here.roots.as_ref().and_then(|roots| roots.legacy.clone());
         let progress = JobProgress { label: "Opening the project…", unit: "files", current: Arc::new(Mutex::new(None)) };
         self.jobs.job_progress = Some(progress.clone());
@@ -298,11 +303,15 @@ impl Application {
                 };
                 let is_practice = crate::practice::is_practice_mapset_path(&found.map);
                 // Before anything reads or claims what dawsu! keeps for the map.
-                let moved = if !is_practice && found.recovery.is_none() && matches!(found.belongs, Belongs::Map) {
-                    search.run(&found.map, answer.as_ref())?
-                } else {
-                    Default::default()
-                };
+                let is_plain_map = !is_practice && found.recovery.is_none() && matches!(found.belongs, Belongs::Map);
+                let moved = if is_plain_map { search.run(&found.map, answer.as_ref())? } else { Default::default() };
+                if is_plain_map
+                    && asks_about_copies
+                    && !copy_in_work.is_some_and(|open| is_same_path(&open, &found.map))
+                    && let Some(copy) = recovery::newest_of_map(&data_root, &found.map, &own_copies)
+                {
+                    return Err(OpenFailed::Ask(ProjectQuestion::of_map(found.map, &copy)));
+                }
                 let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&found.map)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };

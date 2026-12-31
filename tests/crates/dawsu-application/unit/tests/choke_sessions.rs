@@ -69,6 +69,7 @@ fn choke_sessions_restore_baked_save_then_unsaved_removal_and_undo() {
     restored.close_document();
     let mut reopened = Application::headless_with_projects(scratch.path("data"));
     open(&mut reopened, map.clone());
+    drop_unsaved(&mut reopened);
     assert_eq!(current(&reopened), &rules);
     reopened.reload_from_disk();
     wait(&mut reopened);

@@ -1,7 +1,6 @@
 //! Serialize a checkpoint off the UI thread, including replacement file digests.
 use super::*;
 use dawsu_foundation::safe_write;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Serialize)]
 struct CheckpointDataRef<'a> {

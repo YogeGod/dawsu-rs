@@ -57,6 +57,22 @@ pub(crate) fn restorable_copies(data_root: &Path, mapset: &Path) -> Restorable {
     found
 }
 
+/// The newest copy of exactly this difficulty that can be restored, without those in `own`. `None`
+/// while another dawsu! window has the mapset open: the copy can be of that one.
+pub(crate) fn newest_of_map(data_root: &Path, map: &Path, own: &[String]) -> Option<RecoveryCopy> {
+    let map = map.canonicalize().ok()?;
+    let mapset = map.parent()?;
+    let mut copies = restorable_copies(data_root, mapset).readable;
+    copies.retain(|copy| copy.source() == map && !own.iter().any(|id| id == copy.id()));
+    if copies.is_empty() || crate::project_file::moved::is_open_elsewhere(data_root, mapset) {
+        return None;
+    }
+    let bytes = fs::read(&map).ok()?;
+    let (file, sha256) = (dawsu_osu_format::OsuFile::read(bytes.clone()).file, sha256_hex(&bytes));
+    copies.retain(|copy| copy.check_name(data_root, &map, &file, &sha256).is_ok());
+    copies.into_iter().max_by_key(RecoveryCopy::created_ms)
+}
+
 /// Reads listed copies. One removed since the listing, as a timed copy is after its successor is
 /// written, is skipped; any other read failure is an error that names the copy.
 pub(crate) fn read_listed_copies(paths: impl Iterator<Item = PathBuf>) -> Result<Vec<RecoveryCopy>, String> {

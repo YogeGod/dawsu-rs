@@ -14,7 +14,7 @@ pub(super) use read::read_copy;
 use read::{needs_v3, read_record};
 
 pub(super) use keysounds::{SavedKeysounds, UnsavedKeysounds};
-pub(super) use listed::{archive_copies, copies_of_others, copies_play, mapset_copies, restorable_copies};
+pub(super) use listed::{archive_copies, copies_of_others, copies_play, mapset_copies, newest_of_map, restorable_copies};
 pub(super) use offers::{KnownOffers, offers};
 
 use super::{Document, compile_snapshot};
@@ -33,7 +33,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const VERSION: u32 = 1;
@@ -570,8 +570,16 @@ impl RecoveryCopy {
         &self.offer.id
     }
 
+    pub(super) fn difficulty(&self) -> &str {
+        &self.offer.difficulty
+    }
+
     pub(super) fn created_ms(&self) -> u64 {
         self.offer.created_ms
+    }
+
+    pub(super) fn written(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(self.offer.created_ms)
     }
 
     /// The session of the copy saved the difficulty before it stopped.

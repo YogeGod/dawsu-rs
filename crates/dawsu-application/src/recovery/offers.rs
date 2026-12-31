@@ -2,7 +2,7 @@
 //! when its file changed.
 
 use super::*;
-use std::{collections::HashMap, time::SystemTime};
+use std::collections::HashMap;
 
 /// The offers read so far, by file, with the size and time the file had.
 #[derive(Default)]

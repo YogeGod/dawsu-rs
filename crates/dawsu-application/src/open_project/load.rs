@@ -16,13 +16,37 @@ use std::time::SystemTime;
 
 const OPEN_ELSEWHERE: &str = "This project is open in another dawsu! window.";
 
-/// Asked before a project opens that has work dawsu! never saved in its file.
+/// Asked before a project or a map opens that has work dawsu! never saved in its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectQuestion {
     pub file: PathBuf,
     /// When that work was last written.
     pub written: SystemTime,
-    pub(super) folder: PathBuf,
+    pub(super) work: Work,
+}
+
+/// Where the unsaved work is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Work {
+    /// The working folder of a project.
+    Folder(PathBuf),
+    /// The recovery copy of a map without a project.
+    Copy { id: String, difficulty: String },
+}
+
+impl ProjectQuestion {
+    pub(crate) fn of_map(map: PathBuf, copy: &recovery::RecoveryCopy) -> Self {
+        let work = Work::Copy { id: copy.id().to_owned(), difficulty: copy.difficulty().to_owned() };
+        Self { file: map, written: copy.written(), work }
+    }
+
+    /// The name of the difficulty, for a map without a project.
+    pub fn difficulty(&self) -> Option<&str> {
+        match &self.work {
+            Work::Folder(_) => None,
+            Work::Copy { difficulty, .. } => Some(difficulty),
+        }
+    }
 }
 
 /// What to do with work that is not in the file.
@@ -203,7 +227,7 @@ impl Here {
         match (earlier, &choice) {
             (Some(Earlier::Open), _) => return Err(OPEN_ELSEWHERE.into()),
             (Some(Earlier::Unsaved(folder, written)), Choice::Ask) => {
-                return Err(OpenFailed::Ask(ProjectQuestion { file: file.to_path_buf(), written, folder }));
+                return Err(OpenFailed::Ask(ProjectQuestion { file: file.to_path_buf(), written, work: Work::Folder(folder) }));
             }
             _ => {}
         }

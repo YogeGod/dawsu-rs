@@ -224,6 +224,7 @@ fn silent_normal_on_a_slider_start_saves_the_slider_volume_too() {
     assert_eq!(slider_volumes(&recovered(app)), (40, 40));
 
     let mut app = opened(&scratch, &path);
+    drop_unsaved(&mut app);
     assert_eq!((shown(&app), slider_volumes(&app)), (drawn, (40, 40)));
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -250,7 +251,9 @@ fn silent_normal_already_on_a_slider_start_lets_the_slider_take_another_volume()
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(app.output_problems().is_empty(), "nothing is left out of the difficulty");
     assert_eq!(slider_volumes(&recovered(app)), (80, 40));
-    assert_eq!(slider_volumes(&opened(&scratch, &path)), (80, 40));
+    let mut app = opened(&scratch, &path);
+    drop_unsaved(&mut app);
+    assert_eq!(slider_volumes(&app), (80, 40));
     assert_eq!(count(&osu_plays(&path), "drum-", "hitclap5"), 1);
 }
 

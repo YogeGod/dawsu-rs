@@ -243,6 +243,30 @@ fn work_that_was_never_saved_is_offered_with_a_question() {
     }
 }
 
+/// A map without a project asks in the same box, with the name of the difficulty.
+#[test]
+fn a_map_with_unsaved_work_asks_before_it_opens() {
+    let scratch = Scratch::new("kittest-map-question");
+    let (_, hard) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, hard.clone());
+    let app = &mut harness.state_mut().app;
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.autosave_recovery_now();
+    let version = app.document().unwrap().version().to_owned();
+    drop(harness);
+
+    let (mut harness, asks) = reopen(&scratch, hard);
+    assert!(asks);
+    assert!(says(&harness, "Continue your unsaved work?"));
+    assert!(says(&harness, &format!("[{version}] has work from just now that was never saved.")));
+    assert!(says(&harness, "Continue with it, or drop it and open the map as it was last saved."));
+    shoot(&mut harness, "map-unsaved-question");
+    harness.get_by_label("Continue").click();
+    step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
+    assert!(harness.state().app.has_dirty_keysounds());
+}
+
 #[test]
 fn a_dropped_project_file_opens() {
     let scratch = Scratch::new("kittest-project-drop");

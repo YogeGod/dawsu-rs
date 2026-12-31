@@ -10,6 +10,7 @@ mod tests;
 mod to_osu;
 
 pub use load::ProjectQuestion;
+use load::Work;
 pub(crate) use load::{Belongs, Choice, Found, Here, OpenFailed, SaveAs};
 pub(crate) use save::ProjectSave;
 pub use to_osu::ToOsu;
@@ -129,17 +130,32 @@ impl Application {
         self.doc_session.project_question.as_ref()
     }
 
-    /// `Some(true)` goes on with the unsaved work, `Some(false)` drops it and opens the file.
+    /// `Some(true)` goes on with the unsaved work, `Some(false)` drops it and opens the file. The
+    /// recovery copy of a map then goes to the archive.
     pub fn answer_project_question(&mut self, go_on: Option<bool>) {
         if self.is_mapset_busy() {
             return;
         }
-        let Some(ProjectQuestion { file, folder, .. }) = self.doc_session.project_question.take() else { return };
+        let Some(ProjectQuestion { file, work, .. }) = self.doc_session.project_question.take() else { return };
         self.bump_view_revision();
-        match go_on {
-            Some(true) => self.open_now(OpenSource::Project(file, Choice::Continue(folder))),
-            Some(false) => self.open_now(OpenSource::Project(file, Choice::Saved(folder))),
-            None => self.keep_project_work(),
+        let data = &self.shell.data_root;
+        let source = match (go_on, work) {
+            (None, _) => {
+                self.keep_project_work();
+                return;
+            }
+            (Some(true), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Continue(folder))),
+            (Some(false), Work::Folder(folder)) => Ok(OpenSource::Project(file, Choice::Saved(folder))),
+            (Some(true), Work::Copy { id, .. }) => recovery::pending_path(data, &id).map(OpenSource::Recovery),
+            // An older copy that also fits is asked about next.
+            (Some(false), Work::Copy { id, .. }) => recovery::archive(data, &id).map(|()| OpenSource::Map(file)),
+        };
+        match source {
+            Ok(source) => self.open_now(source),
+            Err(error) => {
+                self.keep_project_work();
+                self.shell.error = Some(error);
+            }
         }
     }
 
@@ -271,7 +287,8 @@ impl Application {
             OpenFailed::Error(error) => Some(error),
             // The open goes on after the answer, so what the mapper dropped for it stays dropped.
             OpenFailed::Ask(question) => {
-                self.shell.status = "This project has unsaved work.".into();
+                let what = if question.difficulty().is_some() { "difficulty" } else { "project" };
+                self.shell.status = format!("This {what} has unsaved work.");
                 self.doc_session.project_question = Some(question);
                 None
             }

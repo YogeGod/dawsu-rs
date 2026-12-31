@@ -76,6 +76,7 @@ fn the_old_sound_comes_back_and_the_map_opens_with_its_layers() {
     // Save is paused without the old sound, so the map asks as soon as it opens.
     let mut app = Application::headless_with_projects(desk.data.clone());
     open(&mut app, desk.map.clone());
+    drop_unsaved(&mut app);
     assert!(app.document().unwrap().project_save_block.is_some());
     assert_eq!(app.cut_off().map(|card| card.kind), Some(crate::CutOffKind::OnlySounds));
     app.put_back_cut_off();

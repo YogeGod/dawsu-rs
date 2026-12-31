@@ -540,15 +540,26 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         return true;
     }
     if let Some(question) = app.project_question() {
-        let name = question.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let age = question.written.elapsed().map_or_else(|_| "just now".to_owned(), age_text);
+        let (work, choice) = match question.difficulty() {
+            Some(name) => {
+                (format!("[{name}] has work from {age} that was never saved."), "Continue with it, or drop it and open the map as it was last saved.")
+            }
+            None => {
+                let name = question.file.file_name().unwrap_or_default().to_string_lossy();
+                (
+                    format!("{name} has work from {age} that was never saved in the file."),
+                    "Continue with it, or drop it and open the file as it was last saved.",
+                )
+            }
+        };
         match modal(
             ctx,
             "Continue your unsaved work?",
             |ui| {
-                ui.label(format!("{name} has work from {age} that was never saved in the file."));
+                ui.label(work);
                 ui.add_space(4.0);
-                ui.label("Continue with it, or drop it and open the file as it was last saved.");
+                ui.label(choice);
             },
             &["Cancel", "Drop it", "Continue"],
         ) {

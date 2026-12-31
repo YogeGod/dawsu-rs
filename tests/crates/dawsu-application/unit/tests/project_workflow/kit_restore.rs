@@ -50,7 +50,8 @@ fn failed_unused_kit_restore_preserves_the_project_until_reopen() {
         assert_eq!(fs::read(&project).unwrap(), settings);
         drop(broken);
         fs::write(&sample, &original).unwrap();
-        let restored = fresh();
+        let mut restored = fresh();
+        drop_unsaved(&mut restored);
         assert!(restored.document().unwrap().project_save_block.is_none());
         assert_eq!(restored.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
     }
