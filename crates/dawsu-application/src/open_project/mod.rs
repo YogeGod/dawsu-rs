@@ -138,6 +138,12 @@ impl Application {
         }
         let Some(ProjectQuestion { file, work, .. }) = self.doc_session.project_question.take() else { return };
         self.bump_view_revision();
+        // A plug-in or a render can have changed the open map while this waited, after `begin_open`
+        // looked. That is asked about first, and then this question comes again.
+        if go_on.is_some() && !self.recovery.drop_restored_recovery && self.asks_before_opening(&file) {
+            self.resume_open(file);
+            return;
+        }
         let data = &self.shell.data_root;
         let source = match (go_on, work) {
             (None, _) => {

@@ -895,3 +895,156 @@ fn a_copy_whose_replacement_sample_changed_on_disk_is_not_asked_about() {
     assert!(app.project_question().is_none() && app.document().is_some(), "unrestorable overwrite copy must not ask");
     assert_eq!(desk.copies().len(), 1, "start screen still keeps the card");
 }
+
+/// A plug-in that finishes loading, or drums that finish rendering, can change the open map while
+/// the box waits. That is asked about first, and then the box comes again.
+#[test]
+fn work_that_lands_while_the_box_waits_is_asked_about_first() {
+    for go_on in [true, false] {
+        let desk = Desk::new("keysound-ask-late-edit");
+        let other = desk.map.with_file_name("other.osu");
+        std::fs::write(&other, FIXTURE).unwrap();
+        let mut app = desk.window();
+        open(&mut app, other.clone());
+        hit(&mut app, 41);
+        crash(app);
+
+        let mut app = desk.open();
+        app.request_open(other.clone());
+        wait(&mut app);
+        assert!(app.project_question().is_some() && !app.is_dirty());
+        note(&mut app, 7000.0);
+        app.answer_project_question(Some(go_on));
+        wait(&mut app);
+        assert!(app.has_pending_open() && app.project_question().is_none(), "go on: {go_on}");
+        assert_eq!(notes(&app), [7000.0]);
+        assert_eq!(desk.copies().len(), 1, "the copy of the other map waits for its own answer");
+
+        save(&mut app);
+        assert!(app.project_question().is_some(), "saved, and the other map asks again");
+        answer(&mut app, go_on);
+        assert_eq!(volume(&app), if go_on { 41 } else { 100 });
+        drop(app);
+        assert_eq!(notes(&desk.open()), [7000.0]);
+    }
+}
+
+/// osu! saves the open map while the box of the next one waits. The watch on the file tells that only
+/// once, so it waits for the answer.
+#[test]
+fn a_save_in_osu_is_loaded_once_the_box_is_answered() {
+    let desk = Desk::new("keysound-ask-osu-save");
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.window();
+    open(&mut app, other.clone());
+    hit(&mut app, 41);
+    crash(app);
+
+    let mut app = desk.open();
+    app.request_open(other);
+    wait(&mut app);
+    app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    desk.add_circle_in_osu();
+    let is_as_on_disk = |app: &Application| app.document().unwrap().file.original_bytes() == std::fs::read(&desk.map).unwrap();
+    for _ in 0..10 {
+        app.poll();
+        assert!(app.project_question().is_some() && !app.is_busy(), "nothing loads behind the box");
+    }
+    assert!(!is_as_on_disk(&app));
+
+    app.answer_project_question(None);
+    until(&mut app, "the reload", |app| !app.is_busy() && is_as_on_disk(app));
+}
+
+/// Discard is for the open that was asked for. When that one does not happen, closing without an
+/// answer keeps the restored work, as it did before.
+#[test]
+fn an_open_that_does_not_happen_after_discard_keeps_the_restored_copy() {
+    for fails in [true, false] {
+        let desk = Desk::new("keysound-ask-discard-no-open");
+        let other = desk.map.with_file_name("other.osu");
+        if !fails {
+            std::fs::write(&other, FIXTURE).unwrap();
+            let mut app = desk.window();
+            open(&mut app, other.clone());
+            hit(&mut app, 41);
+            crash(app);
+        }
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        crash(app);
+        let mut app = asked(&desk);
+        answer(&mut app, true);
+        let copies = desk.copies();
+
+        app.request_open(other);
+        app.discard_and_open();
+        wait(&mut app);
+        assert_eq!((app.error().is_some(), app.project_question().is_some()), (fails, !fails));
+        app.answer_project_question(None);
+        assert_eq!(notes(&app), [1000.0]);
+        app.close_document();
+        assert_eq!(desk.copies(), copies, "fails: {fails}");
+    }
+}
+
+/// Reload from disk drops the hits and keeps the unsaved keysounds. Its timed copy is gone then, so
+/// the restored one is all that a crash leaves.
+#[test]
+fn a_reload_that_keeps_restored_keysounds_keeps_their_copy() {
+    let desk = Desk::new("keysound-ask-reload-keeps");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    app.reload_from_disk();
+    wait(&mut app);
+    assert_eq!((volume(&app), notes(&app)), (100, vec![1000.0]));
+    drop(app);
+
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+    assert_eq!(notes(&app), [1000.0]);
+    save(&mut app);
+    assert!(desk.copies().is_empty());
+}
+
+/// Restored work that went along to a new project is not asked about at the map again.
+#[test]
+fn restored_work_goes_along_to_a_new_project() {
+    let desk = Desk::new("keysound-ask-save-as");
+    let mut app = desk.open();
+    hit(&mut app, 63);
+    note(&mut app, 1000.0);
+    crash(app);
+    let mut app = asked(&desk);
+    answer(&mut app, true);
+
+    let taken = desk.scratch.path("Taken.dawsuhs");
+    std::fs::create_dir_all(&taken).unwrap();
+    app.save_project_as(taken);
+    wait(&mut app);
+    assert!(app.error().is_some() && app.project_file().is_none());
+    assert_eq!(desk.copies().len(), 1, "nothing was saved, so the copy stays");
+
+    app.set_error(None);
+    let project = desk.scratch.path("Song.dawsuhs");
+    app.save_project_as(project.clone());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.is_saving_project() || app.is_busy() {
+        assert!(Instant::now() < deadline, "{}", app.status());
+        app.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(app.error().is_none(), "{:?}", app.error());
+    drop(app);
+    let app = desk.open();
+    assert!(app.project_question().is_none() && notes(&app).is_empty());
+    drop(app);
+    let mut app = desk.window();
+    open(&mut app, project);
+    assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
+}
