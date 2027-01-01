@@ -71,36 +71,7 @@ fn assert_session_has_no_audio(app: &Application) {
 }
 
 #[test]
-fn a_import_through_load_keeps_samples_as_one_preset_and_none_in_the_session() {
-    let (scratch, map, mut app) = open_fixture("load");
-    let file = scratch.path("kit.dawsudrum");
-    write_fixture(&file, "My kit", two_audio(1));
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
-    drums.import_and_wait(&mut app, &map, &file, false).unwrap();
-    // `load` keeps the map per mapset; an edit writes it into the session file.
-    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Kick 2".into() }).unwrap();
-    assert_session_has_no_audio(&app);
-    let presets = list(app.data_root());
-    assert_eq!(presets.len(), 1);
-    assert_eq!(presets[0].name, "My kit");
-    assert_eq!(presets[0].slots, ["Skin|drum-hitnormal", "Skin|normal-hitclap"]);
-}
-
-#[test]
-fn b_import_into_library_keeps_samples_as_one_preset_and_none_in_the_session() {
-    let (scratch, map, mut app) = open_fixture("library");
-    let file = scratch.path("kit.dawsudrum");
-    write_fixture(&file, "My kit", two_audio(1));
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
-    drums.import_and_wait(&mut app, &map, &file, true).unwrap();
-    assert_session_has_no_audio(&app);
-    assert_eq!(list(app.data_root()).len(), 1);
-}
-
-#[test]
-fn c_read_preset_returns_the_samples_byte_for_byte() {
+fn saved_samples_are_read_back_byte_for_byte_and_broken_or_outside_files_are_refused() {
     let root = data_root("read");
     let audio = two_audio(7);
     let (id, created) = save_preset(&root, "Kit", &[], audio.clone()).unwrap();
@@ -112,22 +83,8 @@ fn c_read_preset_returns_the_samples_byte_for_byte() {
     assert!(delete_preset(&root, &id).unwrap());
     assert!(!delete_preset(&root, &id).unwrap());
     assert!(delete_preset(&root, "..\\..\\x").is_err());
-}
 
-#[test]
-fn d_a_file_without_audio_creates_no_preset() {
-    let scratch = Scratch::new("presets-no-audio");
-    let root = data_root("no-audio");
-    let file = scratch.path("kit.dawsudrum");
-    write_fixture(&file, "Plain", Vec::new());
-    let map = import_drum_file(&root, &file).unwrap();
-    assert_eq!(map.rows.len(), 2);
-    assert!(list(&root).is_empty());
-    assert!(!presets_dir(&root).exists());
-}
-
-#[test]
-fn e_a_corrupt_preset_file_is_skipped() {
+    // A broken file does not hide the good one.
     let root = data_root("corrupt");
     save_preset(&root, "Good", &[], two_audio(1)).unwrap();
     fs::write(presets_dir(&root).join(format!("{}.dawsudrum", guid(5))), "not json").unwrap();
@@ -156,15 +113,25 @@ fn f_a_128_character_map_name_imports() {
 }
 
 #[test]
-fn g_reimporting_the_same_file_creates_no_second_preset() {
+fn importing_a_drum_map_keeps_its_samples_as_one_preset_however_often_it_is_imported() {
     let (scratch, map, mut app) = open_fixture("reimport");
     let file = scratch.path("kit.dawsudrum");
     write_fixture(&file, "My kit", two_audio(1));
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     drums.import_and_wait(&mut app, &map, &file, true).unwrap();
+    assert_session_has_no_audio(&app);
+    assert_eq!(list(app.data_root()).len(), 1);
     drums.import_and_wait(&mut app, &map, &file, true).unwrap();
     drums.import_and_wait(&mut app, &map, &file, false).unwrap();
+    // `load` keeps the map per mapset; an edit writes it into the session file.
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::RenameRow { row_index: 0, name: "Kick 2".into() }).unwrap();
+    assert_session_has_no_audio(&app);
+    let presets = list(app.data_root());
+    assert_eq!(presets.len(), 1);
+    assert_eq!(presets[0].name, "My kit");
+    assert_eq!(presets[0].slots, ["Skin|drum-hitnormal", "Skin|normal-hitclap"]);
+
     // Same samples in another order and under another name are still the same preset.
     let mut reversed = two_audio(1);
     reversed.reverse();

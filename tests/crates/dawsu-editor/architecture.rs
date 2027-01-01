@@ -29,15 +29,6 @@ fn sources() -> Vec<(String, String)> {
 }
 
 #[test]
-fn the_crate_references_dawsu_foundation_only() {
-    let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
-    let deps = manifest.split("[dependencies]").nth(1).unwrap().split("\n[").next().unwrap();
-    let names: Vec<&str> = deps.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(|l| l.split('=').next().unwrap().trim()).collect();
-    assert_eq!(names, ["dawsu-foundation"]);
-    assert!(!manifest.contains("[dev-dependencies]"), "tests use no other crate either");
-}
-
-#[test]
 fn no_static_mutable_state() {
     for (name, text) in sources() {
         for banned in ["static mut", "thread_local!", "OnceLock", "LazyLock", "Mutex", "RefCell", "AtomicU"] {

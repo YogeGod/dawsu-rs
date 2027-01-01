@@ -187,31 +187,17 @@ fn drum_editor_tip_and_grid_snap_agree_on_the_new_hit() {
 }
 
 #[test]
-fn draw_tool_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
+fn one_stick_or_pencil_replaces_the_pointer_only_while_drawing() {
+    use crate::tools::KeysoundTool;
     assert_single_sprite_at_tip(ToolKind::Draw, None, false);
-}
-
-#[test]
-fn alt_draw_override_hides_os_cursor_and_paints_one_drumstick_at_the_tip() {
     assert_single_sprite_at_tip(ToolKind::Select, None, true);
-}
+    assert_single_sprite_at_tip(ToolKind::Select, Some(KeysoundTool::Draw), false);
+    assert_single_sprite_at_tip(ToolKind::Select, Some(KeysoundTool::Select), true);
 
-#[test]
-fn select_tool_keeps_the_os_cursor() {
     let (_, cursor, sprites) = hover_lanes_with(ToolKind::Select, None, false, "DrumstickCursor");
     assert_eq!(cursor, egui::CursorIcon::Default);
     assert!(sprites.is_empty(), "Select shows no drumstick");
-}
-
-#[test]
-fn keysound_roll_draw_and_alt_hide_os_cursor_and_paint_one_pencil_at_the_tip() {
-    assert_single_sprite_at_tip(ToolKind::Select, Some(crate::tools::KeysoundTool::Draw), false);
-    assert_single_sprite_at_tip(ToolKind::Select, Some(crate::tools::KeysoundTool::Select), true);
-}
-
-#[test]
-fn keysound_roll_scissor_and_erase_keep_crosshair_without_pencil_or_drumstick() {
-    for kt in [crate::tools::KeysoundTool::Split, crate::tools::KeysoundTool::Erase] {
+    for kt in [KeysoundTool::Split, KeysoundTool::Erase] {
         let (_, cursor, pencils) = hover_lanes_with(ToolKind::Select, Some(kt), false, "Pencil");
         assert_eq!(cursor, egui::CursorIcon::Crosshair);
         assert!(pencils.is_empty(), "{kt:?} shows no Pencil");

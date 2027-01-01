@@ -144,7 +144,7 @@ fn recognizes_misleading_osu_sample_names_by_audio_and_sorts_toms_and_duplicates
 }
 
 #[test]
-fn falls_back_cleanly_when_clips_are_not_decoded_yet() {
+fn a_drum_map_is_made_from_missing_silent_and_not_yet_loaded_sounds_too() {
     let lanes = vec![std_lane(SampleSet::Drum, Hitsound::Normal), std_lane(SampleSet::Soft, Hitsound::Clap)];
     let kit = auto_detect_drum_map(&lanes, |_| None);
     kit.validate().unwrap();
@@ -152,14 +152,31 @@ fn falls_back_cleanly_when_clips_are_not_decoded_yet() {
     assert_eq!(kit.rows.iter().find(|r| r.name == "Snare").and_then(|r| r.lane.as_deref()), Some("Skin|soft-hitclap"));
     // Unused standard slots stay present as unassigned rows for Drum Map Setup.
     assert!(kit.rows.iter().any(|r| r.name == "Crash" && r.lane.is_none()));
-}
 
-#[test]
-fn core_slots_follow_canonical_drum_kit_order() {
-    let lanes: Vec<Lane> = Vec::new();
-    let kit = auto_detect_drum_map(&lanes, |_| None);
-    let names: Vec<&str> = kit.rows.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, vec!["Kick", "Snare", "Clap", "High Tom", "Mid Tom", "Floor Tom", "Closed Hat", "Open Hat", "Ride", "Crash",]);
+    // No sounds at all.
+    {
+        let lanes: Vec<Lane> = Vec::new();
+        let kit = auto_detect_drum_map(&lanes, |_| None);
+        let names: Vec<&str> = kit.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, vec!["Kick", "Snare", "Clap", "High Tom", "Mid Tom", "Floor Tom", "Closed Hat", "Open Hat", "Ride", "Crash",]);
+    }
+
+    // A silent sound gets no drum, whatever its name says.
+    {
+        let cancelled = Arc::new(AudioClip { samples: [0.5, -0.5].repeat(1024), channels: 2, sample_rate: SR });
+        for clip in [silent_clip(), cancelled] {
+            let map = auto_detect_drum_map(&[file_lane("kick.wav")], |_| Some(clip.clone()));
+            assert!(map.rows.iter().all(|r| r.lane.is_none()));
+        }
+    }
+
+    // The file of a kick is missing: the skin sound that plays instead keeps its own drum.
+    {
+        let lanes = [std_lane(SampleSet::Normal, Hitsound::Normal), Lane { identity: SampleIdentity::File("kick-layer.wav".into()), source: LaneSource::Skin }];
+        let clip = snare_clip();
+        let map = auto_detect_drum_map(&lanes, |_| Some(clip.clone()));
+        assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Snare");
+    }
 }
 
 #[test]
@@ -352,24 +369,7 @@ fn fat_sub_heavy_and_deep_snares_classify_as_snare_while_clicky_metal_kick_stays
 }
 
 #[test]
-fn named_sounds_that_are_silent_after_downmix_stay_unassigned() {
-    let cancelled = Arc::new(AudioClip { samples: [0.5, -0.5].repeat(1024), channels: 2, sample_rate: SR });
-    for clip in [silent_clip(), cancelled] {
-        let map = auto_detect_drum_map(&[file_lane("kick.wav")], |_| Some(clip.clone()));
-        assert!(map.rows.iter().all(|r| r.lane.is_none()));
-    }
-}
-
-#[test]
-fn missing_kick_filename_does_not_rename_the_skin_sound_it_falls_back_to() {
-    let lanes = [std_lane(SampleSet::Normal, Hitsound::Normal), Lane { identity: SampleIdentity::File("kick-layer.wav".into()), source: LaneSource::Skin }];
-    let clip = snare_clip();
-    let map = auto_detect_drum_map(&lanes, |_| Some(clip.clone()));
-    assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Snare");
-}
-
-#[test]
-fn titles_win_then_filenames_then_audio_and_optional_rows_have_their_own_notes() {
+fn the_title_of_a_sound_decides_its_drum_before_its_filename_and_its_audio() {
     use dawsu_hitsounding::drums::DrumKind;
     let lanes = ["kick.wav", "splash.wav", "pedal.wav", "Side Stick.wav", "soft-hitclap.wav"].map(file_lane);
     let map = auto_detect_drum_map_with_counts(
@@ -382,6 +382,25 @@ fn titles_win_then_filenames_then_audio_and_optional_rows_have_their_own_notes()
     let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| (r.kind, r.midi_note.unwrap())).collect();
     assert_eq!(rows, [(DrumKind::Kick, 36), (DrumKind::Rim, 37), (DrumKind::PedalHat, 44), (DrumKind::China, 52), (DrumKind::Splash, 55)]);
     assert_eq!(map.rows[0].lane.as_deref(), Some("BeatmapFile|soft-hitclap.wav"));
+
+    // A copy of a sound gives its title as well, and the sound is analysed once.
+    {
+        let lanes = ["first.wav", "copy.wav"].map(file_lane);
+        let clip = kick_clip();
+        let calls = std::cell::Cell::new(0);
+        let map = auto_detect_drum_map_with_counts(
+            &lanes,
+            |_| Some(clip.clone()),
+            &HashMap::new(),
+            |l| (l.identity == lanes[1].identity).then(|| "Open 1".into()),
+            |_, c| {
+                calls.set(calls.get() + 1);
+                extract_features(c)
+            },
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Open Hat");
+    }
 }
 
 #[test]
@@ -420,25 +439,6 @@ fn label_drum_sounds() {
 }
 
 #[test]
-fn copies_contribute_titles_without_another_analysis() {
-    let lanes = ["first.wav", "copy.wav"].map(file_lane);
-    let clip = kick_clip();
-    let calls = std::cell::Cell::new(0);
-    let map = auto_detect_drum_map_with_counts(
-        &lanes,
-        |_| Some(clip.clone()),
-        &HashMap::new(),
-        |l| (l.identity == lanes[1].identity).then(|| "Open 1".into()),
-        |_, c| {
-            calls.set(calls.get() + 1);
-            extract_features(c)
-        },
-    );
-    assert_eq!(calls.get(), 1);
-    assert_eq!(map.rows.iter().find(|r| r.lane.is_some()).unwrap().name, "Open Hat");
-}
-
-#[test]
 fn numbered_toms_sort_by_pitch_and_use_the_remaining_rows() {
     for (names, expected) in [
         (vec!["Tom 1", "Tom 2", "Tom 3"], vec!["Floor Tom", "High Tom", "Mid Tom"]),
@@ -464,10 +464,7 @@ fn numbered_toms_sort_by_pitch_and_use_the_remaining_rows() {
             }
         }
     }
-}
 
-#[test]
-fn low_tom_keeps_the_floor_row_beside_mid_tom() {
     let map = auto_detect_drum_map(&["Mid Tom.wav", "Low Tom.wav"].map(file_lane), |_| None);
     let rows: Vec<_> = map.rows.iter().filter(|r| r.lane.is_some()).map(|r| r.name.as_str()).collect();
     assert_eq!(rows, ["Mid Tom", "Floor Tom"]);

@@ -5,7 +5,7 @@ fn point(time_ms: i64, volume: u32, curve: CurveKind) -> VolumePoint {
 }
 
 #[test]
-fn lane_maps_time_and_volume_both_ways() {
+fn the_volume_line_is_drawn_and_read_where_its_points_are() {
     let m = view::View::default().mapping(100.0, 1000.0, 10_000.0);
     assert!((m.x_of(5_000.0) - 600.0).abs() < 1e-3);
     assert!((m.ms_at(600.0) - 5_000.0).abs() < 1e-6);
@@ -18,10 +18,7 @@ fn lane_maps_time_and_volume_both_ways() {
     assert_eq!(axis.volume_at(134.0), LEVEL_MIN_VOLUME, "below the lane clamps to 6");
     assert_eq!(axis.volume_at(-50.0), 100, "above the lane clamps to 100");
     assert_eq!(axis.volume_at(f32::NAN), LEVEL_MIN_VOLUME);
-}
-
-#[test]
-fn step_draws_hold_then_jump() {
+    // A step holds and then jumps, a ramp is straight.
     let x = |ms: f64| ms as f32;
     let y = |v: f64| 100.0 - v as f32;
     let step = polyline(&[point(0, 80, CurveKind::Step), point(100, 40, CurveKind::Linear)], x, y);

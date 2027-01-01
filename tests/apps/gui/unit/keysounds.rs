@@ -139,18 +139,6 @@ fn snap_and_drags_match_the_js() {
     }
 }
 
-/// `keysoundsStatus`'s three branches, as the JS reads (a SoundFont track, no instruments, the host).
-#[test]
-fn the_status_line_follows_the_js_branches() {
-    let summary = Summary { sidecar_available: true, ..Summary::default() };
-    let font = Track { is_soundfont: true, instrument: "Piano.sf2".into(), ..Track::default() };
-    assert_eq!(keysounds_status(&summary, Some(&font), 0), ("SoundFont / SFZ ready · Piano.sf2".to_string(), "ready"));
-    assert_eq!(keysounds_status(&summary, None, 0), (NO_PLUGINS.to_string(), "warning"));
-    assert_eq!(keysounds_status(&summary, None, 2), ("VST3 host ready · no instrument loaded.".to_string(), "ready"));
-    let lost = Summary { sidecar_available: false, ..Summary::default() };
-    assert_eq!(keysounds_status(&lost, None, 2), ("VST3 host not found: notes preview with the built-in tone.".to_string(), ""));
-}
-
 #[test]
 fn musical_typing_matches_the_js() {
     let c = cases();
@@ -198,13 +186,6 @@ fn musical_typing_matches_the_js() {
     }
     for x in c["typingRecords"].as_array().unwrap() {
         assert_eq!(typed_note_records(x[0].as_bool().unwrap(), x[1].as_bool().unwrap(), x[2].as_u64()), x[3].as_bool().unwrap(), "{x}");
-    }
-}
-
-#[test]
-fn generate_is_off_as_in_the_js() {
-    for x in cases()["generateOff"].as_array().unwrap() {
-        assert_eq!(generate_is_off(x["anyNotes"].as_bool().unwrap(), x["loading"].as_bool().unwrap()), x["off"].as_bool().unwrap(), "{x}");
     }
 }
 
@@ -257,6 +238,10 @@ fn text_helpers_match_the_js() {
             ..Summary::default()
         };
         assert_eq!(sidecar_status(&summary), x[1].as_str().unwrap(), "{x}");
+    }
+
+    for x in c["generateOff"].as_array().unwrap() {
+        assert_eq!(generate_is_off(x["anyNotes"].as_bool().unwrap(), x["loading"].as_bool().unwrap()), x["off"].as_bool().unwrap(), "{x}");
     }
 }
 

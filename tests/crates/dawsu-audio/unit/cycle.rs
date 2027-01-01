@@ -5,51 +5,32 @@ const RATE: u32 = 48_000;
 const MPF: f64 = 1000.0 / RATE as f64;
 
 #[test]
-fn loop_wraps_at_right_and_splits_block() {
+fn a_loop_jumps_back_to_its_start_and_a_skip_jumps_over_its_part_once() {
     // Before R: no jump, the boundary is R, 100 ms away.
     assert_eq!(cycle_step(400.0, Some((100.0, 500.0)), MPF), (None, Some(4800)));
     // At R: jump to L.
     assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF).0, Some(100.0));
     // Past R: jump to L.
     assert_eq!(cycle_step(600.0, Some((100.0, 500.0)), MPF).0, Some(100.0));
-}
-
-#[test]
-fn loop_boundary_measured_from_left_after_wrap() {
     assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF), (Some(100.0), Some(19_200)));
-}
 
-#[test]
-fn skip_jumps_from_right_to_left_once() {
     // R = 100 before L = 500: playback skips 100..500.
     let skip = Some((500.0, 100.0));
     assert_eq!(cycle_step(50.0, skip, MPF), (None, Some(2400)));
     assert_eq!(cycle_step(100.0, skip, MPF), (Some(500.0), None));
     // After the jump the position is L, where nothing more happens.
     assert_eq!(cycle_step(500.0, skip, MPF), (None, None));
-}
+    // A start inside the skipped part, and one past it.
+    assert_eq!(cycle_step(300.0, Some((500.0, 100.0)), MPF), (Some(500.0), None));
+    assert_eq!(cycle_step(900.0, Some((500.0, 100.0)), MPF), (None, None));
 
-#[test]
-fn skip_epsilon_before_right_jumps_without_a_one_frame_block() {
     // Float drift can leave the position a hair short of R; that must count as R.
     let skip = Some((500.0, 100.0));
     assert_eq!(cycle_step(100.0 - MPF * 1e-5, skip, MPF), (Some(500.0), None));
     let lp = Some((100.0, 500.0));
     assert_eq!(cycle_step(500.0 - MPF * 1e-5, lp, MPF).0, Some(100.0));
-}
 
-#[test]
-fn start_inside_skip_span_jumps_to_left() {
-    assert_eq!(cycle_step(300.0, Some((500.0, 100.0)), MPF), (Some(500.0), None));
-}
-
-#[test]
-fn past_left_in_skip_mode_has_no_boundary() {
-    assert_eq!(cycle_step(900.0, Some((500.0, 100.0)), MPF), (None, None));
-}
-
-#[test]
-fn equal_locators_do_nothing() {
+    // Equal, missing or broken locators do nothing.
     assert_eq!(cycle_step(300.0, Some((300.0, 300.0)), MPF), (None, None));
     assert_eq!(cycle_step(300.0, None, MPF), (None, None));
     assert_eq!(cycle_step(300.0, Some((f64::NAN, 500.0)), MPF), (None, None));
@@ -85,7 +66,7 @@ fn skip_mixer(position_ms: f64) -> Mixer {
 }
 
 #[test]
-fn mixer_skip_range_splits_block_and_resets_once() {
+fn playback_skips_its_part_once_and_also_when_it_starts_inside() {
     // 64 frames before R = 100 ms, then the jump to L = 500 ms.
     let mut mixer = skip_mixer(100.0 - 64.0 * MPF);
     let mut out = vec![0.0_f32; 256 * 2];
@@ -97,18 +78,12 @@ fn mixer_skip_range_splits_block_and_resets_once() {
     assert!((out[255 * 2] - 0.5).abs() < 1e-6, "no second split after L");
     let expected = 500.0 + 192.0 * MPF;
     assert!((mixer.position_ms - expected).abs() < 1e-6, "expected {expected}, got {}", mixer.position_ms);
-}
 
-#[test]
-fn mixer_skip_jump_counts_as_a_wrap() {
     let mut mixer = skip_mixer(100.0 - 64.0 * MPF);
     let mut out = vec![0.0_f32; 1024 * 2];
     mixer.render(&mut out, 2);
     assert_eq!(mixer.cycle_wraps, 1, "one skip, then playback runs on past L");
-}
 
-#[test]
-fn mixer_play_from_inside_skip_span_jumps_to_left_first() {
     let mut mixer = skip_mixer(300.0);
     let mut out = vec![0.0_f32; 128 * 2];
     mixer.render(&mut out, 2);

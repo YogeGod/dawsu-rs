@@ -21,7 +21,7 @@ fn assert_covers(zones: &VelocityZones) {
 }
 
 #[test]
-fn a_split_keeps_the_sound_that_plays_now_and_adds_softer_and_harder_ones() {
+fn splitting_moving_and_removing_parts_keeps_each_sound_at_its_strength() {
     let mut zones = VelocityZones::from_rows("Snare", vec![row("Snare", None, None)]).unwrap();
     assert_eq!((zones.is_edited(), zones.strength(0)), (false, None), "a sound nobody touched plays by volume");
     assert_eq!(zones.split("Ghost"), Some(0));
@@ -35,10 +35,7 @@ fn a_split_keeps_the_sound_that_plays_now_and_adds_softer_and_harder_ones() {
     zones.move_edge(1, 60);
     assert_eq!(zones.split("Ghost"), Some(3));
     assert_eq!(zones.zones()[3].name, "Snare Hard", "a part over the old sound is a harder one");
-}
 
-#[test]
-fn an_edge_and_a_velocity_stay_inside_their_parts() {
     let mut zones = VelocityZones::new("Ride");
     zones.split("Soft");
     zones.move_edge(0, 127);
@@ -51,10 +48,7 @@ fn an_edge_and_a_velocity_stay_inside_their_parts() {
     zones.move_edge(1, 60);
     zones.set_velocity(9, 60);
     assert_eq!(zones, before, "there is no edge above the hardest part");
-}
 
-#[test]
-fn a_removed_part_goes_to_its_neighbor_unless_it_has_hits() {
     let rows = vec![row("soft", Some([1, 40]), Some(20)), row("mid", Some([41, 90]), Some(70)), row("hard", Some([91, 127]), Some(120))];
     let mut zones = VelocityZones::from_rows("Snare", rows).unwrap();
     zones.zones[1].has_hits = true;
@@ -66,17 +60,14 @@ fn a_removed_part_goes_to_its_neighbor_unless_it_has_hits() {
 }
 
 #[test]
-fn rows_that_overlap_are_no_parts_and_a_gap_is_filled() {
+fn the_parts_of_a_sound_are_found_in_a_drum_map_and_in_a_remembered_kit() {
     assert_eq!(VelocityZones::from_rows("Snare", vec![row("a", None, None), row("b", None, None)]), None);
     assert_eq!(VelocityZones::from_rows("Snare", vec![row("a", Some([1, 60]), None), row("b", Some([60, 127]), None)]), None);
     assert_eq!(VelocityZones::from_rows("Snare", Vec::new()), None);
     let zones = VelocityZones::from_rows("Snare", vec![row("b", Some([70, 120]), Some(75)), row("a", Some([5, 50]), Some(9))]).unwrap();
     assert_eq!(shape(&zones), [("a", 1, 69, 9), ("b", 70, 127, 75)]);
     assert!(!zones.is_edited(), "reading a map changes nothing in it");
-}
 
-#[test]
-fn remembered_parts_take_the_rows_with_their_names() {
     let kit = || VelocityZones::from_rows("Snare", vec![row("Ghost", Some([1, 50]), Some(30)), row("Snare", Some([51, 127]), Some(100))]).unwrap();
     let current = |id: &str, name: &str| ZoneRow { name: name.into(), ..row(id, None, None) };
     let mut zones = kit();

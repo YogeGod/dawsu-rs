@@ -2,7 +2,7 @@ use super::*;
 use dawsu_test_support::Scratch;
 
 #[test]
-fn failed_env_init_is_retryable_and_success_is_cached() {
+fn a_failed_start_of_the_separation_runtime_can_be_tried_again() {
     let slot: Mutex<Option<u32>> = Mutex::new(None);
     let mut calls = 0usize;
 
@@ -29,10 +29,7 @@ fn failed_env_init_is_retryable_and_success_is_cached() {
     .unwrap();
     assert_eq!(cached, 42);
     assert_eq!(calls, 2);
-}
 
-#[test]
-fn ort_environment_missing_library_fails_without_caching_error() {
     let scratch = Scratch::new("stem-ort-missing");
     let missing = scratch.path("missing-onnxruntime.dll");
 

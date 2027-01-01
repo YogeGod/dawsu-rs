@@ -16,7 +16,6 @@ use dawsu_hitsounding::tick_render::{TickSound, tick_pairs_at};
 use dawsu_osu_format::OsuFile;
 use std::cell::Cell;
 
-mod keysounds;
 mod newer;
 
 const HEAD: &str = "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Mapper\nVersion:Hard\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[Events]\nSample,1250,0,\"tick.wav\",70\n\n[TimingPoints]\n0,500,4,2,0,70,1,0\n\n[HitObjects]\n";
@@ -149,6 +148,21 @@ fn a_map_that_osu_did_not_change_gets_the_whole_file_every_time() {
         assert_eq!(desk.plan(&Choices::default()).changed_difficulties(), 0);
     }
     assert!(tree(&desk.scratch.path("data/backups")).values().any(|file| *file == format!("{HEAD}{CLAP}{PLAIN}").into_bytes()), "a backup");
+
+    // Also after a difficulty sat out one Export.
+    let desk = Desk::new("to-osu-sits-out");
+    let clapped = "256,192,1500,1,8,2:2:2:0:\n";
+    desk.edit(&desk.project("hard.osu"), PLAIN, clapped);
+    desk.export();
+    let hard = text(&desk.osu("hard.osu"));
+    desk.edit(&desk.project("hard.osu"), "Sample,1250,", "Sample,1260,");
+    desk.edit(&desk.project("easy.osu"), PLAIN, clapped);
+    let without = Choices { difficulties: BTreeMap::from([("hard.osu".to_owned(), false)]), ..Choices::default() };
+    desk.write(&desk.plan(&without), RUN).unwrap();
+    assert_eq!(text(&desk.osu("hard.osu")), hard, "it stays as it is");
+    let plan = desk.export();
+    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Same, true)], "it is still known");
+    assert_eq!(text(&desk.osu("hard.osu")), text(&desk.project("hard.osu")));
 }
 
 #[test]
@@ -170,10 +184,8 @@ fn a_difficulty_changed_in_osu_keeps_its_circles_and_takes_the_hitsounds() {
         assert!(text(&desk.osu("hard.osu")).contains(added), "the new circle and its whistle stay");
         assert_eq!(desk.plan(&Choices::default()).changed_difficulties(), 0, "a second Export has nothing to do");
     }
-}
 
-#[test]
-fn hits_without_an_object_in_osu_are_counted() {
+    // A hit whose circle moved away is counted.
     let desk = Desk::new("to-osu-no-object");
     desk.edit(&desk.osu("hard.osu"), "192,1000", "192,1100");
     let plan = desk.plan(&Choices::default());
@@ -257,23 +269,6 @@ fn sliders_kiai_and_tick_sounds_go_with_only_the_hitsounds() {
 }
 
 #[test]
-fn a_difficulty_can_sit_out_an_export() {
-    let desk = Desk::new("to-osu-sits-out");
-    let clapped = "256,192,1500,1,8,2:2:2:0:\n";
-    desk.edit(&desk.project("hard.osu"), PLAIN, clapped);
-    desk.export();
-    let hard = text(&desk.osu("hard.osu"));
-    desk.edit(&desk.project("hard.osu"), "Sample,1250,", "Sample,1260,");
-    desk.edit(&desk.project("easy.osu"), PLAIN, clapped);
-    let without = Choices { difficulties: BTreeMap::from([("hard.osu".to_owned(), false)]), ..Choices::default() };
-    desk.write(&desk.plan(&without), RUN).unwrap();
-    assert_eq!(text(&desk.osu("hard.osu")), hard, "it stays as it is");
-    let plan = desk.export();
-    assert_eq!(states(&plan), [("Easy", State::Same, true), ("Hard", State::Same, true)], "it is still known");
-    assert_eq!(text(&desk.osu("hard.osu")), text(&desk.project("hard.osu")));
-}
-
-#[test]
 fn a_second_folder_and_back_never_overwrites_a_whole_difficulty() {
     let mut desk = Desk::new("to-osu-two-folders");
     desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
@@ -314,7 +309,7 @@ fn a_folder_of_another_map_starts_with_nothing_chosen() {
 // Task 14: sounds.
 
 #[test]
-fn a_missing_sound_is_added_and_an_own_one_replaced() {
+fn a_missing_sound_is_added_an_own_one_replaced_and_an_earlier_one_never_deleted() {
     let desk = Desk::new("to-osu-sounds");
     std::fs::remove_file(desk.osu("tick.wav")).unwrap();
     std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
@@ -327,6 +322,18 @@ fn a_missing_sound_is_added_and_an_own_one_replaced() {
     std::fs::write(desk.project("soft-hitclap2.wav"), wave(220)).unwrap();
     assert_eq!(desk.export().replaced, ["soft-hitclap2.wav"], "the version of the last Export is the project's own");
     assert_eq!(std::fs::read(desk.osu("soft-hitclap2.wav")).unwrap(), wave(220));
+
+    // Earlier sounds are only listed.
+    let desk = Desk::new("to-osu-leftovers");
+    std::fs::remove_file(desk.project("unused.wav")).unwrap();
+    // The project has another ending now, but osu! takes the .wav first.
+    std::fs::rename(desk.project("soft-hitclap2.wav"), desk.project("soft-hitclap2.ogg")).unwrap();
+    std::fs::write(desk.osu("theirs.wav"), wave(900)).unwrap();
+    let plan = desk.export();
+    assert_eq!(plan.added, ["soft-hitclap2.ogg"]);
+    assert_eq!(plan.still_play, ["soft-hitclap2.wav"], "it plays in osu! and not in the project");
+    assert_eq!(plan.leftovers, ["unused.wav"], "a sound that is not the project's is not named");
+    assert!(desk.osu("unused.wav").exists() && desk.osu("soft-hitclap2.wav").exists());
 }
 
 #[test]
@@ -417,6 +424,22 @@ fn the_keysounds_come_along_and_a_place_that_works_is_never_lost() {
     assert_eq!(after.wave_gain, Some(2.0), "the rest of the session comes along");
     assert_eq!((after.drum_vst, after.mixer_fx, after.drum_stem_path), (session.drum_vst, session.mixer_fx, session.drum_stem_path));
     assert_eq!(text(&there(&desk)), saved);
+
+    // Keysounds of a newer dawsu! stop the Export.
+    {
+        const FUTURE: &[u8] = br#"{"version": 99, "tracks": "somewhere else"}"#;
+        let mut desk = Desk::new("to-osu-newer-keysounds");
+        desk.keysounds = Some(keysounds_elsewhere(&desk.scratch));
+        let theirs = stores::keysounds_path(&desk.computer.roots(), &desk.folder().join("hard.osu"));
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        std::fs::write(&theirs, FUTURE).unwrap();
+        desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
+        let before = tree(&desk.scratch.path("osu"));
+        let error = desk.write(&desk.plan(&Choices::default()), RUN).unwrap_err();
+        assert!(error.contains("newer dawsu!"), "{error}");
+        assert_eq!(std::fs::read(&theirs).unwrap(), FUTURE);
+        assert_eq!(tree(&desk.scratch.path("osu")), before);
+    }
 }
 
 /// Else a later Export between the difficulties in osu! would keep the project's hits as changes of
@@ -446,20 +469,6 @@ fn what_export_to_other_difficulties_remembers_follows_the_difficulties() {
     desk.edit(&desk.project("easy.osu"), "1500,1,8,", "1500,1,4,");
     desk.export();
     assert_eq!(desk.last_export(&desk.osu("easy.osu")), None);
-}
-
-#[test]
-fn earlier_sounds_are_listed_and_never_deleted() {
-    let desk = Desk::new("to-osu-leftovers");
-    std::fs::remove_file(desk.project("unused.wav")).unwrap();
-    // The project has another ending now, but osu! takes the .wav first.
-    std::fs::rename(desk.project("soft-hitclap2.wav"), desk.project("soft-hitclap2.ogg")).unwrap();
-    std::fs::write(desk.osu("theirs.wav"), wave(900)).unwrap();
-    let plan = desk.export();
-    assert_eq!(plan.added, ["soft-hitclap2.ogg"]);
-    assert_eq!(plan.still_play, ["soft-hitclap2.wav"], "it plays in osu! and not in the project");
-    assert_eq!(plan.leftovers, ["unused.wav"], "a sound that is not the project's is not named");
-    assert!(desk.osu("unused.wav").exists() && desk.osu("soft-hitclap2.wav").exists());
 }
 
 // Task 16: an Export that stops.
@@ -514,7 +523,7 @@ fn an_export_that_stops_halfway_puts_everything_back() {
 }
 
 #[test]
-fn a_file_that_osu_saved_after_the_check_is_never_overwritten() {
+fn a_file_that_osu_saves_after_the_check_or_during_the_export_stays_and_the_rest_goes_back() {
     let desk = Desk::new("to-osu-late");
     desk.edit(&desk.project("hard.osu"), PLAIN, "256,192,1500,1,8,2:2:2:0:\n");
     let plan = desk.plan(&Choices::default());
@@ -523,10 +532,7 @@ fn a_file_that_osu_saved_after_the_check_is_never_overwritten() {
     let error = desk.write(&plan, RUN).unwrap_err();
     assert!(error.contains("hard.osu changed since the check"), "{error}");
     assert_eq!(tree(&desk.scratch.path("osu")), before);
-}
 
-#[test]
-fn a_file_that_osu_saves_during_the_export_stays_and_the_rest_goes_back() {
     let desk = Desk::new("to-osu-meanwhile");
     std::fs::write(desk.project("soft-hitclap2.wav"), wave(210)).unwrap();
     for name in ["easy.osu", "hard.osu"] {
@@ -621,7 +627,7 @@ fn cut_off(name: &str) -> (Desk, Stopped) {
 }
 
 #[test]
-fn an_export_that_was_cut_off_is_cleared_or_asks() {
+fn an_export_that_was_cut_off_is_cleared_or_asks_and_never_blocks_the_next_one() {
     let (desk, export) = cut_off("to-osu-cut-off");
     let (data, folder) = (desk.computer.data.clone(), desk.folder());
     let complete = format!("{COMPLETE} The next Export can list its hits as your changes.");
@@ -634,10 +640,7 @@ fn an_export_that_was_cut_off_is_cleared_or_asks() {
         export.after(files);
         assert_eq!(look(&data, &folder, Clear::OnOpen), answer, "after {files} files");
     }
-}
 
-#[test]
-fn an_export_that_was_cut_off_at_the_end_does_not_block_the_next_one() {
     let (desk, export) = cut_off("to-osu-cut-off-end");
     export.after(3);
     let plan = desk.plan(&Choices::default());

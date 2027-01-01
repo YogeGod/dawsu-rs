@@ -101,6 +101,19 @@ fn wer_toggles_whistle_finish_clap_on_selected_objects_in_one_undo_step() {
     assert!(app.toggle_song_objects_addition(Hitsound::Whistle));
     assert!(!has_addition_at_time(&app, 1000.0, Hitsound::Whistle));
     assert!(!has_addition_at_time(&app, 2500.0, Hitsound::Whistle));
+
+    let scratch = Scratch::new("song-obj-wer-default");
+    let mut app = open_three_object_map(&scratch);
+    app.set_default_hitsound_mode(true);
+    app.select_song_object(0, false);
+
+    assert!(app.toggle_song_objects_addition(Hitsound::Whistle));
+    let hits = app.document().unwrap().composer.hitsounds();
+    let m = hits.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).unwrap();
+    assert!(
+        m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle), index, .. } if index.get() == 0)),
+        "Default mode must place canonical index-0 skin whistle"
+    );
 }
 
 #[test]
@@ -122,20 +135,4 @@ fn undoing_a_wer_toggle_removes_the_lane_it_added_and_redo_shows_it_again() {
     app.command("redo");
     assert!(has_addition_at_time(&app, 1000.0, Hitsound::Whistle));
     assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "Redo shows the lane again");
-}
-
-#[test]
-fn wer_respects_default_hitsound_mode() {
-    let scratch = Scratch::new("song-obj-wer-default");
-    let mut app = open_three_object_map(&scratch);
-    app.set_default_hitsound_mode(true);
-    app.select_song_object(0, false);
-
-    assert!(app.toggle_song_objects_addition(Hitsound::Whistle));
-    let hits = app.document().unwrap().composer.hitsounds();
-    let m = hits.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).unwrap();
-    assert!(
-        m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle), index, .. } if index.get() == 0)),
-        "Default mode must place canonical index-0 skin whistle"
-    );
 }

@@ -20,16 +20,20 @@ fn opened(name: &str) -> (Scratch, Harness<'static, crate::Native>) {
 }
 
 #[test]
-fn design_c_mixer_owns_the_wheel_under_the_lane_headers() {
-    let (_scratch, mut h) = opened("mixer-left-wheel");
+fn the_wheel_over_the_mixer_stays_the_mixers() {
+    let (_scratch, mut h) = opened("mixer-wheel");
     h.state_mut().open_mixer();
     h.run_steps(6);
-    let point = h.state().mixer_rect.unwrap().left_center() + vec2(48., 0.);
-    assert!(point.x < h.state().view.drop_geom.time_left);
+    let under_headers = h.state().mixer_rect.unwrap().left_center() + vec2(48., 0.);
+    assert!(under_headers.x < h.state().view.drop_geom.time_left);
+    let middle = h.state().view.mixer_rect.expect("docked mixer rect").center();
     let before = (h.state().view.row_scroll, h.state().view.start_ms);
-    for modifier in [Modifiers::NONE, Modifiers::SHIFT] {
+    let ctrl = Modifiers::CTRL.plus(Modifiers::COMMAND);
+    for (point, modifier) in
+        [(under_headers, Modifiers::NONE), (under_headers, Modifiers::SHIFT), (middle, Modifiers::SHIFT), (middle, Modifiers::NONE), (middle, ctrl)]
+    {
         wheel(&mut h, point, MouseWheelUnit::Line, vec2(0., -1.), modifier);
-        assert_eq!((h.state().view.row_scroll, h.state().view.start_ms), before);
+        assert_eq!((h.state().view.row_scroll, h.state().view.start_ms), before, "{modifier:?} at {point:?} moved the lanes or the time");
     }
 }
 
@@ -140,7 +144,7 @@ fn lanes_pt(native: &crate::Native) -> Pos2 {
 }
 
 #[test]
-fn shift_wheel_notch_pans_a_viewport_proportional_step() {
+fn shift_and_wheel_pan_from_every_part_of_the_timeline() {
     let (_s, mut harness) = opened("fix05-shift-wheel");
     let pt = lanes_pt(harness.state());
     let (before, span) = (harness.state().view.start_ms, span_ms(harness.state()));
@@ -151,6 +155,26 @@ fn shift_wheel_notch_pans_a_viewport_proportional_step() {
     // The opposite notch pans back.
     wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, 1.0), Modifiers::SHIFT);
     assert!((harness.state().view.start_ms - before).abs() < 1e-6);
+
+    let t = harness.state().view.drop_geom.timeline;
+    let x = (harness.state().view.drop_geom.time_left + t.right()) / 2.0;
+    for (name, y) in [("ruler", t.top() + 30.0), ("song row", t.top() + 60.0)] {
+        let before = harness.state().view.start_ms;
+        wheel(&mut harness, Pos2::new(x, y), MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::SHIFT);
+        assert!(harness.state().view.start_ms > before, "Shift+wheel over the {name} must pan the timeline");
+    }
+
+    // A short window, so the lanes overflow and the scroll bar widget sits on the grid's right edge.
+    harness.set_size(vec2(1600.0, 520.0));
+    harness.run_steps(3);
+    harness.state_mut().view.start_ms = 2000.0;
+    harness.state_mut().view.ms_per_px = 4.0;
+    harness.run_steps(2);
+    let geom = harness.state().view.drop_geom;
+    let pt = Pos2::new(geom.timeline.right() - 4.0, (geom.outer.top() + geom.outer.bottom()) / 2.0);
+    let before = harness.state().view.start_ms;
+    wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::SHIFT);
+    assert!(harness.state().view.start_ms > before, "Shift+wheel over the lane scroll bar must still pan the timeline");
 }
 
 #[test]
@@ -202,46 +226,26 @@ fn middle_mouse_drag_pans_the_timeline() {
 }
 
 #[test]
-fn zoom_out_stops_once_the_whole_song_fits() {
+fn zooming_out_stops_once_the_whole_song_fits() {
     let (_s, mut harness) = opened("fix05-zoom-cap");
-    let pt = lanes_pt(harness.state());
+    // The corner time-zoom slider's left end is the widest zoom.
+    let slider = harness.get_by_label("Time zoom").rect();
+    click(&mut harness, Pos2::new(slider.left() + 2.0, slider.center().y));
     let duration = harness.state().app.duration_ms().max(1000.0);
+    let span = span_ms(harness.state());
+    assert!(harness.state().view.ms_per_px > 4.0, "the slider click must zoom out (probe hit the slider)");
+    assert!(span <= duration + 1000.0 + 1e-6, "the zoom slider must not zoom out past -1000 ms..song end ({:.0} ms), span {span:.0} ms", duration + 1000.0);
+
+    harness.state_mut().view.start_ms = 2000.0;
+    harness.state_mut().view.ms_per_px = 4.0;
+    harness.run_steps(2);
+    let pt = lanes_pt(harness.state());
     for _ in 0..40 {
         // Ctrl+wheel turning down zooms out (DAW preset).
         wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::CTRL.plus(Modifiers::COMMAND));
     }
     let span = span_ms(harness.state());
     assert!(span <= duration + 1000.0 + 1e-6, "zoom-out must cap once -1000 ms..song end fits ({:.0} ms), visible span is {span:.0} ms", duration + 1000.0);
-}
-
-#[test]
-fn shift_wheel_pans_over_the_ruler_and_song_row_too() {
-    let (_s, mut harness) = opened("fix05-wheel-children");
-    let t = harness.state().view.drop_geom.timeline;
-    let x = (harness.state().view.drop_geom.time_left + t.right()) / 2.0;
-    for (name, y) in [("ruler", t.top() + 30.0), ("song row", t.top() + 60.0)] {
-        let before = harness.state().view.start_ms;
-        wheel(&mut harness, Pos2::new(x, y), MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::SHIFT);
-        assert!(harness.state().view.start_ms > before, "Shift+wheel over the {name} must pan the timeline");
-    }
-}
-
-#[test]
-fn shift_wheel_pans_over_the_lane_scroll_bar() {
-    let scratch = Scratch::new("fix05-wheel-scrollbar");
-    let map = write_tempo_shift_map(&scratch, 1000);
-    // A short window, so the lanes overflow and the scroll bar widget sits on the grid's right edge.
-    let mut harness = super::build_harness_with_size(&scratch, vec2(1600.0, 520.0));
-    open_copied_map(&mut harness, map);
-    harness.run_steps(2);
-    harness.state_mut().view.start_ms = 2000.0;
-    harness.state_mut().view.ms_per_px = 4.0;
-    harness.run_steps(2);
-    let geom = harness.state().view.drop_geom;
-    let pt = Pos2::new(geom.timeline.right() - 4.0, (geom.outer.top() + geom.outer.bottom()) / 2.0);
-    let before = harness.state().view.start_ms;
-    wheel(&mut harness, pt, MouseWheelUnit::Line, vec2(0.0, -1.0), Modifiers::SHIFT);
-    assert!(harness.state().view.start_ms > before, "Shift+wheel over the lane scroll bar must still pan the timeline");
 }
 
 #[test]
@@ -268,32 +272,6 @@ fn middle_drag_into_the_overview_keeps_panning_without_a_jump() {
     harness.input_mut().events.push(Event::PointerButton { pos: target, button: PointerButton::Middle, pressed: false, modifiers: Modifiers::NONE });
     harness.run_steps(2);
     assert!((harness.state().view.start_ms - before).abs() < 1e-6, "releasing the middle button over the overview must not re-centre the view either");
-}
-
-#[test]
-fn wheel_over_the_docked_mixer_stays_the_mixers() {
-    let (_s, mut harness) = opened("fix05-wheel-mixer");
-    harness.state_mut().open_mixer();
-    harness.run_steps(2);
-    let mixer = harness.state().view.mixer_rect.expect("docked mixer rect");
-    let (start, rows) = (harness.state().view.start_ms, harness.state().view.row_scroll);
-    for mods in [Modifiers::SHIFT, Modifiers::NONE, Modifiers::CTRL.plus(Modifiers::COMMAND)] {
-        wheel(&mut harness, mixer.center(), MouseWheelUnit::Line, vec2(0.0, -1.0), mods);
-    }
-    assert_eq!(harness.state().view.start_ms, start, "the wheel over the docked mixer must not pan the timeline");
-    assert_eq!(harness.state().view.row_scroll, rows, "the wheel over the docked mixer must not scroll the lanes");
-}
-
-#[test]
-fn time_zoom_slider_stops_at_the_song_end_cap() {
-    let (_s, mut harness) = opened("fix05-slider-cap");
-    // The corner time-zoom slider's left end is the widest zoom.
-    let slider = harness.get_by_label("Time zoom").rect();
-    click(&mut harness, Pos2::new(slider.left() + 2.0, slider.center().y));
-    let duration = harness.state().app.duration_ms().max(1000.0);
-    let span = span_ms(harness.state());
-    assert!(harness.state().view.ms_per_px > 4.0, "the slider click must zoom out (probe hit the slider)");
-    assert!(span <= duration + 1000.0 + 1e-6, "the zoom slider must not zoom out past -1000 ms..song end ({:.0} ms), span {span:.0} ms", duration + 1000.0);
 }
 
 #[test]

@@ -229,6 +229,20 @@ fn a_save_leaves_only_the_picked_drums_alone_and_opens_as_drawn() {
     assert_eq!(desk.drawn(), drawn);
     assert!(!desk.app.is_dirty());
     assert_eq!(desk.save(), first);
+
+    // Hitsounds mode makes circles by the picked drums.
+    let mut desk = Desk::new("silent-selected-hs", &["Snare"]);
+    let document = desk.app.doc_session.document.as_mut().unwrap();
+    document.hs_mode = true;
+    document.composer.apply("Hits", |hits| {
+        for (ms, lane) in [(7000.0, snare()), (8000.0, hat())] {
+            let moment = hits.add_moment(SongTime::from_ms(ms), 80);
+            hits.add_hit(moment, lane);
+        }
+    });
+    desk.save();
+    assert_eq!(written(&desk.map).iter().map(|(ms, blank, _)| (*ms, *blank)).collect::<Vec<_>>(), [(7000, true), (8000, false)]);
+    assert!(desk.app.status().contains("1 hit plays alone, with a silent hitnormal."), "{}", desk.app.status());
 }
 
 #[test]
@@ -291,52 +305,34 @@ fn no_pick_every_hit_and_the_switch_off_are_three_things() {
 }
 
 #[test]
-fn hitsounds_mode_makes_circles_by_the_picked_drums() {
-    let mut desk = Desk::new("silent-selected-hs", &["Snare"]);
-    let document = desk.app.doc_session.document.as_mut().unwrap();
-    document.hs_mode = true;
-    document.composer.apply("Hits", |hits| {
-        for (ms, lane) in [(7000.0, snare()), (8000.0, hat())] {
-            let moment = hits.add_moment(SongTime::from_ms(ms), 80);
-            hits.add_hit(moment, lane);
-        }
-    });
-    desk.save();
-    assert_eq!(written(&desk.map).iter().map(|(ms, blank, _)| (*ms, *blank)).collect::<Vec<_>>(), [(7000, true), (8000, false)]);
-    assert!(desk.app.status().contains("1 hit plays alone, with a silent hitnormal."), "{}", desk.app.status());
-}
-
-#[test]
 fn export_writes_every_difficulty_by_the_picked_drums() {
-    let mut desk = Desk::new("silent-selected-export", &["Snare"]);
-    let (easy, insane) = (desk.other("Easy", &[1000, 4000]), desk.other("Insane", &[1000, 2000, 2500, 4000]));
-    desk.draw_both();
-    desk.save();
-    export(&mut desk.app, &desk.scratch, crate::ExportOptions { base: true, ..to(&[&easy, &insane]) }).unwrap();
-    assert_eq!((alone(&easy), alone(&insane), alone(&desk.made())), (vec![1000], vec![1000, 2000], vec![1000, 2000]));
-    assert_eq!(written(&easy).len(), 2, "the hat is there, over a hitnormal");
+    for pair_samples in [false, true] {
+        let mut desk = Desk::new("silent-selected-export", &["Snare"]);
+        let (easy, insane) = (desk.other("Easy", &[1000, 4000]), desk.other("Insane", &[1000, 2000, 2500, 4000]));
+        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
+        desk.draw_both();
+        desk.save();
+        export(&mut desk.app, &desk.scratch, crate::ExportOptions { base: true, ..to(&[&easy, &insane]) }).unwrap();
+        assert_eq!((alone(&easy), alone(&insane), alone(&desk.made())), (vec![1000], vec![1000, 2000], vec![1000, 2000]), "pairing {pair_samples}");
+        assert_eq!(written(&easy).len(), 2, "the hat is there, over a hitnormal");
 
-    // Only the picks are other ones now.
-    desk.pick(&["Snare"], false);
-    desk.pick(&["Hat"], true);
-    desk.save();
-    export(&mut desk.app, &desk.scratch, to(&[&easy, &insane])).unwrap();
-    assert_eq!((alone(&easy), alone(&insane)), (vec![4000], vec![2500, 4000]));
-}
+        // Only the picks are other ones now.
+        desk.pick(&["Snare"], false);
+        desk.pick(&["Hat"], true);
+        desk.save();
+        export(&mut desk.app, &desk.scratch, to(&[&easy, &insane])).unwrap();
+        assert_eq!((alone(&easy), alone(&insane)), (vec![4000], vec![2500, 4000]), "pairing {pair_samples}");
+    }
 
-#[test]
-fn export_leaves_osu_s_own_snare_alone_when_it_is_picked() {
+    // osu!'s own snare, when it is picked.
     let mut desk = Desk::new("silent-selected-export-skin", &["Skin Snare"]);
     let easy = desk.other("Easy", &[1000, 4000]);
     desk.draw(&[(1000.0, &[(skin_snare(), 80)]), (4000.0, &[(snare(), 80)])]);
     desk.save();
     export(&mut desk.app, &desk.scratch, to(&[&easy])).unwrap();
     assert_sounds(&easy, &[(1000, true, vec![skin_snare()]), (4000, false, vec![file("drum-hitclap5.wav")])]);
-}
 
-/// Two hits of other volumes on one circle are a new sound file. The picked one of them decides.
-#[test]
-fn hits_that_export_puts_together_are_alone_when_one_of_them_is_picked() {
+    // Two hits of other volumes on one circle are a new sound file. The picked one of them decides.
     for (picked, expected) in [("Snare", vec![1000]), ("Skin Snare", vec![])] {
         let mut desk = Desk::new("silent-selected-merge", &[picked]);
         fs::write(&desk.map, format!("{MAP}{}", OBJECTS.replacen("186,85,1000,1,0,0:0:0:0:\n", "186,85,1000,1,0,0:0:0:0:\n186,85,1003,1,0,0:0:0:0:\n", 1)))
@@ -351,7 +347,7 @@ fn hits_that_export_puts_together_are_alone_when_one_of_them_is_picked() {
 }
 
 #[test]
-fn a_changed_pick_makes_the_export_preview_old() {
+fn an_export_or_copy_from_before_a_change_writes_nothing() {
     let mut desk = Desk::new("silent-selected-stale", &["Snare"]);
     let easy = desk.other("Easy", &[1000, 4000]);
     desk.draw_both();
@@ -364,6 +360,27 @@ fn a_changed_pick_makes_the_export_preview_old() {
     desk.pick(&["Hat"], true);
     assert!(desk.app.export_status().stale);
     assert!(desk.app.run_export_in(id, desk.scratch.path("backups")).is_err());
+    assert_eq!(fs::read(&easy).unwrap(), before);
+
+    // A copy review was made for the picks and the switch of its time.
+    let mut desk = Desk::new("silent-selected-review", &["Snare"]);
+    let easy = desk.other("Easy", &[1000, 4000]);
+    desk.draw_both();
+    desk.save();
+    let before = fs::read(&easy).unwrap();
+    desk.app.copy_hitsounds(to(&[&easy]).targets, Default::default());
+    desk.wait_for_review();
+    desk.pick(&["Hat"], true);
+    desk.app.apply_output();
+    wait(&mut desk.app);
+    assert_eq!(fs::read(&easy).unwrap(), before);
+
+    desk.app.copy_hitsounds(to(&[&easy]).targets, Default::default());
+    desk.wait_for_review();
+    desk.app.set_silent_hitnormals(false);
+    desk.app.apply_output();
+    wait(&mut desk.app);
+    assert!(desk.app.error().is_some_and(|error| error.contains("Silent hitnormals setting changed")), "{:?}", desk.app.error());
     assert_eq!(fs::read(&easy).unwrap(), before);
 }
 
@@ -402,44 +419,8 @@ fn copy_and_generate_go_by_the_picked_drums() {
         desk.apply();
         assert_eq!((alone(&easy), written(&easy).len()), (expected, 2));
     }
-    desk.app.generate();
-    desk.wait_for_review();
-    desk.apply();
-    assert_eq!(alone(&desk.made()), [1000, 2000]);
-}
 
-#[test]
-fn base_and_target_export_keep_unpicked_additions_with_both_merge_settings() {
-    for pair_samples in [false, true] {
-        let mut desk = Desk::new("silent-selected-export-preset", &["Snare"]);
-        let easy = desk.other("Easy", &[1000, 4000]);
-        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
-        desk.draw_both();
-        desk.save();
-        export(&mut desk.app, &desk.scratch, crate::ExportOptions { base: true, ..to(&[&easy]) }).unwrap();
-        assert_eq!(alone(&desk.made()), [1000, 2000], "pairing {pair_samples}");
-        assert_eq!(alone(&easy), [1000], "pairing {pair_samples}");
-        assert_eq!(written(&easy).len(), 2);
-    }
-}
-
-#[test]
-fn generate_with_a_merge_preset_keeps_the_unpicked_hats_automatic_normal() {
-    for pair_samples in [false, true] {
-        let mut desk = Desk::new("silent-selected-preset", &["Snare"]);
-        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
-        desk.draw_both();
-        desk.save();
-        desk.app.generate();
-        desk.wait_for_review();
-        desk.apply();
-        assert_eq!(alone(&desk.made()), [1000, 2000], "pairing {pair_samples}");
-    }
-}
-
-/// The Copy dialog's explicit opt-out must also work before the mapper picks any drums.
-#[test]
-fn copy_never_creates_a_blank_even_when_the_master_switch_is_on_for_every_hit() {
+    // "Never create silent hitnormals" also works before any drum is picked.
     let mut desk = Desk::new("silent-never-all", &[]);
     let easy = desk.other("Easy", &[1000, 4000]);
     desk.app.set_silent_by_drum(&desk.drums, false).unwrap();
@@ -450,30 +431,18 @@ fn copy_never_creates_a_blank_even_when_the_master_switch_is_on_for_every_hit() 
     desk.apply();
     assert_eq!(written(&easy).len(), 2);
     assert!(alone(&easy).is_empty(), "Never create silent hitnormals applies to Every hit too");
-}
 
-/// A review was made for the picks and the switch of its time.
-#[test]
-fn a_copy_review_from_before_a_change_writes_nothing() {
-    let mut desk = Desk::new("silent-selected-review", &["Snare"]);
-    let easy = desk.other("Easy", &[1000, 4000]);
-    desk.draw_both();
-    desk.save();
-    let before = fs::read(&easy).unwrap();
-    desk.app.copy_hitsounds(to(&[&easy]).targets, Default::default());
-    desk.wait_for_review();
-    desk.pick(&["Hat"], true);
-    desk.app.apply_output();
-    wait(&mut desk.app);
-    assert_eq!(fs::read(&easy).unwrap(), before);
-
-    desk.app.copy_hitsounds(to(&[&easy]).targets, Default::default());
-    desk.wait_for_review();
-    desk.app.set_silent_hitnormals(false);
-    desk.app.apply_output();
-    wait(&mut desk.app);
-    assert!(desk.app.error().is_some_and(|error| error.contains("Silent hitnormals setting changed")), "{:?}", desk.app.error());
-    assert_eq!(fs::read(&easy).unwrap(), before);
+    // The new hitsound difficulty, with both settings for pairs.
+    for pair_samples in [false, true] {
+        let mut desk = Desk::new("silent-selected-preset", &["Snare"]);
+        desk.app.set_export_settings(ExportSettings { pair_samples, ..Default::default() }).unwrap();
+        desk.draw_both();
+        desk.save();
+        desk.app.generate();
+        desk.wait_for_review();
+        desk.apply();
+        assert_eq!(alone(&desk.made()), [1000, 2000], "pairing {pair_samples}");
+    }
 }
 
 mod listen_drum_save;

@@ -62,7 +62,7 @@ fn time_at(h: &H, x: f32) -> f64 {
 }
 
 #[test]
-fn vertical_drag_down_zooms_in_and_keeps_the_press_time_still() {
+fn a_vertical_drag_zooms_around_the_press_and_never_moves_the_playhead() {
     let (_s, mut h) = setup("ruler-zoom-in");
     let press = lower(&h, 3000.0);
     vertical_drag(&mut h, press, 60.0, 3);
@@ -71,22 +71,22 @@ fn vertical_drag_down_zooms_in_and_keeps_the_press_time_still() {
     assert!((time_at(&h, press.x) - 3000.0).abs() <= ms_per_px, "the time under the press stays put");
     assert_eq!(h.state().app.position_ms(), 0.0, "a zoom drag never moves the playhead");
     assert!(!h.state().view.ruler_scrubbing);
-}
 
-#[test]
-fn vertical_zoom_drag_into_the_overview_does_not_recentre() {
-    let (_s, mut h) = setup("ruler-zoom-overview");
+    // Each drag starts from the same view, past the double-click time.
+    let reset = |h: &mut H| {
+        let view = &mut h.state_mut().view;
+        (view.start_ms, view.ms_per_px) = (0.0, 4.0);
+        h.run_steps(30);
+    };
+    reset(&mut h);
     let press = lower(&h, 3000.0);
     let bottom = h.state().view.drop_geom.timeline.bottom() - 4.0;
     vertical_drag(&mut h, press, bottom - press.y, 6);
     let ms_per_px = h.state().view.ms_per_px;
-    assert!((time_at(&h, press.x) - 3000.0).abs() <= ms_per_px.max(1.0), "only the zoom anchor moves the view");
+    assert!((time_at(&h, press.x) - 3000.0).abs() <= ms_per_px.max(1.0), "down into the overview, only the zoom anchor moves the view");
     assert_eq!(h.state().app.position_ms(), 0.0);
-}
 
-#[test]
-fn vertical_drag_up_stops_at_the_zoom_out_cap() {
-    let (_s, mut h) = setup("ruler-zoom-out-cap");
+    reset(&mut h);
     let press = lower(&h, 3000.0);
     vertical_drag(&mut h, press, -2000.0, 4);
     let s = h.state();
@@ -97,7 +97,7 @@ fn vertical_drag_up_stops_at_the_zoom_out_cap() {
 }
 
 #[test]
-fn horizontal_drag_scrubs_without_zooming() {
+fn a_sideways_drag_scrubs_without_zooming_and_the_song_row_seeks_on_the_press() {
     let (_s, mut h) = setup("ruler-zoom-horizontal");
     let (from, to) = (lower(&h, 1148.0), lower(&h, 1612.0));
     button(&mut h, from, true);
@@ -108,11 +108,8 @@ fn horizontal_drag_scrubs_without_zooming() {
     h.step();
     assert_eq!(h.state().view.ms_per_px, 4.0);
     assert!((h.state().app.position_ms() - 1625.0).abs() < 1e-6, "got {}", h.state().app.position_ms());
-}
 
-#[test]
-fn song_row_press_still_seeks_on_the_press() {
-    let (_s, mut h) = setup("ruler-zoom-song-row");
+    h.run_steps(30);
     let mut at = lower(&h, 1148.0);
     at.y = h.state().view.drop_geom.timeline.top() + crate::timeline::RULER_H + 8.0;
     button(&mut h, at, true);

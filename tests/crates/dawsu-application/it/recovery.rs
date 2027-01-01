@@ -338,10 +338,8 @@ fn autosave_copy_is_removed_by_save_discard_close_switching_and_undo_to_clean() 
     assert_eq!(pending_files(&map), Vec::<String>::new(), "after Undo to the saved state");
     editor.command("redo");
     poll_until_autosaved(&mut editor, &map, 1);
-}
+    drop(editor);
 
-#[test]
-fn autosave_copy_answered_after_a_close_starts_is_removed_too() {
     let map = TestMap::new();
     let mut editor = map.app();
     open(&mut editor, &map.path);
@@ -354,25 +352,35 @@ fn autosave_copy_answered_after_a_close_starts_is_removed_too() {
         thread::sleep(Duration::from_millis(2));
     }
     editor.close_document();
-    assert_eq!(pending_files(&map), Vec::<String>::new());
+    assert_eq!(pending_files(&map), Vec::<String>::new(), "after a close before the writer's answer");
     assert!(!editor.has_active_background_jobs());
 }
 
 #[test]
-fn a_crash_copy_replaces_the_timed_copy_and_a_restored_copy_survives_a_discard_close() {
-    let map = TestMap::new();
-    let mut editor = autosaved_edit(&map);
-    change_volume(&mut editor, 71);
-    let crash = editor.write_recovery_copy().unwrap().unwrap();
-    assert_eq!(pending_files(&map), std::slice::from_ref(&crash.id), "one card after a crash");
-    drop(editor);
+fn a_restored_copy_survives_a_discard_close_and_autosave_off() {
+    for turned_off in [false, true] {
+        let map = TestMap::new();
+        let mut editor = autosaved_edit(&map);
+        change_volume(&mut editor, 71);
+        let crash = editor.write_recovery_copy().unwrap().unwrap();
+        assert_eq!(pending_files(&map), std::slice::from_ref(&crash.id), "one card after a crash");
+        drop(editor);
 
-    let mut restarted = map.app();
-    restore(&mut restarted, &crash.id);
-    change_volume(&mut restarted, 80);
-    poll_until_autosaved(&mut restarted, &map, 2);
-    restarted.close_document();
-    assert_eq!(pending_files(&map), [crash.id], "the restored copy stays until a Save");
+        let mut restarted = map.app();
+        restore(&mut restarted, &crash.id);
+        change_volume(&mut restarted, 80);
+        poll_until_autosaved(&mut restarted, &map, 2);
+        if turned_off {
+            restarted.set_autosave_interval_secs(0);
+            assert_eq!(pending_files(&map), std::slice::from_ref(&crash.id));
+            change_volume(&mut restarted, 81);
+            poll_a_while(&mut restarted);
+            assert_eq!(pending_files(&map), [crash.id], "Off writes no timed copy");
+        } else {
+            restarted.close_document();
+            assert_eq!(pending_files(&map), [crash.id], "the restored copy stays until a Save");
+        }
+    }
 }
 
 #[test]
@@ -393,22 +401,4 @@ fn discard_moves_a_copy_to_the_archive_and_refuses_what_restore_refuses() {
     assert!(restarted.recovery_offers().unwrap().is_empty());
     assert!(map.data.join("recovery/archive").join(&copy.id).is_file());
     assert_eq!(fs::read(&map.path).unwrap(), FIXTURE, "the map is untouched");
-}
-
-#[test]
-fn autosave_off_removes_the_live_copy_but_never_a_restored_one() {
-    let map = TestMap::new();
-    let mut editor = autosaved_edit(&map);
-    let crash = editor.write_recovery_copy().unwrap().unwrap();
-    drop(editor);
-
-    let mut restarted = map.app();
-    restore(&mut restarted, &crash.id);
-    change_volume(&mut restarted, 80);
-    poll_until_autosaved(&mut restarted, &map, 2);
-    restarted.set_autosave_interval_secs(0);
-    assert_eq!(pending_files(&map), std::slice::from_ref(&crash.id));
-    change_volume(&mut restarted, 81);
-    poll_a_while(&mut restarted);
-    assert_eq!(pending_files(&map), [crash.id], "Off writes no timed copy");
 }

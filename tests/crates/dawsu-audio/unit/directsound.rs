@@ -19,21 +19,16 @@ fn stalled_playback_exits_after_a_second_and_a_working_pump_restarts_the_timeout
 }
 
 #[test]
-fn queues_only_the_requested_frames_across_the_ring_boundary() {
+fn directsound_fills_only_what_has_played_and_never_reaches_the_playing_part() {
     assert_eq!(refill(1000, 730, 880, None, 200), Some((880, 200)));
     assert_eq!(refill(1000, 792, 942, Some(80), 200), Some((80, 62)));
     assert_eq!(refill(1000, 792, 942, Some(142), 200), Some((142, 0)));
-}
 
-#[test]
-fn refuses_an_underrun_or_a_queue_that_reaches_the_play_cursor() {
+    // An underrun, or a queue that reaches the play cursor.
     assert_eq!(refill(1000, 100, 200, Some(199), 300), None);
     assert_eq!(refill(1000, 100, 200, Some(100), 300), None);
     assert_eq!(refill(1000, 20, 760, None, 500), None);
-}
 
-#[test]
-fn rounds_the_write_cursor_away_from_the_protected_region() {
     assert_eq!(write_frame(1), WRITE_GUARD_FRAMES + 1);
     assert_eq!(write_frame(RING_FRAMES * FRAME_BYTES - 1), WRITE_GUARD_FRAMES);
 }

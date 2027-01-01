@@ -62,22 +62,7 @@ fn a_drum_with_a_file_limit_keeps_it_and_the_others_follow_the_shared_mode() {
 }
 
 #[test]
-fn exact_per_volume_creates_one_job_per_distinct_volume() {
-    let volumes = [25_u8, 30, 35, 70, 75, 95, 100, 75];
-    let hits: Vec<Vst3DrumHit> =
-        volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 125.0, pitch: 38, volume, name: "Snare".to_string() }).collect();
-
-    let plan = plan_vst3_drum_export(&hits, VelocityExportMode::ExactPerVolume);
-    assert_eq!(plan.jobs.len(), 7);
-    assert_eq!(plan.saved_files_vs_exact, 0);
-    assert_eq!(plan.assignments.len(), 8);
-    assert_eq!(plan.assignments[4].filename, "vst-snare-v75.wav");
-    assert_eq!(plan.assignments[7].filename, "vst-snare-v75.wav");
-    assert_eq!(plan.jobs.iter().find(|j| j.filename == "vst-snare-v75.wav").unwrap().hit_count, 2);
-}
-
-#[test]
-fn different_pitches_never_merge_at_identical_volumes() {
+fn only_hits_of_one_drum_share_a_file_and_the_exact_mode_makes_one_per_volume() {
     let hits = vec![
         Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 70, name: "Kick".into() },
         Vst3DrumHit { time_ms: 100.0, pitch: 36, volume: 75, name: "Kick".into() },
@@ -102,4 +87,16 @@ fn different_pitches_never_merge_at_identical_volumes() {
     assert_ne!(same_name_plan.jobs[0].filename, same_name_plan.jobs[1].filename);
     assert_eq!(same_name_plan.jobs[0].filename, "vst-tom-p45-v80.wav");
     assert_eq!(same_name_plan.jobs[1].filename, "vst-tom-p47-v80.wav");
+
+    let volumes = [25_u8, 30, 35, 70, 75, 95, 100, 75];
+    let hits: Vec<Vst3DrumHit> =
+        volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 125.0, pitch: 38, volume, name: "Snare".to_string() }).collect();
+
+    let plan = plan_vst3_drum_export(&hits, VelocityExportMode::ExactPerVolume);
+    assert_eq!(plan.jobs.len(), 7);
+    assert_eq!(plan.saved_files_vs_exact, 0);
+    assert_eq!(plan.assignments.len(), 8);
+    assert_eq!(plan.assignments[4].filename, "vst-snare-v75.wav");
+    assert_eq!(plan.assignments[7].filename, "vst-snare-v75.wav");
+    assert_eq!(plan.jobs.iter().find(|j| j.filename == "vst-snare-v75.wav").unwrap().hit_count, 2);
 }

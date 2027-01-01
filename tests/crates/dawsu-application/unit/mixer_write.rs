@@ -241,7 +241,7 @@ fn a_new_version_takes_its_effects_along_even_when_it_sounds_the_same() {
 }
 
 #[test]
-fn effects_go_into_a_sound_that_is_lowered_to_fit_and_a_missing_one_is_named() {
+fn effects_go_into_a_sound_that_still_fits_and_a_missing_or_silent_one_is_named() {
     let clip = AudioClip { samples: vec![0.8; 2000], channels: 1, sample_rate: 44_100 };
     let cancel = AtomicBool::new(false);
     let mut copies = EffectCopies::new(Box::new(|_, _| Ok((Box::new(Gain(2.0)) as Box<dyn SampleFxProcessor>, None))));
@@ -255,10 +255,7 @@ fn effects_go_into_a_sound_that_is_lowered_to_fit_and_a_missing_one_is_named() {
 
     let mut missing = EffectCopies::new(Box::new(|_, _| Err("the file is gone".into())));
     assert_eq!(render(&clip, 1.0, &[effect()], &mut missing, &cancel).err().unwrap(), "Double could not be loaded: the file is gone");
-}
 
-#[test]
-fn an_effect_that_makes_a_sound_silent_is_loaded_once_more_and_no_silence_is_written() {
     let clip = AudioClip { samples: vec![0.5; 2000], channels: 1, sample_rate: 44_100 };
     let cancel = AtomicBool::new(false);
     // At a mix of 50 %, half of the sound goes past the effect. That does not hide its silence.

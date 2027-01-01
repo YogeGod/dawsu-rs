@@ -47,7 +47,7 @@ fn sine(frames: usize) -> Vec<f32> {
 }
 
 #[test]
-fn toolbar_undo_and_reset_update_the_boxes_in_the_same_frame() {
+fn an_edit_in_the_sample_editor_can_be_undone_reset_and_compared() {
     let scratch = Scratch::new("native-sample-editor-undo-frame");
     let mut harness = editor_harness(&scratch, &sine(4410));
     assert_eq!(leading_box(&harness), Some(Toggled::False));
@@ -73,6 +73,21 @@ fn toolbar_undo_and_reset_update_the_boxes_in_the_same_frame() {
     harness.get_by_role_and_label(Role::Button, "Reset").click();
     harness.step();
     assert_eq!(leading_box(&harness), Some(Toggled::False), "Reset shows the default box value in the same frame");
+    settle(&mut harness);
+    let ab = |h: &Harness<'static, State>| h.query_by_label_contains("A/B:").is_some();
+    assert!(!ab(&harness), "no edit: no A/B switch");
+
+    harness.get_by_role_and_label(Role::CheckBox, LEADING).click();
+    settle(&mut harness);
+    assert!(ab(&harness), "an edit shows the A/B switch");
+    harness.get_by_label("A/B: Edited").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("A/B: Original").is_some());
+
+    harness.get_by_role_and_label(Role::Button, "Reset").click();
+    settle(&mut harness);
+    assert!(!ab(&harness), "after Reset: no A/B switch");
+    assert!(!harness.state().0.sample_editor_snapshot().unwrap().ab_original, "a hidden switch plays the edited sound");
 }
 
 #[test]
@@ -91,24 +106,4 @@ fn nothing_to_trim_shows_for_a_fast_onset_only() {
     harness.get_by_role_and_label(Role::CheckBox, LEADING).click();
     settle(&mut harness);
     assert!(harness.query_by_label(fades_trim::NOTHING_TO_TRIM).is_none(), "50 ms of silence is trimmed: no message");
-}
-
-#[test]
-fn ab_switch_shows_only_with_an_edit() {
-    let scratch = Scratch::new("native-sample-editor-ab");
-    let mut harness = editor_harness(&scratch, &sine(4410));
-    let ab = |h: &Harness<'static, State>| h.query_by_label_contains("A/B:").is_some();
-    assert!(!ab(&harness), "no edit: no A/B switch");
-
-    harness.get_by_role_and_label(Role::CheckBox, LEADING).click();
-    settle(&mut harness);
-    assert!(ab(&harness), "an edit shows the A/B switch");
-    harness.get_by_label("A/B: Edited").click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label("A/B: Original").is_some());
-
-    harness.get_by_role_and_label(Role::Button, "Reset").click();
-    settle(&mut harness);
-    assert!(!ab(&harness), "after Reset: no A/B switch");
-    assert!(!harness.state().0.sample_editor_snapshot().unwrap().ab_original, "a hidden switch plays the edited sound");
 }

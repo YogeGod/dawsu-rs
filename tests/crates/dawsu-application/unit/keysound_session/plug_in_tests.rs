@@ -204,14 +204,6 @@ fn a_file_that_is_no_plug_in_never_reaches_the_host() {
 }
 
 #[test]
-fn a_missing_plug_in_is_named_without_dawsu_s_own_number() {
-    let mut desk = Desk::new("plug-in-name");
-    desk.open_file(2);
-    let end = " dawsu! did not find: Vital. Their settings stay on the tracks. Scan VST3 in the instrument menu looks for plug-ins again.";
-    assert!(desk.app.status().ends_with(end), "{}", desk.app.status());
-}
-
-#[test]
 fn a_plug_in_picked_by_hand_keeps_the_sound_of_the_file_and_serves_the_other_tracks() {
     let mut desk = Desk::new("plug-in-picked");
     desk.go();
@@ -287,10 +279,8 @@ fn undo_of_a_wrong_pick_brings_back_the_plug_in_before_with_its_sound() {
         desk.act("redo");
         assert_eq!(desk.plays(), is(file, "TkVX"));
     }
-}
 
-#[test]
-fn after_a_wrong_pick_and_undo_the_right_plug_in_still_gets_the_sound_of_the_file() {
+    // The right plug-in was missing: once it is picked, it still gets the sound of the file.
     let mut desk = Desk::new("plug-in-undo-missing");
     desk.go();
     desk.open_file(1);

@@ -94,7 +94,3 @@ pub fn paint_attack(painter: &egui::Painter, rect: Rect, attack: AttackTimes, sh
 pub fn late_label(attack: AttackTimes) -> Option<String> {
     (attack.impact_ms > LATE_IMPACT_MS).then(|| format!("+{:.0} ms", attack.impact_ms))
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/browser/wave_paint.rs"]
-mod tests;

@@ -267,7 +267,7 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
 }
 
 #[test]
-fn tap_record_status_pill_shows_accurate_keys_and_disarms_via_escape_and_click() {
+fn escape_or_a_click_on_its_pill_stops_tap_recording_in_hitsounds_and_keysounds() {
     let scratch = Scratch::new("kittest-w1-tap-pill");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
@@ -302,6 +302,19 @@ fn tap_record_status_pill_shows_accurate_keys_and_disarms_via_escape_and_click()
     harness.get_by_label_contains("Recording taps · Press A–;").click();
     harness.run_steps(3);
     assert!(!harness.state().app.tap_recording_armed(), "clicking Tap-Record pill must disarm recording");
+
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+
+    harness.state_mut().app.toggle_tap_recording().unwrap();
+    harness.run_steps(3);
+    assert!(harness.state().app.tap_recording_armed());
+    assert!(harness.query_by_label_contains("Recording taps").is_some(), "pill visible in Keysounds mode");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().app.tap_recording_armed(), "Escape must disarm tap recording in Keysounds mode too");
 }
 
 #[test]
@@ -413,26 +426,4 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
     let status = harness.state().app.status().to_string();
     assert!(status.contains("merged"), "expected merged-row status clarity, got: {status}");
     assert!(status.contains("Drum VST3 still overrides live playback"), "expected appended VST3 override notice, got: {status}");
-}
-
-#[test]
-fn tap_record_escape_disarms_in_keysounds_mode() {
-    let scratch = Scratch::new("kittest-w1-tap-keysounds-esc");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
-    open_copied_map(&mut harness, source);
-    harness.run_steps(2);
-
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
-    assert!(harness.state().keys_mode);
-
-    harness.state_mut().app.toggle_tap_recording().unwrap();
-    harness.run_steps(3);
-    assert!(harness.state().app.tap_recording_armed());
-    assert!(harness.query_by_label_contains("Recording taps").is_some(), "pill visible in Keysounds mode");
-
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-    assert!(!harness.state().app.tap_recording_armed(), "Escape must disarm tap recording in Keysounds mode too");
 }

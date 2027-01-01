@@ -152,63 +152,30 @@ fn a_circle_of_this_session_that_osu_moved_on_the_screen_is_no_second_hit() {
 }
 
 #[test]
-fn two_hits_in_one_millisecond_move_with_the_map_after_reopening() {
-    let scratch = Scratch::new("keep-one-ms-moved");
-    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70\n2500,Kick R,35\n3700,Kick R,60", false);
-    draw(&mut app, 3000., KICK, 80);
-    draw(&mut app, 3000.25, KICK, 40);
-    save(&mut app, &scratch);
-    drop(app);
-    let mut app = cold(&scratch, &path);
-    draw(&mut app, 8000., KICK, 80);
-    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
-    keep(&mut app);
-    save(&mut app, &scratch);
-    assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
-    let both: Vec<_> = voices(&cold(&scratch, &path)).into_iter().filter(|voice| voice.0 == 3010).collect();
-    assert_eq!(both, [(3010, KICK.into(), 40), (3010, KICK.into(), 80)]);
-}
-
-#[test]
-fn a_hit_whose_own_circle_is_gone_still_has_to_be_saved() {
-    let scratch = Scratch::new("keep-own-deleted");
-    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
-    save(&mut app, &scratch);
-    draw(&mut app, 2000., KICK, 80);
-    let id = at(&app, 2000.);
-    edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(KICK).unwrap()));
-    assert!(app.is_dirty());
-    osu_saves(&mut app, &path, |text| text.lines().filter(|line| !line.starts_with("256,192,1000,")).map(|line| format!("{line}\n")).collect());
-    keep(&mut app);
-    assert!(app.is_dirty(), "{}", app.shell.status);
-    save(&mut app, &scratch);
-    assert_eq!(objects(&path), [1000, 1500]);
-}
-
-#[test]
 fn a_hit_without_its_circle_has_to_be_saved_after_a_second_keep_and_after_undo() {
-    for second in [true, false] {
+    for then in ["save", "keep again", "undo"] {
         let scratch = Scratch::new("keep-own-deleted-later");
         let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70", false);
         save(&mut app, &scratch);
         draw(&mut app, 2000., KICK, 80);
-        if second {
+        if then != "undo" {
             let id = at(&app, 2000.);
             edit(&mut app, |hits| hits.remove_hit(id, &project::lane_identity(KICK).unwrap()));
+            assert!(app.is_dirty());
         }
         osu_saves(&mut app, &path, |text| text.lines().filter(|line| !line.starts_with("256,192,1000,")).map(|line| format!("{line}\n")).collect());
         keep(&mut app);
         assert!(app.is_dirty(), "{}", app.shell.status);
-        if second {
+        if then == "keep again" {
             osu_saves(&mut app, &path, |text| text + AWAY);
             keep(&mut app);
-        } else {
+        } else if then == "undo" {
             app.command("undo");
         }
-        assert!(app.is_dirty(), "second {second}: {}", app.shell.status);
+        assert!(app.is_dirty(), "{then}: {}", app.shell.status);
         save(&mut app, &scratch);
-        let times: &[i64] = if second { &[1000, 1500, 9000] } else { &[1000, 1500] };
-        assert_eq!(objects(&path), times, "second {second}");
+        let times: &[i64] = if then == "keep again" { &[1000, 1500, 9000] } else { &[1000, 1500] };
+        assert_eq!(objects(&path), times, "{then}");
     }
 }
 
@@ -234,7 +201,7 @@ fn undo_after_keep_brings_back_a_hit_that_was_drawn_again_in_the_same_millisecon
 }
 
 #[test]
-fn undo_after_a_second_keep_has_the_first_of_two_hits_in_one_millisecond() {
+fn undo_after_keep_brings_back_the_right_hits_and_no_second_circle() {
     let scratch = Scratch::new("keep-undo-one-ms");
     let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
     draw(&mut app, 3000., KICK, 80);
@@ -251,6 +218,19 @@ fn undo_after_a_second_keep_has_the_first_of_two_hits_in_one_millisecond() {
     assert!(voices(&app).contains(&(3000, KICK.into(), 80)), "{:?}", voices(&app));
     save(&mut app, &scratch);
     assert_eq!(objects(&path), [1000, 3000, 9500]);
+
+    // Back to before the first hit was drawn.
+    let scratch = Scratch::new("keep-undo");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    keep(&mut app);
+    while app.document().unwrap().composer.history.can_undo() {
+        app.command("undo");
+    }
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [9000]);
 }
 
 #[test]
@@ -345,39 +325,6 @@ fn live_sync_brings_no_hitnormal_that_nobody_drew() {
 }
 
 #[test]
-fn both_hits_of_one_millisecond_can_be_erased_after_reopening() {
-    let scratch = Scratch::new("erase-one-ms");
-    let (mut app, path) = fixture(&scratch, "1000,Kick R,60", false);
-    draw(&mut app, 3000., KICK, 80);
-    draw(&mut app, 3000.25, SNARE, 40);
-    save(&mut app, &scratch);
-    drop(app);
-    let mut app = cold(&scratch, &path);
-    let hits = app.document().unwrap().composer.hitsounds().moments().iter().enumerate();
-    let both: Vec<_> = hits.filter(|(_, m)| m.time().ms() >= 3000.).flat_map(|(index, m)| m.hits().map(move |lane| (MomentId(index), lane.clone()))).collect();
-    assert_eq!(both.len(), 2);
-    edit(&mut app, |hits| both.iter().for_each(|(id, lane)| hits.remove_hit(*id, lane)));
-    save(&mut app, &scratch);
-    assert_eq!(objects(&path), [1000]);
-}
-
-#[test]
-fn an_unsaved_volume_line_leaves_the_volumes_of_osu_alone() {
-    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-    let scratch = Scratch::new("keep-volume-line");
-    let (mut app, path) = plain(&scratch, TWO);
-    let point = |time_ms, volume| VolumePoint { time_ms, volume, curve: CurveKind::Step };
-    assert!(app.apply_editor_volume_line(VolumeEnvelope::new(vec![point(1000, 70), point(2000, 40)]), "Volume line"));
-    osu_saves(&mut app, &path, |text| text + "300,50,9000,1,0,0:0:0:90:\n");
-    keep(&mut app);
-    let expected = voices(&app);
-    assert!(expected.iter().any(|voice| voice.0 == 2000 && voice.2 == 40), "{expected:?}");
-    assert!(expected.iter().any(|voice| voice.0 == 9000 && voice.2 == 90), "{expected:?}");
-    save(&mut app, &scratch);
-    assert_eq!(voices(&cold(&scratch, &path)), expected);
-}
-
-#[test]
 fn a_crash_after_keep_brings_the_hits_back() {
     let scratch = Scratch::new("keep-crash");
     let (mut app, path) = fixture(&scratch, "1500,Ride Bow,70", false);
@@ -398,22 +345,6 @@ fn a_crash_after_keep_brings_the_hits_back() {
 }
 
 #[test]
-fn undo_after_the_merge_has_no_second_circle_either() {
-    let scratch = Scratch::new("keep-undo");
-    let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
-    save(&mut app, &scratch);
-    draw(&mut app, 2000., KICK, 80);
-    osu_saves(&mut app, &path, |text| text + AWAY);
-    keep(&mut app);
-    // Back to before the first hit was drawn.
-    while app.document().unwrap().composer.history.can_undo() {
-        app.command("undo");
-    }
-    save(&mut app, &scratch);
-    assert_eq!(objects(&path), [9000]);
-}
-
-#[test]
 fn two_hits_within_one_millisecond_are_still_two() {
     let scratch = Scratch::new("keep-one-ms");
     let (mut app, path) = fixture(&scratch, "1000,Snare,100", false);
@@ -430,6 +361,21 @@ fn two_hits_within_one_millisecond_are_still_two() {
     let app = cold(&scratch, &path);
     assert_eq!(voices(&app).into_iter().filter(|voice| voice.0 < 9000).collect::<Vec<_>>(), expected);
     assert!(app.document().unwrap().project_save_block.is_none());
+
+    // Both can be erased after reopening.
+    let scratch = Scratch::new("erase-one-ms");
+    let (mut app, path) = fixture(&scratch, "1000,Kick R,60", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, SNARE, 40);
+    save(&mut app, &scratch);
+    drop(app);
+    let mut app = cold(&scratch, &path);
+    let hits = app.document().unwrap().composer.hitsounds().moments().iter().enumerate();
+    let both: Vec<_> = hits.filter(|(_, m)| m.time().ms() >= 3000.).flat_map(|(index, m)| m.hits().map(move |lane| (MomentId(index), lane.clone()))).collect();
+    assert_eq!(both.len(), 2);
+    edit(&mut app, |hits| both.iter().for_each(|(id, lane)| hits.remove_hit(*id, lane)));
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1000]);
 }
 
 #[test]
@@ -452,6 +398,20 @@ fn saved_hits_go_with_a_map_that_moved_and_one_unsaved_hit_stays() {
     app.command("undo");
     app.command("undo");
     assert!(loose(&app).len() <= 1, "the saved hits do not come back beside the moved objects");
+
+    // Also when only its circle moved or is gone.
+    for (name, new) in [("moved", "100,100,1100,1,0,0:0:0:0:\n"), ("gone", "")] {
+        let scratch = Scratch::new(&format!("keep-{name}"));
+        let (mut app, path) = unsaved_clap(&scratch);
+        osu_saves(&mut app, &path, |text| text.replace("100,100,1000,1,0,0:0:0:0:\n", new));
+        keep(&mut app);
+        assert_eq!(loose(&app), [1000.], "{name}");
+        assert!(app.shell.status.contains("1 of your hits has no object any more. It stays at its old time, 00:01.000."), "{}", app.shell.status);
+        save(&mut app, &scratch);
+        let app = cold(&scratch, &path);
+        assert_eq!(loose(&app), [1000.], "{name}");
+        assert!(has_clap(&app, 1000.), "{name}");
+    }
 }
 
 #[test]
@@ -469,6 +429,22 @@ fn hits_on_circles_of_their_own_move_with_the_map() {
     save(&mut app, &scratch);
     assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
     assert_eq!(voices(&cold(&scratch, &path)), expected);
+
+    // After reopening, and with two hits in one millisecond.
+    let scratch = Scratch::new("keep-one-ms-moved");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,100\n1500,Ride Bow,70\n2500,Kick R,35\n3700,Kick R,60", false);
+    draw(&mut app, 3000., KICK, 80);
+    draw(&mut app, 3000.25, KICK, 40);
+    save(&mut app, &scratch);
+    drop(app);
+    let mut app = cold(&scratch, &path);
+    draw(&mut app, 8000., KICK, 80);
+    osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
+    keep(&mut app);
+    save(&mut app, &scratch);
+    assert_eq!(objects(&path), [1010, 1510, 2510, 3010, 3710, 8000]);
+    let both: Vec<_> = voices(&cold(&scratch, &path)).into_iter().filter(|voice| voice.0 == 3010).collect();
+    assert_eq!(both, [(3010, KICK.into(), 40), (3010, KICK.into(), 80)]);
 }
 
 #[test]
@@ -492,21 +468,6 @@ fn a_saved_layered_hit_keeps_its_lanes_and_its_mix_gets_no_row() {
     osu_saves(&mut app, &path, |text| moved_in_osu(&text, 10));
     keep(&mut app);
     assert_eq!(loose(&app), [4000.], "only the unsaved hit stays at its old time");
-}
-
-#[test]
-fn a_circle_of_this_session_that_osu_changed_keeps_the_hits_here() {
-    let scratch = Scratch::new("keep-own-changed");
-    let (mut app, path) = fixture(&scratch, "1000,Snare,80", false);
-    save(&mut app, &scratch);
-    draw(&mut app, 2000., KICK, 80);
-    let expected = voices(&app);
-    osu_saves(&mut app, &path, |text| other_volume(text, 1000));
-    keep(&mut app);
-    assert!(app.shell.status.contains("1 hit was changed in both. Yours is kept."), "{}", app.shell.status);
-    assert!(!app.edit_disputed());
-    save(&mut app, &scratch);
-    assert_eq!(voices(&cold(&scratch, &path)), expected);
 }
 
 #[test]
@@ -552,19 +513,6 @@ fn a_hit_saved_here_that_osu_did_not_have_yet_is_asked_about() {
     assert!(text.contains("100,100,1000,1,8,") && text.contains("100,100,2000,1,8,") && text.contains("300,50,9000,"), "{text}");
 }
 
-#[test]
-fn a_plain_saved_hit_takes_what_osu_changed() {
-    let scratch = Scratch::new("keep-takes-osu");
-    let (mut app, path) = plain(&scratch, "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n");
-    edit(&mut app, |hits| hits.add_hit(MomentId(1), clap()));
-    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
-    keep(&mut app);
-    assert!(!app.edit_disputed());
-    save(&mut app, &scratch);
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("100,100,1000,1,4,") && text.contains("100,100,2000,1,8,"), "{text}");
-}
-
 const TWO: &str = "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n";
 
 /// A map with an unsaved clap on the first of two circles.
@@ -579,7 +527,8 @@ fn has_clap(app: &Application, time: f64) -> bool {
 }
 
 #[test]
-fn an_unsaved_clap_and_a_circle_from_osu_are_both_in_the_file() {
+fn unsaved_edits_and_what_osu_changed_are_both_in_the_file() {
+    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
     let scratch = Scratch::new("keep-both");
     let (mut app, path) = unsaved_clap(&scratch);
     osu_saves(&mut app, &path, |text| text + AWAY);
@@ -591,47 +540,76 @@ fn an_unsaved_clap_and_a_circle_from_osu_are_both_in_the_file() {
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.contains("100,100,1000,1,8,") && text.contains("300,50,9000,"), "{text}");
     assert!(files_in(&scratch.path("backups")).iter().any(|(_, bytes)| *bytes == theirs), "the backup has osu!'s version");
-}
 
-#[test]
-fn a_clap_whose_circle_moved_or_is_gone_stays_at_its_old_time() {
-    for (name, new) in [("moved", "100,100,1100,1,0,0:0:0:0:\n"), ("gone", "")] {
-        let scratch = Scratch::new(&format!("keep-{name}"));
-        let (mut app, path) = unsaved_clap(&scratch);
-        osu_saves(&mut app, &path, |text| text.replace("100,100,1000,1,0,0:0:0:0:\n", new));
-        keep(&mut app);
-        assert_eq!(loose(&app), [1000.], "{name}");
-        assert!(app.shell.status.contains("1 of your hits has no object any more. It stays at its old time, 00:01.000."), "{}", app.shell.status);
-        save(&mut app, &scratch);
-        let app = cold(&scratch, &path);
-        assert_eq!(loose(&app), [1000.], "{name}");
-        assert!(has_clap(&app, 1000.), "{name}");
-    }
-}
-
-#[test]
-fn a_hit_changed_on_both_sides_is_written_as_drawn_here() {
-    let scratch = Scratch::new("keep-changed-both");
-    let (mut app, path) = unsaved_clap(&scratch);
+    // A hit without an edit takes what osu! changed.
+    let scratch = Scratch::new("keep-takes-osu");
+    let (mut app, path) = plain(&scratch, "100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n");
+    edit(&mut app, |hits| hits.add_hit(MomentId(1), clap()));
     osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
     keep(&mut app);
-    assert_eq!(app.shell.status, "Your edits are on the new version now. Save to write them. 1 hit was changed in both. Yours is kept.");
+    assert!(!app.edit_disputed());
     save(&mut app, &scratch);
-    assert!(fs::read_to_string(&path).unwrap().contains("100,100,1000,1,8,"));
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("100,100,1000,1,4,") && text.contains("100,100,2000,1,8,"), "{text}");
+
+    // An unsaved volume line leaves the volumes of osu! alone.
+    let scratch = Scratch::new("keep-volume-line");
+    let (mut app, path) = plain(&scratch, TWO);
+    let point = |time_ms, volume| VolumePoint { time_ms, volume, curve: CurveKind::Step };
+    assert!(app.apply_editor_volume_line(VolumeEnvelope::new(vec![point(1000, 70), point(2000, 40)]), "Volume line"));
+    osu_saves(&mut app, &path, |text| text + "300,50,9000,1,0,0:0:0:90:\n");
+    keep(&mut app);
+    let expected = voices(&app);
+    assert!(expected.iter().any(|voice| voice.0 == 2000 && voice.2 == 40), "{expected:?}");
+    assert!(expected.iter().any(|voice| voice.0 == 9000 && voice.2 == 90), "{expected:?}");
+    save(&mut app, &scratch);
+    assert_eq!(voices(&cold(&scratch, &path)), expected);
 }
 
 #[test]
-fn a_version_that_has_the_same_edits_leaves_nothing_to_save() {
+fn a_hit_changed_on_both_sides_is_kept_as_drawn_here() {
+    for reading in [false, true] {
+        let scratch = Scratch::new("keep-changed-both");
+        let (mut app, path) = unsaved_clap(&scratch);
+        osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
+        if reading {
+            // Live Sync is already reading the file when the button is pressed.
+            app.spawn_live_sync_disk_parse();
+        }
+        keep(&mut app);
+        if reading {
+            assert!(!app.edit_disputed() && has_clap(&app, 1000.));
+        } else {
+            assert_eq!(app.shell.status, "Your edits are on the new version now. Save to write them. 1 hit was changed in both. Yours is kept.");
+        }
+        save(&mut app, &scratch);
+        assert!(fs::read_to_string(&path).unwrap().contains("100,100,1000,1,8,"), "Live Sync is reading: {reading}");
+    }
+
+    // A circle that dawsu! made in this session.
+    let scratch = Scratch::new("keep-own-changed");
+    let (mut app, path) = fixture(&scratch, "1000,Snare,80", false);
+    save(&mut app, &scratch);
+    draw(&mut app, 2000., KICK, 80);
+    let expected = voices(&app);
+    osu_saves(&mut app, &path, |text| other_volume(text, 1000));
+    keep(&mut app);
+    assert!(app.shell.status.contains("1 hit was changed in both. Yours is kept."), "{}", app.shell.status);
+    assert!(!app.edit_disputed());
+    save(&mut app, &scratch);
+    assert_eq!(voices(&cold(&scratch, &path)), expected);
+}
+
+#[test]
+fn the_choice_ends_when_both_versions_agree_or_after_a_reload() {
     let scratch = Scratch::new("keep-nothing-left");
     let (mut app, path) = unsaved_clap(&scratch);
     osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,8"));
     keep(&mut app);
     assert_eq!(app.shell.status, "The new version already has all your edits.");
     assert!(!app.is_dirty());
-}
 
-#[test]
-fn the_notice_goes_away_when_osu_wrote_the_old_version_back() {
+    // osu! wrote the old version back.
     let scratch = Scratch::new("keep-back");
     let (mut app, path) = unsaved_clap(&scratch);
     let old = fs::read_to_string(&path).unwrap();
@@ -642,10 +620,36 @@ fn the_notice_goes_away_when_osu_wrote_the_old_version_back() {
     until(&mut app, "the notice goes", |app| !app.external_osu_changed());
     assert!(has_clap(&app, 1000.) && app.is_dirty());
     save(&mut app, &scratch);
+
+    // Reload from disk while the edits are being kept.
+    let scratch = Scratch::new("keep-then-reload");
+    let (mut app, path) = unsaved_clap(&scratch);
+    osu_saves(&mut app, &path, |text| text + AWAY);
+    app.keep_my_edits();
+    app.reload_from_disk();
+    wait(&mut app);
+    assert!(!app.is_dirty() && !has_clap(&app, 1000.) && !app.keeping_my_edits());
+    // The next change is asked about as always.
+    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
+    osu_saves(&mut app, &path, |text| text.replace("300,50,9000", "300,50,9500"));
+    assert!(app.can_keep_my_edits() && has_clap(&app, 1000.));
 }
 
 #[test]
-fn a_half_written_file_changes_nothing_and_the_button_works_again() {
+fn a_refused_save_or_a_half_written_file_changes_nothing_and_keep_works_after_it() {
+    let scratch = Scratch::new("keep-refused");
+    let (mut app, path) = unsaved_clap(&scratch);
+    app.doc_session.osu_watch.set_timings(Duration::from_secs(3600), Duration::ZERO);
+    app.doc_session.osu_watch.reset_for(&path);
+    in_osu(&path, |text| text + AWAY);
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    let error = app.take_error().unwrap();
+    assert_eq!(error, "This difficulty changed on disk, so nothing was saved. Press Keep my edits or Reload from disk at the bottom, then save.");
+    keep(&mut app);
+    save(&mut app, &scratch);
+
+    // The button is pressed while osu! has only half of the file written.
     let scratch = Scratch::new("keep-half");
     let (mut app, path) = unsaved_clap(&scratch);
     osu_saves(&mut app, &path, |text| text[..5].into());
@@ -658,47 +662,6 @@ fn a_half_written_file_changes_nothing_and_the_button_works_again() {
     fs::write(&path, format!("{HEAD}{TWO}{AWAY}")).unwrap();
     keep(&mut app);
     save(&mut app, &scratch);
-}
-
-#[test]
-fn the_edits_win_when_live_sync_is_already_reading_the_file() {
-    let scratch = Scratch::new("keep-while-reading");
-    let (mut app, path) = unsaved_clap(&scratch);
-    osu_saves(&mut app, &path, |text| text.replace("1000,1,0", "1000,1,4"));
-    app.spawn_live_sync_disk_parse();
-    keep(&mut app);
-    assert!(!app.edit_disputed() && has_clap(&app, 1000.));
-    save(&mut app, &scratch);
-}
-
-#[test]
-fn a_refused_save_shows_the_notice_at_once() {
-    let scratch = Scratch::new("keep-refused");
-    let (mut app, path) = unsaved_clap(&scratch);
-    app.doc_session.osu_watch.set_timings(Duration::from_secs(3600), Duration::ZERO);
-    app.doc_session.osu_watch.reset_for(&path);
-    in_osu(&path, |text| text + AWAY);
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    let error = app.take_error().unwrap();
-    assert_eq!(error, "This difficulty changed on disk, so nothing was saved. Press Keep my edits or Reload from disk at the bottom, then save.");
-    keep(&mut app);
-    save(&mut app, &scratch);
-}
-
-#[test]
-fn reload_ends_the_choice() {
-    let scratch = Scratch::new("keep-then-reload");
-    let (mut app, path) = unsaved_clap(&scratch);
-    osu_saves(&mut app, &path, |text| text + AWAY);
-    app.keep_my_edits();
-    app.reload_from_disk();
-    wait(&mut app);
-    assert!(!app.is_dirty() && !has_clap(&app, 1000.) && !app.keeping_my_edits());
-    // The next change is asked about as always.
-    edit(&mut app, |hits| hits.add_hit(MomentId(0), clap()));
-    osu_saves(&mut app, &path, |text| text.replace("300,50,9000", "300,50,9500"));
-    assert!(app.can_keep_my_edits() && has_clap(&app, 1000.));
 }
 
 const SLIDERS: &str = "100,100,1000,1,0,0:0:0:0:\n100,100,2000,2,0,L|660:100,1,560\n100,100,6000,2,0,L|240:100,1,140\n";
@@ -737,7 +700,7 @@ fn an_unsaved_slider_sound_without_a_slider_asks_first() {
 }
 
 #[test]
-fn a_slider_sound_that_was_saved_is_no_question() {
+fn a_slider_sound_that_was_saved_or_has_its_slider_is_no_question() {
     let scratch = Scratch::new("keep-slider-saved");
     let (mut app, path) = plain(&scratch, SLIDERS);
     edit(&mut app, |hits| hits.set_body_whistle(0, true));
@@ -748,10 +711,8 @@ fn a_slider_sound_that_was_saved_is_no_question() {
     keep(&mut app);
     assert!(app.keep_edits_question().is_none() && has_clap(&app, 1000.));
     save(&mut app, &scratch);
-}
 
-#[test]
-fn an_unsaved_slider_sound_stays_on_its_slider() {
+    // An unsaved sound whose slider is still there stays on it.
     let scratch = Scratch::new("keep-slider-stays");
     let (mut app, path) = plain(&scratch, SLIDERS);
     edit(&mut app, |hits| hits.set_body_set(1, SampleSet::Drum));

@@ -44,7 +44,7 @@ fn a_thumbnail_is_made_in_the_background_and_shows_the_late_attack() {
 }
 
 #[test]
-fn the_cache_file_survives_a_restart_and_a_changed_file_is_made_again() {
+fn the_cache_file_survives_a_restart_and_damage_and_a_changed_file_is_made_again() {
     let scratch = Scratch::new("thumbs-reload");
     let root = scratch.path("lib");
     std::fs::create_dir_all(&root).unwrap();
@@ -71,6 +71,20 @@ fn the_cache_file_survives_a_restart_and_a_changed_file_is_made_again() {
     // Another size: the old thumbnail no longer counts.
     let changed = MediaSampleEntry { size_bytes: entry.size_bytes + 2, ..entry.clone() };
     assert!(second.get(&root, &changed).is_none());
+
+    // A cache file that was cut off.
+    let mut thumbs = HashMap::new();
+    for name in ["a.wav", "b.wav"] {
+        let wave = WaveColumns::from_samples(&[0.5, -0.25], 1, 4);
+        thumbs
+            .insert(name.to_string(), Thumb { size: 3, mtime: -7, wave: Arc::new(SampleThumb { wave, attack: AttackTimes { lead_ms: 1.5, impact_ms: 2.0 } }) });
+    }
+    let bytes = encode(&thumbs);
+    let all = decode(&bytes);
+    assert_eq!(all.len(), 2);
+    assert!(all.iter().all(|(_, t)| t.mtime == -7 && t.wave.attack.impact_ms == 2.0 && t.wave.wave.max == [64, 64, -32, -32]));
+    assert_eq!(decode(&bytes[..bytes.len() - 3]).len(), 1, "the cut entry is dropped, the whole one kept");
+    assert!(decode(b"NOTTHUMB....").is_empty());
 }
 
 #[test]
@@ -121,20 +135,4 @@ fn the_queue_keeps_only_the_newest_requests() {
     assert_eq!(state.queued.len(), MAX_THUMB_QUEUE);
     assert_eq!(state.queue.front().unwrap().rel_path, format!("{}.wav", MAX_THUMB_QUEUE + 9), "newest first");
     assert!(!state.queue.iter().any(|j| j.rel_path == "0.wav"), "the oldest were dropped");
-}
-
-#[test]
-fn a_cut_cache_file_reads_up_to_the_damage() {
-    let mut thumbs = HashMap::new();
-    for name in ["a.wav", "b.wav"] {
-        let wave = WaveColumns::from_samples(&[0.5, -0.25], 1, 4);
-        thumbs
-            .insert(name.to_string(), Thumb { size: 3, mtime: -7, wave: Arc::new(SampleThumb { wave, attack: AttackTimes { lead_ms: 1.5, impact_ms: 2.0 } }) });
-    }
-    let bytes = encode(&thumbs);
-    let all = decode(&bytes);
-    assert_eq!(all.len(), 2);
-    assert!(all.iter().all(|(_, t)| t.mtime == -7 && t.wave.attack.impact_ms == 2.0 && t.wave.wave.max == [64, 64, -32, -32]));
-    assert_eq!(decode(&bytes[..bytes.len() - 3]).len(), 1, "the cut entry is dropped, the whole one kept");
-    assert!(decode(b"NOTTHUMB....").is_empty());
 }

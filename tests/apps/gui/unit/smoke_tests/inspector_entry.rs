@@ -37,35 +37,20 @@ fn type_into(h: &mut H, label: &str, text: &str) {
 }
 
 #[test]
-fn enter_shifts_all_selected_volumes() {
-    let (_s, mut h) = setup("kittest-entry-vol-shift");
-    assert_eq!(volumes(&h), vec![70, 75]);
-    type_into(&mut h, "Hit volume", "80");
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    assert_eq!(volumes(&h), vec![80, 85], "Enter adds +10 to every selected hit");
-}
+fn enter_shifts_and_ctrl_enter_sets_every_selected_hit() {
+    for (what, text, modifiers, want) in [
+        ("Enter adds +10 to every selected hit", "80", egui::Modifiers::NONE, [80, 85]),
+        ("Ctrl+Enter gives every selected hit 80", "80", CTRL, [80, 80]),
+        ("Ctrl+Enter lines every hit up on the shown 70", "70", CTRL, [70, 70]),
+    ] {
+        let (_s, mut h) = setup("kittest-entry-vol");
+        assert_eq!(volumes(&h), vec![70, 75]);
+        type_into(&mut h, "Hit volume", text);
+        h.key_press_modifiers(modifiers, egui::Key::Enter);
+        h.run_steps(2);
+        assert_eq!(volumes(&h), want, "{what}");
+    }
 
-#[test]
-fn ctrl_enter_sets_all_selected_volumes() {
-    let (_s, mut h) = setup("kittest-entry-vol-set");
-    type_into(&mut h, "Hit volume", "80");
-    h.key_press_modifiers(CTRL, egui::Key::Enter);
-    h.run_steps(2);
-    assert_eq!(volumes(&h), vec![80, 80], "Ctrl+Enter gives every selected hit 80");
-}
-
-#[test]
-fn ctrl_enter_with_the_shown_value_still_sets_all() {
-    let (_s, mut h) = setup("kittest-entry-vol-same");
-    type_into(&mut h, "Hit volume", "70");
-    h.key_press_modifiers(CTRL, egui::Key::Enter);
-    h.run_steps(2);
-    assert_eq!(volumes(&h), vec![70, 70], "Ctrl+Enter lines every hit up on the shown 70");
-}
-
-#[test]
-fn ctrl_enter_start_refuses_hits_that_share_a_lane() {
     let (_s, mut h) = setup("kittest-entry-start-refused");
     // Both circles play the hitnormal, so moving both to one time would stack them.
     type_into(&mut h, "Start", "2000");

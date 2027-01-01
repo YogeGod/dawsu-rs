@@ -59,7 +59,7 @@ fn scratch_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn a_file_from_another_save_is_not_replaced() {
+fn a_save_replaces_no_file_but_its_own_and_writes_nothing_into_the_map() {
     let case = Case::new("project-save-changed");
     let (first, _) = case.save(&Expected::Anything).unwrap();
     case.save(&Expected::Save(first.save_id.clone())).unwrap();
@@ -73,6 +73,17 @@ fn a_file_from_another_save_is_not_replaced() {
     // Gone: there is nothing to lose, so the project is written again.
     std::fs::remove_file(&case.target).unwrap();
     assert!(matches!(case.save(&Expected::Save(first.save_id)).unwrap().1, WriteOutcome::Saved { .. }));
+
+    {
+        let case = Case::new("project-save-target");
+        let folder = case.map.parent().unwrap();
+        let before = tree(folder);
+        let inside = folder.join("sb/Song.dawsuhs");
+        assert_eq!(case.save_with(&inside, &Expected::Anything, RUN).unwrap_err(), "Save the project outside the map's own folder.");
+        assert_eq!(tree(folder), before);
+        assert!(case.save_with(&case.map, &Expected::Anything, RUN).unwrap_err().contains(".dawsuhs"));
+        assert_eq!(tree(folder), before);
+    }
 }
 
 #[test]
@@ -101,7 +112,7 @@ fn a_stop_at_any_moment_keeps_the_old_file() {
 }
 
 #[test]
-fn a_failed_backup_or_an_unreadable_record_keeps_the_old_file() {
+fn a_save_that_fails_keeps_the_old_file() {
     let case = Case::new("project-save-fails");
     case.save(&Expected::Anything).unwrap();
     let old = std::fs::read(&case.target).unwrap();
@@ -116,47 +127,33 @@ fn a_failed_backup_or_an_unreadable_record_keeps_the_old_file() {
     let error = case.save(&Expected::Anything).unwrap_err();
     assert!(error.contains("so nothing was saved"), "{error}");
     case.unchanged(&old);
-}
 
-/// A record that packs but that Open refuses would only show when the work is needed again.
-#[test]
-fn a_project_that_could_not_be_opened_again_is_not_saved() {
-    let case = Case::new("project-save-unopenable");
-    case.save(&Expected::Anything).unwrap();
-    let old = std::fs::read(&case.target).unwrap();
-    let sha256 = dawsu_foundation::digest::sha256_hex(b"sound");
-    stores::create(&case.here.data.join("pending-samples").join(format!("{sha256}.wav")), b"sound").unwrap();
-    case.here.save_session(&case.map, |s| {
-        s.pending_samples = Some(vec![crate::pending::PendingSample { name: "sub/soft-hitclap5.wav".into(), sha256: sha256.clone() }]);
-    });
-    let error = case.save(&Expected::Anything).unwrap_err();
-    assert!(error.contains("so nothing was saved"), "{error}");
-    case.unchanged(&old);
-}
+    // A record that packs but that Open refuses would only show when the work is needed again.
+    {
+        let case = Case::new("project-save-unopenable");
+        case.save(&Expected::Anything).unwrap();
+        let old = std::fs::read(&case.target).unwrap();
+        let sha256 = dawsu_foundation::digest::sha256_hex(b"sound");
+        stores::create(&case.here.data.join("pending-samples").join(format!("{sha256}.wav")), b"sound").unwrap();
+        case.here.save_session(&case.map, |s| {
+            s.pending_samples = Some(vec![crate::pending::PendingSample { name: "sub/soft-hitclap5.wav".into(), sha256: sha256.clone() }]);
+        });
+        let error = case.save(&Expected::Anything).unwrap_err();
+        assert!(error.contains("so nothing was saved"), "{error}");
+        case.unchanged(&old);
+    }
 
-#[cfg(windows)]
-#[test]
-fn a_target_another_program_holds_keeps_the_old_file() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let case = Case::new("project-save-held");
-    case.save(&Expected::Anything).unwrap();
-    let old = std::fs::read(&case.target).unwrap();
-    // Reading and writing are shared, renaming is not, as a virus scanner can hold a file.
-    let held = std::fs::OpenOptions::new().read(true).share_mode(3).open(&case.target).unwrap();
-    let result = case.save(&Expected::Anything);
-    drop(held);
-    assert!(result.is_err());
-    case.unchanged(&old);
-}
-
-#[test]
-fn a_target_inside_the_map_or_with_another_ending_is_refused() {
-    let case = Case::new("project-save-target");
-    let folder = case.map.parent().unwrap();
-    let before = tree(folder);
-    let inside = folder.join("sb/Song.dawsuhs");
-    assert_eq!(case.save_with(&inside, &Expected::Anything, RUN).unwrap_err(), "Save the project outside the map's own folder.");
-    assert_eq!(tree(folder), before);
-    assert!(case.save_with(&case.map, &Expected::Anything, RUN).unwrap_err().contains(".dawsuhs"));
-    assert_eq!(tree(folder), before);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let case = Case::new("project-save-held");
+        case.save(&Expected::Anything).unwrap();
+        let old = std::fs::read(&case.target).unwrap();
+        // Reading and writing are shared, renaming is not, as a virus scanner can hold a file.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(3).open(&case.target).unwrap();
+        let result = case.save(&Expected::Anything);
+        drop(held);
+        assert!(result.is_err());
+        case.unchanged(&old);
+    }
 }

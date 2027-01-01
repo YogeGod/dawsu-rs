@@ -25,6 +25,13 @@ fn chat_history_keeps_the_last_200_lines_and_skips_broken_ones() {
     assert_eq!(saved_history(&root).len(), HISTORY_KEEP);
     history.clear();
     assert!(saved_history(&root).is_empty());
+
+    // A line on disk keeps whether it was an earlier reply.
+    let json = serde_json::to_string(&line(Author::You, "hi")).unwrap();
+    assert_eq!(json, r#"{"author":"you","text":"hi"}"#);
+    let earlier = ChatLine { author: Author::Claude, text: "old".into(), earlier: true };
+    let back: ChatLine = serde_json::from_str(&serde_json::to_string(&earlier).unwrap()).unwrap();
+    assert_eq!(back, earlier);
 }
 
 /// Runs a worker to its end on this thread, with `queue` and then `Stop` waiting for it.
@@ -44,18 +51,20 @@ fn passed(item: &Item) -> ToWorker {
 }
 
 #[test]
-fn a_tick_and_the_layout_set_just_before_closing_are_saved() {
+fn ticks_and_places_are_saved_at_closing_and_a_broken_file_does_no_harm() {
     let scratch = Scratch::new("helper-last-tick");
     let root = scratch.path("test-helper");
     let step = Item::step("Editor", "Play the map", "b1");
     let place = Layout { mascot: Some([120.0, 40.0]), open: true };
+    assert_eq!(layout::load(&root), None, "no file yet");
     run_worker(root.clone(), true, vec![passed(&step), ToWorker::SaveLayout(place)]);
     assert_eq!(layout::load(&root), Some(place));
     assert_eq!(Ticks::load(&HelperDirs::new(&root).ticks()).mark(&step, "b1"), Some(Mark::Passed), "the tick is saved too");
-}
+    std::fs::write(root.join(layout::FILE), b"{\"mascot\":[1.0,").unwrap();
+    assert_eq!(layout::load(&root), None, "a broken file is ignored");
+    std::fs::write(root.join(layout::FILE), b"{\"open\":true}").unwrap();
+    assert_eq!(layout::load(&root), Some(Layout { mascot: None, open: true }), "a missing mascot is the corner");
 
-#[test]
-fn ticks_that_cannot_be_read_are_not_overwritten_by_the_next_tick() {
     let scratch = Scratch::new("helper-broken-ticks");
     let root = scratch.path("test-helper");
     let dirs = HelperDirs::new(&root);
@@ -65,13 +74,4 @@ fn ticks_that_cannot_be_read_are_not_overwritten_by_the_next_tick() {
     let news = run_worker(root, false, vec![passed(&Item::step("Editor", "Play the map", "b1"))]);
     assert_eq!(std::fs::read_to_string(dirs.ticks()).unwrap(), typo, "the file stays as it was");
     assert!(news.iter().any(|n| matches!(n, FromWorker::Notice(text) if text.starts_with("The tick could not be saved: "))), "{news:?}");
-}
-
-#[test]
-fn an_earlier_reply_flag_survives_the_round_trip_and_is_left_out_when_false() {
-    let json = serde_json::to_string(&line(Author::You, "hi")).unwrap();
-    assert_eq!(json, r#"{"author":"you","text":"hi"}"#);
-    let earlier = ChatLine { author: Author::Claude, text: "old".into(), earlier: true };
-    let back: ChatLine = serde_json::from_str(&serde_json::to_string(&earlier).unwrap()).unwrap();
-    assert_eq!(back, earlier);
 }

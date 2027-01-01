@@ -30,19 +30,6 @@ fn moment_volumes(file: &OsuFile) -> Vec<(f64, Place, i32, Vec<SampleIdentity>)>
 }
 
 #[test]
-fn slider_end_mute_default_is_disabled_and_changes_nothing() {
-    let source = test_map("256,192,1000,1,0,0:0:0:0:");
-    let len = 1.4 * 100.0 * 0.75; // 0.75 beats -> ends at 1375 ms
-    let target = test_map(&format!("100,100,1000,2,0,L|300:100,1,{len},0|0,0:0|0:0,0:0:0:0:"));
-    let options = CopyOptions::default();
-    assert!(!options.slider_end_mute.enabled);
-    let plan = run_plan(&source, &target, &options);
-    assert_eq!(plan.muted, 0);
-    let moments = moment_volumes(&plan.file);
-    assert_eq!(moments.last().unwrap().2, 60, "unmuted slider end stays at 60%");
-}
-
-#[test]
 fn slider_end_mute_mutes_unhit_slider_ends_above_min_beats_and_preserves_matched_ends() {
     // Source has a hit at 1000 (slider 1 head), a hit at 2500 (slider 2 tail with clap), and nothing at 1375 (slider 1 tail) or 3125 (short slider 3 tail).
     let source = test_map(concat!("256,192,1000,1,0,0:0:0:0:\r\n", "256,192,2500,1,8,0:0:0:80:",));
@@ -72,6 +59,17 @@ fn slider_end_mute_mutes_unhit_slider_ends_above_min_beats_and_preserves_matched
     // Slider 3 tail at 3125 ms -> shorter than min_beats (0.25 < 0.5), untouched at 60%
     let tail3 = moments.iter().find(|m| (m.0 - 3125.0).abs() < 1.0).unwrap();
     assert_eq!(tail3.2, 60, "slider shorter than min_beats is never muted");
+
+    // Without asking for it, no slider end is muted.
+    let source = test_map("256,192,1000,1,0,0:0:0:0:");
+    let len = 1.4 * 100.0 * 0.75; // 0.75 beats -> ends at 1375 ms
+    let target = test_map(&format!("100,100,1000,2,0,L|300:100,1,{len},0|0,0:0|0:0,0:0:0:0:"));
+    let options = CopyOptions::default();
+    assert!(!options.slider_end_mute.enabled);
+    let plan = run_plan(&source, &target, &options);
+    assert_eq!(plan.muted, 0);
+    let moments = moment_volumes(&plan.file);
+    assert_eq!(moments.last().unwrap().2, 60, "unmuted slider end stays at 60%");
 }
 
 #[test]

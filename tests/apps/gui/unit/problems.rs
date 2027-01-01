@@ -31,18 +31,6 @@ fn pct(v: &Value) -> f64 {
     v.as_str().unwrap().trim_end_matches('%').parse().unwrap()
 }
 
-/// Tauri's problem-map test: Left, Right, Home and End move between four marks, kept within them.
-#[test]
-fn the_strip_keys_move_between_marks() {
-    use egui::Key::*;
-    assert_eq!(mark_key(ArrowRight, 0, 4), Some(1));
-    assert_eq!(mark_key(ArrowRight, 3, 4), Some(3), "the last mark stays");
-    assert_eq!(mark_key(ArrowLeft, 0, 4), Some(0));
-    assert_eq!(mark_key(Home, 2, 4), Some(0));
-    assert_eq!(mark_key(End, 0, 4), Some(3));
-    assert_eq!(mark_key(Enter, 1, 4), None, "Enter clicks the mark as usual");
-}
-
 #[test]
 fn the_problem_map_equals_the_recorded_js() {
     let c: Value = serde_json::from_str(include_str!("cases/problems.json")).unwrap();
@@ -95,5 +83,15 @@ fn the_problem_map_equals_the_recorded_js() {
     }
     for x in c["clocks"].as_array().unwrap() {
         assert_eq!(signed_clock(x[0].as_f64().unwrap()), x[1].as_str().unwrap());
+    }
+    // Left, Right, Home and End move between four marks, kept within them.
+    {
+        use egui::Key::*;
+        assert_eq!(mark_key(ArrowRight, 0, 4), Some(1));
+        assert_eq!(mark_key(ArrowRight, 3, 4), Some(3), "the last mark stays");
+        assert_eq!(mark_key(ArrowLeft, 0, 4), Some(0));
+        assert_eq!(mark_key(Home, 2, 4), Some(0));
+        assert_eq!(mark_key(End, 0, 4), Some(3));
+        assert_eq!(mark_key(Enter, 1, 4), None, "Enter clicks the mark as usual");
     }
 }

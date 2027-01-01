@@ -50,9 +50,23 @@ impl Case {
     }
 }
 
+/// It opens, so each refusal below has one cause.
 #[test]
-fn the_good_file_opens_so_each_refusal_has_one_cause() {
-    let case = Case::new("project-file-good");
+fn the_good_file_opens_but_never_over_a_sound_or_folder_that_is_there_already() {
+    let case = Case::new("project-file-existing");
+    let good = case.scratch.path("good.dawsuhs");
+    let kept = case.there.data.join("pending-samples").join(format!("{}.wav", case.sha256));
+    stores::create(&kept, b"a damaged copy another map lists").unwrap();
+    let folder = case.scratch.path("there/open-projects/one");
+    assert!(case.there.open(&good, &folder).unwrap_err().contains("Could not keep a sound"));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"a damaged copy another map lists");
+    std::fs::remove_file(&kept).unwrap();
+
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mine.txt"), b"mine").unwrap();
+    assert!(case.there.open(&good, &folder).is_err());
+    assert_eq!(tree(&folder), BTreeMap::from([("mine.txt".to_owned(), b"mine".to_vec())]));
+
     assert_eq!(
         case.good.keys().filter(|name| !name.starts_with(MAP)).cloned().collect::<Vec<_>>(),
         [
@@ -95,7 +109,7 @@ fn a_newer_format_or_a_newer_record_asks_for_an_update() {
 }
 
 #[test]
-fn a_damaged_or_missing_entry_is_named() {
+fn a_damaged_too_large_or_foreign_file_says_why_it_is_refused() {
     let case = Case::new("project-file-damaged");
     let data: Vec<String> = case.good.keys().filter(|name| name.starts_with("data/")).cloned().collect();
     for name in &data {
@@ -119,6 +133,20 @@ fn a_damaged_or_missing_entry_is_named() {
             e.insert(MANIFEST.into(), bytes.to_vec());
         });
         assert_eq!(error, format!("The project file is damaged ({MANIFEST})."));
+    }
+
+    let folder = case.scratch.path("there/open-projects/bad");
+    std::fs::write(case.scratch.path("text.dawsuhs"), b"hello").unwrap();
+    assert_eq!(case.there.open(&case.scratch.path("text.dawsuhs"), &folder).unwrap_err(), "This is not a dawsu! project file, or it is damaged.");
+    case.nothing_left("text");
+    let good = case.scratch.path("good.dawsuhs");
+    for (limits, message) in [
+        (OszLimits { max_bytes: 100, max_entries: 1000 }, "The project is too large."),
+        (OszLimits { max_bytes: u64::MAX, max_entries: 3 }, "The project has too many files."),
+    ] {
+        let request = OpenRequest { file: &good, folder: &folder, roots: case.there.roots(), places: LocalPlaces::default(), limits };
+        assert_eq!(open_project(&request, RUN, &mut |_, _| {}).unwrap_err(), message);
+        case.nothing_left(message);
     }
 }
 
@@ -144,6 +172,18 @@ fn contents_that_do_not_fit_the_file_are_refused() {
         e.insert("data/other.json".into(), b"{}".to_vec());
     });
     assert_eq!(error, "The project file is damaged (data/other.json).");
+
+    // A sound has the content its name says, and a session names it.
+    let good = format!("data/pending/{}.wav", case.sha256);
+    let error = case.refused("other content", |e| {
+        e.insert(good.clone(), b"other content".to_vec());
+    });
+    assert_eq!(error, format!("The project file is damaged ({good})."));
+    let stray = format!("data/pending/{}.wav", dawsu_foundation::digest::sha256_hex(b"stray"));
+    let error = case.refused("not named", |e| {
+        e.insert(stray.clone(), b"stray".to_vec());
+    });
+    assert_eq!(error, format!("The project file is damaged ({stray})."));
 }
 
 #[test]
@@ -193,21 +233,6 @@ fn a_list_of_empty_folders_or_made_difficulties_that_can_not_be_is_refused() {
 }
 
 #[test]
-fn a_sound_must_have_the_content_its_name_says_and_be_named_by_a_session() {
-    let case = Case::new("project-file-bad-sound");
-    let good = format!("data/pending/{}.wav", case.sha256);
-    let error = case.refused("other content", |e| {
-        e.insert(good.clone(), b"other content".to_vec());
-    });
-    assert_eq!(error, format!("The project file is damaged ({good})."));
-    let stray = format!("data/pending/{}.wav", dawsu_foundation::digest::sha256_hex(b"stray"));
-    let error = case.refused("not named", |e| {
-        e.insert(stray.clone(), b"stray".to_vec());
-    });
-    assert_eq!(error, format!("The project file is damaged ({stray})."));
-}
-
-#[test]
 fn a_file_name_in_a_record_cannot_leave_the_map_folder() {
     let case = Case::new("project-file-record-names");
     let sha256 = json!(case.sha256);
@@ -225,24 +250,6 @@ fn a_file_name_in_a_record_cannot_leave_the_map_folder() {
         });
     }
     case.refused("a checksum that is a path", |e| edit(e, "data/sessions/1.json", |v| v["settings"]["pending_samples"][0]["sha256"] = json!("../../evil")));
-}
-
-#[test]
-fn a_text_file_and_a_file_over_the_limits_are_refused() {
-    let case = Case::new("project-file-limits");
-    let folder = case.scratch.path("there/open-projects/bad");
-    std::fs::write(case.scratch.path("text.dawsuhs"), b"hello").unwrap();
-    assert_eq!(case.there.open(&case.scratch.path("text.dawsuhs"), &folder).unwrap_err(), "This is not a dawsu! project file, or it is damaged.");
-    case.nothing_left("text");
-    let good = case.scratch.path("good.dawsuhs");
-    for (limits, message) in [
-        (OszLimits { max_bytes: 100, max_entries: 1000 }, "The project is too large."),
-        (OszLimits { max_bytes: u64::MAX, max_entries: 3 }, "The project has too many files."),
-    ] {
-        let request = OpenRequest { file: &good, folder: &folder, roots: case.there.roots(), places: LocalPlaces::default(), limits };
-        assert_eq!(open_project(&request, RUN, &mut |_, _| {}).unwrap_err(), message);
-        case.nothing_left(message);
-    }
 }
 
 #[test]
@@ -269,21 +276,4 @@ fn a_stop_or_a_failure_half_way_removes_what_was_made() {
     assert!(open_project(&request, RUN, &mut |_, _| {}).is_err());
     assert!(marker.exists(), "what was there before stays");
     assert_eq!(tree(&case.there.data).len(), 2, "and everything this open made is gone");
-}
-
-#[test]
-fn a_sound_or_folder_that_is_there_already_is_never_replaced() {
-    let case = Case::new("project-file-existing");
-    let good = case.scratch.path("good.dawsuhs");
-    let kept = case.there.data.join("pending-samples").join(format!("{}.wav", case.sha256));
-    stores::create(&kept, b"a damaged copy another map lists").unwrap();
-    let folder = case.scratch.path("there/open-projects/one");
-    assert!(case.there.open(&good, &folder).unwrap_err().contains("Could not keep a sound"));
-    assert_eq!(std::fs::read(&kept).unwrap(), b"a damaged copy another map lists");
-    std::fs::remove_file(&kept).unwrap();
-
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("mine.txt"), b"mine").unwrap();
-    assert!(case.there.open(&good, &folder).is_err());
-    assert_eq!(tree(&folder), BTreeMap::from([("mine.txt".to_owned(), b"mine".to_vec())]));
 }

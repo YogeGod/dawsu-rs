@@ -2,7 +2,8 @@ use super::{difficulty_range, display_path, plain_os_path};
 use std::path::{Path, PathBuf};
 
 #[test]
-fn plain_os_path_strips_only_drive_and_unc_verbatim_prefixes() {
+fn a_path_is_used_and_shown_without_the_windows_prefix() {
+    // Used to open files.
     for (raw, expected) in [
         (r"\\?\E:\Map Set", r"E:\Map Set"),
         (r"\\?\UNC\server\share\Map Set", r"\\server\share\Map Set"),
@@ -16,6 +17,16 @@ fn plain_os_path_strips_only_drive_and_unc_verbatim_prefixes() {
     ] {
         assert_eq!(plain_os_path(Path::new(raw)), PathBuf::from(expected), "{raw}");
     }
+
+    // Shown in a window.
+    assert_eq!(display_path(r"\\?\E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
+    assert_eq!(display_path(r"\\?\UNC\server\share\Songs\diff.osu"), r"\\server\share\Songs\diff.osu");
+    assert_eq!(display_path(r"\\?\unc\server\share\diff.osu"), r"\\server\share\diff.osu");
+    assert_eq!(display_path(r"\\?\音楽\song.osu"), r"音楽\song.osu");
+    assert_eq!(display_path(Path::new(r"\\?\C:\Tools\dawsu.exe")), r"C:\Tools\dawsu.exe");
+    assert_eq!(display_path(r"E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
+    assert_eq!(display_path("/home/user/Songs/diff.osu"), "/home/user/Songs/diff.osu");
+    assert_eq!(display_path(""), "");
 }
 
 #[test]
@@ -28,16 +39,4 @@ fn a_difficulty_name_keeps_its_own_brackets() {
     ] {
         assert_eq!(difficulty_range(name).map(|range| &name[range]), difficulty, "{name}");
     }
-}
-
-#[test]
-fn strips_windows_verbatim_and_unc_prefixes() {
-    assert_eq!(display_path(r"\\?\E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
-    assert_eq!(display_path(r"\\?\UNC\server\share\Songs\diff.osu"), r"\\server\share\Songs\diff.osu");
-    assert_eq!(display_path(r"\\?\unc\server\share\diff.osu"), r"\\server\share\diff.osu");
-    assert_eq!(display_path(r"\\?\音楽\song.osu"), r"音楽\song.osu");
-    assert_eq!(display_path(Path::new(r"\\?\C:\Tools\dawsu.exe")), r"C:\Tools\dawsu.exe");
-    assert_eq!(display_path(r"E:\Maps\Song\diff.osu"), r"E:\Maps\Song\diff.osu");
-    assert_eq!(display_path("/home/user/Songs/diff.osu"), "/home/user/Songs/diff.osu");
-    assert_eq!(display_path(""), "");
 }

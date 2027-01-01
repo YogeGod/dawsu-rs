@@ -158,7 +158,7 @@ mod live_osu_reload_tests {
     }
 
     #[test]
-    fn a_difficulty_that_osu_renamed_opens_by_itself() {
+    fn a_difficulty_that_osu_renamed_opens_by_itself_and_a_recording_goes_on() {
         let scratch = Scratch::new("live-osu-renamed-clean");
         let (mut app, path, new) = renamed_map(&scratch);
         std::fs::rename(&path, &new).unwrap();
@@ -167,10 +167,7 @@ mod live_osu_reload_tests {
         assert_eq!(app.document().unwrap().path, new.canonicalize().unwrap());
         assert_eq!(app.song_offset(), -77.0);
         assert!(app.take_notices().iter().any(|note| note.title == "Found this difficulty's earlier work"));
-    }
 
-    #[test]
-    fn a_recording_goes_on_when_osu_renames_the_difficulty() {
         let scratch = Scratch::new("live-osu-renamed-recording");
         let (mut app, path, new) = renamed_map(&scratch);
         let pitch = *crate::midi_record::build_pitch_to_lane_map(&app.document().unwrap().composer, None).keys().min().unwrap();
@@ -186,7 +183,7 @@ mod live_osu_reload_tests {
     }
 
     #[test]
-    fn unsaved_hits_stay_open_when_osu_renames_the_difficulty() {
+    fn unsaved_hits_or_keysounds_stay_open_when_osu_renames_the_difficulty() {
         let scratch = Scratch::new("live-osu-renamed-dirty");
         let (mut app, path, new) = renamed_map(&scratch);
         app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
@@ -199,10 +196,8 @@ mod live_osu_reload_tests {
         wait_busy(&mut app);
         assert_eq!(app.error(), Some("The file of this difficulty is gone, so Save cannot write it. Your hits are still open here."));
         assert!(app.is_dirty() && !path.exists());
-    }
 
-    #[test]
-    fn unsaved_keysounds_alone_get_their_own_help_and_come_along() {
+        // Keysounds are in no .osu file: they can be saved, and come along to the renamed difficulty.
         let scratch = Scratch::new("live-osu-renamed-keysounds");
         let (mut app, path, new) = renamed_map(&scratch);
         app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
@@ -220,7 +215,7 @@ mod live_osu_reload_tests {
     }
 
     #[test]
-    fn a_folder_that_is_gone_gives_no_error_and_no_search() {
+    fn a_map_stays_open_when_its_folder_or_its_file_is_gone() {
         let scratch = Scratch::new("live-osu-folder-gone");
         let (mut app, path, _) = renamed_map(&scratch);
         // Windows refuses while another program, such as the antivirus, still reads a file in it.
@@ -229,10 +224,7 @@ mod live_osu_reload_tests {
         assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
         assert_eq!(app.shell.status, "This map's folder was moved or removed.");
         assert!(app.take_notices().is_empty() && app.document().is_some());
-    }
 
-    #[test]
-    fn a_difficulty_that_was_deleted_says_so() {
         let scratch = Scratch::new("live-osu-deleted");
         let (mut app, path, _) = renamed_map(&scratch);
         std::fs::remove_file(&path).unwrap();
@@ -322,18 +314,6 @@ mod live_osu_reload_tests {
     }
 
     #[test]
-    fn t9_previous_generation_cannot_clean_reopened_map() {
-        let scratch = Scratch::new("save-reopened");
-        let mut app = edited_map(&scratch);
-        app.save();
-        app.doc_session.document_generation += 1;
-        wait_busy(&mut app);
-        assert!(app.is_dirty());
-        assert_eq!(app.beatmap_save_revision(), 0);
-        assert!(app.jobs.sweep.is_none());
-    }
-
-    #[test]
     fn t9_save_outcomes() {
         for case in ["clean", "gain", "settings", "keysound", "archive", "both", "combined", "failure", "stale", "wrong_path", "opening"] {
             let scratch = Scratch::new(&format!("save-{case}"));
@@ -406,6 +386,16 @@ mod live_osu_reload_tests {
             }
             wait_busy(&mut app);
         }
+
+        // The map was opened again while its Save still ran: that Save says nothing about it.
+        let scratch = Scratch::new("save-reopened");
+        let mut app = edited_map(&scratch);
+        app.save();
+        app.doc_session.document_generation += 1;
+        wait_busy(&mut app);
+        assert!(app.is_dirty());
+        assert_eq!(app.beatmap_save_revision(), 0);
+        assert!(app.jobs.sweep.is_none());
     }
 
     #[test]

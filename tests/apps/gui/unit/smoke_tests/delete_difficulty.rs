@@ -87,6 +87,15 @@ fn a_tab_deletes_a_difficulty_that_dawsu_made_after_the_question() {
     let (source, hard) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, hard.clone());
+    // One that dawsu! did not make only gets the reason.
+    ask_from_tab(&mut harness, "Hitsounds");
+    let app = &mut harness.state_mut().app;
+    assert!(app.difficulty_to_delete().is_none());
+    assert!(app.error().unwrap().contains("can't prove that it made"), "{:?}", app.error());
+    assert!(source.exists());
+    app.set_error(None);
+    harness.run_steps(3);
+
     let made = make(&mut harness, hard.clone());
     let name = crate::strip::label(&made);
     let (bytes, others) = (fs::read(&made).unwrap(), [&source, &hard].map(|path| fs::read(path).unwrap()));
@@ -119,19 +128,6 @@ fn a_tab_deletes_a_difficulty_that_dawsu_made_after_the_question() {
     assert_eq!([&source, &hard].map(|path| fs::read(path).unwrap()), others);
     let backup = fs::read_dir(scratch.path("data/backups/deleted-difficulties")).unwrap().next().unwrap().unwrap().path();
     assert_eq!(fs::read(backup.join(made.file_name().unwrap())).unwrap(), bytes);
-}
-
-#[test]
-fn a_difficulty_that_is_not_dawsus_only_gets_the_reason() {
-    let scratch = Scratch::new("kittest-delete-difficulty-refused");
-    let (source, hard) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, hard);
-    ask_from_tab(&mut harness, "Hitsounds");
-    let app = &harness.state().app;
-    assert!(app.difficulty_to_delete().is_none());
-    assert!(app.error().unwrap().contains("can't prove that it made"), "{:?}", app.error());
-    assert!(source.exists());
 }
 
 #[test]

@@ -81,26 +81,21 @@ fn every_list_changes_its_own_choice() {
 
 /// It is the switch of the whole app, so the panel only asks for it.
 #[test]
-fn silent_hitnormals_is_asked_for_and_hides_what_plays_instead() {
+fn the_panel_shows_only_the_choices_that_count_now() {
     let mut harness = panel(Choices::default(), true);
     assert!(harness.query_by_label("Plays under them").is_none());
     harness.get_by_role_and_label(Role::CheckBox, "Silent hitnormals").click();
     harness.run();
     assert_eq!((harness.state().flipped, &harness.state().choices), (Some(false), &Choices::default()));
     assert!(panel(Choices::default(), false).query_by_label("Plays under them").is_some());
-}
 
-/// The hits of the other drums still have something under them, and the mapper says what.
-#[test]
-fn with_picked_drums_the_panel_still_asks_what_plays_under_the_others() {
+    // The hits of the other drums still have something under them, and the mapper says what.
     let mut harness = panel(Choices::default(), true);
     harness.state_mut().by_drum = true;
     harness.run();
     assert!(harness.query_by_label("Plays under them").is_some());
-}
 
-#[test]
-fn the_mute_details_show_only_while_it_is_on() {
+    // The details of muting.
     assert!(panel(Choices::default(), true).query_by_label("Shortest slider").is_none());
     let harness = panel(changed(&Choices::default(), |c| c.slider_end_mute.enabled = true), true);
     for text in ["Shortest slider", "3 slider ends without a hit"] {

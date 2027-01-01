@@ -120,7 +120,7 @@ fn neighbour(kit: &Kit, i: usize) -> SampleIdentity {
 }
 
 #[test]
-fn a_folded_piece_is_one_group_and_its_rows_stay_one_per_sound() {
+fn a_folded_piece_is_one_lane_and_an_unfolded_one_has_a_lane_per_sound() {
     let scratch = Scratch::new("piece-groups");
     let mut kit = grouped(&scratch);
     let groups = kit.app.drum_row_groups().unwrap();
@@ -135,18 +135,19 @@ fn a_folded_piece_is_one_group_and_its_rows_stay_one_per_sound() {
     for &row in &kit.scene {
         assert_eq!(groups.members_for_row(row).unwrap(), [row]);
     }
-}
 
-#[test]
-fn right_after_unfolding_an_erase_takes_only_the_clicked_sound() {
-    let scratch = Scratch::new("piece-unfold-erase");
-    let mut kit = grouped(&scratch);
+    kit.app.set_active_lane(kit.scene[2]);
+    kit.drums.sync_on_document_open(&mut kit.app);
+    assert_eq!(kit.app.active_lane(), kit.scene[2], "an unfolded sound can be the active lane");
+    kit.set_folded(true);
+    assert_eq!(kit.app.active_lane(), kit.scene[0], "Replace sample… goes to the main sound");
+
     for lane in kit.lanes.clone() {
         kit.put(1500.0, &lane, Some(50));
     }
     kit.set_folded(false);
     kit.click(ToolKind::Erase, 1500.0, kit.scene[1]);
-    assert_eq!(kit.at(1500.0).iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(kit.at(1500.0).iter().map(|h| h.0).collect::<Vec<_>>(), [0, 2], "unfolded, an erase takes only the clicked sound");
     kit.set_folded(true);
     kit.click(ToolKind::Erase, 1500.0, kit.scene[0]);
     assert_eq!(kit.at(1500.0), [], "a folded lane shows one mark, so one click takes it all");
@@ -176,7 +177,7 @@ fn every_way_of_drawing_on_a_folded_lane_places_the_main_sound_at_its_velocity()
 }
 
 #[test]
-fn a_hit_moved_sideways_on_a_folded_lane_keeps_its_sound() {
+fn a_dragged_hit_changes_its_sound_only_on_the_way_to_another_lane() {
     let scratch = Scratch::new("piece-move");
     let mut kit = grouped(&scratch);
     kit.put(1000.0, &kit.lanes[1].clone(), Some(30));
@@ -193,6 +194,24 @@ fn a_hit_moved_sideways_on_a_folded_lane_keeps_its_sound() {
         assert!(kit.at(to).contains(&(1, Some(30))), "the ghost note moved to {to} as {:?}", kit.at(to));
     }
     assert_eq!(kit.at(2000.0), [(1, Some(30)), (2, Some(118))], "it does not swallow the rimshot there");
+
+    // Unfolded and dragged to another sound, it plays at that sound's velocity.
+    {
+        let scratch = Scratch::new("piece-row-change");
+        let mut kit = grouped(&scratch);
+        kit.set_folded(false);
+        kit.put(1000.0, &kit.lanes[0].clone(), Some(80));
+        let ids: Vec<String> = kit.rows.iter().map(|&r| kit.drums.active_map(&kit.app).unwrap().rows[r].id.clone()).collect();
+        kit.app.set_tool(ToolKind::Select);
+        let (from, to) = (kit.scene[0] as i32, kit.scene[1] as i32);
+        for (phase, row) in [(PointerPhase::Down, from), (PointerPhase::Move, to), (PointerPhase::Up, to)] {
+            kit.app.pointer(phase, PointerInput::at(1000.0, row));
+        }
+        assert_eq!(kit.at(1000.0), [(1, Some(30))]);
+        let hits = kit.app.document().unwrap().composer.hitsounds();
+        let strike = hits.moments().iter().find_map(|m| m.strike(&kit.lanes[1])).unwrap();
+        assert_eq!(strike.row_id.as_ref(), Some(&ids[1]), "rendered with the ghost row, not as a file of its own");
+    }
 }
 
 #[test]
@@ -213,18 +232,6 @@ fn a_hit_pushed_past_the_first_or_last_lane_keeps_its_sound() {
         kit.app.key_with_lane_view(key, kit.map.clone(), vec![kit.scene[0]], 5000.0);
         assert_eq!((kit.at(1000.0), kit.at(2000.0)), (vec![(1, Some(30))], vec![(0, Some(80)), (1, Some(30))]), "{name}");
     }
-}
-
-#[test]
-fn folding_moves_the_active_lane_to_the_main_sound() {
-    let scratch = Scratch::new("piece-active");
-    let mut kit = grouped(&scratch);
-    kit.set_folded(false);
-    kit.app.set_active_lane(kit.scene[2]);
-    kit.drums.sync_on_document_open(&mut kit.app);
-    assert_eq!(kit.app.active_lane(), kit.scene[2], "an unfolded sound can be the active lane");
-    kit.set_folded(true);
-    assert_eq!(kit.app.active_lane(), kit.scene[0], "Replace sample… goes to the main sound");
 }
 
 #[test]
@@ -250,36 +257,7 @@ fn a_recorded_tap_on_a_folded_lane_is_its_main_sound() {
 }
 
 #[test]
-fn undoing_a_group_stays_in_the_view_you_are_in() {
-    let scratch = Scratch::new("piece-undo-view");
-    let mut kit = grouped(&scratch);
-    kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, false).unwrap();
-    kit.undo();
-    assert!(kit.drums.active_map(&kit.app).is_none(), "still in Hitsounds");
-    kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, true).unwrap();
-    assert!(kit.drums.active_map(&kit.app).unwrap().rows.iter().all(|r| r.piece.is_none()), "the group is undone");
-}
-
-#[test]
-fn a_hit_dragged_to_another_sound_plays_at_that_sounds_velocity() {
-    let scratch = Scratch::new("piece-row-change");
-    let mut kit = grouped(&scratch);
-    kit.set_folded(false);
-    kit.put(1000.0, &kit.lanes[0].clone(), Some(80));
-    let ids: Vec<String> = kit.rows.iter().map(|&r| kit.drums.active_map(&kit.app).unwrap().rows[r].id.clone()).collect();
-    kit.app.set_tool(ToolKind::Select);
-    let (from, to) = (kit.scene[0] as i32, kit.scene[1] as i32);
-    for (phase, row) in [(PointerPhase::Down, from), (PointerPhase::Move, to), (PointerPhase::Up, to)] {
-        kit.app.pointer(phase, PointerInput::at(1000.0, row));
-    }
-    assert_eq!(kit.at(1000.0), [(1, Some(30))]);
-    let hits = kit.app.document().unwrap().composer.hitsounds();
-    let strike = hits.moments().iter().find_map(|m| m.strike(&kit.lanes[1])).unwrap();
-    assert_eq!(strike.row_id.as_ref(), Some(&ids[1]), "rendered with the ghost row, not as a file of its own");
-}
-
-#[test]
-fn grouping_and_reordering_are_one_undo_step_each_and_keep_later_edits() {
+fn a_group_follows_undo_and_redo_and_survives_reopening() {
     let scratch = Scratch::new("piece-undo");
     let mut kit = grouped(&scratch);
     let grouped_order = kit.order();
@@ -307,16 +285,27 @@ fn grouping_and_reordering_are_one_undo_step_each_and_keep_later_edits() {
     assert_ne!(kit.order(), before);
     kit.undo();
     assert_eq!(kit.order(), before);
-}
 
-#[test]
-fn a_group_its_fold_and_its_main_sound_survive_reopening() {
-    let scratch = Scratch::new("piece-reopen");
-    let mut kit = grouped(&scratch);
-    kit.act(DrumMapAction::MakeMainRow { row_index: kit.rows[1] });
-    reopens_the_same(&kit, &scratch, 3);
-    kit.act(DrumMapAction::UngroupRow { row_index: kit.rows[2] });
-    reopens_the_same(&kit, &scratch, 2);
+    // Undo in the Hitsounds view stays there and undoes the group, too.
+    {
+        let scratch = Scratch::new("piece-undo-view");
+        let mut kit = grouped(&scratch);
+        kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, false).unwrap();
+        kit.undo();
+        assert!(kit.drums.active_map(&kit.app).is_none(), "still in Hitsounds");
+        kit.drums.open_or_toggle_and_sync(&mut kit.app, &kit.map, None, true).unwrap();
+        assert!(kit.drums.active_map(&kit.app).unwrap().rows.iter().all(|r| r.piece.is_none()), "the group is undone");
+    }
+
+    // A group, its fold and its main sound survive reopening.
+    {
+        let scratch = Scratch::new("piece-reopen");
+        let mut kit = grouped(&scratch);
+        kit.act(DrumMapAction::MakeMainRow { row_index: kit.rows[1] });
+        reopens_the_same(&kit, &scratch, 3);
+        kit.act(DrumMapAction::UngroupRow { row_index: kit.rows[2] });
+        reopens_the_same(&kit, &scratch, 2);
+    }
 }
 
 /// Opens the map again and expects the same drum map, with a folded piece of `sounds` sounds.

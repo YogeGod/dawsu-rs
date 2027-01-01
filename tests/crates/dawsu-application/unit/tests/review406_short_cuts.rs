@@ -38,12 +38,8 @@ fn check_trigger(after_ms: f64, check: impl FnOnce(&Path)) {
 }
 
 #[test]
-fn review406_five_ms_mono_keeps_240_frames_and_meets_file_minimum() {
+fn a_sound_cut_off_after_5_ms_keeps_240_frames_and_one_cut_off_at_once_is_silent() {
     check_trigger(5., |path| check_cut(path, 48_000, 240));
-}
-
-#[test]
-fn review406_subframe_trigger_decodes_as_silence() {
     check_trigger(0.01, |path| {
         let clip = dawsu_audio::decode(path).unwrap();
         assert_eq!((clip.sample_rate, clip.channels), (48_000, 1));

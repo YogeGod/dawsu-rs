@@ -1,5 +1,5 @@
 #[test]
-fn invalidated_and_incompatible_streams_report_loss_once() {
+fn a_lost_output_is_reported_once_and_small_errors_are_not() {
     use cpal::ErrorKind;
     for kind in [ErrorKind::StreamInvalidated, ErrorKind::UnsupportedConfig] {
         let state = StreamHealth::default();
@@ -12,10 +12,7 @@ fn invalidated_and_incompatible_streams_report_loss_once() {
         state.error(ErrorKind::StreamInvalidated);
         assert!(!state.take_loss());
     }
-}
 
-#[test]
-fn stream_loss_is_terminal_and_reported_once() {
     let state = StreamHealth::default();
     state.error(cpal::ErrorKind::Xrun);
     state.native_exit(true);

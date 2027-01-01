@@ -102,7 +102,7 @@ fn six_hits_follow_history_and_reopen_on_the_correct_difficulty() {
     check(&new, rows);
 }
 #[test]
-fn back_cancel_and_all_skipped_leave_history_and_dirty_state_unchanged() {
+fn a_fill_that_is_skipped_or_out_of_date_changes_no_hit() {
     let s = Scratch::new("fill-skip");
     let (mut app, drums) = fixture(&s);
     let version = app.document().unwrap().composer.history.version();
@@ -120,27 +120,27 @@ fn back_cancel_and_all_skipped_leave_history_and_dirty_state_unchanged() {
     assert_eq!(app.document().unwrap().composer.history.version(), version);
     assert_eq!(app.is_dirty(), dirty);
     check(&app, [0; 6]);
-}
 
-#[test]
-fn a_new_kit_selection_or_difficulty_cannot_receive_an_old_fill() {
-    let s = Scratch::new("fill-stale");
-    let (mut app, mut drums) = fixture(&s);
-    let draft = choose(&app, &drums);
-    let path = app.document().unwrap().path.clone();
-    drums.apply_action_and_sync(&mut app, &path, DrumMapAction::RenameRow { row_index: 1, name: "High".into() }).unwrap();
-    assert!(draft.apply(&mut app, &drums).is_err());
-    check(&app, [0; 6]);
-    let draft = choose(&app, &drums);
-    app.select_box(0., 0., &[], false, None);
-    assert!(draft.apply(&mut app, &drums).is_err());
-    check(&app, [0; 6]);
-    app.request_open(s.path("Second.osu"));
-    if app.has_pending_open() {
-        app.discard_and_open();
+    // A fill for another kit, selection or difficulty is refused.
+    {
+        let s = Scratch::new("fill-stale");
+        let (mut app, mut drums) = fixture(&s);
+        let draft = choose(&app, &drums);
+        let path = app.document().unwrap().path.clone();
+        drums.apply_action_and_sync(&mut app, &path, DrumMapAction::RenameRow { row_index: 1, name: "High".into() }).unwrap();
+        assert!(draft.apply(&mut app, &drums).is_err());
+        check(&app, [0; 6]);
+        let draft = choose(&app, &drums);
+        app.select_box(0., 0., &[], false, None);
+        assert!(draft.apply(&mut app, &drums).is_err());
+        check(&app, [0; 6]);
+        app.request_open(s.path("Second.osu"));
+        if app.has_pending_open() {
+            app.discard_and_open();
+        }
+        super::wait(&mut app);
+        assert!(app.document().unwrap().path.ends_with("Second.osu"));
+        assert!(draft.apply(&mut app, &drums).is_err());
+        check(&app, [0; 6]);
     }
-    super::wait(&mut app);
-    assert!(app.document().unwrap().path.ends_with("Second.osu"));
-    assert!(draft.apply(&mut app, &drums).is_err());
-    check(&app, [0; 6]);
 }

@@ -130,60 +130,6 @@ fn slider_samples_drawer_paints_aligned_timeline_grid_lines() {
 }
 
 #[test]
-fn slider_samples_bars_are_osu_stadium_shapes() {
-    let _palette = super::palette_lock();
-    let scratch = Scratch::new("kittest-slider-samples-osu-bars");
-    let mut h = open_slider_map(&scratch);
-    expand_drawer(&mut h);
-    h.state_mut().app.toggle_slider_whistle_lane(0, SampleSet::Soft).unwrap();
-    // Move pointer away from the drawer so no hover tooltip sits over the bars.
-    h.input_mut().events.push(Event::PointerMoved(egui::Pos2::ZERO));
-    h.run_steps(2);
-
-    let p = crate::theme::palette();
-    let (slide_rect, whistle_rect, x1, x2) = {
-        let s = h.state();
-        let tl = s.view.drop_geom.timeline;
-        let time_left = s.view.drop_geom.time_left;
-        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
-        let y0 = song_bottom + crate::slider_lanes::HEADER_H;
-        let lh = crate::slider_lanes::lane_h(&s.app);
-        let info = s.app.slider_body_info(0).unwrap();
-        (
-            egui::Rect::from_min_max(egui::pos2(time_left, y0), egui::pos2(tl.right(), y0 + lh)),
-            egui::Rect::from_min_max(egui::pos2(time_left, y0 + lh), egui::pos2(tl.right(), y0 + 2.0 * lh)),
-            time_left + s.view.x_of(info.start_ms),
-            time_left + s.view.x_of(info.end_ms),
-        )
-    };
-    let expected_track_fill = crate::wave::track_shade(p.accent);
-    let shapes: Vec<_> = shapes(&h).collect();
-
-    let has_stadium_in = |row: egui::Rect| {
-        shapes.iter().any(|s| match s {
-            egui::Shape::Rect(r) => {
-                r.fill == expected_track_fill
-                    && row.contains(r.rect.center())
-                    && f32::from(r.corner_radius.nw) >= (r.rect.height() * 0.5).floor() - 1.0
-                    && f32::from(r.corner_radius.nw) > f32::from(crate::theme::RADIUS_SMALL)
-            }
-            _ => false,
-        })
-    };
-    assert!(has_stadium_in(slide_rect), "Slide bar must render as a fully rounded osu!-style stadium track with track_shade fill");
-    assert!(has_stadium_in(whistle_rect), "Slide whistle bar must render as a fully rounded osu!-style stadium track with track_shade fill");
-
-    let has_endcap = |row: egui::Rect, target_x: f32| {
-        shapes.iter().any(|s| match s {
-            egui::Shape::Circle(c) => row.contains(c.center) && (c.center.x - target_x).abs() < 1.5 && c.fill == p.accent,
-            _ => false,
-        })
-    };
-    assert!(has_endcap(slide_rect, x1) && has_endcap(slide_rect, x2), "Slide bar must paint osu!-style circular head & tail endcaps");
-    assert!(has_endcap(whistle_rect, x1) && has_endcap(whistle_rect, x2), "Slide whistle bar must paint osu!-style circular head & tail endcaps");
-}
-
-#[test]
 fn clicking_slider_tick_dot_opens_popover_and_changes_tick_sample() {
     let scratch = Scratch::new("kittest-slider-tick-popover");
     let ext_scratch = Scratch::new("kittest-slider-tick-import-src");

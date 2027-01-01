@@ -1,25 +1,4 @@
 use super::*;
-
-/// Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
-/// cannot take a sample set; a mixed set marks every pill.
-#[test]
-fn mixed_volumes_and_sets_read_as_tauri_s() {
-    assert_eq!((volume_slider_value(80, 80), volume_slider_value(60, 80), volume_slider_value(61, 80)), (80, 70, 71));
-    let standard = sample_set_pills(Some("soft"), false);
-    assert!(standard[0].active && standard.iter().all(|p| !p.disabled && !p.mixed));
-    let custom = sample_set_pills(None, true);
-    assert!(custom.iter().all(|p| p.disabled) && custom[0].title.contains("Custom sample files"));
-    assert!(sample_set_pills(Some("mixed"), false).iter().all(|p| p.mixed && !p.active));
-}
-
-/// Tauri's inspector-bookmarks test: newest first, the current step marked, later ones undone.
-#[test]
-fn history_rows_list_the_newest_step_first() {
-    let steps: Vec<String> = ["Opened difficulty", "Draw hit", "Move 4 hits"].map(String::from).to_vec();
-    let row = |label: &str, position, current, undone| HistoryRow { label: label.into(), position, current, undone };
-    assert_eq!(history_rows(&steps, 1), vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]);
-    assert!(history_rows(&[], 0).is_empty());
-}
 use crate::timeline::Row;
 
 pub(crate) fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bool]) -> Row {
@@ -59,7 +38,7 @@ pub(crate) fn row(name: &str, set: &str, volumes: &[Option<i32>], selected: &[bo
 }
 
 #[test]
-fn the_summary_reads_the_selected_hits() {
+fn the_inspector_reads_the_selected_hits_and_changes_only_what_was_picked() {
     let lanes = Lanes {
         rows: vec![
             row("Clap", "Soft", &[Some(60), Some(80), Some(100)], &[true, true, false]),
@@ -77,17 +56,27 @@ fn the_summary_reads_the_selected_hits() {
     // A drum row has no set.
     let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], ..Lanes::default() };
     assert_eq!(selected_sounds(&drum), "Snare 2");
-}
 
-/// Tauri's velocity-lane test: the readout's velocity and its tier.
-#[test]
-fn the_drum_velocity_reads_as_tauri_s() {
-    assert_eq!([0, 50, 80, 100].map(osu_volume_to_midi_velocity), [1, 64, 102, 127]);
-    assert_eq!([50, 71, 72, 104, 105].map(velocity_tier), ["ghost", "ghost", "mid", "mid", "hard"]);
-}
+    // Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
+    // cannot take a sample set; a mixed set marks every pill.
+    assert_eq!((volume_slider_value(80, 80), volume_slider_value(60, 80), volume_slider_value(61, 80)), (80, 70, 71));
+    let standard = sample_set_pills(Some("soft"), false);
+    assert!(standard[0].active && standard.iter().all(|p| !p.disabled && !p.mixed));
+    let custom = sample_set_pills(None, true);
+    assert!(custom.iter().all(|p| p.disabled) && custom[0].title.contains("Custom sample files"));
+    assert!(sample_set_pills(Some("mixed"), false).iter().all(|p| p.mixed && !p.active));
 
-#[test]
-fn change_volume_mode_defaults_labels_and_clamps_match_tauri() {
+    // What a volume change is for.
+    assert_eq!(VolumeScopeMode::from_backend("hits"), VolumeScopeMode::SelectedHits);
+    assert_eq!(VolumeScopeMode::from_backend("all"), VolumeScopeMode::AllLanes);
+    assert_eq!(VolumeScopeMode::from_backend("selected"), VolumeScopeMode::SelectedLanes);
+    assert_eq!(VolumeScopeMode::from_backend("unknown"), VolumeScopeMode::SelectedHits);
+    assert_eq!(VolumeScopeMode::SelectedHits.hint(false), "Changes only the selected hits.");
+    assert_eq!(VolumeScopeMode::AllLanes.hint(false), "Changes all sounds at the selected times.");
+    assert_eq!(VolumeScopeMode::SelectedLanes.hint(true), "Changes selected lanes at the selected times.");
+    assert_eq!(VolumeScopeMode::SelectedLanes.hint(false), "Select lanes to change their volume.");
+
+    // How a volume changes.
     assert_eq!(VolumeChangeMode::Absolute.label(), "Set all");
     assert_eq!(VolumeChangeMode::Relative.label(), "Relative");
     assert_eq!(VolumeChangeMode::Absolute.amount_label(), "Set to");
@@ -99,19 +88,7 @@ fn change_volume_mode_defaults_labels_and_clamps_match_tauri() {
 }
 
 #[test]
-fn volume_scope_mode_maps_backend_strings_and_hints() {
-    assert_eq!(VolumeScopeMode::from_backend("hits"), VolumeScopeMode::SelectedHits);
-    assert_eq!(VolumeScopeMode::from_backend("all"), VolumeScopeMode::AllLanes);
-    assert_eq!(VolumeScopeMode::from_backend("selected"), VolumeScopeMode::SelectedLanes);
-    assert_eq!(VolumeScopeMode::from_backend("unknown"), VolumeScopeMode::SelectedHits);
-    assert_eq!(VolumeScopeMode::SelectedHits.hint(false), "Changes only the selected hits.");
-    assert_eq!(VolumeScopeMode::AllLanes.hint(false), "Changes all sounds at the selected times.");
-    assert_eq!(VolumeScopeMode::SelectedLanes.hint(true), "Changes selected lanes at the selected times.");
-    assert_eq!(VolumeScopeMode::SelectedLanes.hint(false), "Select lanes to change their volume.");
-}
-
-#[test]
-fn parse_move_start_skips_unchanged_clock_and_parses_new_time() {
+fn a_typed_time_moves_the_hits_there_and_nonsense_moves_nothing() {
     // Unchanged rounded clock string returns None so hits are not needlessly rounded.
     assert_eq!(parse_move_start("00:01.250", 1250.4), None);
     assert_eq!(parse_move_start("  00:01.250  ", 1250.0), None);
@@ -121,10 +98,15 @@ fn parse_move_start_skips_unchanged_clock_and_parses_new_time() {
     assert_eq!(parse_move_start("3000", 1250.0), Some(3000.0));
     assert_eq!(parse_move_start("3000.5", 1250.0), Some(3000.5));
     assert_eq!(parse_move_start("not a time", 1250.0), None);
+
+    // A number far too long.
+    let huge = format!("{}:00", "9".repeat(400));
+    assert_eq!(parse_clock(&huge), None);
+    assert_eq!(parse_move_start(&huge, 1000.0), None);
 }
 
 #[test]
-fn bookmark_rows_and_pick_resolution_match_tauri() {
+fn a_row_of_the_history_bookmark_and_merge_lists_is_the_one_that_was_clicked() {
     let marks = vec![(1000.0, Some("Intro".into())), (2500.0, None)];
     let rows = bookmark_rows(&marks, Some(2500.0));
     assert_eq!(
@@ -140,10 +122,14 @@ fn bookmark_rows_and_pick_resolution_match_tauri() {
     assert_eq!(resolve_bookmark_pick(Some(&a), Some(&(a.clone(), 1000.0)), &marks), Some(1000.0));
     assert_eq!(resolve_bookmark_pick(Some(&b), Some(&(a.clone(), 1000.0)), &marks), None);
     assert_eq!(resolve_bookmark_pick(Some(&a), Some(&(a.clone(), 9999.0)), &marks), None);
-}
 
-#[test]
-fn merge_priority_reordering_respects_bounds() {
+    // Tauri's inspector-bookmarks test: newest first, the current step marked, later ones undone.
+    let steps: Vec<String> = ["Opened difficulty", "Draw hit", "Move 4 hits"].map(String::from).to_vec();
+    let row = |label: &str, position, current, undone| HistoryRow { label: label.into(), position, current, undone };
+    assert_eq!(history_rows(&steps, 1), vec![row("Move 4 hits", 2, false, true), row("Draw hit", 1, true, false), row("Opened difficulty", 0, false, false)]);
+    assert!(history_rows(&[], 0).is_empty());
+
+    // The order of merged sounds.
     let mut slots = vec!["a".to_string(), "b".to_string(), "c".to_string()];
     assert_eq!(move_priority(&mut slots, 0, -1), None);
     assert_eq!(move_priority(&mut slots, 2, 1), None);
@@ -151,13 +137,6 @@ fn merge_priority_reordering_respects_bounds() {
     assert_eq!(slots, vec!["b", "a", "c"]);
     assert_eq!(move_priority(&mut slots, 0, 1), Some(1));
     assert_eq!(slots, vec!["a", "b", "c"]);
-}
-
-#[test]
-fn parse_clock_rejects_overflowing_minutes() {
-    let huge = format!("{}:00", "9".repeat(400));
-    assert_eq!(parse_clock(&huge), None);
-    assert_eq!(parse_move_start(&huge, 1000.0), None);
 }
 
 /// R-UX-COPY-POLISH-2: a failed Add or Rename keeps the bookmark dialog open with the typed

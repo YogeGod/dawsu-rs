@@ -119,26 +119,6 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
     assert!(h.query_by_label_contains("1 of 2 passed").is_some());
 }
 
-#[test]
-fn checklist_reload_from_any_session_rereads_the_list_and_a_long_list_keeps_the_panel_height() {
-    let scratch = Scratch::new("helper-checklist-reload");
-    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    open_panel(&mut h);
-    open_tab(&mut h, CHECKLIST_TAB);
-    assert!(h.query_by_label(NO_LIST).is_some(), "no list yet");
-    let empty = panel_rect(&h);
-
-    let long: Vec<Item> =
-        (0..40).map(|i| Item::step("Mascot", &format!("Step number {i} with a long text that wraps onto a second line in the panel"), "b2")).collect();
-    let dirs = write_list(&scratch, long);
-    Sender::new(dirs.inbox(), None).send(&Envelope::new("an-earlier-app-session", Message::ChecklistReload)).unwrap();
-    step_until_helper(&mut h, WAIT, "checklist_reload reads the new list", |p| p.panel.checklist.list.as_ref().is_some_and(|l| l.items.len() == 40));
-    h.run_steps(2);
-    assert!(h.query_by_label_contains("0 of 40 passed").is_some());
-    assert_eq!(panel_rect(&h), empty, "a long list scrolls inside the same height");
-}
-
 /// Steps until `ticks.json` holds what `ready` wants.
 fn wait_for_ticks(h: &mut Harness<'_, Native>, dirs: &HelperDirs, what: &str, ready: impl Fn(&Ticks) -> bool) {
     let deadline = Instant::now() + WAIT;
@@ -249,15 +229,23 @@ fn mark_boxes(h: &Harness<'_, Native>) -> Vec<(String, egui::Rect)> {
 /// button, so a screen-reader click there toggled the step. Only steps inside the list's
 /// visible part are there; scrolling brings the others in, at the same places.
 #[test]
-fn checklist_rows_scrolled_out_of_view_have_no_screen_reader_box() {
-    let scratch = Scratch::new("helper-checklist-a11y");
-    let long: Vec<Item> = (0..40).map(|i| Item::step("Mascot", &format!("Step {i:02} with a long text that wraps onto a second line"), "b2")).collect();
-    write_list(&scratch, long);
+fn a_new_long_checklist_is_read_again_and_hides_the_ticks_of_steps_out_of_view() {
+    let scratch = Scratch::new("helper-checklist-reload");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
     wait_for_hello(&mut h, &root);
     open_panel(&mut h);
     open_tab(&mut h, CHECKLIST_TAB);
-    step_until_helper(&mut h, WAIT, "the list is read", |p| p.panel.checklist.list.is_some());
+    assert!(h.query_by_label(NO_LIST).is_some(), "no list yet");
+    let empty = panel_rect(&h);
+
+    let long: Vec<Item> = (0..40).map(|i| Item::step("Mascot", &format!("Step {i:02} with a long text that wraps onto a second line"), "b2")).collect();
+    let dirs = write_list(&scratch, long);
+    Sender::new(dirs.inbox(), None).send(&Envelope::new("an-earlier-app-session", Message::ChecklistReload)).unwrap();
+    step_until_helper(&mut h, WAIT, "checklist_reload reads the new list", |p| p.panel.checklist.list.as_ref().is_some_and(|l| l.items.len() == 40));
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("0 of 40 passed").is_some());
+    assert_eq!(panel_rect(&h), empty, "a long list scrolls inside the same height");
+
     h.run_steps(3);
     let panel = panel_rect(&h);
     // The list sits between the "More" header row and the "Point at it" row.

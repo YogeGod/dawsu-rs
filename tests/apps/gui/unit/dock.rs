@@ -27,10 +27,8 @@ fn the_dock_helpers_equal_the_recorded_js() {
         assert_eq!(got, (x[1]["left"].as_f64().unwrap(), x[1]["top"].as_f64().unwrap()), "{x}");
     }
     assert_eq!((c["margin"].as_f64().unwrap() as f32, c["threshold"].as_f64().unwrap() as f32), (DETACH_MARGIN, DRAG_THRESHOLD));
-}
 
-#[test]
-fn legacy_five_section_order_filters_cleanly_to_left_inspector_sections() {
+    // The order that an older version saved.
     let legacy_saved = ["inspector-difficulty", "inspector-bookmarks", "inspector-history", "inspector-lane", "inspector-selection"].map(String::from);
     let ids: Vec<&str> = Section::ALL.iter().map(|s| s.id()).collect();
     let order: Vec<Section> = normalize_order(&legacy_saved, &ids).iter().filter_map(|id| Section::of(id)).collect();

@@ -63,7 +63,7 @@ fn names(dialog: &PackDialog) -> Vec<&str> {
 }
 
 #[test]
-fn a_changed_velocity_needs_a_new_render_and_gain_does_not() {
+fn a_sound_is_made_again_only_when_its_note_or_velocity_changed() {
     let mut dialog = kit();
     assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_some());
     dialog.rows[1].gain_db = -3.0;
@@ -73,6 +73,31 @@ fn a_changed_velocity_needs_a_new_render_and_gain_does_not() {
     dialog.rows[1].velocity = 100;
     dialog.rows[1].note = Some(40);
     assert!(dialog.preview_cache.fresh(&dialog.live_plan()[1]).is_none());
+    // A failed one counts only for the velocity it was made with.
+    {
+        let mut dialog = kit();
+        dialog.preview_cache = PreviewCache::default();
+        let file = dialog.current_file().unwrap();
+        dialog.failed.push((RenderRequest::new(&file), "Silent".into()));
+        let mut h = harness(dialog);
+        assert!(h.query_by_label("Silent").is_some());
+        h.state_mut().1.rows[0].velocity = 120;
+        h.run_steps(2);
+        assert!(h.query_by_label("Silent").is_none());
+    }
+    // A drum with 49 sounds keeps them all.
+    {
+        let snare = |n: u32| PackRow { piece: Some("Snare".into()), ..sample_row(&format!("Snare {n}"), 38, SampleSet::Drum, Hitsound::Clap, n) };
+        let mut rows: Vec<_> = (1..=49).map(snare).collect();
+        rows.insert(1, sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1));
+        let mut dialog = PackDialog::new("Large Kit", rows);
+        for file in dialog.live_plan() {
+            dialog.seed_preview_cache(&file.file_name, file.render_signature(), vec![vec![0.4; 200]]);
+        }
+        let plan = dialog.live_plan();
+        let missing: Vec<_> = plan.iter().filter(|f| dialog.preview_cache.fresh(f).is_none()).map(|f| f.names[0].as_str()).collect();
+        assert_eq!(missing, ["Kick"], "only the sound of the other drum makes room");
+    }
 }
 
 #[test]
@@ -88,7 +113,7 @@ fn replacement_review_keeps_the_selected_layers_and_preset() {
 }
 
 #[test]
-fn clicks_select_one_a_range_or_more_and_ctrl_a_selects_all() {
+fn the_list_selects_sounds_and_changes_their_file() {
     let mut h = harness(kit());
     click(&mut h, "Snare", Modifiers::NONE);
     assert_eq!(names(&h.state().1), ["Snare"]);
@@ -104,6 +129,25 @@ fn clicks_select_one_a_range_or_more_and_ctrl_a_selects_all() {
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(2);
     assert_eq!(names(&h.state().1), ["Snare"]);
+    // The sound picked at the start shows in the list.
+    {
+        let drum = PackRow { note: None, ..sample_row("Snare", 38, SampleSet::Drum, Hitsound::Clap, 1) };
+        let ghost = PackRow { extra: true, ..sample_row("Snare ghost", 38, SampleSet::Drum, Hitsound::Clap, 2) };
+        let h = harness(PackDialog::new("Test Kit", vec![drum, ghost]));
+        assert_eq!(names(&h.state().1), ["Snare ghost"]);
+        assert!(h.query_by_role_and_label(Role::Button, "Snare ghost").is_some(), "the list shows the selected sound");
+    }
+    // Each sound shows its pre-filled file, and the file can be changed.
+    {
+        let mut h = harness(PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]));
+        let file = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::ComboBox && n.accesskit_node().value().as_deref() == Some("drum-hitnormal");
+        h.query_all_by_role(Role::ComboBox).find(file).expect("its pre-filled file").click();
+        h.run_steps(2);
+        h.get_by_label("soft-hitclap").click();
+        h.run_steps(2);
+        assert_eq!(h.state().1.live_plan()[0].file_name, "soft-hitclap.wav");
+        assert!(h.query_by_label_contains("Load a Drum VST3 instrument").is_some(), "nothing rendered yet");
+    }
 }
 
 #[test]
@@ -143,7 +187,7 @@ fn a_sample_editor_change_reaches_every_selected_file_and_undoes_in_one_step() {
 }
 
 #[test]
-fn velocity_and_gain_move_the_selected_sounds_together() {
+fn sounds_picked_together_keep_their_balance() {
     let mut dialog = kit();
     dialog.rows[3].velocity = 60;
     dialog.rows[3].gain_db = -4.0;
@@ -156,71 +200,39 @@ fn velocity_and_gain_move_the_selected_sounds_together() {
     dialog.finish_row_edit(1, &before, before.target.clone());
     assert_eq!((dialog.rows[3].velocity, dialog.rows[3].gain_db), (50, -2.0));
     assert_eq!((dialog.rows[0].velocity, dialog.rows[0].gain_db), (100, 0.0), "not selected");
-}
-
-#[test]
-fn a_drag_past_a_limit_and_back_keeps_the_balance() {
-    let mut dialog = kit();
-    dialog.rows[3].velocity = 125;
-    dialog.edits.insert("soft-hitwhistle.wav".into(), SampleEditRecipe { gain_db: 20.0, ..Default::default() });
-    dialog.commit();
-    dialog.selected = [1, 3].into();
-    dialog.selected_row = Some(1);
-    let recipe = |gain_db: f32| SampleEditRecipe { gain_db, ..Default::default() };
-    for (velocity, gain) in [(100, 0.0), (115, 10.0), (100, 0.0)].windows(2).map(|w| (w[1].0, (w[0].1, w[1].1))) {
-        let before = dialog.rows[1].clone();
-        dialog.rows[1].velocity = velocity;
-        dialog.finish_row_edit(1, &before, before.target.clone());
-        dialog.apply_edit(&recipe(gain.0), &recipe(gain.1));
-    }
-    assert_eq!(dialog.rows[3].velocity, 125);
-    assert_eq!(dialog.edits["soft-hitwhistle.wav"].gain_db, 20.0);
-}
-
-#[test]
-fn a_skipped_sounds_edits_never_reach_another_sound() {
-    let edit = SampleEditRecipe { reverse: true, ..Default::default() };
-    let clap = kit().rows[1].target.clone();
-    for skip in
-        [|d: &mut PackDialog| d.skip_selected(), |d: &mut PackDialog| d.set_target(1, None), |d: &mut PackDialog| d.set_target(1, d.rows[0].target.clone())]
+    // A drag past a limit and back changes nothing.
     {
         let mut dialog = kit();
-        dialog.edits.insert("drum-hitclap.wav".into(), edit.clone());
-        dialog.click(1, Modifiers::NONE);
-        skip(&mut dialog);
-        dialog.set_target(3, clap.clone());
-        assert_eq!(dialog.file_of(3).as_deref(), Some("drum-hitclap.wav"));
-        assert!(dialog.edits.is_empty(), "{:?}", dialog.edits);
+        dialog.rows[3].velocity = 125;
+        dialog.edits.insert("soft-hitwhistle.wav".into(), SampleEditRecipe { gain_db: 20.0, ..Default::default() });
+        dialog.commit();
+        dialog.selected = [1, 3].into();
+        dialog.selected_row = Some(1);
+        let recipe = |gain_db: f32| SampleEditRecipe { gain_db, ..Default::default() };
+        for (velocity, gain) in [(100, 0.0), (115, 10.0), (100, 0.0)].windows(2).map(|w| (w[1].0, (w[0].1, w[1].1))) {
+            let before = dialog.rows[1].clone();
+            dialog.rows[1].velocity = velocity;
+            dialog.finish_row_edit(1, &before, before.target.clone());
+            dialog.apply_edit(&recipe(gain.0), &recipe(gain.1));
+        }
+        assert_eq!(dialog.rows[3].velocity, 125);
+        assert_eq!(dialog.edits["soft-hitwhistle.wav"].gain_db, 20.0);
+    }
+    // Undo while a value is typed takes back only that value.
+    {
+        let mut dialog = kit();
+        dialog.rows[0].velocity = 90;
+        dialog.commit();
+        dialog.rows[0].velocity = 80;
+        dialog.step_history(true);
+        assert_eq!(dialog.rows[0].velocity, 90);
+        dialog.step_history(false);
+        assert_eq!(dialog.rows[0].velocity, 80);
     }
 }
 
 #[test]
-fn undo_while_a_value_is_typed_takes_back_only_that_value() {
-    let mut dialog = kit();
-    dialog.rows[0].velocity = 90;
-    dialog.commit();
-    dialog.rows[0].velocity = 80;
-    dialog.step_history(true);
-    assert_eq!(dialog.rows[0].velocity, 90);
-    dialog.step_history(false);
-    assert_eq!(dialog.rows[0].velocity, 80);
-}
-
-#[test]
-fn a_failed_render_counts_only_for_the_velocity_it_was_made_with() {
-    let mut dialog = kit();
-    dialog.preview_cache = PreviewCache::default();
-    let file = dialog.current_file().unwrap();
-    dialog.failed.push((RenderRequest::new(&file), "Silent".into()));
-    let mut h = harness(dialog);
-    assert!(h.query_by_label("Silent").is_some());
-    h.state_mut().1.rows[0].velocity = 120;
-    h.run_steps(2);
-    assert!(h.query_by_label("Silent").is_none());
-}
-
-#[test]
-fn the_picked_sound_renders_first_then_the_rest_of_the_list_once() {
+fn the_picked_sound_comes_first_and_a_waiting_play_ends_with_it() {
     let mut dialog = kit();
     dialog.preview_cache = PreviewCache::default();
     let files: Vec<_> = dialog.live_plan().into_iter().map(|f| f.file_name).collect();
@@ -239,20 +251,17 @@ fn the_picked_sound_renders_first_then_the_rest_of_the_list_once() {
     }
     assert_eq!(order[0], dialog.file_of(last).unwrap());
     assert_eq!(order.iter().collect::<BTreeSet<_>>(), files.iter().collect());
-}
-
-#[test]
-fn a_drum_with_49_sounds_keeps_all_its_renders() {
-    let snare = |n: u32| PackRow { piece: Some("Snare".into()), ..sample_row(&format!("Snare {n}"), 38, SampleSet::Drum, Hitsound::Clap, n) };
-    let mut rows: Vec<_> = (1..=49).map(snare).collect();
-    rows.insert(1, sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1));
-    let mut dialog = PackDialog::new("Large Kit", rows);
-    for file in dialog.live_plan() {
-        dialog.seed_preview_cache(&file.file_name, file.render_signature(), vec![vec![0.4; 200]]);
+    // A copy does not start to play by itself.
+    {
+        let mut dialog = kit();
+        dialog.click(1, Modifiers::NONE);
+        dialog.edits.insert("drum-hitclap.wav".into(), SampleEditRecipe { reverse: true, ..Default::default() });
+        vst3_pack_editor::audition(&mut Application::headless(), &mut dialog);
+        assert!(dialog.play_when_ready, "Play waits for the edited snare");
+        dialog.add_take();
+        assert_eq!(dialog.selected_row, Some(2), "the copy is in the editor");
+        assert!(!dialog.play_when_ready, "nobody pressed Play for the copy");
     }
-    let plan = dialog.live_plan();
-    let missing: Vec<_> = plan.iter().filter(|f| dialog.preview_cache.fresh(f).is_none()).map(|f| f.names[0].as_str()).collect();
-    assert_eq!(missing, ["Kick"], "only the sound of the other drum makes room");
 }
 
 #[test]
@@ -337,7 +346,7 @@ fn a_drum_opens_to_add_a_ghost_note_and_its_other_articulations() {
 }
 
 #[test]
-fn group_file_actions_keep_the_edits_with_their_sounds() {
+fn an_edit_stays_with_its_sound_when_the_files_change() {
     let mut dialog = kit();
     let edit = SampleEditRecipe { reverse: true, ..Default::default() };
     dialog.edits.insert("drum-hitnormal.wav".into(), edit.clone());
@@ -359,51 +368,33 @@ fn group_file_actions_keep_the_edits_with_their_sounds() {
     assert_eq!(files(&dialog)[1], "soft-hitnormal2.wav");
     dialog.skip_selected();
     assert_eq!(dialog.live_plan().len(), 4);
-}
+    // One file each moves the upper sound away from one that is not selected.
+    {
+        let files = |d: &PackDialog| (d.file_of(0).unwrap(), d.file_of(2).unwrap());
+        let mut dialog = kit();
+        dialog.click(0, Modifiers::NONE);
+        dialog.separate_files();
+        assert_eq!(files(&dialog), ("drum-hitnormal2.wav".into(), "drum-hitnormal.wav".into()));
 
-#[test]
-fn one_file_each_moves_the_upper_sound_away_from_an_unselected_one() {
-    let files = |d: &PackDialog| (d.file_of(0).unwrap(), d.file_of(2).unwrap());
-    let mut dialog = kit();
-    dialog.click(0, Modifiers::NONE);
-    dialog.separate_files();
-    assert_eq!(files(&dialog), ("drum-hitnormal2.wav".into(), "drum-hitnormal.wav".into()));
-
-    let mut dialog = kit();
-    dialog.selected = [0, 2].into();
-    dialog.separate_files();
-    assert_eq!(files(&dialog), ("drum-hitnormal.wav".into(), "drum-hitnormal2.wav".into()), "the first selected sound keeps the file");
-}
-
-#[test]
-fn the_sound_picked_at_the_start_shows_in_the_list() {
-    let drum = PackRow { note: None, ..sample_row("Snare", 38, SampleSet::Drum, Hitsound::Clap, 1) };
-    let ghost = PackRow { extra: true, ..sample_row("Snare ghost", 38, SampleSet::Drum, Hitsound::Clap, 2) };
-    let h = harness(PackDialog::new("Test Kit", vec![drum, ghost]));
-    assert_eq!(names(&h.state().1), ["Snare ghost"]);
-    assert!(h.query_by_role_and_label(Role::Button, "Snare ghost").is_some(), "the list shows the selected sound");
-}
-
-#[test]
-fn add_take_ends_a_play_that_waits_for_its_sound() {
-    let mut dialog = kit();
-    dialog.click(1, Modifiers::NONE);
-    dialog.edits.insert("drum-hitclap.wav".into(), SampleEditRecipe { reverse: true, ..Default::default() });
-    vst3_pack_editor::audition(&mut Application::headless(), &mut dialog);
-    assert!(dialog.play_when_ready, "Play waits for the edited snare");
-    dialog.add_take();
-    assert_eq!(dialog.selected_row, Some(2), "the copy is in the editor");
-    assert!(!dialog.play_when_ready, "nobody pressed Play for the copy");
-}
-
-#[test]
-fn each_sound_shows_its_pre_filled_file_and_the_file_can_be_changed() {
-    let mut h = harness(PackDialog::new("Kit", vec![sample_row("Kick", 36, SampleSet::Drum, Hitsound::Normal, 1)]));
-    let file = |n: &egui_kittest::Node<'_>| n.accesskit_node().role() == Role::ComboBox && n.accesskit_node().value().as_deref() == Some("drum-hitnormal");
-    h.query_all_by_role(Role::ComboBox).find(file).expect("its pre-filled file").click();
-    h.run_steps(2);
-    h.get_by_label("soft-hitclap").click();
-    h.run_steps(2);
-    assert_eq!(h.state().1.live_plan()[0].file_name, "soft-hitclap.wav");
-    assert!(h.query_by_label_contains("Load a Drum VST3 instrument").is_some(), "nothing rendered yet");
+        let mut dialog = kit();
+        dialog.selected = [0, 2].into();
+        dialog.separate_files();
+        assert_eq!(files(&dialog), ("drum-hitnormal.wav".into(), "drum-hitnormal2.wav".into()), "the first selected sound keeps the file");
+    }
+    // A skipped sound's edits never reach another sound.
+    {
+        let edit = SampleEditRecipe { reverse: true, ..Default::default() };
+        let clap = kit().rows[1].target.clone();
+        for skip in
+            [|d: &mut PackDialog| d.skip_selected(), |d: &mut PackDialog| d.set_target(1, None), |d: &mut PackDialog| d.set_target(1, d.rows[0].target.clone())]
+        {
+            let mut dialog = kit();
+            dialog.edits.insert("drum-hitclap.wav".into(), edit.clone());
+            dialog.click(1, Modifiers::NONE);
+            skip(&mut dialog);
+            dialog.set_target(3, clap.clone());
+            assert_eq!(dialog.file_of(3).as_deref(), Some("drum-hitclap.wav"));
+            assert!(dialog.edits.is_empty(), "{:?}", dialog.edits);
+        }
+    }
 }

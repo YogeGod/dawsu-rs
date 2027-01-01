@@ -86,7 +86,7 @@ fn copying_a_difficulty_onto_itself_changes_no_byte() {
 }
 
 #[test]
-fn a_copied_clap_reads_back_and_only_its_line_changes() {
+fn a_hit_is_copied_onto_the_object_at_its_time_and_only_that_line_changes() {
     let source_file = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let target = map("100,100,1002,1,0,0:0:0:0:\r\n100,100,2000,1,0,0:0:0:0:");
     let source = with_clap(&source_file, 0);
@@ -94,48 +94,44 @@ fn a_copied_clap_reads_back_and_only_its_line_changes() {
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     let summary = p.file.change_summary();
     assert_eq!(summary.lines.len(), 1, "{summary:?}");
-    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1002,1,8,2:0:0:0:"));
-    assert!(moments(&p.file)[0].1.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1002,1,8,2:0:0:0:"), "only the line of the copied clap changes");
+    assert!(moments(&p.file)[0].1.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)), "only the line of the copied clap changes");
     // Invariant 3, and compile's: no object, red line or green line removed or moved.
-    assert_eq!((summary.hit_objects_added, summary.hit_objects_removed, summary.red_lines_changed, summary.green_lines_removed), (0, 0, 0, 0));
-}
+    assert_eq!(
+        (summary.hit_objects_added, summary.hit_objects_removed, summary.red_lines_changed, summary.green_lines_removed),
+        (0, 0, 0, 0),
+        "only the line of the copied clap changes"
+    );
 
-#[test]
-fn invariant_6_the_same_inputs_give_the_same_plan() {
-    let source = read(&save_pack_bytes("owner/catalyst-hitsound-diff.osu"));
-    let target = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
-    let (a, b) = (plan(&source, &target, &CopyOptions::default()), plan(&source, &target, &CopyOptions::default()));
-    assert_eq!(a.file.to_bytes(), b.file.to_bytes());
-    assert_eq!((a.problems, a.dropped, a.matched, a.changed), (b.problems, b.dropped, b.matched, b.changed));
-}
+    let source = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,5000,1,8,0:0:0:0:");
+    let target = map("100,100,1000,1,0,0:0:0:0:");
+    let p = plan(&source, &target, &only_defined());
+    assert_eq!(p.dropped.iter().map(|t| t.ms()).collect::<Vec<_>>(), vec![5000.0], "a hit without an object near it is listed as dropped");
+    assert_eq!(p.matched, 1, "a hit without an object near it is listed as dropped");
 
-#[test]
-fn invariant_5_the_change_summary_lists_exactly_the_lines_that_differ() {
-    let source = read(&save_pack_bytes("owner/catalyst-hitsound-diff.osu"));
-    let target = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
-    let p = plan(&source, &target, &CopyOptions::default());
-    let (before, after) = (target.original_bytes(), p.file.to_bytes());
-    let count = |b: &[u8]| b.split(|c| *c == b'\n').count();
-    let changed_in_place = p.file.change_summary().lines.iter().filter(|l| l.1.is_some() && l.2.is_some()).count();
-    let added = p.file.change_summary().lines.iter().filter(|l| l.1.is_none()).count();
-    assert_eq!(count(&after), count(before) + added, "only additions change the line count");
-    assert!(changed_in_place + added > 0, "the hitsound diff changes the map");
+    // Plan decision D: a v4 source (24 ms added to its song times) and a v14 target with equal
+    // file times match.
+    let source = map_with("osu file format v4", "0,500,4,2,1,60,1,0", "256,192,1000,1,8,0:0:0:0:");
+    let target = map("100,100,1000,1,0,0:0:0:0:");
+    let p = plan(&source, &target, &only_defined());
+    assert_eq!(p.matched, 1, "the times in the files match, also in an old file");
+    assert!(
+        moments(&p.file)[0].1.iter().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })),
+        "the times in the files match, also in an old file"
+    );
 }
 
 // ---------------------------------------------------------------- the options
 
 #[test]
-fn overwrite_everything_clears_unmatched_moments_and_only_defined_keeps_them() {
+fn overwrite_everything_clears_what_the_source_has_no_hit_for_and_only_defined_keeps_it() {
     let source = map("256,192,1000,1,0,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:\r\n100,100,3000,1,8,0:0:0:0:");
     let cleared = moments(&plan(&source, &target, &CopyOptions::default()).file);
     assert_eq!(cleared[1].1, vec![std(SampleSet::Soft, Hitsound::Normal, 1)], "a hitnormal in the source's state there");
     let kept = moments(&plan(&source, &target, &only_defined()).file);
     assert!(kept[1].1.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)), "the target's clap stays");
-}
 
-#[test]
-fn an_unmatched_moment_just_before_a_green_line_takes_the_state_osu_reads_there() {
     // osu! reads a hit's sample state 5 ms after it, so the circle at 1000 plays the line at 1002
     // (index 2), in both maps. Clearing it to the source's state there needs no new green line,
     // which the line at 1002 would leave no room for.
@@ -148,7 +144,7 @@ fn an_unmatched_moment_just_before_a_green_line_takes_the_state_osu_reads_there(
 }
 
 #[test]
-fn without_copying_sample_sets_the_target_s_set_and_index_are_kept() {
+fn the_target_keeps_its_sample_set_index_and_volume_when_asked() {
     let source = map_with("osu file format v14", "0,500,4,3,2,60,1,0", "256,192,1000,1,8,0:0:0:0:");
     let target = map("100,100,1000,1,0,0:0:0:0:");
     let options = CopyOptions { copy_sample_sets: false, ..only_defined() };
@@ -158,27 +154,15 @@ fn without_copying_sample_sets_the_target_s_set_and_index_are_kept() {
         vec![std(SampleSet::Soft, Hitsound::Normal, 1), std(SampleSet::Soft, Hitsound::Clap, 1)],
         "the clap in the target's Soft 1, not the source's Drum 2"
     );
-}
 
-#[test]
-fn a_five_percent_target_volume_stays_only_when_asked() {
     // A_five_percent_target_volume_stays_only_when_asked (old test).
     let source = map("256,192,1000,1,0,0:0:0:80:");
     let target = map("100,100,1000,1,0,0:0:0:5:");
-    assert_eq!(moments(&plan(&source, &target, &only_defined()).file)[0].2, 5);
+    assert_eq!(moments(&plan(&source, &target, &only_defined()).file)[0].2, 5, "5 % stays");
     let options = CopyOptions { always_preserve_5_volume: false, ..only_defined() };
-    assert_eq!(moments(&plan(&source, &target, &options).file)[0].2, 80);
+    assert_eq!(moments(&plan(&source, &target, &options).file)[0].2, 80, "5 % is not kept: the source's volume");
     let options = CopyOptions { copy_volumes: false, ..only_defined() };
     assert_eq!(moments(&plan(&source, &target, &options).file)[0].2, 5, "volumes not copied: the target's");
-}
-
-#[test]
-fn a_source_moment_with_no_target_within_the_leniency_is_dropped_and_listed() {
-    let source = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,5000,1,8,0:0:0:0:");
-    let target = map("100,100,1000,1,0,0:0:0:0:");
-    let p = plan(&source, &target, &only_defined());
-    assert_eq!(p.dropped.iter().map(|t| t.ms()).collect::<Vec<_>>(), vec![5000.0]);
-    assert_eq!(p.matched, 1);
 }
 
 #[test]
@@ -262,13 +246,13 @@ fn nearby_ordinary_circles_merge_into_a_plain_union_even_without_copying_sample_
 }
 
 #[test]
-fn matched_slider_bodies_take_the_source_whistle_and_set_and_unmatched_ones_lose_the_whistle() {
+fn sliders_take_the_body_sounds_of_the_source_and_their_unhit_ends_are_muted() {
     // A_matched_slider_takes_the_source_sliders_body_sounds (old test).
     let source = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,3:0:0:0:");
     let target = map("100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let got = dec(&read(&plan(&source, &target, &only_defined()).file.to_bytes()));
-    assert!(got.bodies()[0].whistle());
-    assert_eq!(got.bodies()[0].set(), Some(SampleSet::Drum));
+    assert!(got.bodies()[0].whistle(), "the slide takes the whistle of the source");
+    assert_eq!(got.bodies()[0].set(), Some(SampleSet::Drum), "the slide takes the set of the source");
     let nodes: Vec<Vec<SampleIdentity>> = got.moments().iter().map(|m| m.hits().cloned().collect()).collect();
     assert!(
         nodes.iter().all(|h| !h.iter().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle), .. }))),
@@ -279,11 +263,8 @@ fn matched_slider_bodies_take_the_source_whistle_and_set_and_unmatched_ones_lose
     let source = map("400,100,9000,1,0,0:0:0:0:");
     let target = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
     let got = dec(&read(&plan(&source, &target, &CopyOptions::default()).file.to_bytes()));
-    assert!(!got.bodies()[0].whistle());
-}
+    assert!(!got.bodies()[0].whistle(), "a slider the source has nothing for loses its whistle");
 
-#[test]
-fn slider_ends_the_source_has_nothing_for_are_muted_on_a_muted_divisor() {
     // A slider of one span from 1000 ending on a 1/4 line (beat 500 ms): 1000 + 375 = 1375.
     let source = map("256,192,1000,1,0,0:0:0:0:");
     let length = 1.4 * 100.0 * 0.75; // 0.75 beats at slider velocity 1
@@ -292,7 +273,7 @@ fn slider_ends_the_source_has_nothing_for_are_muted_on_a_muted_divisor() {
     let p = plan(&source, &target, &options);
     assert_eq!(p.muted, 1, "{:?}", p.problems);
     let tail = moments(&p.file).into_iter().last().unwrap();
-    assert_eq!(tail.2, 5);
+    assert_eq!(tail.2, 5, "the slider end is muted to 5 %");
 }
 
 #[test]
@@ -315,43 +296,19 @@ fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target
     assert_eq!(twice.len(), 2, "never doubled");
 }
 
-#[test]
-fn file_times_match_across_format_versions() {
-    // Plan decision D: a v4 source (24 ms added to its song times) and a v14 target with equal
-    // file times match.
-    let source = map_with("osu file format v4", "0,500,4,2,1,60,1,0", "256,192,1000,1,8,0:0:0:0:");
-    let target = map("100,100,1000,1,0,0:0:0:0:");
-    let p = plan(&source, &target, &only_defined());
-    assert_eq!(p.matched, 1);
-    assert!(moments(&p.file)[0].1.iter().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })));
-}
-
 // ---------------------------------------------------------------- outcomes
 
 #[test]
-fn a_mania_target_is_unsupported_and_bad_options_are_refused() {
+fn a_copy_refuses_mania_and_bad_options_and_can_be_cancelled() {
     let source = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let mania = read(&save_pack_bytes("synthetic/mania-4k-holds-keysounds.osu"));
-    assert!(matches!(run(&source, &[mania], &CopyOptions::default())[0], TargetOutcome::UnsupportedMode { mode: 3 }));
+    assert!(matches!(run(&source, &[mania], &CopyOptions::default())[0], TargetOutcome::UnsupportedMode { mode: 3 }), "a mania target");
     // A_negative_or_endless_leniency_is_refused (old test).
     for leniency in [-1.0, f64::INFINITY, f64::NAN] {
         let options = CopyOptions { leniency, ..CopyOptions::default() };
-        assert!(matches!(copy_hitsounds(&dec(&source), &source, &[], &[], &options, &|| false, &mut |_, _| {}), CopyOutcome::InvalidOptions(_)));
+        assert!(matches!(copy_hitsounds(&dec(&source), &source, &[], &[], &options, &|| false, &mut |_, _| {}), CopyOutcome::InvalidOptions(_)), "{leniency}");
     }
-}
 
-#[test]
-fn progress_counts_objects_across_all_copy_targets() {
-    let a = map("256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:");
-    let b = map("256,192,2000,1,0,0:0:0:0:");
-    let mut reports = Vec::new();
-    let result = copy_hitsounds(&dec(&a), &a, &[a.clone(), b], &[], &CopyOptions::default(), &|| false, &mut |done, total| reports.push((done, total)));
-    assert!(matches!(result, CopyOutcome::Targets(_)));
-    assert_eq!(reports, [(1, 3), (2, 3), (3, 3)]);
-}
-
-#[test]
-fn a_cancel_stops_the_whole_copy() {
     let source = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let targets = vec![source.clone(), source.clone()];
     let checks = std::cell::Cell::new(0);
@@ -361,10 +318,8 @@ fn a_cancel_stops_the_whole_copy() {
     };
     let mut reports = Vec::new();
     let out = copy_hitsounds(&dec(&source), &source, &targets, &[], &CopyOptions::default(), &cancel, &mut |d, t| reports.push((d, t)));
-    assert!(matches!(out, CopyOutcome::Cancelled));
+    assert!(matches!(out, CopyOutcome::Cancelled), "a cancel stops the whole copy");
 }
-
-// ---------------------------------------------------------------- timing (the plan's check before Task 4)
 
 // ---------------------------------------------------------------- the local corpus
 

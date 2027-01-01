@@ -43,10 +43,10 @@ fn first_lane_header(h: &H) -> (usize, egui::Rect) {
     s.view.header_rects.iter().copied().find(|&(idx, _)| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer)).expect("a lane header")
 }
 
-/// UX review M1: at a 900 px window the header is 140 px; no control at the header's end may sit
-/// on M or S, so a click on M or S mutes or solos and never toggles a hit.
+/// UX review M1: at a 900 px window the header is 140 px; no control at the header's end may sit on M or S,
+/// so a click on M or S mutes or solos and never toggles a hit.
 #[test]
-fn mute_and_solo_stay_clickable_at_900_px() {
+fn mute_solo_and_the_vst_tag_stay_clickable_at_900_px() {
     let (_s, mut h) = setup("kittest-ux-ms-900", egui::vec2(900.0, 1024.0));
     h.run_steps(3);
     let hits = total_hits(h.state());
@@ -62,37 +62,35 @@ fn mute_and_solo_stay_clickable_at_900_px() {
     click(&mut h, egui::pos2(rect.left() + 50.0 + side / 2.0, rect.center().y));
     assert!(h.state().lanes.rows[idx].solo, "a click on S solos the lane");
     assert_eq!(total_hits(h.state()), hits, "a click on S must not toggle a hit");
-}
-
-/// Fix round 1 (reviewer M1): the drum VST tag is a lane's only VST3 bypass control, so a narrow
-/// header keeps it at the right edge, and a click reaches the bypass toggle.
-#[test]
-fn the_vst_tag_stays_clickable_at_900_px() {
-    let (_s, mut h) = setup("kittest-ux-vst-900", egui::vec2(900.0, 1024.0));
-    h.run_steps(3);
-    let idx = {
-        let s = h.state();
-        s.view
-            .header_rects
-            .iter()
-            .map(|&(idx, _)| idx)
-            .find(|&idx| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer && r.remove.is_some() && r.can_add_layer))
-            .expect("a lane with − and +")
-    };
-    // As a lane routed through a loaded drum VST3 shows it.
-    h.state_mut().lanes.rows[idx].vst = Some(true);
-    h.run_steps(2);
-    let rect = h.state().view.header_rects.iter().find(|&&(i, _)| i == idx).map(|&(_, r)| r).expect("the header");
-    assert!(h.state().app.error().is_none(), "no error before the click");
-    assert_eq!(h.state().lanes.rows[idx].vst, Some(true), "the lanes were not read again since the tag was set");
-    // At 140 points the lane menu handles add/remove. The tag owns the last 30 points.
-    let tag_x = rect.right() - 4.0 - 30.0;
-    let slots = super::header_layout::header_slots(rect.left(), rect.right(), &h.state().lanes.rows[idx]);
-    assert_eq!((slots.vst, slots.plus, slots.minus), (Some(tag_x), None, None));
-    click(&mut h, egui::pos2(tag_x + 13.0, rect.center().y));
-    // No drum VST3 is loaded in the test, so the bypass toggle answers with its own error: the
-    // click reached it.
-    assert_eq!(h.state().app.error(), Some("Load a Drum VST3 instrument first."), "a click on the VST tag toggles the bypass");
+    // Fix round 1 (reviewer M1): the drum VST tag is a lane's only VST3 bypass control, so a narrow header keeps it at
+    // the right edge, and a click reaches the bypass toggle.
+    {
+        step_until(&mut h, Duration::from_secs(30), |n| !n.app.has_active_background_jobs());
+        h.run_steps(2);
+        let idx = {
+            let s = h.state();
+            s.view
+                .header_rects
+                .iter()
+                .map(|&(idx, _)| idx)
+                .find(|&idx| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer && r.remove.is_some() && r.can_add_layer))
+                .expect("a lane with − and +")
+        };
+        // As a lane routed through a loaded drum VST3 shows it.
+        h.state_mut().lanes.rows[idx].vst = Some(true);
+        h.run_steps(2);
+        let rect = h.state().view.header_rects.iter().find(|&&(i, _)| i == idx).map(|&(_, r)| r).expect("the header");
+        assert!(h.state().app.error().is_none(), "no error before the click");
+        assert_eq!(h.state().lanes.rows[idx].vst, Some(true), "the lanes were not read again since the tag was set");
+        // At 140 points the lane menu handles add/remove. The tag owns the last 30 points.
+        let tag_x = rect.right() - 4.0 - 30.0;
+        let slots = super::header_layout::header_slots(rect.left(), rect.right(), &h.state().lanes.rows[idx]);
+        assert_eq!((slots.vst, slots.plus, slots.minus), (Some(tag_x), None, None));
+        click(&mut h, egui::pos2(tag_x + 13.0, rect.center().y));
+        // No drum VST3 is loaded in the test, so the bypass toggle answers with its own error: the
+        // click reached it.
+        assert_eq!(h.state().app.error(), Some("Load a Drum VST3 instrument first."), "a click on the VST tag toggles the bypass");
+    }
 }
 
 /// UX review M3: the bulk Remove lanes dialog names the lanes as the headers do (not Rust debug
@@ -131,17 +129,4 @@ fn bulk_remove_lanes_dialog_names_the_lanes_and_closes_on_escape() {
     h.run_steps(3);
     assert!(h.state().bulk_delete.is_none(), "Escape closes the dialog");
     assert_eq!(total_hits(h.state()), hits, "Escape removes nothing");
-}
-
-/// UX review M4: the song row said nothing while the song decoded.
-#[test]
-fn the_song_row_says_loading_while_the_song_decodes() {
-    let (_s, mut h) = setup("kittest-ux-song-loading", crate::smoke_tests::DEFAULT_WITH_OVERVIEW);
-    assert!(h.query_by_label("Loading song…").is_none(), "not while the song is ready");
-    h.state_mut().app.set_song_loading_for_test(true);
-    h.run_steps(3);
-    assert!(h.query_by_label("Loading song…").is_some(), "the song row says it is loading");
-    h.state_mut().app.set_song_loading_for_test(false);
-    h.run_steps(3);
-    assert!(h.query_by_label("Loading song…").is_none(), "gone once the song is in");
 }

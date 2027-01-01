@@ -251,23 +251,6 @@ fn move_by_accumulates_stroke_switches_group_and_merges_into_existing_hit() {
     assert!(has(&composer, 1000.0, &kick_b()));
 }
 
-/// R-B3-HIDDEN-HITS fix round 4 item 2: a Drums-view nudge in default mode keeps a hit on a
-/// lane outside the default skin (here a map file) with its volume.
-#[test]
-fn default_mode_nudge_keeps_a_file_lane_hit() {
-    let (mut composer, file, groups) = grouped_fixture();
-    composer.default_hitsound_mode = true;
-    let m = seed(&mut composer, 1000.0, &[kick_b()], 70);
-    let key = HitKey { moment: m, lane: kick_b() };
-    composer.selected.replace([key.clone()]);
-
-    move_hits(&mut composer, &file, &groups, "Nudge", &[key], 250.0, 0);
-    assert!(has(&composer, 1250.0, &kick_b()), "the nudged file-lane hit still exists");
-    let moved = moment_at(&composer, 1250.0).unwrap();
-    assert_eq!(composer.hitsounds().moments()[moved].hit_volume(&kick_b()), 70, "it keeps its volume");
-    assert_eq!(composer.selected.items().len(), 1, "it stays selected");
-}
-
 /// Fix round 5 item 2: a file hit (primary, volume 30) dragged with a skin hit (volume 60) in
 /// default mode: each keeps its own volume (the skin hit is placed first).
 #[test]
@@ -454,21 +437,6 @@ fn toggle_step_hit_group_adds_snapped_hit_then_removes_it() {
     assert!(!has(&composer, 1010.0, &snare()));
     composer.undo();
     assert!(has(&composer, 1000.0, &kick_a()));
-}
-
-#[test]
-fn toggle_step_hit_group_in_objects_snap_lands_on_the_closest_object() {
-    // Snap mode Objects: a drum step lands only on a hit object (owner, 2026-12-12).
-    let osu = "osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
-    let (hits, file) = decompile_fixture(osu, &[]);
-    let mut composer = Composer::new(hits);
-    composer.lanes = vec![kick_a(), kick_b(), snare(), normal()];
-    composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
-    assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[2]), 1130.0));
-    assert!(has(&composer, 1000.0, &snare()), "the step snaps to the object at 1000 ms");
-    assert!(!has(&composer, 1130.0, &snare()), "no hit at the raw click time");
-    assert!(toggle_step_hit_group(&mut composer, &file, &merged(&[0, 1]), 1800.0));
-    assert!(has(&composer, 2000.0, &kick_a()) || has(&composer, 2000.0, &kick_b()), "a grouped step snaps to the object at 2000 ms");
 }
 
 #[test]

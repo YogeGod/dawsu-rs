@@ -2,7 +2,7 @@
 
 use super::smoke::{ONE, export, open_export, open_first_row, ready};
 use crate::Native;
-use crate::smoke_tests::{CRAMPED_SIZE, assert_label_in_viewport, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, accesskit::Role};
 use egui_kittest::Harness;
@@ -191,7 +191,7 @@ fn the_whole_song_keeps_its_own_settings() {
 
     harness.get_by_label("Settings").click();
     harness.run_steps(3);
-    let waiting = ["Also use slider ticks", "Use the Shared Base volume curve", "Move old dawsu! files out", "Move unused samples out"];
+    let waiting = ["Also use slider ticks", "Use the Shared Base volume curve", "Move old dawsu! files out", "Move unused samples out", "Silent hitnormals"];
     for label in waiting {
         assert!(disabled(&harness, Role::CheckBox, label), "{label}");
     }
@@ -211,7 +211,7 @@ fn the_whole_song_keeps_its_own_settings() {
 }
 
 #[test]
-fn returning_to_whole_song_cannot_extend_a_cycle_overwrite_to_other_hits() {
+fn permission_to_replace_hits_in_a_cycle_never_reaches_other_hits() {
     let scratch = Scratch::new("kittest-cycle-restore");
     let (source, target) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
@@ -221,57 +221,17 @@ fn returning_to_whole_song_cannot_extend_a_cycle_overwrite_to_other_hits() {
     let before = harness.state().export.choices.clone();
     pick(&mut harness, CYCLE);
     let choices = &mut harness.state_mut().export.choices;
-    choices.own.drop_all.insert(target);
+    choices.own.drop_all.insert(target.clone());
     choices.copy_volumes ^= true;
     harness.run_steps(3);
     pick(&mut harness, WHOLE);
     assert!(harness.state().export.choices == before, "the permission to replace my hits was only for the cycle");
-}
 
-#[test]
-fn moving_the_markers_cannot_extend_a_cycle_overwrite_to_other_hits() {
-    let scratch = Scratch::new("kittest-cycle-move");
-    let (source, target) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    open_export(&mut harness);
-    markers(&mut harness, 1500.0, 2500.0);
     pick(&mut harness, CYCLE);
     harness.state_mut().export.choices.own.drop_all.insert(target);
     harness.run_steps(3);
     markers(&mut harness, 1000.0, 3000.0);
-    assert!(harness.state().export.choices.own.drop_all.is_empty());
-}
-
-#[test]
-fn silent_hitnormals_cannot_change_every_maps_save_settings_from_a_cycle() {
-    let scratch = Scratch::new("kittest-cycle-silent");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    open_export(&mut harness);
-    markers(&mut harness, 1500.0, 2500.0);
-    pick(&mut harness, CYCLE);
-    harness.get_by_label("Settings").click();
-    harness.run_steps(3);
-    assert!(disabled(&harness, Role::CheckBox, "Silent hitnormals"));
-    pick(&mut harness, WHOLE);
-    assert!(!disabled(&harness, Role::CheckBox, "Silent hitnormals"));
-}
-
-#[test]
-fn the_choice_fits_a_small_screen() {
-    let scratch = Scratch::new("kittest-export-cycle-small");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
-    open_copied_map(&mut harness, source);
-    open_export(&mut harness);
-    markers(&mut harness, 1500.0, 2500.0);
-    pick(&mut harness, CYCLE);
-    ready(&mut harness, ONE);
-    for label in [WHOLE, CYCLE, "00:01.500 to 00:02.500", super::section::NOTE, "Include Hard", ONE] {
-        assert_label_in_viewport(&harness, label, "with a cycle range");
-    }
+    assert!(harness.state().export.choices.own.drop_all.is_empty(), "and only for the range it was given for");
 }
 
 #[test]

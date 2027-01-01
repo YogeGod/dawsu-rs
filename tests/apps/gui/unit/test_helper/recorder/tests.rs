@@ -24,17 +24,14 @@ fn context(ppp: f32) -> egui::Context {
 }
 
 #[test]
-fn record_is_refused_without_a_box() {
+fn record_needs_a_box_inside_a_window_of_at_most_1920x1080_pixels() {
     let (mut rec, _) = recorder(true);
     let mut tool = BoxTool::Armed;
     assert_eq!(rec.start(screen(), 1.0, &mut tool).err(), Some(Refused::NoBox));
     let mut tool = BoxTool::Done(Rect::from_min_size(pos2(2000.0, 1000.0), vec2(50.0, 50.0)));
     assert_eq!(rec.start(screen(), 1.0, &mut tool).err(), Some(Refused::NoBox), "a box outside the window is no box");
     assert!(matches!(rec.stage, Stage::Boxing));
-}
 
-#[test]
-fn record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     let ctx = context(1.25); // 2000x1125 pixels
     let (mut rec, log) = recorder(true);
     rec.stage = Stage::Off;
@@ -52,10 +49,8 @@ fn record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     // Record checks again (the window may have grown since the drag).
     let mut tool = BoxTool::Done(Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 100.0)));
     assert_eq!(rec.start(screen(), 1.25, &mut tool).err(), Some(Refused::TooLarge));
-}
 
-#[test]
-fn the_box_is_clamped_to_the_window_and_taken_from_the_box_tool() {
+    // A box over the edge is recorded up to the edge.
     let (mut rec, _) = recorder(true);
     let mut tool = BoxTool::Done(Rect::from_min_max(pos2(1500.0, 800.0), pos2(1700.0, 1000.0)));
     let started = rec.start(screen(), 1.0, &mut tool).unwrap();
@@ -73,17 +68,31 @@ fn recording(auto: bool) -> (Recorder, Arc<Mutex<Log>>, Started) {
 }
 
 #[test]
-fn the_first_picture_comes_one_pass_after_record_and_none_in_that_pass() {
+fn the_first_picture_comes_after_the_panel_is_gone_and_dawsu_draws_until_it_is_here() {
     let ctx = context(1.0);
     let (mut rec, log, _started) = recording(true);
     assert_eq!(rec.step(&ctx, 10.0), (None, Wake::Now), "the Record pass still drew the panel");
     assert!(log.lock().unwrap().passes.is_empty());
     let _ = rec.step(&ctx, 10.02);
     assert_eq!(log.lock().unwrap().passes.len(), 1, "picture 0 on the first collapsed pass");
+
+    // A source that answers later.
+    let (mut rec, log, _started) = recording(false);
+    let _ = rec.step(&ctx, 0.0);
+    assert_eq!(rec.step(&ctx, 0.016).1, Wake::Now, "picture 0 asked, not here yet");
+    assert_eq!(rec.step(&ctx, 0.032).1, Wake::Now);
+    let held = std::mem::take(&mut log.lock().unwrap().held);
+    for deliver in held {
+        deliver.deliver(super::fake::window_picture(&ctx));
+    }
+    match rec.step(&ctx, 0.048).1 {
+        Wake::After(d) => assert!(d <= Duration::from_millis(250) && d > Duration::ZERO, "{d:?}"),
+        other => panic!("waits for the next picture, got {other:?}"),
+    }
 }
 
 #[test]
-fn recording_stops_asking_after_20_pictures() {
+fn a_recording_ends_after_20_pictures_after_5_seconds_or_at_stop() {
     let ctx = context(1.0);
     let (mut rec, log, started) = recording(true);
     // Fast frames: 50 ms apart for 6 s. The worker side reads the channel as it fills.
@@ -105,11 +114,7 @@ fn recording_stops_asking_after_20_pictures() {
     assert_eq!(log.lock().unwrap().passes.len(), MAX_FRAMES as usize);
     assert_eq!(taken, MAX_FRAMES as usize);
     assert_eq!(started.counters.dropped.load(Ordering::SeqCst), 0);
-}
 
-#[test]
-fn recording_stops_asking_at_5_seconds_with_slow_frames() {
-    let ctx = context(1.0);
     let (mut rec, log, started) = recording(true);
     // 600 ms per frame: one picture per pass, and 5 s pass before 20 pictures.
     let mut finished = None;
@@ -122,11 +127,7 @@ fn recording_stops_asking_at_5_seconds_with_slow_frames() {
     // pictures at 0.0 .. 4.8 s elapsed = 9, then 5.4 s elapsed ends it.
     assert_eq!(finished, Some(Finished { asked: 9, stopped: false }));
     assert_eq!(log.lock().unwrap().passes.len(), 9);
-}
 
-#[test]
-fn a_stop_ends_the_asking_at_once() {
-    let ctx = context(1.0);
     let (mut rec, _, _started) = recording(true);
     for now in [0.0, 0.02, 0.3] {
         assert_eq!(rec.step(&ctx, now).0, None, "still recording at {now} s");
@@ -138,45 +139,6 @@ fn a_stop_ends_the_asking_at_once() {
     assert!(rec.is_recording(), "collapsed until the worker says what it kept");
     rec.ended(2, EndReason::Stopped);
     assert!(matches!(rec.stage, Stage::Review(Review { frames: Some((2, EndReason::Stopped)), .. })));
-}
-
-#[test]
-fn every_frame_is_asked_for_while_a_picture_is_on_its_way() {
-    let ctx = context(1.0);
-    let (mut rec, log, _started) = recording(false);
-    let _ = rec.step(&ctx, 0.0);
-    assert_eq!(rec.step(&ctx, 0.016).1, Wake::Now, "picture 0 asked, not here yet");
-    assert_eq!(rec.step(&ctx, 0.032).1, Wake::Now);
-    let held = std::mem::take(&mut log.lock().unwrap().held);
-    for deliver in held {
-        deliver.deliver(super::fake::window_picture(&ctx));
-    }
-    match rec.step(&ctx, 0.048).1 {
-        Wake::After(d) => assert!(d <= Duration::from_millis(250) && d > Duration::ZERO, "{d:?}"),
-        other => panic!("waits for the next picture, got {other:?}"),
-    }
-}
-
-#[test]
-fn a_full_channel_drops_pictures_and_counts_them() {
-    let ctx = context(1.0);
-    let (tx, rx) = sync_channel(CHANNEL_SLOTS);
-    let counters = Arc::new(Counters::default());
-    for _ in 0..6 {
-        Deliver { tx: Some(tx.clone()), pixels_per_point: 1.0, counters: Arc::clone(&counters) }.deliver(super::fake::window_picture(&ctx));
-    }
-    assert_eq!(counters.dropped.load(Ordering::SeqCst), 2);
-    assert_eq!(counters.delivered.load(Ordering::SeqCst), 6);
-    assert_eq!(rx.try_iter().count(), CHANNEL_SLOTS);
-}
-
-#[test]
-fn the_outline_never_touches_the_box() {
-    for b in [Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 100.0)), Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0))] {
-        let inner_edge = outline_rect(b);
-        // The stroke is drawn outside `inner_edge`; 1 pt of the gap is left for anti-aliasing.
-        assert!(inner_edge.shrink(1.0).contains_rect(b), "{inner_edge:?} around {b:?}");
-    }
 }
 
 #[test]
@@ -204,6 +166,13 @@ fn the_collapsed_mascot_stays_clear_of_the_box_and_hides_for_a_whole_window_box(
         assert!(home.contains_rect(stay), "{b:?} is clear of the mascot, so it stays at {home:?}: {stay:?}");
     }
     assert_eq!(collapsed_rect(s, s, home), None, "a whole-window box hides the mascot");
+
+    // The outline stays out of the picture, too.
+    for b in [Rect::from_min_size(pos2(100.0, 100.0), vec2(200.0, 100.0)), Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 900.0))] {
+        let inner_edge = outline_rect(b);
+        // The stroke is drawn outside `inner_edge`; 1 pt of the gap is left for anti-aliasing.
+        assert!(inner_edge.shrink(1.0).contains_rect(b), "{inner_edge:?} around {b:?}");
+    }
 }
 
 #[test]

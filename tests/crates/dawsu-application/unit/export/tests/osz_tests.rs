@@ -130,12 +130,9 @@ fn a_refused_osz_keeps_the_check_and_writes_nothing() {
     wait_main(&mut set.app);
     assert_eq!(set.app.export_status().write_error, Some("The mapset folder changed in the meantime. Try again."));
     assert!(!archive.exists());
-}
 
-/// Another program puts a sound where the check planned a new one. A Direct write refuses that too.
-#[test]
-fn a_sample_changed_since_the_check_is_never_replaced_in_the_osz() {
-    let mut set = set("export-osz-sample");
+    // Another program puts a sound where the check planned a new one. A Direct write refuses that too.
+    let mut set = self::set("export-osz-sample");
     let id = set.check();
     let taken = set.new_samples().remove(0);
     write_new(&taken, b"the mapper's own").unwrap();
@@ -148,18 +145,16 @@ fn a_sample_changed_since_the_check_is_never_replaced_in_the_osz() {
 
 /// Choosing .osz must not let Save write into the difficulties of a map set to Hitsound-only.
 #[test]
-fn the_osz_choice_leaves_the_kept_one_alone() {
+fn the_osz_choice_is_not_kept_with_the_map_and_leaves_the_kept_one_alone() {
     let mut set = set("export-osz-on-save");
     let choices = ExportChoices { write_mode: ExportWriteMode::HitsoundOnly, on_save: true, ..ExportChoices::default() };
     set.app.doc_session.document.as_mut().unwrap().export_choices = Some(choices);
     set.check();
     assert_eq!(set.app.document().unwrap().export_choices().unwrap().write_mode, ExportWriteMode::HitsoundOnly);
     assert!(set.app.export_on_save_targets().is_err());
-}
 
-#[test]
-fn the_osz_choice_is_not_kept_with_the_map() {
-    let mut set = set("export-osz-kept");
+    // Nothing was chosen before.
+    let mut set = self::set("export-osz-kept");
     set.check();
     assert_eq!(set.app.document().unwrap().export_choices().unwrap().write_mode, ExportWriteMode::Direct, "older builds cannot read another value");
 }

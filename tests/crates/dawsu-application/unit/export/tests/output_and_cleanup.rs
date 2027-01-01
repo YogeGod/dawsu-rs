@@ -161,7 +161,7 @@ fn an_ogg_export_writes_the_blank_wav_for_a_silent_slider_node_and_reuses_it() {
 }
 
 #[test]
-fn hitsound_only_export_writes_isolated_folder_and_leaves_mapset_untouched() {
+fn hitsound_only_export_fills_its_own_folder_which_open_folders_shows() {
     let map = mapset("export-hitsound-only");
     std::fs::write(map.scratch.path("song.mp3"), b"fake-audio-bytes").unwrap();
     let src_with_audio = std::fs::read_to_string(&map.source).unwrap().replace("[General]\nMode:0", "[General]\nAudioFilename: song.mp3\nMode:0");
@@ -170,31 +170,6 @@ fn hitsound_only_export_writes_isolated_folder_and_leaves_mapset_untouched() {
     std::fs::write(&map.target, &tgt_with_audio).unwrap();
 
     let destination = Scratch::new("standalone-hs-only");
-    let out_dir = destination.path("export");
-    let mut app = opened(&map.source);
-    let opts = ExportOptions {
-        targets: vec![map.target.clone()],
-        write_mode: ExportWriteMode::HitsoundOnly,
-        hitsound_only_dir: Some(out_dir.clone()),
-        ..ExportOptions::default()
-    };
-    let id = app.request_export_preview(opts).unwrap();
-    wait_preview(&mut app);
-    assert_eq!(app.export_status().error, None);
-    app.run_export(id).unwrap();
-    assert!(app.export_status().writing);
-    wait_main(&mut app);
-
-    // Isolated folder has target .osu and copied song; real mapset target is untouched.
-    assert!(out_dir.join("Target.osu").is_file());
-    assert!(out_dir.join("song.mp3").is_file());
-    assert_eq!(std::fs::read_to_string(&map.target).unwrap(), tgt_with_audio, "real mapset target must stay byte-identical in HitsoundOnly mode");
-}
-
-#[test]
-fn hitsound_only_export_is_the_last_export_open_folders_shows() {
-    let map = mapset("export-last-export-folder");
-    let destination = Scratch::new("last-hs-only");
     let out_dir = destination.path("export");
     let mut app = opened(&map.source);
     assert_eq!(app.last_hitsound_only_export(), None, "nothing exported yet");
@@ -206,10 +181,18 @@ fn hitsound_only_export_is_the_last_export_open_folders_shows() {
     };
     let id = app.request_export_preview(opts.clone()).unwrap();
     wait_preview(&mut app);
+    assert_eq!(app.export_status().error, None);
     app.run_export(id).unwrap();
+    assert!(app.export_status().writing);
     app.cancel_export_preview();
     assert!(app.has_active_background_jobs());
     wait_main(&mut app);
+
+    // Isolated folder has target .osu and copied song; real mapset target is untouched.
+    assert!(out_dir.join("Target.osu").is_file());
+    assert!(out_dir.join("song.mp3").is_file());
+    assert_eq!(std::fs::read_to_string(&map.target).unwrap(), tgt_with_audio, "real mapset target must stay byte-identical in HitsoundOnly mode");
+
     assert_eq!(app.last_hitsound_only_export(), Some(out_dir.as_path()));
     // Closing Export (ExportClose) forgets the preview, never where the files went.
     app.cancel_export_preview();
@@ -270,20 +253,6 @@ fn hitsound_only_export_retries_an_unchanged_preview_after_a_conflict() {
     assert!(app.run_export(before_change).is_err());
 }
 
-#[test]
-fn export_choices_sent_just_before_close_are_kept() {
-    // The Export window's close sends a pending preview, then ExportClose at once:
-    // request_export_preview stores the choices before it starts the background preview.
-    let map = mapset("export-choices-before-close");
-    let mut app = opened(&map.source);
-    let opts = ExportOptions { targets: vec![map.target.clone()], base: true, ..ExportOptions::default() };
-    app.request_export_preview(opts).unwrap();
-    app.cancel_export_preview();
-    let choices = app.document().unwrap().export_choices().unwrap();
-    assert!(choices.base);
-    assert!(choices.left_out.is_empty());
-}
-
 /// Draws a volume curve that is `volume` percent over the whole map.
 fn set_flat_curve(app: &mut Application, volume: u32) {
     use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
@@ -301,7 +270,8 @@ fn two_maps(scratch: &Scratch, source: &str, target: &str) -> (PathBuf, PathBuf)
 }
 
 #[test]
-fn export_applies_volume_envelope_without_creating_extra_mixes() {
+fn the_volume_curve_changes_green_lines_only_and_a_cleared_one_nothing() {
+    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
     let map = mapset("export-volume-envelope");
     let mut app = opened(&map.source);
     set_flat_curve(&mut app, 50);
@@ -315,6 +285,18 @@ fn export_applies_volume_envelope_without_creating_extra_mixes() {
     assert_eq!(preview.plan.mixes.len(), 0, "volume curve must create 0 extra sample mixes");
     let target_plan = preview.plan.files.iter().find(|f| f.path == map.target).unwrap();
     assert!(target_plan.file.timing_points().iter().any(|tp| tp.volume() == Some(50)), "expected green/timing line scaled to 50% by volume curve");
+
+    // The new hitsound difficulty follows its own curve.
+    let (_scratch, source, _, _) = mixed_mapset("export-base-own-curve");
+    let mut app = opened(&source);
+    run_preview(&mut app, with_base(&[], false));
+    let generated = crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), &source).unwrap();
+    let plain = std::fs::read(&generated).unwrap();
+    let name = generated.file_name().unwrap().to_string_lossy().into_owned();
+    app.shared_base_set_volume_envelope(None, VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }])).unwrap();
+    app.shared_base_set_volume_envelope(Some(&name), VolumeEnvelope::default()).unwrap();
+    run_preview(&mut app, ExportOptions { apply_volume_envelope: true, ..with_base(&[], false) });
+    assert!(std::fs::read(&generated).unwrap() == plain, "its curve is cleared, so the curve for all does not reach it");
 }
 
 #[test]
@@ -716,8 +698,9 @@ fn another_live_session_stops_the_write_cleanup() {
     assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::MAP_CHANGED));
 }
 
-/// A clean-up that moved nothing does not save its copy of the manifest: a record written
-/// meanwhile (another session's write) stays on disk.
+/// The write's record is on disk before the clean-up runs, so a clean-up that never runs (exit, a
+/// dead worker) loses nothing. One that moved nothing does not save its copy of the manifest: a
+/// record written meanwhile (another session's write) stays on disk.
 #[test]
 fn a_cleanup_that_moved_nothing_keeps_a_record_written_meanwhile() {
     let scratch = Scratch::new("export-cleanup-no-save");
@@ -729,7 +712,9 @@ fn a_cleanup_that_moved_nothing_keeps_a_record_written_meanwhile() {
     let staged_manifest_entries = vec![("dawsu-mix-mine.wav".into(), "a".into())];
     let keep = export_manifest::KeepContext { presence: Some(Arc::new(mine)), ..Default::default() };
     let mut state = committed(&data_root, PendingManifestCommit { staged_manifest_entries, keep, ..commit_of(&mapset_root, &scratch) });
+    assert!(state.cleaning_up(), "the clean-up waits for a worker");
     let mut meanwhile = export_manifest::load_manifest(&data_root, &mapset_root);
+    assert_eq!(meanwhile.owned_samples.get("dawsu-mix-mine.wav").map(String::as_str), Some("a"), "saved before the clean-up runs");
     meanwhile.owned_samples.insert("dawsu-mix-theirs.wav".into(), "b".into());
     export_manifest::save_manifest(&data_root, &mapset_root, &meanwhile).unwrap();
     state.finish_cleanup();
@@ -780,7 +765,7 @@ fn the_write_cleanup_runs_on_a_worker_and_reports_through_poll() {
 
 /// The clean-up's report frees `busy` only when no open, close or sweep took it meanwhile.
 #[test]
-fn a_cleanup_report_leaves_busy_to_a_job_that_started_meanwhile() {
+fn dawsu_stays_busy_until_the_cleanup_and_other_jobs_end() {
     let map = mapset("export-cleanup-busy");
     let mut app = opened(&map.source);
     let report = || export_manifest::StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
@@ -804,12 +789,8 @@ fn a_cleanup_report_leaves_busy_to_a_job_that_started_meanwhile() {
     send.send(report()).unwrap();
     app.poll_export();
     assert!(!app.jobs.busy);
-}
 
-/// A main job that finishes first and frees `busy` does not free it for the clean-up: the
-/// next poll sets it again until the clean-up reports.
-#[test]
-fn a_main_job_finishing_first_leaves_busy_to_the_cleanup() {
+    // A main job that finishes first does not free it for the clean-up: the next poll sets it again.
     let map = mapset("export-cleanup-busy-after-job");
     let mut app = opened(&map.source);
     let (send, receive) = mpsc::channel();
@@ -821,12 +802,8 @@ fn a_main_job_finishing_first_leaves_busy_to_the_cleanup() {
     send.send(export_manifest::StaleCleanupReport::default()).unwrap();
     app.poll_export();
     assert!(!app.jobs.busy && !app.export_status().cleaning_up);
-}
 
-/// A report that arrives after the Export window closed shows in the status line, and a
-/// stopped clean-up's reason as the error.
-#[test]
-fn a_late_cleanup_report_shows_in_the_status_line() {
+    // A report after the window closed shows in the status line, and why it stopped as the error.
     let map = mapset("export-cleanup-late-report");
     let mut app = opened(&map.source);
     let (send, receive) = mpsc::channel();
@@ -839,21 +816,6 @@ fn a_late_cleanup_report_shows_in_the_status_line() {
     app.poll_export();
     assert!(app.shell.status.contains("dawsu-mix-old.wav"), "{}", app.shell.status);
     assert!(app.shell.error.as_deref().is_some_and(|e| e.contains(export_manifest::MAP_CHANGED)), "{:?}", app.shell.error);
-}
-
-/// The write's ownership entries are on disk at the commit, before the clean-up runs: a
-/// clean-up that never runs (exit, a dead worker) loses none of them.
-#[test]
-fn the_commit_saves_the_written_ownership_before_the_cleanup() {
-    let scratch = Scratch::new("export-commit-saves-first");
-    let mapset_root = scratch.path("mapset");
-    let data_root = scratch.path("data");
-    std::fs::create_dir_all(&mapset_root).unwrap();
-    let staged_manifest_entries = vec![("dawsu-mix-new.wav".into(), "digest".into())];
-    let state = committed(&data_root, PendingManifestCommit { staged_manifest_entries, ..commit_of(&mapset_root, &scratch) });
-    assert!(state.cleaning_up(), "the clean-up waits for a worker");
-    let saved = export_manifest::load_manifest(&data_root, &mapset_root);
-    assert_eq!(saved.owned_samples.get("dawsu-mix-new.wav").map(String::as_str), Some("digest"));
 }
 
 /// The commit's own map-stamp check: a difficulty edited while the clean-up runs stops it

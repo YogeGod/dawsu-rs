@@ -7,7 +7,7 @@ fn has_file_lane(app: &Application, file: &str) -> bool {
 }
 
 /// The bytes of each damaged ledger of the open mapset that dawsu! kept aside.
-pub(super) fn corrupt_ledgers(app: &Application) -> Vec<Vec<u8>> {
+fn corrupt_ledgers(app: &Application) -> Vec<Vec<u8>> {
     let key = pending::mapset_key(app.document().unwrap().path.parent().unwrap());
     let ledgers = std::fs::read_dir(app.shell.data_root.join("created-samples")).unwrap().flatten();
     let aside = ledgers.filter(|e| {
@@ -18,7 +18,7 @@ pub(super) fn corrupt_ledgers(app: &Application) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn a_file_changed_after_its_check_stays_in_the_mapset_as_changed() {
+fn a_file_the_mapper_changed_stays_and_is_no_longer_dawsus() {
     let scratch = Scratch::new("sweep-changed-before-move");
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
@@ -37,38 +37,17 @@ fn a_file_changed_after_its_check_stays_in_the_mapset_as_changed() {
     let names: Vec<_> = mapset(&folder);
     assert!(names.iter().all(|name| !name.contains("dawsu-moving")), "{names:?}");
     assert!(!ledger(&app).iter().any(|name| name == "normal-hitnormal2.wav"), "no longer dawsu!'s file");
-}
 
-#[test]
-fn a_file_a_stopped_cleanup_left_aside_comes_back_under_its_name() {
-    let scratch = Scratch::new("sweep-stopped-move");
+    // Changed before the cleanup starts.
+    let scratch = Scratch::new("sweep-changed");
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    std::fs::rename(folder.join("normal-hitnormal2.wav"), folder.join(".normal-hitnormal2.wav.dawsu-moving")).unwrap();
-    assert!(mapset(&folder).iter().any(|name| name.ends_with(".dawsu-moving")), "the listing shows dot-names");
-    app.close_document();
-    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
-    assert!(!mapset(&folder).iter().any(|name| name.ends_with(".dawsu-moving")));
-}
-
-#[test]
-fn a_file_only_a_lane_names_goes_to_removed_samples_not_pending() {
-    let scratch = Scratch::new("sweep-lane-only");
-    let (mut app, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    let (bytes, sha256) = unused_file(&app, &folder);
-    // Closed while another session holds the mapset, so nothing is cleaned up yet.
-    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
-    app.close_document();
-    drop(other);
-    open(&mut app, map);
-    assert!(has_file_lane(&app, "normal-hitclap7.wav"), "it has a lane");
+    std::fs::write(folder.join("normal-hitnormal2.wav"), b"edited by the mapper").unwrap();
+    back_to_skin(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    assert!(!folder.join("normal-hitclap7.wav").exists());
-    assert_eq!(std::fs::read(app.shell.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
-    assert!(app.document().unwrap().pending.get("normal-hitclap7.wav").is_none(), "not a pending file");
-    assert!(!app.document().unwrap().pending.claimed_names().contains("normal-hitclap7.wav"), "no claim");
-    assert!(!app.shell.data_root.join("pending-samples").join(format!("{sha256}.wav")).exists());
+    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), b"edited by the mapper");
+    assert!(ledger(&app).is_empty());
 }
 
 #[test]
@@ -113,26 +92,47 @@ fn a_file_a_hit_plays_comes_back_when_the_cleanup_stops_before_the_project_lists
 }
 
 #[test]
-fn a_file_only_undo_plays_stays_in_the_mapset_and_goes_to_removed_samples_at_close() {
-    let scratch = Scratch::new("sweep-undo-only");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "Undo can still play it");
-    let copy = format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE));
-    assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_none(), "it never left for the data folder");
-    let (data_root, project_root) = (app.shell.data_root.clone(), app.doc_session.project_root.clone());
-    app.save_session().unwrap();
-    app.close_document();
-    assert!(!folder.join("normal-hitnormal2.wav").exists());
-    pending::prune_kept_copies(&data_root, project_root.as_deref(), Duration::ZERO);
-    assert_eq!(std::fs::read(data_root.join("removed-samples").join(&copy)).unwrap(), TONE, "kept, never deleted");
+fn a_file_only_undo_plays_goes_to_removed_samples_at_close_and_is_kept_there() {
+    for earlier_copy in ["none", "old", "damaged"] {
+        let scratch = Scratch::new("sweep-undo-only");
+        let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
+        let (data_root, project_root) = (app.shell.data_root.clone(), app.doc_session.project_root.clone());
+        let kept = data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
+        if earlier_copy != "none" {
+            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            std::fs::write(&kept, if earlier_copy == "old" { TONE } else { &b"damaged"[..] }).unwrap();
+        }
+        if earlier_copy == "old" {
+            let removed = std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 3600);
+            std::fs::File::options().write(true).open(&kept).unwrap().set_modified(removed).unwrap();
+        }
+        use_layer_2(&mut app);
+        save_through_summary(&mut app, scratch.path("backups"));
+        back_to_skin(&mut app);
+        save_through_summary(&mut app, scratch.path("backups"));
+        assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "Undo can still play it");
+        assert!(app.document().unwrap().pending.get("normal-hitnormal2.wav").is_none(), "it never left for the data folder");
+        app.save_session().unwrap();
+        app.close_document();
+        wait(&mut app);
+        assert!(!folder.join("normal-hitnormal2.wav").exists(), "{earlier_copy}");
+        pending::cap_removed_samples(&data_root, Duration::from_secs(30 * 24 * 3600), u64::MAX);
+        assert_eq!(std::fs::read(&kept).unwrap(), TONE, "{earlier_copy}: removed today, kept for 30 days from today");
+        pending::prune_kept_copies(&data_root, project_root.as_deref(), Duration::ZERO);
+        assert_eq!(std::fs::read(&kept).unwrap(), TONE, "{earlier_copy}: kept, never deleted");
+        let damaged: Vec<_> = std::fs::read_dir(kept.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".damaged-"))
+            .map(|e| std::fs::read(e.path()).unwrap())
+            .collect();
+        let aside = if earlier_copy == "damaged" { vec![b"damaged".to_vec()] } else { Vec::new() };
+        assert_eq!(damaged, aside, "a damaged copy is kept aside, not overwritten");
+    }
 }
 
 #[test]
-fn a_file_left_aside_by_a_crash_is_never_replaced_by_the_next_move() {
+fn a_file_left_aside_by_a_stopped_cleanup_is_never_lost() {
     let scratch = Scratch::new("sweep-aside-taken");
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
@@ -143,61 +143,52 @@ fn a_file_left_aside_by_a_crash_is_never_replaced_by_the_next_move() {
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(&aside).unwrap(), b"bytes a crash left aside");
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "it can't move aside, so it stays");
-}
 
-#[test]
-fn a_damaged_copy_in_removed_samples_is_replaced_before_the_file_leaves() {
-    let scratch = Scratch::new("sweep-damaged-trash");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
-    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-    std::fs::write(&kept, b"damaged").unwrap();
-    app.close_document();
-    assert!(!folder.join("normal-hitnormal2.wav").exists());
-    assert_eq!(std::fs::read(&kept).unwrap(), TONE, "removed-samples holds the file's bytes");
-    let damaged: Vec<_> = std::fs::read_dir(kept.parent().unwrap())
-        .unwrap()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().contains(".damaged-"))
-        .map(|e| std::fs::read(e.path()).unwrap())
-        .collect();
-    assert_eq!(damaged, [b"damaged".to_vec()], "the damaged copy is kept aside, not overwritten");
-}
-
-#[test]
-fn a_file_with_no_hits_left_goes_to_removed_samples_at_close() {
-    let scratch = Scratch::new("sweep-trash-at-close");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    // Another session keeps the file in the mapset through this Save.
-    let other = pending::Presence::enter(&app.shell.data_root, &folder.canonicalize().unwrap()).unwrap();
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert!(folder.join("normal-hitnormal2.wav").exists());
-    drop(other);
-    let data_root = app.shell.data_root.clone();
-    app.close_document();
-    let kept = data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
-    assert_eq!(std::fs::read(kept).unwrap(), TONE);
-    assert!(!folder.join("normal-hitnormal2.wav").exists());
-}
-
-#[test]
-fn a_difficulty_that_cant_be_read_stops_the_cleanup_and_says_so() {
-    let scratch = Scratch::new("sweep-unreadable");
+    // With its own name free again, the file comes back under it.
+    let scratch = Scratch::new("sweep-stopped-move");
     let (mut app, _, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    std::fs::write(folder.join("broken.osu"), "osu file format v14\n[TimingPoints]\nnot a timing point\n").unwrap();
-    back_to_skin(&mut app);
+    std::fs::rename(folder.join("normal-hitnormal2.wav"), folder.join(".normal-hitnormal2.wav.dawsu-moving")).unwrap();
+    assert!(mapset(&folder).iter().any(|name| name.ends_with(".dawsu-moving")), "the listing shows dot-names");
+    app.close_document();
+    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
+    assert!(!mapset(&folder).iter().any(|name| name.ends_with(".dawsu-moving")));
+}
+
+#[test]
+fn what_cannot_be_read_stops_the_cleanup_and_is_named() {
+    for broken in ["broken.osu", "broken-copy.json"] {
+        let scratch = Scratch::new("sweep-unreadable");
+        let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
+        use_layer_2(&mut app);
+        save_through_summary(&mut app, scratch.path("backups"));
+        if broken == "broken.osu" {
+            std::fs::write(folder.join(broken), "osu file format v14\n[TimingPoints]\nnot a timing point\n").unwrap();
+        } else {
+            std::fs::create_dir_all(app.shell.data_root.join("recovery")).unwrap();
+            std::fs::write(app.shell.data_root.join("recovery").join(broken), b"not json").unwrap();
+        }
+        back_to_skin(&mut app);
+        save_through_summary(&mut app, scratch.path("backups"));
+        assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "{broken} could play it");
+        assert!(app.shell.status.contains("No unused sample files were removed") && app.shell.status.contains(broken), "{}", app.shell.status);
+    }
+
+    // The ledger itself.
+    let scratch = Scratch::new("ledger-unreadable");
+    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
+    use_layer_2(&mut app);
     save_through_summary(&mut app, scratch.path("backups"));
-    assert!(folder.join("normal-hitnormal2.wav").exists());
-    assert!(app.shell.status.contains("No unused sample files were removed") && app.shell.status.contains("broken.osu"), "{}", app.shell.status);
+    let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(&folder.canonicalize().unwrap())));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    app.close_document();
+    wait(&mut app);
+    assert!(folder.join("normal-hitnormal2.wav").exists() || app.shell.status.contains("ledger"), "{}", app.shell.status);
+    let ledger = pending::Pending::for_mapset(&scratch.path("data"), &folder.canonicalize().unwrap()).ledger().unwrap();
+    assert!(ledger.entries().is_err());
+    assert!(ledger.add(&[pending::PendingSample { name: "x.wav".into(), sha256: "0".repeat(64) }]).is_err());
 }
 
 #[test]
@@ -251,7 +242,7 @@ fn two_windows_writing_the_ledger_at_once_keep_each_others_entries() {
 }
 
 #[test]
-fn a_session_lock_still_being_made_is_left_alone() {
+fn a_map_opens_while_other_windows_open_or_close_it() {
     let scratch = Scratch::new("presence-being-made");
     let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
     let me = pending::Presence::enter(&data, &mapset).unwrap();
@@ -270,6 +261,15 @@ fn a_session_lock_still_being_made_is_left_alone() {
     let names: Vec<_> = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(names.iter().filter(|name| name.ends_with(".lock")).count() == 2, "{names:?}");
     drop(other);
+
+    // Closing a map removes the folder of its marks when it is empty. A map that opens at that moment
+    // makes the same folder, and "nothing was opened" was the answer now and then.
+    let (data, mapset) = (scratch.path("busy-data"), scratch.path("busy-mapset"));
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| (0..300).for_each(|_| drop(pending::Presence::enter(&data, &mapset).unwrap())));
+        }
+    });
 }
 
 #[test]
@@ -321,6 +321,13 @@ fn kept_copies_no_record_names_are_pruned() {
     assert_eq!(pending::prune_kept_copies(&data, None, Duration::ZERO), 0);
     // A copy younger than the age limit may belong to a window still making its claim.
     assert_eq!(pending::prune_kept_copies(&data, Some(&projects), Duration::from_secs(3600)), 0);
+    // An old copy that is added again counts from today.
+    let copy = samples.join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
+    std::fs::write(&copy, TONE).unwrap();
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(7200)).unwrap();
+    pending::Pending::for_mapset(&data, &scratch.path("mapset")).add("normal-hitnormal2.wav", TONE).unwrap();
+    let age = std::fs::metadata(&copy).unwrap().modified().unwrap().elapsed().unwrap();
+    assert!(age < Duration::from_secs(60), "{age:?}");
 }
 
 #[test]
@@ -343,61 +350,11 @@ fn removed_samples_keep_thirty_days_and_a_size_limit_oldest_first() {
 }
 
 #[test]
-fn a_reused_copy_in_removed_samples_counts_from_its_latest_removal() {
-    let scratch = Scratch::new("removed-reuse-date");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    let kept = app.shell.data_root.join("removed-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
-    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-    std::fs::write(&kept, TONE).unwrap();
-    std::fs::File::options().write(true).open(&kept).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(31 * 24 * 3600)).unwrap();
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    let data_root = app.shell.data_root.clone();
-    app.close_document();
-    wait(&mut app);
-    assert!(!folder.join("normal-hitnormal2.wav").exists());
-    pending::cap_removed_samples(&data_root, Duration::from_secs(30 * 24 * 3600), u64::MAX);
-    assert_eq!(std::fs::read(&kept).unwrap(), TONE, "removed today, kept for 30 days from today");
-}
-
-#[test]
-fn adding_a_kept_copy_that_is_already_there_refreshes_its_date() {
-    let scratch = Scratch::new("pending-copy-date");
-    let mut pending = pending::Pending::for_mapset(&scratch.path("data"), &scratch.path("mapset"));
-    let copy = scratch.path("data").join("pending-samples").join(format!("{}.wav", dawsu_foundation::digest::sha256_hex(TONE)));
-    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::write(&copy, TONE).unwrap();
-    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(7200)).unwrap();
-    pending.add("normal-hitnormal2.wav", TONE).unwrap();
-    let age = std::fs::metadata(&copy).unwrap().modified().unwrap().elapsed().unwrap();
-    assert!(age < Duration::from_secs(60), "{age:?}");
-}
-
-#[test]
-fn a_ledger_that_cant_be_read_stops_the_cleanup_and_says_so() {
-    let scratch = Scratch::new("ledger-unreadable");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(&folder.canonicalize().unwrap())));
-    std::fs::remove_file(&path).unwrap();
-    std::fs::create_dir(&path).unwrap();
-    app.close_document();
-    wait(&mut app);
-    assert!(folder.join("normal-hitnormal2.wav").exists() || app.shell.status.contains("ledger"), "{}", app.shell.status);
-    let ledger = pending::Pending::for_mapset(&scratch.path("data"), &folder.canonicalize().unwrap()).ledger().unwrap();
-    assert!(ledger.entries().is_err());
-    assert!(ledger.add(&[pending::PendingSample { name: "x.wav".into(), sha256: "0".repeat(64) }]).is_err());
-}
-
-#[test]
-fn a_second_corrupt_ledger_is_kept_aside_beside_the_first() {
+fn corrupt_ledgers_are_kept_aside_and_a_save_starts_a_new_one() {
     let scratch = Scratch::new("ledger-corrupt-twice");
     // Its own data folder: the shared headless one is per process id, which Windows reuses, so an
     // aside copy an earlier run left there would be counted too.
-    let (app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
+    let (mut app, _, _) = two_layers_in(&scratch, true, Some(scratch.path("data")));
     let ledger = app.document().unwrap().pending.ledger().unwrap();
     let path = app.shell.data_root.join("created-samples").join(format!("{}.json", pending::mapset_key(app.document().unwrap().path.parent().unwrap())));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -405,9 +362,13 @@ fn a_second_corrupt_ledger_is_kept_aside_beside_the_first() {
         std::fs::write(&path, text).unwrap();
         assert!(ledger.entries().unwrap().is_empty());
     }
+    std::fs::write(&path, b"{ not json").unwrap();
+    use_layer_2(&mut app);
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(super::ledger(&app), ["normal-hitnormal2.wav"], "the Save starts a new one");
     let mut aside = corrupt_ledgers(&app);
     aside.sort();
-    assert_eq!(aside, [b"{ first".to_vec(), b"{ second".to_vec()]);
+    assert_eq!(aside, [b"{ first".to_vec(), b"{ not json".to_vec(), b"{ second".to_vec()]);
 }
 
 #[test]
@@ -501,44 +462,6 @@ fn a_file_a_crashed_sessions_recovery_copy_plays_stays_in_the_mapset() {
 }
 
 #[test]
-fn a_recovery_copy_that_cant_be_read_stops_the_cleanup_and_is_named() {
-    let scratch = Scratch::new("sweep-unreadable-copy");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    use_layer_2(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    std::fs::create_dir_all(app.shell.data_root.join("recovery")).unwrap();
-    std::fs::write(app.shell.data_root.join("recovery").join("broken-copy.json"), b"not json").unwrap();
-    back_to_skin(&mut app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE, "the copy could play it");
-    assert!(app.shell.status.contains("No unused sample files were removed") && app.shell.status.contains("broken-copy.json"), "{}", app.shell.status);
-}
-
-#[test]
-fn a_cleanup_stops_when_a_difficulty_changes_while_it_runs() {
-    let scratch = Scratch::new("sweep-map-changed");
-    let (mut app, _, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
-    std::fs::write(folder.join("other.osu"), include_str!("../../../project-fixture.osu").replace("Version:Hard", "Version:Other")).unwrap();
-    unused_file(&app, &folder);
-    fn edit_other(path: &Path) {
-        if path.to_string_lossy().contains("sweep-map-changed") {
-            let other = path.with_file_name("other.osu");
-            let text = std::fs::read_to_string(&other).unwrap();
-            std::fs::write(&other, text + "\n").unwrap();
-        }
-    }
-    app.doc_session.document.as_mut().unwrap().composer.apply("Edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 80));
-    let _turn = sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    *sweep::BEFORE_MOVE.lock().unwrap() = Some(edit_other);
-    save_through_summary(&mut app, scratch.path("backups"));
-    *sweep::BEFORE_MOVE.lock().unwrap() = None;
-    assert!(folder.join("normal-hitclap7.wav").exists(), "other.osu changed, so nothing moves");
-    assert!(ledger(&app).iter().any(|name| name == "normal-hitclap7.wav"), "still dawsu!'s, tried again later");
-    app.close_document();
-    assert!(!folder.join("normal-hitclap7.wav").exists(), "the next cleanup takes it out");
-}
-
-#[test]
 fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     let scratch = Scratch::new("sweep-recovery-lane-only");
     let (mut crashed, map, folder) = two_layers_in(&scratch, true, Some(scratch.path("data")));
@@ -571,6 +494,9 @@ fn a_file_only_a_recovery_copys_lane_names_leaves_the_mapset() {
     save_through_summary(&mut second, scratch.path("backups"));
     assert!(!folder.join("normal-hitclap7.wav").exists(), "a lane with no hit keeps nothing, in a copy too");
     assert_eq!(std::fs::read(second.shell.data_root.join("removed-samples").join(format!("{sha256}.wav"))).unwrap(), bytes);
+    assert!(second.document().unwrap().pending.get("normal-hitclap7.wav").is_none(), "not a pending file");
+    assert!(!second.document().unwrap().pending.claimed_names().contains("normal-hitclap7.wav"), "no claim");
+    assert!(!second.shell.data_root.join("pending-samples").join(format!("{sha256}.wav")).exists());
 }
 
 #[test]

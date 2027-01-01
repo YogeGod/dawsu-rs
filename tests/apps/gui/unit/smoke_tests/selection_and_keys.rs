@@ -282,9 +282,38 @@ fn a_box_ends_at_the_mouse_also_on_a_folder_or_under_the_lanes() {
 }
 
 #[test]
-fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
+fn the_number_pad_runs_its_own_commands_in_hitsounds_and_in_keysounds() {
+    use dawsu_editor::keys::{Key as EditorKey, KeyCombination};
     let scratch = Scratch::new("kittest-number-pad");
     let mut h = open_three_sliders(&scratch);
+    crate::input::KEYS_DOWN_FOR_TEST.set(vec![0x60]);
+    let num_0 = |pressed| Event::Key { key: Key::Num0, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    // Without the key up between them, egui takes the second press for the first one held down.
+    let after_press = |h: &mut Harness<'_, Native>| {
+        h.state_mut().app.seek(2000.0);
+        h.input_mut().events.push(num_0(true));
+        h.run_steps(2);
+        h.state().app.position_ms()
+    };
+    assert_eq!([after_press(&mut h), after_press(&mut h)], [0.0, 2000.0], "stopped, a press goes to the start, and holding it does no more");
+    crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
+    h.input_mut().events.push(num_0(false));
+    h.run_steps(2);
+
+    // In Keysounds, with a command that the mapper gave the key.
+    let native = h.state_mut();
+    native.app.change_shortcut("addBookmark", Some(KeyCombination::plain(EditorKey::NumPad2))).unwrap();
+    native.keys_mode = true;
+    native.roll.tool = KeysoundTool::Select;
+    h.run_steps(2);
+    press_on_pad(&mut h, 0x62, Key::Num2);
+    let native = h.state();
+    assert_eq!((native.app.document().unwrap().bookmarks().len(), native.roll.tool), (1, KeysoundTool::Select), "Numpad 2 adds a bookmark");
+    press_on_pad(&mut h, 0x63, Key::Num3);
+    assert_eq!(h.state().roll.tool, KeysoundTool::Draw, "Numpad 3 has no command there");
+
+    h.state_mut().keys_mode = false;
+    h.run_steps(2);
     let app = &mut h.state_mut().app;
     app.choose_key_preset("DAW");
     app.set_tool(ToolKind::Draw);
@@ -296,39 +325,6 @@ fn the_number_pad_runs_its_own_commands_and_else_counts_as_the_digit() {
     assert_eq!((app.position_ms(), app.tool()), (1000.0, ToolKind::Draw), "Numpad 1 jumps to the left locator");
     press_on_pad(&mut h, 0x63, Key::Num3);
     assert_eq!(h.state().app.tool(), ToolKind::Erase, "Numpad 3 has no command of its own");
-}
-
-#[test]
-fn numpad_0_held_down_stops_only_once() {
-    let scratch = Scratch::new("kittest-number-pad-held");
-    let mut h = open_three_sliders(&scratch);
-    crate::input::KEYS_DOWN_FOR_TEST.set(vec![0x60]);
-    // Without the key up between them, egui takes the second press for the first one held down.
-    let after_press = |h: &mut Harness<'_, Native>| {
-        h.state_mut().app.seek(2000.0);
-        h.input_mut().events.push(Event::Key { key: Key::Num0, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
-        h.run_steps(2);
-        h.state().app.position_ms()
-    };
-    assert_eq!([after_press(&mut h), after_press(&mut h)], [0.0, 2000.0], "stopped, a press goes to the start, and holding it does no more");
-    crate::input::KEYS_DOWN_FOR_TEST.set(Vec::new());
-}
-
-#[test]
-fn in_keysounds_a_number_pad_key_runs_the_command_you_gave_it() {
-    use dawsu_editor::keys::{Key as EditorKey, KeyCombination};
-    let scratch = Scratch::new("kittest-number-pad-keysounds");
-    let mut h = open_three_sliders(&scratch);
-    let native = h.state_mut();
-    native.app.change_shortcut("addBookmark", Some(KeyCombination::plain(EditorKey::NumPad2))).unwrap();
-    native.keys_mode = true;
-    native.roll.tool = KeysoundTool::Select;
-    h.run_steps(2);
-    press_on_pad(&mut h, 0x62, Key::Num2);
-    let native = h.state();
-    assert_eq!((native.app.document().unwrap().bookmarks().len(), native.roll.tool), (1, KeysoundTool::Select), "Numpad 2 adds a bookmark");
-    press_on_pad(&mut h, 0x63, Key::Num3);
-    assert_eq!(h.state().roll.tool, KeysoundTool::Draw, "Numpad 3 has no command there");
 }
 
 #[test]

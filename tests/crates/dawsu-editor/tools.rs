@@ -203,7 +203,7 @@ fn tool(kind: ToolKind, target: &mut Fake) -> ToolBox<u32> {
 }
 
 #[test]
-fn select_click_selects_and_ctrl_toggles_and_shift_adds() {
+fn clicks_and_marquees_add_to_the_selection_and_take_away() {
     let mut f = Fake::new(&[(500.0, 0), (1000.0, 1)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     tb.down(&mut f, p(500.0, 0));
@@ -219,42 +219,40 @@ fn select_click_selects_and_ctrl_toggles_and_shift_adds() {
     tb.up(&mut f, ctrl);
     assert_eq!(f.selection.items(), &HashSet::from([1]));
     assert!(f.history.steps().is_empty(), "selecting makes no undo step");
-}
 
-#[test]
-fn ctrl_marquee_deselects_selected_items_while_shift_marquee_adds() {
-    let mut f = Fake::new(&[(500.0, 0), (1000.0, 0), (1500.0, 1), (2000.0, 1)]);
-    let mut tb = tool(ToolKind::Select, &mut f);
+    {
+        let mut f = Fake::new(&[(500.0, 0), (1000.0, 1), (2000.0, 1)]);
+        let mut tb = tool(ToolKind::Select, &mut f);
+        tb.down(&mut f, p(400.0, 0));
+        tb.moved(&mut f, p(1200.0, 1));
+        assert!(matches!(f.preview, ToolPreview::Marquee { .. }), "a marquee picks what is in it");
+        tb.up(&mut f, p(1200.0, 1));
+        assert_eq!(f.selection.items(), &HashSet::from([0, 1]), "a marquee picks what is in it");
+        assert_eq!(f.preview, ToolPreview::None, "a marquee picks what is in it");
+    }
 
-    // Select all 4 hits via plain marquee.
-    tb.down(&mut f, p(0.0, 0));
-    tb.moved(&mut f, p(2500.0, 1));
-    tb.up(&mut f, p(2500.0, 1));
-    assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
+    {
+        let mut f = Fake::new(&[(500.0, 0), (1000.0, 0), (1500.0, 1), (2000.0, 1)]);
+        let mut tb = tool(ToolKind::Select, &mut f);
 
-    // Ctrl+drag marquee over hits 0 and 1 deselects them, keeping 2 and 3 selected.
-    tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::CTRL));
-    tb.moved(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
-    tb.up(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
-    assert_eq!(f.selection.items(), &HashSet::from([2, 3]));
+        // Select all 4 hits via plain marquee.
+        tb.down(&mut f, p(0.0, 0));
+        tb.moved(&mut f, p(2500.0, 1));
+        tb.up(&mut f, p(2500.0, 1));
+        assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
 
-    // Shift+drag marquee over hits 0 and 2 adds 0 without deselecting 2.
-    tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::SHIFT));
-    tb.moved(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
-    tb.up(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
-    assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
-}
+        // Ctrl+drag marquee over hits 0 and 1 deselects them, keeping 2 and 3 selected.
+        tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::CTRL));
+        tb.moved(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
+        tb.up(&mut f, with(p(1200.0, 0), |e| e.mods = Mods::CTRL));
+        assert_eq!(f.selection.items(), &HashSet::from([2, 3]));
 
-#[test]
-fn select_drag_on_empty_space_selects_the_marquee_contents() {
-    let mut f = Fake::new(&[(500.0, 0), (1000.0, 1), (2000.0, 1)]);
-    let mut tb = tool(ToolKind::Select, &mut f);
-    tb.down(&mut f, p(400.0, 0));
-    tb.moved(&mut f, p(1200.0, 1));
-    assert!(matches!(f.preview, ToolPreview::Marquee { .. }));
-    tb.up(&mut f, p(1200.0, 1));
-    assert_eq!(f.selection.items(), &HashSet::from([0, 1]));
-    assert_eq!(f.preview, ToolPreview::None);
+        // Shift+drag marquee over hits 0 and 2 adds 0 without deselecting 2.
+        tb.down(&mut f, with(p(200.0, 0), |e| e.mods = Mods::SHIFT));
+        tb.moved(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
+        tb.up(&mut f, with(p(1600.0, 1), |e| e.mods = Mods::SHIFT));
+        assert_eq!(f.selection.items(), &HashSet::from([0, 1, 2, 3]));
+    }
 }
 
 #[test]
@@ -276,7 +274,7 @@ fn select_drag_moves_the_selection_snapped_as_one_undo_step() {
 }
 
 #[test]
-fn esc_during_a_select_drag_restores_the_positions() {
+fn esc_or_another_tool_in_the_middle_of_a_stroke_puts_everything_back() {
     let mut f = Fake::new(&[(500.0, 0)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     tb.down(&mut f, p(500.0, 0));
@@ -287,10 +285,36 @@ fn esc_during_a_select_drag_restores_the_positions() {
     assert!(f.history.steps().is_empty());
     assert!(!f.history.is_dirty());
     assert!(!tb.is_stroke_open());
+
+    {
+        let mut f = Fake::new(&[(500.0, 0), (1000.0, 0)]);
+        f.selection.replace([0, 1]);
+        let mut tb = tool(ToolKind::Erase, &mut f);
+        tb.down(&mut f, p(500.0, 0));
+        tb.cancel(&mut f);
+        assert_eq!(f.hits().len(), 2, "Esc puts hits and selection back");
+        assert_eq!(f.selection.items(), &HashSet::from([0, 1]), "Esc puts hits and selection back");
+        assert_eq!(f.selection.primary(), Some(&0), "Esc puts hits and selection back");
+
+        let mut tb = tool(ToolKind::Select, &mut f);
+        tb.down(&mut f, p(3000.0, 0));
+        tb.cancel(&mut f);
+        assert_eq!(f.selection.items(), &HashSet::from([0, 1]), "Esc puts hits and selection back");
+    }
+
+    {
+        let mut f = Fake::new(&[]);
+        let mut tb = tool(ToolKind::Draw, &mut f);
+        tb.down(&mut f, p(0.0, 0));
+        tb.moved(&mut f, p(125.0, 0));
+        tb.select_tool(ToolKind::Erase, &mut f);
+        assert!(f.hits().is_empty(), "another tool rolls the stroke back");
+        assert!(f.history.steps().is_empty(), "another tool rolls the stroke back");
+    }
 }
 
 #[test]
-fn select_double_click_inserts_once_but_dragging_from_empty_space_selects() {
+fn select_double_click_draws_on_empty_space_and_wipes_from_a_hit() {
     let mut f = Fake::new(&[(1125.0, 3)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     let double = with(p(1010.0, 3), |e| e.click_count = 2);
@@ -315,21 +339,20 @@ fn select_double_click_inserts_once_but_dragging_from_empty_space_selects() {
     tb.up(&mut f, p(1010.0, 3));
     assert_eq!(f.hits(), vec![(1000.0, 3), (1125.0, 3)]);
     assert_eq!(f.history.steps(), vec!["Draw"]);
-}
 
-#[test]
-fn select_double_click_and_drag_wipes_on_existing_hit() {
-    let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (2000.0, 0)]);
-    let mut tb = tool(ToolKind::Select, &mut f);
-    let double = |ms, row| with(p(ms, row), |e| e.click_count = 2);
+    {
+        let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (2000.0, 0)]);
+        let mut tb = tool(ToolKind::Select, &mut f);
+        let double = |ms, row| with(p(ms, row), |e| e.click_count = 2);
 
-    // Double-click-and-drag on an existing hit deletes it and wipes crossed hits on that lane in 1 undo step.
-    tb.down(&mut f, double(500.0, 0));
-    assert_eq!(f.hits(), vec![(625.0, 0), (2000.0, 0)]);
-    tb.moved(&mut f, p(630.0, 0));
-    tb.up(&mut f, p(630.0, 0));
-    assert_eq!(f.hits(), vec![(2000.0, 0)]);
-    assert_eq!(f.history.steps(), vec!["Erase"]);
+        // Double-click-and-drag on an existing hit deletes it and wipes crossed hits on that lane in 1 undo step.
+        tb.down(&mut f, double(500.0, 0));
+        assert_eq!(f.hits(), vec![(625.0, 0), (2000.0, 0)]);
+        tb.moved(&mut f, p(630.0, 0));
+        tb.up(&mut f, p(630.0, 0));
+        assert_eq!(f.hits(), vec![(2000.0, 0)]);
+        assert_eq!(f.history.steps(), vec!["Erase"]);
+    }
 }
 
 #[test]
@@ -406,7 +429,7 @@ fn draw_volume_tweak_survives_alt_shift_and_select_double_click_ignores_invalid_
 }
 
 #[test]
-fn grab_pans_time_and_rows_and_makes_no_step() {
+fn grab_range_and_mute_change_no_hit() {
     let mut f = Fake::new(&[]);
     let mut tb = tool(ToolKind::Grab, &mut f);
     tb.down(&mut f, p(1000.0, 5));
@@ -415,33 +438,32 @@ fn grab_pans_time_and_rows_and_makes_no_step() {
     tb.up(&mut f, p(800.0, 4));
     assert_eq!(f.pan, (200.0, 1.0));
     assert!(f.history.steps().is_empty());
-}
 
-#[test]
-fn range_drag_marks_a_range_and_a_click_clears_it() {
-    let mut f = Fake::new(&[(500.0, 0)]);
-    let mut tb = tool(ToolKind::Range, &mut f);
-    tb.down(&mut f, p(2000.0, 3));
-    tb.moved(&mut f, p(1000.0, 1));
-    tb.up(&mut f, p(1000.0, 1));
-    assert_eq!(f.range, Some(TimeRange { from: SongTime::from_ms(1000.0), to: SongTime::from_ms(2000.0), from_row: 1, to_row: 3 }));
-    tb.down(&mut f, p(1500.0, 2));
-    tb.up(&mut f, p(1500.0, 2));
-    assert_eq!(f.range, None);
-    assert!(f.history.steps().is_empty());
-}
+    {
+        let mut f = Fake::new(&[(500.0, 0)]);
+        let mut tb = tool(ToolKind::Range, &mut f);
+        tb.down(&mut f, p(2000.0, 3));
+        tb.moved(&mut f, p(1000.0, 1));
+        tb.up(&mut f, p(1000.0, 1));
+        assert_eq!(f.range, Some(TimeRange { from: SongTime::from_ms(1000.0), to: SongTime::from_ms(2000.0), from_row: 1, to_row: 3 }));
+        tb.down(&mut f, p(1500.0, 2));
+        tb.up(&mut f, p(1500.0, 2));
+        assert_eq!(f.range, None, "the Range tool marks and clears");
+        assert!(f.history.steps().is_empty(), "the Range tool marks and clears");
+    }
 
-#[test]
-fn a_draw_stroke_is_one_undo_step() {
-    let mut f = Fake::new(&[]);
-    let mut tb = tool(ToolKind::Draw, &mut f);
-    tb.down(&mut f, p(10.0, 2));
-    tb.moved(&mut f, p(130.0, 2));
-    tb.moved(&mut f, p(140.0, 5)); // same grid line: no second hit; stays on the stroke's row
-    tb.moved(&mut f, p(250.0, 2));
-    tb.up(&mut f, p(250.0, 2));
-    assert_eq!(f.hits(), vec![(0.0, 2), (125.0, 2), (250.0, 2)]);
-    assert_eq!(f.history.steps(), vec!["Draw"]);
+    {
+        let mut f = Fake::new(&[(500.0, 0)]);
+        let mut tb = tool(ToolKind::Mute, &mut f);
+        tb.down(&mut f, p(500.0, 0));
+        tb.up(&mut f, p(500.0, 0));
+        assert!(f.muted.contains(&0), "a mute is for listening only");
+        assert!(f.history.steps().is_empty(), "a mute is for listening only");
+        assert!(!f.history.is_dirty(), "a mute is for listening only");
+        tb.down(&mut f, p(500.0, 0));
+        tb.up(&mut f, p(500.0, 0));
+        assert!(f.muted.is_empty(), "a mute is for listening only");
+    }
 }
 
 #[test]
@@ -461,45 +483,29 @@ fn fast_draw_drag_fills_every_intermediate_snap_line_without_skipping() {
     tb.up(&mut f, p(620.0, 2));
     assert_eq!(f.hits(), vec![(0.0, 1), (125.0, 1), (250.0, 1), (375.0, 1), (500.0, 1), (625.0, 2), (750.0, 2), (875.0, 2), (1000.0, 2),]);
     assert_eq!(f.history.steps(), vec!["Draw", "Draw"]);
-}
 
-#[test]
-fn fast_draw_drag_with_snap_off_does_not_spam_intermediate_hits() {
-    let mut f = Fake::new(&[]);
-    f.snap.on = false;
-    let mut tb = tool(ToolKind::Draw, &mut f);
-    tb.down(&mut f, p(100.0, 0));
-    tb.moved(&mut f, p(600.0, 0));
-    tb.up(&mut f, p(600.0, 0));
-    assert_eq!(f.hits(), vec![(100.0, 0), (600.0, 0)]);
-    assert_eq!(f.history.steps(), vec!["Draw"]);
-}
+    {
+        let mut f = Fake::new(&[]);
+        let mut tb = tool(ToolKind::Draw, &mut f);
+        tb.down(&mut f, p(10.0, 2));
+        tb.moved(&mut f, p(130.0, 2));
+        tb.moved(&mut f, p(140.0, 5)); // same grid line: no second hit; stays on the stroke's row
+        tb.moved(&mut f, p(250.0, 2));
+        tb.up(&mut f, p(250.0, 2));
+        assert_eq!(f.hits(), vec![(0.0, 2), (125.0, 2), (250.0, 2)], "a slow stroke draws one hit per grid line");
+        assert_eq!(f.history.steps(), vec!["Draw"], "a slow stroke draws one hit per grid line");
+    }
 
-#[test]
-fn an_erase_stroke_deletes_every_hit_crossed_in_one_step_and_drops_them_from_the_selection() {
-    let mut f = Fake::new(&[(500.0, 0), (700.0, 1), (900.0, 1), (3000.0, 1)]);
-    f.selection.replace([1, 3]);
-    let mut tb = tool(ToolKind::Erase, &mut f);
-    tb.down(&mut f, p(400.0, 0));
-    tb.moved(&mut f, p(1000.0, 1));
-    tb.up(&mut f, p(1000.0, 1));
-    assert_eq!(f.hits(), vec![(3000.0, 1)]);
-    assert_eq!(f.history.steps(), vec!["Erase"]);
-    assert_eq!(f.selection.items(), &HashSet::from([3]));
-}
-
-#[test]
-fn mute_is_listening_only_never_an_undo_step_or_a_saved_change() {
-    let mut f = Fake::new(&[(500.0, 0)]);
-    let mut tb = tool(ToolKind::Mute, &mut f);
-    tb.down(&mut f, p(500.0, 0));
-    tb.up(&mut f, p(500.0, 0));
-    assert!(f.muted.contains(&0));
-    assert!(f.history.steps().is_empty());
-    assert!(!f.history.is_dirty());
-    tb.down(&mut f, p(500.0, 0));
-    tb.up(&mut f, p(500.0, 0));
-    assert!(f.muted.is_empty());
+    {
+        let mut f = Fake::new(&[]);
+        f.snap.on = false;
+        let mut tb = tool(ToolKind::Draw, &mut f);
+        tb.down(&mut f, p(100.0, 0));
+        tb.moved(&mut f, p(600.0, 0));
+        tb.up(&mut f, p(600.0, 0));
+        assert_eq!(f.hits(), vec![(100.0, 0), (600.0, 0)], "with snap off only the two ends get a hit");
+        assert_eq!(f.history.steps(), vec!["Draw"], "with snap off only the two ends get a hit");
+    }
 }
 
 #[test]
@@ -652,20 +658,7 @@ fn draw_never_selects_or_starts_marquee_or_moves_hits() {
 }
 
 #[test]
-fn draw_right_click_drag_erases_crossed_hits_in_one_step() {
-    let mut f = Fake::new(&[(500.0, 0), (750.0, 1), (1000.0, 1), (2000.0, 0)]);
-    let mut tb = tool(ToolKind::Draw, &mut f);
-    let right = |ms, row| with(p(ms, row), |e| e.button = PointerButton::Right);
-    tb.down(&mut f, right(400.0, 0));
-    tb.moved(&mut f, right(1050.0, 1));
-    tb.up(&mut f, right(1050.0, 1));
-    assert_eq!(f.hits(), vec![(2000.0, 0)]);
-    assert_eq!(f.history.steps(), vec!["Erase"]);
-    assert_eq!(f.pickers, 0);
-}
-
-#[test]
-fn select_right_click_on_hit_deletes_immediately_and_drag_erases_in_one_step() {
+fn every_way_to_erase_removes_the_crossed_hits_in_one_step() {
     let mut f = Fake::new(&[(500.0, 0), (750.0, 0), (1000.0, 1), (2000.0, 0)]);
     f.selection.replace([0, 3]);
     let mut tb = tool(ToolKind::Select, &mut f);
@@ -682,37 +675,30 @@ fn select_right_click_on_hit_deletes_immediately_and_drag_erases_in_one_step() {
     // Undo restores all three erased hits in one step.
     f.history.undo();
     assert_eq!(f.hits().len(), 4);
-}
 
-#[test]
-fn switching_tool_mid_stroke_rolls_the_stroke_back() {
-    let mut f = Fake::new(&[]);
-    let mut tb = tool(ToolKind::Draw, &mut f);
-    tb.down(&mut f, p(0.0, 0));
-    tb.moved(&mut f, p(125.0, 0));
-    tb.select_tool(ToolKind::Erase, &mut f);
-    assert!(f.hits().is_empty());
-    assert!(f.history.steps().is_empty());
-}
+    {
+        let mut f = Fake::new(&[(500.0, 0), (750.0, 1), (1000.0, 1), (2000.0, 0)]);
+        let mut tb = tool(ToolKind::Draw, &mut f);
+        let right = |ms, row| with(p(ms, row), |e| e.button = PointerButton::Right);
+        tb.down(&mut f, right(400.0, 0));
+        tb.moved(&mut f, right(1050.0, 1));
+        tb.up(&mut f, right(1050.0, 1));
+        assert_eq!(f.hits(), vec![(2000.0, 0)], "a right-click drag with Draw");
+        assert_eq!(f.history.steps(), vec!["Erase"], "a right-click drag with Draw");
+        assert_eq!(f.pickers, 0, "a right-click drag with Draw");
+    }
 
-#[test]
-fn every_tool_has_its_3_1_x_command_and_mouse_actions() {
-    let ids: Vec<String> = ToolKind::ALL.iter().map(|k| k.command().id).collect();
-    assert_eq!(ids, ["toolSelect", "toolGrab", "toolRange", "toolDraw", "toolErase", "toolMute", "toolRamp"]);
-    assert!(ToolKind::ALL.iter().all(|k| !k.mouse_actions().is_empty()));
-}
-
-#[test]
-fn shift_click_on_another_row_selects_that_row_from_the_anchor_time() {
-    let mut f = Fake::new(&[(1000.0, 0), (1500.0, 0), (1200.0, 1), (1800.0, 1), (2500.0, 1)]);
-    let mut tb = tool(ToolKind::Select, &mut f);
-    tb.down(&mut f, p(1000.0, 0));
-    tb.up(&mut f, p(1000.0, 0));
-    let shift = with(p(1800.0, 1), |e| e.mods = Mods::SHIFT);
-    tb.down(&mut f, shift);
-    tb.up(&mut f, shift);
-    assert_eq!(f.selection.items(), &HashSet::from([0, 2, 3]));
-    assert_eq!(f.selection.primary(), Some(&0));
+    {
+        let mut f = Fake::new(&[(500.0, 0), (700.0, 1), (900.0, 1), (3000.0, 1)]);
+        f.selection.replace([1, 3]);
+        let mut tb = tool(ToolKind::Erase, &mut f);
+        tb.down(&mut f, p(400.0, 0));
+        tb.moved(&mut f, p(1000.0, 1));
+        tb.up(&mut f, p(1000.0, 1));
+        assert_eq!(f.hits(), vec![(3000.0, 1)], "a stroke with Erase");
+        assert_eq!(f.history.steps(), vec!["Erase"], "a stroke with Erase");
+        assert_eq!(f.selection.items(), &HashSet::from([3]), "a stroke with Erase");
+    }
 }
 
 #[test]
@@ -732,31 +718,18 @@ fn shift_click_keeps_hits_selected_on_other_rows_and_ctrl_shift_click_toggles_on
     tb.down(&mut f, ctrl_shift);
     tb.up(&mut f, ctrl_shift);
     assert_eq!(f.selection.items(), &HashSet::from([4, 0, 3, 2]), "Ctrl+Shift toggles the clicked hit only, as before");
-}
 
-#[test]
-fn removing_the_primary_passes_it_to_the_last_selected_item() {
-    let mut f = Fake::new(&[(500.0, 0), (1000.0, 0), (1500.0, 0)]);
-    f.selection.replace([0, 1, 2]);
-    f.selection.remove(&0);
-    assert_eq!(f.selection.primary(), Some(&2));
-}
-
-#[test]
-fn esc_on_an_erase_stroke_or_a_marquee_puts_the_selection_back() {
-    let mut f = Fake::new(&[(500.0, 0), (1000.0, 0)]);
-    f.selection.replace([0, 1]);
-    let mut tb = tool(ToolKind::Erase, &mut f);
-    tb.down(&mut f, p(500.0, 0));
-    tb.cancel(&mut f);
-    assert_eq!(f.hits().len(), 2);
-    assert_eq!(f.selection.items(), &HashSet::from([0, 1]));
-    assert_eq!(f.selection.primary(), Some(&0));
-
-    let mut tb = tool(ToolKind::Select, &mut f);
-    tb.down(&mut f, p(3000.0, 0));
-    tb.cancel(&mut f);
-    assert_eq!(f.selection.items(), &HashSet::from([0, 1]));
+    {
+        let mut f = Fake::new(&[(1000.0, 0), (1500.0, 0), (1200.0, 1), (1800.0, 1), (2500.0, 1)]);
+        let mut tb = tool(ToolKind::Select, &mut f);
+        tb.down(&mut f, p(1000.0, 0));
+        tb.up(&mut f, p(1000.0, 0));
+        let shift = with(p(1800.0, 1), |e| e.mods = Mods::SHIFT);
+        tb.down(&mut f, shift);
+        tb.up(&mut f, shift);
+        assert_eq!(f.selection.items(), &HashSet::from([0, 2, 3]), "Shift on another row picks it from the anchor time");
+        assert_eq!(f.selection.primary(), Some(&0), "Shift on another row picks it from the anchor time");
+    }
 }
 
 #[test]

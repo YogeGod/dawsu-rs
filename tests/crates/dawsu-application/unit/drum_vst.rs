@@ -24,7 +24,7 @@ impl DrumBlockProcessor for RecordingProcessor {
 }
 
 #[test]
-fn preview_release_counts_the_trigger_block_and_retrigger_supersedes_it() {
+fn a_previewed_sound_ends_on_time_when_hit_again_and_when_a_closed_hat_cuts_it() {
     for (frames, retrigger) in [(512, false), (128, false), (512, true)] {
         let (proc, calls) = RecordingProcessor::new(0.0);
         let (handle, mut source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
@@ -45,10 +45,8 @@ fn preview_release_counts_the_trigger_block_and_retrigger_supersedes_it() {
         }
         assert_eq!(offs, if retrigger { vec![4608, 9408] } else { vec![4800] });
     }
-}
 
-#[test]
-fn closed_hat_cuts_the_preview_at_the_scheduled_frame() {
+    // A closed hat at 125 ms cuts the open hat there.
     let (proc, calls) = RecordingProcessor::new(0.0);
     let (handle, mut source) = DrumVstLiveHandle::new("mock".into(), "kit".into(), "kit.vst3".into(), None, true, Box::new(proc));
     handle.set_choke_groups(HashMap::from([(46, 1), (42, 1)]));
@@ -179,18 +177,6 @@ fn record_through_cycle(cycle: (f64, f64), start_ms: f64, blocks: usize, cues: V
     (counts, recorded)
 }
 
-#[test]
-fn forward_skip_shorter_than_latency_fires_each_cue_once() {
-    // Skip 200..205 with 10 ms latency: the lookahead before the jump already fired the cue at
-    // 207 (and 203 inside the span); the jump to 205 must not send 207 again. 212 is a control.
-    let cues = vec![DrumMidiCue { at_ms: 207.0, note: 36, velocity: 100 }, DrumMidiCue { at_ms: 212.0, note: 40, velocity: 100 }];
-    // 150..200, then 205..232: 29 × 128 frames = 77.3 ms.
-    let (counts, _) = record_through_cycle((205.0, 200.0), 150.0, 29, cues);
-    for note in [36, 40] {
-        assert_eq!(counts.get(&note), Some(&1), "note {note} must fire exactly once: {counts:?}");
-    }
-}
-
 /// IDEA-11 probe cues: hits at L and L + latency/2 used to stay silent after the jump to L,
 /// because the first window after `reset()` started at L + latency. L + 15 ms is a control.
 fn cues_after_loop_start(l: f64) -> Vec<DrumMidiCue> {
@@ -202,20 +188,26 @@ fn cues_after_loop_start(l: f64) -> Vec<DrumMidiCue> {
 }
 
 #[test]
-fn hits_just_after_loop_start_trigger_after_a_wrap_with_plugin_latency() {
+fn hits_around_a_loop_start_or_a_skip_play_exactly_once_with_a_slow_plug_in() {
     // Wrap: loop 100..200 from 50 ms, 72 × 128 frames = 192 ms: one full pass, then 100..142.
     let wrap = note_ons_through_cycle((100.0, 200.0), 50.0, 72, cues_after_loop_start(100.0));
     for note in [36, 38, 40] {
         assert_eq!(wrap.get(&note), Some(&2), "wrap: note {note} must fire once per pass: {wrap:?}");
     }
-}
 
-#[test]
-fn hits_just_after_skip_target_trigger_with_plugin_latency() {
     // Skip: 200..300 skipped from 150 ms, 34 × 128 frames = 90.7 ms: 150..200, then 300..340.
     let skip = note_ons_through_cycle((300.0, 200.0), 150.0, 34, cues_after_loop_start(300.0));
     for note in [36, 38, 40] {
         assert_eq!(skip.get(&note), Some(&1), "skip: note {note} must fire once: {skip:?}");
+    }
+
+    // Skip 200..205 with 10 ms latency: the lookahead before the jump already fired the cue at
+    // 207 (and 203 inside the span); the jump to 205 must not send 207 again. 212 is a control.
+    let cues = vec![DrumMidiCue { at_ms: 207.0, note: 36, velocity: 100 }, DrumMidiCue { at_ms: 212.0, note: 40, velocity: 100 }];
+    // 150..200, then 205..232: 29 × 128 frames = 77.3 ms.
+    let (counts, _) = record_through_cycle((205.0, 200.0), 150.0, 29, cues);
+    for note in [36, 40] {
+        assert_eq!(counts.get(&note), Some(&1), "note {note} must fire exactly once: {counts:?}");
     }
 }
 

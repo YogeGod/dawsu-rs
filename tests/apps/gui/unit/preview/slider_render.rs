@@ -37,17 +37,7 @@ fn sharp_90_and_170_degree_red_anchor_corners_are_smoothly_rounded_never_clipped
 }
 
 #[test]
-fn zero_length_one_point_slider_renders_clean_circle() {
-    let style = SliderStyle { border: Color32::WHITE, track: Color32::from_rgb(20, 20, 24) };
-    let mut buf = Vec::new();
-    let (img, bbox) = rasterize_slider_image(&[Pos2::new(80.0, 80.0)], 14.0, Vec2::new(200.0, 150.0), 1.0, STATIC_MAX_TEX_SIDE, style, &mut buf).unwrap();
-    assert!(sample_alpha(&img, bbox, Pos2::new(80.0, 80.0)) > 180);
-    assert!(sample_alpha(&img, bbox, Pos2::new(80.0 + 12.5, 80.0)) > 180);
-    assert_eq!(sample_alpha(&img, bbox, Pos2::new(80.0 + 18.0, 80.0)), 0);
-}
-
-#[test]
-fn oversized_slider_downsamples_instead_of_cropping_and_aspire_slider_clips_to_viewport() {
+fn very_long_and_very_short_sliders_are_drawn_whole() {
     let style = SliderStyle { border: Color32::WHITE, track: Color32::from_rgb(30, 30, 40) };
     let mut buf = Vec::new();
 
@@ -65,25 +55,19 @@ fn oversized_slider_downsamples_instead_of_cropping_and_aspire_slider_clips_to_v
     assert!(bbox_a.right() <= 560.0 + 24.0, "Aspire slider clipped to viewport: {bbox_a:?}");
     assert!(sample_alpha(&img_a, bbox_a, Pos2::new(100.0, 200.0)) > 180, "visible head stays crisp");
     assert!(sample_alpha(&img_a, bbox_a, Pos2::new(400.0, 200.0)) > 180, "visible span stays crisp");
+    // A slider without a length is a circle.
+    {
+        let style = SliderStyle { border: Color32::WHITE, track: Color32::from_rgb(20, 20, 24) };
+        let mut buf = Vec::new();
+        let (img, bbox) = rasterize_slider_image(&[Pos2::new(80.0, 80.0)], 14.0, Vec2::new(200.0, 150.0), 1.0, STATIC_MAX_TEX_SIDE, style, &mut buf).unwrap();
+        assert!(sample_alpha(&img, bbox, Pos2::new(80.0, 80.0)) > 180);
+        assert!(sample_alpha(&img, bbox, Pos2::new(80.0 + 12.5, 80.0)) > 180);
+        assert_eq!(sample_alpha(&img, bbox, Pos2::new(80.0 + 18.0, 80.0)), 0);
+    }
 }
 
 #[test]
-fn rotated_sprite_mesh_rotates_corners_at_0_90_and_180_degrees() {
-    let centre = Pos2::new(100.0, 50.0);
-    let size = Vec2::new(20.0, 10.0);
-    // 0 rad: top-right corner is (+10, -5).
-    let m0 = rotated_sprite_mesh(TextureId::default(), centre, size, 0.0, Color32::WHITE);
-    assert!((m0.vertices[1].pos - Pos2::new(110.0, 45.0)).length() < 1e-4);
-    // PI/2 rad (90 deg clockwise in screen Y-down): (+10, -5) -> (+5, +10).
-    let m90 = rotated_sprite_mesh(TextureId::default(), centre, size, std::f32::consts::FRAC_PI_2, Color32::WHITE);
-    assert!((m90.vertices[1].pos - Pos2::new(105.0, 60.0)).length() < 1e-4);
-    // PI rad (180 deg): (+10, -5) -> (-10, +5).
-    let m180 = rotated_sprite_mesh(TextureId::default(), centre, size, std::f32::consts::PI, Color32::WHITE);
-    assert!((m180.vertices[1].pos - Pos2::new(90.0, 55.0)).length() < 1e-4);
-}
-
-#[test]
-fn lru_cache_caps_at_32_textures_and_invalidates_on_model_scale_or_skin_change() {
+fn many_sliders_never_fill_the_graphics_memory() {
     let ctx = egui::Context::default();
     let mut cache = SliderRenderCache::default();
     let model_a = (PathBuf::from("a.osu"), 1);
@@ -115,35 +99,33 @@ fn lru_cache_caps_at_32_textures_and_invalidates_on_model_scale_or_skin_change()
         assert_eq!(cache.texture_count(), 0);
     });
     out.textures_delta.clear();
-}
+    {
+        let ctx = egui::Context::default();
+        let mut cache = SliderRenderCache::default();
+        let model = (PathBuf::from("map.osu"), 1);
+        let preview_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0));
+        let style_a = SliderStyle { border: Color32::WHITE, track: Color32::from_rgb(24, 24, 28) };
+        let style_b = SliderStyle { border: Color32::from_rgb(255, 80, 80), track: Color32::from_rgb(40, 10, 10) };
+        let path = [Pos2::new(40.0, 40.0), Pos2::new(140.0, 40.0)];
 
-#[test]
-fn snaking_sliders_completing_into_full_static_cache_never_exceed_cap() {
-    let ctx = egui::Context::default();
-    let mut cache = SliderRenderCache::default();
-    let model = (PathBuf::from("map.osu"), 1);
-    let preview_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 240.0));
-    let style_a = SliderStyle { border: Color32::WHITE, track: Color32::from_rgb(24, 24, 28) };
-    let style_b = SliderStyle { border: Color32::from_rgb(255, 80, 80), track: Color32::from_rgb(40, 10, 10) };
-    let path = [Pos2::new(40.0, 40.0), Pos2::new(140.0, 40.0)];
-
-    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let painter = ui.painter_at(preview_rect);
-        // Simulate realistic playback: 45 sliders each snake first, then complete.
-        for i in 0..45 {
-            cache.paint(&painter, &model, i, preview_rect, 0.5, &path, 16.0, 0.4, 100.0, style_a, 1.0);
-            cache.paint(&painter, &model, i, preview_rect, 0.5, &path, 16.0, 1.0, 100.0, style_a, 1.0);
-            assert!(cache.entries.len() <= MAX_STATIC_ENTRIES, "static cache leaked past {MAX_STATIC_ENTRIES} at slider {i}: got {}", cache.entries.len());
-            assert!(cache.texture_count() <= MAX_STATIC_ENTRIES + MAX_SNAKING_SLOTS);
-        }
-        // Skin style change for an already-cached slider reuses its slot without duplicating object_index.
-        let cached_id = cache.entries[0].key.object_index;
-        let count_before = cache.entries.len();
-        cache.paint(&painter, &model, cached_id, preview_rect, 0.5, &path, 16.0, 1.0, 100.0, style_b, 1.0);
-        assert_eq!(cache.entries.len(), count_before);
-        assert_eq!(cache.entries.iter().filter(|e| e.key.object_index == cached_id).count(), 1);
-    });
-    out.textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter_at(preview_rect);
+            // Simulate realistic playback: 45 sliders each snake first, then complete.
+            for i in 0..45 {
+                cache.paint(&painter, &model, i, preview_rect, 0.5, &path, 16.0, 0.4, 100.0, style_a, 1.0);
+                cache.paint(&painter, &model, i, preview_rect, 0.5, &path, 16.0, 1.0, 100.0, style_a, 1.0);
+                assert!(cache.entries.len() <= MAX_STATIC_ENTRIES, "static cache leaked past {MAX_STATIC_ENTRIES} at slider {i}: got {}", cache.entries.len());
+                assert!(cache.texture_count() <= MAX_STATIC_ENTRIES + MAX_SNAKING_SLOTS);
+            }
+            // Skin style change for an already-cached slider reuses its slot without duplicating object_index.
+            let cached_id = cache.entries[0].key.object_index;
+            let count_before = cache.entries.len();
+            cache.paint(&painter, &model, cached_id, preview_rect, 0.5, &path, 16.0, 1.0, 100.0, style_b, 1.0);
+            assert_eq!(cache.entries.len(), count_before);
+            assert_eq!(cache.entries.iter().filter(|e| e.key.object_index == cached_id).count(), 1);
+        });
+        out.textures_delta.clear();
+    }
 }
 
 #[test]

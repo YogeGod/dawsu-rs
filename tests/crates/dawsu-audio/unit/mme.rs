@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn requested_buffer_is_split_into_three_pcm16_blocks_with_a_20_ms_floor() {
+fn mme_splits_its_buffer_in_three_and_refills_only_what_has_played() {
     let short = BufferPlan::new(Some(10));
     assert_eq!(short.effective_ms(), 60);
     assert_eq!(short.samples(), 1920);
@@ -9,10 +9,7 @@ fn requested_buffer_is_split_into_three_pcm16_blocks_with_a_20_ms_floor() {
     let long = BufferPlan::new(Some(500));
     assert_eq!(long.effective_ms(), 498);
     assert_eq!(long.samples(), 15_936);
-}
 
-#[test]
-fn coalesced_notifications_refill_completed_buffers_in_submission_order() {
     let queue = completed_in_order(2, [true, false, true]);
     assert_eq!(queue.len(), 2);
     assert_eq!(queue.collect::<Vec<_>>(), [2, 0]);
@@ -20,15 +17,10 @@ fn coalesced_notifications_refill_completed_buffers_in_submission_order() {
     let blocked = completed_in_order(0, [false, true, false]);
     assert_eq!(blocked.len(), 0);
     assert_eq!(blocked.collect::<Vec<_>>(), Vec::<usize>::new());
-}
-
-#[test]
-fn underrun_is_one_full_completion_batch() {
+    // An underrun is one full batch.
     assert_eq!(completed_in_order(1, [true; 3]).len(), 3);
-}
 
-#[test]
-fn a_driver_owned_buffer_is_not_ready_even_if_its_done_bit_is_set() {
+    // A buffer that the driver still has is not ready, even if its done bit is set.
     let buffer = Buffer::new(4);
     assert!(!buffer.done());
     // This buffer was never given to WinMM. Simulate the driver updating its header.

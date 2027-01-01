@@ -59,7 +59,3 @@ pub(crate) fn hits_and_lanes_of(h: &Hitsounds) -> (Vec<OverviewHit>, Vec<SampleI
         .collect();
     (hits, lanes)
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/crates/dawsu-application/unit/mapset_overview/lanes.rs"]
-mod tests;

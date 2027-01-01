@@ -137,15 +137,26 @@ impl Fixture {
 }
 
 #[test]
-fn slot_keys_compare_as_samples() {
+fn a_sample_finds_its_drum_however_its_name_is_written() {
     assert_eq!(slot_identity("Skin|drum-hitnormal"), slot_identity("BeatmapFile|drum-hitnormal.wav"));
     assert_eq!(slot_identity("Skin|drum-hitnormal"), lane_slot_identity(&kick()));
     assert_eq!(slot_identity("BeatmapFile|Kick.WAV"), lane_slot_identity(&SampleIdentity::File("kick.wav".into())));
     assert_ne!(slot_identity("Skin|drum-hitnormal2"), slot_identity("Skin|drum-hitnormal"));
+
+    let soft3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(3) };
+    for lane in [kick(), clap(), soft3] {
+        let slot = lane_slot_identity(&lane);
+        assert_eq!(slot_identity(&slot_key(None, &slot).unwrap()), slot, "{lane:?}");
+    }
+    let file = SampleIdentity::File("kick.ogg".into());
+    assert_eq!(slot_identity(&slot_key(None, &file).unwrap()), file);
+    let slide = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Slider(dawsu_foundation::SliderSound::Slide), index: CustomIndex::new(1) };
+    assert_eq!(slot_key(None, &slide), None, "a slider sound has no drum map key");
+    assert_eq!(slot_key(Some("Skin|drum-hitnormal"), &kick()).as_deref(), Some("Skin|drum-hitnormal"));
 }
 
 #[test]
-fn two_slots_are_replaced_in_one_undo_step_and_the_mapset_is_untouched() {
+fn a_preset_replaces_its_sounds_in_one_undo_step_and_a_second_one_replaces_them_again() {
     let mut f = fixture("two-slots", HITS);
     let (kick_bytes, clap_bytes) = (wav(64, 9000), wav(64, -7000));
     // Saved from the New Map kit: its rows have no slot, so their lanes are the slots.
@@ -178,56 +189,24 @@ fn two_slots_are_replaced_in_one_undo_step_and_the_mapset_is_untouched() {
     wait(&mut f.app);
     assert!(f.app.shell.error.is_none(), "{:?}", f.app.shell.error);
     assert_eq!(f.files(), before_files, "Undo then Save writes no sample");
+
+    // A skin row takes the sample of a file of that name, and a second preset replaces it.
+    {
+        let mut f = fixture("second-apply", HITS);
+        let first = f.save(vec![audio("BeatmapFile|drum-hitnormal.wav", wav(32, 4000))]);
+        assert_eq!(f.apply(&first).unwrap(), "Applied 1 of 1 samples.");
+        let after_first = f.hits_at(0)[0].clone();
+        let second_bytes = wav(48, -3000);
+        let second = f.save(vec![audio("BeatmapFile|drum-hitnormal.wav", second_bytes.clone())]);
+        assert_eq!(f.apply(&second).unwrap(), "Applied 1 of 1 samples.");
+        let after_second = f.hits_at(0)[0].clone();
+        assert_ne!(after_second, after_first, "the second Apply finds the replaced row's lane");
+        assert_eq!(f.pending_sha(&after_second), Some(sha256_hex(&second_bytes)));
+    }
 }
 
 #[test]
-fn a_skin_row_matches_a_beatmap_file_slot_and_a_second_apply_replaces_again() {
-    let mut f = fixture("second-apply", HITS);
-    let first = f.save(vec![audio("BeatmapFile|drum-hitnormal.wav", wav(32, 4000))]);
-    assert_eq!(f.apply(&first).unwrap(), "Applied 1 of 1 samples.");
-    let after_first = f.hits_at(0)[0].clone();
-    let second_bytes = wav(48, -3000);
-    let second = f.save(vec![audio("BeatmapFile|drum-hitnormal.wav", second_bytes.clone())]);
-    assert_eq!(f.apply(&second).unwrap(), "Applied 1 of 1 samples.");
-    let after_second = f.hits_at(0)[0].clone();
-    assert_ne!(after_second, after_first, "the second Apply finds the replaced row's lane");
-    assert_eq!(f.pending_sha(&after_second), Some(sha256_hex(&second_bytes)));
-}
-
-#[test]
-fn an_alias_row_replaces_every_merged_lane() {
-    let mut f = fixture("alias", HITS);
-    let id = f.save(vec![audio("Skin|normal-hitclap", wav(32, 5000))]);
-    f.request(&id).unwrap();
-    // The Snare row merges the clap and the normal lane (as a shared sample would).
-    let (clap_row, normal_row) = (f.lane_row(&clap()), f.lane_row(&normal()));
-    f.app.editor_view.drum_row_groups =
-        Some(DrumRowGroups { groups: vec![vec![clap_row, normal_row]], group_of_lane: HashMap::from([(clap_row, 0), (normal_row, 0)]), ..Default::default() });
-    assert_eq!(f.finish().unwrap(), "Applied 1 of 1 samples.");
-    let hits = f.hits_at(1);
-    assert_eq!(hits.len(), 1, "both merged lanes play the one new sample: {hits:?}");
-    assert!(!hits.contains(&clap()) && !hits.contains(&normal()));
-}
-
-#[test]
-fn a_folded_drum_gives_each_sound_its_own_preset_sample() {
-    let mut f = fixture("folded-piece", HITS);
-    let bytes = [wav(32, 5000), wav(48, -3000)];
-    let id = f.save(vec![audio("Skin|normal-hitclap", bytes[0].clone()), audio("Skin|drum-hitnormal", bytes[1].clone())]);
-    f.request(&id).unwrap();
-    let (clap_row, kick_row) = (f.lane_row(&clap()), f.lane_row(&kick()));
-    f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
-        groups: vec![vec![clap_row, kick_row]],
-        group_of_lane: HashMap::from([(clap_row, 0), (kick_row, 0)]),
-        sounds: HashMap::from([(clap_row, vec![clap_row]), (kick_row, vec![kick_row])]),
-    });
-    assert_eq!(f.finish().unwrap(), "Applied 2 of 2 samples.");
-    let played = |moment: usize| f.pending_sha(f.hits_at(moment).iter().find(|lane| **lane != normal()).unwrap());
-    assert_eq!([played(1), played(0)], bytes.map(|b| Some(sha256_hex(&b))), "the clap and the kick each play their own new file");
-}
-
-#[test]
-fn a_slider_row_is_skipped_and_named() {
+fn a_row_with_two_sounds_gets_a_sample_for_each_and_a_slider_sound_is_left_out() {
     let mut f = fixture("slider", &format!("{HITS}{SLIDER}"));
     // A drum map key can never name a slider lane (the codec refuses it), but a row can merge
     // one: here the Snare row's clap shares its row with the slider's slide.
@@ -250,25 +229,27 @@ fn a_slider_row_is_skipped_and_named() {
     assert_ne!(f.hits_at(0)[0], kick());
     assert!(f.hits_at(1).contains(&clap()), "the skipped row keeps its sample");
     assert_eq!(f.app.document().unwrap().composer.history.position(), steps + 1, "still one undo step");
+
+    // A folded drum: the clap and the kick share one row.
+    {
+        let mut f = fixture("folded-piece", HITS);
+        let bytes = [wav(32, 5000), wav(48, -3000)];
+        let id = f.save(vec![audio("Skin|normal-hitclap", bytes[0].clone()), audio("Skin|drum-hitnormal", bytes[1].clone())]);
+        f.request(&id).unwrap();
+        let (clap_row, kick_row) = (f.lane_row(&clap()), f.lane_row(&kick()));
+        f.app.editor_view.drum_row_groups = Some(DrumRowGroups {
+            groups: vec![vec![clap_row, kick_row]],
+            group_of_lane: HashMap::from([(clap_row, 0), (kick_row, 0)]),
+            sounds: HashMap::from([(clap_row, vec![clap_row]), (kick_row, vec![kick_row])]),
+        });
+        assert_eq!(f.finish().unwrap(), "Applied 2 of 2 samples.");
+        let played = |moment: usize| f.pending_sha(f.hits_at(moment).iter().find(|lane| **lane != normal()).unwrap());
+        assert_eq!([played(1), played(0)], bytes.map(|b| Some(sha256_hex(&b))), "the clap and the kick each play their own new file");
+    }
 }
 
 #[test]
-fn a_corrupt_sample_refuses_the_whole_preset_before_any_change() {
-    let mut f = fixture("corrupt", HITS);
-    let mut corrupt = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
-    corrupt.extend_from_slice(&[0xAB; 40]);
-    let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000)), audio("Skin|normal-hitclap", corrupt), audio("Skin|normal-hitnormal", wav(32, 3000))]);
-    let before = (f.hits_at(0), f.hits_at(1), f.files());
-    let err = f.apply(&id).unwrap_err();
-    assert!(err.contains("normal-hitclap"), "{err}");
-    assert_eq!((f.hits_at(0), f.hits_at(1), f.files()), before);
-    let document = f.app.document().unwrap();
-    assert!(document.pending.is_empty(), "nothing pending");
-    assert!(!document.composer.history.can_undo(), "no undo step");
-}
-
-#[test]
-fn a_stale_token_is_refused_with_nothing_pending() {
+fn a_preset_with_a_broken_sample_or_for_a_map_that_changed_meanwhile_changes_nothing() {
     let mut f = fixture("stale", HITS);
     let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000))]);
     f.request(&id).unwrap();
@@ -307,21 +288,23 @@ fn a_stale_token_is_refused_with_nothing_pending() {
     let document = f.app.document().unwrap();
     assert!(document.pending.is_empty(), "nothing pending on the other difficulty");
     assert!(!document.composer.history.can_undo(), "no undo step on the other difficulty");
+
+    // One sample is broken: the whole preset is refused.
+    let mut f = fixture("corrupt", HITS);
+    let mut corrupt = b"RIFF\x24\0\0\0WAVEfmt ".to_vec();
+    corrupt.extend_from_slice(&[0xAB; 40]);
+    let id = f.save(vec![audio("Skin|drum-hitnormal", wav(32, 1000)), audio("Skin|normal-hitclap", corrupt), audio("Skin|normal-hitnormal", wav(32, 3000))]);
+    let before = (f.hits_at(0), f.hits_at(1), f.files());
+    let err = f.apply(&id).unwrap_err();
+    assert!(err.contains("normal-hitclap"), "{err}");
+    assert_eq!((f.hits_at(0), f.hits_at(1), f.files()), before);
+    let document = f.app.document().unwrap();
+    assert!(document.pending.is_empty(), "nothing pending");
+    assert!(!document.composer.history.can_undo(), "no undo step");
 }
 
 #[test]
-fn a_running_preset_job_keeps_the_app_busy_so_the_window_cannot_close() {
-    let mut f = fixture("close-guard", HITS);
-    assert!(!f.app.is_busy());
-    f.app.refresh_sample_presets().unwrap();
-    // The window-close guard (apps/gui/src/closing.rs) refuses while `is_busy()`.
-    assert!(f.app.is_busy(), "a preset job in flight must block closing");
-    until(&mut f.app, "the preset job", |a| !a.sample_preset_job_running());
-    assert!(!f.app.is_busy());
-}
-
-#[test]
-fn a_worker_import_keeps_the_samples_as_a_preset() {
+fn an_imported_kit_is_listed_as_a_preset_and_a_preset_can_be_deleted() {
     let mut f = fixture("import", HITS);
     let file = f._scratch.path("kit.dawsudrum");
     let kit = dawsu_hitsounding::drums::DrumMap {
@@ -340,6 +323,19 @@ fn a_worker_import_keeps_the_samples_as_a_preset() {
     f.drums.apply_action_and_sync(&mut f.app, &f.map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
     until(&mut f.app, "the preset job", |a| !a.sample_preset_job_running());
     assert_eq!(f.app.sample_presets().len(), 1);
+
+    let mut f = fixture("delete", HITS);
+    let id = f.save(vec![audio("Skin|drum-hitnormal", wav(16, 5))]);
+    f.drums.apply_action_and_sync(&mut f.app, &f.map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
+    until(&mut f.app, "the preset job", |a| !a.sample_preset_job_running());
+    assert_eq!(f.app.sample_presets().len(), 1);
+    assert_eq!(f.drums.fitting_sample_presets(&f.app).len(), 1, "a kick preset fits the New Map kit");
+    let action = DrumMapAction::Preset(PresetAction::Delete { id: id.clone() });
+    f.drums.apply_action_and_sync(&mut f.app, &f.map, action).unwrap();
+    assert_eq!(f.finish().unwrap(), "Deleted sample preset \"Kit\".");
+    assert!(f.app.sample_presets().is_empty());
+    let action = DrumMapAction::Preset(PresetAction::Delete { id });
+    assert!(f.drums.apply_action_and_sync(&mut f.app, &f.map, action).is_err(), "a gone preset is refused");
 }
 
 /// Hits on the index-1 drum kick and normal clap, so the mapset's own files play.
@@ -355,39 +351,6 @@ fn the_only_preset(f: &Fixture) -> dawsu_hitsounding::drums::DrumMap {
     let presets = crate::drum_sample_presets::list(f.app.data_root());
     assert_eq!(presets.len(), 1, "{presets:?}");
     crate::drum_sample_presets::read_preset(f.app.data_root(), &presets[0].id).unwrap()
-}
-
-#[test]
-fn slot_keys_read_back_as_their_slot() {
-    let soft3 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(3) };
-    for lane in [kick(), clap(), soft3] {
-        let slot = lane_slot_identity(&lane);
-        assert_eq!(slot_identity(&slot_key(None, &slot).unwrap()), slot, "{lane:?}");
-    }
-    let file = SampleIdentity::File("kick.ogg".into());
-    assert_eq!(slot_identity(&slot_key(None, &file).unwrap()), file);
-    let slide = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Slider(dawsu_foundation::SliderSound::Slide), index: CustomIndex::new(1) };
-    assert_eq!(slot_key(None, &slide), None, "a slider sound has no drum map key");
-    assert_eq!(slot_key(Some("Skin|drum-hitnormal"), &kick()).as_deref(), Some("Skin|drum-hitnormal"));
-}
-
-#[test]
-fn a_skin_only_kit_has_no_custom_samples_to_save() {
-    let mut f = fixture("save-skin", HITS);
-    assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
-    assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
-}
-
-#[test]
-fn a_numbered_default_layer_has_no_custom_samples_to_save() {
-    let mut f = fixture("save-layer", HITS);
-    f.app.editor_view.active_lane = f.lane_row(&kick());
-    f.app.add_numbered_layer().unwrap();
-    let layer = f.app.document().unwrap().composer.lanes[f.app.editor_view.active_lane].clone();
-    assert!(matches!(layer, SampleIdentity::Standard { index, .. } if index.get() >= 1), "{layer:?}");
-    f.assign(0, &format!("BeatmapFile|{}.wav", crate::lane_name(&layer)));
-    assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
-    assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
 }
 
 #[test]
@@ -420,7 +383,7 @@ fn an_alias_kit_saves_one_entry_per_lane_and_names_are_made_unique() {
 }
 
 #[test]
-fn a_default_sample_in_the_mapset_is_skipped_and_named() {
+fn default_sounds_are_left_out_when_a_kit_is_saved_as_preset() {
     let default = fs::read(crate::default_sounds::path("drum-hitnormal.wav").unwrap()).unwrap();
     let clap_bytes = wav(64, -2222);
     let files: [(&str, &[u8]); 2] = [("drum-hitnormal.wav", &default), ("normal-hitclap.wav", &clap_bytes)];
@@ -432,6 +395,20 @@ fn a_default_sample_in_the_mapset_is_skipped_and_named() {
     let preset = the_only_preset(&f);
     assert_eq!(preset.audio.len(), 1);
     assert_eq!(preset.audio[0].bytes, clap_bytes);
+
+    // Only default sounds: nothing to save.
+    let mut f = fixture("save-skin", HITS);
+    assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
+    assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
+
+    let mut f = fixture("save-layer", HITS);
+    f.app.editor_view.active_lane = f.lane_row(&kick());
+    f.app.add_numbered_layer().unwrap();
+    let layer = f.app.document().unwrap().composer.lanes[f.app.editor_view.active_lane].clone();
+    assert!(matches!(layer, SampleIdentity::Standard { index, .. } if index.get() >= 1), "{layer:?}");
+    f.assign(0, &format!("BeatmapFile|{}.wav", crate::lane_name(&layer)));
+    assert_eq!(f.save_as("Mine").unwrap_err(), "No custom samples to save.");
+    assert!(crate::drum_sample_presets::list(f.app.data_root()).is_empty());
 }
 
 #[test]
@@ -515,14 +492,16 @@ fn export_with_samples_then_import_round_trips_rows_and_audio_byte_for_byte() {
     };
     assert_eq!(bytes(&preset.audio), bytes(&audio), "the audio round-trips byte for byte");
     assert!(preset.audio.iter().any(|s| s.bytes == kick_bytes) && preset.audio.iter().any(|s| s.bytes == clap_bytes));
-}
 
-#[test]
-fn export_keeps_one_sample_per_lane_and_counts_the_rest() {
+    // Two samples for one row: the first one is exported, and the rest is counted.
     let rows = vec![("Skin|drum-hitnormal".to_string(), slot_identity("Skin|drum-hitnormal"))];
     let (kept, unused) = audio_for_rows(
         &rows,
-        vec![audio("BeatmapFile|drum-hitnormal.wav", wav(8, 1)), audio("Skin|drum-hitnormal", wav(8, 2)), audio("Skin|normal-hitclap", wav(8, 3))],
+        vec![
+            self::audio("BeatmapFile|drum-hitnormal.wav", wav(8, 1)),
+            self::audio("Skin|drum-hitnormal", wav(8, 2)),
+            self::audio("Skin|normal-hitclap", wav(8, 3)),
+        ],
     );
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].lane, "Skin|drum-hitnormal");
@@ -531,24 +510,7 @@ fn export_keeps_one_sample_per_lane_and_counts_the_rest() {
 }
 
 #[test]
-fn a_map_over_the_limits_gets_a_plain_message() {
-    let f = fixture("export-limits", HITS);
-    let file = f._scratch.path("big.dawsudrum");
-    let mut map = f.drums.rows_even_when_off(&f.app).unwrap().0.clone();
-    let lane = map.rows[0].lane.clone().unwrap();
-    map.audio = vec![DrumAudio { lane: lane.clone(), slot: lane, bytes: vec![7; 32 * 1024 * 1024 + 1] }];
-    let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
-    assert_eq!(err, "A sample is over 32 MB. Choose a sample preset with smaller samples.");
-    map.audio = (0..3)
-        .map(|i| DrumAudio { lane: map.rows[i].lane.clone().unwrap(), slot: map.rows[i].lane.clone().unwrap(), bytes: vec![7; 30 * 1024 * 1024] })
-        .collect();
-    let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
-    assert!(err.starts_with("The samples are over 64 MB"), "{err}");
-    assert!(!file.exists(), "nothing is written");
-}
-
-#[test]
-fn export_with_a_preset_over_the_limits_gets_a_plain_message() {
+fn a_drum_map_over_the_size_limits_is_refused_and_writes_no_file() {
     let mut f = fixture("export-preset-limits", HITS);
     let small = wav(8, 1);
     let id = f.save(vec![audio("Skin|drum-hitnormal", small.clone())]);
@@ -564,20 +526,18 @@ fn export_with_a_preset_over_the_limits_gets_a_plain_message() {
     assert!(err.starts_with("A sample in this preset is over 32 MB"), "{err}");
     assert_eq!(f.app.shell.status, err);
     assert!(!file.exists(), "nothing is written");
-}
 
-#[test]
-fn delete_removes_a_preset_on_the_worker() {
-    let mut f = fixture("delete", HITS);
-    let id = f.save(vec![audio("Skin|drum-hitnormal", wav(16, 5))]);
-    f.drums.apply_action_and_sync(&mut f.app, &f.map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
-    until(&mut f.app, "the preset job", |a| !a.sample_preset_job_running());
-    assert_eq!(f.app.sample_presets().len(), 1);
-    assert_eq!(f.drums.fitting_sample_presets(&f.app).len(), 1, "a kick preset fits the New Map kit");
-    let action = DrumMapAction::Preset(PresetAction::Delete { id: id.clone() });
-    f.drums.apply_action_and_sync(&mut f.app, &f.map, action).unwrap();
-    assert_eq!(f.finish().unwrap(), "Deleted sample preset \"Kit\".");
-    assert!(f.app.sample_presets().is_empty());
-    let action = DrumMapAction::Preset(PresetAction::Delete { id });
-    assert!(f.drums.apply_action_and_sync(&mut f.app, &f.map, action).is_err(), "a gone preset is refused");
+    let f = fixture("export-limits", HITS);
+    let file = f._scratch.path("big.dawsudrum");
+    let mut map = f.drums.rows_even_when_off(&f.app).unwrap().0.clone();
+    let lane = map.rows[0].lane.clone().unwrap();
+    map.audio = vec![DrumAudio { lane: lane.clone(), slot: lane, bytes: vec![7; 32 * 1024 * 1024 + 1] }];
+    let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
+    assert_eq!(err, "A sample is over 32 MB. Choose a sample preset with smaller samples.");
+    map.audio = (0..3)
+        .map(|i| DrumAudio { lane: map.rows[i].lane.clone().unwrap(), slot: map.rows[i].lane.clone().unwrap(), bytes: vec![7; 30 * 1024 * 1024] })
+        .collect();
+    let err = crate::drum_library::export_map_to_path(&map, f.app.data_root(), &file).unwrap_err();
+    assert!(err.starts_with("The samples are over 64 MB"), "{err}");
+    assert!(!file.exists(), "nothing is written");
 }

@@ -265,23 +265,12 @@ fn every_mix_follows(name: &str, hs: bool, change: impl Fn(&Set, &mut Applicatio
 }
 
 #[test]
-fn a_louder_snare_is_in_every_saved_mix_of_a_gameplay_difficulty() {
-    every_mix_follows("remix-louder", false, |_, app| louder(app), &expected(SIX_DB, 0.0));
-}
-
-#[test]
-fn a_louder_snare_is_in_every_saved_mix_of_a_hitsound_difficulty() {
-    every_mix_follows("remix-louder-hs", true, |_, app| louder(app), &expected(SIX_DB, 0.0));
-}
-
-#[test]
-fn a_replaced_snare_is_in_every_saved_mix_of_a_gameplay_difficulty() {
-    every_mix_follows("remix-replaced", false, replaced, &expected(0.0, 1.0));
-}
-
-#[test]
-fn a_replaced_snare_is_in_every_saved_mix_of_a_hitsound_difficulty() {
-    every_mix_follows("remix-replaced-hs", true, replaced, &expected(0.0, 1.0));
+fn a_louder_or_replaced_snare_is_in_every_saved_mix() {
+    for hs in [false, true] {
+        println!("hitsound difficulty {hs}");
+        every_mix_follows("remix-louder", hs, |_, app| louder(app), &expected(SIX_DB, 0.0));
+        every_mix_follows("remix-replaced", hs, replaced, &expected(0.0, 1.0));
+    }
 }
 
 /// Louder twice in one session: the first version stays for Undo until the map closes, then goes.
@@ -384,10 +373,8 @@ fn exported_mixes_follow(name: &str, hs: bool) {
 
 #[test]
 fn an_export_re_makes_the_mixes_of_the_chosen_difficulty() {
-    exported_mixes_follow("remix-export", false);
-}
-
-#[test]
-fn an_export_from_a_hitsound_difficulty_re_makes_the_mixes_of_the_chosen_difficulty() {
-    exported_mixes_follow("remix-export-hs", true);
+    for hs in [false, true] {
+        println!("from a hitsound difficulty {hs}");
+        exported_mixes_follow("remix-export", hs);
+    }
 }

@@ -38,7 +38,7 @@ fn compile_ok(file: &OsuFile, hits: &Hitsounds, placement: Placement) -> OsuFile
 }
 
 #[test]
-fn valid_compiled_osu_passes_verification() {
+fn a_saved_map_passes_its_check_and_a_file_that_is_no_map_fails() {
     let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
     let mut hits = decompile_ok(&base, &[]);
     hits.add_hit(MomentId(0), skin(SampleSet::Soft, Hitsound::Clap));
@@ -47,15 +47,20 @@ fn valid_compiled_osu_passes_verification() {
     hits.set_body_whistle(0, true);
     let compiled = compile_ok(&base, &hits, Placement::GreenLines);
     assert_eq!(verify_compiled_osu(&compiled.to_bytes(), &hits, &[]), Ok(()));
-}
 
-#[test]
-fn valid_edit_below_five_percent_respects_saved_volume_floor() {
+    // 2% is saved as 5%.
     let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
     let mut hits = decompile_ok(&base, &[]);
     hits.set_volume(MomentId(0), 2);
     let compiled = compile_ok(&base, &hits, Placement::GreenLines);
     assert_eq!(verify_compiled_osu(&compiled.to_bytes(), &hits, &[]), Ok(()));
+
+    // No osu! file at all.
+    let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
+    let hits = decompile_ok(&base, &[]);
+    let err = verify_compiled_osu(b"not an osu file", &hits, &[]).unwrap_err();
+    assert_eq!(err.time_ms, None);
+    assert!(err.to_string().contains("format header"));
 }
 
 #[test]
@@ -96,15 +101,6 @@ fn tampered_volume_is_caught_with_timestamp() {
 }
 
 #[test]
-fn missing_osu_header_is_caught() {
-    let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
-    let hits = decompile_ok(&base, &[]);
-    let err = verify_compiled_osu(b"not an osu file", &hits, &[]).unwrap_err();
-    assert_eq!(err.time_ms, None);
-    assert!(err.to_string().contains("format header"));
-}
-
-#[test]
 fn envelope_preservation_accepts_scaled_volumes_and_untouched_low_object_volume() {
     let raw = "\
 osu file format v14\r\n\
@@ -123,21 +119,6 @@ osu file format v14\r\n\
     assert!(changed > 0);
     let post_hits = decompile_ok(&post_file, &[]);
     assert_eq!(verify_envelope_preserved(&pre_hits, &post_hits), Ok(()));
-}
-
-#[test]
-fn envelope_preservation_catches_changed_sample_with_timestamp() {
-    let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
-    let mut pre_hits = decompile_ok(&base, &[]);
-    pre_hits.add_hit(MomentId(0), skin(SampleSet::Normal, Hitsound::Clap));
-    let mut post_hits = pre_hits.clone();
-    post_hits.remove_hit(MomentId(0), &skin(SampleSet::Normal, Hitsound::Clap));
-    post_hits.add_hit(MomentId(0), skin(SampleSet::Normal, Hitsound::Finish));
-
-    let err = verify_envelope_preserved(&pre_hits, &post_hits).unwrap_err();
-    assert_eq!(err.time_ms, Some(1000.0));
-    assert!(err.detail.contains("normal-hitclap"));
-    assert!(err.detail.contains("normal-hitfinish"));
 }
 
 #[test]
@@ -177,4 +158,17 @@ osu file format v14\r\n\
     let post_slider = decompile_ok(&OsuFile::read(raw_slider_mut.as_bytes().to_vec()).file, &[]);
     let sim_err = verify_envelope_preserved(&pre_slider, &post_slider).unwrap_err();
     assert_eq!(sim_err.time_ms, Some(1000.0));
+
+    // Another sample alone.
+    let base = OsuFile::read(SAMPLE_MAP.as_bytes().to_vec()).file;
+    let mut pre_hits = decompile_ok(&base, &[]);
+    pre_hits.add_hit(MomentId(0), skin(SampleSet::Normal, Hitsound::Clap));
+    let mut post_hits = pre_hits.clone();
+    post_hits.remove_hit(MomentId(0), &skin(SampleSet::Normal, Hitsound::Clap));
+    post_hits.add_hit(MomentId(0), skin(SampleSet::Normal, Hitsound::Finish));
+
+    let err = verify_envelope_preserved(&pre_hits, &post_hits).unwrap_err();
+    assert_eq!(err.time_ms, Some(1000.0));
+    assert!(err.detail.contains("normal-hitclap"));
+    assert!(err.detail.contains("normal-hitfinish"));
 }

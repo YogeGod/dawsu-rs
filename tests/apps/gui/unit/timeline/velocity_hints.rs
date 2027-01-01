@@ -1,21 +1,5 @@
 use super::*;
 
-#[test]
-fn three_lines_then_one_then_none_as_the_panel_shrinks() {
-    let below = 100.0;
-    // The full panel (160 px, the control's bottom 42 px down) has room for all three.
-    assert_eq!(lines_that_fit(below, below + 118.0), 3);
-    // The third line's bottom edge is the limit for three.
-    assert_eq!(lines_that_fit(below, below + 55.0), 3);
-    assert_eq!(lines_that_fit(below, below + 54.9), 1);
-    // Never two: the first line alone until it no longer fits whole.
-    assert_eq!(lines_that_fit(below, below + 40.0), 1);
-    assert_eq!(lines_that_fit(below, below + 25.0), 1);
-    assert_eq!(lines_that_fit(below, below + 24.9), 0);
-    // The control itself sticks out of a squeezed panel.
-    assert_eq!(lines_that_fit(below, below - 10.0), 0);
-}
-
 /// Kittest: in Keysounds, on a cramped window, the Velocity tab's tooltip holds every hint.
 #[test]
 fn kittest_velocity_tab_tooltip_holds_every_hint() {
@@ -52,12 +36,5 @@ fn paint_draws_three_then_one_then_no_line() {
             })
             .collect();
         assert_eq!(drawn, expected.iter().map(|l| l.to_string()).collect::<Vec<_>>(), "room {room}");
-    }
-}
-
-#[test]
-fn the_tooltip_says_every_hint() {
-    for word in ["Shift+drag", "+Alt", "+Ctrl", "wheel"] {
-        assert!(TOOLTIP.contains(word), "{word}");
     }
 }

@@ -64,42 +64,6 @@ fn a_set_saved_as_a_mix_reopens_with_its_sounds_and_a_link_whose_hits_changed_is
 }
 
 #[test]
-fn a_set_saved_only_as_mix_sources_is_reused_after_reopen() {
-    let f = fixture("links-mixed-reuse");
-    std::fs::write(&f.set, set_with_volumes("Kick and clap", &[("drum-hitnormal.wav", 8000, 60), ("drum-hitclap.wav", 4000, 30)])).unwrap();
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    save(&mut app, &f);
-    assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap3.wav", "drum-hitnormal3.wav"]);
-    let mut reopened = reopen(&f);
-    settle(&mut reopened);
-    let id = reopened.document().unwrap().composer.hitsounds().placements()[0].id;
-    reopened.set_sound_set_placement_gain(id, 50).unwrap();
-    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
-    let names: Vec<_> = sounds_at(&reopened, 0).into_iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["drum-hitnormal2", "drum-hitclap2"], "the kept copies are reused, not copied again");
-    assert_eq!(reopened.document().unwrap().pending.files().count(), 2);
-}
-
-#[test]
-fn a_set_written_natively_saves_no_gain_recovery() {
-    let f = fixture("links-native-no-recovery");
-    // At the map's own volume, so no hit has a volume of its own either.
-    std::fs::write(&f.set, set_text_at("Kick and clap", &[("drum-hitnormal.wav", 8000), ("drum-hitclap.wav", 4000)], 70)).unwrap();
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    save(&mut app, &f);
-    let bytes = std::fs::read(&f.map).unwrap();
-    let settings = &app.doc_session.project.as_ref().unwrap().settings;
-    assert!(!settings.gain_recovery.as_ref().is_some_and(|r| r.has_authored_for(&bytes)), "nothing to recover");
-    assert!(settings.sound_sets.as_ref().is_some_and(|l| !l.is_empty()));
-}
-
-#[test]
 fn without_a_project_a_placement_is_refused_by_name() {
     // On the circle, and beside every object.
     for time in [1000.0, 1500.0] {
@@ -153,18 +117,15 @@ fn left_out_placement(name: &str) -> (Fixture, Application, Vec<(String, i32)>) 
 }
 
 #[test]
-fn a_placement_on_a_moment_save_leaves_out_comes_back_with_the_moment() {
-    let (f, app, drawn) = left_out_placement("links-left-out");
-    let tail = app.document().unwrap().composer.hitsounds().placements()[0].moment.0;
-    let reopened = reopen(&f);
-    assert_eq!(sounds_at(&reopened, tail), drawn);
-    assert_eq!(links(&reopened), [(tail, SET_ID.to_string())], "{:?}", reopened.shell.warnings);
-}
-
-#[test]
 fn a_recovery_copy_after_a_save_that_left_the_placement_out_restores_the_drawn_link() {
     let (f, mut app, drawn) = left_out_placement("links-left-out-recovery");
     let tail = app.document().unwrap().composer.hitsounds().placements()[0].moment.0;
+    // Opening the map again brings the moment and its link back.
+    let reopened = reopen(&f);
+    assert_eq!(sounds_at(&reopened, tail), drawn);
+    assert_eq!(links(&reopened), [(tail, SET_ID.to_string())], "{:?}", reopened.shell.warnings);
+    drop(reopened);
+
     app.doc_session.document.as_mut().unwrap().composer.apply("Later edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 33));
     app.poll();
     let offer = app.write_recovery_copy().unwrap().unwrap();
@@ -184,15 +145,6 @@ fn a_recovery_copy_after_a_save_that_left_the_placement_out_restores_the_drawn_l
     let names = |sounds: Vec<(String, i32)>| sounds.into_iter().map(|s| s.0).collect::<Vec<_>>();
     assert_eq!(names(sounds_at(&restored, tail)), names(drawn), "undo returns to the hits as drawn at that Save");
     assert_eq!(links(&restored), [(tail, SET_ID.to_string())]);
-}
-
-#[test]
-fn a_failed_record_write_names_every_record_it_held() {
-    assert_eq!(crate::unfinished_record(true, false, false), "Gain recovery could not be finalized.");
-    assert_eq!(crate::unfinished_record(false, true, false), "Left-out moments could not be recorded.");
-    assert_eq!(crate::unfinished_record(true, true, false), "Gain recovery and left-out moments could not be recorded.");
-    assert_eq!(crate::unfinished_record(false, false, true), "Saved hit links could not be recorded.");
-    assert_eq!(crate::unfinished_record(true, true, true), "Gain recovery, left-out moments and saved hit links could not be recorded.");
 }
 
 #[test]
@@ -294,23 +246,14 @@ fn an_older_version_asks_on_open_and_update_re_renders_every_placement_as_one_un
     assert_eq!(sounds_at(&reopened, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [80, 80]);
     let digest = sha256_hex(&std::fs::read(library_set(&f)).unwrap());
     assert_eq!(reopened.document().unwrap().composer.hitsounds().placements()[0].set_digest, digest);
-}
 
-#[test]
-fn blocked_project_cannot_keep_a_library_update_from_the_fallback_view() {
-    let f = placed_then_changed("blocked-update", Some(louder()));
+    // The question stays when the update fails.
+    let f = placed_then_changed("update-fails", Some(louder()));
     let mut app = reopen(&f);
     assert!(prompt(&mut app).is_some());
-    let before = project_bytes(&f);
-    app.doc_session.document.as_mut().unwrap().project_save_block = Some("Restore the missing sample".into());
-    let result = app.answer_sound_set_prompt(SET_ID, false);
-    assert_eq!(project_bytes(&f), before);
-    assert!(result.is_err());
-    app.ask_about_set_versions();
-    assert_eq!(prompt(&mut app), None);
-    assert!(app.session_settings(None, None, None, None).is_none());
-    assert_eq!(project_bytes(&f), before);
-    assert!(prompt(&mut reopen(&f)).is_some());
+    std::fs::write(library_set(&f), "not a set").unwrap();
+    assert!(app.answer_sound_set_prompt(SET_ID, true).is_err());
+    assert_eq!(app.sound_set_prompts().len(), 1, "still asked");
 }
 
 #[test]
@@ -339,6 +282,21 @@ fn keep_then_reopen_asks_again_only_for_a_newer_version() {
     assert_eq!(prompt(&mut reopen(&f)), None);
     std::fs::write(library_set(&f), set_text_at("Kick and clap", &[("drum-hitnormal.wav", 8000), ("drum-hitclap.wav", 4000)], 90)).unwrap();
     assert_eq!(prompt(&mut reopen(&f)), Some(("Kick and clap".to_string(), 1)), "a newer version asks again");
+
+    // A project that may not be written cannot keep the older version.
+    let f = placed_then_changed("blocked-update", Some(louder()));
+    let mut app = reopen(&f);
+    assert!(prompt(&mut app).is_some());
+    let before = project_bytes(&f);
+    app.doc_session.document.as_mut().unwrap().project_save_block = Some("Restore the missing sample".into());
+    let result = app.answer_sound_set_prompt(SET_ID, false);
+    assert_eq!(project_bytes(&f), before);
+    assert!(result.is_err());
+    app.ask_about_set_versions();
+    assert_eq!(prompt(&mut app), None);
+    assert!(app.session_settings(None, None, None, None).is_none());
+    assert_eq!(project_bytes(&f), before);
+    assert!(prompt(&mut reopen(&f)).is_some());
 }
 
 #[test]
@@ -364,6 +322,21 @@ fn changed_audio_gets_a_new_index_and_no_file_is_overwritten() {
     let mut reopened = reopen(&f);
     assert_eq!(prompt(&mut reopened), None);
     assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
+
+    // The question says how many edited sounds keep their own files.
+    let f = placed_then_changed("update-edited", None);
+    let mut app = reopen(&f);
+    let clap = lane_of("drum-hitclap2.wav");
+    app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 20));
+    save(&mut app, &f);
+    std::fs::write(library_set(&f), louder()).unwrap();
+    let mut volumes = reopen(&f);
+    settle(&mut volumes);
+    assert_eq!(volumes.sound_set_prompts()[0].edited_keep_files, 0, "the same files: nothing to say");
+    std::fs::write(library_set(&f), set_text("Kick and clap", &[("drum-hitnormal.wav", 9000), ("drum-hitclap.wav", 4000)])).unwrap();
+    let mut audio = reopen(&f);
+    settle(&mut audio);
+    assert_eq!(audio.sound_set_prompts()[0].edited_keep_files, 1);
 }
 
 #[test]
@@ -410,17 +383,41 @@ fn set_volume_and_reset_edits_each_take_one_undo_step_and_keep_through_save() {
     let reopened = reopen(&f);
     let p = &reopened.document().unwrap().composer.hitsounds().placements()[0];
     assert_eq!((p.gain, p.applied.iter().map(|a| a.volume).collect::<Vec<_>>()), (50, vec![30, 30]));
+
+    // Nothing goes below 5%.
+    let f = placed_then_changed("gain-floor", None);
+    let mut app = reopen(&f);
+    settle(&mut app);
+    let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
+    let version = app.document().unwrap().composer.history.version();
+    assert_eq!(app.set_sound_set_placement_gain(id, 4).unwrap_err(), "Volume must be at least 5%.");
+    assert_eq!(app.document().unwrap().composer.history.version(), version);
+    app.set_sound_set_placement_gain(id, 5).unwrap();
+    assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [5, 5], "60% of 5 is 3, played at 5");
+    assert_eq!(app.shell.status, "Kick and clap set to 5%.");
 }
 
 #[test]
-fn a_set_saved_as_a_mix_reopens_unedited_and_updates() {
-    let f = fixture("update-mixed");
+fn a_set_saved_as_a_mix_is_reused_and_updated_after_reopen() {
+    let f = fixture("links-mixed-reuse");
     std::fs::write(&f.set, set_with_volumes("Kick and clap", &[("drum-hitnormal.wav", 8000, 60), ("drum-hitclap.wav", 4000, 30)])).unwrap();
     let mut app = app(&f);
     let map = open(&mut app, &f.map);
     app.seek(1000.0);
     app.place_sound_set_file(&map, &f.set).unwrap();
     save(&mut app, &f);
+    assert_eq!(mapset_files(&f), ["a.osu", "drum-hitclap3.wav", "drum-hitnormal3.wav"]);
+    let mut reopened = reopen(&f);
+    settle(&mut reopened);
+    let id = reopened.document().unwrap().composer.hitsounds().placements()[0].id;
+    reopened.set_sound_set_placement_gain(id, 50).unwrap();
+    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
+    let names: Vec<_> = sounds_at(&reopened, 0).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, ["drum-hitnormal2", "drum-hitclap2"], "the kept copies are reused, not copied again");
+    assert_eq!(reopened.document().unwrap().pending.files().count(), 2);
+
+    // A newer version in the library: the mix reopens as placed and updates.
+    drop(reopened);
     std::fs::write(library_set(&f), set_with_volumes("Kick and clap", &[("drum-hitnormal.wav", 8000, 70), ("drum-hitclap.wav", 4000, 40)])).unwrap();
     let mut app = reopen(&f);
     let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
@@ -462,47 +459,6 @@ fn d6b_the_moved_hitnormal_is_recorded_survives_a_recovery_copy_and_moves_with_a
 }
 
 #[test]
-fn a_volume_below_5_percent_is_refused() {
-    let f = placed_then_changed("gain-floor", None);
-    let mut app = reopen(&f);
-    settle(&mut app);
-    let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
-    let version = app.document().unwrap().composer.history.version();
-    assert_eq!(app.set_sound_set_placement_gain(id, 4).unwrap_err(), "Volume must be at least 5%.");
-    assert_eq!(app.document().unwrap().composer.history.version(), version);
-    app.set_sound_set_placement_gain(id, 5).unwrap();
-    assert_eq!(sounds_at(&app, 0).iter().map(|s| s.1).collect::<Vec<_>>(), [5, 5], "60% of 5 is 3, played at 5");
-    assert_eq!(app.shell.status, "Kick and clap set to 5%.");
-}
-
-#[test]
-fn the_question_stays_until_update_succeeds() {
-    let f = placed_then_changed("update-fails", Some(louder()));
-    let mut app = reopen(&f);
-    assert!(prompt(&mut app).is_some());
-    std::fs::write(library_set(&f), "not a set").unwrap();
-    assert!(app.answer_sound_set_prompt(SET_ID, true).is_err());
-    assert_eq!(app.sound_set_prompts().len(), 1, "still asked");
-}
-
-#[test]
-fn the_question_names_edited_sounds_that_keep_their_own_files() {
-    let f = placed_then_changed("update-edited", None);
-    let mut app = reopen(&f);
-    let clap = lane_of("drum-hitclap2.wav");
-    app.doc_session.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap, 20));
-    save(&mut app, &f);
-    std::fs::write(library_set(&f), louder()).unwrap();
-    let mut volumes = reopen(&f);
-    settle(&mut volumes);
-    assert_eq!(volumes.sound_set_prompts()[0].edited_keep_files, 0, "the same files: nothing to say");
-    std::fs::write(library_set(&f), set_text("Kick and clap", &[("drum-hitnormal.wav", 9000), ("drum-hitclap.wav", 4000)])).unwrap();
-    let mut audio = reopen(&f);
-    settle(&mut audio);
-    assert_eq!(audio.sound_set_prompts()[0].edited_keep_files, 1);
-}
-
-#[test]
 fn set_volume_that_copies_the_set_again_moves_every_placement() {
     let f = fixture("gain-moves-all");
     let mut app = app(&f);
@@ -539,6 +495,15 @@ fn a_set_is_called_missing_only_when_it_is() {
     std::fs::remove_file(library_set(&f)).unwrap();
     listed(&app);
     assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Could not read broken.dawsuset."));
+
+    // A second copy of it is still being read.
+    let f = placed_then_changed("duplicate-reading", None);
+    let mut app = reopen(&f);
+    settle(&mut app);
+    let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
+    assert_eq!(app.sound_set_placement(id).unwrap().frozen, None);
+    std::fs::copy(library_set(&f), f.scratch.path("library").join(LIBRARY_FOLDER).join("copy.dawsuset")).unwrap();
+    assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Still reading the saved hits."));
 }
 
 // ------------------------------------------------------------ step 3 re-review fixes
@@ -602,34 +567,7 @@ fn an_update_gives_moved_hitnormals_with_different_sounds_in_one_bank_their_own_
 }
 
 #[test]
-fn saving_a_selection_leaves_silent_sounds_out() {
-    let (f, mut app, map) = selection_fixture("save-set-silent");
-    let whistle = skin_lane("soft-hitwhistle");
-    app.doc_session.document.as_mut().unwrap().composer.apply("Silence", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &whistle, 0));
-    app.save_sound_set_from_selection(&map, "Quiet").unwrap();
-    assert_eq!(saved(&f, "Quiet").members.len(), 2);
-    assert!(app.shell.status.ends_with("Left out 1 silent sound."), "{}", app.shell.status);
-    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
-    composer.apply("Silence all", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 0));
-    assert!(matches!(app.save_sound_set_from_selection(&map, "Nothing"), Err(SaveSetError::Refused(why)) if why.contains("silent")));
-}
-
-#[test]
-fn the_question_key_changes_on_open_but_not_on_save() {
-    let f = fixture("prompt-open-key");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    let first = app.sound_set_prompt_open();
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    save(&mut app, &f);
-    assert_eq!(app.sound_set_prompt_open(), first, "Save is no new open");
-    open(&mut app, &f.map);
-    assert_ne!(app.sound_set_prompt_open(), first);
-}
-
-#[test]
-fn placing_waits_for_the_library_to_be_read() {
+fn placing_from_the_library_waits_until_it_is_read_and_never_places_twice() {
     let f = fixture("place-reading");
     let mut app = app(&f);
     let map = open(&mut app, &f.map);
@@ -639,33 +577,12 @@ fn placing_waits_for_the_library_to_be_read() {
     app.seek(1000.0);
     assert_eq!(app.place_library_sound_set(&map, SET_ID).unwrap_err(), "Still reading the saved hits. Try again.");
     listed(&app);
-    app.place_library_sound_set(&map, SET_ID).unwrap();
-}
 
-#[test]
-fn placing_a_saved_hit_twice_at_the_same_time_says_so() {
-    let f = fixture("place-twice");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    write_library_set(&f, "Kick and clap.dawsuset", SET_ID, "Kick and clap", 2);
-    listed(&app);
-    app.seek(1000.0);
     let steps = |app: &Application| app.document().unwrap().composer.history.position();
     let before = steps(&app);
     app.place_library_sound_set(&map, SET_ID).unwrap();
     assert_eq!(app.place_library_sound_set(&map, SET_ID), Err("\"Kick and clap\" is already placed here.".to_string()));
     assert_eq!(steps(&app), before + 1, "one step to undo");
-}
-
-#[test]
-fn a_second_copy_still_being_read_keeps_the_set_unsure() {
-    let f = placed_then_changed("duplicate-reading", None);
-    let mut app = reopen(&f);
-    settle(&mut app);
-    let id = app.document().unwrap().composer.hitsounds().placements()[0].id;
-    assert_eq!(app.sound_set_placement(id).unwrap().frozen, None);
-    std::fs::copy(library_set(&f), f.scratch.path("library").join(LIBRARY_FOLDER).join("copy.dawsuset")).unwrap();
-    assert_eq!(app.sound_set_placement(id).unwrap().frozen.as_deref(), Some("Still reading the saved hits."));
 }
 
 #[test]

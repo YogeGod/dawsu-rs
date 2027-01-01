@@ -57,7 +57,7 @@ fn start_held_write(h: &mut Held, volume: i32) {
 }
 
 #[test]
-fn autosave_held_writer_racing_a_close_leaves_no_copy() {
+fn autosave_still_writing_leaves_no_copy_after_a_close_save_open_or_undo() {
     let mut h = held();
     start_held_write(&mut h, 63);
     h.app.close_document();
@@ -68,20 +68,14 @@ fn autosave_held_writer_racing_a_close_leaves_no_copy() {
     start_held_write(&mut h, 63);
     h.app.close_document_nonblocking();
     assert_eq!(files(&h.data), Vec::<String>::new());
-}
 
-#[test]
-fn autosave_held_writer_racing_a_save_leaves_no_copy() {
     let mut h = held();
     start_held_write(&mut h, 63);
     h.app.save();
     wait(&mut h.app);
     assert!(!h.app.has_dirty_beatmap(), "{:?}", h.app.shell.error);
     assert_eq!(files(&h.data), Vec::<String>::new());
-}
 
-#[test]
-fn autosave_held_writer_racing_a_switch_or_undo_leaves_no_copy() {
     let mut h = held();
     let other = h.map.with_file_name("other.osu");
     std::fs::write(&other, FIXTURE).unwrap();
@@ -99,31 +93,13 @@ fn autosave_held_writer_racing_a_switch_or_undo_leaves_no_copy() {
     h.app.poll();
     assert_eq!(files(&h.data), Vec::<String>::new());
     assert!(!h.app.has_active_background_jobs());
-}
 
-#[test]
-fn autosave_held_writer_then_a_crash_copy_leaves_exactly_the_crash_copy() {
+    // A crash copy takes its place.
     let mut h = held();
     start_held_write(&mut h, 63);
     let crash = h.app.write_recovery_copy().unwrap().unwrap();
     assert_eq!(files(&h.data), [crash.id]);
     assert!(!h.app.has_active_background_jobs());
-}
-
-#[test]
-fn autosave_survives_a_failed_crash_copy() {
-    let mut h = held();
-    h.hold.store(false, Ordering::Relaxed);
-    edit(&mut h.app, 63);
-    h.app.autosave_recovery_now();
-    let timed = files(&h.data);
-    assert_eq!(timed.len(), 1);
-    // A crash copy that cannot be written keeps the timed copy.
-    let checkpoint = h.app.recovery.checkpoint.take();
-    h.app.shell.data_root = h.data.join("recovery").join(&timed[0]);
-    h.app.recovery.checkpoint = checkpoint;
-    assert!(h.app.write_recovery_copy().is_err());
-    assert_eq!(files(&h.data), timed);
 }
 
 #[test]
@@ -164,7 +140,7 @@ fn autosave_follows_the_interval_and_a_shorter_one_takes_effect_on_the_next_poll
 }
 
 #[test]
-fn autosave_write_error_shows_one_status_line_and_retries_at_the_next_interval() {
+fn a_recovery_copy_that_cannot_be_written_is_tried_again_and_costs_no_earlier_one() {
     let mut h = held();
     h.hold.store(false, Ordering::Relaxed);
     // A file where the recovery folder should be makes every write fail.
@@ -187,6 +163,21 @@ fn autosave_write_error_shows_one_status_line_and_retries_at_the_next_interval()
     h.app.autosave_recovery(start + Duration::from_secs(62));
     h.app.finish_autosave(true);
     assert_eq!(files(&h.data).len(), 1, "a later interval writes the copy");
+
+    // A crash copy that cannot be written keeps the timed copy.
+    {
+        let mut h = held();
+        h.hold.store(false, Ordering::Relaxed);
+        edit(&mut h.app, 63);
+        h.app.autosave_recovery_now();
+        let timed = files(&h.data);
+        assert_eq!(timed.len(), 1);
+        let checkpoint = h.app.recovery.checkpoint.take();
+        h.app.shell.data_root = h.data.join("recovery").join(&timed[0]);
+        h.app.recovery.checkpoint = checkpoint;
+        assert!(h.app.write_recovery_copy().is_err());
+        assert_eq!(files(&h.data), timed);
+    }
 }
 
 #[test]

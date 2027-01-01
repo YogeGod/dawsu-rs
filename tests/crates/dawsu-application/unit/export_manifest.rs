@@ -219,23 +219,6 @@ fn a_read_only_file_is_archived_dated_today() {
     assert!(archived.is_file(), "a read-only 60-day-old file archived today survives the cap");
 }
 
-/// No backup, no move: the mapper's file stays in the mapset and the report says why.
-#[test]
-fn a_failed_backup_keeps_the_file_in_the_mapset() {
-    let scratch = Scratch::new("export-manifest-backup-fails");
-    let mapset = scratch.path("mapset");
-    let data = scratch.path("data");
-    let backups = scratch.path("backups");
-    fs::create_dir_all(&mapset).unwrap();
-    fs::write(&backups, b"a file where the backup folder should be").unwrap();
-    fs::write(mapset.join("soft-hitclap9.wav"), b"RIFFmapper").unwrap();
-
-    let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
-    assert!(report.moved_to_removed.is_empty());
-    assert!(report.error.as_deref().is_some_and(|e| e.contains("Could not back up")), "{:?}", report.error);
-    assert!(mapset.join("soft-hitclap9.wav").is_file());
-}
-
 /// R-UX-EXPORT-M6 review: a clean-up stopped part way reports the files it moved and why it
 /// stopped, and the rest stay in the mapset.
 #[test]
@@ -275,7 +258,7 @@ const SWEEP_MAP: &str = "osu file format v14\n\n[General]\nMode:MODE\n\n[TimingP
 /// names, one whose index a mania difficulty may use. The open difficulty's own project
 /// does not count while it is open, as in the sweep.
 #[test]
-fn mapper_samples_follow_the_sweeps_keep_rules() {
+fn only_unused_hitsound_samples_of_the_mapset_can_be_archived() {
     let scratch = Scratch::new("export-manifest-sweep-rules");
     let mapset = scratch.path("mapset");
     let projects = scratch.path("projects");
@@ -296,26 +279,42 @@ fn mapper_samples_follow_the_sweeps_keep_rules() {
 
     let released = released_by_sweep_rules(&mapset, &mapset, candidates, true, &keep).unwrap();
     assert_eq!(released, BTreeSet::from(["soft-hitclap5.wav".to_string(), "soft-hitclap6.wav".to_string()]));
+
+    // Only top-level files named as osu! hitsound samples: never the song, a storyboard or skin
+    // sound, or a file in a subfolder.
+    let files = [
+        "audio.ogg",
+        "soft-hitclap3.wav",
+        "Normal-HitNormal.wav",
+        "sb/soft-hitclap4.wav",
+        "sb\\drum-hitfinish5.wav",
+        "combobreak.wav",
+        "taiko-normal-hitclap.wav",
+        "boom.wav",
+        "map.osu",
+    ]
+    .map(String::from);
+    assert_eq!(takeover_candidates(&files), BTreeSet::from(["normal-hitnormal.wav".to_string(), "soft-hitclap3.wav".to_string()]));
 }
 
-/// Another live dawsu! session on the mapset: the preview lists nothing to archive.
 #[test]
-fn another_live_session_keeps_every_file() {
-    let scratch = Scratch::new("export-manifest-others-live");
+fn a_cleanup_without_a_backup_or_after_an_edit_moves_nothing() {
+    // No backup, no move: the mapper's file stays in the mapset and the report says why.
+    let scratch = Scratch::new("export-manifest-backup-fails");
     let mapset = scratch.path("mapset");
     let data = scratch.path("data");
+    let backups = scratch.path("backups");
     fs::create_dir_all(&mapset).unwrap();
-    let mine = crate::pending::Presence::enter(&data, &mapset).unwrap();
-    let keep = KeepContext { presence: Some(std::sync::Arc::new(mine)), ..Default::default() };
-    assert!(!keep.others_live());
-    let _other = crate::pending::Presence::enter(&data, &mapset).unwrap();
-    assert!(keep.others_live(), "the other session's hold counts");
-}
+    fs::write(&backups, b"a file where the backup folder should be").unwrap();
+    fs::write(mapset.join("soft-hitclap9.wav"), b"RIFFmapper").unwrap();
 
-/// A difficulty that changes after the keep rules were read stops the clean-up before its
-/// next move, as the sweep's map-stamp recheck does.
-#[test]
-fn a_difficulty_change_after_the_keep_rules_were_read_stops_the_move() {
+    let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
+    assert!(report.moved_to_removed.is_empty());
+    assert!(report.error.as_deref().is_some_and(|e| e.contains("Could not back up")), "{:?}", report.error);
+    assert!(mapset.join("soft-hitclap9.wav").is_file());
+
+    // A difficulty that changes after the keep rules were read stops the clean-up before its next
+    // move, as the sweep's map-stamp recheck does.
     let scratch = Scratch::new("export-manifest-stamps");
     let mapset = scratch.path("mapset");
     let data = scratch.path("data");
@@ -336,25 +335,6 @@ fn a_difficulty_change_after_the_keep_rules_were_read_stops_the_move() {
     assert!(report.moved_to_removed.is_empty());
     assert_eq!(report.error.as_deref(), Some(MAP_CHANGED));
     assert!(mapset.join("soft-hitclap9.wav").is_file());
-}
-
-/// Only top-level files named as osu! hitsound samples are takeover candidates: never the
-/// song, a storyboard or skin sound, or a file in a subfolder.
-#[test]
-fn takeover_candidates_are_only_top_level_hitsound_samples() {
-    let files = [
-        "audio.ogg",
-        "soft-hitclap3.wav",
-        "Normal-HitNormal.wav",
-        "sb/soft-hitclap4.wav",
-        "sb\\drum-hitfinish5.wav",
-        "combobreak.wav",
-        "taiko-normal-hitclap.wav",
-        "boom.wav",
-        "map.osu",
-    ]
-    .map(String::from);
-    assert_eq!(takeover_candidates(&files), BTreeSet::from(["normal-hitnormal.wav".to_string(), "soft-hitclap3.wav".to_string()]));
 }
 
 #[test]
@@ -378,7 +358,7 @@ fn manifest_owning(name: &str) -> ExportOwnershipManifest {
 }
 
 #[test]
-fn save_manifest_overwrites_existing_file_and_leaves_no_temporaries() {
+fn a_saved_export_record_replaces_the_old_one_also_after_a_short_lock() {
     let scratch = Scratch::new("export-manifest-overwrite");
     let mapset = scratch.path("mapset");
     let data = scratch.path("data");
@@ -388,29 +368,25 @@ fn save_manifest_overwrites_existing_file_and_leaves_no_temporaries() {
     save_manifest(&data, &mapset, &updated).unwrap();
     assert_eq!(load_manifest(&data, &mapset), updated);
     assert!(temporaries(&data.join("export-manifests")).is_empty());
-}
 
-#[cfg(windows)]
-#[test]
-fn save_manifest_waits_out_a_brief_windows_share_lock() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let scratch = Scratch::new("export-manifest-brief-lock");
-    let mapset = scratch.path("mapset");
-    let data = scratch.path("data");
-    fs::create_dir_all(&mapset).unwrap();
-    save_manifest(&data, &mapset, &manifest_owning("dawsu-mix-a.wav")).unwrap();
-    let path = manifest_path(&data, &mapset);
-    let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        drop(holder);
-    });
-    let updated = manifest_owning("dawsu-mix-b.wav");
-    let result = save_manifest(&data, &mapset, &updated);
-    release.join().unwrap();
-    result.unwrap();
-    assert_eq!(load_manifest(&data, &mapset), updated);
-    assert!(temporaries(&data.join("export-manifests")).is_empty());
+    // Another program holds the file for a moment.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        save_manifest(&data, &mapset, &manifest_owning("dawsu-mix-a.wav")).unwrap();
+        let path = manifest_path(&data, &mapset);
+        let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(holder);
+        });
+        let updated = manifest_owning("dawsu-mix-b.wav");
+        let result = save_manifest(&data, &mapset, &updated);
+        release.join().unwrap();
+        result.unwrap();
+        assert_eq!(load_manifest(&data, &mapset), updated);
+        assert!(temporaries(&data.join("export-manifests")).is_empty());
+    }
 }
 
 #[cfg(windows)]

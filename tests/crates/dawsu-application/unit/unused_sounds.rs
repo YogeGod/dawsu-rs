@@ -54,12 +54,44 @@ fn names(found: &UnusedSounds) -> Vec<String> {
 }
 
 #[test]
-fn only_files_nothing_in_the_mapset_plays_are_listed_and_the_check_changes_nothing() {
-    let (scratch, app) = mapset("unused-list");
+fn only_sounds_that_nothing_plays_are_listed_and_only_the_chosen_ones_go() {
+    let (scratch, mut app) = mapset("unused-list");
     let before = dawsu_osu_format::list_folder(&scratch.path("mapset")).unwrap();
     // soft-hitwhistle2 shares index 2 with a played clap, but nothing plays it.
     assert_eq!(names(&find(&app)), ["old kick.wav", "sb/bang.wav", "soft-hitclap4.wav", "soft-hitwhistle2.wav"]);
     assert_eq!(dawsu_osu_format::list_folder(&scratch.path("mapset")).unwrap(), before);
+
+    // The chosen file goes with a copy kept.
+    let found = find(&app);
+    app.remove_unused_sounds(&found, &[], &["old kick.wav".into(), "voice.wav".into()]).unwrap();
+    let left = |name: &str| scratch.path("mapset").join(name).is_file();
+    assert!(!left("old kick.wav") && left("soft-hitclap4.wav"));
+    assert!(left("voice.wav"), "a file that was not listed is never removed");
+    let copies = fs::read_dir(scratch.path("data/removed-unused")).unwrap().flatten().next().unwrap().path();
+    assert_eq!(dawsu_osu_format::list_folder(&copies).unwrap(), ["old kick.wav"], "a copy under its own name");
+    assert!(app.remove_unused_sounds(&found, &[], &["old kick.wav".into()]).is_err(), "already gone");
+
+    // A map that changed after the check: nothing is removed.
+    let (scratch, mut app) = mapset("unused-stale");
+    let found = find(&app);
+    let easy = scratch.path("mapset/easy.osu");
+    fs::write(&easy, fs::read_to_string(&easy).unwrap() + "256,192,2000,1,0,0:0:0:0:old kick.wav\n").unwrap();
+    let error = app.remove_unused_sounds(&found, &[], &["old kick.wav".into()]).unwrap_err();
+    assert!(error.contains("changed since the check"), "{error}");
+    assert!(scratch.path("mapset/old kick.wav").is_file());
+    assert!(!names(&find(&app)).contains(&"old kick.wav".to_owned()));
+
+    // A name that starts with a space never stands for the played file without it.
+    let (scratch, mut app) = mapset("unused-space");
+    let dir = scratch.path("mapset");
+    fs::copy(dir.join("voice.wav"), dir.join(" voice.wav")).unwrap();
+    let found = find(&app);
+    assert!(names(&found).contains(&" voice.wav".to_owned()));
+    app.remove_unused_sounds(&found, &[], &[" voice.wav".into()]).unwrap();
+    let left = dawsu_osu_format::list_folder(&dir).unwrap();
+    assert!(left.contains(&"voice.wav".into()) && !left.contains(&" voice.wav".into()), "{left:?}");
+    let voice = SampleIdentity::File("voice.wav".into());
+    assert!(app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&voice)), "its hit stays");
 }
 
 /// Save puts a blank hitnormal beside a clap that is alone. No lane has it, but osu! plays it.
@@ -86,9 +118,9 @@ fn a_blank_hitnormal_counts_as_played_after_a_save_and_after_reopening() {
     }
 }
 
-/// A picked slider tick is in no hit and no lane, and before Save not in the file on disk.
 #[test]
-fn an_unsaved_slider_tick_keeps_its_file() {
+fn what_an_unsaved_edit_a_stem_or_a_recovery_copy_plays_keeps_its_file() {
+    // A picked slider tick is in no hit and no lane, and before Save not in the file on disk.
     let scratch = Scratch::new("unused-tick");
     let dir = scratch.path("mapset");
     fs::create_dir_all(&dir).unwrap();
@@ -102,10 +134,8 @@ fn an_unsaved_slider_tick_keeps_its_file() {
     let tick = app.document().unwrap().composer.hitsounds().bodies()[0].ticks()[0].ms();
     app.set_slider_tick_override(0, tick, Some((SampleSet::Soft, 2))).unwrap();
     assert!(app.played_files().contains(&file) && !names(&find(&app)).contains(&file));
-}
 
-#[test]
-fn a_stem_an_unsaved_hit_and_a_recovery_copy_keep_their_files_in_subfolders_too() {
+    // A stem, an unsaved hit and a recovery copy, in subfolders too.
     let (scratch, mut app) = mapset("unused-kept");
     assert!(names(&find(&app)).contains(&"sb/bang.wav".into()));
     app.playback.drum_stem_path = Some(scratch.path("mapset").join("Old Kick.wav"));
@@ -130,19 +160,6 @@ fn a_stem_an_unsaved_hit_and_a_recovery_copy_keep_their_files_in_subfolders_too(
 }
 
 #[test]
-fn chosen_files_go_with_a_copy_kept_and_the_rest_stays() {
-    let (scratch, mut app) = mapset("unused-remove");
-    let found = find(&app);
-    app.remove_unused_sounds(&found, &[], &["old kick.wav".into(), "voice.wav".into()]).unwrap();
-    let left = |name: &str| scratch.path("mapset").join(name).is_file();
-    assert!(!left("old kick.wav") && left("soft-hitclap4.wav"));
-    assert!(left("voice.wav"), "a file that was not listed is never removed");
-    let copies = fs::read_dir(scratch.path("data/removed-unused")).unwrap().flatten().next().unwrap().path();
-    assert_eq!(dawsu_osu_format::list_folder(&copies).unwrap(), ["old kick.wav"], "a copy under its own name");
-    assert!(app.remove_unused_sounds(&found, &[], &["old kick.wav".into()]).is_err(), "already gone");
-}
-
-#[test]
 fn a_lane_without_hits_goes_in_one_undo_step_and_a_played_one_is_not_listed() {
     let (_scratch, mut app) = mapset("unused-lanes");
     let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
@@ -163,30 +180,4 @@ fn a_lane_without_hits_goes_in_one_undo_step_and_a_played_one_is_not_listed() {
     assert!(hidden(&app));
     app.doc_session.document.as_mut().unwrap().composer.history.undo();
     assert!(!hidden(&app));
-}
-
-#[test]
-fn a_map_that_changed_after_the_check_removes_nothing() {
-    let (scratch, mut app) = mapset("unused-stale");
-    let found = find(&app);
-    let easy = scratch.path("mapset/easy.osu");
-    fs::write(&easy, fs::read_to_string(&easy).unwrap() + "256,192,2000,1,0,0:0:0:0:old kick.wav\n").unwrap();
-    let error = app.remove_unused_sounds(&found, &[], &["old kick.wav".into()]).unwrap_err();
-    assert!(error.contains("changed since the check"), "{error}");
-    assert!(scratch.path("mapset/old kick.wav").is_file());
-    assert!(!names(&find(&app)).contains(&"old kick.wav".to_owned()));
-}
-
-#[test]
-fn a_name_that_starts_with_a_space_never_removes_the_played_file_without_it() {
-    let (scratch, mut app) = mapset("unused-space");
-    let dir = scratch.path("mapset");
-    fs::copy(dir.join("voice.wav"), dir.join(" voice.wav")).unwrap();
-    let found = find(&app);
-    assert!(names(&found).contains(&" voice.wav".to_owned()));
-    app.remove_unused_sounds(&found, &[], &[" voice.wav".into()]).unwrap();
-    let left = dawsu_osu_format::list_folder(&dir).unwrap();
-    assert!(left.contains(&"voice.wav".into()) && !left.contains(&" voice.wav".into()), "{left:?}");
-    let voice = SampleIdentity::File("voice.wav".into());
-    assert!(app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&voice)), "its hit stays");
 }

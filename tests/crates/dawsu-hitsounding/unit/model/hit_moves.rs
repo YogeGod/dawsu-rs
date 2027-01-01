@@ -11,7 +11,7 @@ fn lanes() -> [SampleIdentity; 3] {
 }
 
 #[test]
-fn swapped_lanes_keep_volume_color_strength_and_sound_set_link() {
+fn hits_that_move_to_other_lanes_keep_everything_or_nothing_moves() {
     let [a, b, _] = lanes();
     let mut hits = empty();
     let at = hits.add_moment(SongTime::from_ms(1000.0), 60);
@@ -28,10 +28,8 @@ fn swapped_lanes_keep_volume_color_strength_and_sound_set_link() {
     assert_eq!((hits.hit_color(at, &b), hits.hit_color(at, &a)), (Some("#102030"), None));
     assert_eq!(hits.placements()[0].applied[0].lane, b);
     assert!(hits.is_placement_live(&hits.placements()[0]) && !hits.is_member_edited(&hits.placements()[0], &hits.placements()[0].applied[0]));
-}
 
-#[test]
-fn a_hit_in_the_way_changes_nothing() {
+    // A hit in the way: nothing changes.
     let [a, b, c] = lanes();
     let mut hits = empty();
     let first = hits.add_moment(SongTime::from_ms(1000.0), 60);

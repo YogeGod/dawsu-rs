@@ -14,13 +14,6 @@ const RED: &str = "0,500,4,1,0,60,1,0";
 const CIRCLE: &str = "256,192,500,1,0,0:0:0:0:";
 
 #[test]
-fn no_lines_at_all() {
-    assert!(read(&[], &[]).is_none());
-    assert!(read(&["", "no comma"], &["[x],"]).is_none());
-    assert!(dawsu_pamuso::read(&[""], &[], || panic!("no line is left, so no file is needed")).is_none());
-}
-
-#[test]
 fn values_and_text_belong_to_their_line() {
     let slider = "100,120,2000,2,4,L|200:100,2,100.5,2|0|8,1:2|0:0|3:1,1:2:3:40:kick.wav";
     let reading = read(&["no comma", RED, "", "250,-66.6666666666667,3,2,7,45,0,1"], &["[x],", CIRCLE, slider]).unwrap();
@@ -46,7 +39,7 @@ fn values_and_text_belong_to_their_line() {
 }
 
 #[test]
-fn lines_pamuso_cannot_take_do_not_disturb_the_others() {
+fn odd_lines_do_not_disturb_the_others() {
     let bad = [
         "1,1,1,1,0,0:0:0:0:a\0b.wav",
         "1,1,1,1,0,0:0:0:0:a\u{1a}b.wav",
@@ -67,22 +60,24 @@ fn lines_pamuso_cannot_take_do_not_disturb_the_others() {
             assert_eq!(reading.hit_object(i).unwrap().1, CIRCLE.as_bytes(), "{line:?}");
         }
     }
-}
 
-#[test]
-fn numbers_and_curves_out_of_range_are_harmless() {
-    let slider = "99999999999,1e99,-99999999999,2,0,é|1e30:NaN|-1e300:inf|3,99999999999,1e999,a|b,1|2:|:,::::é";
-    let reading = read(&["1e999,nan,99999999999,x"], &[slider, CIRCLE]).unwrap();
-    assert!(reading.timing_point(0).is_some() && reading.hit_object(0).is_some());
-    assert_eq!(reading.hit_object(1).unwrap().1, CIRCLE.as_bytes());
-}
+    {
+        let slider = "99999999999,1e99,-99999999999,2,0,é|1e30:NaN|-1e300:inf|3,99999999999,1e999,a|b,1|2:|:,::::é";
+        let reading = read(&["1e999,nan,99999999999,x"], &[slider, CIRCLE]).unwrap();
+        assert!(reading.timing_point(0).is_some() && reading.hit_object(0).is_some(), "numbers out of range");
+        assert_eq!(reading.hit_object(1).unwrap().1, CIRCLE.as_bytes(), "numbers out of range");
+    }
 
-#[test]
-fn japanese_and_emoji_in_a_file_name() {
-    let line = "256,192,500,1,0,0:0:0:70:太鼓 🥁.wav";
-    let reading = read(&[], &[line]).unwrap();
-    let (object, text) = reading.hit_object(0).unwrap();
-    assert_eq!((object.sample.filename(), text), ("太鼓 🥁.wav".as_bytes(), line.as_bytes()));
+    {
+        let line = "256,192,500,1,0,0:0:0:70:太鼓 🥁.wav";
+        let reading = read(&[], &[line]).unwrap();
+        let (object, text) = reading.hit_object(0).unwrap();
+        assert_eq!((object.sample.filename(), text), ("太鼓 🥁.wav".as_bytes(), line.as_bytes()), "Japanese and emoji in a file name");
+    }
+
+    assert!(read(&[], &[]).is_none(), "no line that can be read");
+    assert!(read(&["", "no comma"], &["[x],"]).is_none(), "no line that can be read");
+    assert!(dawsu_pamuso::read(&[""], &[], || panic!("no line is left, so no file is needed")).is_none(), "no line that can be read");
 }
 
 #[test]

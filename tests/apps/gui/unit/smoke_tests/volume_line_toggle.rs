@@ -141,28 +141,7 @@ fn double_click(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egu
 }
 
 #[test]
-fn a_right_drag_leaves_the_point_of_the_volume_line() {
-    let scratch = Scratch::new("kittest-volume-line-right-drag");
-    let (mut harness, at) = open_line(&scratch);
-    press(&mut harness, at, egui::PointerButton::Primary, true);
-    press(&mut harness, at, egui::PointerButton::Primary, false);
-    harness.run_steps(2);
-    let points = harness.state().app.editor_volume_line().points;
-    assert!(points.iter().any(|p| p.time_ms == 1500), "the click adds a point: {points:?}");
-
-    press(&mut harness, at, egui::PointerButton::Secondary, true);
-    let to = at + egui::vec2(60.0, -20.0);
-    for pos in [at + egui::vec2(30.0, -10.0), to] {
-        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-        harness.step();
-    }
-    press(&mut harness, to, egui::PointerButton::Secondary, false);
-    harness.run_steps(2);
-    assert_eq!(harness.state().app.editor_volume_line().points, points, "a right-drag moves nothing");
-}
-
-#[test]
-fn a_double_click_on_an_empty_spot_adds_one_step_point() {
+fn a_double_click_adds_one_point_to_the_volume_line_and_a_right_drag_leaves_it() {
     let scratch = Scratch::new("kittest-volume-line-double-click");
     let (mut harness, at) = open_line(&scratch);
     let before = harness.state().app.editor_volume_line().points.len();
@@ -174,4 +153,17 @@ fn a_double_click_on_an_empty_spot_adds_one_step_point() {
 
     double_click(&mut harness, at);
     assert_eq!(point(&harness).map(|p| p.curve), Some(CurveKind::Linear), "two more clicks make it a Ramp");
+
+    let points = harness.state().app.editor_volume_line().points;
+    assert!(points.iter().any(|p| p.time_ms == 1500), "the point is where the click was: {points:?}");
+
+    press(&mut harness, at, egui::PointerButton::Secondary, true);
+    let to = at + egui::vec2(60.0, -20.0);
+    for pos in [at + egui::vec2(30.0, -10.0), to] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        harness.step();
+    }
+    press(&mut harness, to, egui::PointerButton::Secondary, false);
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.editor_volume_line().points, points, "a right-drag moves nothing");
 }

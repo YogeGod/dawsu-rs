@@ -31,42 +31,33 @@ fn file_lanes(app: &Application) -> Vec<String> {
 }
 
 #[test]
-fn a_multi_file_drop_is_one_undo_step() {
-    let (scratch, mut app, map) = fixture("drop-multi");
-    let (a, b) = (scratch.path("kick one.wav"), scratch.path("snare two.wav"));
-    std::fs::write(&a, WAV).unwrap();
-    std::fs::write(&b, WAV).unwrap();
-    app.drop_samples(&map, None, &[a, b]).unwrap();
-    assert_eq!(file_lanes(&app).len(), 2, "two lanes added: {:?}", file_lanes(&app));
-    app.command("undo");
-    assert!(file_lanes(&app).is_empty(), "one undo removes both: {:?}", file_lanes(&app));
-    assert!(app.document().unwrap().composer.history.can_redo());
-}
+fn several_dropped_files_are_one_undo_step_and_a_broken_one_costs_only_itself() {
+    for broken in [false, true] {
+        let (scratch, mut app, map) = fixture("drop-multi");
+        let (good, bad, also) = (scratch.path("good.wav"), scratch.path("broken.wav"), scratch.path("also.wav"));
+        std::fs::write(&good, WAV).unwrap();
+        std::fs::write(&bad, b"not audio").unwrap();
+        std::fs::write(&also, WAV).unwrap();
+        let files = if broken { vec![good, bad, also] } else { vec![good, also] };
+        app.drop_samples(&map, None, &files).unwrap();
+        assert_eq!(file_lanes(&app).len(), 2, "broken: {broken}, {:?}", file_lanes(&app));
+        assert_eq!(app.status().contains("broken.wav"), broken, "the failed file is named: {}", app.status());
+        assert!(app.document().unwrap().composer.history.can_undo(), "history is not left open");
+        app.command("undo");
+        assert!(file_lanes(&app).is_empty(), "one undo removes both: {:?}", file_lanes(&app));
+        assert!(app.document().unwrap().composer.history.can_redo());
+    }
 
-#[test]
-fn a_failed_file_in_a_multi_drop_keeps_the_others_as_one_step() {
-    let (scratch, mut app, map) = fixture("drop-partial");
-    let (good, bad, also) = (scratch.path("good.wav"), scratch.path("broken.wav"), scratch.path("also.wav"));
-    std::fs::write(&good, WAV).unwrap();
-    std::fs::write(&bad, b"not audio").unwrap();
-    std::fs::write(&also, WAV).unwrap();
-    app.drop_samples(&map, None, &[good, bad, also]).unwrap();
-    assert_eq!(file_lanes(&app).len(), 2);
-    assert!(app.status().contains("broken.wav"), "the failed file is named: {}", app.status());
-    assert!(app.document().unwrap().composer.history.can_undo(), "history is not left open");
-    app.command("undo");
-    assert!(file_lanes(&app).is_empty());
-}
-
-#[test]
-fn flac_and_mp3_from_outside_the_map_become_wav_lanes() {
-    let (scratch, mut app, map) = fixture("drop-convert");
-    // A WAV body under other extensions decodes the same; only the staged name matters here.
-    let (flac, mp3) = (scratch.path("crash.flac"), scratch.path("ride.mp3"));
-    std::fs::write(&flac, WAV).unwrap();
-    std::fs::write(&mp3, WAV).unwrap();
-    let _ = app.drop_samples(&map, None, &[flac, mp3]);
-    let lanes = file_lanes(&app);
-    assert_eq!(lanes.len(), 2, "both files became lanes: {lanes:?} ({})", app.status());
-    assert!(lanes.iter().all(|name| name.ends_with(".wav")), "both staged as WAV: {lanes:?}");
+    // flac and mp3 from outside the map become WAV lanes.
+    {
+        let (scratch, mut app, map) = fixture("drop-convert");
+        // A WAV body under other extensions decodes the same; only the staged name matters here.
+        let (flac, mp3) = (scratch.path("crash.flac"), scratch.path("ride.mp3"));
+        std::fs::write(&flac, WAV).unwrap();
+        std::fs::write(&mp3, WAV).unwrap();
+        let _ = app.drop_samples(&map, None, &[flac, mp3]);
+        let lanes = file_lanes(&app);
+        assert_eq!(lanes.len(), 2, "both files became lanes: {lanes:?} ({})", app.status());
+        assert!(lanes.iter().all(|name| name.ends_with(".wav")), "both staged as WAV: {lanes:?}");
+    }
 }

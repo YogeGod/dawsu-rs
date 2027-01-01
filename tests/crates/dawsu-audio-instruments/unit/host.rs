@@ -127,14 +127,11 @@ fn tagged_command_framing_and_replies() {
 }
 
 #[test]
-fn rejects_wrong_protocol_version() {
+fn a_wrong_or_crashed_plugin_host_gives_an_error_and_never_hangs() {
     let transport = MockTransport::new([Some("READY\tOldHost\t3")]);
     let err = HostSession::from_transport(transport).err().unwrap();
     assert_eq!(err, HostError::ProtocolMismatch { expected: 4, actual: 3 });
-}
 
-#[test]
-fn detects_crash_on_unexpected_eof() {
     let transport = MockTransport::new([Some("READY\tCrashy\t4"), None]);
     let mut session = HostSession::from_transport(transport).unwrap();
     let err = session.show().unwrap_err();
@@ -168,7 +165,7 @@ fn process_transport_kills_wedged_child_on_read_timeout() {
 }
 
 #[test]
-fn host_config_passes_negotiated_sample_rate_flag() {
+fn the_host_gets_the_sample_rate_of_the_output_and_its_window_commands() {
     let cfg = Vst3HostConfig {
         host_executable: PathBuf::from("dawsu_vst3_host.exe"),
         shm_name: "dawsu_test".into(),
@@ -181,6 +178,11 @@ fn host_config_passes_negotiated_sample_rate_flag() {
     let args = cfg.args();
     let pos = args.iter().position(|a| a == "--sample-rate").unwrap();
     assert_eq!(args[pos + 1], "48000");
+
+    assert_eq!(HostCommand::SetOwner(0x1234).format_tagged(7), "7\tOWNER\t4660");
+    assert_eq!(HostCommand::SetTopmost(true).format_tagged(8), "8\tTOPMOST\t1");
+    assert_eq!(HostCommand::SetTopmost(false).format_tagged(9), "9\tTOPMOST\t0");
+    assert_eq!(HostCommand::Lower.format_tagged(10), "10\tLOWER");
 }
 
 include!("../../../native/vst3-host/host.rs");

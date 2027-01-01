@@ -32,43 +32,31 @@ fn kiai(file: &OsuFile) -> Vec<(f64, bool)> {
 }
 
 #[test]
-fn repeated_green_lines_are_removed() {
+fn clean_up_removes_only_green_lines_that_change_nothing() {
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n500,-100,4,1,0,100,0,0\r\n1000,-50,4,1,0,100,0,0\r\n1500,-50,4,1,0,100,0,0");
     let c = clean_up_green_lines(&file);
-    assert_eq!(c.removed, 2);
-    assert_eq!(timing_times(&c.file), [0.0, 1000.0]);
-}
+    assert_eq!(c.removed, 2, "repeated green lines go");
+    assert_eq!(timing_times(&c.file), [0.0, 1000.0], "repeated green lines go");
 
-#[test]
-fn a_change_of_set_index_volume_velocity_or_kiai_keeps_the_line() {
     for green in ["500,-100,4,2,0,100,0,0", "500,-100,4,1,1,100,0,0", "500,-100,4,1,0,90,0,0", "500,-80,4,1,0,100,0,0", "500,-100,4,1,0,100,0,1"] {
         let file = map("Normal", &format!("0,500,4,1,0,100,1,0\r\n{green}"));
         assert_eq!(clean_up_green_lines(&file).removed, 0, "{green}");
     }
-}
 
-#[test]
-fn set_0_is_not_the_same_as_no_set_field() {
     // lazer reads set 0 as normal and a missing set as [General] SampleSet, here soft.
     let file = map("Soft", "0,500,4\r\n500,-100,4,0,0,100,0,0");
-    assert_eq!(clean_up_green_lines(&file).removed, 0);
+    assert_eq!(clean_up_green_lines(&file).removed, 0, "set 0 is not the same as no set");
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n500,-100,4,0,0,100,0,0");
     assert_eq!(clean_up_green_lines(&file).removed, 0, "stable changes from normal to soft");
-}
 
-#[test]
-fn red_lines_and_unreadable_lines_stay() {
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n0,500,4,1,0,100,1,0\r\n500,x,4,1,0,100,0,0\r\n1000,-100,4,1,0,100,0,0");
     let c = clean_up_green_lines(&file);
     assert_eq!(c.removed, 1, "only the green line at 1000");
-    assert_eq!(c.file.lines().count(), file.lines().count() - 1);
-}
+    assert_eq!(c.file.lines().count(), file.lines().count() - 1, "red and unreadable lines stay");
 
-#[test]
-fn a_map_with_nothing_to_remove_stays_unedited() {
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n1000,-50,4,1,0,100,0,0");
     let c = clean_up_green_lines(&file);
-    assert_eq!((c.removed, c.file.to_bytes()), (0, file.to_bytes()));
+    assert_eq!((c.removed, c.file.to_bytes()), (0, file.to_bytes()), "a map with nothing to remove stays unedited");
 }
 
 #[test]

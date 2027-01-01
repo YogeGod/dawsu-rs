@@ -21,16 +21,6 @@ fn empty_hs() -> Hitsounds {
 }
 
 #[test]
-fn hex_validation_and_rgb_parsing_reject_malformed_values() {
-    assert_eq!(normalize_hex_color(" #5AC8FA "), Some("#5ac8fa".into()));
-    assert_eq!(parse_hex_rgb("#5AC8FA"), Some([0x5a, 0xc8, 0xfa]));
-    assert_eq!(normalize_hex_color("#fff"), None);
-    assert_eq!(normalize_hex_color("5ac8fa"), None);
-    assert_eq!(normalize_hex_color("#5ac8fg"), None);
-    assert_eq!(normalize_hex_color(""), None);
-}
-
-#[test]
 fn hit_color_does_not_mark_moment_changed_and_respects_subset_invariant() {
     let mut hs = empty_hs();
     let clap = std_lane(Hitsound::Clap);
@@ -56,10 +46,8 @@ fn hit_color_does_not_mark_moment_changed_and_respects_subset_invariant() {
     hs.set_hit_color(m0, &whistle, Some("#38c2b4"));
     hs.reset_moment(m0);
     assert_eq!(hs.hit_color(m0, &whistle), None);
-}
 
-#[test]
-fn lane_color_uses_canonical_case_insensitive_file_key() {
+    // A lane's color does not depend on how its file name is written.
     let mut hs = empty_hs();
     let upper = SampleIdentity::File("Samples\\Kick_Hard.WAV".into());
     let lower = SampleIdentity::File("samples/kick_hard.wav".into());

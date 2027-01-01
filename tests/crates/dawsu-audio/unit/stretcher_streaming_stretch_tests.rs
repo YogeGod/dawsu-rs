@@ -103,6 +103,21 @@ fn pitch_time_stretch_clip_handles_identity_short_20ms_clips_pitch_shift_and_dur
     // 4. Duration cap rejects output > max_output_secs.
     let long = AudioClip { samples: vec![0.1; (rate as usize) * 20], channels: 1, sample_rate: rate };
     assert!(pitch_time_stretch_clip(&long, 0.0, 4.0, 60.0).is_err());
+
+    // 5. Twice as long keeps the tone.
+    let rate = 16000;
+    let input = AudioClip {
+        samples: (0..rate * 2).map(|i| (2.0 * std::f32::consts::PI * 220.0 * i as f32 / rate as f32).sin() * 0.5).collect(),
+        channels: 1,
+        sample_rate: rate,
+    };
+    let output = pitch_time_stretch_clip(&input, 0.0, 2.0, 60.0).unwrap();
+    assert_eq!(output.samples.len(), input.samples.len() * 2);
+    let section = &output.samples[rate as usize..rate as usize * 3];
+    let crossings = section.windows(2).filter(|p| p[0] <= 0.0 && p[1] > 0.0).count();
+    let frequency = crossings as f64 / 2.0;
+    assert!((215.0..=225.0).contains(&frequency), "measured zero-crossing frequency: {frequency}");
+    assert!(output.samples.iter().all(|v| v.is_finite()));
 }
 
 #[test]

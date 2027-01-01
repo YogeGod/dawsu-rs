@@ -67,19 +67,15 @@ fn the_mouse_reaches_a_hit_of_a_folded_layer() {
 }
 
 #[test]
-fn m_on_a_folded_row_mutes_its_layers_too() {
-    let (_s, mut h, main, layer) = folded_layer("folded-layer-mute");
+fn the_m_button_and_the_inspector_buttons_reach_a_folded_layer() {
+    let (_s, mut h, main, layer) = folded_layer("folded-layer-buttons");
     let rect = header(&h, main);
     let row = h.state().lanes.rows.iter().find(|row| row.scene_row == main).unwrap();
     let mute = crate::timeline::header_layout::header_slots(rect.left(), rect.right(), row).mute;
     click_at(&mut h, egui::pos2(mute + 8.0, rect.center().y), 1);
     let lanes = &h.state().scene.as_ref().unwrap().lanes;
     assert_eq!([main, layer].map(|row| lanes[row].muted), [true, true], "the main lane and its layer");
-}
 
-#[test]
-fn the_inspector_names_the_folded_layer_that_its_buttons_change() {
-    let (_s, mut h, _, layer) = folded_layer("folded-layer-inspector");
     h.state_mut().app.set_active_lane(layer);
     h.run_steps(3);
     let presets = h.get_by_role_and_label(egui::accesskit::Role::Button, "Track presets").rect().center();

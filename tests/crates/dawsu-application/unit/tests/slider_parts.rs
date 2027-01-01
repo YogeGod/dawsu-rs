@@ -123,23 +123,6 @@ fn a_sound_goes_on_that_part_only_and_each_one_is_an_undo_step() {
 }
 
 #[test]
-fn two_parts_in_the_same_millisecond_are_two_parts() {
-    let scratch = Scratch::new("slider-parts-rounded");
-    // A very short slider: 2000, 2000.36 and 2000.71 ms, with a circle at 2000 ms.
-    let (mut app, map) = start(&scratch, LINE, &["300,300,2000,1,0,0:0:0:0:", "100,100,2000,2,0,L|240:100,2,0.1,0|0|0,0:0|0:0|0:0,0:0:0:0:"]);
-    let start = parts(&app);
-    app.select_song_object(1, false);
-    let times: Vec<f64> = (0..3).map(|node| app.go_to_slider_part(node).unwrap()).collect();
-    assert!(times[0] < times[1] && times[0].round() == times[1].round(), "{times:?}");
-    app.go_to_slider_part(1);
-    assert!(app.toggle_song_objects_addition(Hitsound::Clap));
-    let edited = parts(&app);
-    assert_eq!(changed(&start, &edited), [(1, Some(1))]);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(parts(&reopen(&app, &map)), edited);
-}
-
-#[test]
 fn a_refused_repeat_volume_leaves_the_entire_slider_line_intact() {
     use dawsu_hitsounding::{Compiled, MomentId, Placement, ProblemKind, compile};
     let scratch = Scratch::new("slider-parts-long-entry");
@@ -161,18 +144,32 @@ fn a_refused_repeat_volume_leaves_the_entire_slider_line_intact() {
 }
 
 #[test]
-fn a_part_that_osu_cannot_play_alone_does_not_change_its_neighbours() {
+fn a_sound_on_one_part_of_a_very_short_slider_does_not_reach_the_parts_beside_it() {
+    let scratch = Scratch::new("slider-parts-rounded");
+    // A very short slider: 2000, 2000.36 and 2000.71 ms, with a circle at 2000 ms.
+    let (mut app, map) = start(&scratch, LINE, &["300,300,2000,1,0,0:0:0:0:", "100,100,2000,2,0,L|240:100,2,0.1,0|0|0,0:0|0:0|0:0,0:0:0:0:"]);
+    let before = parts(&app);
+    app.select_song_object(1, false);
+    let times: Vec<f64> = (0..3).map(|node| app.go_to_slider_part(node).unwrap()).collect();
+    assert!(times[0] < times[1] && times[0].round() == times[1].round(), "{times:?}");
+    app.go_to_slider_part(1);
+    assert!(app.toggle_song_objects_addition(Hitsound::Clap));
+    let edited = parts(&app);
+    assert_eq!(changed(&before, &edited), [(1, Some(1))]);
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(parts(&reopen(&app, &map)), edited);
+
     let scratch = Scratch::new("slider-parts-refused");
     // The head and repeat 1 read the same timing line, so repeat 1 cannot have an index of its own.
     let (mut app, map) =
         start(&scratch, "0,500,4,2,1,80,1,0\r\n", &["100,100,2000,2,0,L|240:100,2,0.1,0|0|0,0:0|0:0|0:0,0:0:0:0:", "300,300,4000,1,0,0:0:0:0:"]);
     app.set_default_hitsound_mode(true);
-    let start = parts(&app);
+    let before = parts(&app);
     app.select_song_object(0, false);
     app.go_to_slider_part(1);
     assert!(app.toggle_song_objects_addition(Hitsound::Clap));
     let edited = parts(&app);
-    assert_eq!(changed(&start, &edited), [(0, Some(1))]);
+    assert_eq!(changed(&before, &edited), [(0, Some(1))]);
     save_through_summary(&mut app, scratch.path("backups"));
     let saved = std::fs::read_to_string(&map).unwrap();
     assert!(saved.contains("\r\n300,300,4000,1,0,0:0:0:0:\r\n"), "{saved}");

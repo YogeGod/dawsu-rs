@@ -242,16 +242,13 @@ fn export_without_level_curve_is_byte_identical_to_before() {
     let details = rig.export(&options);
     assert_eq!(digest(&rig.bytes()[0]), BEFORE_PLAIN);
     assert!(!says(&details, "Level curve"), "{details:?}");
-}
 
-#[test]
-fn export_leaves_a_difficulty_with_a_cleared_scale_curve_alone() {
     let mut rig = Rig::new("volume-export-cleared-scale", &["Target"]);
     rig.app.shared_base_set_volume_envelope(None, level(&[(0, 50)])).unwrap();
     rig.app.shared_base_set_volume_envelope(Some("target.osu"), VolumeEnvelope::default()).unwrap();
     let options = rig.options(true);
     rig.export(&options);
-    assert_eq!(digest(&rig.bytes()[0]), BEFORE_PLAIN, "the curve for all difficulties does not reach it");
+    assert_eq!(digest(&rig.bytes()[0]), BEFORE_PLAIN, "the curve for all difficulties does not reach a difficulty with a cleared one");
 }
 
 /// A Level curve over most of the Impetus difficulty.
@@ -274,31 +271,22 @@ fn export_three_times(rig: &mut Rig, options: &crate::ExportOptions, name: &str,
 }
 
 #[test]
-fn export_twice_with_level_curve_is_byte_identical_on_save_pack_sliders() {
+fn a_level_curve_is_exported_with_the_overview_hidden_and_again_without_another_change() {
     let mut rig = Rig::new("volume-export-three", &["Target"]);
     rig.curves(&[(0, impetus_curve())]);
+    let file = std::fs::read(rig.curves_path()).unwrap();
     let before = rig.bytes().remove(0);
     let options = rig.options(true);
     let runs = export_three_times(&mut rig, &options, "volume-export-three", &before);
     assert_ne!(digest(&runs[0]), BEFORE_PLAIN, "the curve reached the target");
+    assert_eq!(objects(&runs[0]), objects(&before), "no object was added, moved or removed");
     assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
-}
-
-#[test]
-fn export_reads_curves_file_itself_while_overview_hidden() {
-    let mut rig = Rig::new("volume-export-hidden", &["Target"]);
-    rig.curves(&[(0, impetus_curve())]);
-    let file = std::fs::read(rig.curves_path()).unwrap();
-    let options = rig.options(true);
-    let details = rig.export(&options);
-    assert!(says(&details, "Level curve written"), "{details:?}");
-    assert_ne!(digest(&rig.bytes()[0]), BEFORE_PLAIN);
     assert_eq!(rig.app.volume_curves().load_state(), CurveLoad::Loading, "the overview never loaded the curves");
     assert_eq!(std::fs::read(rig.curves_path()).unwrap(), file, "Export never writes the curves file");
 }
 
 #[test]
-fn level_curve_wins_over_shared_and_per_diff_scale_envelopes() {
+fn a_level_curve_wins_over_scale_curves_and_the_checkbox_turns_curves_off() {
     let mut scaled = Rig::new("volume-export-level-wins", &["Target"]);
     set_scale_envelopes(&mut scaled);
     scaled.curves(&[(0, impetus_curve())]);
@@ -312,24 +300,21 @@ fn level_curve_wins_over_shared_and_per_diff_scale_envelopes() {
     let options = level_only.options(true);
     level_only.export(&options);
     assert_eq!(scaled.bytes(), level_only.bytes(), "no Scale envelope reached the Level target");
-}
 
-#[test]
-fn apply_volume_envelope_off_skips_level_curves_too() {
-    let mut rig = Rig::new("volume-export-off", &["Target"]);
-    rig.curves(&[(0, impetus_curve())]);
-    let options = rig.options(false);
-    let details = rig.export(&options);
+    let mut off = Rig::new("volume-export-off", &["Target"]);
+    off.curves(&[(0, impetus_curve())]);
+    let options = off.options(false);
+    let details = off.export(&options);
     assert!(!says(&details, "Level curve"), "{details:?}");
 
     let mut plain = Rig::new("volume-export-off-plain", &["Target"]);
     let options = plain.options(false);
     plain.export(&options);
-    assert_eq!(rig.bytes(), plain.bytes(), "with the checkbox off, Copy copies volumes and no curve runs");
+    assert_eq!(off.bytes(), plain.bytes(), "with the checkbox off, Copy copies volumes and no curve runs");
 }
 
 #[test]
-fn curve_target_keeps_its_volumes_from_copy() {
+fn a_difficulty_with_a_curve_keeps_its_own_volumes_and_the_others_get_copied_ones() {
     let mut rig = Rig::new("volume-export-keep", &["Target"]);
     // A short span: outside it the curve asks for nothing, so Copy's choice shows there.
     rig.curves(&[(0, level(&[(100_000, 50), (120_000, 50)]))]);
@@ -344,10 +329,7 @@ fn curve_target_keeps_its_volumes_from_copy() {
     assert_eq!(kept, now, "Copy kept the curve target's own volumes");
     let inside = after.iter().filter(|(t, _)| (100_000..=120_000).contains(t)).filter(|(_, v)| *v != 50).count();
     assert!(inside * 10 < after.iter().filter(|(t, _)| (100_000..=120_000).contains(t)).count(), "the curve was written");
-}
 
-#[test]
-fn non_curve_targets_still_get_copied_volumes() {
     let mut rig = Rig::new("volume-export-others", &["Curve", "Plain"]);
     rig.curves(&[(0, impetus_curve())]);
     let before = moment_volumes(&rig.bytes()[1]);
@@ -425,16 +407,6 @@ fn export_with_unreadable_curves_file_uses_no_level_curve_and_says_so() {
     }
 }
 
-#[test]
-fn export_with_level_curve_never_adds_moves_or_removes_objects() {
-    let mut rig = Rig::new("volume-export-objects", &["Target"]);
-    rig.curves(&[(0, impetus_curve())]);
-    let before = objects(&rig.bytes()[0]);
-    let options = rig.options(true);
-    rig.export(&options);
-    assert_eq!(objects(&rig.bytes()[0]), before);
-}
-
 /// `normalSet:additionSet:index` of every hit object, in file order.
 fn object_sets(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
@@ -493,16 +465,13 @@ fn three_default_exports(name: &str, master_fixture: &str, curve: VolumeEnvelope
 }
 
 #[test]
-fn export_three_times_with_level_curve_and_default_copy_is_byte_identical_on_circles() {
+fn a_repeated_export_with_sample_sets_and_a_level_curve_changes_nothing_more() {
     let curve = level(&[(10_000, 40), (80_000, 90), (160_000, 30), (300_000, 70)]);
     let (before, runs) = three_default_exports("volume-export-three-default-circles", "catalyst-hitsound-diff.osu", curve);
     assert!(green_lines(&runs[0]) > green_lines(&before), "the curve added green lines");
-    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
-}
+    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ on circles");
 
-#[test]
-fn export_three_times_with_level_curve_and_default_copy_is_byte_identical_on_sliders() {
     let (before, runs) = three_default_exports("volume-export-three-default-sliders", "catalyst-impetus-std.osu", impetus_curve());
     assert_ne!(green_lines(&runs[0]), 0, "{}", green_lines(&before));
-    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ");
+    assert!(runs[0] == runs[1] && runs[1] == runs[2], "Exports 1-3 differ on sliders");
 }

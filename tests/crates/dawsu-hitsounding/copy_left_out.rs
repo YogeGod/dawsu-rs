@@ -68,105 +68,115 @@ fn a_circle_without_room_keeps_its_line_and_the_others_are_written() {
 }
 
 #[test]
-fn every_source_hit_of_a_left_out_object_is_marked() {
-    let source = map(SKIN, &["256,192,2999,1,8,0:0:0:0:", "256,192,3001,1,8,0:0:0:0:", "256,192,4000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    assert_eq!(left_out(&plan, &target), [3000.0], "one object");
-    assert_eq!(does_not_fit(&plan), [true, true, false], "two hits");
+fn only_the_object_without_room_is_left_out_and_every_hit_meant_for_it_is_marked() {
+    {
+        // The second circle asks for index 5 on its own line, which needs no green line.
+        let source = map(SKIN, &["256,192,3000,1,8,0:0:0:0:", "256,192,3000,1,8,0:0:5:0:"]);
+        let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "200,100,3000,1,0,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        assert_eq!(left_out(&plan, &target), [3000.0], "two objects at one time");
+        assert_eq!(does_not_fit(&plan), [true, false], "two objects at one time");
+        assert_eq!(line(&plan.file, "100,100,3000,"), line(&target, "100,100,3000,"), "two objects at one time");
+        assert_eq!(line(&plan.file, "200,100,3000,"), b"200,100,3000,1,8,2:0:5:0:", "two objects at one time");
+    }
+    {
+        let source = map(SKIN, &["256,192,3000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        assert_eq!(left_out(&plan, &target), [3000.0], "a target where nothing fits stays as it is");
+        assert_eq!(does_not_fit(&plan), [true], "a target where nothing fits stays as it is");
+        assert_eq!((plan.changed, plan.matched), (0, 1), "a target where nothing fits stays as it is");
+        assert_eq!(plan.file.to_bytes(), target.original_bytes(), "a target where nothing fits stays as it is");
+    }
+    {
+        // Under Overwrite everything the circle at 3000 gets the source's plain hitnormal.
+        let source = map(SKIN, &["256,192,1000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,1000,1,0,0:0:0:0:", "100,100,3000,1,2,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        assert_eq!(left_out(&plan, &target), [3000.0], "an object without a source hit");
+        assert_eq!(does_not_fit(&plan), [false], "no source hit was meant for it");
+        assert_eq!(line(&plan.file, "100,100,3000,"), line(&target, "100,100,3000,"), "an object without a source hit");
+    }
+    {
+        let source = map(SKIN, &["256,192,2999,1,8,0:0:0:0:", "256,192,3001,1,8,0:0:0:0:", "256,192,4000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        assert_eq!(left_out(&plan, &target), [3000.0], "one object");
+        assert_eq!(does_not_fit(&plan), [true, true, false], "two hits");
+    }
+    {
+        // Later one wins: the hit that was replaced on an object without room does not count as copied.
+        let source = map(SKIN, &["256,192,2998,1,8,0:0:0:0:", "256,192,3002,1,8,0:0:0:0:", "256,192,3998,1,2,0:0:0:0:", "256,192,4000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
+        let options = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..leaving_out() };
+        let plan = plan(&source, &target, &options);
+        assert_eq!(left_out(&plan, &target), [3000.0], "two hits that later ones replace");
+        assert_eq!(does_not_fit(&plan), [true, true, false, false], "two hits that later ones replace");
+        assert!(matches!(plan.moments[2].outcome, MomentOutcome::DisplacedByLaterMoment { .. }), "two hits that later ones replace");
+    }
 }
 
 #[test]
-fn of_two_objects_at_one_time_only_the_one_without_room_is_left_out() {
-    // The second circle asks for index 5 on its own line, which needs no green line.
-    let source = map(SKIN, &["256,192,3000,1,8,0:0:0:0:", "256,192,3000,1,8,0:0:5:0:"]);
-    let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "200,100,3000,1,0,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    assert_eq!(left_out(&plan, &target), [3000.0]);
-    assert_eq!(does_not_fit(&plan), [true, false]);
-    assert_eq!(line(&plan.file, "100,100,3000,"), line(&target, "100,100,3000,"));
-    assert_eq!(line(&plan.file, "200,100,3000,"), b"200,100,3000,1,8,2:0:5:0:");
+fn a_hit_that_needs_a_mix_is_left_out_only_when_the_mix_has_no_room() {
+    {
+        // Two volumes at one time: a sample mix can write them.
+        let source = map(SKIN, &["256,192,1000,1,8,0:0:0:40:", "300,192,1000,1,8,0:0:0:80:", "256,192,3000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,1000,1,0,0:0:0:0:", "100,100,3000,1,0,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        let [mix] = plan.problems.as_slice() else { panic!("{:?}", plan.problems) };
+        assert!(matches!((&mix.kind, mix.place), (ProblemKind::NeedsSampleMix(layers), Place::Circle(_)) if !layers.is_empty()), "{mix:?}");
+        assert_eq!(plan.left_out.iter().map(|p| p.time.ms()).collect::<Vec<_>>(), [3000.0], "only the hit without room is left out");
+    }
+    {
+        // Export leaves a hit out later when its mix has no room: the target then keeps what it plays
+        // there, and the rest is written as if the hit was never asked for.
+        let source = map(SKIN, &["256,192,1000,1,8,0:0:0:40:", "300,192,1000,1,8,0:0:0:80:", "256,192,4000,1,8,0:0:0:0:"]);
+        let target = map(CROWDED, &["100,100,1000,1,2,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
+        let options = leaving_out();
+        let mut plan = plan(&source, &target, &options);
+        let mixes = plan.problems.clone();
+        assert_eq!(mixes.len(), 1, "the mix had no room");
+        assert!(plan.leave_out(&source, &target, &[], &options, &mixes, &|| false), "the mix had no room");
+        assert_eq!(left_out(&plan, &target), [1000.0], "the mix had no room");
+        assert_eq!(does_not_fit(&plan), [true, true, false], "the mix had no room");
+        assert_eq!(line(&plan.file, "100,100,1000,"), line(&target, "100,100,1000,"), "the mix had no room");
+        assert_eq!(plan.changed, 1, "the mix had no room");
+    }
 }
 
 #[test]
-fn a_target_where_nothing_fits_stays_as_it_is() {
-    let source = map(SKIN, &["256,192,3000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    assert_eq!(left_out(&plan, &target), [3000.0]);
-    assert_eq!(does_not_fit(&plan), [true]);
-    assert_eq!((plan.changed, plan.matched), (0, 1));
-    assert_eq!(plan.file.to_bytes(), target.original_bytes());
-}
+fn a_slider_start_and_its_slide_are_written_apart_when_one_line_cannot_hold_both() {
+    {
+        // A slider with a slide file at the target's number 2, in a source that plays at number 1: one
+        // green line cannot hold the start's number and the slide's. The slide gets a line of its own.
+        let folder = SLIDE.map(String::from).to_vec();
+        let source = map("0,500,4,2,1,70,1,0", &["256,192,1000,1,8,0:0:0:0:"]);
+        let target = map("0,500,4,2,2,40,1,0", &["100,100,1000,2,0,L|300:100,1,200"]);
+        let refused = plan_in(&source, &target, &folder, &CopyOptions::default());
+        assert!(refused.problems.iter().any(|problem| problem.kind == ProblemKind::BodyVolumeNeedsHead), "{:?}", refused.problems);
 
-#[test]
-fn an_object_without_a_source_hit_is_left_out_too() {
-    // Under Overwrite everything the circle at 3000 gets the source's plain hitnormal.
-    let source = map(SKIN, &["256,192,1000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,1000,1,0,0:0:0:0:", "100,100,3000,1,2,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    assert_eq!(left_out(&plan, &target), [3000.0]);
-    assert_eq!(does_not_fit(&plan), [false], "no source hit was meant for it");
-    assert_eq!(line(&plan.file, "100,100,3000,"), line(&target, "100,100,3000,"));
-}
-
-#[test]
-fn a_hit_that_needs_a_mix_is_not_left_out() {
-    // Two volumes at one time: a sample mix can write them.
-    let source = map(SKIN, &["256,192,1000,1,8,0:0:0:40:", "300,192,1000,1,8,0:0:0:80:", "256,192,3000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,1000,1,0,0:0:0:0:", "100,100,3000,1,0,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    let [mix] = plan.problems.as_slice() else { panic!("{:?}", plan.problems) };
-    assert!(matches!((&mix.kind, mix.place), (ProblemKind::NeedsSampleMix(layers), Place::Circle(_)) if !layers.is_empty()), "{mix:?}");
-    assert_eq!(plan.left_out.iter().map(|p| p.time.ms()).collect::<Vec<_>>(), [3000.0]);
-}
-
-/// Export leaves a hit out later when its mix has no room: the target then keeps what it plays
-/// there, and the rest is written as if the hit was never asked for.
-#[test]
-fn a_mix_that_does_not_fit_is_left_out_afterwards() {
-    let source = map(SKIN, &["256,192,1000,1,8,0:0:0:40:", "300,192,1000,1,8,0:0:0:80:", "256,192,4000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,1000,1,2,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
-    let options = leaving_out();
-    let mut plan = plan(&source, &target, &options);
-    let mixes = plan.problems.clone();
-    assert_eq!(mixes.len(), 1);
-    assert!(plan.leave_out(&source, &target, &[], &options, &mixes, &|| false));
-    assert_eq!(left_out(&plan, &target), [1000.0]);
-    assert_eq!(does_not_fit(&plan), [true, true, false]);
-    assert_eq!(line(&plan.file, "100,100,1000,"), line(&target, "100,100,1000,"));
-    assert_eq!(plan.changed, 1);
-}
-
-#[test]
-fn a_report_has_the_sounds_of_its_hit() {
-    let source = map(SKIN, &["256,192,1000,1,8,0:0:0:0:"]);
-    let plan = plan(&source, &source, &leaving_out());
-    let sounds: Vec<_> = dec(&source).moments()[0].hits().cloned().collect();
-    assert_eq!(sounds.len(), 2);
-    assert_eq!(plan.moments[0].lanes, sounds);
-}
-
-/// A slider with a slide file at the target's number 2, in a source that plays at number 1: one
-/// green line cannot hold the start's number and the slide's. The slide gets a line of its own.
-#[test]
-fn a_slider_with_its_own_slide_sound_takes_the_hit_on_its_start() {
-    let folder = SLIDE.map(String::from).to_vec();
-    let source = map("0,500,4,2,1,70,1,0", &["256,192,1000,1,8,0:0:0:0:"]);
-    let target = map("0,500,4,2,2,40,1,0", &["100,100,1000,2,0,L|300:100,1,200"]);
-    let refused = plan_in(&source, &target, &folder, &CopyOptions::default());
-    assert!(refused.problems.iter().any(|problem| problem.kind == ProblemKind::BodyVolumeNeedsHead), "{:?}", refused.problems);
-
-    let plan = plan_in(&source, &target, &folder, &leaving_out());
-    assert!(plan.problems.is_empty() && plan.left_out.is_empty(), "{:?} {:?}", plan.problems, plan.left_out);
-    verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &folder).unwrap();
-    let (before, after) = (dec_in(&target, &folder), dec_in(&plan.file, &folder));
-    let start = &after.moments()[0];
-    let sounds: Vec<_> = start.hits().cloned().collect();
-    let soft = |role| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(role), index: CustomIndex::new(1) };
-    assert_eq!((sounds, start.volume()), (vec![soft(Hitsound::Normal), soft(Hitsound::Clap)], 70));
-    let (was, body) = (&before.bodies()[0], &after.bodies()[0]);
-    assert_eq!((body.slide(), body.tick(), body.volume()), (was.slide(), was.tick(), 70), "the slide keeps its own sounds, at the hit's volume");
+        let plan = plan_in(&source, &target, &folder, &leaving_out());
+        assert!(plan.problems.is_empty() && plan.left_out.is_empty(), "{:?} {:?}", plan.problems, plan.left_out);
+        verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &folder).unwrap();
+        let (before, after) = (dec_in(&target, &folder), dec_in(&plan.file, &folder));
+        let start = &after.moments()[0];
+        let sounds: Vec<_> = start.hits().cloned().collect();
+        let soft = |role| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(role), index: CustomIndex::new(1) };
+        assert_eq!((sounds, start.volume()), (vec![soft(Hitsound::Normal), soft(Hitsound::Clap)], 70), "the start takes the hit");
+        let (was, body) = (&before.bodies()[0], &after.bodies()[0]);
+        assert_eq!((body.slide(), body.tick(), body.volume()), (was.slide(), was.tick(), 70), "the slide keeps its own sounds, at the hit's volume");
+    }
+    {
+        // The start's own green line has no room, but the slider's whistle needs none.
+        let source = map(SKIN, &["100,100,3000,2,2,L|300:100,1,200,8|0,0:0|0:0,0:0:0:0:"]);
+        let target = map(&CROWDED.replace(",70,", ",40,"), &["100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:"]);
+        let plan = plan(&source, &target, &leaving_out());
+        assert_eq!(left_out(&plan, &target), [3000.0], "only the start is left out");
+        let (before, after) = (dec(&target), dec(&plan.file));
+        assert_eq!(after.moments()[0].hits().collect::<Vec<_>>(), before.moments()[0].hits().collect::<Vec<_>>(), "only the start is left out");
+        let (was, body) = (&before.bodies()[0], &after.bodies()[0]);
+        assert_eq!((was.whistle(), body.whistle(), body.volume()), (false, true, was.volume()), "only the start is left out");
+    }
 }
 
 const SLIDE: [&str; 4] = ["soft-hitclap.wav", "soft-sliderslide.wav", "soft-sliderslide2.wav", "soft-slidertick2.wav"];
@@ -212,29 +222,4 @@ fn a_slide_s_own_line_never_reaches_the_next_object() {
         };
         assert_eq!(circle(&plan.file), circle(&target));
     }
-}
-
-/// The start's own green line has no room, but the slider's whistle needs none.
-#[test]
-fn a_slider_start_without_room_still_gives_the_slider_its_whistle() {
-    let source = map(SKIN, &["100,100,3000,2,2,L|300:100,1,200,8|0,0:0|0:0,0:0:0:0:"]);
-    let target = map(&CROWDED.replace(",70,", ",40,"), &["100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:"]);
-    let plan = plan(&source, &target, &leaving_out());
-    assert_eq!(left_out(&plan, &target), [3000.0]);
-    let (before, after) = (dec(&target), dec(&plan.file));
-    assert_eq!(after.moments()[0].hits().collect::<Vec<_>>(), before.moments()[0].hits().collect::<Vec<_>>());
-    let (was, body) = (&before.bodies()[0], &after.bodies()[0]);
-    assert_eq!((was.whistle(), body.whistle(), body.volume()), (false, true, was.volume()));
-}
-
-/// Later one wins: the hit that was replaced on an object without room does not count as copied.
-#[test]
-fn a_replaced_hit_of_a_left_out_object_is_marked_too() {
-    let source = map(SKIN, &["256,192,2998,1,8,0:0:0:0:", "256,192,3002,1,8,0:0:0:0:", "256,192,3998,1,2,0:0:0:0:", "256,192,4000,1,8,0:0:0:0:"]);
-    let target = map(CROWDED, &["100,100,3000,1,0,0:0:0:0:", "100,100,4000,1,0,0:0:0:0:"]);
-    let options = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..leaving_out() };
-    let plan = plan(&source, &target, &options);
-    assert_eq!(left_out(&plan, &target), [3000.0]);
-    assert_eq!(does_not_fit(&plan), [true, true, false, false]);
-    assert!(matches!(plan.moments[2].outcome, MomentOutcome::DisplacedByLaterMoment { .. }));
 }

@@ -2,7 +2,7 @@ use super::*;
 use crate::tests::standard as osu_lane;
 
 #[test]
-fn uniform_batch_normalize_preserves_velocity_dynamics_and_flags_silence() {
+fn bounced_drums_keep_their_dynamics_and_become_sound_files_that_play() {
     let mut clips = vec![
         vec![0.1, -0.1, 0.05, -0.05], // ghost note (half loudness)
         vec![0.2, -0.2, 0.1, -0.1],   // hard hit
@@ -15,10 +15,16 @@ fn uniform_batch_normalize_preserves_velocity_dynamics_and_flags_silence() {
     let expected_hard = 10.0f32.powf(-1.0 / 20.0);
     assert!((hard_peak - expected_hard).abs() < 1e-4);
     assert!(((ghost_peak / hard_peak) - 0.5).abs() < 1e-4);
-}
 
-#[test]
-fn vorbis_ogg_encodes_valid_ogg_header_and_budget_thresholds() {
+    // Broken samples of a plug-in never reach the file.
+    let mut clips = vec![vec![f32::NAN, f32::INFINITY, 0.25, -0.25]];
+    let report = uniform_batch_normalize(&mut clips, -1.0);
+    assert!(report.applied_gain_linear.is_finite() && report.applied_gain_linear > 1.0);
+    assert!(clips[0].iter().all(|s| s.is_finite()));
+
+    assert!(encode_vorbis_ogg(&[], 48_000).is_err());
+    assert!(encode_vorbis_ogg(&[0.1; 1000], 4_000).is_err());
+
     let samples = vec![0.25f32; 4800 * 2];
     let ogg = encode_vorbis_ogg(&samples, 48_000).unwrap();
     assert!(ogg.starts_with(b"OggS"));
@@ -28,35 +34,8 @@ fn vorbis_ogg_encodes_valid_ogg_header_and_budget_thresholds() {
     assert_eq!(over.status, BudgetStatus::OverLimit);
 }
 
-#[test]
-fn guards_non_finite_samples_and_empty_ogg() {
-    let mut clips = vec![vec![f32::NAN, f32::INFINITY, 0.25, -0.25]];
-    let report = uniform_batch_normalize(&mut clips, -1.0);
-    assert!(report.applied_gain_linear.is_finite() && report.applied_gain_linear > 1.0);
-    assert!(clips[0].iter().all(|s| s.is_finite()));
-
-    assert!(encode_vorbis_ogg(&[], 48_000).is_err());
-    assert!(encode_vorbis_ogg(&[0.1; 1000], 4_000).is_err());
-}
-
 fn hit(pitch: u8, volume: u8, name: &str) -> crate::vst3::Vst3DrumHit {
     crate::vst3::Vst3DrumHit { time_ms: 0.0, pitch, volume, name: name.into() }
-}
-
-#[test]
-fn tiered_strikes_group_by_strength_without_changing_hit_volume() {
-    use crate::vst3::VelocityExportMode;
-    use dawsu_foundation::{Hitsound, SampleSet};
-    let hits = [hit(38, 20, "Snare"), hit(38, 90, "Snare"), hit(38, 20, "Snare")];
-    let lane = osu_lane(SampleSet::Drum, Hitsound::Clap, 1);
-    let lanes = vec![lane; 3];
-    let strengths = [68, 69, 115].map(|velocity| dawsu_hitsounding::model::DrumStrike { velocity, row_id: Some("snare".into()) });
-    let strikes = strengths.each_ref().map(Some);
-    let plan = |mode| plan_osu_named_drum_export(&hits, &lanes, &strikes, mode, &mut Default::default(), &Default::default()).unwrap().0;
-    assert_eq!(plan(VelocityExportMode::ExactPerVolume).jobs.len(), 3);
-    let grouped = plan(VelocityExportMode::Tiered { max_interval: 20 });
-    assert_eq!(grouped.jobs.len(), 2);
-    assert_eq!(grouped.assignments.iter().map(|a| (a.midi_velocity, a.original_volume)).collect::<Vec<_>>(), [(69, 20), (69, 90), (115, 20)]);
 }
 
 #[test]
@@ -96,4 +75,19 @@ fn osu_lane_rows_are_bounced_into_files_named_after_their_hitsound() {
     assert_eq!(plan.jobs.iter().map(|j| j.filename.as_str()).collect::<Vec<_>>(), ["normal-hitwhistle4.wav", "normal-hitwhistle6.wav"]);
     assert_eq!(names[1].skipped, ["normal-hitwhistle5.wav"]);
     assert_eq!(drum_bounce_layer_summary(&plan), "normal-hitwhistle4.wav (volume 20), normal-hitwhistle6.wav (volume 90)");
+
+    // Hits group by their strength; the volume in the map stays.
+    {
+        use crate::vst3::VelocityExportMode;
+        let hits = [hit(38, 20, "Snare"), hit(38, 90, "Snare"), hit(38, 20, "Snare")];
+        let lane = osu_lane(SampleSet::Drum, Hitsound::Clap, 1);
+        let lanes = vec![lane; 3];
+        let strengths = [68, 69, 115].map(|velocity| dawsu_hitsounding::model::DrumStrike { velocity, row_id: Some("snare".into()) });
+        let strikes = strengths.each_ref().map(Some);
+        let plan = |mode| plan_osu_named_drum_export(&hits, &lanes, &strikes, mode, &mut Default::default(), &Default::default()).unwrap().0;
+        assert_eq!(plan(VelocityExportMode::ExactPerVolume).jobs.len(), 3);
+        let grouped = plan(VelocityExportMode::Tiered { max_interval: 20 });
+        assert_eq!(grouped.jobs.len(), 2);
+        assert_eq!(grouped.assignments.iter().map(|a| (a.midi_velocity, a.original_volume)).collect::<Vec<_>>(), [(69, 20), (69, 90), (115, 20)]);
+    }
 }

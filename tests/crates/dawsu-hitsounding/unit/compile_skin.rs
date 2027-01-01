@@ -16,7 +16,7 @@ const ONE_CIRCLE: &str = concat!(
 );
 
 #[test]
-fn skin_index_0_and_index_1_compile_natively_with_zero_mixes() {
+fn sounds_of_the_skin_are_saved_without_a_mix() {
     let file = OsuFile::read(ONE_CIRCLE.as_bytes().to_vec()).file;
     let Decompiled::Done(mut hits) = decompile(&file, &[], &|| false, &mut |_, _| {}) else {
         panic!("decompile");
@@ -28,10 +28,8 @@ fn skin_index_0_and_index_1_compile_natively_with_zero_mixes() {
     assert!(problems.is_empty(), "expected native skin encoding with 0 mixes: {problems:?}");
     assert_eq!(out.timing_points().len(), 1, "must not add unnecessary green lines when point index=1 plays skin");
     verify_compiled_osu(&out.to_bytes(), &hits, &[]).unwrap();
-}
 
-#[test]
-fn skin_fallback_uses_index_0_when_folder_shadows_index_1() {
+    // The same with a file in the folder that index 1 would play.
     let folder = vec!["soft-hitclap.wav".to_string()];
     let file = OsuFile::read(ONE_CIRCLE.as_bytes().to_vec()).file;
     let Decompiled::Done(mut hits) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else {

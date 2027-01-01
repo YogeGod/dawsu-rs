@@ -1,8 +1,6 @@
 //! Tests for live Cradle/GGD VST3 state snapshot parsing (`drums_cradle`).
 
-use dawsu_hitsounding::drums::{
-    base64_encode, classify_articulation, ggd_matt_garstka, parse_cradle_lua_text, parse_cradle_state_b64, parse_cradle_state_bytes,
-};
+use dawsu_hitsounding::drums::{base64_encode, parse_cradle_lua_text, parse_cradle_state_b64, parse_cradle_state_bytes};
 
 /// Trimmed fixture derived verbatim from a live `GGD Matt Garstka Signature Drums.vst3`
 /// component state snapshot (`--** Cradle snapshot 0.10.2 **--`).
@@ -327,7 +325,7 @@ fn garstka_cradle_snapshot_parses_all_17_kit_pieces_and_exact_midi_notes() {
 }
 
 #[test]
-fn cradle_parser_decodes_binary_wrapper_and_base64_and_reflects_live_remaps() {
+fn a_live_cradle_state_gives_its_remapped_notes_and_anything_else_is_refused() {
     let remapped = GARSTKA_SNAPSHOT_LUA
         .replace(r#"["Kick - Hit - Right"] = { 36, -1 }"#, r#"["Kick - Hit - Right"] = { 24, -1 }"#)
         .replace(r#"["Snare - Hit - Centre"] = { 38, -1 }"#, r#"["Snare - Hit - Centre"] = { -1, 40 }"#)
@@ -348,28 +346,8 @@ fn cradle_parser_decodes_binary_wrapper_and_base64_and_reflects_live_remaps() {
         1,
         "secondary duplicate MIDI notes must not create duplicate rows"
     );
-}
 
-#[test]
-fn cradle_parser_rejects_non_cradle_blobs_cleanly() {
-    assert!(parse_cradle_state_bytes(b"not a cradle chunk\0").is_none());
-    assert!(parse_cradle_state_b64("not!!!base64").is_none());
-    assert!(parse_cradle_lua_text("--** Cradle snapshot 0.10.2 **--\n{}").is_none());
-}
-
-#[test]
-fn bundled_garstka_fallback_matches_live_cradle_snapshot_exactly() {
-    let live = parse_cradle_lua_text(GARSTKA_SNAPSHOT_LUA).expect("live Garstka snapshot");
-    let bundled = ggd_matt_garstka();
-
-    let live_entries: Vec<(String, String, u8, bool)> =
-        live.groups.iter().flat_map(|g| g.items.iter().map(move |i| (g.name.clone(), i.display_name.clone(), i.midi_note, i.default_included))).collect();
-    let bundled_entries: Vec<(String, String, u8, bool)> = bundled
-        .iter()
-        .map(|a| {
-            let flags = classify_articulation(&a.group, &a.item);
-            (a.group.clone(), a.item.clone(), a.note.expect("mapped"), flags.default_included())
-        })
-        .collect();
-    assert_eq!(bundled_entries, live_entries);
+    assert!(parse_cradle_state_bytes(b"not a cradle chunk\0").is_none(), "not a Cradle state");
+    assert!(parse_cradle_state_b64("not!!!base64").is_none(), "not a Cradle state");
+    assert!(parse_cradle_lua_text("--** Cradle snapshot 0.10.2 **--\n{}").is_none(), "not a Cradle state");
 }

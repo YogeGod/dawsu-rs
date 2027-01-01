@@ -30,7 +30,7 @@ fn songs(scratch: &Scratch) -> (PathBuf, SongsIndex) {
 }
 
 #[test]
-fn stars_for_matches_folder_then_file_and_maps_zero_to_none() {
+fn stars_are_found_only_for_maps_of_the_songs_folder_however_the_path_is_written() {
     let scratch = Scratch::new("stars-for-match");
     let (songs_dir, index) = songs(&scratch);
     let set = songs_dir.join("1 Artist - Song");
@@ -45,10 +45,8 @@ fn stars_for_matches_folder_then_file_and_maps_zero_to_none() {
     fs::create_dir_all(&copy).unwrap();
     fs::write(copy.join("Hard.osu"), b"osu file format v14\n").unwrap();
     assert_eq!(index.stars_for(&copy.join("Hard.osu")), None);
-}
 
-#[test]
-fn stars_for_matches_unc_and_case_variants() {
+    // Other capitals and the long form of a Windows path.
     let scratch = Scratch::new("stars-for-unc");
     let (songs_dir, mut index) = songs(&scratch);
     let canonical = fs::canonicalize(&songs_dir).unwrap();

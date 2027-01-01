@@ -9,7 +9,7 @@ fn mix(name: &str) -> SlotContent {
 }
 
 #[test]
-fn compatible_slots_merge_into_one_index_and_clashes_split() {
+fn sounds_share_a_custom_index_until_two_want_the_same_name() {
     let r1 = BTreeMap::from([(slot(SampleSet::Drum, Hitsound::Normal), mix("kick.wav"))]);
     let r2 = BTreeMap::from([(slot(SampleSet::Drum, Hitsound::Clap), mix("snare.wav"))]);
     let r3 = BTreeMap::from([(slot(SampleSet::Drum, Hitsound::Normal), mix("kick2.wav"))]);
@@ -21,6 +21,15 @@ fn compatible_slots_merge_into_one_index_and_clashes_split() {
     assert!(pool.buckets[0].fits(&r1));
     assert!(pool.buckets[0].fits(&r2));
     assert!(pool.buckets[1].fits(&r3));
+
+    // When no new index is allowed, a clash is refused.
+    let r1 = BTreeMap::from([(slot(SampleSet::Normal, Hitsound::Normal), mix("a.wav"))]);
+    let r2 = BTreeMap::from([(slot(SampleSet::Normal, Hitsound::Normal), mix("b.wav"))]);
+    let saved = CustomIndexPool::build_schema(std::slice::from_ref(&r1), None, 1, true).unwrap();
+    let locked_ok = CustomIndexPool::build_schema(&[r1], Some(&saved), 1, false);
+    assert!(locked_ok.is_ok());
+    let locked_err = CustomIndexPool::build_schema(&[r2], Some(&saved), 1, false);
+    assert!(locked_err.is_err());
 }
 
 #[test]
@@ -40,17 +49,6 @@ fn longest_run_assignment_minimizes_index_switches() {
     let seq = vec![kick.clone(), clap_b.clone(), kick.clone(), clap_b.clone()];
     let assigned = pool.assign_longest_runs(&seq).unwrap();
     assert_eq!(assigned, vec![2, 2, 2, 2], "picks bucket 2 once for entire 4-hit run");
-}
-
-#[test]
-fn allow_growth_false_refuses_new_indices() {
-    let r1 = BTreeMap::from([(slot(SampleSet::Normal, Hitsound::Normal), mix("a.wav"))]);
-    let r2 = BTreeMap::from([(slot(SampleSet::Normal, Hitsound::Normal), mix("b.wav"))]);
-    let saved = CustomIndexPool::build_schema(std::slice::from_ref(&r1), None, 1, true).unwrap();
-    let locked_ok = CustomIndexPool::build_schema(&[r1], Some(&saved), 1, false);
-    assert!(locked_ok.is_ok());
-    let locked_err = CustomIndexPool::build_schema(&[r2], Some(&saved), 1, false);
-    assert!(locked_err.is_err());
 }
 
 #[test]

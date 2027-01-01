@@ -108,7 +108,7 @@ fn bpm_and_stars_filters_say_they_need_osu_db_when_the_index_has_no_stats() {
 }
 
 #[test]
-fn default_filter_lists_every_set_with_diffs_by_mode_then_stars() {
+fn the_song_list_shows_all_maps_or_only_one_mode_star_range_or_collection() {
     let idx = fixture();
     let out = run(&idx, "", &opts());
     assert_eq!(cards(&out), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another", "Local: Hitsounds",]);
@@ -116,6 +116,33 @@ fn default_filter_lists_every_set_with_diffs_by_mode_then_stars() {
     assert!(out.groups.is_empty() && out.open_group.is_none());
     let stars: Vec<f64> = out.row(0).unwrap().difficulties().map(|d| d.stars).collect();
     assert_eq!(stars, [2.1, 6.8, 4.5], "each in its own mode");
+
+    let idx = fixture();
+    let taiko = SongsFilterOptions { mode: Some(1), ..opts() };
+    assert_eq!(cards(&run(&idx, "", &taiko)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions", "Local: Hitsounds",]);
+    let no_converts = SongsFilterOptions { mode: Some(1), converts: false, ..opts() };
+    assert_eq!(cards(&run(&idx, "", &no_converts)), ["Ghost: Oni"]);
+    let osu = SongsFilterOptions { mode: Some(0), ..opts() };
+    assert_eq!(cards(&run(&idx, "", &osu)), ["Ghost: Easy, Expert", "Freedom Dive: Four Dimensions", "Local: Hitsounds"]);
+    let online = SongsFilterOptions { online_only: true, ..opts() };
+    assert_eq!(cards(&run(&idx, "", &online)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another"]);
+    // The slider is inclusive on the raw rating; unrated diffs drop out under a minimum.
+    let slider = SongsFilterOptions { stars_min: Some(4.5), stars_max: Some(6.8), ..opts() };
+    assert_eq!(cards(&run(&idx, "", &slider)), ["Ghost: Expert, Oni", "Freedom Dive: 7K Another"]);
+
+    // Collections.
+    let idx = fixture();
+    let col = |name: &str, md5s: &[&str]| Collection { name: name.into(), md5s: md5s.iter().map(|s| s.to_string()).collect() };
+    let cols = [col("favs", &["a2", "b1", "zz"]), col("empty", &[]), col("taiko", &["a3"])];
+    let out = grouped(&idx, GroupMode::Collections, None, &cols);
+    // File order, empty collections dropped, md5-less diffs left out, "Not in collection" last.
+    assert_eq!(titles(&out), t(&[("favs", 2), ("taiko", 1), ("Not in collection", 2)]));
+    assert_eq!(cards(&out), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
+    let pick = SongsFilterOptions { collection: Some("favs".into()), ..opts() };
+    assert_eq!(cards(&SongsList::new(idx.clone(), "", &pick, &cols, NOW)), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
+    // A collection that no longer exists filters nothing (lazer does the same).
+    let gone = SongsFilterOptions { collection: Some("renamed".into()), ..opts() };
+    assert_eq!(SongsList::new(idx.clone(), "", &gone, &cols, NOW).len(), 3);
 }
 
 #[test]
@@ -141,22 +168,6 @@ fn keyword_and_text_matching_runs_per_difficulty_but_cards_keep_every_diff() {
     let out = run(&idx, "ranked>2020 ghost", &opts());
     assert_eq!(out.skipped, ["ranked"]);
     assert_eq!(cards(&out), ["Ghost: Easy, Expert, Oni"]);
-}
-
-#[test]
-fn mode_converts_hide_offline_and_star_slider() {
-    let idx = fixture();
-    let taiko = SongsFilterOptions { mode: Some(1), ..opts() };
-    assert_eq!(cards(&run(&idx, "", &taiko)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions", "Local: Hitsounds",]);
-    let no_converts = SongsFilterOptions { mode: Some(1), converts: false, ..opts() };
-    assert_eq!(cards(&run(&idx, "", &no_converts)), ["Ghost: Oni"]);
-    let osu = SongsFilterOptions { mode: Some(0), ..opts() };
-    assert_eq!(cards(&run(&idx, "", &osu)), ["Ghost: Easy, Expert", "Freedom Dive: Four Dimensions", "Local: Hitsounds"]);
-    let online = SongsFilterOptions { online_only: true, ..opts() };
-    assert_eq!(cards(&run(&idx, "", &online)), ["Ghost: Easy, Expert, Oni", "Freedom Dive: Four Dimensions, 7K Another"]);
-    // The slider is inclusive on the raw rating; unrated diffs drop out under a minimum.
-    let slider = SongsFilterOptions { stars_min: Some(4.5), stars_max: Some(6.8), ..opts() };
-    assert_eq!(cards(&run(&idx, "", &slider)), ["Ghost: Expert, Oni", "Freedom Dive: 7K Another"]);
 }
 
 #[test]
@@ -224,20 +235,4 @@ fn groups_follow_lazer_and_one_group_is_open() {
     let out = grouped(&idx, GroupMode::RankAchieved, None, &[]);
     assert_eq!(titles(&out), t(&[("A", 1), ("Unplayed", 5)]));
     assert_eq!(titles(&grouped(&idx, GroupMode::DateAdded, None, &[])), t(&[("Over 5 months ago", 3)]));
-}
-
-#[test]
-fn collections_filter_and_group() {
-    let idx = fixture();
-    let col = |name: &str, md5s: &[&str]| Collection { name: name.into(), md5s: md5s.iter().map(|s| s.to_string()).collect() };
-    let cols = [col("favs", &["a2", "b1", "zz"]), col("empty", &[]), col("taiko", &["a3"])];
-    let out = grouped(&idx, GroupMode::Collections, None, &cols);
-    // File order, empty collections dropped, md5-less diffs left out, "Not in collection" last.
-    assert_eq!(titles(&out), t(&[("favs", 2), ("taiko", 1), ("Not in collection", 2)]));
-    assert_eq!(cards(&out), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
-    let pick = SongsFilterOptions { collection: Some("favs".into()), ..opts() };
-    assert_eq!(cards(&SongsList::new(idx.clone(), "", &pick, &cols, NOW)), ["Ghost: Expert", "Freedom Dive: Four Dimensions"]);
-    // A collection that no longer exists filters nothing (lazer does the same).
-    let gone = SongsFilterOptions { collection: Some("renamed".into()), ..opts() };
-    assert_eq!(SongsList::new(idx.clone(), "", &gone, &cols, NOW).len(), 3);
 }

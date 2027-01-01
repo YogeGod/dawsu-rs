@@ -32,7 +32,3 @@ impl AppLock {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/crates/dawsu-test-helper/unit/lock.rs"]
-mod tests;

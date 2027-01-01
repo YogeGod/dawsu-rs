@@ -190,7 +190,7 @@ fn every_edit(file: &mut OsuFile, mut after: impl FnMut(&OsuFile, &str)) {
 }
 
 #[test]
-fn only_reading_from_the_disk_asks_pamuso() {
+fn every_edit_reads_as_with_the_own_reader_and_pamuso_is_asked_once_per_file() {
     CALLS.set(0);
     let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
     assert_eq!(CALLS.replace(0), 1);
@@ -205,17 +205,16 @@ fn only_reading_from_the_disk_asks_pamuso() {
         assert_eq!(written.to_bytes(), file.to_bytes(), "after {what}");
     });
     assert_eq!(CALLS.get(), 0);
-}
 
-#[test]
-fn every_edit_is_written_as_the_file_holds_it() {
-    let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
-    assert_writes_the_same(&file, "read");
-    every_edit(&mut file, |file, what| {
-        CALLS.set(0);
-        assert_writes_the_same(file, what);
-        assert_eq!(CALLS.get(), 1, "bytes_to_write asks pamuso once, after {what}");
-    });
+    {
+        let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
+        assert_writes_the_same(&file, "read");
+        every_edit(&mut file, |file, what| {
+            CALLS.set(0);
+            assert_writes_the_same(file, what);
+            assert_eq!(CALLS.get(), 1, "bytes_to_write asks pamuso once, after {what}");
+        });
+    }
 }
 
 /// Of `MAP` pamuso holds both timing lines and three of the four notes. It is not enough to ask pamuso:
@@ -231,17 +230,16 @@ fn pamusos_values_and_texts_are_taken_over() {
     let in_memory = OsuFile::from_bytes(MAP.as_bytes().to_vec());
     assert_eq!((in_memory.timing_points().len(), in_memory.hit_objects().len()), (2, 4));
     assert_eq!(TAKEN_OVER.get(), 0, "to_bytes and from_bytes");
-}
 
-#[test]
-fn pamuso_gives_the_text_of_its_lines_without_what_it_adds() {
-    let file = OsuFile::from_bytes(MAP.as_bytes().to_vec());
-    let (timing_lines, note_lines) = (file.records_in("TimingPoints"), file.records_in("HitObjects"));
-    let (timing_points, notes) = crate::pamuso::write(MAP.as_bytes(), &super::with_ids(&timing_lines), &super::with_ids(&note_lines));
-    assert_eq!(timing_points[0].as_deref(), Some(&b"0,500,4,1,0,100,1,0"[..]), "without the comment");
-    assert_eq!(notes[2].as_deref(), Some(&b"100,100,3000,2,0,B|200:100,1,100"[..]), "without empty fields");
-    assert_eq!(notes[3], None, "a sound name on a slider end is not pamuso's");
-    // A text that is not the start of its line is never used.
-    let wrong = vec![b"something else".to_vec(); file.lines.len()];
-    assert_eq!(file.join(&wrong), file.to_bytes());
+    {
+        let file = OsuFile::from_bytes(MAP.as_bytes().to_vec());
+        let (timing_lines, note_lines) = (file.records_in("TimingPoints"), file.records_in("HitObjects"));
+        let (timing_points, notes) = crate::pamuso::write(MAP.as_bytes(), &super::with_ids(&timing_lines), &super::with_ids(&note_lines));
+        assert_eq!(timing_points[0].as_deref(), Some(&b"0,500,4,1,0,100,1,0"[..]), "without the comment");
+        assert_eq!(notes[2].as_deref(), Some(&b"100,100,3000,2,0,B|200:100,1,100"[..]), "without empty fields");
+        assert_eq!(notes[3], None, "a sound name on a slider end is not pamuso's");
+        // A text that is not the start of its line is never used.
+        let wrong = vec![b"something else".to_vec(); file.lines.len()];
+        assert_eq!(file.join(&wrong), file.to_bytes());
+    }
 }

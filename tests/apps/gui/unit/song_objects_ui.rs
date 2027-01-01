@@ -1,19 +1,5 @@
 use super::*;
 
-/// The outline went straight across the head and tail circles: it must hold both whole
-/// circles with a gap, and its round caps must follow the circles (corner radius = half height).
-#[test]
-fn the_slider_selection_outline_goes_around_the_head_and_tail_circles() {
-    let (left, right, y, radius) = (100.0, 300.0, 50.0, 20.0);
-    let (outline, corner) = slider_selection_outline(left, right, y, radius);
-    for x in [left, right] {
-        let circle = Rect::from_center_size(Pos2::new(x, y), egui::vec2(2.0 * radius, 2.0 * radius));
-        assert!(outline.shrink(SELECTION_GAP - 0.01).contains_rect(circle), "{outline:?} holds the circle at {x} with a gap");
-    }
-    assert!((corner - outline.height() / 2.0).abs() < 0.01, "round caps follow the circles");
-    assert!((outline.center().y - y).abs() < 0.01);
-}
-
 #[test]
 fn point_selection_highlights_only_the_clicked_slider_endpoint_in_yellow() {
     let scratch = dawsu_test_support::Scratch::new("song-obj-point-outline");

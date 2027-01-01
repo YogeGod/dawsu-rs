@@ -52,11 +52,11 @@ fn custom_files(master: &Hitsounds) -> Vec<String> {
     names
 }
 
-/// The S1 step 0 probe's numbers on the save-pack catalyst pair under `import_options()`:
-/// clean single green-line placement (no `+6 ms` / `+7 ms` restore stacks) drops blocking
-/// `LookupWindowTaken` problems to 0, with or without the master's custom files.
 #[test]
-fn catalyst_pair_reports_real_blocking_count() {
+fn import_makes_a_real_difficulty_play_as_its_master() {
+    // The S1 step 0 probe's numbers on the save-pack catalyst pair under `import_options()`:
+    // clean single green-line placement (no `+6 ms` / `+7 ms` restore stacks) drops blocking
+    // `LookupWindowTaken` problems to 0, with or without the master's custom files.
     let master_file = pack("owner/catalyst-hitsound-diff.osu");
     let child_file = pack("owner/catalyst-impetus-std.osu");
     let folder = custom_files(&dec(&master_file, &[]));
@@ -64,11 +64,36 @@ fn catalyst_pair_reports_real_blocking_count() {
     let master = dec(&master_file, &folder);
     let r = report(&master, &master_file, &child_file, &folder);
     assert_eq!((r.blocking, r.not_checked), (0, 0), "{r:?}");
-    assert!(r.pile_ups.is_empty());
+    assert!(r.pile_ups.is_empty(), "no hits pile up");
     assert!(!r.is_clean() && r.import_would_change(), "unblocked dirty row can be imported");
     assert_eq!((r.findings.len(), r.discrepancies()), (811, 811), "each MissingAndExtra moment counts once");
     let empty = report(&dec(&master_file, &[]), &master_file, &child_file, &[]);
     assert_eq!(empty.blocking, 0, "{empty:?}");
+
+    // The real catalyst pair, now that clean single green-line placement unblocks every moment:
+    // Import, read back, check again: every moment plays as the master's (no lost volume, index or
+    // sample-set change behind the rewritten copy snapshot).
+    let master_file = pack("owner/catalyst-hitsound-diff.osu");
+    let child_file = pack("owner/catalyst-impetus-std.osu");
+    let folder = custom_files(&dec(&master_file, &[]));
+    let master = dec(&master_file, &folder);
+    let p = plan(&master, &master_file, &child_file, &folder);
+    assert!(p.problems.is_empty(), "{:?}", p.problems);
+    let imported = read(p.file.to_bytes());
+    let after = report(&master, &master_file, &imported, &folder);
+    assert!(after.is_clean(), "{after:?}");
+    assert_eq!(after.discrepancies(), 0, "nothing differs after the import");
+    assert!(!after.import_would_change(), "{after:?}");
+
+    // The same check on the copy snapshot's own run (Merge defaults, no folder listing).
+    let snapshot = read(std::fs::read(dawsu_test_support::workspace_root().join("tests/fixtures/copy-snapshots/catalyst-merge.osu")).unwrap());
+    let merge = dawsu_hitsounding::copy::CopyOptions::default();
+    let master = dec(&master_file, &[]);
+    let after = match check(&master, &master_file, &snapshot, &[], &merge, &|| false) {
+        IntegrityOutcome::Report(r) => r,
+        other => panic!("{other:?}"),
+    };
+    assert!(after.is_clean() && after.discrepancies() == 0, "{after:?}");
 }
 
 /// Check, Import (the plan's file written and read back), check again: clean. The pair has no
@@ -94,34 +119,6 @@ fn import_then_check_is_clean() {
     assert_eq!(after.discrepancies(), 0);
     assert!(!after.import_would_change(), "{after:?}");
     assert_eq!(after.not_checked, before.not_checked);
-}
-
-/// The real catalyst pair, now that clean single green-line placement unblocks every moment:
-/// Import, read back, check again: every moment plays as the master's (no lost volume, index or
-/// sample-set change behind the rewritten copy snapshot).
-#[test]
-fn catalyst_import_then_check_is_clean() {
-    let master_file = pack("owner/catalyst-hitsound-diff.osu");
-    let child_file = pack("owner/catalyst-impetus-std.osu");
-    let folder = custom_files(&dec(&master_file, &[]));
-    let master = dec(&master_file, &folder);
-    let p = plan(&master, &master_file, &child_file, &folder);
-    assert!(p.problems.is_empty(), "{:?}", p.problems);
-    let imported = read(p.file.to_bytes());
-    let after = report(&master, &master_file, &imported, &folder);
-    assert!(after.is_clean(), "{after:?}");
-    assert_eq!(after.discrepancies(), 0);
-    assert!(!after.import_would_change(), "{after:?}");
-
-    // The same check on the copy snapshot's own run (Merge defaults, no folder listing).
-    let snapshot = read(std::fs::read(dawsu_test_support::workspace_root().join("tests/fixtures/copy-snapshots/catalyst-merge.osu")).unwrap());
-    let merge = dawsu_hitsounding::copy::CopyOptions::default();
-    let master = dec(&master_file, &[]);
-    let after = match check(&master, &master_file, &snapshot, &[], &merge, &|| false) {
-        IntegrityOutcome::Report(r) => r,
-        other => panic!("{other:?}"),
-    };
-    assert!(after.is_clean() && after.discrepancies() == 0, "{after:?}");
 }
 
 fn map(objects: &str) -> Vec<u8> {

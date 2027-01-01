@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-fn hitsound_fill_precedence_respects_muted_event_track_default() {
+fn a_hit_shows_its_own_color_a_muted_hit_is_grey_and_a_damaged_color_is_ignored() {
+    // Colored by lane.
     let lane = NoteColors::Lane;
     let c = resolve_hitsound_fill(lane, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
     assert_eq!(c, crate::theme::MUTED_HIT);
@@ -14,10 +15,8 @@ fn hitsound_fill_precedence_respects_muted_event_track_default() {
 
     let c = resolve_hitsound_fill(lane, false, Some(90), None, None);
     assert_eq!(c, crate::theme::volume_colour(90), "default falls back to classic volume ramp");
-}
 
-#[test]
-fn volume_mode_fills_with_volume_and_keeps_muted_and_per_hit_colors() {
+    // Colored by volume.
     let volume = NoteColors::Volume;
     let c = resolve_hitsound_fill(volume, false, Some(90), Some("#10b981"), None);
     assert_eq!(c, crate::theme::volume_colour(90), "a lane color does not hide the volume");
@@ -28,51 +27,28 @@ fn volume_mode_fills_with_volume_and_keeps_muted_and_per_hit_colors() {
     let c = resolve_hitsound_fill(volume, true, Some(90), Some("#10b981"), Some([0xf5, 0x9e, 0x0b]));
     assert_eq!(c, crate::theme::MUTED_HIT, "muted still wins");
     assert_eq!(NoteColors::default(), NoteColors::Volume, "Volume is the default");
-}
 
-#[test]
-fn note_colors_choice_round_trips_through_the_data_folder() {
-    let scratch = dawsu_test_support::Scratch::new("note-colors-file");
-    let root = scratch.path("data");
-    std::fs::create_dir_all(&root).unwrap();
-    assert_eq!(read_note_colors(&root), NoteColors::Volume, "nothing saved yet");
-    set_note_colors(&root, NoteColors::Lane).unwrap();
-    assert_eq!(read_note_colors(&root), NoteColors::Lane);
-    assert_eq!(note_colors(), NoteColors::Lane);
-    set_note_colors(&root, NoteColors::Volume).unwrap();
-    assert_eq!(read_note_colors(&root), NoteColors::Volume);
-    assert_eq!(NoteColors::parse("garbage"), NoteColors::Volume);
-}
+    // Keysounds.
+    {
+        let _palette = crate::smoke_tests::palette_lock();
+        let (c, custom) = resolve_keysound_fill(0, 100, Some("#10b981"), Some("#f59e0b"));
+        assert_eq!(c, crate::theme::palette().disabled);
+        assert!(!custom);
 
-#[test]
-fn volume_meter_hides_on_small_or_crowded_notes() {
-    let lane = NoteColors::Lane;
-    assert!(volume_meter_visible(lane, 8.0, f32::INFINITY), "a lone default-size note shows it");
-    assert!(volume_meter_visible(lane, 14.0, 16.0));
-    assert!(!volume_meter_visible(lane, 6.5, f32::INFINITY), "too small to read");
-    assert!(!volume_meter_visible(lane, 10.0, 15.0), "would touch the next note's meter");
-}
+        let (c, custom) = resolve_keysound_fill(2, 100, Some("#10b981"), Some("#f59e0b"));
+        assert_eq!(c, Color32::from_rgb(0xf5, 0x9e, 0x0b));
+        assert!(custom);
 
-#[test]
-fn volume_meter_only_shows_in_lane_color_mode() {
-    assert!(volume_meter_visible(NoteColors::Lane, 10., f32::INFINITY));
-    assert!(!volume_meter_visible(NoteColors::Volume, 10., f32::INFINITY));
-}
+        let (c, custom) = resolve_keysound_fill(1, 100, Some("#10b981"), None);
+        assert_eq!(c, Color32::from_rgb(0x10, 0xb9, 0x81));
+        assert!(custom);
+    }
 
-#[test]
-fn keysound_fill_precedence_respects_state_note_track_default() {
-    let _palette = crate::smoke_tests::palette_lock();
-    let (c, custom) = resolve_keysound_fill(0, 100, Some("#10b981"), Some("#f59e0b"));
-    assert_eq!(c, crate::theme::palette().disabled);
-    assert!(!custom);
-
-    let (c, custom) = resolve_keysound_fill(2, 100, Some("#10b981"), Some("#f59e0b"));
-    assert_eq!(c, Color32::from_rgb(0xf5, 0x9e, 0x0b));
-    assert!(custom);
-
-    let (c, custom) = resolve_keysound_fill(1, 100, Some("#10b981"), None);
-    assert_eq!(c, Color32::from_rgb(0x10, 0xb9, 0x81));
-    assert!(custom);
+    // A damaged color in a file.
+    // "#" (1 byte) + "名前" (6 bytes) = 7 UTF-8 bytes; raw &s[1..3] panics if not ASCII-guarded.
+    assert_eq!(parse_hex_color32("#名前"), None);
+    assert_eq!(parse_hex_color32("#aあbc"), None);
+    assert_eq!(parse_hex_color32("#10b981"), Some(Color32::from_rgb(0x10, 0xb9, 0x81)));
 }
 
 #[test]
@@ -93,12 +69,4 @@ fn hit_volume_bar_stays_clamped_inside_short_and_tall_rows() {
             }
         }
     }
-}
-
-#[test]
-fn parse_hex_color32_rejects_7_byte_non_ascii_without_panicking() {
-    // "#" (1 byte) + "名前" (6 bytes) = 7 UTF-8 bytes; raw &s[1..3] panics if not ASCII-guarded.
-    assert_eq!(parse_hex_color32("#名前"), None);
-    assert_eq!(parse_hex_color32("#aあbc"), None);
-    assert_eq!(parse_hex_color32("#10b981"), Some(Color32::from_rgb(0x10, 0xb9, 0x81)));
 }

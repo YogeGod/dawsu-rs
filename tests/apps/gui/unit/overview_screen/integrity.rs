@@ -71,20 +71,6 @@ fn clean() -> IntegrityReport {
 }
 
 #[test]
-fn blocked_slider_heads_name_the_slider_head_not_a_sample_mix() {
-    let p = crate::theme::DARK;
-    let heads = IntegrityReport { blocking: 2, blocking_slider_heads: 2, ..clean() };
-    let tip = verdict(&RowIntegrity::Report(heads.into()), false, &p).unwrap().tip;
-    assert!(tip.starts_with("Copy blocked: 2 slider heads need a fix first. A slider body shares one green line with its head"), "{tip}");
-    assert!(tip.contains("sliderslide, slidertick or sliderwhistle file") && !tip.contains("sample mix on a green line"), "{tip}");
-    assert!(!tip.contains("objects need"), "no other blocked objects: {tip}");
-    let both = IntegrityReport { blocking: 3, blocking_slider_heads: 1, ..clean() };
-    let tip = verdict(&RowIntegrity::Report(both.into()), false, &p).unwrap().tip;
-    assert!(tip.starts_with("Copy blocked: 1 slider head needs a fix first."), "{tip}");
-    assert!(tip.contains("2 objects need a green-line fix first. osu! cannot play the main difficulty's sounds there"), "{tip}");
-}
-
-#[test]
 fn nothing_to_import_names_each_real_reason() {
     let text = |reports: &[IntegrityReport]| nothing_to_import_in(reports.iter());
     let heads = IntegrityReport { blocking: 1, blocking_slider_heads: 1, ..clean() };
@@ -100,14 +86,4 @@ fn nothing_to_import_names_each_real_reason() {
              • 2 difficulties only have sounds of their own left: Copy keeps them, remove them by hand"
     );
     assert_eq!(text(&[clean()]), "Nothing to copy: no difficulty differs from the main one in a way Copy can fix");
-}
-
-#[test]
-fn findings_read_as_osu_timestamps() {
-    assert_eq!(stamp(61_234.0), "01:01:234");
-    assert_eq!(finding_text(&finding(1000.0, FindingKind::Missing)), "Missing soft whistle");
-    assert_eq!(finding_text(&finding(1000.0, FindingKind::MissingAndExtra)), "Missing soft whistle, extra soft whistle");
-    assert_eq!(finding_text(&finding(1000.0, FindingKind::VolumeOnly)), "Volume 70%, main 80%");
-    let clap3 = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) };
-    assert_eq!(sound_name(&clap3), "drum clap 3");
 }

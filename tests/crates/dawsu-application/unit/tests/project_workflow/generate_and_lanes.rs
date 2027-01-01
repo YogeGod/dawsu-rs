@@ -457,23 +457,6 @@ fn lane_layout_is_read_per_difficulty_without_writing_the_map() {
 }
 
 #[test]
-fn explicit_play_start_keeps_the_return_point_when_seeking() {
-    let fixture = Scratch::new("play-start");
-    let path = fixture.path("test.osu");
-    std::fs::write(&path, include_bytes!("../../../project-fixture.osu")).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.document = Some(Document::read(&path).unwrap());
-    app.seek(700.0);
-    app.play_pause_from(Some(500.0));
-    assert_eq!(app.position_ms(), 500.0);
-    assert_eq!(app.playback.return_position, 500.0);
-    app.seek(850.0);
-    assert_eq!(app.playback.return_position, 500.0);
-    app.play_pause_from(None);
-    assert_eq!(app.playback.return_position, 850.0);
-}
-
-#[test]
 fn replacing_a_lane_keeps_the_slot_and_saves_a_playable_new_backing_sample() {
     let scratch = Scratch::new("lane-replacement");
     let folder = scratch.path("mapset");

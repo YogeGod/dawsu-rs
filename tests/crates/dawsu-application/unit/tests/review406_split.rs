@@ -143,7 +143,7 @@ fn review406_find_split_source_and_jump() {
 }
 
 #[test]
-fn review406_missing_mix_preserves_direct_use_only() {
+fn a_missing_or_locked_mix_hides_its_layers_but_not_a_direct_use() {
     let scratch = Scratch::new("review406-missing-mix");
     let root = scratch.dir();
     let mut app = fixture(root);
@@ -165,6 +165,25 @@ fn review406_missing_mix_preserves_direct_use_only() {
     assert!(before.rows[0].details.contains("Layer in mix · a.wav"));
     assert!(before.rows[0].details.contains("Direct · a.wav"));
     let (mix, _) = saved_mix(root);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Different sizes skip the candidate byte comparison. Only layer verification needs the mix bytes.
+        let lock = fs::File::options().read(true).share_mode(0).open(&mix).unwrap();
+        assert_ne!(fs::metadata(&mix).unwrap().len(), fs::metadata(root.join("map/a.wav")).unwrap().len());
+        assert_eq!(fs::File::open(&mix).unwrap_err().raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
+        let found = scan("a.wav");
+        drop(lock);
+        assert!(found.skipped.is_empty(), "{found:?}");
+        assert_eq!(found.confirmed, 1, "{found:?}");
+        let row = &found.rows[0];
+        assert_eq!(row.first_use, Some(("Direct".into(), "a.wav".into())));
+        assert_eq!(row.first_ms, Some(12000.));
+        assert!(row.details.contains("Unverified layer · a.wav"));
+        assert!(!row.details.contains("Layer in mix"));
+    }
+
     fs::rename(mix, root.join("outside-map.wav")).unwrap();
     let direct = scan("a.wav");
     assert!(direct.skipped.is_empty(), "{direct:?}");
@@ -181,47 +200,6 @@ fn review406_missing_mix_preserves_direct_use_only() {
     assert_eq!(row.first_ms, None);
     assert_eq!(row.first_use, None);
     assert!(row.details.contains("Unverified layer · b.wav"));
-    assert!(!row.details.contains("Layer in mix"));
-}
-
-#[cfg(windows)]
-#[test]
-fn review406_locked_mix_preserves_direct_use_only() {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let scratch = Scratch::new("review406-locked-mix");
-    let root = scratch.dir();
-    let mut app = fixture(root);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Mix and direct use", |hits| {
-        let mix = hits.add_moment(SongTime::from_ms(10000.), 80);
-        hits.add_hit_with_volume(mix, SampleIdentity::File("a.wav".into()), 80);
-        hits.add_hit_with_volume(mix, SampleIdentity::File("b.wav".into()), 40);
-        let direct = hits.add_moment(SongTime::from_ms(12000.), 80);
-        hits.add_hit_with_volume(direct, SampleIdentity::File("a.wav".into()), 80);
-    });
-    save_through_summary(&mut app, root.join("backups"));
-    drop(app);
-    let (mix, _) = saved_mix(root);
-    let source = root.join("map/a.wav");
-    let query = Query::Sound(source.clone());
-    let scan = || scan_in(&[root.join("map/a.osu")], &query, Some(&root.join("data")), &|| false).unwrap();
-    let before = scan();
-    assert_eq!(before.rows[0].first_ms, Some(10000.), "{before:?}");
-    assert!(before.rows[0].details.contains("Layer in mix · a.wav"));
-    assert!(before.rows[0].details.contains("Direct · a.wav"));
-
-    // Different sizes skip the candidate byte comparison. Only layer verification needs the mix bytes.
-    let lock = fs::File::options().read(true).share_mode(0).open(&mix).unwrap();
-    assert_ne!(fs::metadata(&mix).unwrap().len(), fs::metadata(source).unwrap().len());
-    assert_eq!(fs::File::open(&mix).unwrap_err().raw_os_error(), Some(32)); // ERROR_SHARING_VIOLATION
-    let found = scan();
-    drop(lock);
-    assert!(found.skipped.is_empty(), "{found:?}");
-    assert_eq!(found.confirmed, 1, "{found:?}");
-    let row = &found.rows[0];
-    assert_eq!(row.first_use, Some(("Direct".into(), "a.wav".into())));
-    assert_eq!(row.first_ms, Some(12000.));
-    assert!(row.details.contains("Unverified layer · a.wav"));
     assert!(!row.details.contains("Layer in mix"));
 }
 
@@ -361,12 +339,8 @@ fn compare_late_split(second: SampleIdentity, restart: bool) {
 }
 
 #[test]
-fn review406_r3_late_named_split() {
+fn a_cut_after_the_sound_has_ended_changes_neither_its_mix_nor_its_level() {
     compare_late_split(SampleIdentity::File("b.wav".into()), false);
-}
-
-#[test]
-fn review406_r3_late_skin_split_after_restart() {
     compare_late_split(skin(SampleSet::Normal, Hitsound::Normal), true);
 }
 

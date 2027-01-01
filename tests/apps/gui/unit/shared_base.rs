@@ -20,11 +20,15 @@ fn the_shared_base_words_read_as_tauri_s() {
     assert_eq!(apply_summary(1, 0, 0), "Applied to 1 moment. Press Ctrl+Z to undo in one step.");
     assert_eq!(apply_all_summary(3, 40, 1, 1), "Updated 3 diffs (40 moments) · 1 override kept · 1 diff skipped with issues.");
     assert_eq!(unique_lane_names(["a", "b", "a", "", "c"].map(String::from)), vec!["a", "b", "c"]);
-}
-
-/// R-UX-SHAREDBASE-SETS M2: Apply to all names the leniency it uses and says this difficulty changes too.
-#[test]
-fn apply_to_all_says_the_typed_leniency_and_that_this_difficulty_changes() {
+    // Match hits within says when it does not use what was typed.
+    assert_eq!(leniency_note("5"), None);
+    assert_eq!(leniency_note(" 0 "), None);
+    assert_eq!(leniency_note("50"), None);
+    assert_eq!(leniency_note("120").as_deref(), Some("Using 50 ms (0 to 50 ms)"));
+    assert_eq!(leniency_note("-4").as_deref(), Some("Using 0 ms (0 to 50 ms)"));
+    assert_eq!(leniency_note("abc").as_deref(), Some("Not a number: using 5 ms"));
+    assert_eq!(leniency_note("").as_deref(), Some("Not a number: using 5 ms"));
+    // Apply to all names the leniency it uses and says this difficulty changes too.
     let (_, body, _) = ask_text(Ask::ApplyAll, &SharedBaseStatus::default(), 2, 12.0);
     assert_eq!(
         body,
@@ -35,18 +39,6 @@ fn apply_to_all_says_the_typed_leniency_and_that_this_difficulty_changes() {
             .1
             .contains("1 other difficulty file on disk, matching hits within 50 ms")
     );
-}
-
-/// R-UX-SHAREDBASE-SETS L6: Match hits within says when it does not use what was typed.
-#[test]
-fn match_within_says_when_it_uses_another_value() {
-    assert_eq!(leniency_note("5"), None);
-    assert_eq!(leniency_note(" 0 "), None);
-    assert_eq!(leniency_note("50"), None);
-    assert_eq!(leniency_note("120").as_deref(), Some("Using 50 ms (0 to 50 ms)"));
-    assert_eq!(leniency_note("-4").as_deref(), Some("Using 0 ms (0 to 50 ms)"));
-    assert_eq!(leniency_note("abc").as_deref(), Some("Not a number: using 5 ms"));
-    assert_eq!(leniency_note("").as_deref(), Some("Not a number: using 5 ms"));
 }
 
 /// R-UX-SHAREDBASE-SETS L6: a time that is not a number and an empty With say what to fix

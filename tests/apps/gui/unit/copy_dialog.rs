@@ -5,14 +5,12 @@ fn dialog() -> CopyDialog {
 }
 
 #[test]
-fn review_sends_the_picked_targets_and_tauri_s_defaults() {
+fn the_copy_window_sends_the_picks_of_the_mapper_and_says_what_it_cannot_use() {
     let (targets, options) = dialog().check().unwrap();
     assert_eq!(targets, [PathBuf::from("a [Hard].osu")]);
     assert_eq!(options, CopyOptions::default(), "Tauri's dialog defaults are CopyOptions' defaults");
-}
 
-#[test]
-fn the_fields_map_onto_copy_options() {
+    // Every field.
     let d = CopyDialog {
         keep_unmatched: true,
         later_wins: true,
@@ -30,15 +28,38 @@ fn the_fields_map_onto_copy_options() {
     assert!(o.copy_to_slider_ticks, "kept hits, hitsounds and sets copied");
     assert!(!CopyDialog { keep_unmatched: false, ticks: true, ..dialog() }.check().unwrap().1.copy_to_slider_ticks, "not when overwriting everything");
     assert_eq!((o.beat_divisors, o.muted_divisors, o.muted_index, o.muted_sample_set), (vec![1, 2], vec![2], Some(7), Some(SampleSet::Soft)));
-}
 
-#[test]
-fn out_of_range_fields_give_tauri_s_messages() {
+    // What it cannot use.
     assert_eq!(CopyDialog { targets: vec![(PathBuf::from("x"), false)], ..dialog() }.check().unwrap_err(), "Select at least one target difficulty.");
     assert_eq!(CopyDialog { leniency: 2000.0, ..dialog() }.check().unwrap_err(), "Match hits within goes from 0 to 1000 ms.");
     assert_eq!(CopyDialog { mute: true, divisors: "1, 0".into(), ..dialog() }.check().unwrap_err(), "Use positive whole numbers for beat divisors.");
     assert!(CopyDialog { mute: false, divisors: "junk".into(), ..dialog() }.check().is_ok(), "unused while muting is off");
     assert!(CopyDialog { mute: true, muted_index: "x".into(), ..dialog() }.check().is_err());
+
+    // Opened from the Overview.
+    let source = PathBuf::from("set/Song [Hitsounds].osu");
+    let hard = PathBuf::from("set/Song [Hard].osu");
+    let diffs = vec![source.clone(), hard.clone(), PathBuf::from("set/Song [Easy].osu")];
+    let d = CopyDialog::import_from(&source, &diffs, std::slice::from_ref(&hard));
+    assert!(d.open && d.import_mode);
+    assert_eq!(d.targets.len(), 2, "every other difficulty is listed; the master is not");
+    let (targets, options) = d.check().expect("a valid import dialog");
+    assert_eq!(targets, vec![hard]);
+    assert_eq!(options, dawsu_hitsounding::integrity::import_options(), "the dialog and the overview check use the same options");
+    assert!(!CopyDialog::default().import_mode && !CopyDialog { open: true, ..CopyDialog::default() }.import_mode, "plain Copy is not import mode");
+
+    // Two targets with the same name show their files.
+    let a = PathBuf::from("dir/Song [Easy].osu");
+    let b = PathBuf::from("dir/Song [Hard].osu");
+    let c = PathBuf::from("dir/Song [Hard] - Copy.osu");
+    let unique = [a.as_path(), b.as_path()];
+    assert_eq!(display_label(&a, &unique), "Easy");
+    assert_eq!(display_label(&b, &unique), "Hard");
+
+    let colliding = [a.as_path(), b.as_path(), c.as_path()];
+    assert_eq!(display_label(&a, &colliding), "Easy");
+    assert_eq!(display_label(&b, &colliding), "Song [Hard].osu");
+    assert_eq!(display_label(&c, &colliding), "Song [Hard] - Copy.osu");
 }
 
 #[test]
@@ -107,47 +128,7 @@ fn validation_boundaries_and_toggle_gates_match_tauri() {
 }
 
 #[test]
-fn start_import_ticks_targets_and_submits_integrity_import_options() {
-    let source = PathBuf::from("set/Song [Hitsounds].osu");
-    let hard = PathBuf::from("set/Song [Hard].osu");
-    let diffs = vec![source.clone(), hard.clone(), PathBuf::from("set/Song [Easy].osu")];
-    let d = CopyDialog::import_from(&source, &diffs, std::slice::from_ref(&hard));
-    assert!(d.open && d.import_mode);
-    assert_eq!(d.targets.len(), 2, "every other difficulty is listed; the master is not");
-    let (targets, options) = d.check().expect("a valid import dialog");
-    assert_eq!(targets, vec![hard]);
-    assert_eq!(options, dawsu_hitsounding::integrity::import_options(), "the dialog and the overview check use the same options");
-    assert!(!CopyDialog::default().import_mode && !CopyDialog { open: true, ..CopyDialog::default() }.import_mode, "plain Copy is not import mode");
-}
-
-#[test]
-fn colliding_target_labels_fall_back_to_file_names() {
-    let a = PathBuf::from("dir/Song [Easy].osu");
-    let b = PathBuf::from("dir/Song [Hard].osu");
-    let c = PathBuf::from("dir/Song [Hard] - Copy.osu");
-    let unique = [a.as_path(), b.as_path()];
-    assert_eq!(display_label(&a, &unique), "Easy");
-    assert_eq!(display_label(&b, &unique), "Hard");
-
-    let colliding = [a.as_path(), b.as_path(), c.as_path()];
-    assert_eq!(display_label(&a, &colliding), "Easy");
-    assert_eq!(display_label(&b, &colliding), "Song [Hard].osu");
-    assert_eq!(display_label(&c, &colliding), "Song [Hard] - Copy.osu");
-}
-
-#[test]
-fn show_closes_when_open_document_changes_or_closes() {
-    let scratch = dawsu_test_support::Scratch::new("copy-dialog-stale");
-    let mut app = Application::with_data_root(scratch.path("data"));
-    let ctx = egui::Context::default();
-    let mut d = CopyDialog { source: PathBuf::from("a [Insane].osu"), ..dialog() };
-    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| d.show(ui.ctx(), &mut app));
-    out.textures_delta.clear();
-    assert!(!d.open);
-}
-
-#[test]
-fn modal_stays_within_viewport_when_advanced_and_many_targets_are_open() {
+fn the_copy_window_stays_on_the_screen_and_closes_with_its_map() {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
     let targets = (1..=15).map(|i| (PathBuf::from(format!("Song [Diff {i}].osu")), i == 1)).collect();
@@ -180,4 +161,13 @@ fn modal_stays_within_viewport_when_advanced_and_many_targets_are_open() {
     }
     assert!(rect_600.width() <= 482.0, "600p width overflow: {:?}", rect_600);
     assert!(rect_600.height() <= 580.0, "600p height overflow: {:?}", rect_600);
+
+    // Another map is open: the window goes.
+    let scratch = dawsu_test_support::Scratch::new("copy-dialog-stale");
+    let mut app = Application::with_data_root(scratch.path("data"));
+    let ctx = egui::Context::default();
+    let mut d = CopyDialog { source: PathBuf::from("a [Insane].osu"), ..dialog() };
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| d.show(ui.ctx(), &mut app));
+    out.textures_delta.clear();
+    assert!(!d.open);
 }

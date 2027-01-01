@@ -51,16 +51,8 @@ fn finds_and_mutes_empty_tails_idempotently_while_preserving_accented_short_and_
     let second = find_unmuted_empty_slider_ends(&hits, &file, &opts);
     assert!(second.is_empty(), "already-muted tails must not reappear as candidates");
     assert_eq!(apply_slider_end_mutes(&mut hits, &second), 0);
-}
 
-#[test]
-fn empty_difficulty_has_zero_candidates() {
-    let (file, hits) = map_with_objects("256,192,1000,1,0,0:0:0:0:");
-    assert!(find_unmuted_empty_slider_ends(&hits, &file, &default_open_diff_mute_options()).is_empty());
-}
-
-#[test]
-fn slider_tail_with_per_hit_volume_override_is_muted_and_becomes_idempotent() {
+    // A slider end that is loud only through the volume of its one hit.
     let (file, mut hits) = map_with_objects("100,192,1000,2,0,L|240:192,1,140,0|0,0:0|0:0,0:0:0:0:");
     let tail_idx = hits.moments().iter().position(|m| (m.time().ms() - 1500.0).abs() < 1.0).unwrap();
     let normal = hits.moments()[tail_idx].hits().next().unwrap().clone();

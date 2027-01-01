@@ -83,56 +83,35 @@ fn close(h: &mut H) {
     assert!(!h.state().edit_dialog.is_open());
 }
 
-fn opens_on_four_bars(name: &str, open: impl Fn(&mut H)) {
-    let (_s, mut h) = setup(name, super::DEFAULT_WITH_OVERVIEW);
-    select(&mut h, 0.0, 60_000.0);
-    assert_eq!(selection_count(h.state()), 12);
-    open(&mut h);
-    h.run_steps(3);
-    assert_eq!(field(&h, "Gap in snap steps"), 64.0);
-
-    let before = total_hits(h.state());
-    type_in(&mut h, "Copies", "3");
-    press_repeat(&mut h);
-    assert_eq!(total_hits(h.state()), before + 36);
-    assert_eq!(selection_count(h.state()), 36);
-    let wanted: Vec<_> = (16..80).filter(|beat| beat % 4 != 2).map(beat_time).collect();
-    assert_eq!(drum_hits(&h), wanted, "every copy is on the object of its own beat");
-
-    h.key_press_modifiers(CTRL, egui::Key::Z);
-    h.run_steps(2);
-    assert_eq!(total_hits(h.state()), before, "one Undo");
-    assert!(!h.state().app.is_dirty());
-}
-
 #[test]
-fn the_shortcut_opens_on_four_bars_and_places_them() {
-    opens_on_four_bars("kittest-repeat-key", |h| h.key_press_modifiers(CTRL, egui::Key::R));
-}
+fn repeat_from_the_shortcut_the_menu_and_the_inspector_opens_on_four_bars_and_places_them() {
+    type Route = (&'static str, fn(&mut H));
+    let routes: [Route; 3] = [
+        ("key", |h| h.key_press_modifiers(CTRL, egui::Key::R)),
+        ("menu", |h| click_menu_item(h, "Edit", "Repeat…")),
+        ("inspector", |h| h.get_by_role_and_label(Role::Button, "Repeat…").click()),
+    ];
+    for (route, open) in routes {
+        let (_s, mut h) = setup(&format!("kittest-repeat-{route}"), super::DEFAULT_WITH_OVERVIEW);
+        select(&mut h, 0.0, 60_000.0);
+        assert_eq!(selection_count(h.state()), 12, "{route}");
+        open(&mut h);
+        h.run_steps(3);
+        assert_eq!(field(&h, "Gap in snap steps"), 64.0, "{route}");
 
-#[test]
-fn the_menu_opens_on_four_bars_and_places_them() {
-    opens_on_four_bars("kittest-repeat-menu", |h| click_menu_item(h, "Edit", "Repeat…"));
-}
+        let before = total_hits(h.state());
+        type_in(&mut h, "Copies", "3");
+        press_repeat(&mut h);
+        assert_eq!(total_hits(h.state()), before + 36, "{route}");
+        assert_eq!(selection_count(h.state()), 36, "{route}");
+        let wanted: Vec<_> = (16..80).filter(|beat| beat % 4 != 2).map(beat_time).collect();
+        assert_eq!(drum_hits(&h), wanted, "{route}: every copy is on the object of its own beat");
 
-#[test]
-fn the_inspector_opens_on_four_bars_and_places_them() {
-    opens_on_four_bars("kittest-repeat-inspector", |h| h.get_by_role_and_label(Role::Button, "Repeat…").click());
-}
-
-#[test]
-fn a_repeat_with_nothing_new_leaves_the_map_saved() {
-    let (_s, mut h) = setup("kittest-repeat-nothing", super::DEFAULT_WITH_OVERVIEW);
-    // The kick of bar 5 onto the one of bar 6.
-    select(&mut h, 5600.0, 5650.0);
-    assert_eq!(selection_count(h.state()), 1);
-    let (path, before) = (h.state().app.document().unwrap().path.clone(), drum_hits(&h));
-    h.state_mut().app.apply_timeline_edit(&path, dawsu_application::TimelineEdit::Repeat { copies: 3, gap_steps: 16 });
-    h.run_steps(2);
-    assert_eq!(drum_hits(&h), before);
-    assert_eq!(selection_count(h.state()), 1);
-    assert!(!h.state().app.is_dirty(), "nothing to save");
-    assert!(!h.state().app.document().unwrap().composer.history.can_undo());
+        h.key_press_modifiers(CTRL, egui::Key::Z);
+        h.run_steps(2);
+        assert_eq!(total_hits(h.state()), before, "{route}: one Undo");
+        assert!(!h.state().app.is_dirty(), "{route}");
+    }
 }
 
 #[test]
@@ -153,10 +132,20 @@ fn the_dialog_shows_where_the_copies_go_and_fits_a_small_window() {
     h.get_by_label("Repeat every 4 bars").click();
     h.run_steps(2);
     assert_eq!(field(&h, "Gap in snap steps"), 64.0);
+    close(&mut h);
+
+    // Bars of 2/4 are half as long.
+    let two_four = dawsu_application::EditorTimeSignature { bar: 1, numerator: 2, denominator: 4 };
+    h.state_mut().app.set_time_signatures(vec![two_four]).unwrap();
+    select(&mut h, 0.0, 60_000.0);
+    h.key_press_modifiers(CTRL, egui::Key::R);
+    h.run_steps(3);
+    assert!(h.query_by_label("Repeat every 8 bars").is_some());
+    assert_eq!(field(&h, "Gap in snap steps"), 64.0);
 }
 
 #[test]
-fn a_changed_selection_renews_the_gap_and_the_preview() {
+fn a_changed_selection_renews_the_preview_and_a_repeat_with_nothing_new_leaves_the_map_saved() {
     let (_s, mut h) = setup("kittest-repeat-stale", super::DEFAULT_WITH_OVERVIEW);
     select(&mut h, 0.0, 60_000.0);
     h.key_press_modifiers(CTRL, egui::Key::R);
@@ -181,16 +170,15 @@ fn a_changed_selection_renews_the_gap_and_the_preview() {
     assert!(h.query_by_label("Adds 6 new hits.").is_some());
     close(&mut h);
     assert!(!h.state().app.is_dirty());
-}
 
-#[test]
-fn the_dialog_follows_the_time_signatures_of_the_editor() {
-    let (_s, mut h) = setup("kittest-repeat-meter", super::DEFAULT_WITH_OVERVIEW);
-    let two_four = dawsu_application::EditorTimeSignature { bar: 1, numerator: 2, denominator: 4 };
-    h.state_mut().app.set_time_signatures(vec![two_four]).unwrap();
-    select(&mut h, 0.0, 60_000.0);
-    h.key_press_modifiers(CTRL, egui::Key::R);
-    h.run_steps(3);
-    assert!(h.query_by_label("Repeat every 8 bars").is_some());
-    assert_eq!(field(&h, "Gap in snap steps"), 64.0);
+    // The kick of bar 5 onto the one of bar 6.
+    select(&mut h, 5600.0, 5650.0);
+    assert_eq!(selection_count(h.state()), 1);
+    let path = h.state().app.document().unwrap().path.clone();
+    h.state_mut().app.apply_timeline_edit(&path, dawsu_application::TimelineEdit::Repeat { copies: 3, gap_steps: 16 });
+    h.run_steps(2);
+    assert_eq!(drum_hits(&h), before);
+    assert_eq!(selection_count(h.state()), 1);
+    assert!(!h.state().app.is_dirty(), "nothing to save");
+    assert!(!h.state().app.document().unwrap().composer.history.can_undo());
 }

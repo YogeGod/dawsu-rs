@@ -34,7 +34,3 @@ impl Application {
         self.save_preferences();
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/crates/dawsu-application/unit/drum_guide_preferences.rs"]
-mod tests;

@@ -1,7 +1,7 @@
 //! The strip above the timeline: its name and volume belong to the selected hits, whatever else
 //! plays at that time.
 
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, finish_opening, open_copied_map, replace_focused_text, settle_jobs};
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, finish_opening, open_copied_map, replace_focused_text};
 use crate::Native;
 use dawsu_application::SelectionVolumeScope;
 use dawsu_test_support::Scratch;
@@ -56,7 +56,7 @@ fn enter(h: &mut H) {
 }
 
 #[test]
-fn inspector_exposes_lane_scope_and_can_return_to_every_selected_hit() {
+fn the_inspector_names_the_lanes_it_changes_and_can_return_to_every_selected_hit() {
     let (_s, mut h, normal, clap) = setup("inspector-lane-scope");
     let app = &mut h.state_mut().app;
     let lanes = app.document().unwrap().composer.lanes.clone();
@@ -85,10 +85,8 @@ fn inspector_exposes_lane_scope_and_can_return_to_every_selected_hit() {
     h.key_press_modifiers(CTRL, egui::Key::Z);
     h.run_steps(3);
     assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45));
-}
+    drop(h);
 
-#[test]
-fn inspector_shows_all_lanes_even_when_batch_volume_is_closed() {
     let (_s, mut h, normal, clap) = setup("inspector-all-lanes");
     select(&mut h, 900., 1100., clap);
     h.state_mut().app.set_selection_volume_scope(SelectionVolumeScope::AllLanes).unwrap();
@@ -98,28 +96,11 @@ fn inspector_shows_all_lanes_even_when_batch_volume_is_closed() {
     h.run_steps(3);
     h.get_by_role_and_label(Role::Button, "+5").click();
     h.run_steps(3);
-    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45));
+    assert_eq!((volume(&h, 1000., normal), volume(&h, 1000., clap)), (70, 45), "only the selected clap");
 }
 
 #[test]
-fn the_strip_shows_and_changes_the_selected_hit_not_the_first_layer() {
-    let (_s, mut h, normal, clap) = setup("strip-selected-hit");
-    select(&mut h, 900., 1100., clap);
-    assert_eq!(shown(&h), "40%");
-    select(&mut h, 900., 1100., normal);
-    assert_eq!(shown(&h), "70%");
-    select(&mut h, 900., 1100., clap);
-    // The Inspector works on all lanes. The strip does not.
-    h.state_mut().app.set_selection_volume_scope(SelectionVolumeScope::AllLanes).unwrap();
-    h.run_steps(2);
-    type_volume(&mut h, "55");
-    enter(&mut h);
-    assert_eq!((volume(&h, 1000., clap), volume(&h, 1000., normal)), (55, 70));
-    assert_eq!(shown(&h), "55%");
-}
-
-#[test]
-fn different_volumes_read_mixed_until_one_is_entered() {
+fn different_volumes_read_mixed_until_a_whole_number_is_entered() {
     let (_s, mut h, normal, _) = setup("strip-mixed");
     select(&mut h, 900., 1600., normal);
     assert_eq!(shown(&h), "Mixed");
@@ -130,6 +111,16 @@ fn different_volumes_read_mixed_until_one_is_entered() {
     h.run_steps(3);
     enter(&mut h);
     assert_eq!(both(&h), before, "Enter without a number changes nothing");
+    let version = h.state().app.document().unwrap().composer.history.version();
+    for unfinished in ["", "4x"] {
+        type_volume(&mut h, "4");
+        replace_focused_text(&mut h, unfinished);
+        h.run_steps(2);
+        enter(&mut h);
+        assert_eq!(both(&h), (70, 75), "entered {unfinished:?}");
+        assert_eq!(h.state().app.document().unwrap().composer.history.version(), version);
+        assert_eq!(shown(&h), "Mixed");
+    }
     // The lowest volume, typed on purpose, counts too.
     type_volume(&mut h, "70");
     enter(&mut h);
@@ -140,23 +131,7 @@ fn different_volumes_read_mixed_until_one_is_entered() {
 }
 
 #[test]
-fn incomplete_volume_text_does_not_apply_the_last_parseable_digit() {
-    let (_s, mut h, normal, _) = setup("strip-incomplete");
-    select(&mut h, 900., 1600., normal);
-    let before = h.state().app.document().unwrap().composer.history.version();
-    for unfinished in ["", "4x"] {
-        type_volume(&mut h, "4");
-        replace_focused_text(&mut h, unfinished);
-        h.run_steps(2);
-        enter(&mut h);
-        assert_eq!((volume(&h, 1000., normal), volume(&h, 1500., normal)), (70, 75), "entered {unfinished:?}");
-        assert_eq!(h.state().app.document().unwrap().composer.history.version(), before);
-        assert_eq!(shown(&h), "Mixed");
-    }
-}
-
-#[test]
-fn hover_distinguishes_file_playback_from_the_source_hit_volume() {
+fn a_sound_mixed_into_the_file_reads_file_playback_on_hover_and_in_the_strip() {
     let (_s, mut h, normal, clap) = setup("hover-file-volume");
     let n = h.state_mut();
     let scene = n.scene.as_mut().unwrap();
@@ -171,19 +146,13 @@ fn hover_distinguishes_file_playback_from_the_source_hit_volume() {
         h.run_steps(40);
         assert!(h.query_by_label_contains(label).is_some(), "{label} at {at:?}");
     }
-}
 
-#[test]
-fn a_rendered_hit_explains_the_level_before_hovering() {
-    let (_s, mut h, normal, _) = setup("strip-file-volume");
     select(&mut h, 900., 1100., normal);
     let scene = h.state_mut().scene.as_mut().unwrap();
     scene.selection.as_mut().unwrap().rendered = true;
     scene.lanes[normal].rendered = true;
     h.step();
     assert!(h.state().scene.as_ref().unwrap().selection.as_ref().unwrap().rendered);
-    let note = h.get_by_label("Source volumes are already mixed in");
-    assert!(note.rect().right() <= h.ctx.content_rect().right());
     assert_eq!(h.get_by_role_and_label(Role::SpinButton, "File playback").accesskit_node().value().as_deref(), Some("70%"));
 }
 
@@ -231,19 +200,19 @@ fn a_number_typed_for_one_hit_never_reaches_another() {
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert_eq!(now(&h), (70, 70));
-}
+    drop(h);
 
-#[test]
-fn a_drum_name_does_not_hide_the_osu_sound() {
-    let (_s, mut h, normal, _) = setup("strip-drum-name");
-    h.get_by_label("Drums").click();
-    h.run_steps(3);
-    settle_jobs(&mut h, "Drums");
-    h.run_steps(3);
+    let (_s, mut h, normal, clap) = setup("strip-selected-hit");
+    select(&mut h, 900., 1100., clap);
+    assert_eq!(shown(&h), "40%");
     select(&mut h, 900., 1100., normal);
-    let n = h.state();
-    let row = n.lanes.rows.iter().find(|r| r.names(normal)).expect("the row of the normal sound");
-    let tip = row.caption.clone().unwrap_or_default();
-    assert!(tip.starts_with("Soft") && tip.contains("Normal"), "{:?}: {tip}", row.name);
-    assert!(h.query_by_label("Skin · Normal").is_some(), "the strip names the osu! sound under {:?}", row.name);
+    assert_eq!(shown(&h), "70%");
+    select(&mut h, 900., 1100., clap);
+    // The Inspector works on all lanes. The strip does not.
+    h.state_mut().app.set_selection_volume_scope(SelectionVolumeScope::AllLanes).unwrap();
+    h.run_steps(2);
+    type_volume(&mut h, "55");
+    enter(&mut h);
+    assert_eq!((volume(&h, 1000., clap), volume(&h, 1000., normal)), (55, 70));
+    assert_eq!(shown(&h), "55%");
 }

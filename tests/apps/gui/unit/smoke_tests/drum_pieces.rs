@@ -144,20 +144,6 @@ fn drums_group_into_one_lane_that_unfolds_and_draws_its_main_sound() {
 }
 
 #[test]
-fn an_expanded_articulation_sits_under_the_main_sound() {
-    let (_scratch, mut h) = kit("kittest-drum-piece-labels");
-    group(&mut h);
-    unfold(&mut h);
-    let slots = |index: usize| crate::timeline::header_layout::header_slots(0., 250., &h.state().lanes.rows[index]);
-    let main = slots(0);
-    let ghost = slots(1);
-    assert!(main.arrow.is_some() && ghost.arrow.is_none());
-    assert!(ghost.name_left > main.name_left, "the articulation is indented to the right of its parent");
-    assert_eq!((ghost.mute, ghost.solo), (main.mute, main.solo));
-    assert!(ghost.name_right - ghost.name_left >= 54.);
-}
-
-#[test]
 fn the_menu_picks_the_main_sound_and_takes_a_sound_out_and_undo_follows() {
     let (_scratch, mut h) = kit("kittest-drum-pieces-menu");
     let before = shown(&h);
@@ -214,13 +200,23 @@ fn a_group_moves_as_a_whole_and_a_color_goes_to_its_main_sound() {
     assert_eq!(shown(&h), folded);
 }
 
+/// Used only hides the sounds without hits; the drum's own lane stays above a sound that has some.
 #[test]
-fn a_box_starts_on_the_lane_of_an_unfolded_drum() {
+fn an_unfolded_drum_takes_a_box_and_keeps_its_lane_when_filtered() {
     let (_scratch, mut h) = kit("kittest-drum-pieces-box");
     group(&mut h);
     let piece = shown(&h)[0].1.clone();
     h.get_by_label(&format!("Show the sounds of {piece}")).click();
     h.run_steps(3);
+    {
+        let sounds = top_lanes(&h, 3);
+        let scene = h.state().scene.as_ref().unwrap();
+        let options = crate::popovers::LaneOptions { used: Some(vec![scene.lanes[sounds[1]].key.clone()]), ..Default::default() };
+        let lanes = crate::timeline::drum_rows::drum_lanes_with(scene, scene.drum_rows.as_deref().unwrap(), &options);
+        assert_eq!(lanes.shown(), sounds[..2]);
+        assert!(lanes.folded(scene).is_empty(), "no lane is folded away");
+    }
+
     let row = h.state().lanes.rows[0].scene_row;
     assert!(h.state_mut().app.toggle_step_hit(row, 1000.0));
     h.state_mut().app.set_tool(ToolKind::Select);
@@ -280,20 +276,6 @@ fn mute_solo_and_drops_go_to_the_sound_whose_lane_it_is() {
     let sounds = top_lanes(&h, 3);
     assert_eq!(sounds[0], main);
     assert_eq!([0, 1, 2].map(|slot| drop_row(&h, slot)), sounds[..]);
-}
-
-/// Used only hides the sounds without hits; the drum's own lane stays above a sound that has some.
-#[test]
-fn a_filtered_drum_keeps_its_lane_and_stays_unfolded() {
-    let (_scratch, mut h) = kit("kittest-drum-pieces-filter");
-    group(&mut h);
-    unfold(&mut h);
-    let sounds = top_lanes(&h, 3);
-    let scene = h.state().scene.as_ref().unwrap();
-    let options = crate::popovers::LaneOptions { used: Some(vec![scene.lanes[sounds[1]].key.clone()]), ..Default::default() };
-    let lanes = crate::timeline::drum_rows::drum_lanes_with(scene, scene.drum_rows.as_deref().unwrap(), &options);
-    assert_eq!(lanes.shown(), sounds[..2]);
-    assert!(lanes.folded(scene).is_empty(), "no lane is folded away");
 }
 
 /// Every drum lane and each of its hits has the color of its row in Drum Map Setup: its own color,

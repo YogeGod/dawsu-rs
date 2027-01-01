@@ -189,14 +189,7 @@ fn sustain_pedal_cc64_extends_note_until_release() {
 }
 
 #[test]
-fn rejects_invalid_header_and_unsupported_format() {
-    assert_eq!(MidiFile::parse(b"NOT_MIDI"), Err(MidiError::InvalidHeader("missing MThd magic")));
-    let fmt2 = build_smf(2, 480, &[]);
-    assert_eq!(MidiFile::parse(&fmt2), Err(MidiError::UnsupportedFormat(2)));
-}
-
-#[test]
-fn encodes_and_roundtrips_timed_midi_with_tempo_changes() {
+fn a_midi_file_dawsu_wrote_is_read_back_and_a_broken_one_is_refused() {
     let timed = TimedMidi {
         format: MidiFormat::MultiTrack,
         division: TimeDivision::TicksPerQuarter(480),
@@ -230,4 +223,9 @@ fn encodes_and_roundtrips_timed_midi_with_tempo_changes() {
     assert_eq!(reparsed.tracks[1].notes[1].pitch, 64);
     approx_eq(reparsed.tracks[1].notes[1].start_ms, 500.0);
     approx_eq(reparsed.tracks[1].notes[1].end_ms, 1500.0);
+
+    // No MIDI file, and a kind that is not supported.
+    assert_eq!(MidiFile::parse(b"NOT_MIDI"), Err(MidiError::InvalidHeader("missing MThd magic")));
+    let fmt2 = build_smf(2, 480, &[]);
+    assert_eq!(MidiFile::parse(&fmt2), Err(MidiError::UnsupportedFormat(2)));
 }

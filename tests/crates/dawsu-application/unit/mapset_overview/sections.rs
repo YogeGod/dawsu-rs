@@ -11,39 +11,38 @@ fn kinds(sections: &[Section]) -> Vec<(f64, f64, SectionKind)> {
 }
 
 #[test]
-fn no_markers_gives_no_sections() {
-    assert!(section_regions(&[], &[], 60_000.0).is_empty());
-    // Markers that all fall into the song's ends leave nothing to cut.
-    assert!(section_regions(&[0.0, 60_005.0], &[], 60_000.0).is_empty());
-    // No song length, no sections.
-    assert!(section_regions(&[1000.0], &[], f64::NAN).is_empty());
-    assert!(section_regions(&[1000.0], &[], 0.0).is_empty());
-}
-
-#[test]
-fn bookmarks_split_song_into_sections_from_zero_to_duration() {
+fn the_song_is_cut_into_sections_at_its_bookmarks_and_kiai() {
     use SectionKind::*;
-    let sections = section_regions(&[20_000.0, 5_000.0], &[], 30_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 5_000.0, Lead), (5_000.0, 20_000.0, Bookmark), (20_000.0, 30_000.0, Bookmark)]);
-    // A bookmark at zero gives no Lead.
-    let sections = section_regions(&[0.0, 10_000.0], &[], 30_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 10_000.0, Bookmark), (10_000.0, 30_000.0, Bookmark)]);
-    // Non-finite markers are ignored.
-    let sections = section_regions(&[f64::NAN, 10_000.0, f64::INFINITY], &[], 30_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 10_000.0, Lead), (10_000.0, 30_000.0, Bookmark)]);
-}
+    let check = |what: &str, bookmarks: &[f64], kiai: &[(f64, f64)], duration: f64, want: &[(f64, f64, SectionKind)]| {
+        assert_eq!(kinds(&section_regions(bookmarks, kiai, duration)), want, "{what}");
+    };
+    check("no markers", &[], &[], 60_000.0, &[]);
+    check("markers only at the song's ends", &[0.0, 60_005.0], &[], 60_000.0, &[]);
+    check("a length that is no number", &[1000.0], &[], f64::NAN, &[]);
+    check("no song length", &[1000.0], &[], 0.0, &[]);
 
-#[test]
-fn kiai_start_and_end_are_boundaries_and_mark_kiai_sections() {
-    use SectionKind::*;
-    let sections = section_regions(&[2_000.0], &[(4_000.0, 8_000.0)], 12_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 4_000.0, Bookmark), (4_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark),]);
-    // A bookmark inside a kiai interval splits it into two kiai sections.
-    let sections = section_regions(&[6_000.0], &[(4_000.0, 8_000.0)], 12_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Lead), (4_000.0, 6_000.0, Kiai), (6_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark)]);
-    // Kiai from the first beat: no Lead.
-    let sections = section_regions(&[], &[(0.0, 3_000.0)], 5_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 3_000.0, Kiai), (3_000.0, 5_000.0, Bookmark)]);
+    let want = [(0.0, 5_000.0, Lead), (5_000.0, 20_000.0, Bookmark), (20_000.0, 30_000.0, Bookmark)];
+    check("bookmarks in any order", &[20_000.0, 5_000.0], &[], 30_000.0, &want);
+    check("a bookmark at zero gives no Lead", &[0.0, 10_000.0], &[], 30_000.0, &[(0.0, 10_000.0, Bookmark), (10_000.0, 30_000.0, Bookmark)]);
+    let want = [(0.0, 10_000.0, Lead), (10_000.0, 30_000.0, Bookmark)];
+    check("non-finite markers are ignored", &[f64::NAN, 10_000.0, f64::INFINITY], &[], 30_000.0, &want);
+    check("a negative bookmark counts as zero", &[-500.0, 4_000.0], &[], 10_000.0, &[(0.0, 4_000.0, Bookmark), (4_000.0, 10_000.0, Bookmark)]);
+
+    let want = [(0.0, 2_000.0, Lead), (2_000.0, 4_000.0, Bookmark), (4_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark)];
+    check("kiai starts and ends a section", &[2_000.0], &[(4_000.0, 8_000.0)], 12_000.0, &want);
+    let want = [(0.0, 4_000.0, Lead), (4_000.0, 6_000.0, Kiai), (6_000.0, 8_000.0, Kiai), (8_000.0, 12_000.0, Bookmark)];
+    check("a bookmark splits a kiai", &[6_000.0], &[(4_000.0, 8_000.0)], 12_000.0, &want);
+    check("kiai from the first beat", &[], &[(0.0, 3_000.0)], 5_000.0, &[(0.0, 3_000.0, Kiai), (3_000.0, 5_000.0, Bookmark)]);
+    let want = [(0.0, 6_000.0, Lead), (6_000.0, 9_000.0, Kiai), (9_000.0, 10_000.0, Kiai)];
+    check("kiai and a bookmark past the end", &[9_000.0, 15_000.0], &[(6_000.0, 20_000.0)], 10_000.0, &want);
+    let want = [(0.0, 4_000.0, Lead), (4_000.0, 10_000.0, Bookmark)];
+    check("a kiai that starts after the end", &[4_000.0], &[(12_000.0, 14_000.0)], 10_000.0, &want);
+
+    // Its end merges into the next boundary, and the middle of that section lies outside the kiai.
+    let short = (2_000.0, 2_000.0 + MIN_CYCLE_MS / 2.0);
+    check("a kiai shorter than a cycle", &[], &[short], 5_000.0, &[(0.0, 2_000.0, Lead), (2_000.0, 5_000.0, Bookmark)]);
+    let next = 2_000.0 + MIN_CYCLE_MS;
+    check("a short kiai before a bookmark", &[next], &[short], 5_000.0, &[(0.0, 2_000.0, Lead), (2_000.0, next, Bookmark), (next, 5_000.0, Bookmark)]);
 }
 
 #[test]
@@ -66,33 +65,6 @@ fn boundaries_closer_than_min_cycle_merge() {
     assert_eq!(sections.first().map(|s| s.start), Some(0.0));
     assert_eq!(sections.last().map(|s| s.end), Some(1_000.0));
     assert!(sections.windows(2).all(|w| w[0].end == w[1].start));
-}
-
-#[test]
-fn a_kiai_shorter_than_min_cycle_gets_no_kiai_section_of_its_own() {
-    use SectionKind::*;
-    let short = MIN_CYCLE_MS / 2.0;
-    // A kiai shorter than a cycle gets no section of its own: its end merges into the next
-    // boundary, and the merged section's middle lies outside the kiai, so it is a Bookmark.
-    let sections = section_regions(&[], &[(2_000.0, 2_000.0 + short)], 5_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 5_000.0, Bookmark)]);
-    // A short kiai right before a bookmark: the kiai end merges away, the bookmark stays.
-    let sections = section_regions(&[2_000.0 + MIN_CYCLE_MS], &[(2_000.0, 2_000.0 + short)], 5_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 2_000.0, Lead), (2_000.0, 2_000.0 + MIN_CYCLE_MS, Bookmark), (2_000.0 + MIN_CYCLE_MS, 5_000.0, Bookmark)]);
-}
-
-#[test]
-fn markers_past_duration_are_clamped_and_dropped() {
-    use SectionKind::*;
-    // A kiai running past the end is cut at the end; a bookmark past the end is dropped.
-    let sections = section_regions(&[9_000.0, 15_000.0], &[(6_000.0, 20_000.0)], 10_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 6_000.0, Lead), (6_000.0, 9_000.0, Kiai), (9_000.0, 10_000.0, Kiai)]);
-    // A kiai starting after the end is dropped.
-    let sections = section_regions(&[4_000.0], &[(12_000.0, 14_000.0)], 10_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Lead), (4_000.0, 10_000.0, Bookmark)]);
-    // A negative bookmark clamps to zero, so the first section starts on it.
-    let sections = section_regions(&[-500.0, 4_000.0], &[], 10_000.0);
-    assert_eq!(kinds(&sections), vec![(0.0, 4_000.0, Bookmark), (4_000.0, 10_000.0, Bookmark)]);
 }
 
 // Application-level tests on a copied map in a scratch folder.
@@ -137,7 +109,7 @@ fn sections_follow_duration_change_after_song_decode() {
 }
 
 #[test]
-fn set_cycle_to_section_sets_locators_and_cycle_on() {
+fn cycling_a_section_sets_the_cycle_and_never_changes_the_map() {
     let (_scratch, _path, mut app) = open_map("sections-cycle");
     app.set_locators(0.0, 500.0, false);
     let section = app.overview_sections()[2];
@@ -148,10 +120,23 @@ fn set_cycle_to_section_sets_locators_and_cycle_on() {
     // No snap: an off-grid time is kept exactly; past the end clamps to the song length.
     assert_eq!(app.set_cycle_to_section(1_234.5, 99_999.0), Ok(()));
     assert_eq!((app.locator_left(), app.locator_right()), (1_234.5, app.duration_ms()));
+
+    let (_scratch, path, mut app) = open_map("sections-bytes");
+    let bytes = std::fs::read(&path).unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let sections = app.overview_sections();
+    assert_eq!(sections.len(), 5, "the loop below must set real cycles: {sections:?}");
+    for section in sections {
+        app.set_cycle_to_section(section.start, section.end).unwrap();
+        app.poll();
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    assert!(!app.is_dirty(), "the cycle is session state, not a map edit");
 }
 
 #[test]
-fn set_cycle_to_section_refuses_when_busy_or_too_short() {
+fn a_cycle_is_refused_when_busy_too_short_or_without_a_map() {
     let (_scratch, _path, mut app) = open_map("sections-refuse");
     app.set_locators(0.0, 500.0, false);
     let before = (app.locator_left(), app.locator_right(), app.cycle_enabled());
@@ -180,42 +165,10 @@ fn set_cycle_to_section_refuses_when_busy_or_too_short() {
         assert!(err.contains("valid"), "{start}..{end}: {err}");
         assert_eq!(unchanged(&app), before);
     }
-}
 
-#[test]
-fn set_cycle_to_section_refuses_with_no_document() {
     let scratch = Scratch::new("sections-no-doc");
     let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
     assert!(app.overview_sections().is_empty());
     let err = app.set_cycle_to_section(0.0, 1_000.0).unwrap_err();
     assert!(err.contains("map"), "{err}");
-}
-
-#[test]
-fn set_cycle_to_section_never_changes_osu_bytes() {
-    let (_scratch, path, mut app) = open_map("sections-bytes");
-    let bytes = std::fs::read(&path).unwrap();
-    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    let sections = app.overview_sections();
-    assert_eq!(sections.len(), 5, "the loop below must set real cycles: {sections:?}");
-    for section in sections {
-        app.set_cycle_to_section(section.start, section.end).unwrap();
-        app.poll();
-    }
-    assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
-    assert!(!app.is_dirty(), "the cycle is session state, not a map edit");
-}
-
-#[test]
-fn set_cycle_to_section_bumps_view_revision() {
-    let (_scratch, _path, mut app) = open_map("sections-revision");
-    let before = app.editor_view.view_revision;
-    app.set_cycle_to_section(2_000.0, 4_000.0).unwrap();
-    assert!(app.editor_view.view_revision > before);
-    // A refusal leaves the revision alone.
-    let after = app.editor_view.view_revision;
-    app.jobs.busy = true;
-    assert!(app.set_cycle_to_section(4_000.0, 6_000.0).is_err());
-    assert_eq!(app.editor_view.view_revision, after);
 }

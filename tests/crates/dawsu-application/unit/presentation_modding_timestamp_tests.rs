@@ -33,26 +33,20 @@ fn select_at(app: &mut Application, times: &[f64]) {
 }
 
 #[test]
-fn formats_several_one_and_no_combo_numbers() {
+fn a_copied_timestamp_names_the_time_and_combo_numbers_of_the_selection() {
     assert_eq!(modding_timestamp(42_123.0, &[1, 2]), "00:42:123 (1,2) -");
     assert_eq!(modding_timestamp(62_005.7, &[3]), "01:02:005 (3) -");
     assert_eq!(modding_timestamp(29_582.0, &[]), "00:29:582 -");
     assert_eq!(modding_timestamp(-5.0, &[]), "00:00:000 -");
-}
 
-#[test]
-fn the_selection_lists_its_objects_combo_numbers_in_time_order() {
-    let (_scratch, mut app) = opened("modding-stamp-order");
+    let (_scratch, mut app) = opened("modding-stamp");
     assert_eq!(selection_timestamp(&app), None, "nothing selected");
     select_at(&mut app, &[2000.0, 1500.0, 1000.0]);
     assert_eq!(selection_timestamp(&app).as_deref(), Some("00:01:000 (1,2,1) -"));
     select_at(&mut app, &[1500.0]);
     assert_eq!(selection_timestamp(&app).as_deref(), Some("00:01:500 (2) -"));
-}
 
-#[test]
-fn a_slider_selected_at_head_and_tail_counts_once() {
-    let (_scratch, mut app) = opened("modding-stamp-slider");
+    // A slider counts once, and its tail alone stamps its start.
     let tail = app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.time().ms()).fold(0.0, f64::max);
     assert!(tail > 3000.0, "the slider has a tail moment");
     select_at(&mut app, &[3000.0, tail]);

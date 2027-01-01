@@ -217,21 +217,21 @@ fn a_swap_keeps_everything_of_each_hit_and_is_one_undo_step_with_the_rows() {
     fx.drums.undo_defaults(&mut fx.app).unwrap();
     assert_eq!(fx.lanes(), some(&["Skin|soft-hitclap", "Skin|drum-hitnormal"]));
     assert!(fx.drums.undo_defaults(&mut fx.app).is_err(), "only its own step");
-}
 
-#[test]
-fn hits_of_no_row_keep_their_sound_and_no_row_lands_on_them() {
-    let mut fx = Fx::new("drum-defaults-other-hits", vec![row(1, "Kick", Some("Skin|normal-hitwhistle")), row(2, "Bell", None)], &[]);
-    let whistle = skin(SampleSet::Normal, Hitsound::Whistle);
-    fx.hit(&whistle, 1000., 40, None);
-    fx.hit(&kick(), 1000., 70, None);
-    let other = fx.state(1000., &kick());
-    assert_eq!(fx.apply(true), Ok(2));
-    assert_eq!(fx.lanes()[0].as_deref(), Some("Skin|drum-hitnormal2"));
-    assert_eq!(fx.state(1000., &kick()), other);
-    assert_eq!(fx.state(1000., &standard(SampleSet::Drum, Hitsound::Normal, 2)).unwrap().0, 40);
-    assert_eq!(fx.state(1000., &whistle), None);
-    assert!(fx.lanes()[1].is_some());
+    // With Drums off the same swap leaves them off, and a refusal changes nothing.
+    {
+        let mut fx = swapped("drum-defaults-off");
+        fx.drums.per_diff.get_mut(&fx.map).unwrap().enabled = false;
+        let (before, lanes) = (fx.all_hits(), fx.lanes());
+        fx.app.jobs.busy = true;
+        assert!(fx.apply(true).is_err());
+        fx.app.jobs.busy = false;
+        assert_eq!((fx.all_hits(), fx.lanes()), (before, lanes));
+        assert_eq!(fx.apply(true), Ok(2));
+        assert!(!fx.drums.per_diff[&fx.map].enabled && fx.drums.active_map(&fx.app).is_none());
+        fx.command("undo");
+        assert!(!fx.drums.per_diff[&fx.map].enabled);
+    }
 }
 
 /// The Kick on soft-hitwhistle, and normal-hitnormal chosen for every Kick. The map has its own
@@ -244,7 +244,7 @@ fn kick_to_normal(name: &str, drawn_for: Option<(u8, u8)>) -> Fx {
 }
 
 #[test]
-fn a_chosen_family_sound_is_given_even_where_the_map_has_hits_and_loses_none() {
+fn a_chosen_family_sound_is_always_given_and_takes_the_hits_along_where_it_can() {
     let mut fx = kick_to_normal("drum-defaults-family-shared", None);
     let before = fx.all_hits();
     assert_eq!(fx.after(false), [AfterApply::Keeps]);
@@ -257,22 +257,22 @@ fn a_chosen_family_sound_is_given_even_where_the_map_has_hits_and_loses_none() {
     fx.command("redo");
     fx.save_and_restart();
     assert_eq!((fx.lanes(), fx.all_hits()), (some(&["Skin|normal-hitnormal"]), before));
+
+    // Where none is in the way, the hits go along.
+    {
+        let mut fx = kick_to_normal("drum-defaults-family-moved", None);
+        fx.no_normal(1000.);
+        let (before, whistle) = (fx.all_hits(), skin(SampleSet::Soft, Hitsound::Whistle));
+        assert_eq!(fx.after(true), [goes("normal-hitnormal")]);
+        assert_eq!(fx.apply(true), Ok(1));
+        assert_eq!(fx.state(1000., &whistle), None);
+        assert_eq!(fx.state(1000., &skin(SampleSet::Normal, Hitsound::Normal)).unwrap().0, 100);
+        assert_eq!(fx.all_hits()[1..], before[1..]);
+    }
 }
 
 #[test]
-fn hits_go_along_to_a_chosen_family_sound_when_none_is_in_the_way() {
-    let mut fx = kick_to_normal("drum-defaults-family-moved", None);
-    fx.no_normal(1000.);
-    let (before, whistle) = (fx.all_hits(), skin(SampleSet::Soft, Hitsound::Whistle));
-    assert_eq!(fx.after(true), [goes("normal-hitnormal")]);
-    assert_eq!(fx.apply(true), Ok(1));
-    assert_eq!(fx.state(1000., &whistle), None);
-    assert_eq!(fx.state(1000., &skin(SampleSet::Normal, Hitsound::Normal)).unwrap().0, 100);
-    assert_eq!(fx.all_hits()[1..], before[1..]);
-}
-
-#[test]
-fn the_rows_own_hits_never_land_on_others() {
+fn hits_never_land_on_the_hits_of_others() {
     let mut fx = kick_to_normal("drum-defaults-family-own-hits", Some((0, 90)));
     let (own, normal) = (fx.state(1000., &skin(SampleSet::Soft, Hitsound::Whistle)), skin(SampleSet::Normal, Hitsound::Normal));
     let other = fx.state(1000., &normal);
@@ -280,6 +280,21 @@ fn the_rows_own_hits_never_land_on_others() {
     assert_eq!(fx.apply(true), Ok(1));
     assert_eq!(fx.state(1000., &standard(SampleSet::Normal, Hitsound::Normal, 2)), own);
     assert_eq!(fx.state(1000., &normal), other);
+
+    // Hits of no row keep their sound, and no row lands on them.
+    {
+        let mut fx = Fx::new("drum-defaults-other-hits", vec![row(1, "Kick", Some("Skin|normal-hitwhistle")), row(2, "Bell", None)], &[]);
+        let whistle = skin(SampleSet::Normal, Hitsound::Whistle);
+        fx.hit(&whistle, 1000., 40, None);
+        fx.hit(&kick(), 1000., 70, None);
+        let other = fx.state(1000., &kick());
+        assert_eq!(fx.apply(true), Ok(2));
+        assert_eq!(fx.lanes()[0].as_deref(), Some("Skin|drum-hitnormal2"));
+        assert_eq!(fx.state(1000., &kick()), other);
+        assert_eq!(fx.state(1000., &standard(SampleSet::Drum, Hitsound::Normal, 2)).unwrap().0, 40);
+        assert_eq!(fx.state(1000., &whistle), None);
+        assert!(fx.lanes()[1].is_some());
+    }
 }
 
 #[test]
@@ -438,7 +453,7 @@ fn two_rows_on_one_lane_only_part_when_every_hit_says_whose_it_is() {
 }
 
 #[test]
-fn a_sample_with_a_name_of_its_own_stays_with_its_row_after_reopening() {
+fn applied_defaults_keep_samples_and_strengths_through_save_and_reopening() {
     let named = "BeatmapFile|boom.wav";
     let mut fx = Fx::new("drum-defaults-own-file", vec![row(1, "Kick", Some(named)), row(2, "Snare", None)], &[("boom.wav", 900)]);
     let boom = SampleIdentity::File("boom.wav".into());
@@ -460,6 +475,20 @@ fn a_sample_with_a_name_of_its_own_stays_with_its_row_after_reopening() {
     fx.save_and_restart();
     check(&fx, "reopened");
     assert_eq!(fx.lanes(), some(&["Skin|drum-hitnormal", "Skin|soft-hitclap"]));
+
+    // So do osu!'s own sounds, with the strength of each hit.
+    {
+        let mut fx = Fx::new("drum-defaults-reopen", vec![row(1, "Kick", Some("Skin|normal-hitnormal")), row(2, "Snare", Some("Skin|normal-hitclap"))], &[]);
+        fx.hit(&skin(SampleSet::Normal, Hitsound::Normal), 1500., 100, Some((0, 45)));
+        fx.hit(&skin(SampleSet::Normal, Hitsound::Clap), 1000., 100, Some((1, 120)));
+        assert_eq!(fx.apply(true), Ok(2));
+        let (before, rows) = (fx.all_hits(), fx.rows());
+        assert_eq!(fx.state(1000., &snare()).unwrap().2.unwrap().velocity, 120);
+        assert!([1000., 1500., 2000.].iter().all(|&ms| fx.state(ms, &kick()).is_some()));
+        fx.save_and_restart();
+        assert_eq!((fx.all_hits(), fx.rows()), (before, rows));
+        assert_eq!(fx.after(true), [AfterApply::There, AfterApply::There]);
+    }
 }
 
 #[test]
@@ -476,13 +505,13 @@ fn a_replaced_sample_is_never_left_behind() {
     assert_eq!(fx.lanes(), some(&["Skin|soft-hitclap", "Skin|soft-hitclap2"]));
     assert_eq!(fx.hits(1000.), before[0]);
     assert_eq!(fx.app.document().unwrap().composer.hitsounds().lane_slot(&file), Some(&snare()));
-}
 
-#[test]
-fn a_mapset_file_without_a_number_is_the_default_already() {
-    let mut fx = Fx::new("drum-defaults-index-one", vec![row(1, "Snare", Some("BeatmapFile|soft-hitclap.wav"))], &[("soft-hitclap.wav", 900)]);
-    fx.hit(&standard(SampleSet::Soft, Hitsound::Clap, 1), 1000., 60, None);
-    assert_eq!(fx.after(true), [AfterApply::There]);
+    // A mapset file without a number is the default already.
+    {
+        let mut fx = Fx::new("drum-defaults-index-one", vec![row(1, "Snare", Some("BeatmapFile|soft-hitclap.wav"))], &[("soft-hitclap.wav", 900)]);
+        fx.hit(&standard(SampleSet::Soft, Hitsound::Clap, 1), 1000., 60, None);
+        assert_eq!(fx.after(true), [AfterApply::There]);
+    }
 }
 
 #[test]
@@ -526,36 +555,6 @@ fn the_library_and_another_drum_map_stay_as_they_are() {
     let other = fx.rows();
     fx.command("undo");
     assert_eq!(fx.rows(), other);
-}
-
-#[test]
-fn drums_off_stays_off_and_a_refusal_changes_nothing() {
-    let mut fx = swapped("drum-defaults-off");
-    fx.drums.per_diff.get_mut(&fx.map).unwrap().enabled = false;
-    let (before, lanes) = (fx.all_hits(), fx.lanes());
-    fx.app.jobs.busy = true;
-    assert!(fx.apply(true).is_err());
-    fx.app.jobs.busy = false;
-    assert_eq!((fx.all_hits(), fx.lanes()), (before, lanes));
-    assert_eq!(fx.apply(true), Ok(2));
-    assert!(!fx.drums.per_diff[&fx.map].enabled && fx.drums.active_map(&fx.app).is_none());
-    fx.command("undo");
-    assert!(!fx.drums.per_diff[&fx.map].enabled);
-}
-
-/// The Kick on all three circles and a Snare on the first, as osu! can play them without a mix.
-#[test]
-fn applied_defaults_survive_save_and_reopening() {
-    let mut fx = Fx::new("drum-defaults-reopen", vec![row(1, "Kick", Some("Skin|normal-hitnormal")), row(2, "Snare", Some("Skin|normal-hitclap"))], &[]);
-    fx.hit(&skin(SampleSet::Normal, Hitsound::Normal), 1500., 100, Some((0, 45)));
-    fx.hit(&skin(SampleSet::Normal, Hitsound::Clap), 1000., 100, Some((1, 120)));
-    assert_eq!(fx.apply(true), Ok(2));
-    let (before, rows) = (fx.all_hits(), fx.rows());
-    assert_eq!(fx.state(1000., &snare()).unwrap().2.unwrap().velocity, 120);
-    assert!([1000., 1500., 2000.].iter().all(|&ms| fx.state(ms, &kick()).is_some()));
-    fx.save_and_restart();
-    assert_eq!((fx.all_hits(), fx.rows()), (before, rows));
-    assert_eq!(fx.after(true), [AfterApply::There, AfterApply::There]);
 }
 
 #[test]
@@ -627,18 +626,6 @@ fn cancel_or_refuse_a_save_then_undo_leaves_no_moves_in_recovery() {
         fx.command("undo");
         assert!(fx.app.document().unwrap().unsaved_lanes.moves().is_empty(), "review {review}");
     }
-}
-
-#[test]
-fn undo_an_apply_after_renaming_the_kit_returns_its_lanes_with_the_hits() {
-    let mut fx = saved_kit("drum-defaults-kit-renamed");
-    let original = (fx.lanes(), fx.all_hits());
-    fx.apply(true).unwrap();
-    fx.drums.per_diff.get_mut(&fx.map).unwrap().preset.name = "Renamed".into();
-    fx.drums.persist_per_diff(&mut fx.app);
-    fx.command("undo");
-    assert_eq!((fx.lanes(), fx.all_hits()), original);
-    assert_eq!(fx.drums.per_diff[&fx.map].preset.name, "Renamed");
 }
 
 #[test]
@@ -749,6 +736,18 @@ fn undo_and_redo_around_a_save_keep_the_stored_rows_with_the_stored_hits() {
     fx.command("undo");
     fx.save_and_restart();
     assert_eq!((fx.rows(), fx.all_hits()), old);
+
+    // A new name of the kit stays, and its lanes still come back with the hits.
+    {
+        let mut fx = saved_kit("drum-defaults-kit-renamed");
+        let original = (fx.lanes(), fx.all_hits());
+        fx.apply(true).unwrap();
+        fx.drums.per_diff.get_mut(&fx.map).unwrap().preset.name = "Renamed".into();
+        fx.drums.persist_per_diff(&mut fx.app);
+        fx.command("undo");
+        assert_eq!((fx.lanes(), fx.all_hits()), original);
+        assert_eq!(fx.drums.per_diff[&fx.map].preset.name, "Renamed");
+    }
 }
 
 #[test]

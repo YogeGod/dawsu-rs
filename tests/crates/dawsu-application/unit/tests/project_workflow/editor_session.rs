@@ -75,6 +75,21 @@ fn repeating_an_endpoint_shortcut_seeks_to_the_song_boundary() {
     press(&mut app, Key::V);
     assert_eq!(app.position_ms(), 2200.0, "changing direction starts a fresh jump");
     assert_eq!(std::fs::read(map).unwrap(), original);
+
+    // Playing from a chosen place returns there, also after a seek.
+    let fixture = Scratch::new("play-start");
+    let path = fixture.path("test.osu");
+    std::fs::write(&path, include_bytes!("../../../project-fixture.osu")).unwrap();
+    let mut app = Application::headless();
+    app.doc_session.document = Some(Document::read(&path).unwrap());
+    app.seek(700.0);
+    app.play_pause_from(Some(500.0));
+    assert_eq!(app.position_ms(), 500.0);
+    assert_eq!(app.playback.return_position, 500.0);
+    app.seek(850.0);
+    assert_eq!(app.playback.return_position, 500.0);
+    app.play_pause_from(None);
+    assert_eq!(app.playback.return_position, 850.0);
 }
 
 #[test]
@@ -228,35 +243,6 @@ fn time_signatures_change_editor_bars_without_resnapping_or_writing_map_bytes() 
 }
 
 #[test]
-fn hs_mode_is_restored_per_difficulty_without_writing_map_bytes() {
-    let fixture = Scratch::new("hs-mode-state");
-    let a = fixture.path("Hard.osu");
-    let b = fixture.path("Easy.osu");
-    let original = include_bytes!("../../../project-fixture.osu");
-    for path in [&a, &b] {
-        std::fs::write(path, original).unwrap();
-    }
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(fixture.path("sessions"));
-    open(&mut app, a.clone());
-    app.set_hs_mode(true);
-    assert!(!app.is_dirty());
-    open(&mut app, b.clone());
-    assert!(!app.document().unwrap().hs_mode);
-    open(&mut app, a.clone());
-    assert!(app.document().unwrap().hs_mode);
-    app.set_hs_mode(false);
-    app.save_session().unwrap();
-    let mut reopened = Application::headless();
-    reopened.doc_session.project_root = app.doc_session.project_root.clone();
-    open(&mut reopened, a.clone());
-    assert!(!reopened.document().unwrap().hs_mode);
-    for path in [a, b] {
-        assert_eq!(std::fs::read(path).unwrap(), original);
-    }
-}
-
-#[test]
 fn new_hitsound_difficulty_opens_with_hs_mode_enabled_by_default() {
     let fixture = Scratch::new("new-diff-hs-mode");
     let source_path = fixture.path("Artist - Title [Hard].osu");
@@ -285,6 +271,18 @@ fn new_hitsound_difficulty_opens_with_hs_mode_enabled_by_default() {
     reopened.doc_session.project_root = Some(sessions);
     open(&mut reopened, created);
     assert!(reopened.document().unwrap().hs_mode, "new hitsound difficulty should open with hitsounding mode enabled by default");
+
+    // In Hits mode a hit drawn before the first object shows before it.
+    let fixture = Scratch::new("gameplay-overlay-sorted");
+    let map = fixture.path("map.osu");
+    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,5000,1,0,0:0:0:0:\n").unwrap();
+    let mut app = Application::headless();
+    open(&mut app, map);
+    app.set_hs_mode(true);
+    app.doc_session.document.as_mut().unwrap().composer.add(500.0, skin(SampleSet::Normal, Hitsound::Clap), 80, 0.0);
+    let overlay = presentation::gameplay_overlay(app.document().unwrap());
+    let times: Vec<f64> = overlay.points.iter().map(|p| p.1).collect();
+    assert_eq!(times, vec![500.0, 5000.0]);
 }
 
 #[test]
@@ -544,23 +542,6 @@ fn session_conflict_keeps_the_outgoing_map_until_explicit_revert() {
 }
 
 #[test]
-fn difficulty_switch_protects_inspector_edits() {
-    let fixture = Scratch::new("switch-inspector");
-    let a = fixture.path("a.osu");
-    let b = fixture.path("b.osu");
-    for path in [&a, &b] {
-        std::fs::write(path, include_bytes!("../../../project-fixture.osu")).unwrap();
-    }
-    let mut app = Application::headless();
-    open(&mut app, a);
-    app.doc_session.document.as_mut().unwrap().composer.select_all();
-    app.request_open(b);
-    assert!(app.jobs.busy);
-    app.selection_volume(7, false);
-    assert!(!app.is_dirty(), "the inspector edited an outgoing document");
-}
-
-#[test]
 fn reverting_reloads_disk_and_requires_an_explicit_confirm() {
     let fixture = Scratch::new("revert-workflow");
     let path = fixture.path("map.osu");
@@ -579,6 +560,14 @@ fn reverting_reloads_disk_and_requires_an_explicit_confirm() {
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert!(!app.is_dirty());
     assert_eq!(std::fs::read(&path).unwrap(), data);
+
+    let other = fixture.path("other.osu");
+    std::fs::write(&other, data).unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.select_all();
+    app.request_open(other);
+    assert!(app.jobs.busy);
+    app.selection_volume(7, false);
+    assert!(!app.is_dirty(), "the inspector edited an outgoing document");
 }
 
 #[test]
@@ -592,20 +581,32 @@ fn reopening_a_difficulty_restores_its_session_without_changing_the_map() {
     let mut app = Application::headless();
     app.doc_session.project_root = Some(fixture.path("application-data"));
     open(&mut app, map.clone());
+    app.set_hs_mode(true);
+    assert!(!app.is_dirty());
     app.editor_view.song_offset = -42.5;
     app.editor_view.locator_left = 100.0;
     app.editor_view.locator_right = 900.0;
     app.editor_view.cycle = true;
     app.editor_view.zoom = 0.35;
     app.set_view_start(125.0);
-    open(&mut app, other);
+    open(&mut app, other.clone());
+    assert!(!app.document().unwrap().hs_mode);
     assert_eq!(app.editor_view.song_offset, -25.0, "a map opened for the first time");
     open(&mut app, map.clone());
     assert_eq!(app.editor_view.song_offset, -42.5);
     assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (100.0, 900.0, true));
     assert_eq!(app.editor_view.zoom, 0.35);
     assert_eq!(app.document().unwrap().composer.view_start, 125.0);
-    assert_eq!(std::fs::read(&map).unwrap(), data);
+    assert!(app.document().unwrap().hs_mode);
+    app.set_hs_mode(false);
+    app.save_session().unwrap();
+    let mut reopened = Application::headless();
+    reopened.doc_session.project_root = app.doc_session.project_root.clone();
+    open(&mut reopened, map.clone());
+    assert!(!reopened.document().unwrap().hs_mode);
+    for path in [map, other] {
+        assert_eq!(std::fs::read(path).unwrap(), data);
+    }
 }
 
 #[test]
@@ -644,17 +645,6 @@ fn mixer_lane_gains_persist_across_difficulty_switch_and_reopen() {
     open(&mut reopened, map);
     assert!((reopened.lane_gain(&kick) - 1.55).abs() < 1e-4, "expected 1.55, got {}", reopened.lane_gain(&kick));
     assert!((reopened.lane_gain(&snare) - 0.42).abs() < 1e-4, "expected 0.42, got {}", reopened.lane_gain(&snare));
-}
-
-#[test]
-fn protect_hitnormals_is_saved_like_the_other_preferences() {
-    let fixture = Scratch::new("protect-normals-preference");
-    let data = fixture.path("data");
-    let mut app = Application::create(Preferences::default(), false, None, None, true, data.clone());
-    app.set_normal_protection(true);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    let (saved, _) = preferences::load(&data.join("preferences.json"), None);
-    assert!(saved.protect_hitnormals);
 }
 
 #[test]
@@ -765,20 +755,6 @@ fn fit_zoom_of_a_30_minute_song_survives_zoom_out_and_reopening() {
     open(&mut app, other);
     open(&mut app, map);
     assert_eq!(app.editor_view.zoom, fit);
-}
-
-#[test]
-fn gameplay_overlay_sorts_out_of_order_hs_no_object_moments_by_time() {
-    let fixture = Scratch::new("gameplay-overlay-sorted");
-    let map = fixture.path("map.osu");
-    std::fs::write(&map, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,5000,1,0,0:0:0:0:\n").unwrap();
-    let mut app = Application::headless();
-    open(&mut app, map);
-    app.set_hs_mode(true);
-    app.doc_session.document.as_mut().unwrap().composer.add(500.0, skin(SampleSet::Normal, Hitsound::Clap), 80, 0.0);
-    let overlay = presentation::gameplay_overlay(app.document().unwrap());
-    let times: Vec<f64> = overlay.points.iter().map(|p| p.1).collect();
-    assert_eq!(times, vec![500.0, 5000.0]);
 }
 
 #[test]

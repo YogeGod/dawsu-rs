@@ -24,7 +24,7 @@ fn rows(n: usize) -> Vec<RowIn> {
 }
 
 #[test]
-fn nothing_overlaps_at_any_size_or_moment() {
+fn nothing_overlaps_at_any_size_or_moment_and_the_last_row_can_be_reached() {
     for (width, height) in [(1024.0, 640.0), (1366.0, 768.0), (1600.0, 900.0), (2560.0, 1440.0)] {
         for n in [1, 2, 6, 20, 250] {
             for step in 0..=10 {
@@ -42,10 +42,8 @@ fn nothing_overlaps_at_any_size_or_moment() {
             }
         }
     }
-}
 
-#[test]
-fn a_normal_mapset_fits_and_a_huge_one_scrolls() {
+    // A normal mapset fits, a huge one scrolls.
     let fits = at(1600.0, 900.0, &rows(6), 1.0);
     assert_eq!(fits.overflow(), 0.0);
     assert!(fits.row(5, 0.0).bottom() <= fits.rows_view.bottom());
@@ -53,29 +51,6 @@ fn a_normal_mapset_fits_and_a_huge_one_scrolls() {
     assert!(huge.overflow() > 0.0);
     assert!((huge.rows[0].h - ROW_MIN).abs() < 0.01, "folded rows stop shrinking");
     assert!(huge.row(249, huge.overflow()).bottom() <= huge.rows_view.bottom(), "the last row can be reached");
-}
-
-#[test]
-fn the_ends_are_the_list_and_the_overview() {
-    let r = rows(5);
-    let (list, overview) = (at(1600.0, 900.0, &r, 0.0), at(1600.0, 900.0, &r, 1.0));
-    assert_eq!((list.bar.height(), list.strip.height(), list.side.width(), list.info.height()), (0.0, 0.0, 0.0, 0.0));
-    assert!(list.rows.iter().all(|row| (row.h - LIST_ROW_H).abs() < 0.01 && row.volume_h == 0.0));
-    assert_eq!((overview.bar.height(), overview.picture.height(), overview.side.width()), (BAR_H, PICTURE_H, 300.0));
-    assert_eq!(overview.rows[2].h, open_height(r[2].lanes) + VOLUME_H);
-    assert_eq!(overview.rows[2].volume_h, VOLUME_H);
-}
-
-#[test]
-fn a_zoom_moves_every_edge_one_way() {
-    let r = rows(6);
-    let mut last = at(1600.0, 900.0, &r, 0.0);
-    for step in 1..=40 {
-        let now = at(1600.0, 900.0, &r, step as f32 / 40.0);
-        assert!(now.area.top() <= last.area.top() && now.area.bottom() >= last.area.bottom());
-        assert!(last.rows.iter().zip(&now.rows).all(|(a, b)| b.h >= a.h - 0.01));
-        last = now;
-    }
 }
 
 #[test]

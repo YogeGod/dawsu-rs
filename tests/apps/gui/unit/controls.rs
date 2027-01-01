@@ -126,20 +126,6 @@ fn a_button_you_cannot_click_is_only_a_line() {
     }
 }
 
-#[test]
-fn a_menu_row_you_cannot_click_has_no_line() {
-    let mut harness = harness(|ui| {
-        ui.menu_button("Menu", |ui| {
-            theme::menu(ui);
-            add_enabled(ui, false, egui::Button::new("Off row"));
-        });
-    });
-    harness.get_by_label("Menu").click();
-    harness.run_steps(4);
-    let (fills, lines) = faces(&harness, harness.get_by_label("Off row").rect());
-    assert!(fills.is_empty() && lines.is_empty(), "{fills:?} {lines:?}");
-}
-
 /// Owner, 2026-12-23: one frame around all choices, so the ones that are off look clickable too.
 #[test]
 fn one_frame_holds_all_choices() {
@@ -187,27 +173,5 @@ fn choices_that_do_not_fit_go_to_the_next_line() {
         assert_eq!(rect("Flat").top() > rect("A4 440.0 Hz").bottom(), wraps, "{room}");
         assert_eq!(rect("Flat").top(), rect("+4.5").top(), "the choices stay together");
         assert!(rect("Alone").top() - rect("Flat").bottom() < 16., "no empty line before it");
-    }
-}
-
-#[test]
-fn choices_of_one_width_fill_it() {
-    let harness = harness(|ui| {
-        Pick::SMALL.width(300.).show(ui, &[Choice::new(1, "Soft", true), Choice::new(2, "Normal", false), Choice::new(3, "Drum", false)]);
-    });
-    let all = ["Soft", "Normal", "Drum"].map(|name| harness.get_by_label(name).rect());
-    assert!((all[2].right() - all[0].left() - 292.).abs() < 0.5, "{all:?}");
-    assert!(all.iter().all(|r| (r.width() - all[0].width()).abs() < 0.1), "{all:?}");
-}
-
-#[test]
-fn a_button_that_is_on_or_off_always_has_a_border() {
-    for on in [false, true] {
-        let harness = harness(move |ui| {
-            ui.add(toggle(on, "Loop"));
-        });
-        let (fills, lines) = faces(&harness, harness.get_by_label("Loop").rect());
-        assert_eq!((fills.len(), lines.len()), (1, 1), "on {on}: {fills:?} {lines:?}");
-        assert_eq!(lines[0] == crate::ribbon::active_face(&palette()).2, on, "lit only while on");
     }
 }

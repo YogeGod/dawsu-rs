@@ -612,17 +612,28 @@ fn workspace_drag_grips_persist_dimensions() {
 }
 
 #[test]
-fn design_c_overlay_uses_a_single_action_row_and_keeps_numeric_entry() {
-    use egui::accesskit::Role::{Button, TextInput};
+fn the_inspector_keeps_its_volume_field_and_actions_when_the_window_gets_narrow() {
+    use egui::accesskit::Role::{Button, Label, TextInput};
     let scratch = Scratch::new("inspector-action-row");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut h = build_harness(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1936., 1048.));
     open_copied_map(&mut h, source);
     h.state_mut().app.reset_fresh_open_for_tests();
     h.key_press_modifiers(CTRL, egui::Key::A);
-    h.run_steps(6);
+    h.run_steps(7);
     let count = selection_count(h.state());
     assert!(count > 1);
+    let area = h.state().zones.left_inspector.unwrap();
+    let label = h.get_by_role_and_label(Label, "Hit volume").rect();
+    let entry = h.get_by_role_and_label(TextInput, "Hit volume").rect();
+    let plus = h.get_by_role_and_label(Button, "+5").rect();
+    assert!(area.contains_rect(entry) && area.contains_rect(plus));
+    assert!(
+        (entry.center().y - label.center().y).abs() < 2. && (plus.center().y - label.center().y).abs() < 2.,
+        "label {label:?} entry {entry:?} plus {plus:?}"
+    );
+    assert!(entry.left() >= plus.right() && plus.left() > label.right());
+
     h.set_size(egui::vec2(617., 948.));
     h.run_steps(8);
     h.get_by_role_and_label(Button, "Left Inspector").click();
@@ -646,27 +657,6 @@ fn design_c_overlay_uses_a_single_action_row_and_keeps_numeric_entry() {
         assert!(h.query_by_role_and_label(Button, name).is_some(), "{name}");
     }
     assert_eq!(selection_count(h.state()), count);
-}
-#[test]
-fn design_c_wide_inspector_puts_numeric_volume_and_steps_on_one_line() {
-    use egui::accesskit::Role::{Button, Label, TextInput};
-    let scratch = Scratch::new("design-c-volume-row");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut h = build_harness_with_size(&scratch, egui::vec2(1936., 1048.));
-    open_copied_map(&mut h, source);
-    h.state_mut().app.reset_fresh_open_for_tests();
-    h.key_press_modifiers(CTRL, egui::Key::A);
-    h.run_steps(7);
-    let area = h.state().zones.left_inspector.unwrap();
-    let label = h.get_by_role_and_label(Label, "Hit volume").rect();
-    let entry = h.get_by_role_and_label(TextInput, "Hit volume").rect();
-    let plus = h.get_by_role_and_label(Button, "+5").rect();
-    assert!(area.contains_rect(entry) && area.contains_rect(plus));
-    assert!(
-        (entry.center().y - label.center().y).abs() < 2. && (plus.center().y - label.center().y).abs() < 2.,
-        "label {label:?} entry {entry:?} plus {plus:?}"
-    );
-    assert!(entry.left() >= plus.right() && plus.left() > label.right());
 }
 
 #[test]

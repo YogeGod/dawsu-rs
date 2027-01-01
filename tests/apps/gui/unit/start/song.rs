@@ -39,7 +39,7 @@ fn opens(facts: &Facts, peek: Option<&MapsetPeek>) -> Option<String> {
 }
 
 #[test]
-fn opens_the_hitsound_difficulty_else_the_hardest_that_was_read() {
+fn a_song_opens_and_plays_its_hitsound_difficulty_else_the_hardest() {
     let rated = facts(vec![known("Hard", 0, 3.5), known("Insane", 0, 4.8), known("Broken", 0, 7.0), known("Oni", 1, 9.0)]);
     let broken = || row("Broken", RowStatus::Unreadable { msg: "bad".into() }, 0);
     let oni = || row("Oni", RowStatus::UnsupportedMode { mode: 1 }, 0);
@@ -55,10 +55,7 @@ fn opens_the_hitsound_difficulty_else_the_hardest_that_was_read() {
     assert_eq!(opens(&rated, None).as_deref(), Some("Broken"));
     assert_eq!(opens(&facts(vec![known("Oni", 1, 5.0)]), None), None);
     assert_eq!(opens(&facts(vec![known("Insane", 0, 4.8), known("My HS", 0, 0.0)]), None).as_deref(), Some("My HS"));
-}
-
-#[test]
-fn the_sound_comes_from_the_difficulty_that_opens() {
+    // The sound comes from the difficulty that opens.
     let read = peek(vec![row("Easy", RowStatus::Unreadable { msg: "bad".into() }, 0), row("Hard", RowStatus::Ready, 9), row("Insane", RowStatus::Ready, 9)]);
     let from = |to_open: Option<&str>| {
         let path = source(Some(&read), to_open.map(Path::new));
@@ -68,44 +65,40 @@ fn the_sound_comes_from_the_difficulty_that_opens() {
     assert_eq!(from(Some("C:/Songs/Set/Gone.osu")).as_deref(), Some("Hard"), "that one is gone: the first that can be read");
     assert_eq!(source(None, None), None);
     assert!(is_gone(Some(&peek(vec![]))) && !is_gone(Some(&read)) && !is_gone(None));
-}
-
-#[test]
-fn stars_find_their_difficulty_whatever_the_spelling() {
+    // The stars find their difficulty whatever the spelling.
     let rows = [row("Hard", RowStatus::Ready, 3), row("Easy", RowStatus::Ready, 3)];
     let stars = facts(vec![known("Hard", 0, 3.5), known("Easy", 0, 0.0)]).stars(&rows);
     assert_eq!((stars[&rows[0].path], stars[&rows[1].path]), (Some(3.5), None));
+    // The main difficulty heads the rows.
+    {
+        let rows = [row("Hard", RowStatus::Ready, 300), row("Insane", RowStatus::Ready, 200), row("HS", RowStatus::Ready, 90)];
+        let stars = facts(vec![known("Hard", 0, 3.5), known("Insane", 0, 4.8)]).stars(&rows);
+        let names: Vec<String> = ordered(&rows, &stars).into_iter().map(|r| r.version).collect();
+        assert_eq!(names, ["HS", "Insane", "Hard"]);
+    }
 }
 
 #[test]
-fn the_main_difficulty_heads_the_rows() {
-    let rows = [row("Hard", RowStatus::Ready, 300), row("Insane", RowStatus::Ready, 200), row("HS", RowStatus::Ready, 90)];
-    let stars = facts(vec![known("Hard", 0, 3.5), known("Insane", 0, 4.8)]).stars(&rows);
-    let names: Vec<String> = ordered(&rows, &stars).into_iter().map(|r| r.version).collect();
-    assert_eq!(names, ["HS", "Insane", "Hard"]);
-}
-
-#[test]
-fn the_unfolded_song_shows_the_first_mapper_there_is() {
-    let broken = DiffSummary { creator: String::new(), ..row("Broken", RowStatus::Unreadable { msg: "bad".into() }, 0) };
-    let (facts, peek) = (facts(vec![]), peek(vec![broken, row("Hard", RowStatus::Ready, 3)]));
-    let picture = Default::default();
-    let song = crate::start::open_song::Open {
-        facts: &facts,
-        peek: Some(&peek),
-        picture: &picture,
-        sound: Default::default(),
-        wave: None,
-        recovery: &[],
-        to_open: None,
-        busy: false,
-        names_w: 0.0,
-    };
-    assert_eq!(crate::start::open_song::title(&song).creator, "Kettlefish");
-}
-
-#[test]
-fn a_song_outside_the_library_is_named_by_its_file() {
+fn a_song_shows_its_mapper_and_is_named_by_its_file() {
+    // The first mapper there is.
+    {
+        let broken = DiffSummary { creator: String::new(), ..row("Broken", RowStatus::Unreadable { msg: "bad".into() }, 0) };
+        let (facts, peek) = (facts(vec![]), peek(vec![broken, row("Hard", RowStatus::Ready, 3)]));
+        let picture = Default::default();
+        let song = crate::start::open_song::Open {
+            facts: &facts,
+            peek: Some(&peek),
+            picture: &picture,
+            sound: Default::default(),
+            wave: None,
+            recovery: &[],
+            to_open: None,
+            busy: false,
+            names_w: 0.0,
+        };
+        assert_eq!(crate::start::open_song::title(&song).creator, "Kettlefish");
+    }
+    // A song outside the library is named by its file.
     let facts = Facts::from_path(Path::new("D:/Maps/Set/Mizuiro - Paper Lanterns (Kettlefish) [Hard].osu"));
     assert_eq!((facts.artist.as_str(), facts.title.as_str()), ("Mizuiro", "Paper Lanterns"));
     assert_eq!(facts.byline(None), "Mizuiro");

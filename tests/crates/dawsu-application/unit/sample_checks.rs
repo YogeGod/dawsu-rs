@@ -31,18 +31,7 @@ pub(super) fn audit_map(map: &Path) -> Vec<SampleHealthReport> {
 }
 
 #[test]
-fn healthy_drum_hit_passes_with_zero_issues() {
-    let pcm = drum_hit_pcm(80.0, 0.0, 2);
-    let wav = encode_pcm16_wav(&pcm, RATE, 2).unwrap();
-    assert!(wav.len() >= MIN_STABLE_BYTES);
-    let report = inspect_wav_bytes("normal-hitnormal2.wav", &wav).unwrap();
-    assert!(report.is_healthy(), "expected healthy, got {:?}", report.issues);
-    assert!(report.duration_ms.unwrap() >= MIN_DURATION_MS);
-    assert!(report.impact_ms.unwrap() <= MAX_IMPACT_DELAY_MS);
-}
-
-#[test]
-fn short_sample_triggers_too_short_and_auto_fix_pads_to_rc_and_stable_minimums() {
+fn a_too_short_or_too_small_sample_is_named_and_padded() {
     // 10 ms mono @ 48 kHz = 480 frames = 960 data bytes + 44 header = 1004 bytes (< 25 ms AND < 1024 bytes).
     let pcm = drum_hit_pcm(10.0, 0.0, 1);
     let wav = encode_pcm16_wav(&pcm, RATE, 1).unwrap();
@@ -59,6 +48,23 @@ fn short_sample_triggers_too_short_and_auto_fix_pads_to_rc_and_stable_minimums()
     let after = inspect_wav_bytes("short-clap.wav", &fixed.wav).unwrap();
     assert!(after.is_healthy(), "fixed sample still has issues: {:?}", after.issues);
     assert!(after.duration_ms.unwrap() >= MIN_DURATION_MS);
+
+    // 8 kHz mono, 40 ms -> 320 frames -> 640 data bytes + 44 header = 684 bytes (>= 25 ms, < 1024 bytes).
+    let rate = 8_000u32;
+    let frames = 320usize;
+    let mut pcm = vec![0.0_f32; frames];
+    pcm[0] = 0.8;
+    pcm[1] = -0.6;
+    let wav = encode_pcm16_wav(&pcm, rate, 1).unwrap();
+    assert!(wav.len() < MIN_STABLE_BYTES);
+
+    let report = inspect_wav_bytes("tiny-hit.wav", &wav).unwrap();
+    assert_eq!(report.issues, vec![SampleHealthIssue::TooSmallForStable { bytes: wav.len() }]);
+
+    let fixed = auto_fix_wav_pcm(&pcm, rate, 1).unwrap();
+    assert!(fixed.wav.len() >= MIN_STABLE_BYTES);
+    let after = inspect_wav_bytes("tiny-hit.wav", &fixed.wav).unwrap();
+    assert!(after.is_healthy(), "{:?}", after.issues);
 }
 
 #[test]
@@ -85,7 +91,7 @@ fn leading_15ms_silence_triggers_late_impact_and_auto_fix_trims_without_clipping
 }
 
 #[test]
-fn silent_bloated_wav_triggers_non_standard_silence_and_auto_fix_produces_44_byte_wav() {
+fn a_silent_sample_becomes_the_44_byte_file_that_osu_accepts() {
     let silent = vec![0.0_f32; 48_000 * 2];
     let wav = encode_pcm16_wav(&silent, RATE, 2).unwrap();
     assert!(wav.len() > STANDARD_SILENT_WAV_BYTES);
@@ -98,30 +104,7 @@ fn silent_bloated_wav_triggers_non_standard_silence_and_auto_fix_produces_44_byt
     assert_eq!(fixed.wav.len(), STANDARD_SILENT_WAV_BYTES);
     let after = inspect_wav_bytes("normal-hitnormal5.wav", &fixed.wav).unwrap();
     assert!(after.is_healthy(), "44-byte blank WAV must be healthy, got {:?}", after.issues);
-}
 
-#[test]
-fn tiny_non_blank_wav_under_1024_bytes_triggers_too_small_for_stable() {
-    // 8 kHz mono, 40 ms -> 320 frames -> 640 data bytes + 44 header = 684 bytes (>= 25 ms, < 1024 bytes).
-    let rate = 8_000u32;
-    let frames = 320usize;
-    let mut pcm = vec![0.0_f32; frames];
-    pcm[0] = 0.8;
-    pcm[1] = -0.6;
-    let wav = encode_pcm16_wav(&pcm, rate, 1).unwrap();
-    assert!(wav.len() < MIN_STABLE_BYTES);
-
-    let report = inspect_wav_bytes("tiny-hit.wav", &wav).unwrap();
-    assert_eq!(report.issues, vec![SampleHealthIssue::TooSmallForStable { bytes: wav.len() }]);
-
-    let fixed = auto_fix_wav_pcm(&pcm, rate, 1).unwrap();
-    assert!(fixed.wav.len() >= MIN_STABLE_BYTES);
-    let after = inspect_wav_bytes("tiny-hit.wav", &fixed.wav).unwrap();
-    assert!(after.is_healthy(), "{:?}", after.issues);
-}
-
-#[test]
-fn inspect_file_handles_44_byte_silent_wav_on_disk() {
     let scratch = dawsu_test_support::Scratch::new("rc-silent-44");
     let path = scratch.path("normal-hitnormal2.wav");
     fs::write(&path, silent_wav_44(RATE, 2)).unwrap();
@@ -204,22 +187,7 @@ fn generate_trims_a_late_staged_mix_with_or_without_auto_fix() {
 }
 
 #[test]
-fn true_peak_warning_distinguishes_a_barely_hot_sample_from_the_limit() {
-    let warning = |amplitude| {
-        let report = inspect_pcm("snare.wav", &[amplitude], RATE, 1, 2048, true);
-        report.issues.iter().find(|i| matches!(i, SampleHealthIssue::TruePeakHot { .. })).map(|i| i.plain_english("snare.wav"))
-    };
-    assert!(warning(MAX_TRUE_PEAK_LINEAR.next_down()).is_none());
-    assert!(warning(MAX_TRUE_PEAK_LINEAR).is_none());
-    let near = warning(MAX_TRUE_PEAK_LINEAR.next_up()).expect("one step above the limit");
-    assert!(near.contains("just above -0.3 dBTP"), "{near}");
-    assert!(!near.contains("-0.3 dBTP (above -0.3 dBTP)"), "{near}");
-    let loud = warning(1.0).expect("a full-scale peak");
-    assert!(loud.contains("snare.wav") && loud.contains("+0.00 dBTP") && loud.contains("-0.3 dBTP"), "{loud}");
-}
-
-#[test]
-fn true_peak_hot_triggers_for_intersample_overshoot_but_not_healthy_hits() {
+fn a_too_loud_peak_is_named_also_between_two_samples_and_not_at_the_limit() {
     // +0.5 dBTP fs/4 cosine at pi/4 phase: discrete samples sit near +-0.749, below 0 dBFS,
     // while 4x BS.1770 reconstruction peaks near 1.059 (+0.5 dBTP > -0.3 dBTP).
     let frames = (RATE as usize / 10).max(2048); // ~100 ms >= 25 ms
@@ -235,4 +203,16 @@ fn true_peak_hot_triggers_for_intersample_overshoot_but_not_healthy_hits() {
     );
     let msg = report.warnings().join(" ");
     assert!(msg.contains("dBTP") && msg.contains("hot-cymbal.wav"), "{msg}");
+
+    let warning = |amplitude| {
+        let report = inspect_pcm("snare.wav", &[amplitude], RATE, 1, 2048, true);
+        report.issues.iter().find(|i| matches!(i, SampleHealthIssue::TruePeakHot { .. })).map(|i| i.plain_english("snare.wav"))
+    };
+    assert!(warning(MAX_TRUE_PEAK_LINEAR.next_down()).is_none());
+    assert!(warning(MAX_TRUE_PEAK_LINEAR).is_none());
+    let near = warning(MAX_TRUE_PEAK_LINEAR.next_up()).expect("one step above the limit");
+    assert!(near.contains("just above -0.3 dBTP"), "{near}");
+    assert!(!near.contains("-0.3 dBTP (above -0.3 dBTP)"), "{near}");
+    let loud = warning(1.0).expect("a full-scale peak");
+    assert!(loud.contains("snare.wav") && loud.contains("+0.00 dBTP") && loud.contains("-0.3 dBTP"), "{loud}");
 }

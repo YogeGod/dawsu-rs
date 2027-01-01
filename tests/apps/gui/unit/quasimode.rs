@@ -33,16 +33,6 @@ fn daw() -> Vec<(char, ToolKind)> {
     build_tool_key_map(&[s("toolSelect", "1"), s("toolDraw", "2"), erase, s("toolMute", "5"), s("toolRamp", "6")])
 }
 
-/// Tauri's tools-quasimode.test.mjs, case for case.
-#[test]
-fn the_key_map_follows_the_shortcuts() {
-    use ToolKind::*;
-    assert_eq!(daw(), [('1', Select), ('2', Draw), ('3', Erase), ('4', Erase), ('5', Mute), ('6', Ramp)]);
-    let s = |id, k: &str| (id, "", vec![k.to_string()]);
-    let custom = build_tool_key_map(&[s("toolSelect", "Q"), s("toolDraw", "W"), s("toolErase", "E"), s("toolRange", "R"), s("toolRamp", "Ctrl+R")]);
-    assert_eq!(custom, [('q', Select), ('w', Draw), ('e', Erase), ('r', Range)]);
-}
-
 #[test]
 fn tapping_4_opens_more_tools_and_holding_it_erases() {
     let (mut h, mut q, map) = (fake(ToolKind::Draw), Quasimode::default(), daw());
@@ -60,20 +50,19 @@ fn tapping_4_opens_more_tools_and_holding_it_erases() {
     assert!(q.key_up(&mut h, '4', now));
     assert_eq!((h.picker, h.tool), (1, ToolKind::Draw));
     assert_eq!(h.calls, [ToolKind::Erase, ToolKind::Draw]);
-}
-
-#[test]
-fn a_stroke_with_4_down_erases_until_the_stroke_ends() {
-    let (mut h, mut q, map) = (fake(ToolKind::Select), Quasimode::default(), daw());
-    assert!(q.key_down(&mut h, &map, '4', false, false, false, false, 0.0));
-    h.dragging = true;
-    assert!(q.stroke_start(&mut h));
-    assert_eq!(h.tool, ToolKind::Erase);
-    assert!(q.key_up(&mut h, '4', 30.0));
-    assert_eq!((h.tool, h.picker), (ToolKind::Erase, 0));
-    h.dragging = false;
-    assert!(q.stroke_end(&mut h));
-    assert_eq!(h.tool, ToolKind::Select);
+    // A stroke with 4 down erases until the stroke ends.
+    {
+        let (mut h, mut q, map) = (fake(ToolKind::Select), Quasimode::default(), daw());
+        assert!(q.key_down(&mut h, &map, '4', false, false, false, false, 0.0));
+        h.dragging = true;
+        assert!(q.stroke_start(&mut h));
+        assert_eq!(h.tool, ToolKind::Erase);
+        assert!(q.key_up(&mut h, '4', 30.0));
+        assert_eq!((h.tool, h.picker), (ToolKind::Erase, 0));
+        h.dragging = false;
+        assert!(q.stroke_end(&mut h));
+        assert_eq!(h.tool, ToolKind::Select);
+    }
 }
 
 #[test]
@@ -102,4 +91,12 @@ fn a_tap_keeps_the_tool_and_a_hold_gives_it_back() {
     guarded.stroke_start(&mut h);
     assert!(guarded.cancel(&mut h, true));
     assert_eq!(h.tool, ToolKind::Draw);
+    // The keys are the user's own shortcuts.
+    {
+        use ToolKind::*;
+        assert_eq!(daw(), [('1', Select), ('2', Draw), ('3', Erase), ('4', Erase), ('5', Mute), ('6', Ramp)]);
+        let s = |id, k: &str| (id, "", vec![k.to_string()]);
+        let custom = build_tool_key_map(&[s("toolSelect", "Q"), s("toolDraw", "W"), s("toolErase", "E"), s("toolRange", "R"), s("toolRamp", "Ctrl+R")]);
+        assert_eq!(custom, [('q', Select), ('w', Draw), ('e', Erase), ('r', Range)]);
+    }
 }

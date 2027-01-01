@@ -102,7 +102,7 @@ fn poll_preserves_distinct_capture_timestamps_and_disarm_drains_tail() {
 }
 
 #[test]
-fn keyboard_taps_snap_deduplicate_and_commit_in_one_undo_step() {
+fn taps_and_captured_notes_snap_to_the_grid_and_go_in_as_one_undo_step() {
     let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
     composer.snap_enabled = true;
     composer.spacing = SnapSpacing::fraction(4).unwrap();
@@ -128,6 +128,21 @@ fn keyboard_taps_snap_deduplicate_and_commit_in_one_undo_step() {
     assert_eq!(m2.hit_volume(&lane_b), 65);
 
     // One Undo step removes every tapped hit together.
+    composer.undo();
+    assert_eq!(composer.hitsounds().moments().len(), before);
+
+    // Captured notes and taps together.
+    let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
+    composer.snap_enabled = true;
+    composer.spacing = SnapSpacing::fraction(4).unwrap();
+
+    let before = composer.hitsounds().moments().len();
+    let notes = vec![RecordedMidiNote { time_ms: 1122.0, pitch: 36, velocity: 100, channel: 9, duration_ms: Some(150.0) }];
+    let taps = vec![RecordedTap { strike: None, time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
+    let committed = record_retrospective(&notes, &taps, &mut composer, None, None, None).unwrap();
+    assert_eq!(committed, 2);
+    assert_eq!(composer.hitsounds().moments().len(), before + 2);
+
     composer.undo();
     assert_eq!(composer.hitsounds().moments().len(), before);
 }
@@ -175,23 +190,6 @@ fn unarmed_persistent_listener_feeds_retrospective_note_durations_and_recovers_o
     let tid = ks.document.add_track("Lead", 0, false);
     assert_eq!(commit_to_keysounds(&notes, &mut ks, tid, 200.0), 1);
     assert!((ks.document.tracks[0].notes[0].duration_ms() - 140.0).abs() < 1.0);
-}
-
-#[test]
-fn commit_retrospective_merges_midi_and_keyboard_taps_in_one_undo_step() {
-    let mut composer = composer_with("256,192,1000,1,0,0:0:0:0:\n");
-    composer.snap_enabled = true;
-    composer.spacing = SnapSpacing::fraction(4).unwrap();
-
-    let before = composer.hitsounds().moments().len();
-    let notes = vec![RecordedMidiNote { time_ms: 1122.0, pitch: 36, velocity: 100, channel: 9, duration_ms: Some(150.0) }];
-    let taps = vec![RecordedTap { strike: None, time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
-    let committed = record_retrospective(&notes, &taps, &mut composer, None, None, None).unwrap();
-    assert_eq!(committed, 2);
-    assert_eq!(composer.hitsounds().moments().len(), before + 2);
-
-    composer.undo();
-    assert_eq!(composer.hitsounds().moments().len(), before);
 }
 
 #[test]
@@ -256,23 +254,7 @@ fn stop_before_the_key_comes_up(stopped_at_ms: f64) -> (Spans, Spans) {
 }
 
 #[test]
-fn a_held_note_lasts_until_playback_stops() {
-    assert_eq!(stop_before_the_key_comes_up(3000.0), (vec![(1000.0, 3000.0)], vec![(1000.0, 3000.0)]));
-}
-
-#[test]
-fn a_held_note_lasts_until_a_stop_that_jumps_to_the_start() {
-    assert_eq!(stop_before_the_key_comes_up(0.0), (vec![(1000.0, 2990.0)], vec![(1000.0, 2990.0)]));
-}
-
-#[test]
-fn a_note_held_while_the_recording_ends_lasts_until_then() {
-    let (mut rec, _tx, _) = held_key();
-    assert_eq!(in_track(&rec.disarm_with_snapshot(None, 2500.0, true, 1.0)), [(1000.0, 2500.0)]);
-}
-
-#[test]
-fn a_held_note_lasts_until_the_loop_jumps_back() {
+fn a_held_note_lasts_until_playback_the_recording_the_loop_or_the_view_ends_it() {
     use std::time::Duration;
 
     let (mut rec, tx, pressed) = held_key();
@@ -283,12 +265,8 @@ fn a_held_note_lasts_until_the_loop_jumps_back() {
     rec.poll_with_snapshot(None, 1200.0, true, 1.0, released);
     assert_eq!(in_track(&rec.disarm_with_snapshot(None, 1300.0, true, 1.0)), [(1000.0, 2990.0)]);
     assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2990.0)]);
-}
 
-#[test]
-fn a_held_note_lasts_until_the_view_changes() {
-    use std::time::Duration;
-
+    // The view changes.
     let (mut rec, tx, pressed) = held_key();
     // Polled ahead of the real time, so that no time passes until the view changes.
     let changed = pressed + Duration::from_secs(60);
@@ -300,4 +278,12 @@ fn a_held_note_lasts_until_the_view_changes() {
     rec.poll_with_snapshot(None, 2700.0, true, 1.0, released);
     assert!(rec.disarm_with_snapshot(None, 2800.0, true, 1.0).is_empty(), "the release changes nothing");
     assert_eq!(in_track(&rec.take_retrospective().0), [(1000.0, 2500.0)]);
+
+    // Playback stops, also with a jump to the start.
+    assert_eq!(stop_before_the_key_comes_up(3000.0), (vec![(1000.0, 3000.0)], vec![(1000.0, 3000.0)]));
+    assert_eq!(stop_before_the_key_comes_up(0.0), (vec![(1000.0, 2990.0)], vec![(1000.0, 2990.0)]));
+
+    // The recording ends.
+    let (mut rec, _tx, _) = held_key();
+    assert_eq!(in_track(&rec.disarm_with_snapshot(None, 2500.0, true, 1.0)), [(1000.0, 2500.0)]);
 }

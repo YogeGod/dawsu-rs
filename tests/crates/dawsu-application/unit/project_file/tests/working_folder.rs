@@ -138,23 +138,6 @@ fn the_clean_up_keeps_five_and_never_removes_unsaved_work() {
     assert_eq!(here.session(&scratch.path("packed/hard.osu")), source, "no other map's record is touched");
 }
 
-#[test]
-fn the_links_remember_the_map_and_the_files_of_this_computer() {
-    let scratch = Scratch::new("project-links");
-    let data = scratch.path("data");
-    let piano = scratch.path("Piano.sf2");
-    std::fs::write(&piano, b"sound").unwrap();
-    let file = |name: &str| NeededFile { name: name.into(), size: 5 };
-    let places = BTreeMap::from([(file("Piano.sf2"), piano.clone()), (file("Gone.sf2"), scratch.path("Gone.sf2"))]);
-    links::remember(&data, PROJECT, &places).unwrap();
-    links::remember_export(&data, PROJECT, links::Exported { folder: scratch.path("Songs/1 Thrash"), ..Default::default() }).unwrap();
-    links::remember(&data, PROJECT, &BTreeMap::new()).unwrap();
-    let read = links::read(&data, PROJECT).unwrap();
-    assert_eq!(read.map_folder, Some(scratch.path("Songs/1 Thrash")));
-    assert_eq!(read.places(), BTreeMap::from([(file("Piano.sf2"), piano)]), "a file that is gone is not offered");
-    assert!(links::read(&data, "../../elsewhere").is_err(), "an ID from a file never names a path");
-}
-
 /// An Export of `difficulties`, each with a text of its own and one hit of the mapper.
 fn exported(difficulties: std::ops::Range<usize>) -> links::Exported {
     let mut exported = links::Exported::default();
@@ -194,19 +177,19 @@ fn a_version_comes_back_by_its_hash_and_a_damaged_one_counts_as_none() {
         links::remember_export(&data, PROJECT, export.clone()).unwrap();
         assert_eq!(known().unwrap().expect("it is back").1, own);
     }
-}
 
-/// Else the next Export takes the mapper's hits for the project's, and replaces them.
-#[test]
-fn no_record_names_a_version_with_hits_of_the_mapper_that_could_not_be_kept() {
-    let scratch = Scratch::new("project-versions-error");
-    let data = scratch.path("data");
-    let export = exported(0..1);
-    let folder = data.join("project-links").join(PROJECT);
-    let in_the_way = folder.join(format!("{}.last", export.versions.keys().next().unwrap()));
-    std::fs::create_dir_all(in_the_way).unwrap();
-    assert!(links::remember_export(&data, PROJECT, export).is_err());
-    assert!(links::read(&data, PROJECT).unwrap().exported.is_none());
+    // No record names a version that could not be kept. Else the next Export takes the mapper's hits
+    // for the project's, and replaces them.
+    {
+        let scratch = Scratch::new("project-versions-error");
+        let data = scratch.path("data");
+        let export = exported(0..1);
+        let folder = data.join("project-links").join(PROJECT);
+        let in_the_way = folder.join(format!("{}.last", export.versions.keys().next().unwrap()));
+        std::fs::create_dir_all(in_the_way).unwrap();
+        assert!(links::remember_export(&data, PROJECT, export).is_err());
+        assert!(links::read(&data, PROJECT).unwrap().exported.is_none());
+    }
 }
 
 #[test]
@@ -228,14 +211,31 @@ fn the_versions_of_the_last_export_and_forty_older_ones_stay() {
 }
 
 #[test]
-fn an_older_links_file_reads_and_the_file_has_no_new_field() {
-    let scratch = Scratch::new("project-versions-json");
+fn the_links_remember_the_map_and_the_files_of_this_computer_also_from_an_older_dawsu() {
+    let scratch = Scratch::new("project-links");
     let data = scratch.path("data");
-    let older = json!({"version": 1, "map_folder": "Songs", "exported": {"folder": "Songs", "difficulties": {"hard.osu": {"sha256": "ab", "whole": false}}, "sounds": {}}, "files": []});
-    let path = links::path(&data, PROJECT).unwrap();
-    stores::create(&path, &serde_json::to_vec(&older).unwrap()).unwrap();
-    assert!(!links::read(&data, PROJECT).unwrap().exported.unwrap().difficulties["hard.osu"].whole);
-    links::remember_export(&data, PROJECT, exported(0..1)).unwrap();
-    let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(written["exported"].as_object().unwrap().keys().collect::<Vec<_>>(), ["difficulties", "folder", "sounds"]);
+    let piano = scratch.path("Piano.sf2");
+    std::fs::write(&piano, b"sound").unwrap();
+    let file = |name: &str| NeededFile { name: name.into(), size: 5 };
+    let places = BTreeMap::from([(file("Piano.sf2"), piano.clone()), (file("Gone.sf2"), scratch.path("Gone.sf2"))]);
+    links::remember(&data, PROJECT, &places).unwrap();
+    links::remember_export(&data, PROJECT, links::Exported { folder: scratch.path("Songs/1 Thrash"), ..Default::default() }).unwrap();
+    links::remember(&data, PROJECT, &BTreeMap::new()).unwrap();
+    let read = links::read(&data, PROJECT).unwrap();
+    assert_eq!(read.map_folder, Some(scratch.path("Songs/1 Thrash")));
+    assert_eq!(read.places(), BTreeMap::from([(file("Piano.sf2"), piano)]), "a file that is gone is not offered");
+    assert!(links::read(&data, "../../elsewhere").is_err(), "an ID from a file never names a path");
+
+    // A file of an older dawsu!, which also reads the new one.
+    {
+        let scratch = Scratch::new("project-versions-json");
+        let data = scratch.path("data");
+        let older = json!({"version": 1, "map_folder": "Songs", "exported": {"folder": "Songs", "difficulties": {"hard.osu": {"sha256": "ab", "whole": false}}, "sounds": {}}, "files": []});
+        let path = links::path(&data, PROJECT).unwrap();
+        stores::create(&path, &serde_json::to_vec(&older).unwrap()).unwrap();
+        assert!(!links::read(&data, PROJECT).unwrap().exported.unwrap().difficulties["hard.osu"].whole);
+        links::remember_export(&data, PROJECT, exported(0..1)).unwrap();
+        let written: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["exported"].as_object().unwrap().keys().collect::<Vec<_>>(), ["difficulties", "folder", "sounds"]);
+    }
 }

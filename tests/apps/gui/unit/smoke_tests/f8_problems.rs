@@ -32,6 +32,18 @@ fn f8_and_shift_f8_step_forward_and_back_through_two_problems() {
     harness.get_by_label("Next problem").click();
     harness.run_steps(2);
     assert_eq!(position(&harness), 2000.0);
+
+    // Still in reach in a narrow window, with hits selected.
+    harness.state_mut().app.reset_fresh_open_for_tests();
+    harness.set_size(egui::vec2(617., 948.));
+    harness.state_mut().app.set_output_problems_for_test(&[1000., 2000.]);
+    harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+    harness.run_steps(8);
+    let next = harness.get_by_label("Next problem");
+    super::assert_rect_in_viewport(next.rect(), harness.ctx.content_rect(), "Next problem at 601");
+    next.click();
+    harness.run_steps(3);
+    assert_eq!(position(&harness), 1000.);
 }
 
 #[test]
@@ -134,23 +146,6 @@ fn f8_does_nothing_while_export_is_open() {
     harness.key_press(egui::Key::F8);
     harness.run_steps(2);
     assert_eq!(position(&harness), 1000.0);
-}
-
-#[test]
-fn design_c_narrow_footer_keeps_save_problems_reachable() {
-    let scratch = Scratch::new("compact-issues");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut h = super::build_harness_with_size(&scratch, egui::vec2(617., 948.));
-    open_copied_map(&mut h, source);
-    h.state_mut().app.reset_fresh_open_for_tests();
-    h.state_mut().app.set_output_problems_for_test(&[1000., 2000.]);
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
-    h.run_steps(8);
-    let next = h.get_by_label("Next problem");
-    super::assert_rect_in_viewport(next.rect(), h.ctx.content_rect(), "Next problem at 601");
-    next.click();
-    h.run_steps(3);
-    assert_eq!(position(&h), 1000.);
 }
 
 #[test]

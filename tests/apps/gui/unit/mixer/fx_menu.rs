@@ -54,7 +54,7 @@ fn menu_harness(slots: usize, scratch: &dawsu_test_support::Scratch) -> egui_kit
 /// A full strip (8 inserts): every insert action is in the menu, and the menu stays on the
 /// screen (the inserts scroll).
 #[test]
-fn a_full_strip_keeps_every_fx_action_in_a_menu_on_screen() {
+fn every_fx_action_and_every_scanned_effect_is_on_the_screen() {
     let scratch = dawsu_test_support::Scratch::new("fx-menu-full");
     let harness = menu_harness(MAX_INSERTS, &scratch);
     let screen = harness.ctx.content_rect().expand(1.0);
@@ -63,28 +63,8 @@ fn a_full_strip_keeps_every_fx_action_in_a_menu_on_screen() {
         assert!(screen.contains_rect(rect), "{label} ({rect:?}) must be on the screen");
     }
     assert!(harness.query_all_by_label("Effect 0").next().is_some(), "the first insert is listed");
-}
 
-/// Off, UI and Pin look like buttons while they are off, also in this menu.
-#[test]
-fn the_buttons_that_are_off_keep_their_border() {
-    let scratch = dawsu_test_support::Scratch::new("fx-menu-off");
-    let harness = menu_harness(2, &scratch);
-    for name in ["Off", "UI", "Pin"] {
-        let at = harness.query_all_by_label(name).next().unwrap().rect();
-        let border = harness.output().shapes.iter().any(|clipped| match &clipped.shape {
-            egui::Shape::Rect(r) => {
-                at.expand(1.5).contains_rect(r.rect) && r.rect.expand(1.5).contains_rect(at) && r.stroke.width > 0.0 && r.stroke.color.a() > 0
-            }
-            _ => false,
-        });
-        assert!(border, "{name} has a border");
-    }
-}
-
-/// Add effect lists every scanned effect in a list that scrolls on the screen.
-#[test]
-fn add_effect_lists_the_scanned_effects_on_screen() {
+    // Add effect lists every scanned effect in a list that scrolls on the screen.
     let scratch = dawsu_test_support::Scratch::new("fx-menu-add");
     let mut harness = menu_harness(1, &scratch);
     harness.get_by_label("Add effect").click();

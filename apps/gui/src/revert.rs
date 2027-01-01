@@ -33,11 +33,6 @@ impl Revert {
             app.set_error(Some(e));
         }
     }
-    /// The question for an old backup, which holds maps only.
-    #[cfg(test)]
-    pub(crate) fn ask_maps_only_for_tests(&mut self) {
-        self.legacy_undo = true;
-    }
     pub fn modal(&self) -> bool {
         self.legacy_undo || self.asking.is_some()
     }

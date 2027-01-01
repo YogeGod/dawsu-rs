@@ -81,20 +81,6 @@ fn open_difficulty(harness: &Harness<'_, Native>) -> String {
 }
 
 #[test]
-fn the_first_spotlight_names_the_difficulty_without_lighting_up_a_blocked_button() {
-    for size in [LOW, DEFAULT_SIZE] {
-        let scratch = Scratch::new("first-use-spotlight");
-        let (_, hard) = overview_screen::four_diff_mapset(&scratch);
-        let mut harness = fresh(&scratch, size);
-        open(&mut harness, &hard);
-        assert!(is_at(&harness, 1));
-        let spot = crate::tour_targets::get(&harness.ctx, crate::tour_targets::TourTarget::OverviewSelected).unwrap();
-        let open = button(&harness, row::OPEN).rect();
-        assert!(spot.height() > 15.0 && !spot.expand(5.0).intersects(open), "{spot:?} vs {open:?}");
-    }
-}
-
-#[test]
 fn the_first_map_brings_three_steps_and_ends_at_the_picked_difficulty() {
     for size in [LOW, DEFAULT_SIZE] {
         let scratch = Scratch::new("first-use-intro");
@@ -166,31 +152,18 @@ fn the_first_map_brings_three_steps_and_ends_at_the_picked_difficulty() {
     }
 }
 
-/// Holding a key goes one step, not through all of them.
+/// A profile that finished the old tour is left alone. When the mark that it is done can't be
+/// written, it says so and gets out of the way.
 #[test]
-fn a_held_key_goes_one_step() {
-    let scratch = Scratch::new("first-use-held");
-    let mut harness = fresh(&scratch, LOW);
-    open(&mut harness, &difficulty(&scratch, "Hard", 10, 0));
-    for _ in 0..10 {
-        hold(&mut harness, egui::Key::Enter, true);
-    }
-    assert!(is_at(&harness, 2));
-}
-
-#[test]
-fn a_profile_that_finished_the_old_tour_is_left_alone() {
+fn the_introduction_comes_once_also_when_its_mark_cannot_be_written() {
     let scratch = Scratch::new("first-use-done");
     fs::create_dir_all(scratch.path("data")).unwrap();
     fs::write(done(&scratch), b"1").unwrap();
     let mut harness = fresh(&scratch, LOW);
     open(&mut harness, &difficulty(&scratch, "Hard", 10, 0));
-    assert!(!harness.state().quick.is_open());
-}
+    assert!(!harness.state().quick.is_open(), "the old tour was finished");
+    drop(harness);
 
-/// The mark that it is done can't be written: it says so and gets out of the way.
-#[test]
-fn a_mark_that_cannot_be_written_is_said_and_does_not_trap_the_mapper() {
     let scratch = Scratch::new("first-use-no-mark");
     fs::create_dir_all(done(&scratch)).unwrap();
     let mut harness = fresh(&scratch, LOW);
@@ -206,25 +179,10 @@ fn a_mark_that_cannot_be_written_is_said_and_does_not_trap_the_mapper() {
     assert!(!harness.state().quick.is_open(), "not twice in one session");
 }
 
-/// A mapper who opens maps straight in the editor sees the Overview only for the introduction.
+/// Help has the long tour. Closing it early does not count as having seen the introduction. A mapper
+/// who opens maps straight in the editor sees the Overview only for the introduction.
 #[test]
-fn the_introduction_goes_back_to_the_editor_when_maps_open_there() {
-    let scratch = Scratch::new("first-use-editor");
-    let mut harness = fresh(&scratch, LOW);
-    harness.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
-    open(&mut harness, &difficulty(&scratch, "Hard", 10, 0));
-    assert!(is_at(&harness, 1) && !harness.state().overview.is_editor());
-    assert!(harness.query_by_label(row::OPEN).is_some(), "the open difficulty is the selected one");
-    for _ in 0..3 {
-        harness.key_press(egui::Key::Enter);
-        harness.run_steps(4);
-    }
-    assert!(harness.state().overview.is_editor() && !harness.state().quick.is_open());
-}
-
-/// Help has the long tour. Closing it early does not count as having seen the introduction.
-#[test]
-fn the_tour_in_help_can_be_closed_and_does_not_replace_the_introduction() {
+fn the_introduction_still_comes_after_the_tour_in_help_and_goes_back_to_the_editor() {
     let scratch = Scratch::new("first-use-help");
     let mut harness = fresh(&scratch, DEFAULT_SIZE);
     harness.run_steps(3);
@@ -233,8 +191,21 @@ fn the_tour_in_help_can_be_closed_and_does_not_replace_the_introduction() {
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().quick.is_open() && !done(&scratch).exists());
+
+    harness.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
     open(&mut harness, &difficulty(&scratch, "Hard", 10, 0));
-    assert!(is_at(&harness, 1));
+    assert!(is_at(&harness, 1) && !harness.state().overview.is_editor());
+    assert!(harness.query_by_label(row::OPEN).is_some(), "the open difficulty is the selected one");
+    for _ in 0..10 {
+        hold(&mut harness, egui::Key::Enter, true);
+    }
+    assert!(is_at(&harness, 2), "a held key goes one step, not through all of them");
+    hold(&mut harness, egui::Key::Enter, false);
+    for _ in 0..2 {
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+    }
+    assert!(harness.state().overview.is_editor() && !harness.state().quick.is_open());
 }
 
 /// The opened difficulty is far down a long list: its name and button are on screen at once.

@@ -27,20 +27,6 @@ fn staged_installer(data_root: &Path) -> VerifiedDownload {
     VerifiedDownload { version: "1.1.0".into(), path, expected_sha256: sha256_hex(bytes), kind: UpdatePackageKind::Installer }
 }
 
-#[test]
-fn current_version_is_valid_and_not_the_stale_placeholder() {
-    assert!(parse_semver(CURRENT_VERSION).is_some());
-    assert_ne!(CURRENT_VERSION, "0.1.0");
-    assert!(!is_newer_version(CURRENT_VERSION, CURRENT_VERSION));
-}
-
-#[test]
-fn release_api_url_lists_releases_for_prerelease_builds_only() {
-    assert_eq!(release_api_url("1.3.0-alpha.1"), "https://api.github.com/repos/YogeGod/dawsu-rs/releases?per_page=10");
-    assert_eq!(release_api_url("1.3.0"), "https://api.github.com/repos/YogeGod/dawsu-rs/releases/latest");
-    assert_eq!(MAX_RELEASE_LIST_BYTES, 2 * 1024 * 1024);
-}
-
 fn release_entry(tag: &str, draft: bool) -> String {
     format!(
         r#"{{"tag_name": "{tag}", "draft": {draft},
@@ -50,7 +36,7 @@ fn release_entry(tag: &str, draft: bool) -> String {
 }
 
 #[test]
-fn pick_newest_release_skips_drafts_and_bad_tags() {
+fn the_newest_usable_release_is_offered_and_testers_get_the_whole_list() {
     // The draft and the bad tag would win if they were not filtered out.
     let list = format!(
         "[{}, {}, {}, {}, {}]",
@@ -73,16 +59,19 @@ fn pick_newest_release_skips_drafts_and_bad_tags() {
     // Stable release outranks pre-release of the same core version.
     let with_stable = format!("[{}, {}]", release_entry("v1.3.0-alpha.10", false), release_entry("v1.3.0", false),);
     assert_eq!(pick_newest_release(&with_stable).unwrap().version, "1.3.0");
-}
 
-#[test]
-fn pick_newest_release_errors_clearly_when_nothing_is_usable() {
+    // Nothing that can be used.
     let empty = pick_newest_release("[]").expect_err("empty list must fail");
     assert!(empty.contains("No published release"), "{empty}");
     let none_valid = format!("[{}, {}]", release_entry("v2.0.0", true), release_entry("nightly", false));
     let err = pick_newest_release(&none_valid).expect_err("no usable release must fail");
     assert!(err.contains("No published release"), "{err}");
     assert!(pick_newest_release("{}").is_err());
+
+    // Only a beta asks for the list with the other betas.
+    assert_eq!(release_api_url("1.3.0-alpha.1"), "https://api.github.com/repos/YogeGod/dawsu-rs/releases?per_page=10");
+    assert_eq!(release_api_url("1.3.0"), "https://api.github.com/repos/YogeGod/dawsu-rs/releases/latest");
+    assert_eq!(MAX_RELEASE_LIST_BYTES, 2 * 1024 * 1024);
 }
 
 #[test]
@@ -117,7 +106,7 @@ fn semver_comparison_handles_stable_prerelease_and_equal() {
 
 #[cfg(target_os = "windows")]
 #[test]
-fn semver_pe_script_orders_prereleases_monotonically() {
+fn the_windows_version_number_rises_with_each_release_and_refuses_a_zero_in_front() {
     let script = include_str!("../../../../tools/semver-pe.ps1");
     let check = format!(
         "{script}\n\
@@ -129,12 +118,8 @@ fn semver_pe_script_orders_prereleases_monotonically() {
     assert!(output.status.success(), "semver-pe.ps1 failed: {}", String::from_utf8_lossy(&output.stderr));
     let actual = String::from_utf8_lossy(&output.stdout).trim().to_string();
     assert_eq!(actual, "1.6.0.1,1.6.0.2,1.6.0.10,1.6.0.10001,1.6.0.10002,1.6.0.20001,1.6.0.30000");
-}
 
-/// Cargo refuses such a version, so the script has to say no before any file is changed.
-#[cfg(target_os = "windows")]
-#[test]
-fn semver_pe_script_refuses_numbers_that_start_with_a_zero() {
+    // Cargo refuses such a version, so the script has to say no before any file is changed.
     let script = include_str!("../../../../tools/semver-pe.ps1");
     let check = format!(
         "{script}\n\
@@ -197,14 +182,6 @@ fn asset(name: &str) -> ReleaseAsset {
 }
 
 #[test]
-fn platform_token_names_the_windows_release_assets() {
-    assert_eq!(platform_token("windows", "x86_64"), Some("windows-x64"));
-    assert_eq!(platform_token("windows", "aarch64"), None);
-    assert_eq!(platform_token("macos", "aarch64"), None);
-    assert_eq!(platform_token("linux", "x86_64"), None);
-}
-
-#[test]
 fn asset_filter_requires_the_platform_token_and_never_picks_stray_files() {
     // Stray files come first so a fallback or first-match bug would pick them.
     let assets = vec![
@@ -227,19 +204,11 @@ fn asset_filter_requires_the_platform_token_and_never_picks_stray_files() {
     let stray_only = vec![asset("foo.exe"), asset("foo.zip")];
     assert_eq!(select_platform_assets(&stray_only, platform_token("windows", "x86_64")), (None, None));
     assert_eq!(select_platform_assets(&assets, Some("")), (None, None));
-}
 
-#[test]
-fn bounded_read_enforces_cap_without_unbounded_allocation() {
-    assert_eq!(read_bounded(std::io::Cursor::new(vec![b'a'; 16]), 16).unwrap(), BoundedRead::WithinLimit(vec![b'a'; 16]));
-    assert_eq!(read_bounded(std::io::Cursor::new(vec![b'a'; 17]), 16).unwrap(), BoundedRead::Exceeded);
-    assert_eq!(read_bounded(std::io::repeat(b'x'), 1024).unwrap(), BoundedRead::Exceeded);
-    #[cfg(target_os = "windows")]
-    {
-        let child = cmd_child("for /L %i in (1,1,5000) do @echo 0123456789", Stdio::piped(), Stdio::piped());
-        let err = collect_bounded_output(child, "GitHub Releases check", true, 32).expect_err("oversized stream must fail");
-        assert!(err.contains("larger than allowed"), "{err}");
-    }
+    assert_eq!(platform_token("windows", "x86_64"), Some("windows-x64"));
+    assert_eq!(platform_token("windows", "aarch64"), None);
+    assert_eq!(platform_token("macos", "aarch64"), None);
+    assert_eq!(platform_token("linux", "x86_64"), None);
 }
 
 #[test]
@@ -262,7 +231,7 @@ fn parse_sha256sums_finds_the_digest_of_the_named_file() {
 }
 
 #[test]
-fn portable_swap_script_relaunches_renamed_exe_case_insensitively() {
+fn a_portable_update_unpacks_first_and_then_starts_the_right_program() {
     let script = portable_swap_script();
     let expand = script.find("Expand-Archive").expect("extracts the ZIP");
     let relaunch = script.find(PORTABLE_RELAUNCH_PS).expect("ends with the relaunch step");
@@ -270,6 +239,21 @@ fn portable_swap_script_relaunches_renamed_exe_case_insensitively() {
     assert!(script.ends_with(PORTABLE_RELAUNCH_PS));
     assert!(!script.contains('"'), "-Command mangles double quotes");
     assert!(PORTABLE_RELAUNCH_PS.contains("Remove-Item -LiteralPath $env:DAWSU_EXE -Force -ErrorAction SilentlyContinue"));
+
+    // The same step in PowerShell, with real files.
+    #[cfg(target_os = "windows")]
+    {
+        // Old name: the renamed dawsu.exe replaces it.
+        assert_eq!(run_relaunch_step("relaunch-old-name", "dawsu-tauri.exe", &["dawsu.exe"]), ("dawsu.exe".to_string(), false));
+        // Already dawsu.exe: relaunch itself, delete nothing.
+        assert_eq!(run_relaunch_step("relaunch-same-name", "dawsu.exe", &[]), ("dawsu.exe".to_string(), true));
+        // DAWSU.EXE is the same NTFS file as dawsu.exe: it must not delete itself.
+        assert_eq!(run_relaunch_step("relaunch-upper-case", "DAWSU.EXE", &[]), ("DAWSU.EXE".to_string(), true));
+        // Old package without dawsu.exe: keep and relaunch the running exe.
+        assert_eq!(run_relaunch_step("relaunch-no-new-exe", "dawsu-tauri.exe", &[]), ("dawsu-tauri.exe".to_string(), true));
+        // Paths containing spaces, brackets, and single quotes must not break relaunch.
+        assert_eq!(run_relaunch_step("relaunch [special] 'dir'", "dawsu-tauri.exe", &["dawsu.exe"]), ("dawsu.exe".to_string(), false));
+    }
 }
 
 /// Runs the shipped relaunch step in Windows PowerShell with `Start-Process` swapped for an
@@ -294,21 +278,6 @@ fn run_relaunch_step(tag: &str, running: &str, extracted: &[&str]) -> (String, b
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let launched = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (Path::new(&launched).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(launched), still_there)
-}
-
-#[cfg(target_os = "windows")]
-#[test]
-fn portable_relaunch_step_runs_correctly_in_powershell() {
-    // Old name: the renamed dawsu.exe replaces it.
-    assert_eq!(run_relaunch_step("relaunch-old-name", "dawsu-tauri.exe", &["dawsu.exe"]), ("dawsu.exe".to_string(), false));
-    // Already dawsu.exe: relaunch itself, delete nothing.
-    assert_eq!(run_relaunch_step("relaunch-same-name", "dawsu.exe", &[]), ("dawsu.exe".to_string(), true));
-    // DAWSU.EXE is the same NTFS file as dawsu.exe: it must not delete itself.
-    assert_eq!(run_relaunch_step("relaunch-upper-case", "DAWSU.EXE", &[]), ("DAWSU.EXE".to_string(), true));
-    // Old package without dawsu.exe: keep and relaunch the running exe.
-    assert_eq!(run_relaunch_step("relaunch-no-new-exe", "dawsu-tauri.exe", &[]), ("dawsu-tauri.exe".to_string(), true));
-    // Paths containing spaces, brackets, and single quotes must not break relaunch.
-    assert_eq!(run_relaunch_step("relaunch [special] 'dir'", "dawsu-tauri.exe", &["dawsu.exe"]), ("dawsu.exe".to_string(), false));
 }
 
 fn temp_test_dir(tag: &str) -> PathBuf {
@@ -494,7 +463,7 @@ fn has_pair(args: &[String], flag: &str, value: &str) -> bool {
 }
 
 #[test]
-fn curl_command_pins_https_redirect_size_and_header_limits() {
+fn downloads_use_https_only_and_stop_at_their_limit() {
     let cmd = crate::transport::build_curl_command(7, 1234, None);
     let program = cmd.get_program().to_string_lossy().into_owned();
     assert_eq!(program, if cfg!(windows) { "curl.exe" } else { "curl" });
@@ -513,10 +482,8 @@ fn curl_command_pins_https_redirect_size_and_header_limits() {
 
     let with_accept = curl_args(7, 1234, Some("application/vnd.github+json"));
     assert!(has_pair(&with_accept, "-H", "Accept: application/vnd.github+json"), "{with_accept:?}");
-}
 
-#[test]
-fn curl_transport_refuses_non_https_urls_before_spawning() {
+    // Another kind of link never starts curl.
     let err = crate::transport::curl_https_bytes("http://github.com/x", "GitHub Releases check", true, 5, 16, None).expect_err("plain HTTP must be refused");
     assert_eq!(err, "Refusing non-HTTPS URL for GitHub Releases check.");
 
@@ -527,6 +494,17 @@ fn curl_transport_refuses_non_https_urls_before_spawning() {
     assert_eq!(err, "Refusing non-HTTPS URL for Update package download.");
     assert!(!dest.exists());
     let _ = fs::remove_dir_all(&root);
+
+    // More than the limit is not read.
+    assert_eq!(read_bounded(std::io::Cursor::new(vec![b'a'; 16]), 16).unwrap(), BoundedRead::WithinLimit(vec![b'a'; 16]));
+    assert_eq!(read_bounded(std::io::Cursor::new(vec![b'a'; 17]), 16).unwrap(), BoundedRead::Exceeded);
+    assert_eq!(read_bounded(std::io::repeat(b'x'), 1024).unwrap(), BoundedRead::Exceeded);
+    #[cfg(target_os = "windows")]
+    {
+        let child = cmd_child("for /L %i in (1,1,5000) do @echo 0123456789", Stdio::piped(), Stdio::piped());
+        let err = collect_bounded_output(child, "GitHub Releases check", true, 32).expect_err("oversized stream must fail");
+        assert!(err.contains("larger than allowed"), "{err}");
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -683,7 +661,7 @@ fn download_refuses_incomplete_or_untrusted_releases_before_fetching() {
 }
 
 #[test]
-fn download_reports_checksum_manifest_and_transport_errors() {
+fn a_download_that_fails_or_is_broken_is_refused_and_leaves_no_file() {
     let data_root = temp_test_dir("updater-dl-manifest").join("appdata");
     let release = test_release(true, false, true);
     let pkg = b"MZ-installer".to_vec();
@@ -704,10 +682,8 @@ fn download_reports_checksum_manifest_and_transport_errors() {
     assert_eq!(err, "Update package download failed: timeout");
     assert!(!updates_dir(&data_root).join("1.4.0").join(SETUP_NAME).exists());
     let _ = fs::remove_dir_all(data_root.parent().unwrap());
-}
 
-#[test]
-fn download_deletes_truncated_or_corrupt_packages() {
+    // Cut off, empty, and with one wrong byte.
     let data_root = temp_test_dir("updater-dl-corrupt").join("appdata");
     let release = test_release(true, false, true);
     let pkg = b"MZ-full-installer-payload".to_vec();

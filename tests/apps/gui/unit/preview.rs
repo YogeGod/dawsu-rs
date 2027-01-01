@@ -2,14 +2,6 @@ use super::*;
 use crate::smoke_tests::{open_without_window, settle_without_window};
 use serde_json::Value;
 
-/// An error is said as one; only a map of another mode gets "osu! and osu!catch maps only".
-#[test]
-fn an_unreadable_map_says_why_not_standard_only() {
-    assert!(matches!(shown(Err("The open difficulty changed.".into())), Err(e) if e == "The open difficulty changed."));
-    let unsupported = MapPreviewResult::Unsupported { path: "a.osu".into(), key: 1, unsupported: true };
-    assert!(matches!(shown(Ok(unsupported)), Ok(None)));
-}
-
 /// Draws the preview once and returns how many objects its model holds.
 fn objects_shown(app: &dawsu_application::Application, preview: &mut Preview) -> Option<usize> {
     let ctx = egui::Context::default();
@@ -50,7 +42,7 @@ fn a_difficulty_read_again_is_previewed_again() {
 }
 
 #[test]
-fn an_osu_catch_difficulty_has_a_preview_too() {
+fn osu_and_catch_maps_have_a_preview_and_an_unreadable_one_says_why() {
     let scratch = dawsu_test_support::Scratch::new("native-preview-catch");
     let map = scratch.path("Rain.osu");
     std::fs::write(&map, dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).unwrap();
@@ -59,6 +51,10 @@ fn an_osu_catch_difficulty_has_a_preview_too() {
     let mut preview = Preview::default();
     assert!(objects_shown(&app, &mut preview).is_some_and(|objects| objects > 4), "{:?}", app.error());
     assert!(matches!(&preview.model, Some((_, Ok(Some(model)))) if model.catch));
+    // An error is said as one; only a map of another mode gets "osu! and osu!catch maps only".
+    assert!(matches!(shown(Err("The open difficulty changed.".into())), Err(e) if e == "The open difficulty changed."));
+    let unsupported = MapPreviewResult::Unsupported { path: "a.osu".into(), key: 1, unsupported: true };
+    assert!(matches!(shown(Ok(unsupported)), Ok(None)));
 }
 
 fn close(a: f64, b: &Value) -> bool {

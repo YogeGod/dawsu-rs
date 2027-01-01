@@ -12,16 +12,13 @@ fn settle_preview_audio(app: &mut Application) {
 }
 
 #[test]
-fn classic_loads_all_21_sounds_in_memory_without_lazer_dll() {
+fn the_classic_and_argon_preview_skins_bring_all_21_sounds() {
     let map = load_skin_audio_map("classic", None);
     assert_eq!(map.len(), 21);
     for (id, _) in skin_sound_specs() {
         assert!(matches!(map.get(&id), Some(PreviewSkinSlot::Clip(_))), "missing {id:?}");
     }
-}
 
-#[test]
-fn argon_gracefully_returns_empty_when_lazer_dll_missing_and_extracts_all_21_when_present() {
     assert!(load_skin_audio_map("argon", None).is_empty(), "missing DLL must fall back cleanly");
     if let Some(dll) = skin_textures::find_lazer_resources() {
         let map = load_skin_audio_map("argon", Some(&dll));

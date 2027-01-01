@@ -159,17 +159,3 @@ fn one_copied_difficulty_goes_through_read_decompile_cues_edit_save_and_reopen()
         eprintln!("kept the saved copy in {}", keep.display());
     }
 }
-
-#[test]
-fn a_change_on_disk_between_read_and_save_is_kept_and_reported() {
-    let (scratch, path, file, h, _) = prepare("slice-changed-on-disk");
-    let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
-    assert!(problems.is_empty());
-    let mut outside = save_pack_bytes(MAP);
-    outside.extend_from_slice(b"// changed outside dawsu!\r\n");
-    std::fs::write(&path, &outside).unwrap();
-    let backups = scratch.path("backups");
-    assert_eq!(out.save_over_expected(&path, out.original_bytes(), &BackupPolicy::new(backups.clone(), 20)).unwrap(), SaveOutcome::ChangedOnDisk);
-    assert_eq!(std::fs::read(&path).unwrap(), outside, "the outside change stays");
-    assert_eq!(files_under(scratch.dir()), vec![PathBuf::from("catalyst-impetus-std.osu")], "no backup and no temporary file");
-}

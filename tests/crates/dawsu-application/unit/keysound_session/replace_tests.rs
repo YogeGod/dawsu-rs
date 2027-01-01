@@ -108,7 +108,7 @@ fn save(app: &mut Application) {
 }
 
 #[test]
-fn opened_tracks_stay_with_the_difficulty_and_the_file_does_not_change() {
+fn opened_tracks_stay_with_the_difficulty_and_one_undo_brings_back_those_before() {
     let (scratch, mut app) = fixture("keysounds-copied-in");
     let file = keysound_file(&scratch, "mine.dawsuks", "Elsewhere", None);
     let bytes = std::fs::read(&file).unwrap();
@@ -124,10 +124,8 @@ fn opened_tracks_stay_with_the_difficulty_and_the_file_does_not_change() {
     let app = window(&scratch, map);
     assert_eq!(tracks(&app).len(), 2);
     assert_eq!(tracks(&app)[0], "Elsewhere");
-}
 
-#[test]
-fn one_undo_brings_back_the_tracks_that_were_there() {
+    // Over tracks that were there.
     let (scratch, mut app) = fixture("keysounds-copied-undo");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
     save(&mut app);
@@ -143,7 +141,7 @@ fn one_undo_brings_back_the_tracks_that_were_there() {
 }
 
 #[test]
-fn the_plug_in_of_the_track_before_does_not_go_on() {
+fn opened_tracks_play_only_their_own_plug_ins_and_undo_of_a_note_restarts_none() {
     let (scratch, mut app) = fixture("keysounds-copied-plugin");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
     give_plugin(&mut app.keysound.keysounds.document, "QQ==");
@@ -162,10 +160,8 @@ fn the_plug_in_of_the_track_before_does_not_go_on() {
     app.keysound.keysound_history.track_instances.insert(1, "vst3-running".into());
     act(&mut app, "redo");
     assert_eq!(sound(&app), ["Qg=="]);
-}
 
-#[test]
-fn undo_of_a_note_leaves_the_plug_ins_running() {
+    // Undo of a note leaves the plug-ins running.
     let (scratch, mut app) = fixture("keysounds-note-undo");
     open_file(&mut app, &keysound_file(&scratch, "mine.dawsuks", "Elsewhere", Some("Qg=="))).unwrap();
     app.keysound.keysound_history.track_instances.insert(1, "vst3-running".into());
@@ -173,10 +169,8 @@ fn undo_of_a_note_leaves_the_plug_ins_running() {
     act(&mut app, "undo");
     act(&mut app, "redo");
     assert_eq!(app.keysound.keysound_history.track_instances.get(&1).map(String::as_str), Some("vst3-running"));
-}
 
-#[test]
-fn a_plug_in_that_still_loads_does_not_land_on_the_opened_tracks() {
+    // One that still loads does not land on the opened tracks.
     let (scratch, mut app) = fixture("keysounds-copied-loading");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
     let host = scratch.path("host.exe");
@@ -188,7 +182,7 @@ fn a_plug_in_that_still_loads_does_not_land_on_the_opened_tracks() {
 }
 
 #[test]
-fn opening_the_same_tracks_again_changes_nothing() {
+fn a_keysound_file_that_is_open_already_or_refused_changes_nothing() {
     let (scratch, mut app) = fixture("keysounds-copied-twice");
     let file = keysound_file(&scratch, "mine.dawsuks", "Elsewhere", Some("Qg=="));
     open_file(&mut app, &file).unwrap();
@@ -198,27 +192,48 @@ fn opening_the_same_tracks_again_changes_nothing() {
     assert!(!app.has_dirty_keysounds());
     assert_eq!(app.keysound.keysound_history.track_instances.len(), 1, "no plug-in starts again");
     assert!(!app.status().contains("Ctrl+Z"), "{}", app.status());
+
+    // Refused: an export runs, the file is damaged, or no difficulty is open.
+    let (scratch, mut app) = fixture("keysounds-open-refused");
+    let file = keysound_file(&scratch, "mine.dawsuks", "Elsewhere", None);
+    let (_send, receive) = std::sync::mpsc::channel();
+    app.jobs.async_jobs.keysounds_bounce = Some(receive);
+    assert_eq!(open_file(&mut app, &file).unwrap_err(), "Wait for the keysound export to finish first.");
+    app.jobs.async_jobs.keysounds_bounce = None;
+    std::fs::write(&file, b"{ damaged").unwrap();
+    assert!(open_file(&mut app, &file).is_err());
+    assert!(tracks(&app).is_empty() && !app.has_dirty_keysounds());
+    let mut empty = Application::headless_with_projects(scratch.path("other-data"));
+    assert_eq!(open_file(&mut empty, &file).unwrap_err(), "Open a difficulty first.");
 }
 
 #[test]
-fn opening_a_file_gets_past_a_damaged_one_of_the_difficulty() {
-    let (scratch, app) = fixture("keysounds-damaged-own");
-    let (map, own) = (map(&app), own_file(&app));
-    drop(app);
-    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-    std::fs::write(&own, b"{ damaged").unwrap();
-    let mut app = window(&scratch, map.clone());
-    open_file(&mut app, &keysound_file(&scratch, "mine.dawsuks", "Elsewhere", None)).unwrap();
-    assert!(app.status().ends_with(replace::DAMAGED), "{}", app.status());
-    save(&mut app);
-    assert!(app.error().is_none() && !app.has_dirty_keysounds(), "{:?}", app.error());
-    assert!(backups(&scratch.path("data/backups")).iter().any(|bytes| bytes == b"{ damaged"));
-    drop(app);
-    assert_eq!(tracks(&window(&scratch, map)), ["Elsewhere"]);
+fn damaged_keysounds_of_the_difficulty_are_named_and_a_save_keeps_a_backup_of_them() {
+    for (opened, track) in [(true, "Elsewhere"), (false, "Drawn")] {
+        let (scratch, app) = fixture("keysounds-damaged-own");
+        let (map, own) = (map(&app), own_file(&app));
+        drop(app);
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, b"{ damaged").unwrap();
+        let mut app = window(&scratch, map.clone());
+        assert_eq!(app.warnings().iter().filter(|warning| *warning == replace::DAMAGED).count(), 1, "{:?}", app.warnings());
+        assert_eq!(std::fs::read(&own).unwrap(), b"{ damaged", "opening changes nothing");
+        if opened {
+            open_file(&mut app, &keysound_file(&scratch, "mine.dawsuks", track, None)).unwrap();
+            assert!(app.status().ends_with(replace::DAMAGED), "{}", app.status());
+        } else {
+            handle(&mut app, &json!({ "kind": "add_track", "name": track })).unwrap();
+        }
+        save(&mut app);
+        assert!(app.error().is_none() && !app.has_dirty_keysounds(), "{:?}", app.error());
+        assert!(backups(&scratch.path("data/backups")).iter().any(|bytes| bytes == b"{ damaged"));
+        drop(app);
+        assert_eq!(tracks(&window(&scratch, map)), [track]);
+    }
 }
 
 #[test]
-fn a_saved_copy_opens_in_another_difficulty_and_changes_nothing_here() {
+fn a_saved_copy_opens_in_another_difficulty_and_does_not_say_where_the_map_is() {
     let (scratch, mut app) = fixture("keysounds-save-as");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
     let save_as = |app: &mut Application, name: &str| handle(app, &json!({ "kind": "save_dawsuks_copy", "path": scratch.path(name).to_string_lossy() }));
@@ -239,15 +254,25 @@ fn a_saved_copy_opens_in_another_difficulty_and_changes_nothing_here() {
     open_file(&mut other, &scratch.path("mine.dawsuks")).unwrap();
     assert_eq!(tracks(&other), ["Here", "Later"]);
     assert_eq!(other.keysound.keysounds.document, app.keysound.keysounds.document);
-}
 
-#[test]
-fn saving_a_copy_over_the_own_file_is_a_normal_save() {
-    let (_scratch, mut app) = fixture("keysounds-save-as-own");
-    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    // Over the difficulty's own file it is a normal Save.
     let own = own_file(&app);
     handle(&mut app, &json!({ "kind": "save_dawsuks_copy", "path": own.to_string_lossy() })).unwrap();
     assert!(own.is_file() && !app.has_dirty_keysounds());
+
+    // A copy can go to somebody else.
+    let (scratch, mut app) = fixture("keysounds-save-as-private");
+    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
+    give_plugin(&mut app.keysound.keysounds.document, "QQ==");
+    assert!(!app.keysound.keysounds.song_path.is_empty());
+    for (target, kept) in [("Keysounds", "Keysounds"), (r"C:\Users\x\Songs\a.osu", "")] {
+        app.keysound.keysounds.target_difficulty = target.into();
+        handle(&mut app, &json!({ "kind": "save_dawsuks_copy", "path": scratch.path("mine.dawsuks").to_string_lossy() })).unwrap();
+        let copy = KeysoundProject::from_json(&std::fs::read_to_string(scratch.path("mine.dawsuks")).unwrap()).unwrap();
+        assert_eq!((copy.song_path.as_str(), copy.target_difficulty.as_str()), ("", kept));
+        assert_eq!(copy.document.tracks[0].instrument.soundfont_path.as_deref(), Some(PLUGIN), "an older dawsu! needs it");
+    }
+    assert!(!app.keysound.keysounds.song_path.is_empty(), "nothing changes here");
 }
 
 /// The contents of all files in a folder and in the folders in it.
@@ -277,21 +302,6 @@ fn save_does_not_write_over_the_keysounds_of_another_window() {
     assert!(app.has_dirty_keysounds());
     assert_eq!(tracks(&app), ["Elsewhere"]);
     assert_eq!(std::fs::read(own_file(&app)).unwrap(), theirs);
-}
-
-#[test]
-fn a_keysound_file_needs_an_open_difficulty_and_no_running_export() {
-    let (scratch, mut app) = fixture("keysounds-open-refused");
-    let file = keysound_file(&scratch, "mine.dawsuks", "Elsewhere", None);
-    let (_send, receive) = std::sync::mpsc::channel();
-    app.jobs.async_jobs.keysounds_bounce = Some(receive);
-    assert_eq!(open_file(&mut app, &file).unwrap_err(), "Wait for the keysound export to finish first.");
-    app.jobs.async_jobs.keysounds_bounce = None;
-    std::fs::write(&file, b"{ damaged").unwrap();
-    assert!(open_file(&mut app, &file).is_err());
-    assert!(tracks(&app).is_empty() && !app.has_dirty_keysounds());
-    let mut empty = Application::headless_with_projects(scratch.path("other-data"));
-    assert_eq!(open_file(&mut empty, &file).unwrap_err(), "Open a difficulty first.");
 }
 
 /// Neither a plug-in in the network nor one that was only downloaded starts. A plug-in that was
@@ -350,7 +360,7 @@ fn a_scan_brings_back_the_plug_ins_of_an_opened_file() {
 }
 
 #[test]
-fn a_soundfont_of_an_opened_file_plays_only_from_a_drive_of_this_computer() {
+fn an_opened_file_plays_soundfonts_of_this_computer_and_names_no_other_file_of_it() {
     let (scratch, mut app) = fixture("keysounds-foreign-soundfonts");
     let own = scratch.path("Piano.sf2");
     std::fs::write(&own, b"soundfont").unwrap();
@@ -360,27 +370,8 @@ fn a_soundfont_of_an_opened_file_plays_only_from_a_drive_of_this_computer() {
     open_file(&mut app, &file).unwrap();
     assert_eq!(paths(&app), [&own, "dawsuhs:0/Evil.sf2", "dawsuhs:0/Gone.sf2"]);
     assert!(app.status().ends_with(" dawsu! did not find: Evil.sf2, Gone.sf2. Their settings stay on the tracks."), "{}", app.status());
-}
 
-#[test]
-fn a_shared_copy_does_not_say_where_the_map_is() {
-    let (scratch, mut app) = fixture("keysounds-save-as-private");
-    handle(&mut app, &json!({ "kind": "add_track", "name": "Here" })).unwrap();
-    give_plugin(&mut app.keysound.keysounds.document, "QQ==");
-    assert!(!app.keysound.keysounds.song_path.is_empty());
-    for (target, kept) in [("Keysounds", "Keysounds"), (r"C:\Users\x\Songs\a.osu", "")] {
-        app.keysound.keysounds.target_difficulty = target.into();
-        handle(&mut app, &json!({ "kind": "save_dawsuks_copy", "path": scratch.path("mine.dawsuks").to_string_lossy() })).unwrap();
-        let copy = KeysoundProject::from_json(&std::fs::read_to_string(scratch.path("mine.dawsuks")).unwrap()).unwrap();
-        assert_eq!((copy.song_path.as_str(), copy.target_difficulty.as_str()), ("", kept));
-        assert_eq!(copy.document.tracks[0].instrument.soundfont_path.as_deref(), Some(PLUGIN), "an older dawsu! needs it");
-    }
-    assert!(!app.keysound.keysounds.song_path.is_empty(), "nothing changes here");
-}
-
-/// Only a SoundFont keeps its place. Any other file that is there could be a plug-in in disguise.
-#[test]
-fn an_opened_file_never_names_another_file_of_this_computer() {
+    // Only a SoundFont keeps its place. Any other file that is there could be a plug-in in disguise.
     let (scratch, mut app) = fixture("keysounds-foreign-file");
     // Windows drops a dot at the end, so the last one names Evil.vst3.
     for (name, spelled) in [("bg.png", "bg.png"), ("Evil.dll", "Evil.dll"), ("Evil.vst3", "Evil.vst3.")] {
@@ -390,22 +381,6 @@ fn an_opened_file_never_names_another_file_of_this_computer() {
         assert!(!Path::new(paths(&app)[0]).is_absolute(), "{path}");
         assert!(app.status().contains("dawsu! did not find"), "{}", app.status());
     }
-}
-
-#[test]
-fn save_gets_past_a_damaged_file_of_the_difficulty() {
-    let (scratch, app) = fixture("keysounds-damaged-save");
-    let (map, own) = (map(&app), own_file(&app));
-    drop(app);
-    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
-    std::fs::write(&own, b"{ damaged").unwrap();
-    let mut app = window(&scratch, map.clone());
-    handle(&mut app, &json!({ "kind": "add_track", "name": "Drawn" })).unwrap();
-    save(&mut app);
-    assert!(app.error().is_none() && !app.has_dirty_keysounds(), "{:?}", app.error());
-    assert!(backups(&scratch.path("data/backups")).iter().any(|bytes| bytes == b"{ damaged"));
-    drop(app);
-    assert_eq!(tracks(&window(&scratch, map)), ["Drawn"]);
 }
 
 /// Another difficulty in the folder, on its way to be opened.

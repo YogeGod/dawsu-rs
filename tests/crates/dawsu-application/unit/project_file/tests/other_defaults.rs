@@ -47,6 +47,19 @@ fn a_project_opens_and_saves_where_the_default_sounds_differ() {
     let again = open_app(&there, &others, &opened.map);
     assert_eq!(again.document().unwrap().project_save_block, None);
     assert_eq!(again.document().unwrap().composer.hitsounds(), &edited);
+
+    // The record of an older build. At index 0 the lane itself says that it plays the default sound,
+    // `Skin|…`, also without the mark.
+    let mut older = entries(&scratch.path("Song.dawsuhs"));
+    let mut unmarked = 0;
+    edit(&mut older, "data/sessions/1.json", |v| unmarked = unmark(v, &|lane| lane.starts_with("Skin|")));
+    assert!(unmarked > 0, "the record marks its default sounds, or this test proves nothing");
+    write_file(&scratch.path("Older.dawsuhs"), &older);
+    std::fs::remove_file(others.join("drum-hitclap.wav")).unwrap();
+    let opened = there.open(&scratch.path("Older.dawsuhs"), &scratch.path("there/two")).unwrap();
+    let app = open_app(&there, &others, &opened.map);
+    assert_eq!(app.document().unwrap().project_save_block, None);
+    assert_eq!(app.document().unwrap().composer.hitsounds(), &drawn);
 }
 
 /// Takes the `skin` mark off the recorded sounds whose lane `which` picks, as a build from before
@@ -86,52 +99,25 @@ fn the_next_save_marks_the_default_sounds_of_an_older_record() {
     assert_eq!(unmark(&mut read(), &|_| true), marked);
 }
 
-/// At index 0 the lane itself says that it plays the default sound, `Skin|…`, also without the mark.
-#[test]
-fn a_record_from_an_older_build_opens_where_the_default_sounds_differ() {
-    let scratch = Scratch::new("project-file-older-record");
-    let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
-    let defaults = scratch.path("defaults");
-    let map = edited(&scratch, &here, &defaults);
-    let drawn = open_app(&here, &defaults, &map).document().unwrap().composer.hitsounds().clone();
-    here.pack(&map, &scratch.path("Song.dawsuhs")).unwrap();
-    let mut older = entries(&scratch.path("Song.dawsuhs"));
-    let mut unmarked = 0;
-    edit(&mut older, "data/sessions/1.json", |v| unmarked = unmark(v, &|lane| lane.starts_with("Skin|")));
-    assert!(unmarked > 0, "the record marks its default sounds, or this test proves nothing");
-    write_file(&scratch.path("Older.dawsuhs"), &older);
-
-    let others = scratch.path("other-defaults");
-    std::fs::create_dir_all(&others).unwrap();
-    std::fs::write(others.join("normal-hitnormal.wav"), wave(-5000)).unwrap();
-    let opened = there.open(&scratch.path("Older.dawsuhs"), &scratch.path("there/one")).unwrap();
-    let app = open_app(&there, &others, &opened.map);
-    assert_eq!(app.document().unwrap().project_save_block, None);
-    assert_eq!(app.document().unwrap().composer.hitsounds(), &drawn);
-}
-
-/// Without its file a map sound plays the default one. That is not another default sound.
-#[test]
-fn a_map_sound_that_is_gone_from_a_mix_still_pauses_save() {
-    let scratch = Scratch::new("project-file-gone-source");
-    let here = Computer::new(&scratch, "here");
-    let defaults = scratch.path("defaults");
-    let map = edited(&scratch, &here, &defaults);
-    std::fs::write(defaults.join("soft-hitclap.wav"), wave(777)).unwrap();
-    std::fs::remove_file(map.with_file_name("soft-hitclap2.wav")).unwrap();
-    let app = open_app(&here, &defaults, &map);
-    assert!(app.document().unwrap().project_save_block.as_ref().is_some_and(|block| block.contains("An original sample changed")));
-}
-
 /// A sound of the map itself is another matter: when it is not the one that was mixed, the mix
 /// and the hits no longer belong together, and Save stays paused as before.
 #[test]
-fn a_changed_map_sound_in_a_mix_still_pauses_save() {
-    let scratch = Scratch::new("project-file-changed-source");
-    let here = Computer::new(&scratch, "here");
-    let defaults = scratch.path("defaults");
-    let map = edited(&scratch, &here, &defaults);
-    std::fs::write(map.with_file_name("soft-hitclap2.wav"), wave(-1234)).unwrap();
-    let app = open_app(&here, &defaults, &map);
-    assert!(app.document().unwrap().project_save_block.as_ref().is_some_and(|block| block.contains("An original sample changed")));
+fn a_map_sound_that_changed_or_is_gone_from_a_mix_still_pauses_save() {
+    for gone in [false, true] {
+        let scratch = Scratch::new("project-file-changed-source");
+        let here = Computer::new(&scratch, "here");
+        let defaults = scratch.path("defaults");
+        let map = edited(&scratch, &here, &defaults);
+        let sound = map.with_file_name("soft-hitclap2.wav");
+        if gone {
+            // Without its file a map sound plays the default one. That is not another default sound.
+            std::fs::write(defaults.join("soft-hitclap.wav"), wave(777)).unwrap();
+            std::fs::remove_file(sound).unwrap();
+        } else {
+            std::fs::write(sound, wave(-1234)).unwrap();
+        }
+        let app = open_app(&here, &defaults, &map);
+        let block = app.document().unwrap().project_save_block.as_ref();
+        assert!(block.is_some_and(|block| block.contains("An original sample changed")), "gone: {gone}");
+    }
 }

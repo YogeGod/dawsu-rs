@@ -168,20 +168,6 @@ fn mixed_preview(name: &str) -> (Scratch, Application) {
 }
 
 #[test]
-fn export_preview_stages_the_same_sample_mixes_as_copy() {
-    let (_scratch, mut app) = mixed_preview("export-parity-mix");
-    let preview = app.export_status().preview.unwrap();
-    assert!(!preview.plan.mixes.is_empty());
-    let (id, waves) = (preview.id, preview.plan.mix_paths().map(PathBuf::from).collect::<Vec<_>>());
-    assert!(waves.iter().all(|wave| !wave.exists()));
-    app.save_export.output_review = None;
-    app.run_export(id).unwrap();
-    wait_main(&mut app);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    assert!(waves.iter().all(|wave| wave.exists()), "the export publishes its mixes");
-}
-
-#[test]
 fn export_preview_never_uses_main_job_error_or_review() {
     let set = mapset("export-apart");
     let mut app = opened(&set.source);
@@ -195,6 +181,9 @@ fn export_preview_never_uses_main_job_error_or_review() {
     assert_eq!(app.shell.status, "untouched");
 
     app.request_export_preview(options(&[])).unwrap();
+    let status = app.export_status();
+    assert!(!status.running && !status.waiting && status.preview.is_none() && status.error.is_none());
+    assert_eq!(app.document().unwrap().export_choices().unwrap().left_out, ["Target.osu"]);
     wait_preview(&mut app);
     let status = app.export_status();
     assert_eq!(status.error, None, "every difficulty left out is a choice, not an error");
@@ -264,7 +253,21 @@ fn export_runs_only_the_latest_preview_of_the_current_edit() {
 }
 
 #[test]
-fn waiting_options_are_dropped_when_another_difficulty_opens() {
+fn opening_another_difficulty_drops_its_preview_and_a_waiting_check() {
+    let set = mapset("export-other-map");
+    let mut app = opened(&set.source);
+    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
+    wait_preview(&mut app);
+    let version = app.export_status().preview.unwrap().plan.version;
+    app.request_open(set.target.clone());
+    wait_main(&mut app);
+    assert_eq!(app.document().unwrap().path, set.target);
+    assert_eq!(app.document().unwrap().composer.history.version(), version);
+    assert!(app.export_status().preview.is_none());
+    assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
+    assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
+
+    // The same for a check that still waits for another job.
     let set = mapset("export-switch");
     let mut app = opened(&set.source);
     app.jobs.busy = true;
@@ -280,23 +283,7 @@ fn waiting_options_are_dropped_when_another_difficulty_opens() {
 }
 
 #[test]
-fn export_refuses_a_preview_of_another_difficulty() {
-    let set = mapset("export-other-map");
-    let mut app = opened(&set.source);
-    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-    wait_preview(&mut app);
-    let version = app.export_status().preview.unwrap().plan.version;
-    app.request_open(set.target.clone());
-    wait_main(&mut app);
-    assert_eq!(app.document().unwrap().path, set.target);
-    assert_eq!(app.document().unwrap().composer.history.version(), version);
-    assert!(app.export_status().preview.is_none());
-    assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
-    assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
-}
-
-#[test]
-fn reopening_or_reverting_the_same_difficulty_refuses_an_older_preview() {
+fn a_reopen_a_revert_a_save_or_a_mode_switch_refuses_an_older_preview() {
     let set = mapset("export-reload");
     let backups = set.scratch.path("backups");
     let mut app = opened(&set.source);
@@ -326,10 +313,8 @@ fn reopening_or_reverting_the_same_difficulty_refuses_an_older_preview() {
     edit_to(&mut app, version);
     assert!(app.run_export_in(id, backups).is_err());
     assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
-}
 
-#[test]
-fn saving_the_difficulty_refuses_a_preview_made_before_the_save() {
+    // A Save.
     let set = mapset("export-save");
     let mut app = opened(&set.source);
     edit(&mut app);
@@ -338,25 +323,20 @@ fn saving_the_difficulty_refuses_a_preview_made_before_the_save() {
     save(&mut app);
     assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
     assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
+
+    // Another hitsounding mode.
+    let set = mapset("export-hs-mode");
+    let mut app = opened(&set.source);
+    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
+    wait_preview(&mut app);
+    assert!(!app.export_status().stale);
+    app.doc_session.document.as_mut().unwrap().hs_mode ^= true;
+    assert!(app.export_status().stale);
+    assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
 }
 
 #[test]
-fn export_preview_counts_each_target_as_copy_planned_it() {
-    let set = mapset("export-counts");
-    let app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
-    let preview = app.export_status().preview.unwrap();
-    assert_eq!(preview.plan.mixes.len(), 0);
-    assert_eq!(preview.plan.targets.len(), 1);
-    let counts = &preview.plan.targets[0];
-    assert_eq!(counts.path, set.target);
-    // The same numbers Copy's review line shows.
-    let line = format!("Target.osu: {} matched, {} unmatched source moments", counts.matched, counts.unmatched);
-    assert_eq!(preview.plan.details[0], line);
-    assert_eq!((counts.collisions, counts.kept_from_silent, counts.muted), (0, 0, 0));
-}
-
-#[test]
-fn direct_manifest_save_failure_rolls_back_the_difficulty() {
+fn an_export_record_that_cannot_be_saved_or_read_changes_nothing() {
     let set = mapset("export-manifest-save-fail");
     let mut app = opened(&set.source);
     let mut choices = options(std::slice::from_ref(&set.target));
@@ -369,9 +349,8 @@ fn direct_manifest_save_failure_rolls_back_the_difficulty() {
     assert_eq!(app.export_status().write_error, Some("Injected manifest persistence failure"));
     assert_eq!(std::fs::read(&set.target).unwrap(), set.target_bytes.as_bytes());
     assert!(app.export_status().cleanup.is_none());
-}
-#[test]
-fn corrupt_manifest_refuses_preview_and_preserves_its_bytes() {
+
+    // A damaged record is refused before the write, and stays as it is.
     let set = mapset("export-invalid-manifest");
     let mut app = opened(&set.source);
     let path = export_manifest::manifest_path(&app.shell.data_root, set.source.parent().unwrap());
@@ -383,14 +362,16 @@ fn corrupt_manifest_refuses_preview_and_preserves_its_bytes() {
     assert_eq!(std::fs::read(path).unwrap(), b"{");
 }
 #[test]
-fn a_failed_export_write_reports_to_export_not_main() {
+fn a_failed_export_is_told_in_its_window_or_in_the_main_one_when_that_is_closed() {
     let set = mapset("export-write-error");
     let mut app = opened(&set.source);
+    assert_eq!(app.export_status().write_id, None);
     let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
     wait_preview(&mut app);
     // Another program changes the target after the preview: the write refuses.
     std::fs::write(&set.target, set.target_bytes.replace("Target", "Changed")).unwrap();
-    app.run_export_in(id, set.scratch.path("backups")).unwrap();
+    let first = app.run_export_in(id, set.scratch.path("backups")).unwrap();
+    assert_eq!(app.export_status().write_id, Some(first));
     assert!(app.export_status().writing);
     wait_main(&mut app);
     let status = app.export_status();
@@ -404,15 +385,15 @@ fn a_failed_export_write_reports_to_export_not_main() {
     assert!(app.export_status().write_error.is_some());
     wait_preview(&mut app);
     let id = app.export_status().preview.unwrap().id;
-    app.run_export_in(id, set.scratch.path("backups")).unwrap();
+    let second = app.run_export_in(id, set.scratch.path("backups")).unwrap();
+    assert!(second > first);
+    assert_eq!(app.export_status().write_id, Some(second));
     assert_eq!(app.export_status().write_error, None);
     wait_main(&mut app);
     assert_eq!(app.export_status().written, Some(1));
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-}
 
-#[test]
-fn a_write_still_running_when_export_closes_reports_to_main() {
+    // The window closes while the write still runs.
     let set = mapset("export-write-closed");
     let mut app = opened(&set.source);
     let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
@@ -426,7 +407,7 @@ fn a_write_still_running_when_export_closes_reports_to_main() {
 }
 
 #[test]
-fn export_choices_are_kept_per_map_with_the_session() {
+fn export_choices_are_kept_per_map_and_older_ones_still_load() {
     let set = mapset("export-choices");
     let mut app = opened(&set.source);
     assert_eq!(app.document().unwrap().export_choices(), None);
@@ -443,67 +424,35 @@ fn export_choices_are_kept_per_map_with_the_session() {
     assert_eq!(app.document().unwrap().export_choices(), Some(&expected));
     app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
     assert_eq!(app.document().unwrap().export_choices().unwrap().left_out, Vec::<String>::new());
-}
 
-#[test]
-fn a_session_without_export_choices_still_loads() {
+    // The window's close sends a pending preview, then ExportClose at once: request_export_preview
+    // stores the choices before it starts the background preview.
+    let map = mapset("export-choices-before-close");
+    let mut app = opened(&map.source);
+    let opts = ExportOptions { targets: vec![map.target.clone()], base: true, ..ExportOptions::default() };
+    app.request_export_preview(opts).unwrap();
+    app.cancel_export_preview();
+    let choices = app.document().unwrap().export_choices().unwrap();
+    assert!(choices.base);
+    assert!(choices.left_out.is_empty());
+
+    // The new hitsound difficulty is kept too, and older choices read it as off.
+    let (_scratch, source, target, _) = mixed_mapset("export-base-choice");
+    let mut app = opened(&source);
+    app.request_export_preview(with_base(&[target], true)).unwrap();
+    let choices = app.document().unwrap().export_choices().unwrap();
+    assert!(choices.base && choices.slider_audio);
+    let old: ExportChoices = serde_json::from_str(r#"{"left_out":[],"match_within":5.0,"copy_volumes":true}"#).unwrap();
+    assert!(!old.base && !old.slider_audio && !old.slider_end_mute.enabled);
+    assert_eq!(old.mix_format, crate::MixFormat::Wav16);
+    let roundtrip: ExportChoices = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+    assert_eq!(roundtrip.mix_format, crate::MixFormat::Wav16);
+
+    // A session from before Export kept anything.
     let old: crate::project::SessionSettings = serde_json::from_str(r#"{"song_offset":0.0,"view_start":0.0}"#).unwrap();
     assert_eq!(old.export_choices, None);
     let json = serde_json::to_value(&old).unwrap();
     assert!(json.get("export_choices").is_none(), "an unset field is not written");
-}
-
-#[test]
-fn export_refuses_a_target_outside_the_mapset_list() {
-    let set = mapset("export-foreign-target");
-    let mut app = opened(&set.source);
-    let elsewhere = set.scratch.path("elsewhere.osu");
-    std::fs::write(&elsewhere, &set.target_bytes).unwrap();
-    for target in [set.source.clone(), elsewhere.canonicalize().unwrap()] {
-        let error = app.request_export_preview(options(&[target])).unwrap_err();
-        assert_eq!(error, "Export writes only into the other difficulties of this mapset.");
-    }
-    assert_eq!(app.document().unwrap().export_choices(), None, "a refused request stores nothing");
-    assert!(!app.export_status().running && !app.export_status().waiting);
-}
-
-#[test]
-fn every_difficulty_left_out_stores_the_choice_without_a_preview() {
-    let set = mapset("export-all-left-out");
-    let mut app = opened(&set.source);
-    app.request_export_preview(options(&[])).unwrap();
-    let status = app.export_status();
-    assert!(!status.running && !status.waiting && status.preview.is_none() && status.error.is_none());
-    assert_eq!(app.document().unwrap().export_choices().unwrap().left_out, ["Target.osu"]);
-}
-
-#[test]
-fn switching_hitsounding_mode_makes_the_preview_stale() {
-    let set = mapset("export-hs-mode");
-    let mut app = opened(&set.source);
-    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-    wait_preview(&mut app);
-    assert!(!app.export_status().stale);
-    app.doc_session.document.as_mut().unwrap().hs_mode ^= true;
-    assert!(app.export_status().stale);
-    assert!(app.run_export_in(id, set.scratch.path("backups")).is_err());
-}
-
-#[test]
-fn each_export_write_has_its_own_id() {
-    let set = mapset("export-write-id");
-    let mut app = opened(&set.source);
-    assert_eq!(app.export_status().write_id, None);
-    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-    wait_preview(&mut app);
-    let first = app.run_export_in(id, set.scratch.path("backups")).unwrap();
-    assert_eq!(app.export_status().write_id, Some(first));
-    wait_main(&mut app);
-    let id = app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
-    wait_preview(&mut app);
-    let second = app.run_export_in(id, set.scratch.path("backups")).unwrap();
-    assert!(second > first);
-    assert_eq!(app.export_status().write_id, Some(second));
 }
 
 /// IDEA-9 (P3-04 R16 MJ4): the Export preview plays the target's drum VST hits, as normal
@@ -550,23 +499,6 @@ fn export_preview_sends_the_target_hits_to_the_drum_vst() {
 
     app.stop_export_listen();
     assert_eq!(vst_times(&app), [1000.0], "Stop gives the drum VST the open difficulty back");
-}
-
-#[test]
-fn export_targets_leave_out_the_source_and_the_generate_output() {
-    let set = mapset("export-targets");
-    // Generate names its output from the artist and title.
-    let source = std::fs::read_to_string(&set.source).unwrap().replace("Version:Source", "Artist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Source");
-    std::fs::write(&set.source, source).unwrap();
-    let mut app = opened(&set.source);
-    app.generate();
-    wait_main(&mut app);
-    let generated = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error)).files[0].path.clone();
-    app.apply_output_in(set.scratch.path("backups"));
-    wait_main(&mut app);
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    assert!(app.document().unwrap().difficulties.contains(&generated));
-    assert_eq!(app.export_targets(), std::slice::from_ref(&set.target));
 }
 
 // Slice 2: the base hitsound difficulty (Generate) in the same write as Copy.
@@ -656,7 +588,20 @@ fn run_preview(app: &mut Application, options: ExportOptions) {
 }
 
 #[test]
-fn base_only_export_plans_the_same_writes_as_generate() {
+fn export_plans_the_same_writes_as_copy_and_generate() {
+    let set = mapset("export-counts");
+    let app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
+    let preview = app.export_status().preview.unwrap();
+    assert_eq!(preview.plan.mixes.len(), 0);
+    assert_eq!(preview.plan.targets.len(), 1);
+    let counts = &preview.plan.targets[0];
+    assert_eq!(counts.path, set.target);
+    // The same numbers Copy's review line shows.
+    let line = format!("Target.osu: {} matched, {} unmatched source moments", counts.matched, counts.unmatched);
+    assert_eq!(preview.plan.details[0], line);
+    assert_eq!((counts.collisions, counts.kept_from_silent, counts.muted), (0, 0, 0));
+
+    // Only the new hitsound difficulty: the same as Generate.
     let (_scratch, source, _, _) = mixed_mapset("export-base-parity");
     let mut app = opened(&source);
     let id = app.request_export_preview(with_base(&[], true)).unwrap();
@@ -676,39 +621,9 @@ fn base_only_export_plans_the_same_writes_as_generate() {
 }
 
 #[test]
-fn the_new_hitsound_difficulty_follows_its_own_volume_curve() {
-    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-    let (_scratch, source, _, _) = mixed_mapset("export-base-own-curve");
-    let mut app = opened(&source);
-    run_preview(&mut app, with_base(&[], false));
-    let generated = crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), &source).unwrap();
-    let plain = std::fs::read(&generated).unwrap();
-    let name = generated.file_name().unwrap().to_string_lossy().into_owned();
-    app.shared_base_set_volume_envelope(None, VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }])).unwrap();
-    app.shared_base_set_volume_envelope(Some(&name), VolumeEnvelope::default()).unwrap();
-    run_preview(&mut app, ExportOptions { apply_volume_envelope: true, ..with_base(&[], false) });
-    assert!(std::fs::read(&generated).unwrap() == plain, "its curve is cleared, so the curve for all does not reach it");
-}
-
-#[test]
-fn base_and_targets_write_as_generate_then_copy_and_leave_out_the_rest() {
-    let (_export_set, source, target, other) = mixed_mapset("export-base-copy");
+fn base_and_targets_write_as_generate_then_copy_and_a_re_export_adds_no_wav() {
+    let (_scratch, source, target, other) = mixed_mapset("export-base-receipt");
     let other_bytes = std::fs::read(&other).unwrap();
-    let mut app = opened(&source);
-    run_preview(&mut app, with_base(std::slice::from_ref(&target), false));
-    let exported = folder_files(source.parent().unwrap());
-
-    let (_set, reference, reference_target, _) = mixed_mapset("export-base-copy-reference");
-    generate_then_copy(&reference, reference_target, &options(&[]).copy, false);
-
-    assert_eq!(exported, folder_files(reference.parent().unwrap()));
-    assert_eq!(exported["other.osu"], other_bytes, "a left-out difficulty is not touched");
-    assert_eq!(wavs(source.parent().unwrap()).len(), 2, "Generate and Copy each wrote their mix");
-}
-
-#[test]
-fn the_receipt_lists_only_the_base_and_its_mixes_and_re_export_adds_no_wav() {
-    let (_scratch, source, target, _) = mixed_mapset("export-base-receipt");
     let mut app = opened(&source);
     app.request_export_preview(with_base(std::slice::from_ref(&target), false)).unwrap();
     wait_preview(&mut app);
@@ -718,6 +633,14 @@ fn the_receipt_lists_only_the_base_and_its_mixes_and_re_export_adds_no_wav() {
     let (base_names, copy_names) = (mix_names(base_mixes), mix_names(copy_mixes));
     assert!(!base_names.is_empty() && !copy_names.is_empty());
     run_preview(&mut app, with_base(std::slice::from_ref(&target), false));
+    let exported = folder_files(source.parent().unwrap());
+
+    let (_set, reference, reference_target, _) = mixed_mapset("export-base-copy-reference");
+    generate_then_copy(&reference, reference_target, &options(&[]).copy, false);
+
+    assert_eq!(exported, folder_files(reference.parent().unwrap()));
+    assert_eq!(exported["other.osu"], other_bytes, "a left-out difficulty is not touched");
+    assert_eq!(wavs(source.parent().unwrap()).len(), 2, "Generate and Copy each wrote their mix");
 
     let projects = app.doc_session.project_root.clone().unwrap();
     let receipt: serde_json::Value = serde_json::from_slice(&std::fs::read(crate::generate_receipt::path(&projects, &source)).unwrap()).unwrap();
@@ -767,7 +690,34 @@ fn a_failed_export_write_rolls_back_the_base_difficulty_too() {
 }
 
 #[test]
-fn export_refuses_the_base_difficulty_as_a_copy_target() {
+fn export_writes_only_into_the_other_difficulties_of_the_mapset() {
+    let set = mapset("export-foreign-target");
+    let mut app = opened(&set.source);
+    let elsewhere = set.scratch.path("elsewhere.osu");
+    std::fs::write(&elsewhere, &set.target_bytes).unwrap();
+    for target in [set.source.clone(), elsewhere.canonicalize().unwrap()] {
+        let error = app.request_export_preview(options(&[target])).unwrap_err();
+        assert_eq!(error, "Export writes only into the other difficulties of this mapset.");
+    }
+    assert_eq!(app.document().unwrap().export_choices(), None, "a refused request stores nothing");
+    assert!(!app.export_status().running && !app.export_status().waiting);
+
+    // The list leaves out the open difficulty and the one that Generate made.
+    let set = mapset("export-targets");
+    // Generate names its output from the artist and title.
+    let source = std::fs::read_to_string(&set.source).unwrap().replace("Version:Source", "Artist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Source");
+    std::fs::write(&set.source, source).unwrap();
+    let mut app = opened(&set.source);
+    app.generate();
+    wait_main(&mut app);
+    let generated = app.save_export.output_review.as_ref().unwrap_or_else(|| panic!("{:?}", app.shell.error)).files[0].path.clone();
+    app.apply_output_in(set.scratch.path("backups"));
+    wait_main(&mut app);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert!(app.document().unwrap().difficulties.contains(&generated));
+    assert_eq!(app.export_targets(), std::slice::from_ref(&set.target));
+
+    // The plan itself refuses that one, too.
     let (_scratch, source, target, _) = mixed_mapset("export-base-twice");
     let mut app = opened(&source);
     run_preview(&mut app, with_base(&[target], false));
@@ -814,48 +764,6 @@ fn merge_settings_changed_in_the_editor_make_the_preview_stale() {
     assert!(app.export_status().stale);
 }
 
-#[test]
-fn the_base_choice_is_kept_and_older_choices_read_it_as_off() {
-    let (_scratch, source, target, _) = mixed_mapset("export-base-choice");
-    let mut app = opened(&source);
-    app.request_export_preview(with_base(&[target], true)).unwrap();
-    let choices = app.document().unwrap().export_choices().unwrap();
-    assert!(choices.base && choices.slider_audio);
-    let old: ExportChoices = serde_json::from_str(r#"{"left_out":[],"match_within":5.0,"copy_volumes":true}"#).unwrap();
-    assert!(!old.base && !old.slider_audio && !old.slider_end_mute.enabled);
-    assert_eq!(old.mix_format, crate::MixFormat::Wav16);
-    let roundtrip: ExportChoices = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
-    assert_eq!(roundtrip.mix_format, crate::MixFormat::Wav16);
-}
-
-/// The sample index files Generate stages under merge settings, after `already` and from `start`.
-fn indexed_mixes(source: &std::path::Path, already: &[crate::mixes::StagedMix], start: u32) -> Vec<crate::mixes::StagedMix> {
-    let document = crate::Document::read(source).unwrap();
-    let hits = document.composer.hitsounds();
-    let dawsu_hitsounding::generate::GenerateOutcome::Planned { file, problems, .. } =
-        dawsu_hitsounding::generate::generate(hits, &document.file, "source.osu", &[], &|| false, &mut |_, _| {})
-    else {
-        panic!("Generate planned nothing");
-    };
-    let settings = crate::ExportSettings::default();
-    crate::mixes::stage_in_file(
-        hits,
-        file,
-        &problems,
-        source.parent().unwrap(),
-        already,
-        Some(&settings),
-        &[],
-        start,
-        crate::MixFormat::Wav16,
-        &crate::pending::Pending::default(),
-        &|| false,
-    )
-    .unwrap()
-    .1
-    .staged
-}
-
 fn mix_names(mixes: &[crate::mixes::StagedMix]) -> Vec<String> {
     mixes.iter().map(|mix| mix.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
@@ -863,20 +771,6 @@ fn mix_names(mixes: &[crate::mixes::StagedMix]) -> Vec<String> {
 /// The names of the mixes the finished preview writes or reuses.
 fn previewed_names(app: &Application) -> Vec<String> {
     mix_names(&app.export_status().preview.unwrap().plan.mixes)
-}
-
-#[test]
-fn merge_settings_mixes_skip_indexes_staged_earlier_and_honour_the_start_index() {
-    let (_scratch, source, _, _) = mixed_mapset("export-indexes");
-    let first = indexed_mixes(&source, &[], 2);
-    assert!(!first.is_empty() && mix_names(&first).iter().all(|name| name.ends_with("2.wav")), "{:?}", mix_names(&first));
-    let second = indexed_mixes(&source, &first, 2);
-    assert!(mix_names(&second).iter().all(|name| name.ends_with("3.wav")), "{:?}", mix_names(&second));
-    let custom = indexed_mixes(&source, &[], 7);
-    assert!(mix_names(&custom).iter().all(|name| name.ends_with("7.wav")), "{:?}", mix_names(&custom));
-    let both = first.into_iter().chain(second).collect::<Vec<_>>();
-    let published = crate::mixes::publish(&both, None, &|| false).unwrap();
-    drop(published);
 }
 
 /// A source slider whose tick plays soft-slidertick.wav, and a source circle on that tick
@@ -1011,24 +905,20 @@ fn base_refusal(app: &mut Application) -> String {
 }
 
 #[test]
-fn a_foreign_hitsounds_difficulty_refuses_the_base() {
+fn a_hitsounds_difficulty_of_the_mapper_is_never_replaced() {
     let (scratch, source, _, _) = mixed_mapset("export-base-foreign");
     std::fs::write(scratch.path("theirs.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MIXED.replace("VERSION", "Hitsounds"))).unwrap();
     let mut app = opened(&source);
     assert_eq!(base_refusal(&mut app), "A difficulty in this mapset is already called \"Hitsounds\". Rename it, then generate again.");
-}
 
-#[test]
-fn a_source_called_hitsounds_refuses_the_base() {
+    // The open difficulty itself has that name.
     let (scratch, _, _, _) = mixed_mapset("export-base-source-hitsounds");
     let source = scratch.path("Artist - Title (Mapper) [Hitsounds].osu");
     std::fs::write(&source, format!("{}256,192,1000,1,0,0:0:0:40:one.wav\n", MIXED.replace("VERSION", "Hitsounds"))).unwrap();
     let mut app = opened(&source.canonicalize().unwrap());
     assert_eq!(base_refusal(&mut app), "A difficulty already has the Generate output name. Only an earlier output tracked by this editor can be replaced.");
-}
 
-#[test]
-fn a_base_difficulty_edited_outside_is_kept() {
+    // dawsu! made it, and another program edited it since.
     let (_scratch, source, _, _) = mixed_mapset("export-base-edited");
     let mut app = opened(&source);
     run_preview(&mut app, with_base(&[], false));

@@ -108,10 +108,7 @@ fn design_c_compact_buttons_never_start_a_reorder() {
 fn a_header_drag_still_reorders_after_selection_clicks() {
     let (_s, mut h) = setup("kittest-lane-select-drag");
     drag_selected_header(&mut h);
-}
 
-#[test]
-fn design_c_number_strip_reorders_at_601() {
     let (_s, mut h) = setup("kittest-compact-lane-drag");
     h.set_size(egui::vec2(617., 948.));
     h.run_steps(8);
@@ -142,25 +139,18 @@ fn drag_selected_header(h: &mut H) {
 }
 
 #[test]
-fn m_on_a_selected_header_mutes_all_selected_lanes() {
-    let (_s, mut h) = setup("kittest-lane-bulk-mute");
-    let rows = headers(&h);
+fn mute_and_remove_on_a_selected_header_reach_every_selected_lane() {
+    let (_s, mut h) = setup("kittest-lane-bulk-remove");
+    let rows: Vec<_> = headers(&h).into_iter().filter(|(_, lane)| h.state().app.document().unwrap().composer.deletable(lane).is_ok()).collect();
+    assert!(rows.len() >= 2);
     click_header(&mut h, rows[0].0, Modifiers::NONE);
     click_header(&mut h, rows[1].0, CTRL);
     // The M button sits 62 px into the header (24 px square).
     click_at(&mut h, egui::pos2(rows[1].0.left() + 74.0, rows[1].0.center().y), 1);
     let app = &h.state().app;
     assert!(app.is_muted(&rows[0].1) && app.is_muted(&rows[1].1), "both selected lanes mute");
-    assert!(!app.is_muted(&rows[2].1), "an unselected lane stays audible");
-}
-
-#[test]
-fn removing_selected_lanes_asks_then_undoes_in_one_step() {
-    let (_s, mut h) = setup("kittest-lane-bulk-remove");
-    let rows: Vec<_> = headers(&h).into_iter().filter(|(_, lane)| h.state().app.document().unwrap().composer.deletable(lane).is_ok()).collect();
-    assert!(rows.len() >= 2);
-    click_header(&mut h, rows[0].0, Modifiers::NONE);
-    click_header(&mut h, rows[1].0, CTRL);
+    let (_, other) = headers(&h).into_iter().find(|(_, lane)| *lane != rows[0].1 && *lane != rows[1].1).expect("a third lane");
+    assert!(!app.is_muted(&other), "an unselected lane stays audible");
     // The − button is 19 px in from the header's right edge.
     click_at(&mut h, egui::pos2(rows[1].0.right() - 19.0, rows[1].0.center().y), 1);
     assert!(h.state().bulk_delete.is_some(), "a confirm opens first");
@@ -216,10 +206,20 @@ fn vertical_drag(h: &mut H, x: f32, from_y: f32, to_y: f32) {
 }
 
 #[test]
-fn dragging_a_folder_header_reorders_folders_and_undoes() {
+fn a_lane_stays_in_its_folder_and_a_folder_moves_as_a_whole() {
     let (_s, mut h) = setup("kittest-folder-drag");
     let folders = folder_headers(&h);
     assert!(folders.len() >= 2, "need two folders, got {folders:?}");
+    let rows = headers(&h);
+    let lanes_before: Vec<SampleIdentity> = rows.iter().map(|r| r.1.clone()).collect();
+    // The first lane of the first folder, dragged onto the second folder's lanes.
+    let (src, _) = rows[0];
+    let target_y = folders[1].1 + h.state().view.drop_geom.row_h * 1.5;
+    vertical_drag(&mut h, src.left() + 18.0, src.center().y, target_y);
+    let lanes_after: Vec<SampleIdentity> = headers(&h).iter().map(|r| r.1.clone()).collect();
+    assert_eq!(lanes_after, lanes_before, "the lane stays in its folder");
+    assert!(h.state().app.status().contains("sample-set folder"), "the status says why: {}", h.state().app.status());
+
     let x = h.state().view.drop_geom.outer.left() + 40.0;
     let last = folders.last().unwrap().clone();
     // Drag the last folder above the first one.
@@ -230,22 +230,6 @@ fn dragging_a_folder_header_reorders_folders_and_undoes() {
     h.key_press_modifiers(CTRL, egui::Key::Z);
     h.run_steps(2);
     assert_eq!(order(&h)[0], folders[0].0, "Ctrl+Z puts the old order back");
-}
-
-#[test]
-fn a_lane_dragged_into_another_folder_is_refused() {
-    let (_s, mut h) = setup("kittest-folder-lane-refused");
-    let folders = folder_headers(&h);
-    assert!(folders.len() >= 2);
-    let rows = headers(&h);
-    let lanes_before: Vec<SampleIdentity> = rows.iter().map(|r| r.1.clone()).collect();
-    // The first lane of the first folder, dragged onto the second folder's lanes.
-    let (src, _) = rows[0];
-    let target_y = folders[1].1 + h.state().view.drop_geom.row_h * 1.5;
-    vertical_drag(&mut h, src.left() + 18.0, src.center().y, target_y);
-    let lanes_after: Vec<SampleIdentity> = headers(&h).iter().map(|r| r.1.clone()).collect();
-    assert_eq!(lanes_after, lanes_before, "the lane stays in its folder");
-    assert!(h.state().app.status().contains("sample-set folder"), "the status says why: {}", h.state().app.status());
 }
 
 /// The status line shows the mouse hints while the pointer is over the window.
@@ -316,7 +300,7 @@ fn rows_hit_at(h: &H, ms: f64) -> Vec<usize> {
 }
 
 #[test]
-fn alternate_uses_the_lane_shown_below_after_a_reorder() {
+fn alternate_the_palette_and_the_down_key_use_the_lane_shown_below_after_a_reorder() {
     let (_s, mut h) = setup("kittest-alternate-reordered");
     let (a, c) = move_a_lane_under_another(&mut h);
     let row = h.state().lanes.rows.iter().position(|r| r.scene_row == a).unwrap();
@@ -329,24 +313,37 @@ fn alternate_uses_the_lane_shown_below_after_a_reorder() {
     h.run_steps(2);
     assert_eq!(rows_hit_at(&h, 3000.0), [a], "the first hit stays");
     assert_eq!(rows_hit_at(&h, 3500.0), [c], "the second hit is on the lane shown below");
-}
 
-#[test]
-fn the_down_key_moves_a_hit_to_the_lane_shown_below_after_a_reorder() {
-    let (_s, mut h) = setup("kittest-down-reordered");
-    let (a, c) = move_a_lane_under_another(&mut h);
-    let native = h.state_mut();
-    assert_eq!(native.app.paint_hits_on_lane(a, 3000.0, 3000.0), 1);
-    native.app.select_box(2900.0, 3100.0, &[a], false, None);
+    // The first hit follows, with the palette and, after an Undo, with the Down key.
+    h.state_mut().app.select_box(2900.0, 3100.0, &[a], false, None);
+    h.key_press_modifiers(CTRL, egui::Key::K);
+    h.run_steps(3);
+    super::replace_focused_text(&mut h, "move selected hits to the lane below");
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(!h.state().palette.is_open());
+    assert_eq!(rows_hit_at(&h, 3000.0), [c], "the palette puts the hit on the lane shown below");
+    h.state_mut().app.command("undo");
+    h.run_steps(2);
+    assert_eq!(rows_hit_at(&h, 3000.0), [a], "Undo puts the hit back");
+    h.state_mut().app.select_box(2900.0, 3100.0, &[a], false, None);
     h.run_steps(2);
     h.key_press(egui::Key::ArrowDown);
     h.run_steps(2);
-    assert_eq!(rows_hit_at(&h, 3000.0), [c], "the hit is on the lane shown below");
+    assert_eq!(rows_hit_at(&h, 3000.0), [c], "Down puts the hit on the lane shown below");
 }
 
 #[test]
 fn the_down_key_takes_a_hit_of_a_folded_layer_to_the_lane_shown_below() {
     let (_s, mut h) = setup("kittest-down-folded");
+    // Under two drums that share one lane comes the next other lane.
+    let shown = &h.state().lanes.rows;
+    let rows = vec![shown[0].clone(), shown[0].clone(), shown[1].clone()];
+    let other = Some(shown[1].scene_row);
+    let drums = crate::timeline::Lanes { rows, header: (0..3).map(crate::lanes::HeaderRow::Lane).collect(), ..Default::default() };
+    assert_eq!([0, 1, 2].map(|row| drums.below(row)), [other, other, None], "two drums that share a lane");
+
     let native = h.state_mut();
     let before = native.app.document().unwrap().composer.lanes.len();
     let main = native.lanes.rows.iter().find(|row| row.family.is_some() && row.can_add_layer).expect("a lane that takes layers").scene_row;
@@ -369,16 +366,6 @@ fn the_down_key_takes_a_hit_of_a_folded_layer_to_the_lane_shown_below() {
 }
 
 #[test]
-fn the_lane_below_two_drums_that_share_one_is_another_lane() {
-    let (_s, h) = setup("kittest-below-shared");
-    let shown = &h.state().lanes.rows;
-    let rows = vec![shown[0].clone(), shown[0].clone(), shown[1].clone()];
-    let other = Some(shown[1].scene_row);
-    let drums = crate::timeline::Lanes { rows, header: (0..3).map(crate::lanes::HeaderRow::Lane).collect(), ..Default::default() };
-    assert_eq!([0, 1, 2].map(|row| drums.below(row)), [other, other, None]);
-}
-
-#[test]
 fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
     let (_s, mut h) = setup("kittest-shift-down-reordered");
     let (a, c) = move_a_lane_under_another(&mut h);
@@ -395,21 +382,4 @@ fn shift_down_adds_the_nearest_hit_in_the_lane_shown_below() {
     let mut want = vec![a, c];
     want.sort_unstable();
     assert_eq!(selected, want, "both hits are selected");
-}
-
-#[test]
-fn the_palette_moves_a_hit_to_the_lane_shown_below_after_a_reorder() {
-    let (_s, mut h) = setup("kittest-palette-down-reordered");
-    let (a, c) = move_a_lane_under_another(&mut h);
-    let native = h.state_mut();
-    assert_eq!(native.app.paint_hits_on_lane(a, 3000.0, 3000.0), 1);
-    native.app.select_box(2900.0, 3100.0, &[a], false, None);
-    h.key_press_modifiers(CTRL, egui::Key::K);
-    h.run_steps(3);
-    super::replace_focused_text(&mut h, "move selected hits to the lane below");
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    assert!(!h.state().palette.is_open());
-    assert_eq!(rows_hit_at(&h, 3000.0), [c], "the hit is on the lane shown below");
 }

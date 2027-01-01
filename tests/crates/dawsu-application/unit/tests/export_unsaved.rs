@@ -176,13 +176,7 @@ fn assert_held_back_on_a_custom_index(root: &Path, copies: &[String]) {
 
 /// Export into `[Normal]`, maybe Save, then Export again: the second Export leaves `[Normal]` and
 /// every sample file in the folder as the first left them.
-fn assert_repeat_export_changes_nothing(name: &str, save_between: bool) {
-    let (scratch, app, hard) = edited(name);
-    assert_repeat_export_of_changes_nothing(scratch, app, hard, save_between);
-}
-
-/// `assert_repeat_export_changes_nothing` on an already edited practice mapset.
-fn assert_repeat_export_of_changes_nothing(scratch: Scratch, mut app: Application, hard: PathBuf, save_between: bool) {
+fn assert_repeat_export_changes_nothing(scratch: Scratch, mut app: Application, hard: PathBuf, save_between: bool) {
     let normal = normal_target(&app);
     let root = hard.parent().unwrap().to_path_buf();
     let copies = export_into_normal(&scratch, &mut app);
@@ -200,23 +194,17 @@ fn assert_repeat_export_of_changes_nothing(scratch: Scratch, mut app: Applicatio
     assert!(std::fs::read(&normal).unwrap() == normal_before, "the second Export changed [Normal]");
 }
 
-#[test]
-fn save_then_export_again_leaves_normal_and_its_samples_unchanged() {
-    assert_repeat_export_changes_nothing("export-repeat-after-save", true);
-}
-
-#[test]
-fn export_again_without_save_leaves_normal_and_its_samples_unchanged() {
-    assert_repeat_export_changes_nothing("export-repeat-no-save", false);
-}
-
+/// Export again after a Save changes nothing.
+///
 /// Two hits with the same sounds at different volumes (90 at 1000 ms, 95 at 4000 ms) share one
 /// index and one held copy; the repeat Export finds that index for both, changes nothing, and can
 /// write the copy there once.
 #[test]
-fn a_repeat_export_of_two_volumes_shares_one_copy_on_their_index() {
+fn exporting_again_changes_nothing_and_two_volumes_share_one_copy() {
+    let (scratch, app, hard) = edited("export-repeat-after-save");
+    assert_repeat_export_changes_nothing(scratch, app, hard, true);
     let (scratch, app, hard) = edited_at("export-repeat-two-volumes", &[1000, 4000]);
-    assert_repeat_export_of_changes_nothing(scratch, app, hard, false);
+    assert_repeat_export_changes_nothing(scratch, app, hard, false);
     let (scratch, app, hard) = edited_at("export-repeat-two-volumes-write", &[1000, 4000]);
     assert_repeat_export_writes_the_copy(scratch, app, hard);
 }

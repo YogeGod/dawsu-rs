@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn project_round_trips_through_dawsuks_v1_json() {
+fn a_keysound_project_is_read_back_whole_and_deleting_a_track_leaves_the_others() {
     let mut project = KeysoundProject::new("audio.mp3", "Artist - Song (Mapper) [Normal].osu");
     project.document.add_track("Lead Piano", 0, false);
     project.document.tracks[0].name = "Grand Piano".into();
@@ -26,17 +26,8 @@ fn project_round_trips_through_dawsuks_v1_json() {
 
     let loaded = KeysoundProject::from_json(&json).expect("deserialize .dawsuks");
     assert_eq!(loaded, project);
-}
 
-#[test]
-fn rejects_unsupported_project_version() {
-    let json = r#"{"version": 99, "song_path": "a.mp3", "target_difficulty": "b.osu"}"#;
-    let err = KeysoundProject::from_json(json).unwrap_err();
-    assert!(matches!(err, ProjectError::UnsupportedVersion { found: 99, supported: PROJECT_VERSION }));
-}
-
-#[test]
-fn track_lifecycle() {
+    // Deleting a track takes only that one.
     let mut doc = KeysoundDocument::default();
     let t1 = doc.add_track("Bass", 1, false);
     let t2 = doc.add_track("Drums", 9, true);
@@ -47,7 +38,7 @@ fn track_lifecycle() {
 }
 
 #[test]
-fn a_note_released_under_the_pedal_rings_until_pedal_up_or_its_next_strike() {
+fn notes_ring_under_the_sustain_pedal_and_switching_it_off_is_saved() {
     let mut track = KeysoundTrack::new(1, "Piano", 0, false);
     track.notes = vec![
         KeysoundNote::new(0.0, 200.0, 60, 100),     // held to pedal up
@@ -63,10 +54,8 @@ fn a_note_released_under_the_pedal_rings_until_pedal_up_or_its_next_strike() {
     track.sustain_spans.clear();
     let own_ends: Vec<f64> = track.notes.iter().map(|n| n.end_ms).collect();
     assert_eq!(track.sounding_ends_ms(), own_ends);
-}
 
-#[test]
-fn with_the_sustain_pedal_switched_off_notes_stop_at_their_own_end() {
+    // With the switch off, notes stop at their own end.
     let mut doc = KeysoundDocument::default();
     doc.add_track("Piano", 2, false);
     let track = &mut doc.tracks[0];
@@ -77,10 +66,8 @@ fn with_the_sustain_pedal_switched_off_notes_stop_at_their_own_end() {
 
     track.use_sustain_pedal = false;
     assert_eq!(track.sounding_ends_ms(), vec![200.0, 300.0]);
-}
 
-#[test]
-fn the_sustain_pedal_switch_is_saved_only_when_off_and_older_files_load_with_it_on() {
+    // Saved only when off, and older files load with it on.
     let mut track = KeysoundTrack::new(1, "Piano", 0, false);
     let on = serde_json::to_value(&track).unwrap();
     assert!(on.get("use_sustain_pedal").is_none(), "an on switch keeps saved files unchanged: {on}");

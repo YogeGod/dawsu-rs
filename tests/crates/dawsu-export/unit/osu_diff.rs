@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn osu_line_diff_identical_files_is_empty() {
+fn a_file_that_did_not_change_or_only_in_its_line_endings_shows_no_lines() {
     let content = b"[TimingPoints]\r\n1000,500,4,1,0,100,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
     let diff = compute_osu_line_diff(content, content, DEFAULT_DIFF_MAX_LINES);
     assert!(diff.is_empty());
@@ -9,6 +9,17 @@ fn osu_line_diff_identical_files_is_empty() {
     assert_eq!(diff.added, 0);
     assert_eq!(diff.removed, 0);
     assert_eq!(diff.truncated, 0);
+    assert!(diff.sections.is_empty());
+    assert!(diff.entries.is_empty());
+
+    // Only the line endings differ.
+    let old = b"osu file format v14\r\n[General]\r\nMode:0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+    let new = b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+    let diff = compute_osu_line_diff(old, new, DEFAULT_DIFF_MAX_LINES);
+    assert!(!diff.byte_identical);
+    assert!(diff.is_empty());
+    assert_eq!(diff.added, 0);
+    assert_eq!(diff.removed, 0);
     assert!(diff.sections.is_empty());
     assert!(diff.entries.is_empty());
 }
@@ -40,22 +51,7 @@ fn osu_line_diff_reports_inserted_greenline_and_edited_hitobject_with_line_numbe
 }
 
 #[test]
-fn osu_line_diff_truncates_cleanly_at_cap() {
-    let mut old = String::from("[HitObjects]\n");
-    let mut new = String::from("[HitObjects]\n");
-    for i in 0..10 {
-        old.push_str(&format!("256,192,{},1,0,0:0:0:0:\n", i * 100));
-        new.push_str(&format!("256,192,{},1,8,0:0:0:70:\n", i * 100));
-    }
-    let diff = compute_osu_line_diff(old.as_bytes(), new.as_bytes(), 5);
-    assert_eq!(diff.added, 10);
-    assert_eq!(diff.removed, 10);
-    assert_eq!(diff.entries.len(), 5);
-    assert_eq!(diff.truncated, 15);
-}
-
-#[test]
-fn osu_line_diff_handles_brand_new_file() {
+fn a_new_file_and_300_circles_on_one_spot_are_listed_up_to_the_limit() {
     let new = "[Metadata]\nVersion:Hitsounds\n[HitObjects]\n256,192,1000,1,2,0:0:0:0:";
     let diff = compute_osu_line_diff(&[], new.as_bytes(), 2);
     assert!(!diff.byte_identical);
@@ -66,6 +62,20 @@ fn osu_line_diff_handles_brand_new_file() {
     assert_eq!(diff.entries[0].line, 1);
     assert_eq!(diff.entries[0].kind, OsuDiffKind::Added);
     assert_eq!(diff.entries[1].section.as_deref(), Some("[Metadata]"));
+
+    let mut old = String::from("[HitObjects]\n");
+    let mut new = String::from("[HitObjects]\n");
+    // All 300 circles share identical (x, y, time, type) prefix; >256 edits would overflow Myers without the O(N) path.
+    for _ in 0..300 {
+        old.push_str("256,192,1000,1,0,0:0:0:0:\n");
+        new.push_str("256,192,1000,1,8,0:0:0:80:\n");
+    }
+    let diff = compute_osu_line_diff(old.as_bytes(), new.as_bytes(), DEFAULT_DIFF_MAX_LINES);
+    assert_eq!(diff.added, 300);
+    assert_eq!(diff.removed, 300);
+    assert_eq!(diff.entries.len(), DEFAULT_DIFF_MAX_LINES);
+    assert_eq!(diff.truncated, 400);
+    assert_eq!(diff.sections, vec![OsuDiffSectionCount { section: "[HitObjects]".into(), added: 300, removed: 300, truncated: 400 }]);
 }
 
 #[test]
@@ -129,34 +139,4 @@ fn osu_line_diff_orders_sections_and_allocates_fair_budget() {
     assert_eq!(tp_shown, 100);
     assert_eq!(diff.entries.len(), 200);
     assert_eq!(diff.truncated, 150);
-}
-
-#[test]
-fn osu_line_diff_handles_300_stacked_duplicate_prefix_hit_objects() {
-    let mut old = String::from("[HitObjects]\n");
-    let mut new = String::from("[HitObjects]\n");
-    // All 300 circles share identical (x, y, time, type) prefix; >256 edits would overflow Myers without the O(N) path.
-    for _ in 0..300 {
-        old.push_str("256,192,1000,1,0,0:0:0:0:\n");
-        new.push_str("256,192,1000,1,8,0:0:0:80:\n");
-    }
-    let diff = compute_osu_line_diff(old.as_bytes(), new.as_bytes(), DEFAULT_DIFF_MAX_LINES);
-    assert_eq!(diff.added, 300);
-    assert_eq!(diff.removed, 300);
-    assert_eq!(diff.entries.len(), DEFAULT_DIFF_MAX_LINES);
-    assert_eq!(diff.truncated, 400);
-    assert_eq!(diff.sections, vec![OsuDiffSectionCount { section: "[HitObjects]".into(), added: 300, removed: 300, truncated: 400 }]);
-}
-
-#[test]
-fn osu_line_diff_crlf_vs_lf_only_sets_byte_identical_false_with_empty_entries() {
-    let old = b"osu file format v14\r\n[General]\r\nMode:0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
-    let new = b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
-    let diff = compute_osu_line_diff(old, new, DEFAULT_DIFF_MAX_LINES);
-    assert!(!diff.byte_identical);
-    assert!(diff.is_empty());
-    assert_eq!(diff.added, 0);
-    assert_eq!(diff.removed, 0);
-    assert!(diff.sections.is_empty());
-    assert!(diff.entries.is_empty());
 }

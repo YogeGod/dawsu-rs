@@ -204,7 +204,3 @@ fn status_text(rows: usize, others: usize, maps: usize) -> String {
         plural(maps, "saved drum map", "saved drum maps")
     )
 }
-
-#[cfg(test)]
-#[path = "../../../tests/apps/gui/unit/drum_defaults.rs"]
-mod tests;

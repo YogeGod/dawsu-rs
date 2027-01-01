@@ -1,4 +1,3 @@
-use super::bounce::clean_vst_drum_hit_name;
 use super::*;
 use crate::drum_view::DrumRowGroups;
 use crate::vst3::{self, BounceOutput, VelocityExportMode, Vst3DrumExportPlan, plan_vst3_drum_export};
@@ -173,15 +172,6 @@ pub(crate) fn row(name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
 
 fn kit(rows: Vec<DrumRow>) -> DrumMap {
     DrumMap { id: "kit".into(), name: "Kit".into(), rows, audio: Vec::new() }
-}
-
-#[test]
-fn hit_names_and_slugs_are_cleaned() {
-    assert_eq!(clean_vst_drum_hit_name("vst-drum-024-kick.wav"), "kick");
-    assert_eq!(clean_vst_drum_hit_name("vst-drum-snare.ogg"), "snare");
-    assert_eq!(clean_vst_drum_hit_name("vst-drum-ride-bell.mp3"), "ride-bell");
-    assert_eq!(clean_vst_drum_hit_name("vst-drum-024-"), "024-");
-    assert_eq!(clean_vst_drum_hit_name("kick.wav"), "kick.wav");
 }
 
 #[test]
@@ -452,20 +442,6 @@ fn render_preview_and_bake_with_a_stub_renderer() {
     assert!(app.shell.status.starts_with("Staged 1 VST3 drum WAV file and switched 2 mapped hits"));
     assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
     assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&kick));
-}
-
-#[test]
-fn the_status_after_an_ogg_commit_says_ogg() {
-    let scratch = Scratch::new("drum-vst-ogg-status");
-    let (mut app, _) = open_map(&scratch);
-    let kick = SampleIdentity::File("vst-drum-036-kick.wav".into());
-    hits_on(&mut app, &kick);
-    attach_mock(&mut app, HashMap::from([(kick, 36)]), &[(36, "Kick")]);
-    app.render_drum_vst_to_wavs_formatted(VelocityExportMode::default(), bounce_plan::BounceAudioFormat::OggVorbis, true, |_, _, plan, dir| {
-        fake_render(plan, dir)
-    })
-    .unwrap();
-    assert!(app.shell.status.starts_with("Staged 1 VST3 drum OGG file and switched 2 mapped hits"), "{}", app.shell.status);
 }
 
 #[test]

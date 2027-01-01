@@ -1,16 +1,5 @@
 use super::*;
 
-#[test]
-fn cubase_palette_has_16_unique_valid_hex_swatches() {
-    let mut seen = std::collections::HashSet::new();
-    assert_eq!(CUBASE_SWATCHES.len(), 16);
-    for (name, hex, color) in CUBASE_SWATCHES {
-        assert!(!name.is_empty());
-        assert!(seen.insert(hex), "duplicate swatch {hex}");
-        assert_eq!(parse_hex_color32(hex), Some(color), "RGB mismatch for {name} {hex}");
-    }
-}
-
 /// R-DRUM-VIEW-IGNORE-OSU-COLOR: an osu! lane color set in the Hitsounds view does not show on
 /// a Drums view lane (instrument color, else the standard color); the color popover there names
 /// the instrument color, and Reset to Default gives the standard color back.

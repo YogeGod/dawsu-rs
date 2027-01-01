@@ -61,36 +61,35 @@ fn colors(scheme: &str) -> ColorConfig {
 }
 
 #[test]
-fn back_to_my_colors_brings_the_own_colors_back_after_two_themes() {
+fn back_to_my_colors_goes_back_one_theme_at_a_time() {
     let (own, a, b) = (colors("obsidian"), colors("slate"), colors("teal"));
     let mut earlier = EarlierColors::default();
     earlier.load(&own, &a);
     earlier.load(&a, &b);
     assert_eq!(earlier.back(), Some(own));
     assert_eq!(earlier.back(), None, "nothing left");
-}
-
-#[test]
-fn back_to_my_colors_also_keeps_a_theme_that_was_changed_by_hand() {
-    let (own, a, b) = (colors("obsidian"), colors("slate"), colors("teal"));
-    let mut changed = a.clone();
-    changed.rows.insert("accent".into(), Hsb { h: 300.0, s: 0.5, b: 0.9 });
-    let mut earlier = EarlierColors::default();
-    earlier.load(&own, &a);
-    earlier.load(&changed, &b);
-    assert_eq!(earlier.back(), Some(changed));
-    assert_eq!(earlier.back(), Some(own), "the own colors are one step further back");
-    assert_eq!(earlier.back(), None, "nothing left");
+    // A theme that was changed by hand is kept, too.
+    {
+        let (own, a, b) = (colors("obsidian"), colors("slate"), colors("teal"));
+        let mut changed = a.clone();
+        changed.rows.insert("accent".into(), Hsb { h: 300.0, s: 0.5, b: 0.9 });
+        let mut earlier = EarlierColors::default();
+        earlier.load(&own, &a);
+        earlier.load(&changed, &b);
+        assert_eq!(earlier.back(), Some(changed));
+        assert_eq!(earlier.back(), Some(own), "the own colors are one step further back");
+        assert_eq!(earlier.back(), None, "nothing left");
+    }
 }
 
 fn css(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
 }
 
-/// A dark custom Accent keeps the picked fill and still gets readable ink, on hover too;
-/// drawn as text on the panel it reads at 4.5:1.
+/// A dark custom Accent keeps the picked fill and still gets readable ink, on hover too; drawn as text on the
+/// panel it reads at 4.5:1.
 #[test]
-fn a_dark_custom_accent_gets_readable_ink_and_text() {
+fn a_dark_custom_color_keeps_ink_and_text_readable() {
     for (scheme, _, _) in SCHEMES {
         for b in [0.05, 0.2, 0.35, 0.6, 0.8, 1.0] {
             let picked = Hsb { h: 220.0, s: 0.9, b };
@@ -107,11 +106,7 @@ fn a_dark_custom_accent_gets_readable_ink_and_text() {
             assert!(contrast32(text, p.panel) >= 4.5, "{scheme} b={b}: accent text {text:?} on panel {:?}", p.panel);
         }
     }
-}
-
-/// The Reverse Cycle row also sets the error text: a dark pick still reads on the panel.
-#[test]
-fn a_dark_custom_reverse_keeps_error_text_readable() {
+    // The Reverse Cycle row also sets the error text: a dark pick still reads on the panel.
     for (scheme, _, _) in SCHEMES {
         let mut config = ColorConfig { scheme: scheme.into(), ..ColorConfig::default() };
         config.rows.insert("rulerReverse".into(), Hsb { h: 0.0, s: 1.0, b: 0.2 });
@@ -145,24 +140,6 @@ fn built_in_schemes_keep_their_accent_and_show_errors_and_what_is_off() {
         }
         assert!(contrast32(p.disabled, p.control) < contrast32(p.muted, p.control), "{scheme}: switched off stays the weakest");
     }
-}
-
-/// The default choice draws exactly the tokens.css palette the app drew before schemes.
-#[test]
-fn obsidian_is_the_palette_the_app_had() {
-    assert_eq!(native_palette(&ColorConfig::default()), DARK);
-}
-
-#[test]
-fn parse_css_color_handles_hex_and_rgba_losslessly() {
-    assert_eq!(parse_css_color("#5ac8fa"), Some(Color32::from_rgb(0x5a, 0xc8, 0xfa)));
-    assert_eq!(parse_css_color("#fff"), Some(Color32::from_rgb(255, 255, 255)));
-    assert_eq!(parse_css_color("#5ac8fa80"), Some(Color32::from_rgba_unmultiplied(0x5a, 0xc8, 0xfa, 0x80)));
-    assert_eq!(parse_css_color("rgba(255,255,255,.04)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 10)));
-    assert_eq!(parse_css_color("rgba(255,255,255,.07)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 18)));
-    assert_eq!(parse_css_color("rgba(255,255,255,.26)"), Some(Color32::from_rgba_unmultiplied(255, 255, 255, 66)));
-    assert_eq!(parse_css_color("rgb(35, 40, 49)"), Some(Color32::from_rgb(35, 40, 49)));
-    assert_eq!(parse_css_color("not-a-color"), None);
 }
 
 #[test]

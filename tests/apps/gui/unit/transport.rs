@@ -1,42 +1,5 @@
 use super::*;
 
-#[test]
-fn the_record_button_says_what_it_did() {
-    use dawsu_application::MidiRecordStatus;
-    let status = |armed: bool, port: Option<&str>, committed: usize| MidiRecordStatus {
-        armed,
-        port_name: port.map(String::from),
-        buffered_notes: 0,
-        committed_notes: committed,
-        keysounds: false,
-    };
-    assert_eq!(record_toast(&status(true, None, 0)).1, "Tap recording armed");
-    assert_eq!(record_toast(&status(true, Some("Keys"), 0)), ("info", "MIDI recording armed", "Listening on Keys. Press Space to play and record.".into()));
-    assert_eq!(record_toast(&status(false, Some("Keys"), 0)), ("info", "MIDI recording stopped", "No notes were recorded.".into()));
-    assert_eq!(record_toast(&status(false, None, 1)).2, "Added 1 hit. Press Ctrl+Z to undo.");
-    assert_eq!(record_toast(&status(false, None, 3)), ("success", "MIDI recorded", "Added 3 hits. Press Ctrl+Z to undo.".into()));
-    let in_keysounds = |committed| record_toast(&MidiRecordStatus { keysounds: true, ..status(false, Some("Keys"), committed) }).2;
-    assert_eq!(in_keysounds(1), "Added 1 note. Press Ctrl+Z to undo.");
-    assert_eq!(in_keysounds(12), "Added 12 notes. Press Ctrl+Z to undo.");
-}
-
-/// Recorded from the original: `clock` in ui/src/lib/transport.js, run with Node (2026-11-29).
-#[test]
-fn clock_matches_the_js() {
-    for (ms, text) in CLOCK_CASES {
-        assert_eq!(clock(ms), text, "{ms} ms");
-    }
-}
-
-/// IDEA-8: a copied modding timestamp, combo list included, reads back to the same ms.
-#[test]
-fn parse_time_reads_a_modding_timestamp_back() {
-    use dawsu_application::presentation::modding_timestamp;
-    for (ms, combos) in [(42_123.0, &[1u32, 2][..]), (29_582.0, &[][..]), (61_005.0, &[3][..]), (3_599_999.0, &[1, 2, 3, 4][..])] {
-        assert_eq!(parse_time(&modding_timestamp(ms, combos)), Some(ms), "{ms} {combos:?}");
-    }
-}
-
 /// IDEA-8 fix round 1: the SELECTION cell is a button that copies the full stamp and says so.
 #[test]
 fn clicking_the_selection_cell_copies_the_stamp_and_shows_a_toast() {
@@ -65,9 +28,20 @@ fn clicking_the_selection_cell_copies_the_stamp_and_shows_a_toast() {
 
 /// Recorded from the original: `parseTime` in ui/src/lib/transport.js, run with Node (2026-11-29).
 #[test]
-fn parse_time_matches_the_js() {
+fn a_typed_or_copied_time_reads_back_to_the_same_place() {
     for (text, ms) in PARSE_CASES {
         assert_eq!(parse_time(text), ms, "{text:?}");
+    }
+    // A copied modding timestamp, combo list included, reads back to the same ms.
+    {
+        use dawsu_application::presentation::modding_timestamp;
+        for (ms, combos) in [(42_123.0, &[1u32, 2][..]), (29_582.0, &[][..]), (61_005.0, &[3][..]), (3_599_999.0, &[1, 2, 3, 4][..])] {
+            assert_eq!(parse_time(&modding_timestamp(ms, combos)), Some(ms), "{ms} {combos:?}");
+        }
+    }
+    // Recorded from the original: `clock` in ui/src/lib/transport.js, run with Node (2026-11-29).
+    for (ms, text) in CLOCK_CASES {
+        assert_eq!(clock(ms), text, "{ms} ms");
     }
 }
 

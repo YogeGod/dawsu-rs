@@ -24,7 +24,7 @@ fn decoded_peak(bytes: &[u8], ext: &str) -> f32 {
 }
 
 #[test]
-fn a_mix_that_would_clip_is_turned_down_under_the_ceiling() {
+fn a_mix_is_turned_down_only_when_it_would_clip() {
     let loud = burst(0, 4800, 0.8);
     // Today's mix clamps two 0.8 sounds at full scale; mastering keeps the overshoot and turns it down.
     let pcm = mix_unclamped(vec![cue(loud.clone(), 1.0), cue(loud.clone(), 1.0)], &|| false).unwrap();
@@ -38,10 +38,8 @@ fn a_mix_that_would_clip_is_turned_down_under_the_ceiling() {
     }
     let ogg = master(vec![cue(loud.clone(), 1.0), cue(loud, 1.0)], MixFormat::OggVorbis, &|| false).unwrap();
     assert!(decoded_peak(&ogg.bytes, "ogg") <= 1.0, "an OGG mix never clips when decoded");
-}
 
-#[test]
-fn a_mix_that_needs_no_fix_keeps_todays_bytes() {
+    // A mix that needs no fix stays byte for byte as it was.
     let cues = || vec![cue(burst(0, 2400, 0.3), 1.0), cue(burst(0, 2400, 0.2), 0.5)];
     for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
         let today = encode_format(&mix(cues(), &|| false).unwrap(), format).unwrap();
@@ -52,7 +50,7 @@ fn a_mix_that_needs_no_fix_keeps_todays_bytes() {
 }
 
 #[test]
-fn a_silent_mix_is_the_official_44_byte_blank_wav_in_every_format() {
+fn a_silent_mix_is_the_blank_file_a_quiet_one_is_kept_and_a_short_one_is_padded() {
     for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
         let rendered = master(vec![cue(vec![0.0; 4800], 1.0), cue(vec![1.0e-6; 480], 1.0)], format, &|| false).unwrap();
         assert_eq!(rendered.bytes, STANDARD_SILENT_WAV.to_vec(), "{format:?}");
@@ -61,13 +59,28 @@ fn a_silent_mix_is_the_official_44_byte_blank_wav_in_every_format() {
         assert_eq!(extension_of(&rendered.bytes, format), "wav");
     }
     assert_eq!(extension_of(&[1, 2, 3], MixFormat::OggVorbis), "ogg");
-}
 
-#[test]
-fn a_quiet_mix_is_kept_and_noted_not_blanked() {
+    // Quiet is not silent.
     let rendered = master(vec![cue(burst(0, 2400, 0.005), 1.0)], MixFormat::Wav16, &|| false).unwrap();
     assert_ne!(rendered.bytes, STANDARD_SILENT_WAV.to_vec());
     assert!(rendered.notes.quiet);
+
+    // 25 ms and 1,024 bytes at least.
+    let rendered = master(vec![cue(burst(0, 10, 0.5), 1.0)], MixFormat::Wav16, &|| false).unwrap();
+    assert!(rendered.bytes.len() >= MIN_FILE_BYTES);
+    let frames = (rendered.bytes.len() - 44) / 4;
+    assert!(frames as f64 >= MIN_DURATION_MS * 48.0, "{frames}");
+
+    // The blank file is known again on disk.
+    let scratch = dawsu_test_support::Scratch::new("rc-master-blank");
+    let blank = scratch.path("blank.wav");
+    std::fs::write(&blank, STANDARD_SILENT_WAV).unwrap();
+    assert!(is_blank_file(&blank));
+    assert_eq!(decode_or_blank(&blank, &|| false).unwrap().samples, [0.0; MIX_CHANNELS]);
+    let sound = scratch.path("sound.wav");
+    std::fs::write(&sound, crate::mixdown::encode_wav16(&burst(0, 100, 0.5)).unwrap()).unwrap();
+    assert!(!is_blank_file(&sound));
+    assert!(decode_or_blank(&scratch.path("missing.wav"), &|| false).is_err());
 }
 
 #[test]
@@ -109,14 +122,6 @@ fn a_quiet_file_keeps_its_soft_attack_and_2_4_0s_version_is_known() {
     assert_eq!(finish(burst(0, 2_400, 0.5), 1.0).with_margin, None);
 }
 
-#[test]
-fn a_short_file_is_padded_to_25_ms_and_1024_bytes() {
-    let rendered = master(vec![cue(burst(0, 10, 0.5), 1.0)], MixFormat::Wav16, &|| false).unwrap();
-    assert!(rendered.bytes.len() >= MIN_FILE_BYTES);
-    let frames = (rendered.bytes.len() - 44) / 4;
-    assert!(frames as f64 >= MIN_DURATION_MS * 48.0, "{frames}");
-}
-
 /// Mono 44.1 kHz sources of odd length, one with NaN: mixed to 48 kHz stereo, mastered whole
 /// frames, cleaned, trimmed and padded like any other file.
 #[test]
@@ -150,17 +155,4 @@ fn mono_44k_odd_length_and_nan_sources_master_cleanly() {
     assert!(decoded_peak(&wav, "wav") <= WAV_CEILING + 1.0e-4);
     // An odd sample count (half a frame) is cut to whole frames before anything else.
     assert_eq!(finish(burst(0, 1200, 0.5).into_iter().chain([0.5]).collect(), 1.0).pcm.len() % MIX_CHANNELS, 0);
-}
-
-#[test]
-fn a_blank_file_is_recognised_on_disk() {
-    let scratch = dawsu_test_support::Scratch::new("rc-master-blank");
-    let blank = scratch.path("blank.wav");
-    std::fs::write(&blank, STANDARD_SILENT_WAV).unwrap();
-    assert!(is_blank_file(&blank));
-    assert_eq!(decode_or_blank(&blank, &|| false).unwrap().samples, [0.0; MIX_CHANNELS]);
-    let sound = scratch.path("sound.wav");
-    std::fs::write(&sound, crate::mixdown::encode_wav16(&burst(0, 100, 0.5)).unwrap()).unwrap();
-    assert!(!is_blank_file(&sound));
-    assert!(decode_or_blank(&scratch.path("missing.wav"), &|| false).is_err());
 }

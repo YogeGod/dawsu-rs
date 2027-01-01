@@ -20,7 +20,7 @@ fn doc_with(notes: &[(f64, u8)]) -> KeysoundDocument {
 }
 
 #[test]
-fn a_chord_note_1_ms_off_the_snap_is_listed_with_its_time() {
+fn only_chord_notes_beside_the_snap_are_listed_with_their_time() {
     let osu = map(&[1000, 2000]);
     let doc = doc_with(&[(1000.0, 60), (1001.0, 64), (1000.0, 67), (1998.0, 72)]);
     let checks = check_chords(&doc, &osu, 10.0);
@@ -30,18 +30,13 @@ fn a_chord_note_1_ms_off_the_snap_is_listed_with_its_time() {
     assert_eq!(off[0].note_indices, vec![1]);
     assert_eq!((off[1].time_ms, off[1].offset_ms), (1998.0, -2));
     assert_eq!(off[1].pitch, 72);
-}
 
-#[test]
-fn notes_on_the_object_or_far_from_it_are_not_off_snap() {
+    // On the object or far from it: nothing to list.
     let osu = map(&[1000, 2000]);
     // Exact, sub-ms float noise, a 5 ms strum voice and a note near no object.
     let doc = doc_with(&[(1000.0, 60), (1000.3, 64), (2005.0, 67), (3000.0, 60)]);
     assert!(check_chords(&doc, &osu, 10.0).is_empty());
-}
 
-#[test]
-fn on_beat_notes_with_fractional_times_are_not_off_snap() {
     // 180 BPM beats at 666.667 and 1333.333 ms; osu! stores the objects truncated or rounded.
     let osu = map(&[666, 1333, 2000]);
     let doc = doc_with(&[(666.667, 60), (1333.333, 64), (1332.6, 67), (2000.999, 72)]);
@@ -53,7 +48,7 @@ fn on_beat_notes_with_fractional_times_are_not_off_snap() {
 }
 
 #[test]
-fn the_same_sound_twice_in_one_chord_is_listed() {
+fn a_sound_twice_in_one_chord_is_listed_and_muted_or_other_tracks_are_not() {
     let osu = map(&[1000, 2000]);
     let doc = doc_with(&[(1000.0, 60), (1000.0, 64), (1000.0, 60), (2000.0, 60), (2000.0, 64)]);
     let checks = check_chords(&doc, &osu, 10.0);
@@ -62,10 +57,16 @@ fn the_same_sound_twice_in_one_chord_is_listed() {
     assert_eq!(doubled.kind, ChordCheckKind::DoubledSound);
     assert_eq!((doubled.time_ms, doubled.pitch, doubled.track_id), (1000.0, 60, 1));
     assert_eq!(doubled.note_indices, vec![0, 2]);
-}
 
-#[test]
-fn muted_notes_and_silent_tracks_are_skipped_and_nothing_is_changed() {
+    // Two instruments may play the same pitch.
+    let osu = map(&[1000]);
+    let mut doc = doc_with(&[(1000.0, 60)]);
+    let mut strings = KeysoundTrack::new(2, "Strings", 1, false);
+    strings.notes.push(KeysoundNote::new(1000.0, 1200.0, 60, 100));
+    doc.tracks.push(strings);
+    assert!(check_chords(&doc, &osu, 10.0).is_empty());
+
+    // What is muted does not sound.
     let osu = map(&[1000]);
     let mut doc = doc_with(&[(1001.0, 60), (1000.0, 60)]);
     doc.tracks[0].notes[0].muted = true;
@@ -76,14 +77,4 @@ fn muted_notes_and_silent_tracks_are_skipped_and_nothing_is_changed() {
     let before = doc.clone();
     assert!(check_chords(&doc, &osu, 10.0).is_empty());
     assert_eq!(doc, before, "the check is report only");
-}
-
-#[test]
-fn the_same_pitch_on_two_tracks_is_not_doubled() {
-    let osu = map(&[1000]);
-    let mut doc = doc_with(&[(1000.0, 60)]);
-    let mut strings = KeysoundTrack::new(2, "Strings", 1, false);
-    strings.notes.push(KeysoundNote::new(1000.0, 1200.0, 60, 100));
-    doc.tracks.push(strings);
-    assert!(check_chords(&doc, &osu, 10.0).is_empty());
 }

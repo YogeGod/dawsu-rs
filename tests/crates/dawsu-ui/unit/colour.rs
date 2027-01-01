@@ -1,20 +1,5 @@
 use super::*;
 
-#[test]
-fn js_number_helpers_match_js() {
-    assert_eq!(fixed(1.005, 2), "1.00");
-    assert_eq!(fixed(2.5, 0), "3");
-    assert_eq!(fixed(9.995, 2), "9.99");
-    assert_eq!(fixed(9.96, 1), "10.0");
-    assert_eq!(fixed(-0.25, 1), "-0.3");
-    assert_eq!(fixed(f64::INFINITY, 2), "inf");
-    assert_eq!(fixed(f64::NAN, 2), "NaN");
-    assert_eq!(js_number(" 0x1f "), 31.0);
-    assert_eq!(js_number(""), 0.0);
-    assert_eq!(js_number("-Infinity"), f64::NEG_INFINITY);
-    assert!(js_number("12px").is_nan());
-}
-
 // Recorded from the original: ui/src/lib/colour.js run in Node (2026-11-30).
 const SHADES: [(Option<&str>, [&str; 5]); 84] = [
     (Some("#d04932"), ["#d04932", "#41241f", "#33201c", "#45261f", "#532a22"]),

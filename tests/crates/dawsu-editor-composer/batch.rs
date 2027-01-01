@@ -192,7 +192,7 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
 // ---- Yoge's default: object, else grid line, else flagged ----
 
 #[test]
-fn applying_is_one_undo_step_and_selects_the_added_hits() {
+fn a_batch_is_one_undo_step_and_none_when_it_adds_nothing() {
     let mut c = composer();
     let before = c.hitsounds().clone();
     let hits = [hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8), hit("kick", 1260.0, 0.7)];
@@ -204,47 +204,57 @@ fn applying_is_one_undo_step_and_selects_the_added_hits() {
     assert_eq!(c.history.position(), 1);
     c.undo();
     assert_eq!(c.hitsounds(), &before);
+
+    {
+        let mut c = composer();
+        let report = c.add_batch_with_volumes("Batch hits", &[], &BatchOptions::default(), &[]).unwrap();
+        assert_eq!(report.counts.added, 0, "a batch that adds nothing leaves no undo step");
+        assert!(!c.history.can_undo(), "a batch that adds nothing leaves no undo step");
+        c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
+        let version = c.history.version();
+        let again = c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
+        assert_eq!((again.counts.added, again.counts.duplicates), (0, 1), "a batch that adds nothing leaves no undo step");
+        assert_eq!(c.history.version(), version, "a batch that adds nothing leaves no undo step");
+        assert_eq!(c.history.position(), 1, "a batch that adds nothing leaves no undo step");
+    }
+
+    {
+        let mut c = composer();
+        c.history
+            .apply("Hide", false, |h| {
+                h.set_lane_hidden(&lane("kick"), true);
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
+        assert!(!c.hitsounds().is_lane_hidden(&lane("kick")), "the hidden lane shows its new hit");
+    }
 }
 
 #[test]
-fn a_batch_that_adds_nothing_adds_no_undo_step() {
-    let mut c = composer();
-    let report = c.add_batch_with_volumes("Batch hits", &[], &BatchOptions::default(), &[]).unwrap();
-    assert_eq!(report.counts.added, 0);
-    assert!(!c.history.can_undo());
-    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
-    let version = c.history.version();
-    let again = c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
-    assert_eq!((again.counts.added, again.counts.duplicates), (0, 1));
-    assert_eq!(c.history.version(), version);
-    assert_eq!(c.history.position(), 1);
-}
-
-#[test]
-fn refused_while_an_undo_step_is_open() {
+fn a_batch_is_refused_while_a_drag_is_open_or_a_lane_is_gone() {
     let mut c = composer();
     c.history.begin("Drag");
     let version = c.history.version();
     assert_eq!(c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).err(), Some(BatchRefusal::StepOpen));
-    assert_eq!(c.history.version(), version);
-    assert!(hits_on(&c, "kick").is_empty());
+    assert_eq!(c.history.version(), version, "a batch in the middle of a drag");
+    assert!(hits_on(&c, "kick").is_empty(), "a batch in the middle of a drag");
+
+    {
+        let mut c = composer();
+        let gone = BatchHit { lane: SampleIdentity::File("gone.wav".into()), ..hit("kick", 1000.0, 1.0) };
+        assert_eq!(
+            c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default(), &[]).err(),
+            Some(BatchRefusal::MissingLane(gone.lane.clone()))
+        );
+        assert!(c.hitsounds().lane(&gone.lane).is_none(), "a batch for a lane that is gone");
+        assert!(hits_on(&c, "kick").is_empty(), "a batch for a lane that is gone");
+        assert!(!c.history.can_undo(), "a batch for a lane that is gone");
+    }
 }
 
 #[test]
-fn refused_when_a_target_lane_no_longer_exists() {
-    let mut c = composer();
-    let gone = BatchHit { lane: SampleIdentity::File("gone.wav".into()), ..hit("kick", 1000.0, 1.0) };
-    assert_eq!(
-        c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default(), &[]).err(),
-        Some(BatchRefusal::MissingLane(gone.lane.clone()))
-    );
-    assert!(c.hitsounds().lane(&gone.lane).is_none());
-    assert!(hits_on(&c, "kick").is_empty());
-    assert!(!c.history.can_undo());
-}
-
-#[test]
-fn hits_attach_only_to_object_moments() {
+fn hits_without_an_object_share_the_nearest_moment_and_the_strongest_wins() {
     let mut c = composer();
     // A tom hit with no object at 1200 makes a no-object moment there.
     c.add_batch_with_volumes("Batch hits", &[hit("tom", 1250.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
@@ -252,23 +262,40 @@ fn hits_attach_only_to_object_moments() {
     let plan = c.plan_batch(&[hit("kick", 1240.0, 1.0)], &BatchOptions::default());
     assert!(matches!(plan.rows[0].lands, Lands::Loose));
     assert_eq!(plan.rows[0].time, 1250.0);
+
+    {
+        let mut c = composer();
+        c.add_batch_with_volumes("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default(), &[]).unwrap();
+        let loose: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).collect();
+        assert_eq!(loose.len(), 1, "hits on one grid line share a moment");
+        assert_eq!(loose[0].time().ms(), 1250.0, "hits on one grid line share a moment");
+        assert_eq!(loose[0].volume(), c.insert_volume, "hits on one grid line share a moment");
+        // A later batch reuses the moment made earlier.
+        c.add_batch_with_volumes("Batch hits", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
+        assert_eq!(c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).count(), 1, "hits on one grid line share a moment");
+    }
+
+    {
+        let mut c = composer();
+        let at = |time: f64, line: f64| BatchHit { grid: Some(line), ..hit("tom", time, 1.0) };
+        c.add_batch_with_volumes("Batch hits", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default(), &[]).unwrap();
+        let plan = c.plan_batch(&[BatchHit { grid: Some(1250.5), ..hit("kick", 1250.5, 1.0) }], &BatchOptions::default());
+        assert!(matches!(plan.rows[0].lands, Lands::Loose), "the nearer of two moments takes the hit");
+        assert_eq!(plan.rows[0].time, 1251.1, "the nearer of two moments takes the hit");
+    }
+
+    {
+        let mut c = composer();
+        c.add(1000.0, lane("kick"), 80, 5.0);
+        let plan = c.plan_batch(&[hit("kick", 1005.0, 0.5), hit("snare", 1255.0, 0.4), hit("snare", 1247.0, 0.9)], &BatchOptions::default());
+        assert_eq!(plan.counts.duplicates, 2, "the strongest hit wins and one that is there counts");
+        assert!(matches!(plan.rows[2].lands, Lands::Loose), "the strongest hit wins and one that is there counts");
+        assert!(matches!(plan.rows[1].lands, Lands::Duplicate), "the strongest hit wins and one that is there counts");
+    }
 }
 
 #[test]
-fn loose_hits_share_no_object_moments() {
-    let mut c = composer();
-    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default(), &[]).unwrap();
-    let loose: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).collect();
-    assert_eq!(loose.len(), 1);
-    assert_eq!(loose[0].time().ms(), 1250.0);
-    assert_eq!(loose[0].volume(), c.insert_volume);
-    // A later batch reuses the moment made earlier.
-    c.add_batch_with_volumes("Batch hits", &[hit("tom", 1251.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
-    assert_eq!(c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).count(), 1);
-}
-
-#[test]
-fn hits_too_far_from_the_grid_are_flagged_not_moved() {
+fn hits_land_on_the_nearest_grid_line_or_are_flagged() {
     let c = composer();
     // A 1/4 step is 125 ms, so the distance is min(20 ms, 41.7 ms) = 20 ms.
     let plan = c.plan_batch(&[hit("kick", 1146.0, 1.0), hit("snare", 1144.0, 1.0)], &BatchOptions::default());
@@ -280,50 +307,37 @@ fn hits_too_far_from_the_grid_are_flagged_not_moved() {
     // At 1/16 the step is 31.25 ms, so the distance narrows to about 10.4 ms.
     let fine = BatchHit { grid: on_grid(1262.0, &grid, &[16], 0.0), ..hit("kick", 1262.0, 1.0) };
     assert!(matches!(c.plan_batch(&[fine], &BatchOptions::default()).rows[0].lands, Lands::Flagged));
-}
 
-#[test]
-fn before_the_first_red_line_nothing_is_flagged() {
-    let mut c = composer();
-    c.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(2000.0), beat_length_ms: 500.0, ..TimingSection::DEFAULT }]);
-    let (snapped, step) = c.grid_line(1237.0, 4);
-    assert!(step.is_infinite());
-    let early = BatchHit { grid: on_grid(1237.0, &|t, d| c.grid_line(t, d), &[4], 0.0), ..hit("kick", 1237.0, 1.0) };
-    let plan = c.plan_batch(&[early], &BatchOptions::default());
-    assert!(matches!(plan.rows[0].lands, Lands::Loose));
-    assert_eq!(plan.rows[0].time, snapped);
-}
+    {
+        let c = composer();
+        assert_eq!(c.grid_line(1140.0, 4), (1125.0, 125.0), "the grid follows the tempo and the snap");
+        let (triplet, step) = c.grid_line(1140.0, 3);
+        assert!((triplet - 1166.667).abs() < 0.001 && (step - 500.0 / 3.0).abs() < 1e-9, "the grid follows the tempo and the snap");
+    }
 
-#[test]
-fn the_editor_grid_follows_the_tempo_and_snap_beats() {
-    let c = composer();
-    assert_eq!(c.grid_line(1140.0, 4), (1125.0, 125.0));
-    let (triplet, step) = c.grid_line(1140.0, 3);
-    assert!((triplet - 1166.667).abs() < 0.001 && (step - 500.0 / 3.0).abs() < 1e-9);
-}
+    {
+        let mut c = composer();
+        c.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(2000.0), beat_length_ms: 500.0, ..TimingSection::DEFAULT }]);
+        let (snapped, step) = c.grid_line(1237.0, 4);
+        assert!(step.is_infinite(), "before the first red line nothing is flagged");
+        let early = BatchHit { grid: on_grid(1237.0, &|t, d| c.grid_line(t, d), &[4], 0.0), ..hit("kick", 1237.0, 1.0) };
+        let plan = c.plan_batch(&[early], &BatchOptions::default());
+        assert!(matches!(plan.rows[0].lands, Lands::Loose), "before the first red line nothing is flagged");
+        assert_eq!(plan.rows[0].time, snapped, "before the first red line nothing is flagged");
+    }
 
-#[test]
-fn a_constant_lag_moves_hits_onto_their_lines_and_objects() {
-    let c = composer();
-    let late: Vec<f64> = (0..12).map(|i| 2000.0 + f64::from(i) * 125.0 + 28.0).chain([1028.0]).collect();
-    let shift = grid_shift(late.iter().copied(), &grid, 4);
-    assert!((shift - 28.0).abs() < 1e-9);
-    let hits: Vec<_> = late.iter().map(|&t| BatchHit { grid: on_grid(t, &grid, &[4], shift), ..hit("kick", t, 1.0) }).collect();
-    let plan = c.plan_batch(&hits, &BatchOptions { shift_ms: shift, ..BatchOptions::default() });
-    assert_eq!(plan.counts.flagged, 0);
-    assert!(matches!(plan.rows[12].lands, Lands::Object(_)));
-    assert_eq!(plan.rows[12].time, 1000.0);
-    assert!(plan.rows[..12].iter().enumerate().all(|(i, r)| r.time == 2000.0 + i as f64 * 125.0));
-}
-
-#[test]
-fn stronger_hits_win_and_existing_hits_count_as_duplicates() {
-    let mut c = composer();
-    c.add(1000.0, lane("kick"), 80, 5.0);
-    let plan = c.plan_batch(&[hit("kick", 1005.0, 0.5), hit("snare", 1255.0, 0.4), hit("snare", 1247.0, 0.9)], &BatchOptions::default());
-    assert_eq!(plan.counts.duplicates, 2);
-    assert!(matches!(plan.rows[2].lands, Lands::Loose));
-    assert!(matches!(plan.rows[1].lands, Lands::Duplicate));
+    {
+        let c = composer();
+        let late: Vec<f64> = (0..12).map(|i| 2000.0 + f64::from(i) * 125.0 + 28.0).chain([1028.0]).collect();
+        let shift = grid_shift(late.iter().copied(), &grid, 4);
+        assert!((shift - 28.0).abs() < 1e-9, "a constant lag is taken off");
+        let hits: Vec<_> = late.iter().map(|&t| BatchHit { grid: on_grid(t, &grid, &[4], shift), ..hit("kick", t, 1.0) }).collect();
+        let plan = c.plan_batch(&hits, &BatchOptions { shift_ms: shift, ..BatchOptions::default() });
+        assert_eq!(plan.counts.flagged, 0, "a constant lag is taken off");
+        assert!(matches!(plan.rows[12].lands, Lands::Object(_)), "a constant lag is taken off");
+        assert_eq!(plan.rows[12].time, 1000.0, "a constant lag is taken off");
+        assert!(plan.rows[..12].iter().enumerate().all(|(i, r)| r.time == 2000.0 + i as f64 * 125.0), "a constant lag is taken off");
+    }
 }
 
 #[test]
@@ -346,29 +360,6 @@ fn the_range_includes_its_start_and_excludes_its_end() {
     );
 }
 
-#[test]
-fn a_loose_hit_reuses_the_nearest_no_object_moment() {
-    let mut c = composer();
-    let at = |time: f64, line: f64| BatchHit { grid: Some(line), ..hit("tom", time, 1.0) };
-    c.add_batch_with_volumes("Batch hits", &[at(1248.9, 1248.9), at(1251.1, 1251.1)], &BatchOptions::default(), &[]).unwrap();
-    let plan = c.plan_batch(&[BatchHit { grid: Some(1250.5), ..hit("kick", 1250.5, 1.0) }], &BatchOptions::default());
-    assert!(matches!(plan.rows[0].lands, Lands::Loose));
-    assert_eq!(plan.rows[0].time, 1251.1);
-}
-
-#[test]
-fn applying_shows_a_hidden_target_lane() {
-    let mut c = composer();
-    c.history
-        .apply("Hide", false, |h| {
-            h.set_lane_hidden(&lane("kick"), true);
-            Ok::<_, ()>(())
-        })
-        .unwrap();
-    c.add_batch_with_volumes("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default(), &[]).unwrap();
-    assert!(!c.hitsounds().is_lane_hidden(&lane("kick")));
-}
-
 // ---- volumes ----
 
 /// A hit that is on its grid line already.
@@ -380,14 +371,6 @@ fn hit_on_its_line(name: &str, time: f64) -> BatchHit {
 fn volume_at(c: &Composer, name: &str, time: f64) -> Option<i32> {
     let lane = lane(name);
     c.hitsounds().moments().iter().find(|m| m.time().ms() == time && m.has_hit(&lane)).map(|m| m.hit_volume(&lane))
-}
-
-#[test]
-fn velocity_maps_to_volume_in_percent() {
-    assert_eq!(Composer::velocity_volume(64), 50);
-    assert_eq!(Composer::velocity_volume(127), 100);
-    assert_eq!(Composer::velocity_volume(0), 0);
-    assert_eq!(Composer::velocity_volume(255), 100);
 }
 
 /// R-MIDI-VELOCITY: each hit gets its own volume, on an object and on a new moment, in one undo
@@ -406,14 +389,18 @@ fn batch_volumes_set_each_hit_and_undo_restores() {
     c.undo();
     assert_eq!((volume_at(&c, "kick", 1000.0), volume_at(&c, "snare", 2000.0), volume_at(&c, "tom", 1500.0)), (None, None, None));
     assert!(c.hitsounds().moments().iter().all(|m| m.time().ms() < 1600.0), "the new moments are gone");
-}
 
-/// The plain batch (switch off) keeps today's volumes: new moments at the insert volume.
-#[test]
-fn no_volumes_keep_the_default() {
-    let mut c = composer();
-    let hits = [hit_on_its_line("kick", 1000.0), hit_on_its_line("snare", 2000.0)];
-    c.add_batch_with_volumes("Import MIDI", &hits, &BatchOptions::default(), &[]).unwrap();
-    assert_eq!(volume_at(&c, "kick", 1000.0), Some(45));
-    assert_eq!(volume_at(&c, "snare", 2000.0), Some(c.insert_volume));
+    assert_eq!(Composer::velocity_volume(64), 50, "velocity as a volume in percent");
+    assert_eq!(Composer::velocity_volume(127), 100, "velocity as a volume in percent");
+    assert_eq!(Composer::velocity_volume(0), 0, "velocity as a volume in percent");
+    assert_eq!(Composer::velocity_volume(255), 100, "velocity as a volume in percent");
+
+    {
+        // The plain batch (switch off) keeps today's volumes: new moments at the insert volume.
+        let mut c = composer();
+        let hits = [hit_on_its_line("kick", 1000.0), hit_on_its_line("snare", 2000.0)];
+        c.add_batch_with_volumes("Import MIDI", &hits, &BatchOptions::default(), &[]).unwrap();
+        assert_eq!(volume_at(&c, "kick", 1000.0), Some(45), "without volumes the default stays");
+        assert_eq!(volume_at(&c, "snare", 2000.0), Some(c.insert_volume), "without volumes the default stays");
+    }
 }

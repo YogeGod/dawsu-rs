@@ -69,37 +69,39 @@ fn check_pcm(set: &Set, frames: usize, gain: f32) {
 }
 
 #[test]
-fn review406_timed_indexed_tick_preserves_attack_and_effective_gain() {
-    let mut set = fixture("timed-indexed", INDEXED);
-    export(&mut set, INDEXED, Some(2), SingleSampleFormat::Source);
-    check_pcm(&set, 1440, 0.56);
-}
-
-#[test]
-fn review406_timed_indexed_tick_reencoded_preserves_attack_and_effective_gain() {
+fn a_shortened_tick_keeps_its_attack_and_volume_when_its_cut_moves_or_goes() {
     let mut set = fixture("timed-reencoded", INDEXED);
     export(&mut set, INDEXED, Some(2), SingleSampleFormat::MatchMixFormat);
     check_pcm(&set, 1440, 0.56);
-}
 
-#[test]
-fn review406_timed_tick_replaces_only_its_own_event_when_cut_moves() {
+    // The source format, and then a later cut.
     let mut set = fixture("timed-shift", INDEXED);
     export(&mut set, INDEXED, Some(2), SingleSampleFormat::Source);
-    tick(&set, 1440);
+    check_pcm(&set, 1440, 0.56);
     export(&mut set, INDEXED, Some(3), SingleSampleFormat::Source);
     check_pcm(&set, 2880, 0.56);
-}
 
-#[test]
-fn review406_timed_named_tick_repeats_then_clears_without_role_attenuation() {
+    // A file with a name of its own plays without the hitnormal's lower volume, also on a repeat.
     let mut set = fixture("timed-named", NAMED);
-    for _ in 0..2 {
-        export(&mut set, NAMED, Some(2), SingleSampleFormat::Source);
-        check_pcm(&set, 1440, 0.70);
-    }
     export(&mut set, NAMED, None, SingleSampleFormat::Source);
-    check_pcm(&set, 4800, 0.70);
+    for (trigger, frames) in [(Some(2), 1440), (Some(2), 1440), (None, 4800)] {
+        export(&mut set, NAMED, trigger, SingleSampleFormat::Source);
+        check_pcm(&set, frames, 0.70);
+    }
+
+    // At 5–7%, object playback uses 8%, then truncates hitnormal to 6%.
+    // The storyboard plays the written percentage, with no second object-role adjustment.
+    for (name, gain) in [(NAMED, 0.08), (INDEXED, 0.06)] {
+        for volume in 5..=7 {
+            let mut set = fixture("low-single-tick", name);
+            set.app.doc_session.document.as_mut().unwrap().composer.apply("Low volume", |hits| {
+                hits.set_volume(dawsu_hitsounding::MomentId(1), volume);
+            });
+            export(&mut set, name, Some(2), SingleSampleFormat::Source);
+            assert_eq!(tick(&set, 1440).1, volume as f32 / 100.);
+            check_pcm(&set, 1440, gain);
+        }
+    }
 }
 
 fn direct(set: &mut Set, trigger: Option<usize>) -> Result<output::WritePlan, String> {
@@ -110,18 +112,46 @@ fn direct(set: &mut Set, trigger: Option<usize>) -> Result<output::WritePlan, St
 }
 
 #[test]
-fn review406_timed_direct_copy_reopens_moves_and_clears_without_manifest() {
-    let mut set = fixture("timed-direct", INDEXED);
-    let source = set.app.document().unwrap().path.clone();
+fn a_timed_copy_follows_a_new_cut_or_volume_also_after_a_restart() {
+    for uncut_first in [false, true] {
+        let mut set = fixture("timed-direct", INDEXED);
+        let source = set.app.document().unwrap().path.clone();
+        let backups = set.scratch.path("backups");
+        if uncut_first {
+            direct(&mut set, None).unwrap().apply(&backups, &|| false).unwrap();
+        }
+        for (trigger, frames) in [(Some(2), 1440), (Some(3), 2880), (None, 4800)] {
+            set.app = opened(&source);
+            direct(&mut set, trigger).unwrap().apply(&backups, &|| false).unwrap();
+            check_pcm(&set, frames, 0.56);
+        }
+    }
+
+    let mut set = fixture("timed-full-first", INDEXED);
+    let backups = set.scratch.path("backups");
+    // Only the 1000 ms row stops the sound, so nothing cuts the first copy at 1500 ms.
+    direct(&mut set, Some(0)).unwrap().apply(&backups, &|| false).unwrap();
+    check_pcm(&set, 4800, 0.56);
+    direct(&mut set, Some(2)).unwrap().apply(&backups, &|| false).unwrap();
+    check_pcm(&set, 1440, 0.56);
+
+    // Another volume with the same sound in the file.
+    let mut set = fixture("r3-volume", INDEXED);
+    let backups = set.scratch.path("backups");
+    direct(&mut set, Some(2)).unwrap().apply(&backups, &|| false).unwrap();
+    check_pcm(&set, 1440, 0.56);
+    set.app.doc_session.document.as_mut().unwrap().composer.apply("Change volume", |hits| {
+        hits.set_volume(dawsu_hitsounding::MomentId(1), 40);
+    });
     for (trigger, frames) in [(Some(2), 1440), (Some(3), 2880), (None, 4800)] {
-        set.app = opened(&source);
-        direct(&mut set, trigger).unwrap().apply(&set.scratch.path("backups"), &|| false).unwrap();
-        check_pcm(&set, frames, 0.56);
+        direct(&mut set, trigger).unwrap().apply(&backups, &|| false).unwrap();
+        check_pcm(&set, frames, 0.32);
     }
 }
 
 #[test]
-fn review406_timed_direct_refuses_external_wav_changes_during_and_before_review() {
+fn a_timed_copy_that_somebody_changed_is_refused_and_stays() {
+    use dawsu_foundation::safe_write::write_new;
     let mut set = fixture("timed-edited", INDEXED);
     let backups = set.scratch.path("backups");
     direct(&mut set, Some(2)).unwrap().apply(&backups, &|| false).unwrap();
@@ -129,11 +159,34 @@ fn review406_timed_direct_refuses_external_wav_changes_during_and_before_review(
     let old = dawsu_osu_format::OsuFile::from_bytes(before.as_bytes().to_vec()).storyboard_samples().into_iter().find(|e| e.path != "mapper.wav").unwrap();
     let plan = direct(&mut set, Some(3)).unwrap();
     let changed = wav16(48000, 2, &[32; 4000]);
-    dawsu_foundation::safe_write::write_new(&set.scratch.path(&old.path), &changed).unwrap();
+    write_new(&set.scratch.path(&old.path), &changed).unwrap();
     assert!(plan.apply(&backups, &|| false).is_err());
     assert!(direct(&mut set, Some(3)).is_err());
     assert_eq!(set.text(0), before);
     assert_eq!(std::fs::read(set.scratch.path(&old.path)).unwrap(), changed);
+
+    // Its line has another volume, layer or time.
+    let mut set = fixture("r3-edited-line", INDEXED);
+    direct(&mut set, Some(2)).unwrap().apply(&set.scratch.path("backups"), &|| false).unwrap();
+    let target = set.text(0);
+    let line = target.lines().find(|line| line.contains("dawsu-mix-timed-")).unwrap();
+    for changed in [line.replace(",70", ",60"), line.replace(",0,", ",3,"), line.replace("1500,", "1501,")] {
+        assert_ne!(line, changed);
+        let edited = target.replace(line, &changed);
+        write_new(&set.targets[0], edited.as_bytes()).unwrap();
+        assert!(direct(&mut set, Some(3)).is_err(), "{changed}");
+        assert_eq!(set.text(0), edited);
+    }
+
+    // A mix of an older dawsu!, which nothing marks as a timed copy.
+    let mut set = fixture("r3-legacy", INDEXED);
+    let bytes = std::fs::read(set.scratch.path(INDEXED)).unwrap();
+    let name = format!("dawsu-mix-{}-1.wav", dawsu_foundation::digest::sha256_hex(&bytes));
+    write_new(&set.scratch.path(&name), &bytes).unwrap();
+    let target = set.text(0).replace("[Events]", &format!("[Events]\nSample,1500,0,\"{name}\",70"));
+    write_new(&set.targets[0], target.as_bytes()).unwrap();
+    assert!(direct(&mut set, Some(2)).is_err());
+    assert_eq!(set.text(0), target);
 }
 
 #[test]
@@ -154,55 +207,6 @@ fn review406_timed_direct_preserves_lookalikes_and_refuses_ambiguous_events() {
     dawsu_foundation::safe_write::write_new(&set.targets[0], ambiguous.as_bytes()).unwrap();
     assert!(direct(&mut set, None).is_err());
     assert_eq!(set.text(0), ambiguous);
-}
-
-#[test]
-fn review406_timed_rule_before_first_later_trigger_replaces_full_length_copy() {
-    let mut set = fixture("timed-full-first", INDEXED);
-    let backups = set.scratch.path("backups");
-    // Only the 1000 ms row stops the sound, so nothing cuts the first copy at 1500 ms.
-    direct(&mut set, Some(0)).unwrap().apply(&backups, &|| false).unwrap();
-    check_pcm(&set, 4800, 0.56);
-    direct(&mut set, Some(2)).unwrap().apply(&backups, &|| false).unwrap();
-    check_pcm(&set, 1440, 0.56);
-}
-
-#[test]
-fn review406_r3_direct_unruled_then_cut_move_and_clear_after_restart() {
-    let mut set = fixture("r3-unruled-direct", INDEXED);
-    let source = set.app.document().unwrap().path.clone();
-    let backups = set.scratch.path("backups");
-    direct(&mut set, None).unwrap().apply(&backups, &|| false).unwrap();
-    for (trigger, frames) in [(Some(2), 1440), (Some(3), 2880), (None, 4800)] {
-        set.app = opened(&source);
-        direct(&mut set, trigger).unwrap().apply(&backups, &|| false).unwrap();
-        check_pcm(&set, frames, 0.56);
-    }
-}
-
-#[test]
-fn review406_r3_export_named_unruled_then_cut_and_clear() {
-    let mut set = fixture("r3-unruled-export", NAMED);
-    export(&mut set, NAMED, None, SingleSampleFormat::Source);
-    for (trigger, frames) in [(Some(2), 1440), (None, 4800)] {
-        export(&mut set, NAMED, trigger, SingleSampleFormat::Source);
-        check_pcm(&set, frames, 0.70);
-    }
-}
-
-#[test]
-fn review406_r3_direct_volume_edit_replaces_old_event_even_with_identical_pcm() {
-    let mut set = fixture("r3-volume", INDEXED);
-    let backups = set.scratch.path("backups");
-    direct(&mut set, Some(2)).unwrap().apply(&backups, &|| false).unwrap();
-    check_pcm(&set, 1440, 0.56);
-    set.app.doc_session.document.as_mut().unwrap().composer.apply("Change volume", |hits| {
-        hits.set_volume(dawsu_hitsounding::MomentId(1), 40);
-    });
-    for (trigger, frames) in [(Some(2), 1440), (Some(3), 2880), (None, 4800)] {
-        direct(&mut set, trigger).unwrap().apply(&backups, &|| false).unwrap();
-        check_pcm(&set, frames, 0.32);
-    }
 }
 
 #[test]
@@ -236,19 +240,6 @@ fn review406_r3_shared_ticks_split_only_the_changed_cut_after_restart() {
 }
 
 #[test]
-fn review406_r3_legacy_unmarked_mix_at_tick_cannot_be_claimed_or_doubled() {
-    use dawsu_foundation::safe_write::write_new;
-    let mut set = fixture("r3-legacy", INDEXED);
-    let bytes = std::fs::read(set.scratch.path(INDEXED)).unwrap();
-    let name = format!("dawsu-mix-{}-1.wav", dawsu_foundation::digest::sha256_hex(&bytes));
-    write_new(&set.scratch.path(&name), &bytes).unwrap();
-    let target = set.text(0).replace("[Events]", &format!("[Events]\nSample,1500,0,\"{name}\",70"));
-    write_new(&set.targets[0], target.as_bytes()).unwrap();
-    assert!(direct(&mut set, Some(2)).is_err());
-    assert_eq!(set.text(0), target);
-}
-
-#[test]
 fn review406_low_preserved_five_percent_tick_keeps_named_layer_balance() {
     use dawsu_foundation::{SampleIdentity, safe_write::write_new};
     let mut set = fixture("low-preserved-tick", NAMED);
@@ -275,39 +266,6 @@ fn review406_low_preserved_five_percent_tick_keeps_named_layer_balance() {
     for (frame, left, right) in [(0, 0.4, 0.1), (1440, 0.0, 0.1)] {
         let pair = &clip.samples[frame * 2..frame * 2 + 2];
         assert!((pair[0] - left).abs() < 0.00005 && (pair[1] - right).abs() < 0.00005, "frame {frame}: {pair:?}");
-    }
-}
-
-#[test]
-fn review406_low_single_ticks_use_object_floor_and_raw_storyboard_volume() {
-    // At 5–7%, object playback uses 8%, then truncates hitnormal to 6%.
-    // The storyboard plays the written percentage, with no second object-role adjustment.
-    for (name, gain) in [(NAMED, 0.08), (INDEXED, 0.06)] {
-        for volume in 5..=7 {
-            let mut set = fixture("low-single-tick", name);
-            set.app.doc_session.document.as_mut().unwrap().composer.apply("Low volume", |hits| {
-                hits.set_volume(dawsu_hitsounding::MomentId(1), volume);
-            });
-            export(&mut set, name, Some(2), SingleSampleFormat::Source);
-            assert_eq!(tick(&set, 1440).1, volume as f32 / 100.);
-            check_pcm(&set, 1440, gain);
-        }
-    }
-}
-
-#[test]
-fn review406_r3_refuses_edited_event_volume_layer_or_time() {
-    use dawsu_foundation::safe_write::write_new;
-    let mut set = fixture("r3-edited-line", INDEXED);
-    direct(&mut set, Some(2)).unwrap().apply(&set.scratch.path("backups"), &|| false).unwrap();
-    let target = set.text(0);
-    let line = target.lines().find(|line| line.contains("dawsu-mix-timed-")).unwrap();
-    for changed in [line.replace(",70", ",60"), line.replace(",0,", ",3,"), line.replace("1500,", "1501,")] {
-        assert_ne!(line, changed);
-        let edited = target.replace(line, &changed);
-        write_new(&set.targets[0], edited.as_bytes()).unwrap();
-        assert!(direct(&mut set, Some(3)).is_err(), "{changed}");
-        assert_eq!(set.text(0), edited);
     }
 }
 
@@ -374,16 +332,8 @@ fn unchanged_named_attack(label: &str, trigger: Option<usize>) {
 }
 
 #[test]
-fn review406_r4_named_earlier_pedal_preserves_attack() {
+fn a_cut_that_does_not_reach_the_sound_or_is_gone_leaves_it_as_it_was() {
     unchanged_named_attack("r4-earlier", Some(0));
-}
-
-#[test]
-fn review406_r4_named_after_eof_preserves_attack() {
     unchanged_named_attack("r4-late", Some(3));
-}
-
-#[test]
-fn review406_r4_named_clear_restores_uncut_attack() {
     unchanged_named_attack("r4-clear", None);
 }

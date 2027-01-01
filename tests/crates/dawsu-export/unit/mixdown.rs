@@ -23,7 +23,7 @@ fn choke_wav_matches_baked_short_clip_and_offset() {
 }
 
 #[test]
-fn mix_rejects_zero_channels_or_zero_sample_rate() {
+fn a_broken_sound_is_refused_or_silenced_and_never_reaches_a_mix_file() {
     let zero_ch = ScheduledSound {
         at_ms: 0.0,
         end_ms: None,
@@ -43,10 +43,8 @@ fn mix_rejects_zero_channels_or_zero_sample_rate() {
         shape: Default::default(),
     };
     assert!(mix(vec![zero_sr], &|| false).is_err());
-}
 
-#[test]
-fn wav_encoders_sanitize_non_finite_samples_to_zero() {
+    // No number and endless loudness become silence.
     let dirty = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.25];
     let wav16 = encode_wav16(&dirty).unwrap();
     let pcm16: Vec<i16> = wav16[44..].as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect();
@@ -55,10 +53,8 @@ fn wav_encoders_sanitize_non_finite_samples_to_zero() {
     let wav32 = encode_wav32f(&dirty).unwrap();
     let pcm32: Vec<f32> = wav32[44..].as_chunks::<4>().0.iter().copied().map(f32::from_le_bytes).collect();
     assert_eq!(pcm32, [0.0, 0.0, 0.0, 0.25]);
-}
 
-#[test]
-fn encode_wav16_size_guard_rejects_riff_overflow() {
+    // Longer than a WAV can be.
     let max_pcm16_samples = (u32::MAX as usize - 36) / 2;
     assert!(wav_data_size(max_pcm16_samples, 2).is_ok());
     assert!(wav_data_size(max_pcm16_samples + 1, 2).is_err());
@@ -411,9 +407,9 @@ fn a_hit_with_a_default_sound_keeps_its_volume_and_turns_the_mix_down() {
     assert_eq!(rendered.files[1].1.3, render(skin, &|| false).unwrap(), "the default sound is not mastered");
 }
 
-/// A role whose sounds are all silent (a blank among them) is the official 44-byte blank.
 #[test]
-fn a_silent_role_file_is_the_44_byte_blank() {
+fn a_silent_or_empty_role_is_the_44_byte_blank_and_a_default_sound_stays_as_it_is() {
+    // Export: a role whose sounds are all silent (a blank among them).
     let scratch = dawsu_test_support::Scratch::new("mixdown-silent-role");
     let (source, resolve) = mastering_fixture(&scratch);
     let merge = RoleMerge {
@@ -428,12 +424,9 @@ fn a_silent_role_file_is_the_44_byte_blank() {
     assert_eq!(rendered.volume, 60);
     let (_, _, extension, bytes) = &rendered.files[0].1;
     assert_eq!((extension.as_str(), bytes.as_slice()), ("wav", dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.as_slice()));
-}
 
-/// Generate: an empty role is the 44-byte blank `.wav` even when mixes are OGG, and a default
-/// sound alone is encoded as it is.
-#[test]
-fn render_roles_writes_the_blank_for_an_empty_role_and_keeps_a_default_sound_plain() {
+    // Generate: an empty role is the 44-byte blank `.wav` even when mixes are OGG, and a default
+    // sound alone is encoded as it is.
     let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 2, sample_rate: MIX_SAMPLE_RATE });
     let cue = || ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 0.4, strip_id: 0, shape: Default::default() };
     let roles = vec![(SampleSet::Soft, Hitsound::Normal, Vec::new(), false), (SampleSet::Soft, Hitsound::Clap, vec![cue()], true)];

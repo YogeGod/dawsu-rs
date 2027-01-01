@@ -1,20 +1,13 @@
 //! Structural guardrails for `dawsu-audio-instruments` (Layer 4 · Engines):
-//! - Allowed `dawsu-*` dependencies only (`dawsu-foundation`).
 //! - Zero references to domain, editor, graph, application, or UI crates in production sources.
+//! - Allowed `dawsu-*` dependencies are checked centrally in `tests/architecture/architecture.rs`.
 
-use dawsu_test_support::rust_source::{cargo_production_dependencies, non_test_lines, production_files};
+use dawsu_test_support::rust_source::{non_test_lines, production_files};
 use std::fs;
 use std::path::PathBuf;
 
 fn manifest_dir() -> PathBuf {
     std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
-}
-
-#[test]
-fn crate_references_allowed_dawsu_dependencies_only() {
-    let manifest = fs::read_to_string(manifest_dir().join("Cargo.toml")).unwrap();
-    let dawsu_deps: Vec<String> = cargo_production_dependencies(&manifest).into_iter().filter(|name| name.starts_with("dawsu-")).collect();
-    assert_eq!(dawsu_deps, ["dawsu-foundation"]);
 }
 
 #[test]

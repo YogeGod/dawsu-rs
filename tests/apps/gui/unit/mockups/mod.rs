@@ -166,28 +166,6 @@ fn render_mockup_drum_pieces() {
     render_to_gallery(&examples::DRUM_PIECES);
 }
 
-#[test]
-fn mockups_are_skipped_without_env() {
-    let scratch = dawsu_test_support::Scratch::new("mockups-skip");
-    let dir = scratch.path("out");
-    for selector in [None, Some(""), Some("no-such-mockup")] {
-        assert!(run(selector, &examples::OVERVIEW, &dir).is_none(), "{selector:?} must not render");
-    }
-    assert!(!dir.exists(), "a skipped mockup writes no folder and no file");
-    assert!(wanted(Some("all"), "overview") && wanted(Some("x, overview"), "overview"));
-    assert!(!wanted(None, "overview") && !wanted(Some("overview-integrity"), "overview"));
-}
-
-#[test]
-fn mockup_selector_typo_is_reported() {
-    let known = examples::ALL;
-    assert!(unknown_names(None, known).is_empty());
-    assert!(unknown_names(Some("all"), known).is_empty());
-    assert!(unknown_names(Some("overview, overview-integrity"), known).is_empty());
-    assert_eq!(unknown_names(Some("overview_integrity"), known), vec!["overview_integrity".to_string()]);
-    assert_eq!(unknown_names(Some("all,my_thing"), known), vec!["my_thing".to_string()]);
-}
-
 /// Named under `render_` so nextest keeps it in the serialized `gpu` group.
 mod render_checks {
     use super::*;

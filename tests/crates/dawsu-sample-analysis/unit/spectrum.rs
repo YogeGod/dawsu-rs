@@ -1,15 +1,40 @@
 use super::*;
 
 #[test]
-fn sine_440hz_detects_a4_within_one_hz() {
-    let rate = 48_000u32;
-    let mut analyzer = SpectrumAnalyzer::new();
-    let samples: Vec<f32> = (0..8192).map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / rate as f32).sin()).collect();
-    let frame = analyzer.push_samples(&samples, rate).expect("expected FFT frame");
-    assert!((frame.peak_hz - 440.0).abs() < 1.0, "expected 440 Hz +-1 Hz, got {} Hz", frame.peak_hz);
-    assert_eq!(frame.midi_note, Some(69));
-    assert!(frame.cents.abs() <= 4, "cents={}", frame.cents);
-    assert!(frame.peak_db > -3.0 && frame.peak_db <= 0.5, "peak_db={}", frame.peak_db);
+fn mapper_28_the_spectrum_shows_a_tone_at_its_pitch_and_ignores_outside_audio() {
+    {
+        let rate = 48_000u32;
+        let mut analyzer = SpectrumAnalyzer::new();
+        let samples: Vec<f32> = (0..8192).map(|n| (2.0 * std::f32::consts::PI * 440.0 * n as f32 / rate as f32).sin()).collect();
+        let frame = analyzer.push_samples(&samples, rate).expect("expected FFT frame");
+        assert!((frame.peak_hz - 440.0).abs() < 1.0, "expected 440 Hz +-1 Hz, got {} Hz", frame.peak_hz);
+        assert_eq!(frame.midi_note, Some(69));
+        assert!(frame.cents.abs() <= 4, "cents={}", frame.cents);
+        assert!(frame.peak_db > -3.0 && frame.peak_db <= 0.5, "peak_db={}", frame.peak_db);
+    }
+    for rate in [44100, 48000, 96000] {
+        let mut samples = Vec::new();
+        for i in 0..rate / 25 {
+            let v = (std::f32::consts::TAU * 1000. * i as f32 / rate as f32).sin();
+            samples.extend([v, -v]);
+        }
+        let spectrum = passage_spectrum(&samples, rate);
+        let peak = spectrum.iter().copied().fold(-120., f32::max);
+        assert!(peak.abs() < 0.5, "{peak}");
+        let k = spectrum.iter().position(|v| *v == peak).unwrap();
+        assert!((bin_center_hz(k) - 1000.).abs() < 40.);
+        let other: Vec<_> = (0..rate / 25)
+            .flat_map(|i| {
+                let v = (std::f32::consts::TAU * 3000. * i as f32 / rate as f32).sin();
+                [v, v]
+            })
+            .collect();
+        assert!(passage_spectrum(&other, rate)[k] < -80.);
+        samples.extend([999., 999.]);
+        assert_eq!(passage_spectrum(&samples, rate), spectrum);
+        samples.fill(0.);
+        assert!(passage_spectrum(&samples, rate).iter().all(|v| *v <= -119.));
+    }
 }
 
 #[test]
@@ -69,31 +94,4 @@ fn pink_noise_reads_flat_within_1db_with_pink_tilt() {
     let mean = tilted_3db.iter().sum::<f32>() / tilted_3db.len() as f32;
     let max_dev = tilted_3db.iter().map(|&v| (v - mean).abs()).fold(0.0_f32, f32::max);
     assert!(max_dev <= 1.0, "pink noise +3 dB/oct deviation = {max_dev} dB");
-}
-
-#[test]
-fn mapper_28_one_shot_stereo_energy_ignores_outside_audio() {
-    for rate in [44100, 48000, 96000] {
-        let mut samples = Vec::new();
-        for i in 0..rate / 25 {
-            let v = (std::f32::consts::TAU * 1000. * i as f32 / rate as f32).sin();
-            samples.extend([v, -v]);
-        }
-        let spectrum = passage_spectrum(&samples, rate);
-        let peak = spectrum.iter().copied().fold(-120., f32::max);
-        assert!(peak.abs() < 0.5, "{peak}");
-        let k = spectrum.iter().position(|v| *v == peak).unwrap();
-        assert!((bin_center_hz(k) - 1000.).abs() < 40.);
-        let other: Vec<_> = (0..rate / 25)
-            .flat_map(|i| {
-                let v = (std::f32::consts::TAU * 3000. * i as f32 / rate as f32).sin();
-                [v, v]
-            })
-            .collect();
-        assert!(passage_spectrum(&other, rate)[k] < -80.);
-        samples.extend([999., 999.]);
-        assert_eq!(passage_spectrum(&samples, rate), spectrum);
-        samples.fill(0.);
-        assert!(passage_spectrum(&samples, rate).iter().all(|v| *v <= -119.));
-    }
 }

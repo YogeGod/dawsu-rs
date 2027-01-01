@@ -85,23 +85,25 @@ fn each_hit_lands_at_its_exact_song_time_also_after_several_difficulties() {
     assert!(gameplay.lanes.contains(&rim()), "a sound without a row gets one");
     gameplay.undo();
     assert!(!gameplay.lanes.contains(&rim()));
-}
 
-#[test]
-fn hits_close_together_stay_apart_and_never_snap_to_a_near_object() {
-    let mut hs = difficulty(&[]);
-    draw(&mut hs, &[(10_000.0, clap(), 80), (10_000.25, clap(), 40), (12_003.0, clap(), 50)]);
-    hs.copy();
-    let mut gameplay = difficulty(&[10_000, 12_000]);
-    hand_over(&hs, &mut gameplay);
+    {
+        let mut hs = difficulty(&[]);
+        draw(&mut hs, &[(10_000.0, clap(), 80), (10_000.25, clap(), 40), (12_003.0, clap(), 50)]);
+        hs.copy();
+        let mut gameplay = difficulty(&[10_000, 12_000]);
+        hand_over(&hs, &mut gameplay);
 
-    assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 3, skipped: 0 });
+        assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 3, skipped: 0 }, "hits close together stay apart");
 
-    assert_eq!(hits(&gameplay), [(10_000.0, normal(), 60), (10_000.0, clap(), 80), (10_000.25, clap(), 40), (12_000.0, normal(), 60), (12_003.0, clap(), 50)]);
-    let moments = gameplay.hitsounds().moments();
-    assert_eq!(moments.len(), 4, "no gameplay object is added or removed");
-    assert_ne!(moments[0].place(), Place::NoObject, "the hit at the time of the circle is on the circle");
-    assert!(moments[0].has_hit(&clap()));
+        assert_eq!(
+            hits(&gameplay),
+            [(10_000.0, normal(), 60), (10_000.0, clap(), 80), (10_000.25, clap(), 40), (12_000.0, normal(), 60), (12_003.0, clap(), 50)]
+        );
+        let moments = gameplay.hitsounds().moments();
+        assert_eq!(moments.len(), 4, "no gameplay object is added or removed");
+        assert_ne!(moments[0].place(), Place::NoObject, "the hit at the time of the circle is on the circle");
+        assert!(moments[0].has_hit(&clap()), "hits close together stay apart");
+    }
 }
 
 #[test]
@@ -132,20 +134,35 @@ fn an_occupied_lane_keeps_its_hit_and_one_undo_removes_only_the_paste() {
     let version = twice.history.version();
     assert_eq!(twice.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 0, skipped: 2 });
     assert!(twice.history.can_redo() && twice.history.version() == version, "a paste of nothing keeps Redo");
-}
 
-#[test]
-fn a_lane_counts_as_occupied_on_any_moment_at_that_time() {
-    let mut hs = difficulty(&[]);
-    draw(&mut hs, &[(1000.0, clap(), 35)]);
-    hs.copy();
-    let mut gameplay = difficulty(&[1000]);
-    gameplay.apply("Loose hit on top", |h| {
-        let moment = h.add_moment(SongTime::from_ms(1000.0), 70);
-        h.add_hit_with_volume(moment, clap(), 70);
-    });
-    hand_over(&hs, &mut gameplay);
-    assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 0, skipped: 1 });
+    {
+        let mut hs = difficulty(&[]);
+        draw(&mut hs, &[(1000.0, clap(), 35)]);
+        hs.copy();
+        let mut gameplay = difficulty(&[1000]);
+        gameplay.apply("Loose hit on top", |h| {
+            let moment = h.add_moment(SongTime::from_ms(1000.0), 70);
+            h.add_hit_with_volume(moment, clap(), 70);
+        });
+        hand_over(&hs, &mut gameplay);
+        assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 0, skipped: 1 }, "a loose hit on top of the circle counts");
+    }
+
+    {
+        let soft = hit(SampleSet::Soft, Hitsound::Normal, 0);
+        let mut hs = difficulty(&[]);
+        draw(&mut hs, &[(1000.0, soft.clone(), 35), (1000.0, clap(), 45)]);
+        hs.copy();
+        let mut gameplay = difficulty(&[1000]);
+        gameplay.default_hitsound_mode = true;
+        let whistle = hit(SampleSet::Drum, Hitsound::Whistle, 0);
+        draw(&mut gameplay, &[(1000.0, whistle.clone(), 60)]);
+        hand_over(&hs, &mut gameplay);
+        assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 2, skipped: 0 }, "default hitsounding swaps no hit");
+        let mut want = [(1000.0, normal(), 60), (1000.0, soft, 35), (1000.0, clap(), 45), (1000.0, whistle, 60)];
+        want.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(hits(&gameplay), want, "default hitsounding swaps no hit");
+    }
 }
 
 #[test]
@@ -173,24 +190,7 @@ fn colour_and_drum_strength_come_along_without_the_row_of_the_other_kit() {
 }
 
 #[test]
-fn default_hitsounding_swaps_no_hit_and_changes_no_volume() {
-    let soft = hit(SampleSet::Soft, Hitsound::Normal, 0);
-    let mut hs = difficulty(&[]);
-    draw(&mut hs, &[(1000.0, soft.clone(), 35), (1000.0, clap(), 45)]);
-    hs.copy();
-    let mut gameplay = difficulty(&[1000]);
-    gameplay.default_hitsound_mode = true;
-    let whistle = hit(SampleSet::Drum, Hitsound::Whistle, 0);
-    draw(&mut gameplay, &[(1000.0, whistle.clone(), 60)]);
-    hand_over(&hs, &mut gameplay);
-    assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| true), PasteReport { added: 2, skipped: 0 });
-    let mut want = [(1000.0, normal(), 60), (1000.0, soft, 35), (1000.0, clap(), 45), (1000.0, whistle, 60)];
-    want.sort_by(|a, b| a.1.cmp(&b.1));
-    assert_eq!(hits(&gameplay), want);
-}
-
-#[test]
-fn a_sound_that_may_not_be_pasted_is_left_out_and_the_rest_lands() {
+fn only_copied_hits_that_may_be_pasted_land() {
     let mut hs = difficulty(&[]);
     draw(&mut hs, &[(1000.0, clap(), 35), (1000.0, rim(), 45), (2000.0, rim(), 45)]);
     hs.copy();
@@ -202,19 +202,18 @@ fn a_sound_that_may_not_be_pasted_is_left_out_and_the_rest_lands() {
     let selection = selected(&gameplay);
     assert_eq!(gameplay.paste_copied(PasteAt::SongTimes, |_| false), PasteReport::default());
     assert_eq!((selected(&gameplay), gameplay.history.position()), (selection, 1), "nothing to paste changes nothing");
-}
 
-#[test]
-fn copy_without_a_selection_keeps_what_was_copied_and_cut_carries_its_hits() {
-    let mut hs = difficulty(&[]);
-    draw(&mut hs, &[(1000.0, clap(), 35)]);
-    assert!(hs.copy());
-    hs.remove_selected();
-    assert!(!hs.copy());
-    let mut gameplay = difficulty(&[]);
-    assert!(gameplay.copied_hits().is_none());
-    hand_over(&hs, &mut gameplay);
-    gameplay.paste_copied(PasteAt::SongTimes, |_| true);
-    assert_eq!(hits(&gameplay), [(1000.0, clap(), 35)]);
-    assert!(hits(&hs).is_empty());
+    {
+        let mut hs = difficulty(&[]);
+        draw(&mut hs, &[(1000.0, clap(), 35)]);
+        assert!(hs.copy(), "a copy of nothing keeps what was copied");
+        hs.remove_selected();
+        assert!(!hs.copy(), "a copy of nothing keeps what was copied");
+        let mut gameplay = difficulty(&[]);
+        assert!(gameplay.copied_hits().is_none(), "a copy of nothing keeps what was copied");
+        hand_over(&hs, &mut gameplay);
+        gameplay.paste_copied(PasteAt::SongTimes, |_| true);
+        assert_eq!(hits(&gameplay), [(1000.0, clap(), 35)], "a copy of nothing keeps what was copied");
+        assert!(hits(&hs).is_empty(), "a copy of nothing keeps what was copied");
+    }
 }

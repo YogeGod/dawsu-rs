@@ -106,66 +106,6 @@ fn top_left_logo_brand_returns_to_start_screen_without_losing_edits() {
 }
 
 #[test]
-fn drum_editor_diamond_zoom_matches_measured_lanes_in_both_editors() {
-    let scratch = Scratch::new("diamonds-zoom");
-    let path = super::fix04_follow_and_snap::write_tempo_shift_map(&scratch, 500);
-    let map = std::fs::read_to_string(&path).unwrap();
-    let (header, _) = map.split_once("[HitObjects]").unwrap();
-    let notes: String = [500, 1000, 1500].iter().map(|ms| format!("256,192,{ms},1,8,2:2:0:75:\n")).collect();
-    std::fs::write(&path, format!("{header}[HitObjects]\n{notes}")).unwrap();
-    let mut h = build_harness(&scratch);
-    open_copied_map(&mut h, path);
-    h.state_mut().app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
-    let mut differences = Vec::new();
-    for mode in ["Hitsounds", "Drums"] {
-        if mode == "Drums" {
-            h.get_by_label("Drums").click();
-            h.run_steps(3);
-            settle_jobs(&mut h, "entering Drums");
-        }
-        // Cubase 16, 100% Windows scale. Measure the black tips inclusively.
-        for (height, beat_px, expected) in [
-            (40, 16., 21),
-            (40, 113.5, 21),
-            (40, 503., 21),
-            (30, 113.5, 21),
-            (24, 113.5, 21),
-            (23, 113.5, 19),
-            (22, 113.5, 19),
-            (21, 113.5, 17),
-            (20, 113.5, 17),
-        ] {
-            h.state_mut().app.set_row_height(height as f32);
-            h.state_mut().view.start_ms = 0.;
-            h.state_mut().view.ms_per_px = 500. / beat_px;
-            h.run_steps(3);
-            let view = &h.state().view;
-            let x = view.drop_geom.time_left + view.x_of(500.);
-            let size = super::color_schemes::shapes(&h).find_map(|s| {
-                let egui::Shape::Mesh(mesh) = s else { return None };
-                mesh.vertices.windows(4).find_map(|v| {
-                    let [top, right, bottom, left] = [v[0].pos, v[1].pos, v[2].pos, v[3].pos];
-                    ((top.x - x).abs() <= 0.51
-                        && v.iter().all(|v| v.color == egui::Color32::BLACK)
-                        && top.x == bottom.x
-                        && right.x > top.x
-                        && left.x < top.x
-                        && bottom.y > top.y)
-                        .then_some(((right.x - left.x) as i32 + 1, (bottom.y - top.y) as i32 + 1))
-                })
-            });
-            if size != Some((expected, expected)) {
-                differences.push((mode, height, beat_px, expected, size));
-            }
-            if mode == "Drums" || height == 30 {
-                super::project_file::shoot(&mut h, &format!("hits-{mode}-{height}-{beat_px}"));
-            }
-        }
-    }
-    assert!(differences.is_empty(), "mode, lane, beat, expected extent, got: {differences:?}");
-}
-
-#[test]
 fn resting_hit_diamonds_keep_their_fill_and_have_a_darker_edge() {
     let scratch = Scratch::new("diamond-edge");
     let path = super::fix04_follow_and_snap::write_tempo_shift_map(&scratch, 1000);

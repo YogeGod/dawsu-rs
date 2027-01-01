@@ -457,6 +457,10 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(2);
     assert!(harness.state().keys_mode);
+    let before = harness.state().app.preferences().object_lines;
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Object lines").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.preferences().object_lines, !before, "Object lines pill in Keysounds mode must toggle unified object_lines preference");
     super::click_menu_item(&mut harness, "View", "Compact toolbar");
     assert!(!harness.state().app.preferences().compact_toolbar, "View > Compact toolbar must toggle off in Keysounds mode");
     super::click_menu_item(&mut harness, "View", "Compact toolbar");

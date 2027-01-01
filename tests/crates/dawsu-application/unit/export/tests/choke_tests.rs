@@ -35,8 +35,21 @@ fn apply_hat_rule(set: &mut Set) {
 }
 
 #[test]
-fn choke_direct_cycle_uses_source_trigger_outside_both_targets() {
+fn choke_cycle_cuts_the_sound_in_both_targets_and_a_failed_export_puts_all_back() {
     let mut set = hats("choke-direct-cycle");
+    let before = [0, 1, 2].map(|i| set.text(i));
+    let fail = set.app.shell.data_root.join("fail-manifest-commit");
+    let id = set.preview();
+    let name = set.plan().pending_names().pop().unwrap();
+    dawsu_foundation::safe_write::write_new(&fail, b"blocked").unwrap();
+    set.app.run_export(id).unwrap();
+    wait_main(&mut set.app);
+    assert!(set.app.export_status().write_error.unwrap().contains("manifest"));
+    assert_eq!([0, 1, 2].map(|i| set.text(i)), before);
+    assert!(!set.scratch.path(&name).exists());
+    assert!(set.app.document().unwrap().pending.checked_claimed_names().unwrap().is_empty());
+    std::fs::remove_file(&fail).unwrap();
+
     let other = set.text(2);
     let original = std::fs::read(set.scratch.path(OPEN)).unwrap();
     let range = (900.0, 1020.0);
@@ -69,7 +82,7 @@ fn choke_direct_cycle_uses_source_trigger_outside_both_targets() {
 }
 
 #[test]
-fn choke_copy_and_generate_agree_and_refuse_changed_input() {
+fn choke_review_is_refused_when_its_file_name_is_taken_or_a_sound_changed() {
     let set = hats("choke-copy-generate");
     let source = output::Source::from_document(set.app.document().unwrap());
     let copy = || output::copy(&source, &set.targets[..1], &CopyOptions::default(), &|| false);
@@ -83,6 +96,17 @@ fn choke_copy_and_generate_agree_and_refuse_changed_input() {
     assert!(first.verify_planned_files_for_apply().is_err());
     assert!(copy().is_err());
     assert!(generate().is_err());
+
+    let set = hats("choke-lost-slot");
+    let source = output::Source::from_document(set.app.document().unwrap());
+    let plan = output::copy(&source, &set.targets[..1], &CopyOptions::default(), &|| false).unwrap();
+    let name = plan.pending_names().pop().unwrap();
+    let mut rival = source.pending.clone();
+    rival.add(&name, b"another project").unwrap();
+    let error = plan.verify_planned_files_for_apply().unwrap_err();
+    rival.release(&name);
+    assert!(error.contains("claimed"), "{error}");
+    assert!(!set.scratch.path(&name).exists());
 }
 
 #[test]
@@ -175,20 +199,6 @@ fn choke_named_direct_repeat_and_clear_keep_the_original_gain() {
 }
 
 #[test]
-fn choke_reviewed_variant_loses_its_slot_before_publication() {
-    let set = hats("choke-lost-slot");
-    let source = output::Source::from_document(set.app.document().unwrap());
-    let plan = output::copy(&source, &set.targets[..1], &CopyOptions::default(), &|| false).unwrap();
-    let name = plan.pending_names().pop().unwrap();
-    let mut rival = source.pending.clone();
-    rival.add(&name, b"another project").unwrap();
-    let error = plan.verify_planned_files_for_apply().unwrap_err();
-    rival.release(&name);
-    assert!(error.contains("claimed"), "{error}");
-    assert!(!set.scratch.path(&name).exists());
-}
-
-#[test]
 fn choke_direct_reopen_hides_only_new_unchanged_output_rows() {
     // Keep pending WAVs outside the mapset scanned for sample lanes.
     let data = Scratch::new("choke-hidden-data");
@@ -258,21 +268,6 @@ fn choke_export_preserves_the_other_role_and_publishes_no_intermediate_cut() {
             assert_eq!(cut.samples.last(), Some(&0.0));
         }
     }
-}
-
-#[test]
-fn choke_manifest_failure_restores_every_target_and_removes_the_variant() {
-    let mut set = hats("choke-rollback");
-    let before = [0, 1, 2].map(|i| set.text(i));
-    let id = set.preview();
-    let name = set.plan().pending_names().pop().unwrap();
-    dawsu_foundation::safe_write::write_new(&set.app.shell.data_root.join("fail-manifest-commit"), b"blocked").unwrap();
-    set.app.run_export(id).unwrap();
-    wait_main(&mut set.app);
-    assert!(set.app.export_status().write_error.unwrap().contains("manifest"));
-    assert_eq!([0, 1, 2].map(|i| set.text(i)), before);
-    assert!(!set.scratch.path(&name).exists());
-    assert!(set.app.document().unwrap().pending.checked_claimed_names().unwrap().is_empty());
 }
 
 #[test]

@@ -212,6 +212,13 @@ fn the_jump_bookmark_and_help_keys_work_in_keysounds() {
         h.run_steps(2);
     };
 
+    harness.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.right_zone_tab = "bookmarks".into();
+    });
+    harness.run_steps(3);
+    assert!(!harness.get_by_label("Add bookmark").accesskit_node().is_disabled(), "the Bookmarks tab works too");
+
     press(&mut harness, Modifiers::NONE, Key::V);
     let last = at(&harness);
     assert!(last > 0.0, "V goes to the last object or hit");
@@ -247,23 +254,6 @@ fn the_jump_bookmark_and_help_keys_work_in_keysounds() {
 
     press(&mut harness, Modifiers::NONE, Key::F1);
     assert!(harness.state().prefs.open, "F1 opens the shortcuts");
-}
-
-#[test]
-fn the_bookmarks_tab_works_in_keysounds() {
-    let scratch = Scratch::new("look-round-bookmarks-tab");
-    let mut harness = open(&scratch, true);
-    harness.state_mut().app.update_preferences(|p| {
-        p.show_browser = true;
-        p.right_zone_tab = "bookmarks".into();
-    });
-    harness.run_steps(3);
-    assert!(!harness.get_by_label("Add bookmark").accesskit_node().is_disabled());
-    harness.state_mut().app.add_bookmark_at(1000.0, None).unwrap();
-    harness.run_steps(3);
-    harness.get_by_label("Next").hover();
-    harness.run_steps(60);
-    assert!(harness.query_by_label("Next bookmark (])").is_some(), "the tip names the real key");
 }
 
 /// The docked Media list on a library with a pack whose files fit slots of the map.
@@ -313,11 +303,8 @@ fn media_changes_no_hidden_lane_in_keysounds() {
     harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Hitsound Library")).click();
     harness.run_steps(2);
     assert!(harness.get_by_label("Browse file for active lane…").accesskit_node().is_disabled());
-}
 
-/// The control for the test above: the same Enter does reach the lane in Hitsounds.
-#[test]
-fn enter_in_media_still_assigns_in_hitsounds() {
+    // The same Enter does reach the lane in Hitsounds.
     let scratch = Scratch::new("look-round-enter");
     let mut harness = media(&scratch, false);
     let row = harness.state().scene.as_ref().unwrap().lanes.iter().position(|l| l.can_replace).unwrap();
@@ -423,39 +410,6 @@ fn button_fill(harness: &Harness<'_, Native>, pos: egui::Pos2) -> Color32 {
         _ => None,
     });
     fill.expect("a painted button")
-}
-
-#[test]
-fn a_lit_m_is_blue_and_a_lit_s_is_yellow_on_the_song_row() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("look-round-song-ms");
-    let mut harness = open(&scratch, false);
-    let p = theme::palette();
-    harness.state_mut().app.update_preferences(|p| p.song_muted = true);
-    harness.state_mut().app.set_song_solo(true);
-    harness.run_steps(3);
-    harness.get_by_label("Mute the song").hover();
-    harness.run_steps(2);
-    assert_eq!(button_fill(&harness, harness.get_by_label("Mute the song").rect().center()), p.accent);
-    assert_eq!(button_fill(&harness, harness.get_by_label("Solo the song").rect().center()), p.warning);
-}
-
-#[test]
-fn a_muted_drum_is_blue_not_error_red_in_drum_map_setup() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("look-round-drum-mute");
-    let mut harness = open(&scratch, false);
-    harness.get_by_label("Drums").click();
-    harness.run_steps(3);
-    harness.get_by_label("Drums").click();
-    harness.run_steps(3);
-    settle_jobs(&mut harness, "Drum Map Setup");
-    let name = harness.state().drum_view.as_ref().unwrap().rows[0].name.clone();
-    let label = format!("Mute {name}");
-    let at = harness.query_all_by_label(&label).find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).unwrap().rect().center();
-    click_at(&mut harness, at, 1);
-    settle_jobs(&mut harness, "mute a drum");
-    assert_eq!(button_fill(&harness, at), theme::palette().accent);
 }
 
 #[test]

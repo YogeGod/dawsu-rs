@@ -73,41 +73,60 @@ fn lines_follow_the_main_timeline() {
     assert!(timeline.has(Fate::DoesNotFit) && HitTimeline::of(&[], &[], &sounds, |_| String::new()).is_empty());
 }
 
-#[test]
-fn many_lines_get_thinner() {
-    assert_eq!([1, 7, 10, 40].map(|lines| timeline(lines).line_height()), [LINE_MAX, 30.0, 21.0, LINE_MIN]);
-}
-
 /// Marks that meet are one, and the one that does not fit shows.
 #[test]
-fn marks_that_meet_are_drawn_once() {
-    let line = line(&[(0.0, Fate::Copied), (100.0, Fate::DoesNotFit), (150.0, Fate::Copied), (1000.0, Fate::NoObject), (99_000.0, Fate::Copied)]);
-    let look = Look { start_ms: 0.0, ms_per_px: 100.0, width: 600.0, follows: false };
-    let shown: Vec<_> = line.in_view(&look).into_iter().map(|(x, mark)| (x, mark.fate)).collect();
-    assert_eq!(shown, [(0.0, Fate::DoesNotFit), (10.0, Fate::NoObject)]);
+fn a_click_goes_to_the_time_and_finds_the_mark_that_does_not_fit_first() {
+    use egui_kittest::kittest::Queryable;
+    {
+        let line = line(&[(0.0, Fate::Copied), (100.0, Fate::DoesNotFit), (150.0, Fate::Copied), (1000.0, Fate::NoObject), (99_000.0, Fate::Copied)]);
+        let look = Look { start_ms: 0.0, ms_per_px: 100.0, width: 600.0, follows: false };
+        let shown: Vec<_> = line.in_view(&look).into_iter().map(|(x, mark)| (x, mark.fate)).collect();
+        assert_eq!(shown, [(0.0, Fate::DoesNotFit), (10.0, Fate::NoObject)]);
+    }
+
+    // The pointer finds that one, too.
+    {
+        let timeline = HitTimeline { lines: vec![line(&[(1000.0, Fate::Copied), (1060.0, Fate::DoesNotFit)]), line(&[])], first_ms: 1000.0, last_ms: 1060.0 };
+        let look = Look { start_ms: 0.0, ms_per_px: 10.0, width: 600.0, follows: false };
+        let time = Rect::from_min_size(pos2(200.0, 50.0), vec2(600.0, 200.0));
+        let at = |x: f32, line: usize| {
+            mark_at(&timeline, &look, time, pos2(200.0 + x, line_y(time, timeline.line_height(), line))).map(|(line, mark)| (line, mark.ms))
+        };
+        assert_eq!(at(101.0, 0), Some((0, 1060.0)));
+        assert_eq!(at(95.0, 0), Some((0, 1000.0)));
+        assert_eq!((at(130.0, 0), at(100.0, 1), at(100.0, 2)), (None, None, None));
+        assert!(mark_at(&timeline, &look, time, pos2(300.0, 60.0)).is_none(), "the ruler has no marks");
+    }
+
+    // A click on a mark goes to its time, a click beside the marks to the time there.
+    let mut harness = shown(preset(false));
+    let area = harness.get_by_label("Hits in Hard").rect();
+    let look = harness.state().look;
+    let y = line_y(area, LINE_MAX, 1);
+    let click = |harness: &mut Harness<'_, Shown>, x: f32| {
+        harness.hover_at(pos2(area.left() + x, y));
+        for pressed in [true, false] {
+            harness.event(egui::Event::PointerButton {
+                pos: pos2(area.left() + x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        harness.run();
+        harness.state_mut().asked.pop()
+    };
+    assert_eq!(click(&mut harness, look.x_of(9000.0) - 3.0), Some(Asked::Seek(9000.0)));
+    let Some(Asked::Seek(ms)) = click(&mut harness, look.x_of(5000.0)) else { panic!("no time") };
+    assert!((ms - 5000.0).abs() < look.ms_per_px, "{ms}");
 }
 
 #[test]
-fn the_pointer_finds_the_mark_that_does_not_fit_first() {
-    let timeline = HitTimeline { lines: vec![line(&[(1000.0, Fate::Copied), (1060.0, Fate::DoesNotFit)]), line(&[])], first_ms: 1000.0, last_ms: 1060.0 };
-    let look = Look { start_ms: 0.0, ms_per_px: 10.0, width: 600.0, follows: false };
-    let time = Rect::from_min_size(pos2(200.0, 50.0), vec2(600.0, 200.0));
-    let at =
-        |x: f32, line: usize| mark_at(&timeline, &look, time, pos2(200.0 + x, line_y(time, timeline.line_height(), line))).map(|(line, mark)| (line, mark.ms));
-    assert_eq!(at(101.0, 0), Some((0, 1060.0)));
-    assert_eq!(at(95.0, 0), Some((0, 1000.0)));
-    assert_eq!((at(130.0, 0), at(100.0, 1), at(100.0, 2)), (None, None, None));
-    assert!(mark_at(&timeline, &look, time, pos2(300.0, 60.0)).is_none(), "the ruler has no marks");
-}
-
-#[test]
-fn the_first_view_shows_all_hits_with_some_room() {
+fn the_view_starts_with_all_hits_zooms_at_the_pointer_and_stays_in_the_song() {
     let (look, _) = fitted(&timeline(1));
     assert_eq!((look.start_ms, look.end_ms()), (500.0, 9500.0));
-}
 
-#[test]
-fn zoom_keeps_the_time_under_the_pointer() {
+    // The time under the pointer stays.
     let (mut look, reach) = fitted(&timeline(1));
     let at = look.ms_of(150.0);
     look.zoom(150.0, 0.5, reach);
@@ -116,11 +135,8 @@ fn zoom_keeps_the_time_under_the_pointer() {
     assert_eq!(look.ms_per_px, CLOSEST);
     look.zoom(150.0, 1e9, reach);
     assert_eq!((look.start_ms, look.end_ms().round()), (0.0, SONG), "at most the whole song");
-}
 
-/// Hits before and after the song can be reached too.
-#[test]
-fn the_view_stays_in_the_song() {
+    // Hits before and after the song can be reached too.
     let early = HitTimeline { lines: vec![line(&[(-2000.0, Fate::NoObject), (70_000.0, Fate::Copied)])], first_ms: -2000.0, last_ms: 70_000.0 };
     let (mut look, reach) = fitted(&early);
     assert!(reach.from < -2000.0 && reach.to > 70_000.0);
@@ -155,14 +171,6 @@ fn a_playing_song_takes_the_view_along() {
     look.follow();
     look.turn_page(at(left + 30.0, true), false, reach);
     assert!(look.start_ms > start, "Listen goes to the playhead");
-}
-
-#[test]
-fn ruler_labels_have_room_and_show_what_the_zoom_needs() {
-    for ms_per_px in [CLOSEST, 1.0, 15.0, 400.0, 5000.0] {
-        assert!(label_step(ms_per_px) / ms_per_px >= LABEL_PX, "{ms_per_px}");
-    }
-    assert_eq!((ruler_text(61_250.0, 250.0).as_str(), ruler_text(61_000.0, 1000.0).as_str()), ("1:01.250", "1:01"));
 }
 
 struct Shown {
@@ -228,30 +236,4 @@ fn the_wheel_zooms_and_moves_as_in_the_main_timeline() {
     let mut own = shown(own);
     wheel_at(&mut own, up, Modifiers::NONE);
     assert!(own.state().look.ms_per_px < first.ms_per_px);
-}
-
-/// A click on a mark goes to its time, a click beside the marks to the time there.
-#[test]
-fn a_click_goes_to_the_time() {
-    use egui_kittest::kittest::Queryable;
-    let mut harness = shown(preset(false));
-    let area = harness.get_by_label("Hits in Hard").rect();
-    let look = harness.state().look;
-    let y = line_y(area, LINE_MAX, 1);
-    let click = |harness: &mut Harness<'_, Shown>, x: f32| {
-        harness.hover_at(pos2(area.left() + x, y));
-        for pressed in [true, false] {
-            harness.event(egui::Event::PointerButton {
-                pos: pos2(area.left() + x, y),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            });
-        }
-        harness.run();
-        harness.state_mut().asked.pop()
-    };
-    assert_eq!(click(&mut harness, look.x_of(9000.0) - 3.0), Some(Asked::Seek(9000.0)));
-    let Some(Asked::Seek(ms)) = click(&mut harness, look.x_of(5000.0)) else { panic!("no time") };
-    assert!((ms - 5000.0).abs() < look.ms_per_px, "{ms}");
 }

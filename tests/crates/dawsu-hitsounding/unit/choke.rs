@@ -49,7 +49,8 @@ fn unsorted_overlaps_choose_first_strictly_later_trigger_and_stable_tie() {
 }
 
 #[test]
-fn one_pedal_stops_multiple_samples_and_multiple_rows_of_the_same_sample() {
+fn one_pedal_stops_every_row_that_plays_an_open_sound() {
+    // Several samples, and two rows of one sample.
     let mut hits = empty();
     let alias = file("alias");
     let pedal = file("pedal.wav");
@@ -60,10 +61,8 @@ fn one_pedal_stops_multiple_samples_and_multiple_rows_of_the_same_sample() {
     let cuts = index_for(&hits, &draft);
     assert_eq!(cuts.len(), 3);
     assert!(cuts.values().all(|cut| cut.after_ms == 5. && cut.trigger == pedal));
-}
 
-#[test]
-fn draft_resolves_target_aliases_but_matches_trigger_slots_exactly() {
+    // A row stops by the file it plays; the pedal counts by its own slot.
     let mut hits = empty();
     let slot = |n| test_hits::std(SampleSet::Normal, Hitsound::Clap, n);
     let open = file("Open.wav");

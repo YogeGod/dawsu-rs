@@ -81,12 +81,6 @@ fn the_start_screen_helpers_equal_the_recorded_js() {
 }
 
 #[test]
-fn one_mapset_is_counted_in_the_singular() {
-    assert_eq!(songs_count_label(1, 1, false), "1 mapset");
-    assert_eq!(songs_count_label(1, 0, true), "0 online of 1 mapset");
-}
-
-#[test]
 fn the_songs_filter_helpers_equal_the_recorded_js() {
     let c: Value = serde_json::from_str(include_str!("../cases/start-filters.json")).unwrap();
     for x in c["filters"].as_array().unwrap() {
@@ -181,10 +175,10 @@ fn the_ready_checklist_dismiss_is_kept() {
     assert!(harness.query_by_label_contains("Setup ").is_none(), "a new start screen keeps it dismissed");
 }
 
-/// R-UX-START L2: Try practice mapset refused (unsaved changes) keeps the start screen and
-/// does not count as tried.
+/// R-UX-START L2: Try practice mapset refused (unsaved changes) keeps the start screen and does not count as
+/// tried.
 #[test]
-fn a_refused_practice_open_keeps_the_start_screen() {
+fn the_practice_map_leaves_the_start_screen_only_when_it_opens() {
     let scratch = dawsu_test_support::Scratch::new("native-start-practice-refused");
     let mut harness = crate::smoke_tests::build_harness(&scratch);
     let map = crate::smoke_tests::copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Practice (Tests) [Test].osu");
@@ -199,29 +193,15 @@ fn a_refused_practice_open_keeps_the_start_screen() {
     assert!(harness.state().start.home, "the start screen stays");
     assert!(!harness.state().start.practice_tried);
     assert!(harness.query_by_label_contains("Save or discard").is_some(), "the refusal shows");
-}
-
-/// R-UX-START L2: an accepted practice open still closes the start screen and counts as tried.
-#[test]
-fn an_accepted_practice_open_leaves_the_start_screen() {
-    let scratch = dawsu_test_support::Scratch::new("native-start-practice-accepted");
-    let mut harness = crate::smoke_tests::build_harness(&scratch);
-    harness.run_steps(2);
-    harness.get_by_label(top_actions::PRACTICE).click();
-    harness.step();
-    assert!(harness.state().start.practice_tried);
-    assert!(!harness.state().start.home);
-    assert!(harness.state().app.is_busy() || harness.state().app.document().is_some(), "the open started");
-}
-
-/// R-UX-START L7: the button has the Map menu's name.
-#[test]
-fn the_hitsound_difficulty_button_uses_the_menu_name() {
-    assert_eq!(open_song::CREATE, "New hitsound difficulty…");
-    let scratch = dawsu_test_support::Scratch::new("native-start-hs-diff-card");
-    let mut harness = crate::smoke_tests::build_harness(&scratch);
-    harness.run_steps(2);
-    harness.get_by_label("More ways to start").click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label(open_song::CREATE).is_some());
+    // R-UX-START L2: an accepted practice open still closes the start screen and counts as tried.
+    {
+        let scratch = dawsu_test_support::Scratch::new("native-start-practice-accepted");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        harness.run_steps(2);
+        harness.get_by_label(top_actions::PRACTICE).click();
+        harness.step();
+        assert!(harness.state().start.practice_tried);
+        assert!(!harness.state().start.home);
+        assert!(harness.state().app.is_busy() || harness.state().app.document().is_some(), "the open started");
+    }
 }

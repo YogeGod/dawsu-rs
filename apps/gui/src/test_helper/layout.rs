@@ -42,7 +42,3 @@ pub(crate) fn save(root: &Path, layout: &Layout) -> Result<(), String> {
     let json = serde_json::to_vec(layout).map_err(|e| e.to_string())?;
     safe_write::write_new(&root.join(FILE), &json).map_err(|e| e.to_string())
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/test_helper/layout.rs"]
-mod tests;

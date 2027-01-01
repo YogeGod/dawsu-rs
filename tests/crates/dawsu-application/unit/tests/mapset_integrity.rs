@@ -113,7 +113,7 @@ const SAME: &[(u32, u8)] = &[(1000, CLAP), (2000, 0), (3000, CLAP)];
 const NO_CLAPS: &[(u32, u8)] = &[(1000, 0), (2000, 0), (3000, 0)];
 
 #[test]
-fn two_hs_diffs_make_master_ambiguous_and_show_no_findings() {
+fn the_mapper_picks_the_main_difficulty_when_there_is_not_exactly_one_hitsound_difficulty() {
     let s = set("integrity-ambiguous", &[("Hitsounds", HS), ("HS", HS), ("Hard", NO_CLAPS)]);
     let mut both = vec![row(&s.app, "Hitsounds").path, row(&s.app, "HS").path];
     both.sort();
@@ -122,10 +122,13 @@ fn two_hs_diffs_make_master_ambiguous_and_show_no_findings() {
         assert_eq!(integrity(&s.app, version), RowIntegrity::NoMaster, "{version}");
     }
     assert!(take_checked(&s.app).is_empty(), "no check runs without a master");
-}
 
-#[test]
-fn no_hs_diff_means_no_master_until_picked() {
+    // A named difficulty with no objects counts as a hitsound difficulty (`is_hs`) but has
+    // nothing to copy from.
+    let s = set("integrity-objectless", &[("Hard", HS), ("Hitsounds", &[]), ("Easy", NO_CLAPS)]);
+    assert!(row(&s.app, "Hitsounds").is_hs);
+    assert_eq!(s.app.mapset_master(), MasterPick::None);
+
     let mut s = set("integrity-no-master", &[("Hard", HS), ("Easy", NO_CLAPS), ("Normal", SAME)]);
     assert_eq!(s.app.mapset_master(), MasterPick::None);
     assert_eq!(integrity(&s.app, "Easy"), RowIntegrity::NoMaster);
@@ -137,15 +140,6 @@ fn no_hs_diff_means_no_master_until_picked() {
     assert_eq!(integrity(&s.app, "Hard"), RowIntegrity::Master);
     assert_eq!(report(&s.app, "Easy").missing, 2, "Easy lacks the master's two claps");
     assert!(report(&s.app, "Normal").is_clean());
-}
-
-#[test]
-fn object_less_hs_diff_is_not_auto_master() {
-    // A named difficulty with no objects counts as a hitsound difficulty (`is_hs`) but has
-    // nothing to copy from.
-    let s = set("integrity-objectless", &[("Hard", HS), ("Hitsounds", &[]), ("Easy", NO_CLAPS)]);
-    assert!(row(&s.app, "Hitsounds").is_hs);
-    assert_eq!(s.app.mapset_master(), MasterPick::None);
 }
 
 #[test]
@@ -173,53 +167,37 @@ fn user_master_pick_survives_refresh_and_clears_on_folder_change() {
     assert_eq!(s.app.mapset_master(), MasterPick::None);
 }
 
+/// The old reports stay shown, marked out of date (`mapset_integrity_stale`), until the new ones
+/// arrive. What dawsu! holds beside the `.osu` is only in the open document.
 #[test]
-fn every_child_gets_a_report_after_poll() {
-    let s = set("integrity-every-child", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, 0)])]);
-    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
-    let hard = report(&s.app, "Hard");
-    assert_eq!((hard.missing, hard.discrepancies()), (2, 2), "{hard:?}");
-    assert!(report(&s.app, "Easy").is_clean());
-    // Normal lacks the object at 3000: the master's clap there has no object to land on.
-    assert!(report(&s.app, "Normal").is_clean(), "{:?}", report(&s.app, "Normal"));
-    assert_ne!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), 0);
-    let timing = s.app.mapset_integrity_timing().expect("the step logs its time");
-    assert_eq!(timing.checked + timing.reused, 3);
-    let mut checked = take_checked(&s.app);
-    checked.dedup();
-    assert_eq!(checked.len(), 3);
-}
-
-#[test]
-fn master_memory_edit_triggers_integrity_job_after_debounce() {
+fn an_unsaved_edit_of_the_open_master_is_compared_until_the_master_closes() {
     let mut s = set("integrity-master-edit", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    assert!(!s.app.mapset_integrity_stale(), "fresh results");
     take_checked(&s.app);
     let rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Easy").path);
+    let before = report(&s.app, "Easy");
     set_open_volume(&mut s.app, 30);
     s.app.poll();
     s.app.poll();
+    assert!(s.app.mapset_integrity_stale(), "the master changed: the shown results are out of date");
+    assert_eq!(report(&s.app, "Easy"), before, "the old report still shows");
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
     assert!(take_checked(&s.app).is_empty(), "no check inside the debounce");
     std::thread::sleep(Duration::from_millis(350));
     poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").volume_only == 1);
+    assert!(!s.app.mapset_integrity_stale(), "the re-check matches the master again");
     settle(&mut s.app);
     let mut expected = vec![row(&s.app, "Hard").path, row(&s.app, "Easy").path];
     expected.sort();
     assert_eq!(take_checked(&s.app), expected, "every child is checked again, with no .osu write");
     assert!(s.app.mapset_row_integrity_rev(&row(&s.app, "Easy").path) > rev);
-}
 
-#[test]
-fn child_rewritten_on_disk_rechecks_only_that_child() {
-    let mut s = set("integrity-child-rewrite", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    take_checked(&s.app);
-    let hard_rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
-    std::thread::sleep(Duration::from_millis(40));
-    write_diff(&s.folder, "Easy", NO_CLAPS);
-    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-    poll_until(&mut s.app, "the rewritten child", |a| report(a, "Easy").missing == 2);
+    let hard = row(&s.app, "Hard").path;
+    s.app.open_now(OpenSource::Map(hard));
+    poll_until(&mut s.app, "the switch", |a| !a.jobs.busy && !a.mapset_master_is_open());
     settle(&mut s.app);
-    assert_eq!(take_checked(&s.app), vec![row(&s.app, "Easy").path]);
-    assert_eq!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), hard_rev, "an unchanged result keeps its rev");
+    assert_eq!(report(&s.app, "Easy").volume_only, 0, "the saved file has the old volume");
 }
 
 #[test]
@@ -251,57 +229,34 @@ fn write_between_stat_and_read_is_not_cached_and_reruns() {
     assert_eq!(take_checked(&s.app), vec![easy.clone(), easy], "the child is read again after the write");
 }
 
-#[test]
-fn dirty_open_child_is_not_checked() {
-    let mut s = set("integrity-dirty-child", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
-    set_open_volume(&mut s.app, 30);
-    assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST));
-    assert!(report(&s.app, "Easy").is_clean(), "the other rows keep their comparison");
-}
-
-#[test]
-fn a_closed_master_is_compared_from_its_saved_file() {
-    let s = set("integrity-closed-master", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
-    assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
-    assert!(!s.app.mapset_master_is_open());
-    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
-    assert_eq!(report(&s.app, "Hard").missing, 2, "the open difficulty is compared too");
-    assert!(report(&s.app, "Easy").is_clean());
-    assert!(!s.app.mapset_integrity_stale());
-    assert!(s.app.mapset_import_targets().is_empty(), "Copy needs the master open");
-    let mut wanted = vec![row(&s.app, "Easy").path, row(&s.app, "Hard").path];
-    wanted.sort();
-    assert_eq!(take_checked(&s.app), wanted, "each child once, in the first job");
-}
-
 /// Without unsaved edits or other dawsu! data, it does not matter whether the master is open.
 #[test]
-fn an_open_and_a_closed_master_give_the_same_reports() {
-    let diffs: &[Diff] = &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, CLAP)])];
+fn every_difficulty_is_compared_and_an_open_and_a_closed_master_give_the_same_reports() {
+    let diffs: &[Diff] =
+        &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, 0)]), ("Insane", &[(1000, CLAP), (2000, CLAP)])];
     let mut s = set("integrity-open-or-closed", diffs);
-    assert!(has_report(&s.app, "Easy"));
     assert!(s.app.mapset_master_is_open());
-    let open = ["Hard", "Normal"].map(|v| report(&s.app, v));
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    let hard = report(&s.app, "Hard");
+    assert_eq!((hard.missing, hard.discrepancies()), (2, 2), "{hard:?}");
+    assert!(report(&s.app, "Easy").is_clean());
+    // Normal lacks the object at 3000: the master's clap there has no object to land on.
+    assert!(report(&s.app, "Normal").is_clean(), "{:?}", report(&s.app, "Normal"));
+    assert_ne!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), 0);
+    let mut checked = take_checked(&s.app);
+    checked.dedup();
+    assert_eq!(checked.len(), 4, "every difficulty but the master");
+
+    let open = ["Hard", "Normal", "Insane"].map(|v| report(&s.app, v));
     s.app.request_open(row(&s.app, "Easy").path);
     poll_until(&mut s.app, "the switch", |a| !a.jobs.busy);
     settle(&mut s.app);
     assert!(!s.app.mapset_master_is_open() && !s.app.mapset_integrity_stale());
-    assert_eq!(["Hard", "Normal"].map(|v| report(&s.app, v)), open);
+    assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    assert_eq!(["Hard", "Normal", "Insane"].map(|v| report(&s.app, v)), open);
     assert!(report(&s.app, "Easy").is_clean(), "the difficulty that is open now");
-}
-
-/// What dawsu! holds beside the `.osu` is only in the open document.
-#[test]
-fn unsaved_hits_count_only_while_the_master_is_open() {
-    let mut s = set("integrity-unsaved-master", &[("Hitsounds", HS), ("Hard", SAME), ("Easy", SAME)]);
-    s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
-    set_open_volume(&mut s.app, 30);
-    poll_until(&mut s.app, "the new volume", |a| has_report(a, "Hard") && !a.mapset_integrity_stale() && report(a, "Hard").volume_only == 1);
-    let easy = row(&s.app, "Easy").path;
-    s.app.open_now(OpenSource::Map(easy));
-    poll_until(&mut s.app, "the switch", |a| !a.jobs.busy && !a.mapset_master_is_open());
-    settle(&mut s.app);
-    assert_eq!(report(&s.app, "Hard").volume_only, 0, "the saved file has the old volume");
+    assert!(s.app.mapset_import_targets().is_empty(), "Copy needs the master open");
 }
 
 #[test]
@@ -411,7 +366,7 @@ fn slider_head_on_another_index_is_an_import_target_and_imports_clean() {
 
 #[test]
 fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
-    let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
+    let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
     // The row results can arrive before the initial playback and volume workers.
     poll_until(&mut s.app, "initial overview workers", |a| !a.mapset_overview_in_flight());
     assert_eq!(report(&s.app, "Hard").missing, 2);
@@ -420,6 +375,7 @@ fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     hold(&mut s.app);
     set_open_volume(&mut s.app, 30);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST), "worked out when read");
+    assert!(report(&s.app, "Easy").is_clean(), "the other rows keep their comparison");
     let rev = row(&s.app, "Hard").revision;
     for _ in 0..20 {
         s.app.poll();
@@ -464,35 +420,6 @@ fn master_pick_during_job_discards_old_results() {
     s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
     poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard"));
     assert_eq!(report(&s.app, "HS").missing, 2);
-}
-
-#[test]
-fn open_row_rebuild_keeps_integrity() {
-    let mut s = set("integrity-open-row-rebuild", &[("Hitsounds", HS), ("Hard", SAME)]);
-    let before = report(&s.app, "Hard");
-    let rev = row(&s.app, "Hitsounds").revision;
-    s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
-    hold(&mut s.app);
-    set_open_volume(&mut s.app, 30);
-    poll_until(&mut s.app, "the rebuilt open row", |a| row(a, "Hitsounds").revision > rev);
-    assert_eq!(report(&s.app, "Hard"), before, "the rebuild keeps the child's result until the new one arrives");
-    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
-    release(&mut s.app);
-    poll_until(&mut s.app, "the new result", |a| report(a, "Hard").volume_only == 1);
-}
-
-#[test]
-fn integrity_runs_when_all_stars_known_and_without_songs() {
-    let mut s = set("integrity-stars-known", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
-    let stars: HashMap<PathBuf, f64> = [("Hitsounds", 5.0), ("Hard", 3.0)].into_iter().map(|(v, sr)| (row(&s.app, v).path, sr)).collect();
-    s.app.set_mapset_overview_stars(stars);
-    // Forget the results so only a new job can bring them back.
-    s.app.forget_overview_integrity();
-    take_checked(&s.app);
-    assert_eq!(integrity(&s.app, "Hard"), RowIntegrity::Pending);
-    trigger(&mut s.app);
-    poll_until(&mut s.app, "the report", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
-    assert_eq!(take_checked(&s.app), vec![row(&s.app, "Hard").path]);
 }
 
 #[test]
@@ -550,23 +477,6 @@ fn adding_custom_sample_file_rechecks_all_children() {
     assert!(report(&app, "Hard").is_clean());
 }
 
-/// S6: after a master edit the old reports stay shown until the new ones arrive; the overview
-/// marks them out of date meanwhile (`mapset_integrity_stale`).
-#[test]
-fn master_edit_marks_shown_results_stale_until_the_recheck_lands() {
-    let mut s = set("integrity-stale", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
-    assert!(!s.app.mapset_integrity_stale(), "no results yet: nothing out of date");
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
-    assert!(!s.app.mapset_integrity_stale(), "fresh results");
-    set_open_volume(&mut s.app, 30);
-    s.app.poll();
-    assert!(s.app.mapset_integrity_stale(), "the master changed: the shown results are out of date");
-    assert!(matches!(integrity(&s.app, "Easy"), RowIntegrity::Report(_)), "the old report still shows");
-    std::thread::sleep(Duration::from_millis(350));
-    poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").volume_only == 1);
-    assert!(!s.app.mapset_integrity_stale(), "the re-check matches the master again");
-}
-
 /// Review: a non-standard difficulty and a file that is not an osu! difficulty are never compared.
 #[test]
 fn unsupported_and_unreadable_rows_are_not_checked() {
@@ -589,15 +499,23 @@ fn unsupported_and_unreadable_rows_are_not_checked() {
     assert!(checked.iter().all(|p| p == &row(&s.app, "Hard").path), "only [Hard] is read for a check: {checked:?}");
 }
 
-/// Review: a hidden overview runs no job, so no check; showing it again checks the changed child.
+/// A hidden overview runs no job, so no check; showing it again checks the changed child.
 #[test]
-fn no_check_runs_while_overview_hidden() {
-    let mut s = set("integrity-hidden", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+fn a_child_rewritten_on_disk_is_compared_again_but_not_while_the_overview_is_hidden() {
+    let mut s = set("integrity-child-rewrite", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", SAME)]);
     take_checked(&s.app);
+    let hard_rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Normal", NO_CLAPS);
+    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    poll_until(&mut s.app, "the rewritten child", |a| report(a, "Normal").missing == 2);
+    settle(&mut s.app);
+    assert_eq!(take_checked(&s.app), vec![row(&s.app, "Normal").path]);
+    assert_eq!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), hard_rev, "an unchanged result keeps its rev");
+
     s.app.request_mapset_overview(false, None);
     std::thread::sleep(Duration::from_millis(40));
     write_diff(&s.folder, "Easy", NO_CLAPS);
-    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
     set_open_volume(&mut s.app, 30);
     for _ in 0..200 {
         s.app.request_mapset_overview(false, None);

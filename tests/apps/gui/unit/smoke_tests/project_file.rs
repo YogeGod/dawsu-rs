@@ -72,23 +72,7 @@ fn reopen(scratch: &Scratch, target: PathBuf) -> (Harness<'static, Native>, bool
 }
 
 #[test]
-fn the_title_names_the_project_and_marks_unsaved_work() {
-    let scratch = Scratch::new("kittest-project-title");
-    let (_, hard) = copy_synthetic_multi_diff(&scratch);
-    let mut plain = build_harness(&scratch);
-    open_copied_map(&mut plain, hard);
-    assert_eq!(title(&plain.state().app), "dawsu!");
-    drop(plain);
-
-    let (mut harness, _) = with_project(&scratch);
-    assert_eq!(title(&harness.state().app), "Journey.dawsuhs - dawsu!");
-    bookmark(&mut harness.state_mut().app);
-    step_until(&mut harness, WAIT, |n| n.app.project_unsaved());
-    assert_eq!(title(&harness.state().app), "Journey.dawsuhs • - dawsu!");
-}
-
-#[test]
-fn recent_lists_the_project_and_one_click_opens_it() {
+fn a_project_opens_with_one_click_in_recent_and_when_its_file_is_dropped() {
     let scratch = Scratch::new("kittest-project-recent");
     let (mut harness, target) = with_project(&scratch);
     // A worker looks whether the file is there; until then the row takes no click.
@@ -114,6 +98,9 @@ fn recent_lists_the_project_and_one_click_opens_it() {
     click(&mut later);
     step_until(&mut later, WAIT, |n| !n.app.is_busy() && n.app.project_file().is_some());
     assert_eq!(later.state().app.project_file(), Some(target.as_path()));
+
+    let project = scratch.path("Thrash.DAWSUHS");
+    assert_eq!(crate::resolve_dropped_path(&[scratch.path("notes.txt"), project.clone()]), Some(project), "dropped with another file");
 }
 
 /// The question about unsaved work can stand for long: the project still takes the list's place.
@@ -180,43 +167,33 @@ fn a_change_during_the_save_gets_the_question_at_a_close() {
 }
 
 #[test]
-fn a_close_with_unsaved_project_work_asks_and_quitting_drops_it() {
-    let scratch = Scratch::new("kittest-project-close-asks");
-    let (mut harness, target) = with_project(&scratch);
-    // Right after the change, before the check on the worker has seen it.
-    bookmark(&mut harness.state_mut().app);
-    close_window(&mut harness);
-    assert!(harness.state().closing.asking && !harness.state().closing.allowed);
-    assert!(harness.query_by_label_contains("Save or discard your changes to Journey.dawsuhs").is_some());
-    shoot(&mut harness, "project-close-question");
-    harness.get_by_label("Quit without saving").click();
-    step_until(&mut harness, WAIT, |n| n.closing.allowed);
-    drop(harness);
-    let (harness, asks) = reopen(&scratch, target);
-    assert!(!asks, "dropped work is not offered");
-    assert_eq!(marks(&harness), 0);
-}
-
-#[test]
-fn a_close_that_saves_writes_the_project_first() {
-    let scratch = Scratch::new("kittest-project-close-saves");
-    let (mut harness, target) = with_project(&scratch);
-    bookmark(&mut harness.state_mut().app);
-    close_window(&mut harness);
-    harness.get_by_label("Save").click();
-    step_until(&mut harness, WAIT, |n| n.closing.allowed);
-    drop(harness);
-    let (harness, asks) = reopen(&scratch, target);
-    assert!(!asks);
-    assert_eq!(marks(&harness), 1);
+fn a_close_with_unsaved_project_work_asks_and_then_saves_or_drops_it() {
+    for (answer, bookmarks) in [("Quit without saving", 0), ("Save", 1)] {
+        let scratch = Scratch::new("kittest-project-close-asks");
+        let (mut harness, target) = with_project(&scratch);
+        // Right after the change, before the check on the worker has seen it.
+        bookmark(&mut harness.state_mut().app);
+        close_window(&mut harness);
+        assert!(harness.state().closing.asking && !harness.state().closing.allowed);
+        assert!(harness.query_by_label_contains("Save or discard your changes to Journey.dawsuhs").is_some());
+        shoot(&mut harness, "project-close-question");
+        harness.get_by_label(answer).click();
+        step_until(&mut harness, WAIT, |n| n.closing.allowed);
+        drop(harness);
+        let (harness, asks) = reopen(&scratch, target);
+        assert!(!asks, "{answer}: saved and dropped work is not offered");
+        assert_eq!(marks(&harness), bookmarks, "{answer}");
+    }
 }
 
 #[test]
 fn work_that_was_never_saved_is_offered_with_a_question() {
     let scratch = Scratch::new("kittest-project-question");
     let (mut harness, target) = with_project(&scratch);
+    assert_eq!(title(&harness.state().app), "Journey.dawsuhs - dawsu!");
     bookmark(&mut harness.state_mut().app);
     step_until(&mut harness, WAIT, |n| n.app.project_unsaved());
+    assert_eq!(title(&harness.state().app), "Journey.dawsuhs • - dawsu!", "the title marks unsaved work");
     harness.state_mut().app.save_session().unwrap();
     // The window is gone without a close.
     drop(harness);
@@ -289,11 +266,4 @@ fn opening_a_difficulty_from_overview_waits_for_the_unsaved_work_question() {
     step_until(&mut harness, WAIT, |n| n.app.has_dirty_keysounds() && !n.app.is_busy());
     harness.run_steps(3);
     assert_eq!(harness.state().overview.screen, crate::overview_screen::Screen::Editor);
-}
-
-#[test]
-fn a_dropped_project_file_opens() {
-    let scratch = Scratch::new("kittest-project-drop");
-    let project = scratch.path("Thrash.DAWSUHS");
-    assert_eq!(crate::resolve_dropped_path(&[scratch.path("notes.txt"), project.clone()]), Some(project));
 }

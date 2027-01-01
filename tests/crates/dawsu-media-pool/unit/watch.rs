@@ -7,18 +7,6 @@ fn settle_ms() {
     std::thread::sleep(Duration::from_millis(40));
 }
 
-#[test]
-fn a_new_file_in_a_subfolder_changes_the_fingerprint() {
-    let scratch = Scratch::new("media-watch-fp");
-    let root = scratch.path("lib");
-    std::fs::create_dir_all(root.join("kicks/deep")).unwrap();
-    let before = folder_fingerprint(&root, 100);
-    settle_ms();
-    std::fs::write(root.join("kicks/deep/new.wav"), b"x").unwrap();
-    assert_ne!(folder_fingerprint(&root, 100), before);
-    assert_eq!(folder_fingerprint(&root, 100), folder_fingerprint(&root, 100), "stable while nothing changes");
-}
-
 /// Takes exactly one reading: one due poll starts the worker, then polls at the same instant
 /// (not due again) until its result is consumed. Returns what the consuming poll reported.
 fn poll_until_read(watch: &mut FolderWatch, root: &std::path::Path, now: &mut Instant) -> bool {
@@ -35,7 +23,7 @@ fn poll_until_read(watch: &mut FolderWatch, root: &std::path::Path, now: &mut In
 }
 
 #[test]
-fn a_panicking_reading_never_wedges_the_watch() {
+fn a_new_sample_is_noticed_once_and_a_failed_look_does_not_stop_the_watch() {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -47,10 +35,17 @@ fn a_panicking_reading_never_wedges_the_watch() {
         panic!("reading failed");
     });
     assert!(!flag.load(Ordering::Acquire), "in_flight must clear so the next poll reads again");
-}
 
-#[test]
-fn a_change_counts_once_two_readings_agree() {
+    // A file in a folder inside a folder.
+    let scratch = Scratch::new("media-watch-fp");
+    let root = scratch.path("lib");
+    std::fs::create_dir_all(root.join("kicks/deep")).unwrap();
+    let before = folder_fingerprint(&root, 100);
+    settle_ms();
+    std::fs::write(root.join("kicks/deep/new.wav"), b"x").unwrap();
+    assert_ne!(folder_fingerprint(&root, 100), before);
+    assert_eq!(folder_fingerprint(&root, 100), folder_fingerprint(&root, 100), "stable while nothing changes");
+
     let scratch = Scratch::new("media-watch-poll");
     let root = scratch.path("lib");
     std::fs::create_dir_all(root.join("snares")).unwrap();

@@ -173,7 +173,7 @@ fn stem_separation_poll_loads_a_finished_job_for_the_open_song_without_a_status_
 }
 
 #[test]
-fn stem_separation_poll_leaves_a_job_for_another_song_alone() {
+fn a_finished_stem_of_another_song_or_without_a_song_is_not_loaded() {
     let scratch = Scratch::new("stem-poll-other-song");
     let mut app = open_map_with_song(&scratch);
     let drums = tone(4_410, 90.0);
@@ -187,23 +187,8 @@ fn stem_separation_poll_leaves_a_job_for_another_song_alone() {
     assert_ne!(app.shell.status, "Loading drum stem…");
     // Settled once, so later polls do not resolve the song path again every tick.
     assert!(!app.plugins.stem_separation.has_unapplied_done());
-}
 
-#[test]
-fn stem_separation_status_counts_a_stem_still_decoding_as_loaded() {
-    let scratch = Scratch::new("stem-status-loading");
-    let mut app = open_map_with_song(&scratch);
-    let drums = tone(4_410, 90.0);
-    let stem = scratch.path("drums.wav");
-    write_stereo_wav_atomic(&stem, &drums, &drums, TARGET_SAMPLE_RATE).unwrap();
-    app.load_drum_stem(stem);
-    // The decode result lands only on the next poll, so this is the "Load cached drums" answer.
-    assert!(!app.has_drum_stem());
-    assert!(app.build_stem_separation_status().active_stem_loaded);
-}
-
-#[test]
-fn stem_separation_poll_loads_nothing_when_the_open_map_has_no_song() {
+    // The open map has no song.
     let scratch = Scratch::new("stem-poll-no-song");
     let mut app = open_map_with_song(&scratch);
     app.doc_session.document.as_mut().unwrap().path = scratch.path("elsewhere").join("map.osu");

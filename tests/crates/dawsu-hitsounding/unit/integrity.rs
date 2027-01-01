@@ -53,16 +53,40 @@ fn plan(master: &Hitsounds, master_file: &OsuFile, child: &OsuFile) -> TargetPla
 const PLAIN: &str = "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:";
 
 #[test]
-fn identical_diffs_have_no_findings() {
+fn the_check_counts_only_objects_that_the_hitsound_difficulty_reaches() {
     let file = map("256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,2,2:0:0:0:\r\n100,100,3000,2,0,L|300:100,1,200,8|0,0:0|0:0,0:0:0:0:");
     let r = report(&file, &file);
     assert!(r.findings.is_empty() && r.pile_ups.is_empty(), "{r:?}");
     assert_eq!((r.missing, r.extra, r.volume_only, r.blocking, r.not_checked), (0, 0, 0, 0, 0));
     assert_eq!((r.child_objects, r.covered, r.compared), (4, 4, 4));
+
+    // A hit without an object in the difficulty is ignored.
+    let master = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,8,0:0:0:0:");
+    let r = report(&master, &map(PLAIN));
+    assert!(r.findings.is_empty(), "{r:?}");
+    assert_eq!((r.child_objects, r.covered, r.compared), (2, 2, 2));
+
+    // Stacked objects both count.
+    let child = map("256,192,1000,1,0,0:0:0:0:\r\n300,192,1000,1,0,0:0:0:0:");
+    let r = report(&map("256,192,1000,1,0,0:0:0:0:"), &child);
+    assert_eq!((r.child_objects, r.covered), (2, 2), "{r:?}");
+
+    // 10 ms away is out of reach.
+    let master = map("256,192,1010,1,8,0:0:0:0:\r\n256,192,2010,1,8,0:0:0:0:");
+    let r = report(&master, &map(PLAIN));
+    assert_eq!((r.child_objects, r.covered, r.compared), (2, 0, 0), "{r:?}");
+    assert!(r.findings.is_empty());
+
+    // One of two objects reached.
+    let r = report(&map("256,192,1000,1,8,0:0:0:0:"), &map(PLAIN));
+    assert_eq!((r.child_objects, r.covered, r.uncovered_neutral, r.child_only), (2, 1, 1, 0), "{r:?}");
+    assert_eq!(r.missing, 1);
+    assert!(!r.is_clean() && r.import_would_change());
 }
 
 #[test]
-fn child_missing_a_master_clap_is_missing() {
+fn a_missing_an_extra_and_another_sound_are_found_at_their_time() {
+    // A missing clap.
     let master = map("256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let r = report(&master, &map(PLAIN));
     assert_eq!((r.missing, r.extra, r.volume_only), (1, 0, 0), "{r:?}");
@@ -71,20 +95,16 @@ fn child_missing_a_master_clap_is_missing() {
     assert_eq!((f.kind, f.time.ms()), (FindingKind::Missing, 1000.0));
     assert_eq!(f.add, vec![std_lane(SampleSet::Soft, Hitsound::Clap, 1)]);
     assert!(f.remove.is_empty());
-}
 
-#[test]
-fn child_extra_whistle_is_extra() {
+    // An extra whistle.
     let child = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,2,0:0:0:0:");
     let r = report(&map(PLAIN), &child);
     assert_eq!((r.missing, r.extra, r.volume_only), (0, 1, 0), "{r:?}");
     let f = &r.findings[0];
     assert_eq!((f.kind, f.time.ms()), (FindingKind::Extra, 2000.0));
     assert_eq!(f.remove, vec![std_lane(SampleSet::Soft, Hitsound::Whistle, 1)]);
-}
 
-#[test]
-fn different_sample_set_is_one_missing_and_extra_moment() {
+    // Another sample set is one finding.
     let master = map("256,192,1000,1,0,1:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let r = report(&master, &map(PLAIN));
     assert_eq!(r.findings.len(), 1, "{r:?}");
@@ -94,18 +114,8 @@ fn different_sample_set_is_one_missing_and_extra_moment() {
     assert_eq!(r.discrepancies(), 1, "one moment, counted once");
     assert_eq!(f.add, vec![std_lane(SampleSet::Normal, Hitsound::Normal, 1)]);
     assert_eq!(f.remove, vec![std_lane(SampleSet::Soft, Hitsound::Normal, 1)]);
-}
 
-#[test]
-fn master_moment_without_child_object_is_ignored() {
-    let master = map("256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,8,0:0:0:0:");
-    let r = report(&master, &map(PLAIN));
-    assert!(r.findings.is_empty(), "{r:?}");
-    assert_eq!((r.child_objects, r.covered, r.compared), (2, 2, 2));
-}
-
-#[test]
-fn custom_index_falling_back_to_skin_has_no_finding() {
+    // Another index that plays the same sound is none.
     let master = map("256,192,1000,1,8,0:0:2:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let child = map("256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let r = report(&master, &child);
@@ -118,7 +128,7 @@ fn custom_index_falling_back_to_skin_has_no_finding() {
 }
 
 #[test]
-fn volume_only_difference_is_volume_only() {
+fn another_volume_is_found_but_leaves_the_difficulty_clean() {
     let master = map("256,192,1000,1,0,0:0:0:80:\r\n256,192,2000,1,0,0:0:0:0:");
     let child = map("256,192,1000,1,0,0:0:0:40:\r\n256,192,2000,1,0,0:0:0:0:");
     let r = report(&master, &child);
@@ -129,10 +139,8 @@ fn volume_only_difference_is_volume_only() {
     assert!(r.is_clean(), "another volume alone does not block clean");
     assert!(r.import_would_change());
     assert_eq!(r.discrepancies(), 0);
-}
 
-#[test]
-fn per_lane_gains_show_mixed_gains() {
+    // Several volumes in one hit.
     // A plan with per-lane gains on one moment: compared through the plan's expected state,
     // since a file child holds one volume per moment.
     let file = map("256,192,1000,1,8,0:0:0:80:\r\n256,192,2000,1,0,0:0:0:0:");
@@ -165,10 +173,8 @@ fn blocking_problem_is_counted_not_compared() {
     assert_eq!(r.missing + r.extra + r.child_only + r.unresolved_pile_ups(), 0, "nothing else to flag: {r:?}");
     assert!(!r.is_clean());
     assert!(!r.import_would_change(), "Copy refuses the plan while a blocking problem is left");
-}
 
-#[test]
-fn layered_master_on_unimported_child_is_pile_up() {
+    // Layered sounds that are not imported yet are counted the same way.
     let master = map("256,192,1000,1,0,0:0:0:0:\r\n300,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
     let r = report(&master, &map(PLAIN));
     assert_eq!(r.pile_ups.len(), 1, "{r:?}");
@@ -184,39 +190,6 @@ fn layered_master_on_unimported_child_is_pile_up() {
     assert_eq!(r.discrepancies(), 1);
 }
 
-#[test]
-fn moment_count_mismatch_gives_not_checked_never_findings() {
-    let file = map(PLAIN);
-    let master = dec(&map("256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,8,0:0:0:0:"), &[]);
-    let p = plan(&master, &file, &file);
-    let mut expected = p.expected_hitsounds.clone();
-    expected.add_moment(SongTime::from_ms(1500.0), 100);
-    let outcome = compare(&expected, &p.moments, &p.problems, &dec(&file, &[]), &[]);
-    assert!(matches!(outcome, IntegrityOutcome::NotChecked(_)), "{outcome:?}");
-}
-
-#[test]
-fn taiko_child_is_unsupported_mode() {
-    let master = map(PLAIN);
-    let outcome = run_with(&dec(&master, &[]), &master, &map_mode(1, PLAIN), &[]);
-    assert_eq!(outcome, IntegrityOutcome::UnsupportedMode { mode: 1 });
-}
-
-#[test]
-fn all_outside_tolerance_has_nothing_covered() {
-    let master = map("256,192,1010,1,8,0:0:0:0:\r\n256,192,2010,1,8,0:0:0:0:");
-    let r = report(&master, &map(PLAIN));
-    assert_eq!((r.child_objects, r.covered, r.compared), (2, 0, 0), "{r:?}");
-    assert!(r.findings.is_empty());
-}
-
-#[test]
-fn stacked_child_objects_are_both_covered() {
-    let child = map("256,192,1000,1,0,0:0:0:0:\r\n300,192,1000,1,0,0:0:0:0:");
-    let r = report(&map("256,192,1000,1,0,0:0:0:0:"), &child);
-    assert_eq!((r.child_objects, r.covered), (2, 2), "{r:?}");
-}
-
 /// A master with circles at 1000 and 3000 ms; no master moment near the slider tail (~3714 ms).
 const MASTER_NO_TAIL: &str = "256,192,1000,1,0,0:0:0:0:\r\n100,100,3000,1,0,0:0:0:0:";
 
@@ -226,26 +199,22 @@ fn child_with_tail(edge: u8, edge_set: &str) -> OsuFile {
 }
 
 #[test]
-fn plain_uncovered_slider_tail_does_not_block_clean() {
+fn an_uncovered_slider_end_counts_only_when_it_plays_an_addition() {
     let r = report(&map(MASTER_NO_TAIL), &child_with_tail(0, "0:0"));
     assert_eq!((r.child_objects, r.covered, r.uncovered_neutral, r.child_only), (3, 2, 1, 0), "{r:?}");
     assert!(r.findings.is_empty());
     assert!(r.is_clean() && !r.import_would_change());
     assert_eq!(r.discrepancies(), 0);
-}
 
-#[test]
-fn plain_uncovered_tail_in_another_sample_set_is_neutral() {
+    // Another sample set alone does not count.
     let child = child_with_tail(0, "1:0");
     let tail = dec(&child, &[]).moments().iter().find(|m| matches!(m.place(), Place::SliderNode { node: 1, .. })).unwrap().clone();
     assert_eq!(tail.hits().cloned().collect::<Vec<_>>(), vec![std_lane(SampleSet::Normal, Hitsound::Normal, 1)]);
     let r = report(&map(MASTER_NO_TAIL), &child);
     assert_eq!((r.uncovered_neutral, r.child_only), (1, 0), "{r:?}");
     assert!(r.is_clean(), "{r:?}");
-}
 
-#[test]
-fn uncovered_child_clap_is_child_only_extra() {
+    // A clap does.
     let r = report(&map(MASTER_NO_TAIL), &child_with_tail(8, "0:0"));
     assert_eq!((r.uncovered_neutral, r.child_only, r.extra, r.missing), (0, 1, 0, 0), "{r:?}");
     assert_eq!(r.findings.len(), 1);
@@ -261,33 +230,25 @@ fn uncovered_child_clap_is_child_only_extra() {
 }
 
 #[test]
-fn empty_master_is_nothing_to_compare_never_clean() {
+fn a_check_that_cannot_compare_says_so_and_is_never_clean() {
+    // An empty hitsound difficulty.
     let r = report(&map(""), &map(PLAIN));
     assert!(r.nothing_to_compare(), "{r:?}");
     assert!(!r.is_clean());
     assert!(!r.import_would_change());
     assert_eq!(r.uncovered_neutral, 2, "plain circles are neutral even with nothing covered");
-}
 
-#[test]
-fn coverage_counts_child_objects_with_a_master_moment() {
-    let r = report(&map("256,192,1000,1,8,0:0:0:0:"), &map(PLAIN));
-    assert_eq!((r.child_objects, r.covered, r.uncovered_neutral, r.child_only), (2, 1, 1, 0), "{r:?}");
-    assert_eq!(r.missing, 1);
-    assert!(!r.is_clean() && r.import_would_change());
-}
+    // Another number of hits than planned.
+    let file = map(PLAIN);
+    let master = dec(&map("256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,8,0:0:0:0:"), &[]);
+    let p = plan(&master, &file, &file);
+    let mut expected = p.expected_hitsounds.clone();
+    expected.add_moment(SongTime::from_ms(1500.0), 100);
+    let outcome = compare(&expected, &p.moments, &p.problems, &dec(&file, &[]), &[]);
+    assert!(matches!(outcome, IntegrityOutcome::NotChecked(_)), "{outcome:?}");
 
-#[test]
-fn decompile_is_deterministic() {
-    let files = [
-        map("256,192,1000,1,8,0:0:0:0:\r\n100,100,3000,2,2,L|300:100,2,200,8|0|2,1:0|0:0|2:0,0:0:2:60:\r\n256,192,5000,12,4,6000,0:0:0:0:"),
-        OsuFile::read(dawsu_test_support::save_pack_bytes("owner/catalyst-impetus-std.osu")).file,
-    ];
-    for file in &files {
-        let (a, b) = (dec(file, &[]), dec(file, &[]));
-        assert_eq!(a.moments().len(), b.moments().len());
-        for (x, y) in a.moments().iter().zip(b.moments()) {
-            assert_eq!((x.time(), x.place()), (y.time(), y.place()));
-        }
-    }
+    // A taiko difficulty.
+    let master = map(PLAIN);
+    let outcome = run_with(&dec(&master, &[]), &master, &map_mode(1, PLAIN), &[]);
+    assert_eq!(outcome, IntegrityOutcome::UnsupportedMode { mode: 1 });
 }

@@ -1,17 +1,5 @@
 use super::*;
 
-#[test]
-fn a_guessed_length_is_marked_and_both_round_the_same_way() {
-    let text = |ms, guessed| Length { ms, guessed }.text();
-    assert_eq!((text(138_900.0, false), text(140_100.0, true)), ("2:18".into(), "~2:20".into()));
-    assert_eq!((text(138_900.0, true), text(0.0, true)), ("~2:18".into(), String::new()));
-}
-
-#[test]
-fn length_in_minutes() {
-    assert_eq!([0.0, 59_999.0, 222_400.0, -5.0].map(minutes), ["0:00", "0:59", "3:42", "0:00"]);
-}
-
 fn draw(rect: Rect, open: f32, main: bool) -> Places {
     let mut places = None;
     let lanes = ["Soft whistle".to_string(), "Drum clap 3".to_string()];

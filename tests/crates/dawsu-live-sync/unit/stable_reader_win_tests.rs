@@ -14,7 +14,7 @@ fn restart_latency_confirms_at_first_poll_after_pause_threshold() {
 }
 
 #[test]
-fn read_bytes_rejects_addresses_outside_wow64() {
+fn memory_of_osu_is_read_only_in_its_range_and_with_the_sizes_windows_uses() {
     // The current-process pseudo-handle lets a missing guard read real local data.
     let mut dst = [0; 4];
     assert_eq!(read_bytes(-1, 0xffff, &mut dst), 0);
@@ -27,16 +27,10 @@ fn read_bytes_rejects_addresses_outside_wow64() {
         assert_eq!(read_bytes(-1, addr, &mut dst), 0);
     }
     assert_eq!(dst, [0; 4]);
-}
 
-#[test]
-fn memory_basic_information_matches_win32_abi_size() {
     let expected = if cfg!(target_pointer_width = "64") { 48 } else { 28 };
     assert_eq!(core::mem::size_of::<MemoryBasicInformation>(), expected);
-}
 
-#[test]
-fn process_entry_32w_matches_win32_abi_size() {
     let expected = if cfg!(target_pointer_width = "64") { 568 } else { 556 };
     assert_eq!(core::mem::size_of::<ProcessEntry32W>(), expected);
 }

@@ -81,7 +81,7 @@ fn perform(h: &mut Harness<'_, crate::Native>, label: &str) {
     h.run_steps(2);
 }
 #[test]
-fn mapper_29_assign_keys() {
+fn keys_strum_and_styles_reach_the_selected_notes() {
     let s = Scratch::new("mapper-29");
     let mut harness = setup(&s, 29);
     perform(&mut harness, "Assign keys");
@@ -89,9 +89,7 @@ fn mapper_29_assign_keys() {
     assert_eq!(groups.len(), 2);
     assert!(groups.iter().all(|g| g["notes"].as_array().unwrap().len() == 2));
     crate::smoke_tests::project_file::shoot(&mut harness, "mapper-29");
-}
-#[test]
-fn mapper_30_keep_strum() {
+
     let s = Scratch::new("mapper-30");
     let mut harness = setup(&s, 30);
     perform(&mut harness, "Keep strum");
@@ -100,9 +98,7 @@ fn mapper_30_keep_strum() {
     super::step_until(&mut harness, std::time::Duration::from_secs(5), |s| !s.roll.performance.peaks.is_empty() || s.app.error().is_some());
     assert!(harness.state().roll.performance.peaks.iter().any(|&p| p > 0.01));
     crate::smoke_tests::project_file::shoot(&mut harness, "mapper-30");
-}
-#[test]
-fn mapper_32_paint_styles() {
+
     let s = Scratch::new("mapper-32");
     let mut harness = setup(&s, 32);
     perform(&mut harness, "Pizzicato");
@@ -111,7 +107,6 @@ fn mapper_32_paint_styles() {
     assert_eq!(span["end_ms"], 2200.);
     crate::smoke_tests::project_file::shoot(&mut harness, "mapper-32");
 }
-
 #[test]
 fn mapper_29_reset_only_the_selected_older_chord() {
     let s = Scratch::new("mapper-29-reset");

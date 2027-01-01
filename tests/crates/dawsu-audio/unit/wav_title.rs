@@ -7,7 +7,7 @@ fn wav(samples: usize) -> Vec<u8> {
 }
 
 #[test]
-fn a_title_comes_back_and_the_audio_stays_the_same() {
+fn a_title_comes_back_and_a_broken_or_foreign_file_gives_none() {
     let scratch = Scratch::new("wav-title");
     let path = scratch.path("drum-hitnormal.wav");
     let plain = wav(500);
@@ -21,10 +21,7 @@ fn a_title_comes_back_and_the_audio_stays_the_same() {
         let (a, b) = (crate::decode_bytes(plain.clone(), Some("wav")).unwrap(), crate::decode_bytes(titled, Some("wav")).unwrap());
         assert_eq!(a.samples, b.samples, "{title}");
     }
-}
 
-#[test]
-fn titles_from_other_programs_and_broken_files_give_none() {
     let scratch = Scratch::new("wav-title-none");
     let path = scratch.path("a.wav");
     let mut titled = wav(10);

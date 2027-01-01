@@ -13,7 +13,7 @@ fn preset(samples: &str) -> String {
 }
 
 #[test]
-fn every_built_in_pack_preset_reads_with_a_unique_id_and_file_name() {
+fn every_built_in_pack_is_readable_names_its_authors_and_only_files_it_ships() {
     let presets = built_in_pack_presets();
     assert_eq!(presets.len(), BUILT_IN_PACK_PRESETS.len());
     let mut ids = HashSet::new();
@@ -21,22 +21,8 @@ fn every_built_in_pack_preset_reads_with_a_unique_id_and_file_name() {
         assert_eq!(*file, format!("{}.json", p.id), "a pack preset file is named after its id");
         assert!(ids.insert(p.id.clone()), "{} twice", p.id);
     }
-}
 
-#[test]
-fn every_pack_drum_map_is_the_text_dawsu_writes_for_its_preset() {
-    for ((file, text), p) in BUILT_IN_PACK_DRUM_MAPS.iter().zip(built_in_pack_presets()) {
-        assert_eq!(*file, p.drum_map, "{}: drum maps are listed in the presets' order", p.id);
-        assert!(!text.contains('\r'), "{file}: LF line endings");
-        let map = read_dawsudrum(text).unwrap_or_else(|e| panic!("{file}: {e}"));
-        assert_eq!(format!("{}.dawsudrum", map.name), *file, "a drum map file is named after its map");
-        assert!(map.audio.is_empty(), "{file}: pack drum maps carry no audio");
-        assert_eq!(p.drum_map_text().unwrap(), *text, "{file}: regenerate it from {}.json", p.id);
-    }
-}
-
-#[test]
-fn credits_name_every_pack_its_authors_source_and_licence() {
+    // Authors, source and licence are in CREDITS.md.
     for p in built_in_pack_presets() {
         assert!(CREDITS.contains(&format!("## {}", p.name)), "CREDITS.md has no section for {}", p.name);
         for a in &p.authors {
@@ -44,6 +30,18 @@ fn credits_name_every_pack_its_authors_source_and_licence() {
         }
         assert!(CREDITS.contains(&p.source), "CREDITS.md has no source link for {}", p.name);
         assert!(CREDITS.contains(p.license.trim()), "CREDITS.md does not give the licence of {}", p.name);
+    }
+
+    // The file list of `hitsounding_starter_pack.zip` (March 2020), without `.wav`.
+    let top = ["all purpose clap", "cymbal_a", "cymbal_b", "cymbal_c", "kick_a", "kick_b", "kick_c", "snare_a", "snare_b", "snare_c"];
+    let useful_defaults = ["drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle"];
+    for id in ["lasse-technique-1", "lasse-technique-2"] {
+        let p = built_in_pack_presets().into_iter().find(|p| p.id == id).unwrap();
+        for file in p.samples.iter().map(|s| s.file.as_deref().unwrap()) {
+            let name = file.strip_suffix(".wav").unwrap();
+            let shipped = name.strip_prefix("useful defaults/").map_or(top.contains(&name), |name| useful_defaults.contains(&name));
+            assert!(shipped, "{id}: {file}");
+        }
     }
 }
 
@@ -91,10 +89,8 @@ fn a_preset_with_a_bad_slot_duplicate_slot_or_escaping_file_is_refused() {
     assert!(read_pack_preset(&preset("")).unwrap_err().contains("at least one sample"));
     assert!(read_pack_preset(&preset(ok).replace("\"format\":1", "\"format\":2")).unwrap_err().contains("format 2"));
     assert!(read_pack_preset(&preset(ok).replace("\"layout\"", "\"extra\":1,\"layout\"")).is_err(), "unknown fields are refused");
-}
 
-#[test]
-fn numbered_and_slider_slots_are_osu_sample_names() {
+    // Numbered slots and slider sounds are osu!'s names, too.
     for slot in ["soft-hitclap", "drum-hitnormal2", "normal-slidertick", "soft-sliderslide3", "drum-sliderwhistle"] {
         assert!(is_slot(slot), "{slot}");
     }
@@ -104,7 +100,7 @@ fn numbered_and_slider_slots_are_osu_sample_names() {
 }
 
 #[test]
-fn the_drum_map_names_each_slot_once_with_fixed_ids() {
+fn a_pack_drum_map_names_each_slot_once_and_is_the_one_that_ships() {
     let p = read_pack_preset(&preset(
         r#"{"file":"Kick.wav","role":"Kick","slot":"drum-hitnormal","midi_note":36},{"file":"Melody.wav","role":"Melody","slot":"soft-hitwhistle"},{"file":"Tick.wav","role":"Slider tick","slot":"soft-slidertick"}"#,
     ))
@@ -119,20 +115,15 @@ fn the_drum_map_names_each_slot_once_with_fixed_ids() {
     assert_eq!(p.drum_map(), map, "the same preset gives the same ids");
     assert_ne!(map.rows[0].id, map.rows[1].id);
     read_dawsudrum(&p.drum_map_text().unwrap()).unwrap();
-}
 
-#[test]
-fn both_lasse_presets_name_only_files_in_his_starter_pack_as_he_ships_it() {
-    // The file list of `hitsounding_starter_pack.zip` (March 2020), without `.wav`.
-    let top = ["all purpose clap", "cymbal_a", "cymbal_b", "cymbal_c", "kick_a", "kick_b", "kick_c", "snare_a", "snare_b", "snare_c"];
-    let useful_defaults = ["drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle"];
-    for id in ["lasse-technique-1", "lasse-technique-2"] {
-        let p = built_in_pack_presets().into_iter().find(|p| p.id == id).unwrap();
-        for file in p.samples.iter().map(|s| s.file.as_deref().unwrap()) {
-            let name = file.strip_suffix(".wav").unwrap();
-            let shipped = name.strip_prefix("useful defaults/").map_or(top.contains(&name), |name| useful_defaults.contains(&name));
-            assert!(shipped, "{id}: {file}");
-        }
+    // The drum maps of the built-in packs.
+    for ((file, text), p) in BUILT_IN_PACK_DRUM_MAPS.iter().zip(built_in_pack_presets()) {
+        assert_eq!(*file, p.drum_map, "{}: drum maps are listed in the presets' order", p.id);
+        assert!(!text.contains('\r'), "{file}: LF line endings");
+        let map = read_dawsudrum(text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(format!("{}.dawsudrum", map.name), *file, "a drum map file is named after its map");
+        assert!(map.audio.is_empty(), "{file}: pack drum maps carry no audio");
+        assert_eq!(p.drum_map_text().unwrap(), *text, "{file}: regenerate it from {}.json", p.id);
     }
 }
 

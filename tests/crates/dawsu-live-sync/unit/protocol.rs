@@ -37,7 +37,7 @@ fn parses_tosu_v2_editor_object_state() {
 }
 
 #[test]
-fn parses_tosu_v2_integer_state_and_lazer_rejection() {
+fn tosu_tells_stable_from_lazer_and_the_time_also_before_the_song_starts() {
     let int_state = r#"{ "client": "stable", "state": 1, "beatmap": { "time": { "live": 1000 } } }"#;
     let snap = parse_v2_json(int_state).unwrap();
     assert_eq!(snap.client, TosuClientKind::Stable);
@@ -52,10 +52,7 @@ fn parses_tosu_v2_integer_state_and_lazer_rejection() {
     let snap_lazer = parse_v2_json(lazer_state).unwrap();
     assert_eq!(snap_lazer.client, TosuClientKind::Lazer);
     assert!(snap_lazer.in_editor);
-}
 
-#[test]
-fn parses_precise_json_including_negative_lead_in() {
     assert_eq!(parse_precise_json(r#"{"currentTime": 12345.25}"#).unwrap(), 12345.25);
     assert_eq!(parse_precise_json(r#"{"currentTime": -1500}"#).unwrap(), -1500.0);
     assert!(matches!(parse_precise_json(r#"{"other": 1}"#), Err(ProtocolError::MissingField("currentTime"))));

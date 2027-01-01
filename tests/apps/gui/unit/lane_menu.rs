@@ -77,22 +77,22 @@ fn the_menu_has_tauri_s_ten_items_in_order() {
 }
 
 #[test]
-fn the_kit_piece_items_show_only_in_the_drums_view() {
-    let lanes = sample();
-    let shown = |drum_view, picked_drums| items(&lanes, 0, &Ctx { drum_view, picked_drums, ..Default::default() });
-    assert!(shown(false, 3).iter().all(|(item, _)| !matches!(item, Item::OneLane | Item::MainSound | Item::TakeOut)));
-    assert!(shown(true, 2).contains(&(Item::OneLane, true)) && shown(true, 1).contains(&(Item::OneLane, false)));
-    assert!(shown(true, 2).contains(&(Item::TakeOut, false)), "an ordinary drum is in no group");
-}
-
-#[test]
-fn a_main_lane_moves_past_the_next_family_and_never_across_a_folder() {
+fn a_lane_moves_within_its_folder_and_never_into_another() {
     let lanes = sample();
     assert_eq!(adjacent_for_move(&lanes, 0, -1, false), None, "first in its folder");
     assert_eq!(adjacent_for_move(&lanes, 0, 1, false), Some(2), "past its own layer to b");
     assert_eq!(adjacent_for_move(&lanes, 2, 1, false), None, "the next row is the drum folder");
     assert_eq!(adjacent_for_move(&lanes, 1, -1, false), None, "a layer keeps its place");
     assert_eq!(adjacent_for_move(&lanes, 2, -1, true), None, "not in the Drums view");
+
+    // Files without a folder.
+    let rows = vec![row(0, "c", Some("drum"), false), row(1, "kick.wav", None, false), row(2, "snare.wav", None, false)];
+    let header = vec![HeaderRow::Folder { group: "drum".into(), count: 1 }, HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2)];
+    let lanes = Lanes { rows, header, ..Default::default() };
+    assert_eq!(adjacent_for_move(&lanes, 1, -1, false), None, "cannot cross from loose files into drum folder");
+    assert_eq!(adjacent_for_move(&lanes, 1, 1, false), Some(2));
+    assert_eq!(adjacent_for_move(&lanes, 2, -1, false), Some(1));
+    assert_eq!(adjacent_for_move(&lanes, 2, 1, false), None);
 }
 
 #[test]
@@ -114,15 +114,13 @@ fn the_rules_follow_the_lane_the_selection_and_busy() {
     let on = enabled(&locked, 0, ctx);
     assert!(!on.contains(&Item::Delete) && !on.contains(&Item::ReplaceSample) && !on.contains(&Item::Clone));
     assert!(on.contains(&Item::AddLane));
-}
 
-#[test]
-fn a_move_rewrites_the_whole_saved_order_and_keeps_hidden_keys() {
-    let saved = ["a", "b", "c"].map(String::from);
-    let old = ["x", "a", "b", "c"].map(String::from);
-    assert_eq!(move_group_order(&saved, &old, &["a".into()], "b", 1).unwrap(), ["b", "a", "c", "x"]);
-    assert_eq!(move_group_order(&saved, &old, &["c".into()], "b", -1).unwrap(), ["a", "c", "b", "x"]);
-    assert_eq!(move_group_order(&saved, &[], &["a".into()], "zz", 1), None);
+    // The items for the parts of a kit.
+    let lanes = sample();
+    let shown = |drum_view, picked_drums| items(&lanes, 0, &Ctx { drum_view, picked_drums, ..Default::default() });
+    assert!(shown(false, 3).iter().all(|(item, _)| !matches!(item, Item::OneLane | Item::MainSound | Item::TakeOut)));
+    assert!(shown(true, 2).contains(&(Item::OneLane, true)) && shown(true, 1).contains(&(Item::OneLane, false)));
+    assert!(shown(true, 2).contains(&(Item::TakeOut, false)), "an ordinary drum is in no group");
 }
 
 #[test]
@@ -132,17 +130,6 @@ fn a_rename_is_trimmed_capped_and_cleared_back_to_the_sample_name() {
     assert_eq!(lane_name("soft-hitclap", "soft-hitclap"), None);
     assert_eq!(lane_name("a\u{7}b", "x"), Some("ab".into()));
     assert_eq!(lane_name(&"é".repeat(130), "x").unwrap().chars().count(), 120);
-}
-
-#[test]
-fn adjacent_for_move_allows_loose_files_and_blocks_crossing_from_folder() {
-    let rows = vec![row(0, "c", Some("drum"), false), row(1, "kick.wav", None, false), row(2, "snare.wav", None, false)];
-    let header = vec![HeaderRow::Folder { group: "drum".into(), count: 1 }, HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2)];
-    let lanes = Lanes { rows, header, ..Default::default() };
-    assert_eq!(adjacent_for_move(&lanes, 1, -1, false), None, "cannot cross from loose files into drum folder");
-    assert_eq!(adjacent_for_move(&lanes, 1, 1, false), Some(2));
-    assert_eq!(adjacent_for_move(&lanes, 2, -1, false), Some(1));
-    assert_eq!(adjacent_for_move(&lanes, 2, 1, false), None);
 }
 
 #[test]
@@ -307,4 +294,11 @@ fn move_group_order_reorders_contiguous_and_non_contiguous_blocks() {
     // Target inside moving set or empty moving set is rejected.
     assert_eq!(move_group_order(&saved, &old, &s(&["a", "b"]), "a", 1), None);
     assert_eq!(move_group_order(&saved, &old, &[], "d", 1), None);
+
+    // One lane, with a hidden one in the saved order.
+    let saved = ["a", "b", "c"].map(String::from);
+    let old = ["x", "a", "b", "c"].map(String::from);
+    assert_eq!(move_group_order(&saved, &old, &["a".into()], "b", 1).unwrap(), ["b", "a", "c", "x"]);
+    assert_eq!(move_group_order(&saved, &old, &["c".into()], "b", -1).unwrap(), ["a", "c", "b", "x"]);
+    assert_eq!(move_group_order(&saved, &[], &["a".into()], "zz", 1), None);
 }

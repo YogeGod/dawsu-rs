@@ -40,7 +40,7 @@ fn skips_nested_binaries_inside_vst3_bundles() {
 }
 
 #[test]
-fn parses_instrument_and_fx_scan_lines() {
+fn a_scan_names_instruments_and_effects_and_tells_a_broken_plugin() {
     let path = Path::new("/plugins/Multi.vst3");
     let stdout = "\
 CLASS\t0123456789ABCDEF0123456789ABCDEF\tVital\tVital Audio\tInstrument|Synth\r\n\
@@ -66,10 +66,7 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
     // The scan cache keeps every field.
     let cached = serde_json::to_string(&plugins).unwrap();
     assert_eq!(serde_json::from_str::<Vec<Vst3PluginInfo>>(&cached).unwrap(), plugins);
-}
 
-#[test]
-fn reports_error_and_malformed_scan_lines() {
     let path = Path::new("/plugins/Broken.vst3");
     let err = parse_scan_output(path, "ERROR\tFailed to load module\n").unwrap_err();
     assert_eq!(err, ScanError::HostReported("Failed to load module".to_string()));

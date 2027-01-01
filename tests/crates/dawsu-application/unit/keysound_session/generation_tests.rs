@@ -12,20 +12,6 @@ fn generation_fixture(name: &str) -> (Scratch, PathBuf, Application) {
     (scratch, folder, app)
 }
 
-fn start_generation(name: &str) -> (Scratch, PathBuf, Application) {
-    let (scratch, folder, mut app) = generation_fixture(name);
-    app.spawn_keysounds_bounce(json!({}), false).unwrap();
-    (scratch, folder, app)
-}
-
-#[test]
-fn generation_worker_finishes_without_ui_poll() {
-    let (_scratch, folder, app) = start_generation("generation-independent");
-    let done = app.jobs.async_jobs.keysounds_bounce.as_ref().unwrap().recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
-    assert!(matches!(done, crate::async_jobs::KeysoundsBounceWorkerDone::Generated(_)));
-    assert!(folder.join("Artist - Song (Mapper) [Keysounds].osu").exists());
-}
-
 #[test]
 fn generation_clears_a_marker_that_an_earlier_write_left() {
     let (_scratch, folder, mut app) = generation_fixture("generation-cut-off");
@@ -36,18 +22,27 @@ fn generation_clears_a_marker_that_an_earlier_write_left() {
     app.spawn_keysounds_bounce(json!({}), false).unwrap();
     let done = app.jobs.async_jobs.keysounds_bounce.as_ref().unwrap().recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
     assert!(matches!(done, crate::async_jobs::KeysoundsBounceWorkerDone::Generated(_)));
+    assert!(folder.join("Artist - Song (Mapper) [Keysounds].osu").exists());
     assert!(crate::original_snapshot::lock(&data, &folder).is_ok());
 }
 
 #[test]
-fn generation_blocks_close_and_competing_writers_until_polled() {
-    let (_scratch, _folder, mut app) = start_generation("generation-busy");
+fn generation_blocks_closing_and_never_runs_beside_another_writer() {
+    let (_scratch, _folder, mut app) = generation_fixture("generation-busy");
+    app.spawn_keysounds_bounce(json!({}), false).unwrap();
     assert!(app.is_busy());
     app.close_document_nonblocking();
     app.close_document();
     assert!(app.document().is_some());
     assert!(app.spawn_keysounds_bounce(json!({}), false).is_err());
     keysounds_bounced(&mut app).unwrap();
+
+    let (_scratch, _folder, mut app) = generation_fixture("generation-owner");
+    let (_send, receive) = std::sync::mpsc::channel();
+    app.jobs.async_jobs.shared_base_apply_all = Some(receive);
+    app.keysound.bounce_cancel.cancel();
+    assert!(app.spawn_keysounds_bounce(json!({}), false).is_err());
+    assert!(app.keysound.bounce_cancel.is_cancelled());
 }
 
 #[test]
@@ -70,27 +65,6 @@ fn generation_stale_or_cancelled_while_locked_publishes_nothing() {
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
     }
-}
-
-#[test]
-fn generation_refuses_shared_base_apply_in_flight_without_resetting_cancel() {
-    let (_scratch, _folder, mut app) = generation_fixture("generation-owner");
-    let (_send, receive) = std::sync::mpsc::channel();
-    app.jobs.async_jobs.shared_base_apply_all = Some(receive);
-    app.keysound.bounce_cancel.cancel();
-    assert!(app.spawn_keysounds_bounce(json!({}), false).is_err());
-    assert!(app.keysound.bounce_cancel.is_cancelled());
-}
-
-#[test]
-fn generation_rolls_back_if_recording_fails() {
-    let (_scratch, folder, mut app) = generation_fixture("generation-record");
-    let lock = crate::original_snapshot::writer(&app.shell.data_root, &folder).unwrap();
-    fs::write(crate::original_snapshot::snapshot_dir(&app.shell.data_root, &folder).join("created.json"), b"broken").unwrap();
-    drop(lock);
-    assert!(bounce_keysounds(&mut app, json!({"kind":"generate_keysounds"})).is_err());
-    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
-    assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
 }
 
 use crate::{export_manifest, original_snapshot};
@@ -116,7 +90,9 @@ fn publisher_keysounds_reconciles_ghost_and_restores_ledger_absence_on_failure()
             assert!(result.unwrap_err().contains("EOF"));
             assert_eq!(std::fs::read(path).unwrap(), before);
             assert!(!folder.join(name).exists());
+            assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
             assert!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap().is_none());
+            assert!(ledger.entries().unwrap().is_empty());
         } else {
             result.unwrap();
             wait(&mut app);

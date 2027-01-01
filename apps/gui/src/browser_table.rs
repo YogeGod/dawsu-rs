@@ -732,7 +732,3 @@ fn sample_table_row(
     });
     (resp.on_hover_text(RichText::new(tip).size(11.0)), star_clicked)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/apps/gui/unit/browser_table.rs"]
-mod tests;

@@ -1,7 +1,8 @@
 use super::*;
 
 #[test]
-fn pitch_parser_round_trips_all_128_yamaha_cubase_midi_notes() {
+fn a_typed_note_is_read_as_cubase_writes_it_and_a_wrong_one_says_why() {
+    use crate::drum_setup_table::note_input_error;
     for note in 0..=127u8 {
         let label = format_pitch_short(Some(note));
         assert_eq!(parse_midi_note_input(&label), Some(note), "note {note} -> {label}");
@@ -16,6 +17,14 @@ fn pitch_parser_round_trips_all_128_yamaha_cubase_midi_notes() {
     assert_eq!(parse_midi_note_input("128"), None);
     assert_eq!(parse_midi_note_input("-1"), None);
     assert_eq!(parse_midi_note_input("H3"), None);
+
+    // UX review L5: a typed note that does not parse is named, not dropped without a word.
+    assert_eq!(note_input_error("C1"), None);
+    assert_eq!(note_input_error(" 36 "), None);
+    assert_eq!(note_input_error(""), None);
+    assert_eq!(note_input_error("—"), None);
+    assert_eq!(note_input_error("H3").as_deref(), Some("\"H3\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1."));
+    assert!(note_input_error("128").is_some());
 }
 
 #[test]
@@ -93,36 +102,7 @@ fn kittest_drum_map_setup_save_includes_preset_samples() {
     assert!(harness.state().app.error().is_none());
 }
 
-/// UX review L5: a typed note that does not parse is named, not dropped without a word.
-#[test]
-fn a_note_that_does_not_parse_says_why() {
-    use crate::drum_setup_table::note_input_error;
-    assert_eq!(note_input_error("C1"), None);
-    assert_eq!(note_input_error(" 36 "), None);
-    assert_eq!(note_input_error(""), None);
-    assert_eq!(note_input_error("—"), None);
-    assert_eq!(note_input_error("H3").as_deref(), Some("\"H3\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1."));
-    assert!(note_input_error("128").is_some());
-}
-
 type Harness = egui_kittest::Harness<'static, crate::Native>;
-
-/// UX review L5: Rename is on the instrument name's right-click menu too.
-#[test]
-fn kittest_rename_from_the_right_click_menu() {
-    use dawsu_test_support::Scratch;
-    use egui_kittest::kittest::Queryable;
-
-    let scratch = Scratch::new("kittest-drum-map-rename-menu");
-    let mut harness = open_setup(&scratch, "dawsu! - Rename Menu (Tests) [Test].osu");
-    let row = harness.state().drum_view.as_ref().unwrap().rows[0].clone();
-    harness.query_all_by_label(&row.name).last().expect("the row's name").click_secondary();
-    harness.run_steps(2);
-    harness.get_by_label("Rename").click();
-    harness.run_steps(2);
-    let renaming = harness.state().drum_ui.setup_ui.rename_row.clone();
-    assert_eq!(renaming.map(|(index, _)| index), Some(row.index), "Rename opens the name field");
-}
 
 /// Opens a copied map with Drum Map Setup open and its first jobs settled.
 fn open_setup(scratch: &dawsu_test_support::Scratch, file_name: &str) -> Harness {
@@ -147,7 +127,6 @@ fn kittest_removing_a_custom_drum_map_asks_first() {
     use crate::smoke_tests::settle_jobs;
     use dawsu_test_support::Scratch;
     use egui_kittest::kittest::Queryable;
-
     let scratch = Scratch::new("kittest-drum-map-remove-asks");
     let mut harness = open_setup(&scratch, "dawsu! - Remove Asks (Tests) [Test].osu");
     harness.get_by_label("+ New Map").click();
@@ -172,6 +151,15 @@ fn kittest_removing_a_custom_drum_map_asks_first() {
     harness.run_steps(3);
     assert_eq!(custom_map_count(&harness), 0, "Yes, remove removes the map");
     assert!(harness.state().app.error().is_none());
+
+    // UX review L5: Rename is on the instrument name's right-click menu too.
+    let row = harness.state().drum_view.as_ref().unwrap().rows[0].clone();
+    harness.query_all_by_label(&row.name).last().expect("the row's name").click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Rename").click();
+    harness.run_steps(2);
+    let renaming = harness.state().drum_ui.setup_ui.rename_row.clone();
+    assert_eq!(renaming.map(|(index, _)| index), Some(row.index), "Rename opens the name field");
 }
 
 /// UX review M3: "Auto-detect now" and switching "Auto-detect on open" on replace the drum rows
