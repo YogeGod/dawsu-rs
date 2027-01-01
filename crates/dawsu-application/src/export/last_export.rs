@@ -11,6 +11,7 @@ use crate::original_snapshot::recovery_set::optional;
 use crate::output::{SkippedTarget, difficulty_label};
 use crate::project::path_digest;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
+use dawsu_hitsounding::copy::CopyMode;
 use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
 use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
@@ -153,23 +154,27 @@ pub(super) struct Own {
     pub(super) unknown: Vec<(PathBuf, usize)>,
     /// The targets that `options.own.skip_unknown` took out.
     pub(super) skipped: Vec<SkippedTarget>,
-    /// Export of a cycle range: what the record of each target says about the rest of the song.
+    /// Export of a cycle range, or without hitsounds: what the record of each target says about the rest.
     pub(super) outside: Vec<(PathBuf, Outside)>,
+    /// The `unknown` targets where objects without a hit keep their sounds, with the sounds they have.
+    pub(super) kept_unmatched: Vec<(PathBuf, OsuFile, OwnChanges)>,
 }
 
-/// The mapper's own hitsounds outside the cycle range that Export writes.
+/// The mapper's own hitsounds that Export does not write: outside its cycle range, or all of them.
 pub(super) enum Outside {
     /// They stay in the record, and so does where its hits came from.
     Known(OwnChanges, Option<MadeFrom>),
-    /// No Export is known for the rest of the song, so this one writes no record that says there is.
+    /// No Export is known for the rest, so this one writes no record that says there is.
     Unknown,
 }
 
 /// Reads what the mapper changed in each target since the last Export into it, and applies the
 /// choices in `options.own`.
 pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Result<Own, String> {
-    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new(), outside: Vec::new() };
+    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new(), outside: Vec::new(), kept_unmatched: Vec::new() };
     let mut targets = Vec::new();
+    // Then the sounds in the target are still the ones from before.
+    let no_hitsounds = !options.copy.copy_hitsounds;
     for target in std::mem::take(&mut options.targets) {
         if cancel() {
             return Err("Export preview cancelled.".into());
@@ -196,7 +201,9 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         let mut outside = Outside::Unknown;
         let mut changes = match since {
             Since::Changes(changes) => {
-                let (inside, rest) = in_range(changes);
+                let sounds = no_hitsounds.then(|| changes.clone().without_volumes());
+                let (inside, mut rest) = in_range(changes);
+                rest.merge_outside(sounds.unwrap_or_default());
                 outside = Outside::Known(rest, record.as_deref().and_then(from_of));
                 inside
             }
@@ -211,7 +218,18 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
                 if !all.is_empty() {
                     own.unknown.push((path.clone(), all.objects()));
                 }
-                if options.own.keep_all.contains(&target) { all } else { OwnChanges::default() }
+                let whole = options.copy.range.is_none();
+                if options.own.keep_all.contains(&target) {
+                    if no_hitsounds && whole {
+                        outside = Outside::Known(all.clone().without_volumes(), None);
+                    }
+                    all
+                } else {
+                    if options.copy.mode == CopyMode::OverwriteOnlyDefined && !no_hitsounds && whole {
+                        own.kept_unmatched.push((path.clone(), now.clone(), all));
+                    }
+                    OwnChanges::default()
+                }
             }
         };
         if options.own.drop_all.contains(&target) {
@@ -220,7 +238,7 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         if let Some(keys) = options.own.drop.get(&target) {
             changes.forget(&now, keys);
         }
-        if options.copy.range.is_some() {
+        if options.copy.range.is_some() || no_hitsounds {
             own.outside.push((path, outside));
         }
         targets.push(target);

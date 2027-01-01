@@ -665,6 +665,7 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             unavailable: (is_new && cycle).then_some(words::WHOLE_ONLY),
             chosen: own::Chosen::of(&export.choices.own, path),
             into_mapset: export.choices.write_mode != ExportWriteMode::HitsoundOnly,
+            takes: words::Takes::of(&export.choices.switches),
         };
         if let Some(ask) = rows::draw(ui, &row, &mut export.look, at, &mut export.sections) {
             asked.row = Some((path.clone(), is_new, ask));

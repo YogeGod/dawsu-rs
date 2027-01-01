@@ -105,18 +105,18 @@ pub(super) fn choose(choices: &mut OwnChoices, path: &Path, ask: Ask) {
 }
 
 /// What the closed row says about it. `writes`: Export changes the file in the mapset.
-pub(super) fn status(own: &Own, chosen: Chosen, writes: bool) -> Option<(Tone, String)> {
+pub(super) fn status(own: &Own, chosen: Chosen, writes: bool, takes: words::Takes) -> Option<(Tone, String)> {
     if chosen.drop_all || chosen.dropped > 0 && own.count() == 0 {
         return Some((Tone::Warning, "your changes give way".into()));
     }
     if own.count() > 0 {
         return Some((Tone::Good, words::own_kept(own.count())));
     }
-    (own.unknown > 0 && !chosen.keep_all && writes).then(|| (Tone::Warning, "replaces the hitsounds it has".into()))
+    (own.unknown > 0 && !chosen.keep_all && writes).then(|| (if takes == words::Takes::All { Tone::Warning } else { Tone::Quiet }, takes.row().into()))
 }
 
-/// `changes`: the file would change. `into_mapset`: as for the row.
-pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, changes: bool, into_mapset: bool) -> Option<Ask> {
+/// `changes`: the file would change. `into_mapset` and `takes`: as for the row.
+pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, changes: bool, into_mapset: bool, takes: words::Takes) -> Option<Ask> {
     if chosen.drop_all {
         return line(ui, "The export replaces your changes here.", KEEP_MINE).then_some(Ask::DropAll(false));
     }
@@ -124,7 +124,7 @@ pub(super) fn draw(ui: &mut egui::Ui, own: &Own, chosen: Chosen, changes: bool, 
         if !changes {
             return None;
         }
-        return line(ui, &words::unknown(own.unknown, into_mapset), KEEP_MINE).then_some(Ask::KeepAll(true));
+        return line(ui, &words::unknown(own.unknown, into_mapset, takes), KEEP_MINE).then_some(Ask::KeepAll(true));
     }
     let mut asked = None;
     if own.count() > 0 || chosen.keep_all {

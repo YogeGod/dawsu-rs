@@ -5,6 +5,7 @@
 use super::slot::{PreviewResult, Previewed, StagedClips};
 use super::{ExportOptions, ExportWriteMode, cycle, last_export, transaction, volume_curves};
 use crate::{Application, OutputProblem, export_manifest, output};
+use dawsu_hitsounding::copy::MomentOutcome;
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
 use std::collections::BTreeSet;
@@ -108,6 +109,14 @@ impl Check {
         let from = super::behind::MadeFrom::of(&source.file, &source.hits);
         plan.own.iter_mut().for_each(|own| own.from = Some(from.clone()));
         cycle::remember(&mut plan, own.outside);
+        for (path, now, mut sounds) in own.kept_unmatched {
+            let reports = plan.moments.iter().filter(|(target, _)| *target == path).flat_map(|(_, reports)| reports);
+            let landed = reports
+                .filter(|report| !report.lanes.is_empty())
+                .filter_map(|report| if let MomentOutcome::Matched { target_place, .. } = report.outcome { Some(target_place) } else { None });
+            sounds.forget_places(&now, landed);
+            plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.changes.merge_outside(sounds.clone()));
+        }
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {
             return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());

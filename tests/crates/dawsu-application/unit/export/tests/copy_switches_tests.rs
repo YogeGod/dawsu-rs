@@ -3,7 +3,7 @@
 
 use super::left_out_tests::{SKIN, Set, difficulty, line, set};
 use super::*;
-use crate::export::CopySwitches;
+use crate::export::{CopySwitches, last_export};
 use dawsu_foundation::digest::sha256_hex;
 use dawsu_foundation::safe_write::write_new;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
@@ -274,4 +274,56 @@ fn muting_by_beat_goes_before_mute_slider_ends() {
         set.text(0)
     };
     assert_eq!(muted("switches-both-mutes", true), muted("switches-one-mute", false));
+}
+
+fn kept(set: &Set) -> Vec<f64> {
+    set.plan().own[0].kept.iter().map(|change| change.time.ms()).collect()
+}
+
+/// [Easy] has a finish of its own at 3500.
+#[test]
+fn an_export_without_hitsounds_does_not_claim_the_sounds_that_are_there() {
+    let mut set = opened_set("switches-claims-nothing", false);
+    let off = CopySwitches { hitsounds: false, ..CopySwitches::default() };
+    let before = set.text(0);
+    // The first one changes volumes, and the second one nothing at all.
+    for changes in [true, false] {
+        let old = set.text(0);
+        export(&mut set, &off);
+        assert_eq!(set.text(0) != old, changes);
+        set.preview_with(choices(&CopySwitches::default()).options(set.targets.clone()));
+        assert!(set.plan().own[0].unknown > 0, "the window still says that it has its own sounds");
+    }
+    assert_ne!(set.text(0), before);
+    set.app.set_export_on_save(true);
+    draw(&mut set, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+    let before = set.text(0);
+    save_and_export(&mut set);
+    assert_eq!(set.text(0), before, "{}", set.app.status());
+
+    // Of a known one the record still says where its hits came from, and what the mapper changed.
+    export(&mut set, &CopySwitches::default());
+    edit_in_osu(&set, 6000, 4);
+    let from = |set: &Set| last_export::made_from(&last_export::path(&set.app.shell.data_root, &set.targets[0]).unwrap()).unwrap();
+    let first = from(&set);
+    draw(&mut set, 9000.0, &[Hitsound::Normal, Hitsound::Finish]);
+    let give_up = OwnChoices { drop_all: set.targets.iter().cloned().collect(), ..OwnChoices::default() };
+    let id = set.preview_with(ExportOptions { own: give_up, ..choices(&off).options(set.targets.clone()) });
+    set.write(id);
+    assert_eq!(from(&set), first);
+    let id = set.preview_with(choices(&CopySwitches::default()).options(set.targets.clone()));
+    assert_eq!(kept(&set), [6000.0]);
+    set.write(id);
+    assert_eq!([6000, 9000].map(|ms| sound(&set, ms)), ["4", "4"]);
+}
+
+#[test]
+fn a_first_export_that_keeps_hits_without_a_match_knows_that_they_are_the_mappers() {
+    let mut set = opened_set("switches-claims-matched", false);
+    export(&mut set, &CopySwitches { keep_unmatched: true, ..CopySwitches::default() });
+    assert_eq!([3500, 6000].map(|ms| sound(&set, ms)), ["4", "8"]);
+    let id = set.preview_with(choices(&CopySwitches::default()).options(set.targets.clone()));
+    assert_eq!((kept(&set), set.plan().own[0].unknown), (vec![3500.0], 0), "only the one that no hit landed on");
+    set.write(id);
+    assert_eq!([3500, 6000].map(|ms| sound(&set, ms)), ["4", "8"]);
 }
