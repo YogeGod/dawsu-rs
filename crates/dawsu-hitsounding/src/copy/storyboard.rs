@@ -29,7 +29,8 @@ pub(super) fn copy(source_file: &OsuFile, file: &mut OsuFile, to: &Hitsounds, ta
     let offset = offset_for(file.format_version()).max(offset_for(source_file.format_version()));
     let inside = |time: f64| range::holds(o.range, time) && range::holds(o.range, time + offset);
     let clear = o.mode == CopyMode::OverwriteEverything;
-    let key = |time: f64, layer: &str, path: &str| (time.to_bits(), layer.to_string(), path.to_lowercase());
+    // By the time as it is written, or the next Export would not find its own.
+    let key = |time: f64, layer: &str, path: &str| (number(time), layer.to_string(), path.to_lowercase());
     let mut existing = HashSet::new();
     for s in file.storyboard_samples() {
         if clear && inside(s.time) {

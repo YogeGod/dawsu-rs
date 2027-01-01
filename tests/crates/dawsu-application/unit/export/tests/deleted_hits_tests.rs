@@ -6,6 +6,7 @@ use super::*;
 use crate::export::CopySwitches;
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+use dawsu_hitsounding::MomentId;
 
 const TIMES: [u32; 3] = [1000, 2000, 3000];
 
@@ -123,7 +124,8 @@ fn an_object_under_a_deleted_hit_sounds_the_same_before_and_after_the_save() {
         composer(&mut set).add(1000.0, skin(sound), 40, 1.0);
     }
     save(&mut set.app);
-    assert!(set.app.document().unwrap().file.to_bytes().windows(5).any(|line| line == b"1000,"), "a green line at the hit");
+    let saved = String::from_utf8(set.app.document().unwrap().file.to_bytes()).unwrap();
+    assert!(saved.lines().any(|line| line.starts_with("1000,")), "a green line at the hit: {saved}");
     let moment = composer(&mut set).hitsounds().moments().iter().position(|moment| moment.time().ms() == 1000.0).unwrap();
     composer(&mut set).selected.replace([Hitsound::Normal, Hitsound::Clap].map(|sound| HitKey { moment, lane: skin(sound) }));
     composer(&mut set).remove_selected();
@@ -134,4 +136,27 @@ fn an_object_under_a_deleted_hit_sounds_the_same_before_and_after_the_save() {
     reopen(&mut set.app, &path);
     export(&mut set, false);
     assert_eq!(unsaved, set.text(0));
+}
+
+/// The Save puts the last sound of a circle of the mapper back, and with it the green line that other
+/// objects play under.
+#[test]
+fn a_circle_that_keeps_its_sound_keeps_its_green_line_for_the_others_too() {
+    for hs_mode in [false, true] {
+        let source = difficulty(0, "Hard", "0,500,4,2,2,70,1,0", &["256,192,1000,1,0,0:0:0:0:", "256,192,5000,1,0,0:0:0:0:"]);
+        let easy = difficulty(0, "Easy", SKIN, &["100,100,1500,1,0,0:0:0:0:", "100,100,5000,1,0,0:0:0:0:"]);
+        let mut set = set("deleted-hits-refused", &source, &[("easy", easy)], &["soft-hitnormal2.wav"]);
+        set.app.set_hs_mode(hs_mode);
+        let skin = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
+        composer(&mut set).apply("Skin sound", |hits| hits.set_moment_state(MomentId(0), 70, [(skin, 70)]));
+        save(&mut set.app);
+        composer(&mut set).apply("Delete", |hits| hits.set_moment_state(MomentId(0), 70, []));
+        export(&mut set, false);
+        let unsaved = set.text(0);
+        save(&mut set.app);
+        let path = set.app.document().unwrap().path.clone();
+        reopen(&mut set.app, &path);
+        export(&mut set, false);
+        assert_eq!(unsaved, set.text(0), "hitsounding mode {hs_mode}");
+    }
 }
