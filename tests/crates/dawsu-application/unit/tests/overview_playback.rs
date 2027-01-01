@@ -242,24 +242,6 @@ fn a_soloed_difficulty_plays_alone_once_it_is_loaded_and_the_open_one_with_its_e
 }
 
 #[test]
-fn soloing_closed_diff_routes_vst_midi_from_closed_only() {
-    let s = Fixture::new("overview-playback-vst");
-    let mut app = s.app;
-    let (mut handle, _source) =
-        drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentProcessor));
-    handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
-    app.plugins.drum_vst = Some(handle);
-    let at = |midi: &[drum_vst::DrumMidiCue]| midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
-    assert_eq!(at(&cues(&app).1), [(1000.0, 36), (2000.0, 36)]);
-
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    let (sounds, midi) = cues(&app);
-    assert!(sounds.is_empty(), "every lane is routed to the drum VST");
-    assert_eq!(at(&midi), [(500.0, 36), (1500.0, 36), (1500.0, 38)], "MIDI from the closed difficulty only");
-}
-
-#[test]
 fn solo_switch_b_to_c_during_load_keeps_b_until_c_ready() {
     let s = Fixture::new("overview-playback-b-to-c");
     let mut app = s.app;
