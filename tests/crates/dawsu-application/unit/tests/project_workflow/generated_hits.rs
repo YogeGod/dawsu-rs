@@ -131,6 +131,29 @@ fn a_hit_deleted_in_a_generated_difficulty_goes_also_when_its_source_has_another
     assert_eq!(object(&hitsounds, 1500), None);
 }
 
+#[test]
+fn hitsounds_open_in_another_window_can_still_be_saved_after_they_were_generated_again() {
+    let scratch = Scratch::new("generated-again");
+    let (hard, hitsounds) = generated(&scratch, From::Export);
+    let mut other = cold(&scratch, &hitsounds);
+    other.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(MomentId(0), 33));
+
+    let mut app = cold(&scratch, &hard);
+    let clap = skin(SampleSet::Soft, Hitsound::Clap);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Clap", |hits| hits.add_hit(MomentId(0), clap));
+    let before = fs::read(&hitsounds).unwrap();
+    export(&mut app, crate::ExportOptions { base: true, ..Default::default() });
+    assert_ne!(fs::read(&hitsounds).unwrap(), before);
+
+    other.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    until(&mut other, "the notice", |app| app.external_osu_changed());
+    let generation = other.document_generation();
+    other.keep_my_edits();
+    until(&mut other, "the merge", |app| app.document_generation() != generation);
+    save_through_summary(&mut other, scratch.path("backups"));
+    assert!(!other.is_dirty());
+}
+
 /// Puts what dawsu! noted about Generate aside, or back. Without it a difficulty opens and saves as
 /// before dawsu! knew the generated circles as its own.
 fn note_of_generate(scratch: &Scratch, hitsounds: &Path, there: bool) {

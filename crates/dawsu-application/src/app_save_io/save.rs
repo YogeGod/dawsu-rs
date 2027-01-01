@@ -554,7 +554,7 @@ impl Application {
             let _ = send.send(refused);
             return;
         }
-        let project_root = self.doc_session.project_root.clone();
+        let project_root = self.sessions_of(&plan.source);
         if plan.starter.is_some() {
             let generation = self.document_generation();
             let data = self.shell.data_root.clone();
@@ -576,9 +576,12 @@ impl Application {
                 let published = crate::export::published::Published::list(published, &made);
                 if let Some(root) = project_root.as_deref() {
                     for file in plan.files.iter().filter(|file| plan.hs_mode_targets.contains(&file.path)) {
-                        if let Ok(mut proj) = project::Project::load(root, None, &file.path) {
+                        // A session that is there stays as it is: another window can have it open.
+                        if let Ok(mut proj) = project::Project::load(root, None, &file.path)
+                            && proj.settings.hs_mode.is_none()
+                        {
                             let mut next = proj.settings.clone();
-                            next.hs_mode.get_or_insert(true);
+                            next.hs_mode = Some(true);
                             // The receipt is about the source, which can be renamed or deleted later.
                             next.hs_circle_ownership = project::HsCircleOwnership::of_generated(&file.file, &file.file.to_bytes());
                             let _ = proj.save(next);
