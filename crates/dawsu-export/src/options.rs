@@ -6,7 +6,7 @@
 //! Pure export option and session-choice DTOs shared between Layer 4 `dawsu-export` and
 //! Layer 6 `dawsu-application`.
 
-use crate::MixFormat;
+use crate::{CopySwitches, MixFormat};
 use dawsu_hitsounding::copy::own_changes::Key;
 use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
@@ -171,25 +171,55 @@ pub struct ExportChoices {
     pub take_over_samples: bool,
     #[serde(default = "default_true")]
     pub apply_volume_envelope: bool,
+    /// The switches that came from Copy. An older dawsu! ignores and drops them.
+    #[serde(default, skip_serializing_if = "CopySwitches::is_default")]
+    pub switches: CopySwitches,
     /// A Save by hand also runs this Export (the menu beside Save). Off for older maps.
+    /// Read [`ExportChoices::runs_on_save`] instead.
     #[serde(default)]
     pub on_save: bool,
+    /// The same while one of `switches` is not as usual. An older dawsu! would export without them, so
+    /// it must find `on_save` off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_save_with_switches: bool,
+}
+
+/// Copy's part of an Export, for the window and for "Also export".
+pub fn copy_options(
+    match_within: f64,
+    later_wins: bool,
+    copy_volumes: bool,
+    slider_end_mute: &SliderEndMuteOptions,
+    fallback_sound: Option<FallbackSound>,
+    switches: &CopySwitches,
+) -> CopyOptions {
+    switches.apply(CopyOptions {
+        leniency: match_within,
+        collision_policy: if later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
+        copy_volumes,
+        slider_end_mute: slider_end_mute.clone(),
+        fallback_sound: fallback_sound.map(|sound| FallbackSound { volume: sound.clamped_volume(), ..sound }),
+        ..CopyOptions::default()
+    })
 }
 
 impl ExportChoices {
+    /// Whether a Save by hand also runs this Export.
+    pub fn runs_on_save(&self) -> bool {
+        self.on_save || self.on_save_with_switches
+    }
+
+    pub fn set_runs_on_save(&mut self, on: bool) {
+        let usual = self.switches.is_default();
+        (self.on_save, self.on_save_with_switches) = (on && usual, on && !usual);
+    }
+
     /// The Export these choices ask for, into `others`: the map's other difficulties.
     pub fn options(&self, others: Vec<PathBuf>) -> ExportOptions {
         let left_out = |path: &PathBuf| path.file_name().is_some_and(|name| self.left_out.iter().any(|left| *left == name.to_string_lossy()));
         ExportOptions {
             targets: others.into_iter().filter(|path| !left_out(path)).collect(),
-            copy: CopyOptions {
-                leniency: self.match_within,
-                collision_policy: if self.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
-                copy_volumes: self.copy_volumes,
-                slider_end_mute: self.slider_end_mute.clone(),
-                fallback_sound: self.fallback_sound,
-                ..CopyOptions::default()
-            },
+            copy: copy_options(self.match_within, self.later_wins, self.copy_volumes, &self.slider_end_mute, self.fallback_sound, &self.switches),
             base: self.base,
             slider_audio: self.slider_audio,
             auto_fix_staged_mixes: self.auto_fix_staged_mixes,
@@ -229,7 +259,9 @@ impl Default for ExportChoices {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            switches: CopySwitches::default(),
             on_save: false,
+            on_save_with_switches: false,
         }
     }
 }

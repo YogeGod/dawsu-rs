@@ -16,6 +16,7 @@ mod cycle_smoke;
 pub(crate) mod default_copies;
 mod found;
 mod hit_timeline;
+mod more_options;
 mod own;
 pub(crate) mod places;
 pub(crate) mod rows;

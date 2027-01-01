@@ -21,7 +21,8 @@ pub(super) fn mute_ends(
     changed: &mut usize,
     changed_moments: &mut HashSet<usize>,
 ) -> (usize, HashSet<usize>) {
-    if o.slider_end_mute.enabled {
+    // Muting by beat goes first.
+    if o.slider_end_mute.enabled && !o.mute_slider_ends {
         let candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
             to,
             target,

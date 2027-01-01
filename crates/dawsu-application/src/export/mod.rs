@@ -17,7 +17,7 @@ pub(crate) mod volume_curves;
 
 #[allow(unused_imports)]
 pub use dawsu_export::SingleSampleFormat;
-pub use dawsu_export::{ExportChoices, ExportOptions, ExportWriteMode, OwnChoices, PreviewOrigin};
+pub use dawsu_export::{CopySwitches, ExportChoices, ExportOptions, ExportWriteMode, OwnChoices, PreviewOrigin};
 pub(crate) use on_save::{OnSave, SavedMap};
 pub use slot::{ExportPreview, ExportStatus};
 pub(crate) use slot::{PendingManifestCommit, Slot};

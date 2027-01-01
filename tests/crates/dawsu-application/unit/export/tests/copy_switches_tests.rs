@@ -1,0 +1,277 @@
+//! Export's More options, which came from the Copy window: they write what Copy writes, also after a
+//! Save, and they leave the work in the other difficulties alone.
+
+use super::left_out_tests::{SKIN, Set, difficulty, line, set};
+use super::*;
+use crate::export::CopySwitches;
+use dawsu_foundation::digest::sha256_hex;
+use dawsu_foundation::safe_write::write_new;
+use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+use dawsu_hitsounding::MomentId;
+use dawsu_hitsounding::copy::CopyMode;
+
+const SOURCE: [&str; 9] = [
+    "256,192,1000,1,8,0:0:0:0:",
+    "256,192,1500,1,0,2:0:3:40:",
+    "100,100,2000,2,2,L|300:100,1,200,2|0,2:0|3:0,2:0:0:0:",
+    "256,192,2500,1,2,0:0:0:60:",
+    "256,192,4250,1,4,0:0:0:50:",
+    "256,192,6000,1,8,0:0:0:0:",
+    "256,192,7000,1,8,0:0:0:80:",
+    "256,192,8000,1,0,2:0:3:40:",
+    "256,192,9000,1,0,0:0:0:0:",
+];
+const TARGET: [&str; 9] = [
+    "100,100,1000,1,0,0:0:0:0:",
+    "100,100,1500,1,2,3:0:0:90:",
+    "100,100,2000,2,0,L|300:100,1,200",
+    "100,100,3500,1,4,0:0:0:0:",
+    "100,100,4000,2,0,L|300:100,1,200",
+    "100,100,6000,1,2,0:0:0:0:",
+    "100,100,7000,1,0,0:0:0:5:",
+    "100,100,8000,2,0,L|150:100,1,50",
+    "100,100,9000,1,0,0:0:0:0:",
+];
+const MINE: &str = "Sample,900,0,\"bell.wav\",60";
+
+/// [HS] with an addition alone at 6000, and [Easy] with a finish at 3500 and a timed sample of its own.
+/// `mix`: two sounds of [HS] play at a slider start, and need a mixed file with a number.
+fn opened_set(name: &str, mix: bool) -> Set {
+    let samples = "[Events]\nSample,1000,0,\"bell.wav\",70\nSample,1500,0,\"soft-hitnormal3.wav\",70\nSample,3300,0,\"bell.wav\",70\n";
+    let mut hits = SOURCE.to_vec();
+    if mix {
+        hits.insert(8, "300,192,8000,1,0,3:0:4:80:");
+    }
+    let source = difficulty(0, "HS", SKIN, &hits).replace("[Events]\n", samples);
+    let easy = difficulty(0, "Easy", SKIN, &TARGET).replace("[Events]\n", &format!("[Events]\n{MINE}\n"));
+    let mut set = set(name, &source, &[("easy", easy)], &["soft-hitnormal3.wav", "drum-hitnormal4.wav", "soft-hitclap3.wav", "bell.wav"]);
+    draw(&mut set, 6000.0, &[Hitsound::Clap]);
+    set
+}
+
+fn composer(set: &mut Set) -> &mut dawsu_editor_composer::Composer {
+    &mut set.app.doc_session.document.as_mut().unwrap().composer
+}
+
+/// The hit at `ms` plays these sounds of number 3.
+fn draw(set: &mut Set, ms: f64, sounds: &[Hitsound]) {
+    let lane = |sound: &Hitsound| (SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(*sound), index: CustomIndex::new(3) }, 70);
+    let lanes: Vec<_> = sounds.iter().map(lane).collect();
+    composer(set).apply("Draw", |hits| {
+        let at = hits.moments().iter().position(|moment| moment.time().ms() == ms).unwrap();
+        hits.set_moment_state(MomentId(at), 70, lanes);
+    });
+}
+
+fn choices(switches: &CopySwitches) -> ExportChoices {
+    ExportChoices { switches: switches.clone(), ..ExportChoices::default() }
+}
+
+fn export(set: &mut Set, switches: &CopySwitches) {
+    let id = set.preview_with(choices(switches).options(set.targets.clone()));
+    set.write(id);
+}
+
+/// [Easy] and the sound files, by their contents.
+fn written(set: &Set) -> (String, Vec<(String, String)>) {
+    let sounds = folder_files(set.targets[0].parent().unwrap()).into_iter().filter(|(name, _)| name.ends_with(".wav"));
+    (set.text(0), sounds.map(|(name, bytes)| (name, sha256_hex(&bytes))).collect())
+}
+
+/// Each switch with what the Copy window sent for it.
+fn cases() -> Vec<(&'static str, CopySwitches, CopyOptions)> {
+    let usual = CopySwitches::default;
+    let copy = CopyOptions::default;
+    let keep = CopyMode::OverwriteOnlyDefined;
+    let beat = CopyOptions { mute_slider_ends: true, ..copy() };
+    vec![
+        ("keep", CopySwitches { keep_unmatched: true, ..usual() }, CopyOptions { mode: keep, ..copy() }),
+        ("hitsounds", CopySwitches { hitsounds: false, ..usual() }, CopyOptions { copy_hitsounds: false, ..copy() }),
+        ("bodies", CopySwitches { slider_bodies: false, ..usual() }, CopyOptions { copy_body_hitsounds: false, ..copy() }),
+        ("sets", CopySwitches { sample_sets: false, ..usual() }, CopyOptions { copy_sample_sets: false, ..copy() }),
+        ("five", CopySwitches { keep_five: false, ..usual() }, CopyOptions { always_preserve_5_volume: false, ..copy() }),
+        ("number", CopySwitches { first_number: 500, ..usual() }, CopyOptions { start_index: 500, ..copy() }),
+        ("silent", CopySwitches { never_silent: true, ..usual() }, CopyOptions { never_silent_hitnormals: true, ..copy() }),
+        ("storyboard", CopySwitches { storyboard: true, ..usual() }, CopyOptions { copy_storyboarded_samples: true, ..copy() }),
+        (
+            "played",
+            CopySwitches { storyboard: true, skip_played: false, ..usual() },
+            CopyOptions { copy_storyboarded_samples: true, ignore_hitsound_satisfied_samples: false, ..copy() },
+        ),
+        (
+            "any hit",
+            CopySwitches { storyboard: true, skip_at_hits: true, ..usual() },
+            CopyOptions { copy_storyboarded_samples: true, ignore_whenever_hitsound: true, ..copy() },
+        ),
+        ("ticks", CopySwitches { keep_unmatched: true, on_ticks: true, ..usual() }, CopyOptions { mode: keep, copy_to_slider_ticks: true, ..copy() }),
+        ("slides", CopySwitches { keep_unmatched: true, on_slides: true, ..usual() }, CopyOptions { mode: keep, copy_to_slider_slides: true, ..copy() }),
+        ("by beat", CopySwitches { mute_by_beat: true, ..usual() }, beat.clone()),
+        (
+            "beats",
+            CopySwitches { mute_by_beat: true, beats: vec![1], muted_beats: vec![1, 2], ..usual() },
+            CopyOptions { beat_divisors: vec![1], muted_divisors: vec![1, 2], ..beat.clone() },
+        ),
+        (
+            "length",
+            CopySwitches { mute_by_beat: true, beats: vec![1], muted_beats: vec![1, 2], muted_min_beats: 1.0, ..usual() },
+            CopyOptions { beat_divisors: vec![1], muted_divisors: vec![1, 2], min_length: 1.0, ..beat.clone() },
+        ),
+        (
+            "muted sound",
+            CopySwitches { mute_by_beat: true, muted_number: Some(4), muted_set: Some(SampleSet::Drum), ..usual() },
+            CopyOptions { muted_index: Some(4), muted_sample_set: Some(SampleSet::Drum), ..beat },
+        ),
+    ]
+}
+
+#[test]
+fn each_switch_from_copy_writes_the_same_file_from_export_and_from_save() {
+    let mut seen = Vec::new();
+    for mix in [false, true] {
+        let mut set = opened_set("switches-usual", mix);
+        export(&mut set, &CopySwitches::default());
+        seen.push(written(&set));
+    }
+    for (name, switches, options) in cases() {
+        let mix = name == "number";
+        let mut copied = opened_set("switches-copy", mix);
+        copied.app.copy_hitsounds(copied.targets.clone(), options);
+        wait_main(&mut copied.app);
+        assert!(copied.app.shell.error.is_none(), "{name}: {:?}", copied.app.shell.error);
+        copied.app.apply_output();
+        wait_main(&mut copied.app);
+        let mut exported = opened_set("switches-export", mix);
+        export(&mut exported, &switches);
+        assert_eq!(written(&exported), written(&copied), "{name}");
+        assert!(!seen.contains(&written(&exported)), "{name} makes a difference");
+        seen.push(written(&exported));
+
+        // One more hit: from the window in one map, and with Ctrl+S in the other.
+        let mut saved = opened_set("switches-save", mix);
+        export(&mut saved, &switches);
+        draw(&mut exported, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+        draw(&mut saved, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+        export(&mut exported, &switches);
+        saved.app.set_export_on_save(true);
+        if switches.clears_timed_samples() {
+            assert!(saved.app.export_on_save_targets().unwrap_err().contains("timed samples"), "{name}");
+            continue;
+        }
+        save_and_export(&mut saved);
+        assert!(saved.app.export_on_save_targets().is_ok(), "{name}: {}", saved.app.status());
+        assert_eq!(saved.text(0), exported.text(0), "{name} after a Save");
+    }
+}
+
+/// Runs the Export that is kept with the map, as "Also export" does.
+fn save_and_export(set: &mut Set) {
+    save(&mut set.app);
+    until(&mut set.app, "the export after the Save", |app| !app.is_busy() && !app.exports_after_save());
+}
+
+/// The type field of the object at `ms`: 8 for a clap.
+fn sound(set: &Set, ms: u32) -> String {
+    line(&set.text(0), &format!("100,100,{ms},")).split(',').nth(4).unwrap().to_owned()
+}
+
+/// The mapper gives the circle at `ms` another sound in osu!.
+fn edit_in_osu(set: &Set, ms: u32, sound: u32) {
+    let text = set.text(0);
+    let hit = line(&text, &format!("100,100,{ms},"));
+    let edited = format!("100,100,{ms},1,{sound},0:0:0:0:");
+    write_new(&set.targets[0], text.replace(hit, &edited).as_bytes()).unwrap();
+}
+
+#[test]
+fn timed_samples_in_the_other_difficulties_survive_a_save() {
+    let mut set = opened_set("switches-timed", false);
+    let keep = CopySwitches { keep_unmatched: true, storyboard: true, on_ticks: true, on_slides: true, ..CopySwitches::default() };
+    export(&mut set, &keep);
+    let samples = |set: &Set| set.text(0).lines().filter(|line| line.starts_with("Sample,")).map(str::to_owned).collect::<Vec<_>>();
+    let first = samples(&set);
+    assert!(first.contains(&MINE.to_owned()) && first.len() > 2, "{first:?}");
+    set.app.set_export_on_save(true);
+    draw(&mut set, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+    save_and_export(&mut set);
+    assert_eq!(sound(&set, 9000), "8", "{}", set.app.status());
+    assert_eq!(samples(&set), first, "none is lost and none comes twice");
+
+    // Without Keep hits without a match they would go: a Save does not do that on its own.
+    let id = set.preview_with(choices(&CopySwitches { storyboard: true, ..CopySwitches::default() }).options(set.targets.clone()));
+    assert!(set.app.export_status().preview.is_some_and(|preview| preview.id == id));
+    set.app.cancel_export_preview();
+    let before = set.text(0);
+    draw(&mut set, 6000.0, &[Hitsound::Normal, Hitsound::Finish]);
+    save_and_export(&mut set);
+    assert_eq!(set.text(0), before);
+    assert!(set.app.status().contains("timed samples"), "{}", set.app.status());
+}
+
+#[test]
+fn a_second_export_that_keeps_hits_without_a_match_keeps_the_mappers_own_changes_too() {
+    let mut set = opened_set("switches-second", false);
+    for sound in [Hitsound::Normal, Hitsound::Clap] {
+        let lane = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
+        composer(&mut set).add(3500.0, lane, 70, 1.0);
+    }
+    let keep = CopySwitches { keep_unmatched: true, ..CopySwitches::default() };
+    export(&mut set, &keep);
+    assert_eq!([3500, 4000, 6000].map(|ms| sound(&set, ms)), ["8", "0", "8"], "3500 comes from the clap that was drawn there");
+    edit_in_osu(&set, 6000, 4);
+    draw(&mut set, 3500.0, &[]);
+    draw(&mut set, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+    save(&mut set.app);
+    let source = set.app.document().unwrap().path.clone();
+    set.app = opened(&source);
+    export(&mut set, &keep);
+    assert_eq!([3500, 6000, 9000].map(|ms| sound(&set, ms)), ["8", "4", "8"], "the clap that [HS] no longer has stays here");
+    // Overwriting takes that clap away, and leaves the mapper's change.
+    export(&mut set, &CopySwitches::default());
+    assert_eq!([3500, 6000, 9000].map(|ms| sound(&set, ms)), ["0", "4", "8"]);
+}
+
+#[test]
+fn an_export_without_hitsounds_does_not_forget_the_mappers_own_changes() {
+    let mut set = opened_set("switches-volumes-only", false);
+    export(&mut set, &CopySwitches::default());
+    edit_in_osu(&set, 1000, 4);
+    export(&mut set, &CopySwitches { hitsounds: false, ..CopySwitches::default() });
+    assert_eq!(sound(&set, 1000), "4");
+    export(&mut set, &CopySwitches::default());
+    assert_eq!(sound(&set, 1000), "4");
+}
+
+#[test]
+fn the_switches_stay_with_the_map_and_an_older_dawsu_does_not_export_without_them() {
+    let mut set = opened_set("switches-kept", false);
+    export(&mut set, &CopySwitches::default());
+    set.app.set_export_on_save(true);
+    let usual = serde_json::to_value(set.app.document().unwrap().export_choices().unwrap()).unwrap();
+    assert!(usual.get("switches").is_none() && usual.get("on_save_with_switches").is_none(), "{usual}");
+    assert_eq!(usual["on_save"], true);
+
+    let keep = CopySwitches { keep_unmatched: true, muted_set: Some(SampleSet::Drum), mute_by_beat: true, ..CopySwitches::default() };
+    export(&mut set, &keep);
+    save(&mut set.app);
+    set.app.save_session().unwrap();
+    let source = set.app.document().unwrap().path.clone();
+    let app = opened(&source);
+    let kept = app.document().unwrap().export_choices().unwrap();
+    assert_eq!(kept.switches, keep);
+    assert!(kept.runs_on_save());
+    assert_eq!(serde_json::to_value(kept).unwrap()["on_save"], false, "what an older dawsu! reads");
+}
+
+#[test]
+fn muting_by_beat_goes_before_mute_slider_ends() {
+    let muted = |name: &str, ends: bool| {
+        let mut set = opened_set(name, false);
+        let switches = CopySwitches { mute_by_beat: true, ..CopySwitches::default() };
+        let mut choices = choices(&switches);
+        choices.slider_end_mute.enabled = ends;
+        let id = set.preview_with(choices.options(set.targets.clone()));
+        set.write(id);
+        set.text(0)
+    };
+    assert_eq!(muted("switches-both-mutes", true), muted("switches-one-mute", false));
+}

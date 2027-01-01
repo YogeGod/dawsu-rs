@@ -218,12 +218,13 @@ pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 pub use dawsu_editor::commands::KeyMap;
 #[cfg(test)]
 use dawsu_editor::keys::KeyChord;
+pub use dawsu_export::copy_options;
 /// The song's min/max/RMS columns per zoom level (Song row waveform, R-SONG-WAVE-CUBASE).
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use edit_workflows::{MAX_REPEAT_GAP, RangeOperation, RepeatCounts, RepeatPreview, RepeatSuggestion, RepeatView, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
-pub use export::{ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin};
+pub use export::{CopySwitches, ExportChoices, ExportOptions, ExportPreview, ExportStatus, OwnChoices, PreviewOrigin};
 pub use export_settings::{ExportCombination, ExportSettings};
 pub use mixes::MixFormat;
 pub use original_snapshot::{DeletePreview, DeletedDifficulty, SnapshotPreview};

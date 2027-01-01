@@ -2,7 +2,7 @@
 
 use super::cycle;
 use super::slot::{ExportPreview, ExportStatus, PendingManifestCommit, Running};
-use super::{ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin};
+use super::{CopySwitches, ExportChoices, ExportOptions, ExportWriteMode, PreviewOrigin};
 use crate::{Application, export_manifest, output};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -105,7 +105,7 @@ impl Application {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let silences_all = silent == crate::SilentHitnormals::All;
             let own_choice = document.export_choices.as_ref().filter(|_| silences_all).map(|choices| choices.addition_only_normal);
-            let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
+            let on_save = document.export_choices.as_ref().is_some_and(ExportChoices::runs_on_save);
             let before = document.export_choices.take().unwrap_or_default();
             // The list of difficulties is the one of My difficulties. An `.osz` and a folder have their own.
             let (left_out, base) = if options.write_mode == ExportWriteMode::Direct {
@@ -113,7 +113,7 @@ impl Application {
             } else {
                 (before.left_out, before.base)
             };
-            document.export_choices = Some(ExportChoices {
+            let mut choices = ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
                 copy_volumes: options.copy.copy_volumes,
@@ -132,8 +132,12 @@ impl Application {
                 auto_cleanup_stale: options.auto_cleanup_stale,
                 take_over_samples: options.take_over_samples,
                 apply_volume_envelope: options.apply_volume_envelope,
-                on_save,
-            });
+                switches: CopySwitches::of(&options.copy),
+                on_save: false,
+                on_save_with_switches: false,
+            };
+            choices.set_runs_on_save(on_save);
+            document.export_choices = Some(choices);
         }
         let options = cycle::only_range(silent.export(options));
         self.save_export.export.stop();

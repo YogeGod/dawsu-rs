@@ -98,6 +98,9 @@ pub(super) fn plan_target(
         // a hit just before a green line plays that line.
         let target_state = state_at(&target_cp, time + target_offset + CONTROL_POINT_LENIENCY);
         let source_state = state_at(&source_cp, time + source_offset + CONTROL_POINT_LENIENCY);
+        if !options.copy_hitsounds && own.stays(m.place()) {
+            continue;
+        }
         let current: Vec<SampleIdentity> = m.hits().cloned().collect();
         let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
@@ -273,7 +276,9 @@ pub(super) fn plan_target(
         }
     }
     let copied = if options.copy_hitsounds { copy_bodies(source, &mut to, &before, &matched, &from, options) } else { HashSet::new() };
-    own.keep_bodies(&mut to, &copied, options.copy_volumes);
+    if options.copy_hitsounds {
+        own.keep_bodies(&mut to, &copied, options.copy_volumes);
+    }
     let own_changes::Finished { changes: mut own_changes, kept: mut kept_changes, mut gave_way } = own.finish(&before, &to, &problems);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };

@@ -562,7 +562,7 @@ pub(super) fn leave_out(changes: &mut OwnChanges, kept: &mut Vec<KeptChange>, ga
 
 impl Own {
     pub(super) fn new(options: &CopyOptions, index: usize, target: &OsuFile) -> Own {
-        let own = options.own_changes.get(index).filter(|own| !own.is_empty() && options.copy_hitsounds);
+        let own = options.own_changes.get(index).filter(|own| !own.is_empty());
         let (numbers, starts, own) = own.map(|own| (numbers(target), starts(target), own.clone())).unwrap_or_default();
         let (OwnChanges(changes), outside) = match options.range {
             Some(range) => own.split_range(target, range),
@@ -615,6 +615,15 @@ impl Own {
     fn agree(&mut self, place: Place, equal: Parts) {
         let change = self.change(place);
         self.set(place, Change { parts: change.parts.without(change.fresh.and(equal)), ..change });
+    }
+
+    /// Without hits to copy, an object with a change of the mapper stays as it is, and so does the change.
+    pub(super) fn stays(&mut self, place: Place) -> bool {
+        let stays = self.keeps_hit(place);
+        if stays {
+            self.show(place, false);
+        }
+        stays
     }
 
     fn show(&mut self, place: Place, whole: bool) {

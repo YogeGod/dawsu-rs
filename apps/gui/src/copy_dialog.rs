@@ -101,7 +101,7 @@ fn display_label(path: &std::path::Path, all: &[&std::path::Path]) -> String {
 }
 
 /// Tauri `positiveDivisors`: whole numbers from 1, split on commas or spaces; `None` on anything else.
-fn divisors(text: &str) -> Option<Vec<u32>> {
+pub(crate) fn divisors(text: &str) -> Option<Vec<u32>> {
     let values: Option<Vec<u32>> =
         text.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| parse_u32_digits(t).filter(|&v| v >= 1)).collect();
     values.filter(|v| !v.is_empty())

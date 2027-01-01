@@ -158,18 +158,16 @@ pub(super) fn says(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
     let (on, names) = (!names.is_empty(), listed(&names));
     let edited = app.has_dirty_beatmap();
     match export.place() {
-        Place::Difficulties => {
-            match app.project_name() {
-                Some(project) => {
-                    let text = format!("Writes into the difficulties in {project}. Changed files are backed up first. Then the project is saved.");
-                    line(ui, text, p.secondary);
-                    line(ui, IN_OSU, p.secondary);
-                }
-                None if !on => line(ui, "Every difficulty is switched off.", p.secondary),
-                None if edited => line(ui, format!("Saves [{open}], then writes {names}. Changed files are backed up first."), p.secondary),
-                None => line(ui, format!("Writes {names}. Changed files are backed up first."), p.secondary),
+        Place::Difficulties => match app.project_name() {
+            Some(project) => {
+                let text = format!("Writes into the difficulties in {project}. Changed files are backed up first. Then the project is saved.");
+                line(ui, text, p.secondary);
+                line(ui, IN_OSU, p.secondary);
             }
-        }
+            None if !on => line(ui, "Every difficulty is switched off.", p.secondary),
+            None if edited => line(ui, format!("Saves [{open}], then writes {names}. Changed files are backed up first."), p.secondary),
+            None => line(ui, format!("Writes {names}. Changed files are backed up first."), p.secondary),
+        },
         Place::Osz => {
             let text = if on {
                 format!("Puts the whole mapset into one .osz file, with these hits in {names}. Your mapset stays as it is.")
