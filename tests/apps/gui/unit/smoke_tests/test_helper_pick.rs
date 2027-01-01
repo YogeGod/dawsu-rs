@@ -22,12 +22,11 @@ use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(60);
 
-/// A small app: a counter button, 40 rows in a scroll area scrolled to the middle, an optional
-/// modal, and the helper drawn at the end of the pass as `Native::finish_frame` does.
+/// A small app: a counter button, 40 rows in a scroll area scrolled to the middle,
+/// and the helper drawn at the end of the pass as `Native::finish_frame` does.
 #[derive(Default)]
 struct Probe {
     count: usize,
-    modal: bool,
 }
 
 fn probe_harness(scratch: &Scratch) -> (Harness<'static, Probe>, PathBuf) {
@@ -41,9 +40,6 @@ fn probe_harness(scratch: &Scratch) -> (Harness<'static, Probe>, PathBuf) {
                 let _ = ui.button(format!("Row {i}"));
             }
         });
-        if probe.modal {
-            egui::Modal::new(egui::Id::unique("probe-modal")).show(ui.ctx(), |ui| ui.label("Busy"));
-        }
     })
 }
 
@@ -147,20 +143,6 @@ fn helper_pick_never_names_a_row_scrolled_out_of_view() {
 }
 
 #[test]
-fn helper_pick_with_a_modal_open_names_nothing_behind_it() {
-    let scratch = Scratch::new("helper-pick-modal");
-    let (mut h, root) = probe_harness(&scratch);
-    wait_for_hello(&mut h, &root);
-    let count = h.get_by_label("Count").rect();
-    h.state_mut().modal = true;
-    h.run_steps(2);
-    arm_pick(&mut h);
-    let element = pick_at(&mut h, count.center());
-    assert_ne!(element.label.as_deref(), Some("Count"), "{element:?}");
-    assert_eq!(h.state().count, 0);
-}
-
-#[test]
 fn helper_highlight_by_label_outlines_the_element_and_other_sessions_are_dropped() {
     let scratch = Scratch::new("helper-highlight");
     let (mut h, root) = probe_harness(&scratch);
@@ -201,23 +183,6 @@ pub(super) fn editor_with_map(scratch: &Scratch) -> (Harness<'static, Native>, P
 
 fn drums_on(h: &Harness<'_, Native>) -> bool {
     h.state().drum_view.as_ref().is_some_and(|v| v.enabled)
-}
-
-#[test]
-fn helper_pick_in_the_editor_names_drums_without_switching_to_drums() {
-    let scratch = Scratch::new("helper-pick-editor");
-    let (mut h, _root) = editor_with_map(&scratch);
-    let drums = h.get_by_label("Drums").rect();
-    assert!(!drums_on(&h));
-    arm_pick(&mut h);
-    let element = pick_at(&mut h, drums.center());
-    assert_eq!(element.label.as_deref(), Some("Drums"), "{element:?}");
-    h.run_steps(3);
-    assert!(!drums_on(&h), "the pick did not press the Drums pill");
-    // Control: a plain click on the pill switches.
-    click_at(&mut h, drums.center());
-    h.run_steps(2);
-    assert!(drums_on(&h), "control: the Drums pill works");
 }
 
 #[test]

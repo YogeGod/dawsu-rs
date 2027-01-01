@@ -4,15 +4,12 @@ use dawsu_test_support::Scratch;
 const ID: &str = "20261211T045700123Z";
 
 #[test]
-fn idea_ids_follow_one_allowlist() {
+fn an_idea_id_is_never_a_path_and_an_idea_is_claimed_only_once() {
     assert!(is_valid_idea_id(ID));
     for bad in ["", "20261211T045700123", "20261211t045700123Z", "2026121xT045700123Z", r"..\..\Windows", "../20261211T045700123Z", "20261211T045700123Z/"] {
         assert!(!is_valid_idea_id(bad), "{bad:?}");
     }
-}
 
-#[test]
-fn resolve_rejects_paths_and_missing_folders_and_creates_nothing() {
     let scratch = Scratch::new("helper-ideas");
     let ideas = scratch.path("ideas");
     std::fs::create_dir_all(&ideas).unwrap();
@@ -23,10 +20,7 @@ fn resolve_rejects_paths_and_missing_folders_and_creates_nothing() {
     std::fs::create_dir(ideas.join(ID)).unwrap();
     let dir = resolve_idea_dir(&ideas, ID).unwrap();
     assert!(dir.ends_with(ID));
-}
 
-#[test]
-fn queue_claim_twice_fails_the_second_time() {
     let scratch = Scratch::new("helper-queue-claim");
     let ideas = scratch.path("ideas");
     std::fs::create_dir_all(ideas.join(ID)).unwrap();

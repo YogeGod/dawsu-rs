@@ -21,30 +21,30 @@ fn duet(name: &str, second_pitch: u8) -> (Scratch, Application, u64) {
 }
 
 #[test]
-fn review406_audition_refuses_unmapped_second_voice() {
-    let (_scratch, mut app, id) = duet("review406-hear", 67);
-    handle(&mut app, &json!({"kind":"hear_performance","trackId":id,"indices":[0]})).unwrap();
-    let audio = app.jobs.async_jobs.keysounds_preview_rx.take().unwrap();
-    let mut result = Ok(serde_json::Value::Null);
-    until(&mut app, "assigned chord audition", |app| {
-        result = performance::poll_waveform(app);
-        !matches!(&result, Ok(v) if v.is_null())
-    });
-    let error = result.unwrap_err();
-    assert!(error.contains("67"), "{error}");
-    assert!(audio.try_recv().is_err(), "partial chord queued for playback");
+fn a_chord_with_a_voice_that_cannot_sound_is_neither_heard_nor_generated() {
+    for (second_pitch, broken_layer, reason) in [(67, false, "67"), (60, true, "bad.wav")] {
+        let chord = |name: &str| if broken_layer { layered_sample(name, 60) } else { duet(name, second_pitch) };
+        let (_scratch, mut app, id) = chord("review406-hear");
+        handle(&mut app, &json!({"kind":"hear_performance","trackId":id,"indices":[0]})).unwrap();
+        let audio = app.jobs.async_jobs.keysounds_preview_rx.take().unwrap();
+        let mut result = Ok(Value::Null);
+        until(&mut app, "assigned chord audition", |app| {
+            result = performance::poll_waveform(app);
+            !matches!(&result, Ok(v) if v.is_null())
+        });
+        let error = result.unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        assert!(audio.try_recv().is_err(), "partial chord queued for playback: {reason}");
+
+        let (scratch, mut app, _) = chord("review406-generate");
+        let error = bounce_keysounds(&mut app, json!({"kind":"generate_keysounds","format":"wav16"})).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        assert!(!scratch.path("mapset/Artist - Song (Mapper) [Keysounds].osu").exists(), "{reason}");
+    }
 }
 
 #[test]
-fn review406_generation_refuses_unmapped_second_voice() {
-    let (scratch, mut app, _) = duet("review406-generate", 67);
-    let error = bounce_keysounds(&mut app, json!({"kind":"generate_keysounds","format":"wav16"})).unwrap_err();
-    assert!(error.contains("67"), "{error}");
-    assert!(!scratch.path("mapset/Artist - Song (Mapper) [Keysounds].osu").exists());
-}
-
-#[test]
-fn review406_mapped_repeated_pitch_preserves_strum_and_levels() {
+fn an_assigned_chord_keeps_its_strum_and_levels_when_another_timing_is_refused() {
     use dawsu_audio_instruments::SamplerNote;
     let (scratch, mut app, _) = duet("review406-valid", 60);
     let inst = SampleInstrument::load(&scratch.path("tone.sfz")).unwrap();
@@ -58,6 +58,13 @@ fn review406_mapped_repeated_pitch_preserves_strum_and_levels() {
     assert!(clips[0][8 * 48 * 2] > 0.);
     assert!(clips[0][20 * 48 * 2] > clips[0][8 * 48 * 2]);
     assert_eq!(clips[0], expected.samples);
+
+    // One of its notes alone cannot get another timing.
+    let (_scratch, mut app, id) = duet("review406-conflict", 60);
+    let before = app.keysound.keysounds.document.clone();
+    let error = handle(&mut app, &json!({"kind":"performance","action":"assign","trackId":id,"indices":[1],"keys":[0],"timing":false})).unwrap_err();
+    assert!(error.contains("all notes"), "{error}");
+    assert_eq!(app.keysound.keysounds.document, before);
 }
 
 #[test]
@@ -136,15 +143,6 @@ fn review406_dormant_style_keeps_sample_cue_gain() {
 }
 
 #[test]
-fn review406_conflicting_timing_keeps_the_existing_strum() {
-    let (_scratch, mut app, id) = duet("review406-conflict", 60);
-    let before = app.keysound.keysounds.document.clone();
-    let error = handle(&mut app, &json!({"kind":"performance","action":"assign","trackId":id,"indices":[1],"keys":[0],"timing":false})).unwrap_err();
-    assert!(error.contains("all notes"), "{error}");
-    assert_eq!(app.keysound.keysounds.document, before);
-}
-
-#[test]
 fn review406_dormant_style_does_not_block_sample_assignments_and_returns_on_synth() {
     let (_scratch, mut app, id) = duet("review406-return", 60);
     let d = &mut app.keysound.keysounds.document;
@@ -163,45 +161,12 @@ fn review406_dormant_style_does_not_block_sample_assignments_and_returns_on_synt
     assert_eq!(flags(&app), [true, false]);
 }
 
-#[test]
-fn review406_repeated_pitch_must_cover_both_velocity_layers() {
-    let (scratch, app, _) = duet("review406-velocity", 60);
-    let path = scratch.path("layer.sfz");
-    std::fs::write(&path, "<region> key=60 lovel=70 sample=note.wav").unwrap();
-    let inst = SampleInstrument::load(&path).unwrap();
-    let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &app.document().unwrap().file, "test.osu", &ExportSettings::default());
-    let error = performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default()).unwrap_err();
-    assert!(error.contains("60") && error.contains("64"), "{error}");
-}
-
 fn layered_sample(name: &str, bad_key: u8) -> (Scratch, Application, u64) {
     let (scratch, app, id) = duet(name, 60);
     std::fs::write(scratch.path("bad.wav"), b"not a decodable wave").unwrap();
     let zones = format!("<region> key=60 sample=note.wav\n<region> key={bad_key} sample=bad.wav");
     std::fs::write(scratch.path("tone.sfz"), zones).unwrap();
     (scratch, app, id)
-}
-
-#[test]
-fn review406_r3_corrupt_matching_region_blocks_audition_even_with_one_audible_layer() {
-    let (_scratch, mut app, id) = layered_sample("review406-corrupt-preview", 60);
-    handle(&mut app, &json!({"kind":"hear_performance","trackId":id,"indices":[0]})).unwrap();
-    let audio = app.jobs.async_jobs.keysounds_preview_rx.take().unwrap();
-    let mut result = Ok(Value::Null);
-    until(&mut app, "layered preview", |app| {
-        result = performance::poll_waveform(app);
-        !matches!(&result, Ok(v) if v.is_null())
-    });
-    assert!(matches!(result, Err(ref e) if e.contains("bad.wav")), "the broken layer must be reported");
-    assert!(audio.try_recv().is_err(), "partial preview sent to the mixer");
-}
-
-#[test]
-fn review406_r3_corrupt_matching_region_blocks_generate_without_writing_a_partial_map() {
-    let (scratch, mut app, _) = layered_sample("review406-corrupt-generate", 60);
-    let result = bounce_keysounds(&mut app, json!({"kind":"generate_keysounds","format":"wav16"}));
-    assert!(matches!(result, Err(ref e) if e.contains("bad.wav")), "the broken layer must be reported");
-    assert!(!scratch.path("mapset/Artist - Song (Mapper) [Keysounds].osu").exists());
 }
 
 fn assigned_layer_with(extra: &str) -> Result<Vec<f32>, String> {
@@ -214,28 +179,26 @@ fn assigned_layer_with(extra: &str) -> Result<Vec<f32>, String> {
 }
 
 #[test]
-fn review406_r4_missing_unused_sfz_region_is_not_an_assigned_voice() {
+fn a_missing_or_broken_sample_stops_only_a_chord_that_needs_it() {
     let expected = assigned_layer_with("").unwrap();
     assert_eq!(assigned_layer_with("<region> key=67 sample=absent.wav").unwrap(), expected);
     assert_eq!(assigned_layer_with("<region> key=60 hivel=20 sample=absent.wav").unwrap(), expected);
-}
+    assert_eq!(assigned_layer_with("<region> key=60 sample=*silence").unwrap(), expected, "silence is no missing sample");
 
-#[test]
-fn review406_r4_sfz_silence_is_a_marker_even_in_a_layered_assignment() {
-    assert_eq!(assigned_layer_with("<region> key=60 sample=*silence").unwrap(), assigned_layer_with("").unwrap());
-}
-
-#[test]
-fn review406_r4_real_missing_matching_sfz_region_still_blocks_a_partial_assignment() {
-    let error = assigned_layer_with("<region> key=60 sample=absent.wav").unwrap_err();
-    assert!(error.contains("absent.wav"), "{error}");
-}
-
-#[test]
-fn review406_r3_unrelated_corrupt_region_does_not_block_the_assigned_pitch() {
     let (scratch, app, _) = layered_sample("review406-other-region", 67);
     let inst = SampleInstrument::load(&scratch.path("tone.sfz")).unwrap();
     let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &app.document().unwrap().file, "test.osu", &ExportSettings::default());
     let samples = performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default()).unwrap();
     assert!(samples.iter().any(|s| s.abs() > 0.01));
+
+    // Needed by the chord: a layer without its sample, and a strength without a layer.
+    let error = assigned_layer_with("<region> key=60 sample=absent.wav").unwrap_err();
+    assert!(error.contains("absent.wav"), "{error}");
+    let (scratch, app, _) = duet("review406-velocity", 60);
+    let path = scratch.path("layer.sfz");
+    std::fs::write(&path, "<region> key=60 lovel=70 sample=note.wav").unwrap();
+    let inst = SampleInstrument::load(&path).unwrap();
+    let plan = plan_generate_keysounds(&app.keysound.keysounds.document, &app.document().unwrap().file, "test.osu", &ExportSettings::default());
+    let error = performance::sample_voices(&inst, 0, &plan.manifest[0].voices, &mut Default::default()).unwrap_err();
+    assert!(error.contains("60") && error.contains("64"), "{error}");
 }

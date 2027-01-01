@@ -21,7 +21,7 @@ fn shown(lines: &Lines, from: f32, to: f32) -> Vec<(Section, Range<usize>)> {
 }
 
 #[test]
-fn only_the_rows_on_screen_of_a_huge_library() {
+fn a_huge_song_list_has_every_row_on_screen_and_no_other() {
     let lines = list(4, 20_000, None);
     assert_eq!(lines.height, 2.0 * HEADING_H + 20_004.0 * ROW_H);
     assert_eq!(shown(&lines, 0.0, 800.0), [(Section::Recent, 0..4), (Section::Found, 0..13)]);
@@ -29,10 +29,7 @@ fn only_the_rows_on_screen_of_a_huge_library() {
     assert_eq!(shown(&lines, deep, deep + 800.0), [(Section::Found, 12_345..12_364)]);
     let end = lines.height;
     assert_eq!(shown(&lines, end - 44.0, end), [(Section::Found, 19_999..20_000)]);
-}
-
-#[test]
-fn every_row_on_screen_is_listed_with_a_tall_one_open() {
+    // With a tall song open.
     for (section, at) in [(Section::Recent, 0), (Section::Recent, 3), (Section::Found, 0), (Section::Found, 7), (Section::Found, 29)] {
         let lines = list(4, 30, Some((section, at, 326.5)));
         let songs = (0..4).map(|i| (Section::Recent, i)).chain((0..30).map(|i| (Section::Found, i)));
@@ -54,10 +51,7 @@ fn every_row_on_screen_is_listed_with_a_tall_one_open() {
             from += 37.0;
         }
     }
-}
-
-#[test]
-fn an_open_song_that_is_filtered_out_takes_no_room() {
+    // An open song that is filtered out takes no room.
     assert_eq!(list(0, 3, Some((Section::Found, 9, 300.0))).height, list(0, 3, None).height);
     assert_eq!(list(0, 3, None).song(Section::Found, 3), None);
 }

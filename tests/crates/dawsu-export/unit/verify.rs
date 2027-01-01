@@ -36,13 +36,6 @@ fn planned_file_replace_file_resets_diff_cache() {
 }
 
 #[test]
-fn validate_staged_samples_checks_safety_and_non_empty() {
-    assert_eq!(validate_staged_samples([(Path::new("mix/normal-hitnormal2.wav"), b"RIFF".as_slice())]), None);
-    assert!(validate_staged_samples([(Path::new("normal-hitnormal2.wav"), b"".as_slice())]).unwrap().contains("0 bytes"));
-    assert!(validate_staged_samples([(Path::new(".."), b"RIFF".as_slice())]).unwrap().contains("missing a valid filename"));
-}
-
-#[test]
 fn verify_single_planned_file_passes_for_matching_hitsounds_and_empty_diff() {
     let scratch = dawsu_test_support::Scratch::new("verify-pass");
     let root = scratch.path("");
@@ -173,4 +166,9 @@ fn verify_planned_files_pre_write_preserves_three_stage_fail_fast_order() {
     .unwrap_err();
     assert!(err3.contains("Late sample conflict"), "got: {err3}");
     assert_eq!(build_calls.get(), 1, "stage 3 must invoke build_input exactly once");
+
+    // An empty sample or one without a name is never written.
+    assert_eq!(validate_staged_samples([(Path::new("mix/normal-hitnormal2.wav"), b"RIFF".as_slice())]), None);
+    assert!(validate_staged_samples([(Path::new("normal-hitnormal2.wav"), b"".as_slice())]).unwrap().contains("0 bytes"));
+    assert!(validate_staged_samples([(Path::new(".."), b"RIFF".as_slice())]).unwrap().contains("missing a valid filename"));
 }

@@ -21,7 +21,7 @@ fn constant_stereo(frames: usize, amp: f32) -> Vec<f32> {
 }
 
 #[test]
-fn per_sample_then_gain_minus_6_db_is_half_peak_of_0_db() {
+fn a_pack_sound_reaches_the_target_peak_and_exports_as_the_editor_plays_it() {
     let rate = RATE;
     let recipe = SampleEditRecipe::default();
     let f_zero = make_file("kick.wav", vec![layer(36, 0.0)], recipe.clone());
@@ -36,10 +36,8 @@ fn per_sample_then_gain_minus_6_db_is_half_peak_of_0_db() {
     let target = db_to_linear(-1.0);
     assert!((p0 - target).abs() < 1e-4, "0 dB should hit target ceiling {target}, got {p0}");
     assert!((p1 - target * 0.5).abs() < 1e-3, "-6 dB should be half the peak of 0 dB ({} vs {})", p1, target * 0.5);
-}
 
-#[test]
-fn per_sample_then_gain_positive_boost_clamps_safely_at_unity() {
+    // A boost meets the limiter.
     let rate = 1_000;
     let recipe = SampleEditRecipe::default();
     let f = make_file("kick.wav", vec![layer(36, 6.0)], recipe.clone());
@@ -49,6 +47,29 @@ fn per_sample_then_gain_positive_boost_clamps_safely_at_unity() {
     let shaped = shape_pack_clips(&[f], &raw, rate, export).unwrap();
     assert!(shaped.clips[0].iter().all(|s| s.is_finite() && (-1.0..=1.0).contains(s)));
     assert!(clip_peak(&shaped.clips[0]) <= db_to_linear(-0.3) + 1e-4, "+6 dB from -1 dBFS meets the safety limiter, as in the preview");
+
+    // The gain in the Sample Editor counts from the target, too.
+    let peak = |gain_db: f32| {
+        let file = make_file("kick.wav", vec![layer(36, 0.0)], SampleEditRecipe { gain_db, ..Default::default() });
+        clip_peak(&shape_pack_clips(&[file], &[vec![tone(400, 0.05)]], RATE, PackExportSettings::default()).unwrap().clips[0])
+    };
+    assert!((peak(0.0) - db_to_linear(-1.0)).abs() < 1e-3, "{}", peak(0.0));
+    assert!((peak(-6.0) - db_to_linear(-7.0)).abs() < 2e-3, "{}", peak(-6.0));
+
+    // Every edit is exported as the Sample Editor plays it.
+    let mut recipe = SampleEditRecipe { comp_enabled: true, fade_in_ms: 12.0, trim_start_ms: 20.0, ..Default::default() };
+    recipe.eq_bands[0].gain_db = -6.0;
+    let file = make_file("kit.wav", vec![layer(36, 0.0)], recipe.clone());
+    let raw = vec![tone(400, 0.7)];
+    // Without edits and boosted into the limiter, too.
+    let loud = make_file("loud.wav", vec![layer(36, 9.0)], SampleEditRecipe::default());
+    for (file, export) in [(&file, off()), (&file, PackExportSettings::default()), (&loud, PackExportSettings::default())] {
+        let samples = pack_source(file, &raw, RATE, export, None).pcm_stereo;
+        let clip = dawsu_audio::AudioClip { samples: samples.clone(), channels: 2, sample_rate: RATE };
+        let heard = dawsu_sample_editor::render_sample(&clip, &file.recipe).unwrap();
+        let exported = shape_pack_clips(std::slice::from_ref(file), std::slice::from_ref(&raw), RATE, export).unwrap();
+        assert!(exported.clips[0] == heard.clip.samples && exported.clips[0] != samples);
+    }
 }
 
 #[test]
@@ -116,33 +137,6 @@ fn off() -> PackExportSettings {
 }
 
 #[test]
-fn an_edited_file_exports_what_the_sample_editor_plays() {
-    let mut recipe = SampleEditRecipe { comp_enabled: true, fade_in_ms: 12.0, trim_start_ms: 20.0, ..Default::default() };
-    recipe.eq_bands[0].gain_db = -6.0;
-    let file = make_file("kit.wav", vec![layer(36, 0.0)], recipe.clone());
-    let raw = vec![tone(400, 0.7)];
-    // Without edits and boosted into the limiter, too.
-    let loud = make_file("loud.wav", vec![layer(36, 9.0)], SampleEditRecipe::default());
-    for (file, export) in [(&file, off()), (&file, PackExportSettings::default()), (&loud, PackExportSettings::default())] {
-        let samples = pack_source(file, &raw, RATE, export, None).pcm_stereo;
-        let clip = dawsu_audio::AudioClip { samples: samples.clone(), channels: 2, sample_rate: RATE };
-        let heard = dawsu_sample_editor::render_sample(&clip, &file.recipe).unwrap();
-        let exported = shape_pack_clips(std::slice::from_ref(file), std::slice::from_ref(&raw), RATE, export).unwrap();
-        assert!(exported.clips[0] == heard.clip.samples && exported.clips[0] != samples);
-    }
-}
-
-#[test]
-fn per_sample_brings_the_sound_to_the_target_peak_and_the_editor_gain_counts_from_there() {
-    let peak = |gain_db: f32| {
-        let file = make_file("kick.wav", vec![layer(36, 0.0)], SampleEditRecipe { gain_db, ..Default::default() });
-        clip_peak(&shape_pack_clips(&[file], &[vec![tone(400, 0.05)]], RATE, PackExportSettings::default()).unwrap().clips[0])
-    };
-    assert!((peak(0.0) - db_to_linear(-1.0)).abs() < 1e-3, "{}", peak(0.0));
-    assert!((peak(-6.0) - db_to_linear(-7.0)).abs() < 2e-3, "{}", peak(-6.0));
-}
-
-#[test]
 fn the_sounds_of_one_drum_keep_their_loudness_against_each_other() {
     let of = |piece: Option<&str>, name: &str, gain_db: f32| PackFile {
         piece: piece.map(Into::into),
@@ -188,16 +182,29 @@ fn a_trim_made_for_a_long_sound_never_silences_a_short_one() {
 }
 
 #[test]
-fn a_cymbal_that_rings_for_nine_seconds_is_kept_whole() {
+fn a_sound_still_ringing_at_the_render_limit_is_reported_and_fades_out_gently() {
+    // Nine seconds fit.
     let file = make_file("crash.wav", vec![layer(49, 0.0)], SampleEditRecipe::default());
     let source = pack_source(&file, &[constant_stereo(9_000, 0.5)], 1_000, off(), None);
     assert!(!source.cut);
     assert_eq!(source.pcm_stereo.len(), 9_000 * 2);
     assert!((source.pcm_stereo[8_985 * 2] - 0.5).abs() < 1e-6, "only the 10 ms end fade");
-}
 
-#[test]
-fn a_sound_still_ringing_at_the_render_limit_is_reported_and_fades_out_gently() {
+    // So does a longer one whose end nobody hears.
+    // A loud kick layered with a quiet cymbal that is inaudible next to it after 10 s.
+    let kick = constant_stereo(400, 0.9);
+    let mut cymbal = constant_stereo(10_000, 0.0002);
+    cymbal[..200].fill(0.05);
+    let file = make_file("kick.wav", vec![layer(36, 0.0), layer(49, 0.0)], SampleEditRecipe::default());
+    for mode in PackNormalizeMode::ALL {
+        let export = PackExportSettings { normalize_mode: mode, ..Default::default() };
+        let shaped = shape_pack_clips(std::slice::from_ref(&file), &[vec![kick.clone(), cymbal.clone()]], 1_000, export).unwrap();
+        assert!(shaped.cut_indices.is_empty(), "{mode:?}");
+    }
+    let mut silence_after = constant_stereo(10_000, 0.0);
+    silence_after[..5_000 * 2].fill(0.5);
+    assert!(!pack_source(&file, &[silence_after], 1_000, off(), None).cut);
+
     let file = make_file("crash.wav", vec![layer(49, 0.0)], SampleEditRecipe::default());
     // Soft raw render: the tail is under -60 dBFS but only 40 dB below the hit, so it is heard once normalized.
     let mut soft = constant_stereo(10_000, 0.0005);
@@ -213,23 +220,6 @@ fn a_sound_still_ringing_at_the_render_limit_is_reported_and_fades_out_gently() 
     assert_eq!(shape_pack_clips(std::slice::from_ref(&file), &raw, RATE, off()).unwrap().cut_indices, [0]);
     file.recipe.trim_end_ms = Some(800.0);
     assert!(shape_pack_clips(&[file], &raw, RATE, off()).unwrap().cut_indices.is_empty());
-}
-
-#[test]
-fn a_full_length_render_with_an_inaudible_end_is_not_reported() {
-    // A loud kick layered with a quiet cymbal that is inaudible next to it after 10 s.
-    let kick = constant_stereo(400, 0.9);
-    let mut cymbal = constant_stereo(10_000, 0.0002);
-    cymbal[..200].fill(0.05);
-    let file = make_file("kick.wav", vec![layer(36, 0.0), layer(49, 0.0)], SampleEditRecipe::default());
-    for mode in PackNormalizeMode::ALL {
-        let export = PackExportSettings { normalize_mode: mode, ..Default::default() };
-        let shaped = shape_pack_clips(std::slice::from_ref(&file), &[vec![kick.clone(), cymbal.clone()]], 1_000, export).unwrap();
-        assert!(shaped.cut_indices.is_empty(), "{mode:?}");
-    }
-    let mut silence_after = constant_stereo(10_000, 0.0);
-    silence_after[..5_000 * 2].fill(0.5);
-    assert!(!pack_source(&file, &[silence_after], 1_000, off(), None).cut);
 }
 
 #[test]

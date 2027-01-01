@@ -2,7 +2,7 @@ use super::*;
 
 /// Tauri's midi test: tracks in order, the offset as a number (0 when it is none), the toast.
 #[test]
-fn the_import_sends_and_reports_as_tauri_s() {
+fn a_midi_import_sends_the_picks_and_waits_for_a_real_offset() {
     let args = import_args("E:/maps/song.mid", &[3, 0, 1], false, "-12", true, true);
     assert_eq!((args.tracks, args.use_beatmap_tempo, args.offset_ms, args.snap, args.velocity_as_volume), (vec![0, 1, 3], false, -12.0, true, true));
     assert_eq!(import_args("x", &[0], true, "abc", true, false).offset_ms, 0.0);
@@ -11,11 +11,8 @@ fn the_import_sends_and_reports_as_tauri_s() {
     // No hit added: no undo step was made, so the toast does not offer Ctrl+Z (UX review M2).
     assert_eq!(import_message(0, 0), "No hits added.");
     assert_eq!(import_message(0, 4), "No hits added (4 skipped).");
-}
 
-/// UX review L2: an offset that is no number is flagged (Import waits), not read as 0.
-#[test]
-fn the_offset_must_be_a_number() {
+    // UX review L2: an offset that is no number is flagged (Import waits), not read as 0.
     assert_eq!(parse_offset(" -12 "), Some(-12.0));
     assert_eq!(parse_offset(""), Some(0.0));
     assert_eq!(parse_offset("abc"), None);

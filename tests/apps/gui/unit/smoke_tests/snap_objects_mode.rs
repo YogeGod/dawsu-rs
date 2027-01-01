@@ -46,7 +46,7 @@ fn lane_lines(harness: &egui_kittest::Harness<'_, crate::Native>, colour: egui::
 }
 
 #[test]
-fn objects_mode_paints_only_object_lines_in_the_lanes() {
+fn objects_mode_paints_a_line_at_every_snap_target_and_no_others() {
     let _palette = super::palette_lock();
     let (_scratch, mut harness) = opened("kittest-snap-objects-paint");
     harness.state_mut().app.update_preferences(|p| p.object_lines = false);
@@ -59,6 +59,13 @@ fn objects_mode_paints_only_object_lines_in_the_lanes() {
     assert!(lane_lines(&harness, object) > 0, "Objects mode: lines are painted at the hit objects");
     let spec = crate::grid::Spec::of(harness.state().app.document().expect("a difficulty is open"));
     assert!(!crate::grid::marks(&spec, 0.0, 4000.0, 0.25, true).is_empty(), "Objects mode: the ruler keeps its bars and numbers");
+    // A repeat slider (head, repeats, end) and a spinner (its end is a snap target too).
+    let targets: Vec<f64> = harness.state().app.document().expect("a difficulty is open").composer.object_times().iter().map(|t| t.ms()).collect();
+    let song = crate::timeline::song(&harness.state().app);
+    let lines = crate::timeline::object_line_times(&harness.state().app, &song);
+    assert!(targets.iter().any(|&t| (t - 3500.0).abs() < 0.5), "the spinner end is a snap target: {targets:?}");
+    assert!(targets.iter().filter(|&&t| t > 1000.0 && t < 2500.0).count() >= 3, "the repeat slider's repeats and end are snap targets: {targets:?}");
+    assert_eq!(lines.as_ref(), targets.as_slice(), "Objects mode: the lines are the snap targets");
 
     set_mode(&mut harness, SnapMode::Grid);
     assert!(grid(&harness) > 0, "Grid mode: the beat and divisor lines are painted again");
@@ -67,29 +74,25 @@ fn objects_mode_paints_only_object_lines_in_the_lanes() {
     assert!(crate::grid::object_lines_on(&harness.state().app), "Grid mode: object lines follow View > Object lines (on)");
 }
 
-/// Objects mode: every line is a snap target and every snap target has a line, on a map with a
-/// repeat slider (head, repeats, end) and a spinner (its end is a snap target too).
-#[test]
-fn objects_mode_lines_are_exactly_the_snap_targets() {
-    let (_scratch, mut harness) = opened("kittest-snap-objects-targets");
-    set_mode(&mut harness, SnapMode::Objects);
-    let app = &harness.state().app;
-    let targets: Vec<f64> = app.document().expect("a difficulty is open").composer.object_times().iter().map(|t| t.ms()).collect();
-    let song = crate::timeline::song(app);
-    let lines = crate::timeline::object_line_times(app, &song);
-    assert!(targets.iter().any(|&t| (t - 3500.0).abs() < 0.5), "the spinner end is a snap target: {targets:?}");
-    assert!(targets.iter().filter(|&&t| t > 1000.0 && t < 2500.0).count() >= 3, "the repeat slider's repeats and end are snap targets: {targets:?}");
-    assert_eq!(lines.as_ref(), targets.as_slice(), "Objects mode: the lines are the snap targets");
-}
-
 fn disabled(harness: &egui_kittest::Harness<'_, crate::Native>, label: &str) -> bool {
     harness.get_by_label(label).accesskit_node().is_disabled()
 }
 
+/// Objects mode: the wheel never steps the snap divisor, and the controls of the grid are grayed out.
 #[test]
-fn objects_mode_grays_out_the_grid_snap_controls() {
+fn objects_mode_grays_out_the_grid_snap_controls_and_keeps_the_divisor_on_the_wheel() {
     let (_scratch, mut harness) = opened("kittest-snap-objects-controls");
+    let wheel_divisor = |harness: &mut egui_kittest::Harness<'_, crate::Native>| {
+        // The DAW preset steps the snap divisor with Alt+wheel (osu! preset: Ctrl+wheel).
+        wheel(harness, 1.0, egui::Modifiers::ALT);
+        harness.state().app.document().expect("a difficulty is open").composer.spacing.divisions()
+    };
+    set_mode(&mut harness, SnapMode::Grid);
+    assert_ne!(wheel_divisor(&mut harness), 4, "Grid mode: the snap wheel steps the divisor");
     set_mode(&mut harness, SnapMode::Objects);
+    assert_eq!(wheel_divisor(&mut harness), 4, "Objects mode: the snap wheel keeps the divisor");
+
+    assert!(disabled(&harness, "Snap 1/4"), "Objects mode: the divisor readout is grayed out");
     assert!(disabled(&harness, "Snap divisor"), "Objects mode: the snap divisor slider is grayed out");
     open_grid_options(&mut harness);
     for label in ["Beat", "Divisor", "Triplets"] {
@@ -101,6 +104,9 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     for label in ["Beat", "Divisor", "Triplets", "Snap divisor"] {
         assert!(!disabled(&harness, label), "Grid mode: {label} works again");
     }
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
 }
 
 /// Opens Grid options (a painted chevron named "Grid options"), right of the snap divisor slider.
@@ -144,24 +150,6 @@ fn objects_mode_shows_object_lines_switches_on_and_grayed_out() {
     for node in harness.query_all_by_label("Object lines") {
         assert!(!node.accesskit_node().is_disabled(), "Grid mode: the Object lines switches work again");
     }
-}
-
-/// Objects mode: the wheel never steps the snap divisor, and the divisor readout is grayed out.
-#[test]
-fn objects_mode_keeps_the_divisor_on_the_snap_wheel_and_grays_out_its_readout() {
-    let (_scratch, mut harness) = opened("kittest-snap-objects-wheel");
-    let wheel_divisor = |harness: &mut egui_kittest::Harness<'_, crate::Native>| {
-        // The DAW preset steps the snap divisor with Alt+wheel (osu! preset: Ctrl+wheel).
-        wheel(harness, 1.0, egui::Modifiers::ALT);
-        harness.state().app.document().expect("a difficulty is open").composer.spacing.divisions()
-    };
-    set_mode(&mut harness, SnapMode::Grid);
-    assert_ne!(wheel_divisor(&mut harness), 4, "Grid mode: the snap wheel steps the divisor");
-    set_mode(&mut harness, SnapMode::Objects);
-    assert_eq!(wheel_divisor(&mut harness), 4, "Objects mode: the snap wheel keeps the divisor");
-    assert!(disabled(&harness, "Snap 1/4"), "Objects mode: the divisor readout is grayed out");
-    set_mode(&mut harness, SnapMode::Grid);
-    assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
 }
 
 #[test]

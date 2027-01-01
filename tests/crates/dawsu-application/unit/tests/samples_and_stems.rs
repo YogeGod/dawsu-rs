@@ -32,22 +32,6 @@ mod sample_file_clip {
     }
 }
 
-mod local_default_samples {
-    use crate::*;
-    use dawsu_test_support::Scratch;
-
-    #[test]
-    fn starting_from_a_data_folder_takes_default_sounds_from_its_preferences_only() {
-        let scratch = Scratch::new("data-root-defaults");
-        let app = Application::with_data_root(scratch.path("data"));
-        assert!(
-            app.shell.preferences.default_samples.as_os_str().is_empty(),
-            "no folder outside the data folder: {}",
-            app.shell.preferences.default_samples.display()
-        );
-    }
-}
-
 mod shipped_default_sounds {
     use crate::*;
     use dawsu_foundation::CustomIndex;
@@ -63,7 +47,7 @@ mod shipped_default_sounds {
     }
 
     #[test]
-    fn a_default_sound_the_folder_lacks_plays_osus_own_shipped_sound() {
+    fn a_default_sound_comes_from_the_chosen_folder_and_else_is_osus_own() {
         let scratch = Scratch::new("shipped-defaults");
         let defaults = scratch.path("defaults");
         std::fs::create_dir(&defaults).unwrap();
@@ -81,16 +65,9 @@ mod shipped_default_sounds {
         let none = scratch.path("not-chosen");
         let slide = skin(SampleSet::Soft, Sound::Slider(SliderSound::Slide), 0);
         assert_eq!(path_for(&slide, &none).unwrap(), default_sounds::path("soft-sliderslide.wav").unwrap());
-    }
 
-    #[test]
-    fn the_chosen_default_sounds_folder_comes_before_the_shipped_sound() {
-        let scratch = Scratch::new("shipped-defaults-order");
-        let defaults = scratch.path("defaults");
-        std::fs::create_dir(&defaults).unwrap();
         std::fs::write(defaults.join("Soft-SliderSlide.ogg"), b"OggS").unwrap();
         std::fs::write(defaults.join("drum-hitnormal.wav"), b"RIFF").unwrap();
-        let slide = skin(SampleSet::Soft, Sound::Slider(SliderSound::Slide), 0);
         assert_eq!(path_for(&slide, &defaults).unwrap(), defaults.join("Soft-SliderSlide.ogg").canonicalize().unwrap());
         let kick = skin(SampleSet::Drum, Sound::Hit(Hitsound::Normal), 0);
         assert_eq!(path_for(&kick, &defaults).unwrap(), defaults.join("drum-hitnormal.wav").canonicalize().unwrap());

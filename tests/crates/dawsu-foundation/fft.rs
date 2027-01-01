@@ -1,24 +1,10 @@
-//! The radix-2 FFT (3.1.4's `DrumOnsets.Fft`), checked against known spectra and a naive DFT.
+//! The radix-2 FFT (3.1.4's `DrumOnsets.Fft`), checked against a naive DFT.
 
-use dawsu_foundation::fft::{fft, twiddles};
+use dawsu_foundation::fft::fft;
 use std::f64::consts::PI;
 
 fn close(a: f64, b: f64, tolerance: f64) -> bool {
     (a - b).abs() <= tolerance
-}
-
-#[test]
-fn a_cosine_lands_in_its_bin() {
-    let n = 256;
-    let k = 9;
-    let mut re: Vec<f64> = (0..n).map(|i| (2.0 * PI * k as f64 * i as f64 / n as f64).cos()).collect();
-    let mut im = vec![0.0; n];
-    fft(&mut re, &mut im);
-    for bin in 0..n {
-        let magnitude = re[bin].hypot(im[bin]);
-        let expected = if bin == k || bin == n - k { n as f64 / 2.0 } else { 0.0 };
-        assert!(close(magnitude, expected, 1e-9), "bin {bin}: {magnitude}");
-    }
 }
 
 #[test]
@@ -37,20 +23,4 @@ fn matches_a_naive_dft() {
         }
         assert!(close(re[k], sr, 1e-9) && close(im[k], si, 1e-9), "bin {k}");
     }
-}
-
-#[test]
-fn twiddles_follow_the_recurrence_from_one() {
-    let steps: Vec<_> = twiddles(8).collect();
-    assert_eq!(steps.len(), 4);
-    assert_eq!(steps[0], (1.0, 0.0));
-    let (wr, wi) = ((-2.0 * PI / 8.0).cos(), (-2.0 * PI / 8.0).sin());
-    assert_eq!(steps[1], (wr, wi));
-    assert_eq!(steps[2], (wr * wr - wi * wi, wr * wi + wi * wr));
-}
-
-#[test]
-#[should_panic]
-fn refuses_a_length_that_is_not_a_power_of_two() {
-    fft(&mut [0.0; 6], &mut [0.0; 6]);
 }

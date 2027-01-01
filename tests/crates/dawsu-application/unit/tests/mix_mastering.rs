@@ -246,25 +246,11 @@ fn a_generate_without_indexed_mixes_keeps_the_index_schema() {
     }
 }
 
-/// Q2/Q10: a mix whose loudest part is still late after its own silence is trimmed is written,
-/// with one warning at the hit that plays it.
-#[test]
-fn a_save_warns_about_a_late_mix_and_still_writes_it() {
-    let scratch = Scratch::new("mix-late-impact-save");
-    let app = save_two_hitnormals(&scratch, sound(576, 4800, 0.6), sound(576, 4800, 0.2));
-    assert!(!app.is_dirty(), "the Save went through");
-    let written = std::fs::read(scratch.path("a.osu")).unwrap();
-    assert!(String::from_utf8_lossy(&written).contains(":2:"), "the circle plays the mix at index 2");
-    let problems = app.output_problems();
-    assert_eq!(problems.len(), 1, "{:?}", problems.iter().map(|p| &p.message).collect::<Vec<_>>());
-    assert!(problems[0].message.contains("later than the 5 ms"), "{}", problems[0].message);
-    assert_eq!(problems[0].time, 1000.0);
-}
-
 /// A role whose sounds are all silent is the official 44-byte blank, and a clipping mix is
-/// written under -0.3 dBTP with the volume made up.
+/// written under -0.3 dBTP with the volume made up. Q2/Q10: a mix whose loudest part is still late
+/// after its own silence is trimmed is written, with one warning at the hit that plays it.
 #[test]
-fn a_save_writes_the_blank_for_silence_and_never_clips() {
+fn a_save_writes_the_blank_for_silence_never_clips_and_warns_about_a_late_mix() {
     let silent = Scratch::new("mix-silent-save");
     save_two_hitnormals(&silent, encode_wav16(&[0.0; 9600]).unwrap(), STANDARD_SILENT_WAV.to_vec());
     let mixes: Vec<_> = dawsu_osu_format::list_folder(&silent.path("")).unwrap().into_iter().filter(|name| name.contains("hitnormal2")).collect();
@@ -280,6 +266,16 @@ fn a_save_writes_the_blank_for_silence_and_never_clips() {
     let saved = Document::read(&loud.path("a.osu")).unwrap();
     assert_eq!(saved.composer.hitsounds().moments()[0].volume(), 100, "70 / s is over 100, so the volume caps");
     assert!(app.output_problems().iter().any(|p| p.message.contains("turned down")), "the capped volume is noted");
+
+    let late = Scratch::new("mix-late-impact-save");
+    let app = save_two_hitnormals(&late, sound(576, 4800, 0.6), sound(576, 4800, 0.2));
+    assert!(!app.is_dirty(), "the Save went through");
+    let written = std::fs::read(late.path("a.osu")).unwrap();
+    assert!(String::from_utf8_lossy(&written).contains(":2:"), "the circle plays the mix at index 2");
+    let problems = app.output_problems();
+    assert_eq!(problems.len(), 1, "{:?}", problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+    assert!(problems[0].message.contains("later than the 5 ms"), "{}", problems[0].message);
+    assert_eq!(problems[0].time, 1000.0);
 }
 
 #[test]

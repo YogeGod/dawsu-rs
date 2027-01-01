@@ -2,7 +2,7 @@ use super::*;
 use dawsu_test_support::Scratch;
 
 #[test]
-fn trims_silence_tail_preserving_leading_and_middle_quiet() {
+fn a_bounce_ends_softly_after_its_last_sound_and_keeps_every_quiet_part() {
     let stereo = [
         0.0, 0.0, // leading silence kept
         0.5, -0.5, // loud frame
@@ -14,6 +14,42 @@ fn trims_silence_tail_preserving_leading_and_middle_quiet() {
     let trimmed = trim_silence_tail(&stereo, 0.001);
     assert_eq!(trimmed.len(), 8);
     assert_eq!(trimmed[6], 0.02);
+
+    let rate = 48_000u32;
+    let frames = 2400; // 50 ms stereo sine at 0.5 amplitude + 200 trailing zero frames
+    let mut stereo = Vec::with_capacity((frames + 200) * 2);
+    for i in 0..frames {
+        let v = (2.0 * std::f32::consts::PI * 220.0 * i as f32 / rate as f32).sin() * 0.5;
+        stereo.push(v);
+        stereo.push(v);
+    }
+    stereo.resize((frames + 200) * 2, 0.0);
+
+    let bypassed = trim_and_fade_tail(&stereo, 0.001, rate, 0.0);
+    assert_eq!(bypassed.as_slice(), trim_silence_tail(&stereo, 0.001));
+
+    let faded = trim_and_fade_tail(&stereo, 0.001, rate, 3.0);
+    assert_eq!(faded.len(), bypassed.len());
+    let tail_start = (faded.len() / 2) - 144;
+    // Untouched before fade window.
+    assert_eq!(faded[(tail_start - 1) * 2], bypassed[(tail_start - 1) * 2]);
+    // Starts at gain 1.0, ends at exact 0.0 with no step discontinuity.
+    assert_eq!(faded[tail_start * 2], bypassed[tail_start * 2]);
+    assert!(faded[faded.len() - 2].abs() < 1e-6);
+    assert!(faded[faded.len() - 1].abs() < 1e-6);
+
+    // A note the instrument doesn't map renders silence; trimming it to nothing wrote a WAV with no
+    // frames, which the decoder refuses, and that aborted the whole kit bounce preview.
+    assert_eq!(trim_and_fade_tail(&[0.0; 400], 0.001, 48_000, 5.0), vec![0.0, 0.0]);
+    assert!(trim_and_fade_tail(&[], 0.001, 48_000, 5.0).is_empty());
+
+    let ratio = 1e-3_f32;
+    let floor = 1e-4_f32;
+    assert_eq!(relative_tail_threshold(&[1.0, -1.0], ratio, floor), ratio);
+    assert!((relative_tail_threshold(&[0.25, -0.25], ratio, floor) - 2.5e-4).abs() < 1e-7);
+    assert_eq!(relative_tail_threshold(&[0.03, -0.03], ratio, floor), floor);
+    assert_eq!(relative_tail_threshold(&[0.0, 0.0], ratio, floor), ratio);
+    assert_eq!(relative_tail_threshold(&[f32::NAN, f32::INFINITY, 0.25, 0.0], ratio, floor), 2.5e-4);
 }
 
 #[test]
@@ -38,49 +74,4 @@ fn wav_i16_header_and_decode_round_trip() {
     for (got, exp) in decoded.samples.iter().zip(&expected) {
         assert!((got - exp).abs() < 1e-3, "got {got}, expected {exp}");
     }
-}
-
-// A note the instrument doesn't map renders silence; trimming it to nothing wrote a WAV with no
-// frames, which the decoder refuses, and that aborted the whole kit bounce preview.
-#[test]
-fn trim_and_fade_tail_keeps_one_silent_frame_of_a_silent_render() {
-    assert_eq!(trim_and_fade_tail(&[0.0; 400], 0.001, 48_000, 5.0), vec![0.0, 0.0]);
-    assert!(trim_and_fade_tail(&[], 0.001, 48_000, 5.0).is_empty());
-}
-
-#[test]
-fn trim_and_fade_tail_ramps_smoothly_to_zero_and_zero_ms_is_bit_identical() {
-    let rate = 48_000u32;
-    let frames = 2400; // 50 ms stereo sine at 0.5 amplitude + 200 trailing zero frames
-    let mut stereo = Vec::with_capacity((frames + 200) * 2);
-    for i in 0..frames {
-        let v = (2.0 * std::f32::consts::PI * 220.0 * i as f32 / rate as f32).sin() * 0.5;
-        stereo.push(v);
-        stereo.push(v);
-    }
-    stereo.resize((frames + 200) * 2, 0.0);
-
-    let bypassed = trim_and_fade_tail(&stereo, 0.001, rate, 0.0);
-    assert_eq!(bypassed.as_slice(), trim_silence_tail(&stereo, 0.001));
-
-    let faded = trim_and_fade_tail(&stereo, 0.001, rate, 3.0);
-    assert_eq!(faded.len(), bypassed.len());
-    let tail_start = (faded.len() / 2) - 144;
-    // Untouched before fade window.
-    assert_eq!(faded[(tail_start - 1) * 2], bypassed[(tail_start - 1) * 2]);
-    // Starts at gain 1.0, ends at exact 0.0 with no step discontinuity.
-    assert_eq!(faded[tail_start * 2], bypassed[tail_start * 2]);
-    assert!(faded[faded.len() - 2].abs() < 1e-6);
-    assert!(faded[faded.len() - 1].abs() < 1e-6);
-}
-
-#[test]
-fn relative_tail_threshold_scales_with_peak_and_preserves_quiet_tails() {
-    let ratio = 1e-3_f32;
-    let floor = 1e-4_f32;
-    assert_eq!(relative_tail_threshold(&[1.0, -1.0], ratio, floor), ratio);
-    assert!((relative_tail_threshold(&[0.25, -0.25], ratio, floor) - 2.5e-4).abs() < 1e-7);
-    assert_eq!(relative_tail_threshold(&[0.03, -0.03], ratio, floor), floor);
-    assert_eq!(relative_tail_threshold(&[0.0, 0.0], ratio, floor), ratio);
-    assert_eq!(relative_tail_threshold(&[f32::NAN, f32::INFINITY, 0.25, 0.0], ratio, floor), 2.5e-4);
 }

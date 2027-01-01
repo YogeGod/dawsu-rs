@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn a_name_is_the_last_part_of_every_kind_of_path() {
+fn a_path_goes_into_a_project_as_a_name_and_never_comes_back_as_a_folder() {
     for (path, name) in [
         (r"C:\VST3\Vital.vst3", "Vital.vst3"),
         ("C:/VST3/Synth.VST3/", "Synth.VST3"),
@@ -14,10 +14,7 @@ fn a_name_is_the_last_part_of_every_kind_of_path() {
     ] {
         assert_eq!(file_name(path), name, "{path}");
     }
-}
 
-#[test]
-fn a_token_reads_back_and_never_carries_a_folder() {
     let file = NeededFile { name: "Grand Piano.sf2".into(), size: 1234 };
     assert_eq!(token(&file), "dawsuhs:1234/Grand Piano.sf2");
     assert_eq!(read_token(&token(&file)), Some(file));

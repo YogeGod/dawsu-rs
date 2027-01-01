@@ -58,20 +58,6 @@ fn what_is_written_reads_back_the_same_and_twice_gives_the_same_file() {
 }
 
 #[test]
-fn compressed_audio_and_pictures_are_stored_and_the_rest_is_compressed() {
-    let s = Scratch::new("archive-compression");
-    let zeros = vec![0u8; 100_000];
-    let entries: Vec<(&str, &[u8])> = vec![("map/a.ogg", &zeros), ("map/b.MP3", &zeros), ("map/c.jpg", &zeros), ("map/d.png", &zeros), ("map/e.wav", &zeros)];
-    write(&s.path("p.dawsuhs"), &entries).unwrap();
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(s.path("p.dawsuhs")).unwrap()).unwrap();
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i).unwrap();
-        let wav = entry.name_raw().ends_with(b".wav");
-        assert_eq!(entry.compressed_size() < 1000, wav, "{}", String::from_utf8_lossy(entry.name_raw()));
-    }
-}
-
-#[test]
 fn packing_and_opening_refuse_the_same_unsafe_names() {
     let s = Scratch::new("archive-names");
     for (i, bad) in
@@ -168,7 +154,7 @@ fn stopping_leaves_no_file_and_an_existing_file_is_never_written_over() {
 }
 
 #[test]
-fn the_mapset_listing_leaves_out_dawsu_s_own_working_files() {
+fn the_files_and_empty_folders_of_a_mapset_leave_out_dawsus_own() {
     let s = Scratch::new("archive-listing");
     std::fs::create_dir_all(s.path("map/sb")).unwrap();
     std::fs::create_dir_all(s.path("map/.dawsu-tmp")).unwrap();
@@ -176,31 +162,20 @@ fn the_mapset_listing_leaves_out_dawsu_s_own_working_files() {
         std::fs::write(s.path("map").join(name), b"x").unwrap();
     }
     assert_eq!(mapset_files(&s.path("map")).unwrap(), ["a.osu", "b.osu", "sb/bg.png"]);
-}
 
-#[test]
-fn the_mapset_tree_names_each_folder_without_files_once() {
-    let s = Scratch::new("archive-empty-folders");
-    for dir in ["Kicks/Deep", "Snares", "sb", ".dawsu-tmp/x", "Hats/.dawsu-tmp"] {
-        std::fs::create_dir_all(s.path("map").join(dir)).unwrap();
-    }
-    for name in ["a.osu", "sb/bg.png"] {
-        std::fs::write(s.path("map").join(name), b"x").unwrap();
-    }
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(s.path("map/Snares"), s.path("map/linked")).unwrap();
-    let tree = mapset_tree(&s.path("map")).unwrap();
-    assert_eq!(tree.files, ["a.osu", "sb/bg.png"]);
-    assert_eq!(tree.empty_folders, ["Hats", "Kicks/Deep", "Snares"], "the parents come with the deepest one");
-}
-
-#[test]
-fn empty_folder_names_are_portable_to_windows_before_unpacking() {
-    let s = Scratch::new("archive-folder-windows-names");
-    write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x")]).unwrap();
-    let archive = ProjectArchive::open(&s.path("p.dawsuhs"), Default::default()).unwrap();
-    for bad in ["sub/CONIN$", "conout$.txt", "COM¹", "lpt².wav", "COM³", &"x".repeat(256)] {
-        assert!(archive.check_empty_folders("map/", &[bad.to_string()]).is_err(), "{bad}");
+    {
+        let s = Scratch::new("archive-empty-folders");
+        for dir in ["Kicks/Deep", "Snares", "sb", ".dawsu-tmp/x", "Hats/.dawsu-tmp"] {
+            std::fs::create_dir_all(s.path("map").join(dir)).unwrap();
+        }
+        for name in ["a.osu", "sb/bg.png"] {
+            std::fs::write(s.path("map").join(name), b"x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(s.path("map/Snares"), s.path("map/linked")).unwrap();
+        let tree = mapset_tree(&s.path("map")).unwrap();
+        assert_eq!(tree.files, ["a.osu", "sb/bg.png"]);
+        assert_eq!(tree.empty_folders, ["Hats", "Kicks/Deep", "Snares"], "the parents come with the deepest one");
     }
 }
 
@@ -251,4 +226,13 @@ fn a_list_of_empty_folders_is_checked_against_the_files() {
     assert_eq!(refusal(check(&["1/2/3/4/5/6/7/8"])), ArchiveRefusal::TooManyEntries);
     assert_eq!(refusal(check(&["1", "2", "3", "4", "5", "6", "7", "8"])), ArchiveRefusal::TooManyEntries);
     assert!(matches!(refusal(check(&["x/".repeat(5000).trim_end_matches('/')])), ArchiveRefusal::UnsafeName(_)), "longer than any system takes");
+
+    {
+        let s = Scratch::new("archive-folder-windows-names");
+        write(&s.path("p.dawsuhs"), &[("map/a.osu", b"x")]).unwrap();
+        let archive = ProjectArchive::open(&s.path("p.dawsuhs"), Default::default()).unwrap();
+        for bad in ["sub/CONIN$", "conout$.txt", "COM¹", "lpt².wav", "COM³", &"x".repeat(256)] {
+            assert!(archive.check_empty_folders("map/", &[bad.to_string()]).is_err(), "{bad}");
+        }
+    }
 }

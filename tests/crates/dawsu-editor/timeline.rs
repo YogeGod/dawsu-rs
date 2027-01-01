@@ -22,15 +22,7 @@ fn close(a: SongTime, b: f64) -> bool {
 }
 
 #[test]
-fn r4_snap_spacing_is_whole_beats_or_one_nth_of_a_beat() {
-    assert_eq!(SnapSpacing::new(0, 1), Err(SnapSpacingError::Zero));
-    assert_eq!(SnapSpacing::new(2, 3), Err(SnapSpacingError::LongAndFraction));
-    assert_eq!(SnapSpacing::fraction(7).unwrap().step_ms(700.0), 100.0);
-    assert_eq!(SnapSpacing::new(4, 1).unwrap().step_ms(500.0), 2000.0);
-}
-
-#[test]
-fn r4_snaps_to_one_fifth_seventh_and_ninth_within_each_red_line() {
+fn hits_snap_to_the_grid_of_their_red_line() {
     let map = tempo();
     // 1/5 at 120 BPM: 100 ms steps from 0.
     assert!(close(map.snap(t(1234.0), SnapSpacing::fraction(5).unwrap()), 1200.0));
@@ -42,29 +34,32 @@ fn r4_snaps_to_one_fifth_seventh_and_ninth_within_each_red_line() {
     assert!(close(map.snap(t(5000.0 + 5.0 * step9 - 4.0), SnapSpacing::fraction(9).unwrap()), 5000.0 + 5.0 * step9));
     // Long snaps: 2/1 at 120 BPM.
     assert!(close(map.snap(t(2600.0 - 700.0), SnapSpacing::new(2, 1).unwrap()), 2000.0));
+
+    {
+        // 120 BPM from 0, and a red line at 1100 that is off the first section's grid.
+        let map = TempoMap::new(vec![section(0.0, 500.0, 4), section(1100.0, 500.0, 4)]);
+        let beat = SnapSpacing::fraction(1).unwrap();
+        // 1060: the grid line 1000 is 60 away, the red line 40: the red line wins.
+        assert!(close(map.snap(t(1060.0), beat), 1100.0));
+        // 1020: the grid line 1000 is 20 away, the red line 80: the grid wins.
+        assert!(close(map.snap(t(1020.0), beat), 1000.0));
+    }
+
+    {
+        let map = TempoMap::new(vec![section(250.0, 500.0, 4)]);
+        assert!(close(map.snap(t(-400.0), SnapSpacing::fraction(1).unwrap()), 250.0), "before 0 or without a red line");
+        let empty = TempoMap::default();
+        assert!(close(empty.snap(t(1600.0), SnapSpacing::fraction(1).unwrap()), 2000.0), "before 0 or without a red line");
+    }
+
+    assert_eq!(SnapSpacing::new(0, 1), Err(SnapSpacingError::Zero));
+    assert_eq!(SnapSpacing::new(2, 3), Err(SnapSpacingError::LongAndFraction));
+    assert_eq!(SnapSpacing::fraction(7).unwrap().step_ms(700.0), 100.0);
+    assert_eq!(SnapSpacing::new(4, 1).unwrap().step_ms(500.0), 2000.0);
 }
 
 #[test]
-fn r4_the_next_red_line_wins_when_it_is_closer_than_the_grid_line_as_in_lazer() {
-    // 120 BPM from 0, and a red line at 1100 that is off the first section's grid.
-    let map = TempoMap::new(vec![section(0.0, 500.0, 4), section(1100.0, 500.0, 4)]);
-    let beat = SnapSpacing::fraction(1).unwrap();
-    // 1060: the grid line 1000 is 60 away, the red line 40: the red line wins.
-    assert!(close(map.snap(t(1060.0), beat), 1100.0));
-    // 1020: the grid line 1000 is 20 away, the red line 80: the grid wins.
-    assert!(close(map.snap(t(1020.0), beat), 1000.0));
-}
-
-#[test]
-fn r4_times_before_zero_snap_to_a_positive_grid_line_and_an_empty_map_uses_60_bpm() {
-    let map = TempoMap::new(vec![section(250.0, 500.0, 4)]);
-    assert!(close(map.snap(t(-400.0), SnapSpacing::fraction(1).unwrap()), 250.0));
-    let empty = TempoMap::default();
-    assert!(close(empty.snap(t(1600.0), SnapSpacing::fraction(1).unwrap()), 2000.0));
-}
-
-#[test]
-fn r4_grid_steps_move_to_the_previous_and_next_grid_line() {
+fn grid_steps_and_bars_follow_every_red_line() {
     let map = tempo();
     let quarter = SnapSpacing::fraction(4).unwrap();
     assert!(close(map.grid_step(t(1000.0), 1, quarter), 1125.0));
@@ -72,23 +67,31 @@ fn r4_grid_steps_move_to_the_previous_and_next_grid_line() {
     assert!(close(map.grid_step(t(1010.0), 1, quarter), 1125.0));
     assert!(close(map.grid_step(t(1010.0), -1, quarter), 1000.0), "off the grid: the line just before");
     assert!(close(map.grid_step(t(0.0), -1, quarter), 0.0), "never before 0");
-}
 
-#[test]
-fn r4_bar_and_beat_count_bars_across_red_lines() {
-    let map = tempo();
-    let at = |ms: f64| {
-        let b = map.bar_beat_at(t(ms));
-        (b.bar, b.beat)
-    };
-    assert_eq!(at(0.0), (1, 1));
-    assert_eq!(at(1750.0), (1, 4));
-    // The second red line (2000) starts bar 2: the first section is exactly one 4/4 bar long.
-    assert_eq!(at(2000.0), (2, 1));
-    assert_eq!(at(2000.0 + 4.0 * 600.0), (3, 1));
-    // 2000..5000 is 3000 ms = 1.25 bars of 2400 ms, so the third red line starts bar 2 + 2 = 4.
-    assert_eq!(at(5000.0), (4, 1));
-    assert_eq!(at(5000.0 + 3.0 * 400.0 + 1.0), (5, 1), "3/4 after the third red line");
+    {
+        let map = TempoMap::new(vec![section(0.0, 1000.0, 4), section(4000.0, 200.0, 4)]);
+        let whole = SnapSpacing::fraction(1).unwrap();
+        assert!(close(map.grid_step(t(4000.0), -1, whole), 3000.0), "a step across the red line");
+        assert!(close(map.grid_step(t(3000.0), 1, whole), 4000.0), "a step across the red line");
+        assert!(close(map.grid_step(t(3500.0), 1, whole), 4000.0), "the red line comes first");
+        assert!(close(map.grid_step(t(4000.0), 1, whole), 4200.0), "a step across the red line");
+    }
+
+    {
+        let map = tempo();
+        let at = |ms: f64| {
+            let b = map.bar_beat_at(t(ms));
+            (b.bar, b.beat)
+        };
+        assert_eq!(at(0.0), (1, 1));
+        assert_eq!(at(1750.0), (1, 4));
+        // The second red line (2000) starts bar 2: the first section is exactly one 4/4 bar long.
+        assert_eq!(at(2000.0), (2, 1));
+        assert_eq!(at(2000.0 + 4.0 * 600.0), (3, 1));
+        // 2000..5000 is 3000 ms = 1.25 bars of 2400 ms, so the third red line starts bar 2 + 2 = 4.
+        assert_eq!(at(5000.0), (4, 1));
+        assert_eq!(at(5000.0 + 3.0 * 400.0 + 1.0), (5, 1), "3/4 after the third red line");
+    }
 }
 
 #[test]
@@ -109,6 +112,23 @@ fn r4a_snap_switches_on_and_off_with_grid_grid_relative_and_objects_modes() {
     assert_eq!(snap.time(&map, &objects, t(1400.0)), t(1100.0));
     assert_eq!(snap.time(&map, &objects, t(1600.0)), t(1900.0));
     assert_eq!(snap.time(&map, &[], t(1600.0)), t(1600.0), "no objects: unchanged");
+
+    {
+        // Shift during a drag swaps the two grid modes.
+        let tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+        let spacing = SnapSpacing::fraction(4).unwrap(); // 125 ms steps
+        let off_grid = SongTime::from_ms(140.0); // nearest grid line is 125 ms (+15 ms)
+
+        let grid_snap = Snap { on: true, mode: SnapMode::Grid, spacing };
+        // Without flip: snaps moved (265 ms -> 250 ms), losing the +15 ms offset.
+        assert_eq!(grid_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, false), 110.0);
+        // With flip: acts as GridRelative (250 - 125 = 125 ms), preserving +15 ms -> 265 ms.
+        assert_eq!(grid_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, true), 125.0);
+
+        let rel_snap = Snap { on: true, mode: SnapMode::GridRelative, spacing };
+        assert_eq!(rel_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, false), 125.0);
+        assert_eq!(rel_snap.offset_with_relative_flip(&tempo, &[], off_grid, 125.0, true), 110.0);
+    }
 }
 
 #[test]
@@ -125,14 +145,4 @@ fn r5_bookmarks_stay_sorted_with_optional_labels() {
     assert!(b.remove_at(t(2000.0)));
     assert!(!b.remove_at(t(2500.0)));
     assert_eq!(b.items().len(), 2);
-}
-
-#[test]
-fn r4_grid_steps_back_across_a_red_line_land_on_the_earlier_sections_grid() {
-    let map = TempoMap::new(vec![section(0.0, 1000.0, 4), section(4000.0, 200.0, 4)]);
-    let whole = SnapSpacing::fraction(1).unwrap();
-    assert!(close(map.grid_step(t(4000.0), -1, whole), 3000.0));
-    assert!(close(map.grid_step(t(3000.0), 1, whole), 4000.0));
-    assert!(close(map.grid_step(t(3500.0), 1, whole), 4000.0), "the red line comes first");
-    assert!(close(map.grid_step(t(4000.0), 1, whole), 4200.0));
 }

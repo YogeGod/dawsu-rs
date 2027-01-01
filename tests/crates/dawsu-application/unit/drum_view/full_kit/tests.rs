@@ -226,42 +226,35 @@ fn redo_refuses_a_new_owner_without_changing_the_previous_kit() {
 }
 
 #[test]
-fn redo_rejects_changed_reused_disk_audio() {
-    changed_reuse(false);
-}
-
-#[test]
-fn redo_rejects_changed_pending_audio_even_with_matching_disk() {
-    changed_reuse(true);
-}
-
-fn changed_reuse(pending: bool) {
-    let scratch = Scratch::new("full-kit-reuse");
-    let (mut app, path) = open_text(&scratch, "song.osu", MAP);
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
-    let disk = path.with_file_name(FILE);
-    let changed = if pending { app.doc_session.document.as_mut().unwrap().pending.add(FILE, &wave(1900)).unwrap().path } else { disk.clone() };
-    std::fs::write(&disk, wave(1900)).unwrap();
-    let mut kit = plan();
-    kit.reuse.insert(FILE.into());
-    apply(&mut app, &mut drums, kit).unwrap();
-    app.undo_with_layout().unwrap();
-    drums.sync_on_document_open(&mut app);
-    let doc = app.document().unwrap();
-    let version = doc.composer.history.version();
-    let revision = doc.pending.revision();
-    assert_eq!(doc.pending.get(FILE).is_some(), pending);
-    std::fs::write(&changed, wave(2400)).unwrap();
-    app.redo_with_layout().unwrap();
-    crate::tests::until(&mut app, "kit redo", |app| !app.is_busy());
-    assert!(app.error().is_some(), "accepted changed audio");
-    let doc = app.document().unwrap();
-    assert_eq!(doc.composer.history.version(), version);
-    assert_eq!(doc.pending.revision(), revision);
-    assert!(!doc.has_unsaved_full_kit());
-    assert!(app.shell.preferences.drum_row_defaults.is_empty());
-    assert_eq!(std::fs::read(&changed).unwrap(), wave(2400));
+fn redo_refuses_a_kit_sound_that_changed_since_undo() {
+    for pending in [false, true] {
+        let scratch = Scratch::new("full-kit-reuse");
+        let (mut app, path) = open_text(&scratch, "song.osu", MAP);
+        let mut drums = DrumView::for_editor();
+        drums.sync_on_document_open(&mut app);
+        let disk = path.with_file_name(FILE);
+        let changed = if pending { app.doc_session.document.as_mut().unwrap().pending.add(FILE, &wave(1900)).unwrap().path } else { disk.clone() };
+        std::fs::write(&disk, wave(1900)).unwrap();
+        let mut kit = plan();
+        kit.reuse.insert(FILE.into());
+        apply(&mut app, &mut drums, kit).unwrap();
+        app.undo_with_layout().unwrap();
+        drums.sync_on_document_open(&mut app);
+        let doc = app.document().unwrap();
+        let version = doc.composer.history.version();
+        let revision = doc.pending.revision();
+        assert_eq!(doc.pending.get(FILE).is_some(), pending);
+        std::fs::write(&changed, wave(2400)).unwrap();
+        app.redo_with_layout().unwrap();
+        crate::tests::until(&mut app, "kit redo", |app| !app.is_busy());
+        assert!(app.error().is_some(), "accepted changed audio, unsaved: {pending}");
+        let doc = app.document().unwrap();
+        assert_eq!(doc.composer.history.version(), version);
+        assert_eq!(doc.pending.revision(), revision);
+        assert!(!doc.has_unsaved_full_kit());
+        assert!(app.shell.preferences.drum_row_defaults.is_empty());
+        assert_eq!(std::fs::read(&changed).unwrap(), wave(2400));
+    }
 }
 
 #[test]

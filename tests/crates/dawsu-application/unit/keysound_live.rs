@@ -89,7 +89,7 @@ fn live_note_on_with_uncached_sfz_never_blocks_ui_and_warms_async() {
 }
 
 #[test]
-fn a_held_midi_key_ends_on_its_own_track_after_a_click_on_another() {
+fn a_note_held_on_a_midi_keyboard_ends_on_its_own_track_in_another_tab_and_after_all_notes_off() {
     let scratch = Scratch::new("keysound-live-key-other-track");
     let mut app = Application::headless_with_projects(scratch.path("data"));
     let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
@@ -102,10 +102,7 @@ fn a_held_midi_key_ends_on_its_own_track_after_a_click_on_another() {
     app.keysounds_action(&json!({ "kind": "select_track", "trackId": second })).unwrap();
     app.live_keysound_note_off(None, 60);
     assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note on the first track ends when the key comes up");
-}
 
-#[test]
-fn a_held_midi_key_ends_when_the_hitsounds_tab_opens() {
     let scratch = Scratch::new("keysound-live-key-other-tab");
     let mut app = Application::headless_with_projects(scratch.path("data"));
     app.keysounds_action(&json!({ "kind": "add_track", "name": "Synth" })).unwrap();
@@ -115,10 +112,7 @@ fn a_held_midi_key_ends_when_the_hitsounds_tab_opens() {
     assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 1);
     app.set_keysounds_playback(false);
     assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "no note sounds on in the Hitsounds tab");
-}
 
-#[test]
-fn after_all_notes_off_a_late_key_up_goes_to_the_active_track() {
     let scratch = Scratch::new("keysound-live-key-forgotten");
     let mut app = Application::headless_with_projects(scratch.path("data"));
     let first = app.keysounds_action(&json!({ "kind": "add_track", "name": "First" })).unwrap()["activeTrackId"].as_u64().unwrap();
@@ -171,7 +165,7 @@ fn send(cable: &mpsc::Sender<TimestampedMidiEvent>, event: MidiInputEvent) {
 }
 
 #[test]
-fn a_midi_key_let_go_during_a_save_ends_its_note() {
+fn a_midi_key_let_go_during_a_save_or_as_recording_stops_ends_its_note() {
     let (_scratch, mut app, cable) = midi_keyboard("keysound-live-key-up-in-save");
     send(&cable, MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 });
     app.poll();
@@ -180,10 +174,7 @@ fn a_midi_key_let_go_during_a_save_ends_its_note() {
     send(&cable, MidiInputEvent::NoteOff { channel: 0, pitch: 60 });
     app.poll();
     assert_eq!(app.keysound.keysound_live.render_headless_block(512).2, 0, "the note sounds on after the key came up");
-}
 
-#[test]
-fn a_midi_key_let_go_as_recording_stops_ends_its_note() {
     let (_scratch, mut app, cable) = midi_keyboard("keysound-live-key-up-at-record-stop");
     app.toggle_midi_recording(None, None, None).unwrap();
     send(&cable, MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 });

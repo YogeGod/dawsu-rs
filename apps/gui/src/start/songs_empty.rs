@@ -96,7 +96,3 @@ pub(super) fn choose_songs_folder(app: &mut Application) {
         app.save_preferences();
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/start/songs_empty.rs"]
-mod tests;

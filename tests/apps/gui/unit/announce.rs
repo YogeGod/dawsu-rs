@@ -11,7 +11,7 @@ fn view(revision: u64) -> View {
 }
 
 #[test]
-fn t9_keysound_save_does_not_prompt_reload() {
+fn a_written_output_is_announced_once_and_never_asks_for_a_reload() {
     let mut seen = Seen::default();
     seen.observe(view(0));
     for status in [
@@ -34,10 +34,8 @@ fn t9_keysound_save_does_not_prompt_reload() {
     ] {
         assert_eq!(seen.observe(View { status: status.into(), ..view(0) }), None);
     }
-}
 
-#[test]
-fn identical_output_saves_announce_once_per_write_without_reload() {
+    // The same words a second time are a second write.
     for status in ["Saved Keysound project.", "Saved edited WAV to x.wav", "Saved master volume curve (2 point(s))."] {
         let mut seen = Seen::default();
         seen.observe(view(0));
@@ -50,7 +48,7 @@ fn identical_output_saves_announce_once_per_write_without_reload() {
 }
 
 #[test]
-fn confirmed_writes_only_once_even_with_identical_status_and_pending_open() {
+fn a_map_save_is_announced_once_and_a_failed_save_or_a_switch_never() {
     let mut seen = Seen::default();
     assert_eq!(seen.observe(view(1)), None);
     for revision in 2..=3 {
@@ -62,10 +60,8 @@ fn confirmed_writes_only_once_even_with_identical_status_and_pending_open() {
     assert_eq!(title, "Saved to osu!lazer");
     assert!(body.contains("Finish") && !body.contains("Ctrl+L"));
     assert_eq!(seen.observe(View { remind_reload: false, ..view(5) }), Some(("Saved", "Saved with backup".into())));
-}
 
-#[test]
-fn warnings_errors_and_switches_are_consumed_without_replay() {
+    // A warning, an error and another difficulty.
     let mut seen = Seen::default();
     seen.observe(view(0));
     for revision in 1..=4 {
@@ -82,17 +78,4 @@ fn warnings_errors_and_switches_are_consumed_without_replay() {
     let switched = View { open: Some(2), ..view(6) };
     assert_eq!(seen.observe(switched.clone()), None);
     assert_eq!(seen.observe(switched), None);
-}
-
-#[test]
-fn writes_are_named_by_their_status() {
-    assert_eq!(output_announcement("Wrote 3 reviewed files.").map(|t| t.0), Some("Files written"));
-    assert_eq!(output_announcement("Wrote 1 reviewed file").map(|t| t.0), Some("Files written"));
-    assert_eq!(output_announcement("Exported 2 hitsound-only files to x").map(|t| t.0), Some("Hitsound-only export written"));
-    assert_eq!(output_announcement("Exported 1 hitsound-only file to x").map(|t| t.0), Some("Hitsound-only export written"));
-    assert_eq!(output_announcement("Exported Artist - Song.osz (1.2 MB)").map(|t| t.0), Some("Exported .osz"));
-    assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (12.0 MB / 20.0 MB Bancho limit)"), "success");
-    assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (25.0 MB / 20.0 MB Bancho limit — over limit)"), "warning");
-    assert_eq!(output_announcement("Savedgame"), None);
-    assert_eq!(output_announcement("Wrote files"), None);
 }

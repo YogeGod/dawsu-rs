@@ -32,9 +32,9 @@ fn gain_db(harness: &Harness<'static, Native>) -> f32 {
 }
 
 #[test]
-fn one_notch_turns_a_knob_one_step_and_one_undo_takes_it_back() {
+fn one_notch_is_one_step_on_a_knob_the_waveform_and_an_eq_handle() {
     let _g = palette_lock();
-    let scratch = Scratch::new("smoke-sample-editor-notch-knob");
+    let scratch = Scratch::new("smoke-sample-editor-notch");
     let mut harness = opened(&scratch, 900.0);
     let knob = gain_knob(&harness).center();
     notch(&mut harness, knob, 1.0);
@@ -42,13 +42,8 @@ fn one_notch_turns_a_knob_one_step_and_one_undo_takes_it_back() {
     assert!((gain_db(&harness) - 0.96).abs() < 1e-3, "one notch is one step: {} dB", gain_db(&harness));
     harness.state_mut().app.sample_editor_undo();
     assert_eq!(gain_db(&harness), 0.0, "one Undo takes the notch back");
-}
+    wait_sample_editor_render(&mut harness, "the sound after the Undo");
 
-#[test]
-fn one_notch_zooms_the_waveform_one_step() {
-    let _g = palette_lock();
-    let scratch = Scratch::new("smoke-sample-editor-notch-waveform");
-    let mut harness = opened(&scratch, 900.0);
     // This low tab leaves the whole waveform in view, right below its header.
     harness.state_mut().sample_editor_ui.tab = crate::sample_editor::SampleEditorTab::FadesTrim;
     harness.run_steps(4);
@@ -57,13 +52,7 @@ fn one_notch_zooms_the_waveform_one_step() {
     let snap = harness.state().app.sample_editor_snapshot().unwrap();
     let span = snap.view_end_frac - snap.view_start_frac;
     assert!((span - 0.8).abs() < 1e-3, "one notch shows 80 % of the sound: {span}");
-}
 
-#[test]
-fn one_notch_over_an_eq_handle_changes_its_width_one_step() {
-    let _g = palette_lock();
-    let scratch = Scratch::new("smoke-sample-editor-notch-eq");
-    let mut harness = opened(&scratch, 900.0);
     harness.state_mut().sample_editor_ui.tab = crate::sample_editor::SampleEditorTab::Equalizer;
     harness.run_steps(4);
     let band = |h: &Harness<'static, Native>| h.state().app.sample_editor_snapshot().unwrap().recipe.eq_bands[1];
@@ -82,11 +71,19 @@ fn one_notch_over_an_eq_handle_changes_its_width_one_step() {
 }
 
 #[test]
-fn a_notch_on_a_knob_does_not_scroll_the_page_after_the_pointer_left_the_knob() {
+fn the_wheel_on_a_knob_never_scrolls_the_page_also_when_the_pointer_leaves_it() {
     let _g = palette_lock();
-    let scratch = Scratch::new("smoke-sample-editor-notch-leave");
+    let scratch = Scratch::new("smoke-sample-editor-notch-page");
     let mut harness = opened(&scratch, 560.0);
     let before = gain_knob(&harness);
+    notch(&mut harness, before.center(), -1.0);
+    assert!(gain_db(&harness) < 0.0, "the wheel turned the knob");
+    let moved = gain_knob(&harness).top() - before.top();
+    assert!(moved.abs() < 1.0, "the knob keeps its place, it moved {moved} px");
+
+    harness.state_mut().app.sample_editor_undo();
+    harness.run_steps(2);
+    assert_eq!(gain_db(&harness), 0.0);
     let turned = egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Line,
         delta: egui::vec2(0.0, -1.0),
@@ -102,7 +99,7 @@ fn a_notch_on_a_knob_does_not_scroll_the_page_after_the_pointer_left_the_knob() 
     harness.run_steps(10);
     assert!(gain_db(&harness) < 0.0, "the wheel turned the knob");
     let moved = gain_knob(&harness).top() - before.top();
-    assert!(moved.abs() < 1.0, "the knob keeps its place, it moved {moved} px");
+    assert!(moved.abs() < 1.0, "the pointer left the knob, it moved {moved} px");
 }
 
 #[test]
@@ -119,16 +116,4 @@ fn the_wheel_sideways_over_a_knob_still_scrolls_the_docked_editor() {
     assert_eq!(gain_db(&harness), 0.0);
     let moved = gain_knob(&harness).left() - before.left();
     assert!(moved < -10.0, "the page goes sideways, it moved {moved} px");
-}
-
-#[test]
-fn the_wheel_over_a_knob_does_not_scroll_the_page() {
-    let _g = palette_lock();
-    let scratch = Scratch::new("smoke-sample-editor-notch-page");
-    let mut harness = opened(&scratch, 560.0);
-    let before = gain_knob(&harness);
-    notch(&mut harness, before.center(), -1.0);
-    assert!(gain_db(&harness) < 0.0, "the wheel turned the knob");
-    let moved = gain_knob(&harness).top() - before.top();
-    assert!(moved.abs() < 1.0, "the knob keeps its place, it moved {moved} px");
 }

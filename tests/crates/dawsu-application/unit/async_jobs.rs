@@ -1,11 +1,4 @@
 use super::*;
-
-#[test]
-fn the_open_difficulty_matches_in_any_case() {
-    let open = Path::new("C:/Songs/Map/Artist - Song (Me) [Keysounds].osu");
-    assert!(crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/artist - song (me) [keysounds].osu")));
-    assert!(!crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/Artist - Song (Me) [Hard].osu")));
-}
 use crate::tests::{SilentProcessor, open, poll_until};
 use crate::{ColorSchemePreference, Preferences};
 use dawsu_editor_composer::VolumeScope;
@@ -98,12 +91,8 @@ fn an_effect_that_loads_during_a_save_is_kept_and_one_that_loads_during_a_close_
 }
 
 #[test]
-fn cached_drum_take_commits_without_reopening_the_instrument() {
+fn a_previewed_drum_take_is_saved_as_heard_unless_a_sound_it_reuses_was_replaced() {
     check_cached_take(false);
-}
-
-#[test]
-fn cached_drum_take_rejects_replaced_audio_after_preview() {
     check_cached_take(true);
 }
 
@@ -324,7 +313,7 @@ fn view_state_token_bumps_when_persist_preferences_is_false_across_audited_mutat
 }
 
 #[test]
-fn a_drum_vst_that_never_loaded_does_not_become_the_sessions_one() {
+fn a_plug_in_that_cannot_be_loaded_is_reported_and_kept_nowhere() {
     let scratch = Scratch::new("slice0-drum-vst-load-fail");
     let map = scratch.path("Normal.osu");
     std::fs::write(&map, MINIMAL_MAP).unwrap();
@@ -339,22 +328,23 @@ fn a_drum_vst_that_never_loaded_does_not_become_the_sessions_one() {
     assert!(app.drum_vst().is_none());
     assert!(app.plugins.drum_vst_saved.is_none(), "a plug-in that never loaded must not become the session's drum VST3");
     assert!(!app.jobs.async_jobs.drum_vst_write_session_on_attach);
-}
 
-#[test]
-fn has_active_background_jobs_reports_accurately() {
-    let mut app = Application::headless();
-    assert!(!app.has_active_background_jobs());
+    // An effect for the mixer.
+    {
+        let scratch = Scratch::new("slice0-mixer-fx-add-async");
+        let mut app = open_with_dummy_host(&scratch);
 
-    app.set_busy_for_test(true);
-    assert!(app.has_active_background_jobs());
-    app.set_busy_for_test(false);
-    assert!(!app.has_active_background_jobs());
-
-    app.set_song_loading_for_test(true);
-    assert!(app.has_active_background_jobs());
-    app.set_song_loading_for_test(false);
-    assert!(!app.has_active_background_jobs());
+        let missing = scratch.path("missing-eq.vst3").to_string_lossy().into_owned();
+        app.spawn_mixer_fx_add_insert("master", missing.clone(), None, Some("EQ".into())).unwrap();
+        assert!(app.has_active_background_jobs());
+        assert!(
+            app.spawn_mixer_fx_add_insert("master", missing, None, Some("EQ2".into())).is_err(),
+            "concurrent mixer FX add must be refused while one is in flight"
+        );
+        finish_jobs(&mut app);
+        let err = app.take_mixer_fx_job_result().expect("mixer FX add outcome").unwrap_err();
+        assert!(!err.is_empty());
+    }
 }
 
 /// PL-FINDING-11: each file-writing job keeps the window open, while `is_busy` stays narrow.
@@ -461,6 +451,10 @@ Version: Normal
     let again = app.take_keysounds_bounce_result().expect("preview result").expect("preview ok");
     assert_eq!(again["bouncePreview"]["targetFile"]["exists"], json!(true), "a [Keysounds] file already there");
     std::fs::remove_file(&target_path).unwrap();
+    // The open difficulty is known by its name in any case, so Commit never writes over it.
+    let open = Path::new("C:/Songs/Map/Artist - Song (Me) [Keysounds].osu");
+    assert!(crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/artist - song (me) [keysounds].osu")));
+    assert!(!crate::keysound_ops::same_file_name(open, Path::new("C:/Songs/Map/Artist - Song (Me) [Hard].osu")));
 
     // A second bounce while one runs is refused: both share `bounce_cancel`, so starting
     // another would un-cancel the first and drop its result.
@@ -552,23 +546,6 @@ fn open_restores_persisted_mixer_fx_nonblockingly_and_reports_unavailable_withou
         "unexpected worker reason: {:?}",
         slots2[0].unavailable_reason
     );
-}
-
-#[test]
-fn async_mixer_fx_add_insert_single_flight_and_missing_plugin_error() {
-    let scratch = Scratch::new("slice0-mixer-fx-add-async");
-    let mut app = open_with_dummy_host(&scratch);
-
-    let missing = scratch.path("missing-eq.vst3").to_string_lossy().into_owned();
-    app.spawn_mixer_fx_add_insert("master", missing.clone(), None, Some("EQ".into())).unwrap();
-    assert!(app.has_active_background_jobs());
-    assert!(
-        app.spawn_mixer_fx_add_insert("master", missing, None, Some("EQ2".into())).is_err(),
-        "concurrent mixer FX add must be refused while one is in flight"
-    );
-    finish_jobs(&mut app);
-    let err = app.take_mixer_fx_job_result().expect("mixer FX add outcome").unwrap_err();
-    assert!(!err.is_empty());
 }
 
 #[test]

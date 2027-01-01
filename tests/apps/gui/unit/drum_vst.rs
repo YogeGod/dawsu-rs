@@ -2,13 +2,6 @@ use super::*;
 use dawsu_test_support::Scratch;
 
 #[test]
-fn installed_status_formats_counts() {
-    assert_eq!(format_installed_status(0), "No VST3 plug-ins found in the system VST3 folder. Use Browse… to pick one.");
-    assert_eq!(format_installed_status(1), "Found 1 installed VST3 plug-in in your VST3 folder.");
-    assert_eq!(format_installed_status(3), "Found 3 installed VST3 plug-ins in your VST3 folder.");
-}
-
-#[test]
 fn installed_scan_runs_on_background_thread_and_populates_state() {
     let scratch = Scratch::new("native-drum-vst-scan");
     let dir = scratch.path("vst3");

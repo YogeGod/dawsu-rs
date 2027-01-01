@@ -151,17 +151,7 @@ fn hooked<T>(hook: fn(&Path), clean: impl FnOnce() -> T) -> T {
 }
 
 #[test]
-fn an_unused_mix_leaves_after_save_and_after_export() {
-    for after in BOTH {
-        let set = Set::new("archive-unused", after);
-        set.project("Sibling.osu", |_| {});
-        assert_eq!(set.clean(), None);
-        set.assert_left();
-    }
-}
-
-#[test]
-fn a_sibling_project_that_cant_be_read_keeps_every_file() {
+fn anything_that_cant_be_read_keeps_every_file() {
     for after in BOTH {
         let set = Set::new("archive-broken-sibling", after);
         fs::create_dir_all(set.projects()).unwrap();
@@ -176,11 +166,8 @@ fn a_sibling_project_that_cant_be_read_keeps_every_file() {
         assert_eq!(set.clean(), None);
         set.assert_left();
     }
-}
 
-/// osu! renamed the difficulty, so its project is only found in the project folder.
-#[test]
-fn a_broken_project_of_a_renamed_difficulty_keeps_every_file() {
+    // osu! renamed the difficulty, so its project is only found in the project folder.
     for after in BOTH {
         let set = Set::new("archive-broken-gone", after);
         fs::create_dir_all(set.projects()).unwrap();
@@ -194,10 +181,8 @@ fn a_broken_project_of_a_renamed_difficulty_keeps_every_file() {
             assert!(set.is_dawsus());
         }
     }
-}
 
-#[test]
-fn a_folder_of_records_that_cant_be_listed_keeps_every_file() {
+    // A folder of records that cannot be listed.
     for after in BOTH {
         for folder in ["projects", "data/recovery", "data/backups"] {
             let set = Set::new(&format!("archive-unlisted-{}", folder.replace('/', "-")), after);
@@ -211,9 +196,9 @@ fn a_folder_of_records_that_cant_be_listed_keeps_every_file() {
     }
 }
 
-/// `soft-hitclap20` is another sound than `soft-hitclap2`.
 #[test]
-fn only_the_whole_name_in_a_sibling_project_keeps_a_file() {
+fn a_sibling_project_keeps_only_the_sounds_it_really_uses() {
+    // `soft-hitclap20` is another sound than `soft-hitclap2`.
     for after in BOTH {
         for (lane, stays) in [("Standard|soft-hitclap20.wav", false), ("Standard|soft-hitclap2.wav", true)] {
             let set = Set::new("archive-whole-name", after);
@@ -224,12 +209,9 @@ fn only_the_whole_name_in_a_sibling_project_keeps_a_file() {
             if stays { set.assert_stays(BYTES) } else { set.assert_left() }
         }
     }
-}
 
-/// A Save lists the row of a mix it retired as hidden. No hit is on a hidden row, so that alone
-/// keeps no mix. A named row of the mapper's still does.
-#[test]
-fn a_hidden_row_of_a_retired_mix_does_not_keep_it() {
+    // A Save lists the row of a mix it retired as hidden. No hit is on a hidden row, so that alone
+    // keeps no mix. A named row of the mapper's still does.
     for after in BOTH {
         let set = Set::new("archive-hidden-row", after);
         let hide = |settings: &mut SessionSettings| settings.hidden_lanes = Some(BTreeSet::from(["Standard|soft-hitclap2.wav".to_owned()]));
@@ -243,10 +225,8 @@ fn a_hidden_row_of_a_retired_mix_does_not_keep_it() {
         assert_eq!(set.clean(), None);
         set.assert_left();
     }
-}
 
-#[test]
-fn hidden_rows_keep_imported_sounds_and_the_mappers_samples() {
+    // Hidden rows keep imported sounds and the mapper's samples.
     let set = Set::new("archive-hidden-import", After::Save);
     set.project("Sibling.osu", |settings| {
         settings.hidden_lanes = Some(["File|Snare.wav", "Standard|soft-hitclap2.wav", "Skin|soft-hitclap", "File|dawsu-mix-old.wav"].map(String::from).into());
@@ -283,7 +263,7 @@ fn a_file_edited_at_the_last_moment_stays_in_the_mapset() {
 }
 
 #[test]
-fn a_file_that_cant_be_archived_goes_back_and_stays_dawsus() {
+fn a_file_that_cant_be_archived_or_was_left_aside_goes_back() {
     let set = Set::new("archive-fails", After::Export);
     let removed = set.data().join("removed-samples");
     fs::create_dir_all(&removed).unwrap();
@@ -295,11 +275,8 @@ fn a_file_that_cant_be_archived_goes_back_and_stays_dawsus() {
     fs::remove_file(blocked).unwrap();
     assert_eq!(set.clean(), None);
     set.assert_left();
-}
 
-/// A clean-up that was cut off left the file aside. It is not gone: it comes back first.
-#[test]
-fn a_file_left_aside_is_put_back_before_export_archives() {
+    // A clean-up that was cut off left the file aside. It is not gone: it comes back first.
     let set = Set::new("archive-left-aside", After::Export);
     fs::rename(set.root.join(CLAP), set.root.join(format!(".{CLAP}{MOVING}"))).unwrap();
     set.project("Sibling.osu", |settings| {

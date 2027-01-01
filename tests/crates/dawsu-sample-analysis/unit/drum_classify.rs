@@ -65,7 +65,7 @@ fn acoustic_rules_recognize_kit_articulations() {
 }
 
 #[test]
-fn kit_names_identify_articulations() {
+fn only_names_of_drums_tell_a_drum() {
     for name in ["opening_01.wav", "that_chord.wav"] {
         assert!(name_hint(name).is_none(), "{name}");
     }
@@ -83,32 +83,7 @@ fn kit_names_identify_articulations() {
         let Some(ClassifiedRole::Fixed(role)) = name_hint(name) else { panic!("{name}") };
         assert_eq!(role.label(), label, "{name}");
     }
-}
 
-#[test]
-fn media_keeps_osu_claps_only_when_audio_is_unavailable() {
-    let clip = AudioClip { samples: (0..4410).map(|i| (i as f32 * 0.008).sin()).collect(), sample_rate: 44100, channels: 1 };
-    assert_eq!(classify_sample_tag("soft-hitclap.wav", None), "Clap");
-    assert_eq!(classify_sample_tag("soft-hitclap.wav", extract_features(&clip)), "Kick");
-}
-
-#[test]
-fn unknown_titles_fall_through_to_the_filename() {
-    assert_eq!(sample_tag(Some("Hats Pedal Chick"), "kick.wav", None), "Hat");
-    assert_eq!(sample_tag(Some("Take 1"), "kick.wav", None), "Kick");
-    assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Clap");
-    assert_eq!(sample_tag(None, "custom.wav", None), "Other");
-}
-
-#[test]
-fn titles_are_whole_row_names() {
-    for (title, tag) in [("Open 1", "Hat"), ("Hi-Hat 1/2 Open", "Hat"), ("14.5\" Snare", "Snare")] {
-        assert_eq!(sample_tag(Some(title), "kick.wav", None), tag, "{title}");
-    }
-}
-
-#[test]
-fn only_drum_filenames_give_hints() {
     for name in ["synth_stack", "flame_01", "triangle_C4", "chord_block", "sustainpedal", "cc_01", "t1_piano", "ruff", "wires"] {
         assert!(name_hint(name).is_none(), "{name}");
     }
@@ -120,6 +95,22 @@ fn only_drum_filenames_give_hints() {
         ("Rack Tom 3", DrumRole::MidTom),
     ] {
         assert!(matches!(name_hint(name), Some(ClassifiedRole::Fixed(r)) if r == role), "{name}");
+    }
+}
+
+#[test]
+fn titles_and_file_names_tell_the_drum_when_there_is_no_sound() {
+    let clip = AudioClip { samples: (0..4410).map(|i| (i as f32 * 0.008).sin()).collect(), sample_rate: 44100, channels: 1 };
+    assert_eq!(classify_sample_tag("soft-hitclap.wav", None), "Clap");
+    assert_eq!(classify_sample_tag("soft-hitclap.wav", extract_features(&clip)), "Kick");
+
+    assert_eq!(sample_tag(Some("Hats Pedal Chick"), "kick.wav", None), "Hat");
+    assert_eq!(sample_tag(Some("Take 1"), "kick.wav", None), "Kick");
+    assert_eq!(sample_tag(None, "soft-hitclap2.wav", None), "Clap");
+    assert_eq!(sample_tag(None, "custom.wav", None), "Other");
+
+    for (title, tag) in [("Open 1", "Hat"), ("Hi-Hat 1/2 Open", "Hat"), ("14.5\" Snare", "Snare")] {
+        assert_eq!(sample_tag(Some(title), "kick.wav", None), tag, "{title}");
     }
 }
 

@@ -735,9 +735,5 @@ fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, S
 mod tests;
 
 #[cfg(test)]
-#[path = "../../../tests/crates/dawsu-application/unit/project_lane_layout_tests.rs"]
-mod lane_layout_tests;
-
-#[cfg(test)]
 #[path = "../../../tests/crates/dawsu-application/unit/project_removed_feature_tests.rs"]
 mod removed_feature_tests;

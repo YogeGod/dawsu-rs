@@ -48,6 +48,13 @@ fn listening_starts_at_the_preview_point_and_leaving_frees_the_song() {
     app.show_listed_song(None);
     assert!(!app.is_listed_song_playing() && app.listed_song().song.is_none());
     assert!(clip.upgrade().is_none(), "the song left the memory");
+
+    // Without a usable preview point it starts at two fifths.
+    assert_eq!(preview_start(Some(-1.0), 10_000.0), 4_000.0);
+    assert_eq!(preview_start(None, 10_000.0), 4_000.0);
+    assert_eq!(preview_start(Some(20_000.0), 10_000.0), 4_000.0, "past the end");
+    assert_eq!(preview_start(Some(f64::NAN), 10_000.0), 4_000.0);
+    assert_eq!(preview_start(Some(0.0), 10_000.0), 0.0);
 }
 
 #[test]
@@ -83,15 +90,15 @@ fn another_song_takes_over_and_only_one_is_in_memory() {
     app.show_listed_song(Some(&maps[2]));
     poll_until(&mut app, "the third song", |a| a.is_listed_song_playing());
     assert_eq!(app.playback.song_listen.folder, maps[2].parent().map(path_key));
-}
 
-#[test]
-fn without_a_preview_point_it_starts_at_two_fifths() {
-    assert_eq!(preview_start(Some(-1.0), 10_000.0), 4_000.0);
-    assert_eq!(preview_start(None, 10_000.0), 4_000.0);
-    assert_eq!(preview_start(Some(20_000.0), 10_000.0), 4_000.0, "past the end");
-    assert_eq!(preview_start(Some(f64::NAN), 10_000.0), 4_000.0);
-    assert_eq!(preview_start(Some(0.0), 10_000.0), 0.0);
+    // The song of the open map is not read twice.
+    let scratch = Scratch::new("song-listen-open");
+    let map = mapset(&scratch, "Set", "audio.wav", 4, "PreviewTime: 500\n");
+    let clip = dawsu_audio::decode(&map.with_file_name("audio.wav")).unwrap();
+    // The open map's folder has the Windows `\\?\` prefix; the list's has not.
+    let open = (map.parent().unwrap().canonicalize().unwrap(), "audio.wav".to_string(), Arc::clone(&clip));
+    let read = read(&map, Some(open), &AtomicBool::new(false)).unwrap();
+    assert!(Arc::ptr_eq(&read.clip, &clip) && !read.song.bins.is_empty(), "the same clip, with a waveform of its own");
 }
 
 #[test]
@@ -113,15 +120,4 @@ fn a_song_outside_the_folder_or_missing_says_why() {
         assert!(view.error.is_some_and(|e| e.contains(words)), "{name}: {:?}", view.error);
         assert!(!view.listening && view.song.is_none(), "{name}");
     }
-}
-
-#[test]
-fn the_open_maps_song_is_not_read_twice() {
-    let scratch = Scratch::new("song-listen-open");
-    let map = mapset(&scratch, "Set", "audio.wav", 4, "PreviewTime: 500\n");
-    let clip = dawsu_audio::decode(&map.with_file_name("audio.wav")).unwrap();
-    // The open map's folder has the Windows `\\?\` prefix; the list's has not.
-    let open = (map.parent().unwrap().canonicalize().unwrap(), "audio.wav".to_string(), Arc::clone(&clip));
-    let read = read(&map, Some(open), &AtomicBool::new(false)).unwrap();
-    assert!(Arc::ptr_eq(&read.clip, &clip) && !read.song.bins.is_empty(), "the same clip, with a waveform of its own");
 }

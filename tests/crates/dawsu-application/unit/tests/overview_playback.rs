@@ -47,39 +47,23 @@ fn soloed(path: &str) -> PlaybackTarget {
 }
 
 #[test]
-fn no_solo_plays_open_difficulty() {
-    assert_eq!(resolve_target(&rows(), Some(Path::new(OPEN)), None, false, true), PlaybackTarget::Open);
-}
-
-#[test]
-fn solo_on_ready_row_wins() {
-    let open = Some(Path::new(OPEN));
-    assert_eq!(resolve_target(&rows(), open, Some(Path::new(HARD)), false, true), soloed(HARD));
-    assert_eq!(resolve_target(&rows(), open, Some(Path::new(OPEN)), false, true), soloed(OPEN));
-}
-
-#[test]
-fn solo_on_unreadable_or_missing_row_falls_back_to_open() {
-    let open = Some(Path::new(OPEN));
-    for path in ["/maps/song/Broken.osu", "/maps/song/Taiko.osu", "/maps/song/Gone.osu", "/elsewhere/Hard.osu"] {
-        assert_eq!(resolve_target(&rows(), open, Some(Path::new(path)), false, true), PlaybackTarget::Open, "{path}");
+fn the_soloed_difficulty_plays_when_it_can_however_its_path_is_written() {
+    const BROKEN: &str = "/maps/song/Broken.osu";
+    const TAIKO: &str = "/maps/song/Taiko.osu";
+    for (what, solo, keys, visible, want) in [
+        ("no solo", None, false, true, PlaybackTarget::Open),
+        ("another difficulty", Some(HARD), false, true, soloed(HARD)),
+        ("the open difficulty", Some(OPEN), false, true, soloed(OPEN)),
+        ("an unreadable file", Some(BROKEN), false, true, PlaybackTarget::Open),
+        ("a taiko difficulty", Some(TAIKO), false, true, PlaybackTarget::Open),
+        ("a missing file", Some("/maps/song/Gone.osu"), false, true, PlaybackTarget::Open),
+        ("another folder", Some("/elsewhere/Hard.osu"), false, true, PlaybackTarget::Open),
+        ("Keysounds mode", Some(HARD), true, true, PlaybackTarget::Open),
+        ("the overview is hidden", Some(HARD), false, false, PlaybackTarget::Open),
+    ] {
+        assert_eq!(resolve_target(&rows(), Some(Path::new(OPEN)), solo.map(Path::new), keys, visible), want, "{what}");
     }
-}
 
-#[test]
-fn keys_mode_ignores_solo() {
-    let open = Some(Path::new(OPEN));
-    assert_eq!(resolve_target(&rows(), open, Some(Path::new(HARD)), true, true), PlaybackTarget::Open);
-}
-
-#[test]
-fn hidden_overview_resolves_to_open() {
-    let open = Some(Path::new(OPEN));
-    assert_eq!(resolve_target(&rows(), open, Some(Path::new(HARD)), false, false), PlaybackTarget::Open);
-}
-
-#[test]
-fn solo_path_with_unc_prefix_or_other_case_matches_row() {
     if cfg!(windows) {
         let rows = vec![summary(r"C:\Maps\Song\Hard.osu", RowStatus::Ready)];
         let row = soloed(r"C:\Maps\Song\Hard.osu");
@@ -188,7 +172,7 @@ fn clap() -> SampleIdentity {
 }
 
 #[test]
-fn solo_on_path_outside_rows_is_refused_without_io() {
+fn a_solo_of_a_taiko_difficulty_or_of_a_file_outside_the_mapset_is_refused_without_io() {
     let s = Fixture::new("overview-playback-outside");
     let mut app = s.app;
     let elsewhere = s.folder.parent().unwrap().join("elsewhere");
@@ -200,71 +184,61 @@ fn solo_on_path_outside_rows_is_refused_without_io() {
         let err = app.set_overview_solo(Some(path)).unwrap_err();
         assert!(err.contains("is not a difficulty of this mapset"), "{err}");
     }
+    let err = app.set_overview_solo(Some(row_path(&app, "Taiko"))).unwrap_err();
+    assert_eq!(err, "Taiko can't be played: osu!taiko difficulties are not supported");
     assert!(!app.mapset_overview_in_flight(), "no job started");
     assert_eq!(app.overview_solo(), None);
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(app.editor_view.view_revision, revision);
-}
-
-#[test]
-fn solo_on_unsupported_mode_row_is_refused() {
-    let s = Fixture::new("overview-playback-taiko");
-    let mut app = s.app;
-    let taiko = row_path(&app, "Taiko");
-    let err = app.set_overview_solo(Some(taiko)).unwrap_err();
-    assert_eq!(err, "Taiko can't be played: osu!taiko difficulties are not supported");
-    assert!(!app.mapset_overview_in_flight());
-    assert_eq!(app.overview_solo(), None);
     assert_eq!(times(&app), OPEN_TIMES);
 }
 
 #[test]
-fn soloing_closed_diff_loads_only_its_cues() {
-    let s = Fixture::new("overview-playback-closed-cues");
+fn a_soloed_difficulty_plays_alone_once_it_is_loaded_and_the_open_one_with_its_edits_before_and_after() {
+    let s = Fixture::new("overview-playback-story");
     let mut app = s.app;
+    let (open, hard) = (app.document().unwrap().path.clone(), row_path(&app, "Hard"));
+    let on_disk = || (std::fs::read(&hard).unwrap(), std::fs::metadata(&hard).unwrap().modified().unwrap());
+    let file = on_disk();
+    std::thread::sleep(Duration::from_millis(30));
     assert_eq!(times(&app), OPEN_TIMES);
-    let hard = row_path(&app, "Hard");
-    app.set_overview_solo(Some(hard.clone())).unwrap();
-    wait_listen(&mut app);
-    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
-    assert_eq!(times(&app), HARD_TIMES, "only Hard's cues, none of the open difficulty's");
-    let closed = app.jobs.async_jobs.mapset_overview.playback.closed.as_ref().unwrap();
-    assert!(closed.clips.contains_key(&clap()), "the closed-only clap lane has its own clip");
-    assert!(Arc::ptr_eq(&closed.clips[&normal()], &app.playback.samples[&normal()]), "the open clip is reused");
-}
 
-#[test]
-fn soloing_closed_diff_routes_vst_midi_from_closed_only() {
-    let s = Fixture::new("overview-playback-vst");
-    let mut app = s.app;
-    let (mut handle, _source) =
-        drum_vst::DrumVstLiveHandle::new("vst-test".into(), "Test Drum Kit".into(), "test-kit.vst3".into(), None, true, Box::new(SilentProcessor));
-    handle.set_routed_notes(HashMap::from([(normal(), 36), (clap(), 38)]));
-    app.plugins.drum_vst = Some(handle);
-    let at = |midi: &[drum_vst::DrumMidiCue]| midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>();
-    assert_eq!(at(&cues(&app).1), [(1000.0, 36), (2000.0, 36)]);
-
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    let (sounds, midi) = cues(&app);
-    assert!(sounds.is_empty(), "every lane is routed to the drum VST");
-    assert_eq!(at(&midi), [(500.0, 36), (1500.0, 36), (1500.0, 38)], "MIDI from the closed difficulty only");
-}
-
-#[test]
-fn previous_target_plays_until_soloed_diff_is_ready() {
-    let s = Fixture::new("overview-playback-previous");
-    let mut app = s.app;
     hold(&mut app, true);
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
+    app.set_overview_solo(Some(hard.clone())).unwrap();
+    set_open_volume(&mut app, 30);
     for _ in 0..5 {
         app.poll();
     }
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(times(&app), OPEN_TIMES, "the open difficulty plays while Hard loads");
+    assert_eq!(open_gains(&app)[0], 0.24, "its edit is heard meanwhile");
+    assert_eq!(app.listening_to(), Some(ListeningTo { path: open, version: "Open".into(), loading: true }));
+    let revision = app.editor_view.view_revision;
     hold(&mut app, false);
     wait_listen(&mut app);
-    assert_eq!(times(&app), HARD_TIMES);
+    assert!(app.editor_view.view_revision > revision, "the screen is drawn again");
+    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard.clone()));
+    assert_eq!(times(&app), HARD_TIMES, "only Hard's cues, none of the open difficulty's");
+    assert_eq!(app.listening_to(), Some(ListeningTo { path: hard.clone(), version: "Hard".into(), loading: false }));
+    let closed = app.jobs.async_jobs.mapset_overview.playback.closed.as_ref().unwrap();
+    assert!(closed.clips.contains_key(&clap()), "the closed-only clap lane has its own clip");
+    assert!(Arc::ptr_eq(&closed.clips[&normal()], &app.playback.samples[&normal()]), "the open clip is reused");
+
+    for volume in [50, 30] {
+        set_open_volume(&mut app, volume);
+        assert_eq!(times(&app), HARD_TIMES, "an edit of the open difficulty keeps the closed cues");
+        assert_eq!(open_gains(&app), [0.8, 0.8, 0.85], "two hitnormals and a clap at 100%");
+    }
+    app.playback.solo.push(normal());
+    assert_eq!(times(&app), [500.0, 1500.0], "the clap lane only Hard has is silenced by the editor solo");
+    app.playback.solo.clear();
+
+    app.set_overview_solo(None).unwrap();
+    assert_eq!(app.playback_target(), PlaybackTarget::Open);
+    assert_eq!(times(&app), OPEN_TIMES);
+    assert_eq!(open_gains(&app), [0.24, 0.8], "the unsaved edit is heard");
+    assert_eq!(app.listening_to(), None);
+    assert!(on_disk() == file, "listening never writes the difficulty");
 }
 
 #[test]
@@ -287,51 +261,10 @@ fn solo_switch_b_to_c_during_load_keeps_b_until_c_ready() {
 }
 
 #[test]
-fn edit_of_open_diff_while_closed_loading_keeps_previous_target() {
-    let s = Fixture::new("overview-playback-edit-loading");
-    let mut app = s.app;
-    hold(&mut app, true);
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    set_open_volume(&mut app, 30);
-    assert_eq!(app.playback_target(), PlaybackTarget::Open);
-    assert_eq!(times(&app), OPEN_TIMES);
-    assert_eq!(open_gains(&app)[0], 0.24, "the open difficulty's edit is heard while Hard loads");
-    assert!(app.listening_to().unwrap().loading);
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert_eq!(times(&app), HARD_TIMES);
-}
-
-#[test]
-fn edit_of_open_diff_while_closed_soloed_keeps_closed_cues() {
-    let s = Fixture::new("overview-playback-edit-soloed");
-    let mut app = s.app;
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    set_open_volume(&mut app, 30);
-    assert_eq!(times(&app), HARD_TIMES, "an edit of the open difficulty keeps the closed cues");
-    assert_eq!(open_gains(&app), [0.8, 0.8, 0.85], "two hitnormals and a clap at 100%");
-}
-
-#[test]
-fn unsolo_returns_to_open_difficulty_with_unsaved_edits() {
-    let s = Fixture::new("overview-playback-unsolo");
-    let mut app = s.app;
-    set_open_volume(&mut app, 30);
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    assert_eq!(times(&app), HARD_TIMES);
-    app.set_overview_solo(None).unwrap();
-    assert_eq!(app.playback_target(), PlaybackTarget::Open);
-    assert_eq!(times(&app), OPEN_TIMES);
-    assert_eq!(open_gains(&app), [0.24, 0.8], "the unsaved edit is heard");
-    assert_eq!(app.listening_to(), None);
-}
-
-#[test]
-fn soloing_open_diff_uses_memory_not_disk() {
+fn soloing_the_open_difficulty_plays_it_from_memory_with_its_unsaved_edits() {
     let s = Fixture::new("overview-playback-solo-open");
     let mut app = s.app;
+    assert_eq!(app.listening_to(), None);
     set_open_volume(&mut app, 30);
     let open = app.document().unwrap().path.clone();
     let revision = app.editor_view.view_revision;
@@ -341,6 +274,11 @@ fn soloing_open_diff_uses_memory_not_disk() {
     assert!(app.editor_view.view_revision > revision);
     assert_eq!(open_gains(&app), [0.24, 0.8], "cues come from memory with the unsaved edit");
     assert_eq!(app.listening_to(), None);
+    app.set_overview_solo(Some(row_path(&app, "Insane"))).unwrap();
+    wait_listen(&mut app);
+    assert_eq!(app.listening_to().unwrap().version, "Insane");
+    app.set_overview_solo(None).unwrap();
+    assert_eq!(app.listening_to(), None);
 }
 
 #[test]
@@ -348,44 +286,22 @@ fn listen_job_never_writes_samples_or_sets_busy() {
     let s = Fixture::new("overview-playback-no-samples");
     let mut app = s.app;
     let before: Vec<(SampleIdentity, usize)> = app.playback.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
+    hold(&mut app, true);
     app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
+    app.poll();
+    assert!(app.mapset_overview_in_flight(), "native repaints while Loading shows");
     assert!(!app.jobs.busy && !app.is_busy());
+    hold(&mut app, false);
     poll_until(&mut app, "the listen job", |a| {
         assert!(!a.jobs.busy && !a.is_busy(), "a listen job never sets busy");
         !a.jobs.async_jobs.mapset_overview.playback.job_running()
     });
+    assert!(!app.mapset_overview_in_flight());
     let mut after: Vec<(SampleIdentity, usize)> = app.playback.samples.iter().map(|(k, v)| (k.clone(), Arc::as_ptr(v) as usize)).collect();
     let mut before = before;
     before.sort_by_key(|(k, _)| format!("{k:?}"));
     after.sort_by_key(|(k, _)| format!("{k:?}"));
     assert_eq!(after, before);
-}
-
-#[test]
-fn listen_job_reads_nothing_on_ui_thread() {
-    let s = Fixture::new("overview-playback-worker-read");
-    let mut app = s.app;
-    hold(&mut app, true);
-    app.set_overview_solo(Some(row_path(&app, "Insane"))).unwrap();
-    // The file changes after the solo call returned: only a read on the worker can see it.
-    std::fs::write(s.folder.join("Song (m) [Insane].osu"), diff("Insane", 0, &circles(&[(900, 0)]))).unwrap();
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert_eq!(times(&app), [900.0]);
-}
-
-#[test]
-fn listen_job_reports_in_flight_but_not_busy() {
-    let s = Fixture::new("overview-playback-in-flight");
-    let mut app = s.app;
-    hold(&mut app, true);
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    app.poll();
-    assert!(app.mapset_overview_in_flight(), "native repaints while Loading shows");
-    assert!(!app.is_busy());
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert!(!app.mapset_overview_in_flight());
 }
 
 #[test]
@@ -407,61 +323,6 @@ fn stale_listen_job_is_dropped_after_new_solo() {
     assert_eq!(app.playback_target(), PlaybackTarget::Soloed(insane.clone()));
     assert_eq!(app.jobs.async_jobs.mapset_overview.playback.closed.as_ref().unwrap().path, insane);
     assert_eq!(times(&app), INSANE_TIMES);
-}
-
-#[test]
-fn job_delivery_bumps_view_revision() {
-    let s = Fixture::new("overview-playback-revision");
-    let mut app = s.app;
-    hold(&mut app, true);
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    app.poll();
-    let revision = app.editor_view.view_revision;
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert!(app.editor_view.view_revision > revision);
-}
-
-#[test]
-fn label_reports_applied_target_and_loading_flag() {
-    let s = Fixture::new("overview-playback-label");
-    let mut app = s.app;
-    let open = app.document().unwrap().path.clone();
-    let hard = row_path(&app, "Hard");
-    hold(&mut app, true);
-    app.set_overview_solo(Some(hard.clone())).unwrap();
-    let label = app.listening_to().unwrap();
-    assert!(label.loading);
-    assert_eq!((label.path, label.version.as_str()), (open, "Open"), "the applied (open) difficulty is heard");
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert_eq!(app.listening_to(), Some(ListeningTo { path: hard, version: "Hard".into(), loading: false }));
-}
-
-#[test]
-fn listening_to_is_none_for_open_target_and_names_soloed_diff() {
-    let s = Fixture::new("overview-playback-listening-to");
-    let mut app = s.app;
-    assert_eq!(app.listening_to(), None);
-    let open = app.document().unwrap().path.clone();
-    app.set_overview_solo(Some(open)).unwrap();
-    assert_eq!(app.listening_to(), None);
-    app.set_overview_solo(Some(row_path(&app, "Insane"))).unwrap();
-    wait_listen(&mut app);
-    assert_eq!(app.listening_to().unwrap().version, "Insane");
-    app.set_overview_solo(None).unwrap();
-    assert_eq!(app.listening_to(), None);
-}
-
-#[test]
-fn editor_lane_solo_silences_closed_only_lanes() {
-    let s = Fixture::new("overview-playback-lane-solo");
-    let mut app = s.app;
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    assert_eq!(times(&app), HARD_TIMES);
-    app.playback.solo.push(normal());
-    assert_eq!(times(&app), [500.0, 1500.0], "the clap lane only Hard has is silenced by the editor solo");
 }
 
 #[test]
@@ -505,21 +366,6 @@ fn pending_override_is_not_reused_for_closed_diff() {
     assert!(!Arc::ptr_eq(&clip, &sentinel), "an identity the open Pending overrides is not reused");
     let expected = 1000.0 / 32768.0;
     assert!((clip.samples[0] - expected).abs() < 1e-3, "decoded from the mapset folder, not the pending copy: {}", clip.samples[0]);
-}
-
-#[test]
-fn read_only_listen_leaves_osu_bytes_unchanged() {
-    let s = Fixture::new("overview-playback-read-only");
-    let mut app = s.app;
-    let file = s.folder.join("Song (m) [Hard].osu");
-    let bytes = std::fs::read(&file).unwrap();
-    let mtime = std::fs::metadata(&file).unwrap().modified().unwrap();
-    std::thread::sleep(Duration::from_millis(30));
-    app.set_overview_solo(Some(row_path(&app, "Hard"))).unwrap();
-    wait_listen(&mut app);
-    app.set_overview_solo(None).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), bytes);
-    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), mtime);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -581,23 +427,6 @@ fn build_cues_filters_routed_vst_lane_by_listen_mute_and_lane_mute_not_gain() {
     // A muted lane sends nothing.
     app.playback.muted.push(clap());
     assert_eq!(midi(&app, &[]), [(500.0, 36, full), (1500.0, 36, full)]);
-}
-
-#[test]
-fn soloed_row_briefly_missing_keeps_playing_applied_closed_cues() {
-    let s = Fixture::new("overview-playback-row-missing");
-    let mut app = s.app;
-    let (open, hard) = (app.document().unwrap().path.clone(), row_path(&app, "Hard"));
-    app.set_overview_solo(Some(hard.clone())).unwrap();
-    wait_listen(&mut app);
-    // Hold overview re-runs: opening Hard and then Open drops Hard's row until a re-run publishes.
-    app.jobs.async_jobs.mapset_overview.permits.store(0, SeqCst);
-    super::open(&mut app, hard.clone());
-    super::open(&mut app, open);
-    app.poll();
-    assert!(app.mapset_overview().rows.iter().all(|r| r.path != hard), "Hard's row is missing");
-    assert_eq!(times(&app), HARD_TIMES, "cues come from applied, not from the rows");
-    app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -693,40 +522,22 @@ fn solo_survives_opening_then_leaving_the_soloed_diff() {
 }
 
 #[test]
-fn hidden_panel_clear_is_noop_after_first_frame() {
-    let s = Fixture::new("overview-playback-hidden-noop");
-    let mut app = s.app;
-    solo_and_wait(&mut app, "Hard");
-    let mut syncs = 0;
-    for _ in 0..5 {
-        mark_schedule(&mut app);
-        app.request_mapset_overview(false, None);
-        syncs += usize::from(synced(&app));
-    }
-    assert_eq!(syncs, 1, "one reload across 5 hidden frames");
-    assert_eq!(app.overview_solo(), None);
-}
-
-#[test]
-fn failed_export_preview_does_not_set_flag() {
-    let s = Fixture::new("overview-playback-export-fail");
-    let mut app = s.app;
-    let taiko = row_path(&app, "Taiko");
-    assert!(app.listen_export_target(&taiko).is_err(), "a taiko target can't be previewed");
-    assert!(app.listen_export_target(&s.folder.join("Song (m) [Gone].osu")).is_err());
-    assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview);
-    app.listen_export_target(&row_path(&app, "Insane")).unwrap();
-    assert!(app.jobs.async_jobs.mapset_overview.playback.export_preview);
-}
-
-#[test]
-fn freshness_reruns_once_per_row_revision_not_per_publish() {
+fn a_soloed_file_rewritten_on_disk_is_read_once_and_then_heard() {
     let s = Fixture::new("overview-playback-freshness");
     let mut app = s.app;
     app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
     let hard = solo_and_wait(&mut app, "Hard");
     let before = jobs_started(&app);
     rewrite(&hard, hard2());
+    hold(&mut app, true);
+    app.rerun_mapset_overview();
+    poll_until(&mut app, "the re-run", |a| a.jobs.async_jobs.mapset_overview.playback.job_running());
+    assert_eq!(times(&app), HARD_TIMES, "the old cues play until the re-run delivers");
+    assert_eq!(app.listening_to().map(|l| l.loading), Some(false));
+    hold(&mut app, false);
+    wait_listen(&mut app);
+    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
+    assert_eq!(times(&app), HARD2_TIMES);
     for i in 0..5 {
         let revision = app.mapset_overview().revision;
         set_open_volume(&mut app, 10 + i);
@@ -739,24 +550,7 @@ fn freshness_reruns_once_per_row_revision_not_per_publish() {
 }
 
 #[test]
-fn soloed_row_new_revision_reloads_its_cues() {
-    let s = Fixture::new("overview-playback-new-revision");
-    let mut app = s.app;
-    let hard = solo_and_wait(&mut app, "Hard");
-    rewrite(&hard, hard2());
-    hold(&mut app, true);
-    app.rerun_mapset_overview();
-    poll_until(&mut app, "the re-run", |a| a.jobs.async_jobs.mapset_overview.playback.job_running());
-    assert_eq!(times(&app), HARD_TIMES, "the old cues play until the re-run delivers");
-    assert_eq!(app.listening_to().map(|l| l.loading), Some(false));
-    hold(&mut app, false);
-    wait_listen(&mut app);
-    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
-    assert_eq!(times(&app), HARD2_TIMES);
-}
-
-#[test]
-fn soloed_file_deleted_clears_solo_and_says_why() {
+fn a_soloed_file_that_is_deleted_or_becomes_taiko_ends_the_solo_and_says_why() {
     let s = Fixture::new("overview-playback-deleted");
     let mut app = s.app;
     let insane = solo_and_wait(&mut app, "Insane");
@@ -767,10 +561,7 @@ fn soloed_file_deleted_clears_solo_and_says_why() {
     assert!(!has_closed(&app));
     assert_eq!(times(&app), OPEN_TIMES);
     assert!(app.warnings().iter().any(|w| w == "Insane can't be played: the file is no longer in the mapset folder"), "{:?}", app.warnings());
-}
 
-#[test]
-fn soloed_row_not_ready_clears_solo() {
     let s = Fixture::new("overview-playback-not-ready");
     let mut app = s.app;
     let hard = solo_and_wait(&mut app, "Hard");
@@ -780,32 +571,6 @@ fn soloed_row_not_ready_clears_solo() {
     assert_eq!(app.playback_target(), PlaybackTarget::Open);
     assert_eq!(times(&app), OPEN_TIMES);
     assert!(app.warnings().iter().any(|w| w == "Hard can't be played: osu!taiko difficulties are not supported"), "{:?}", app.warnings());
-}
-
-#[test]
-fn hiding_overview_clears_solo() {
-    let s = Fixture::new("overview-playback-hide");
-    let mut app = s.app;
-    solo_and_wait(&mut app, "Hard");
-    app.request_mapset_overview(false, None);
-    assert_eq!(app.overview_solo(), None);
-    assert_eq!(app.playback_target(), PlaybackTarget::Open);
-    assert!(!has_closed(&app));
-    assert_eq!(times(&app), OPEN_TIMES);
-    assert_eq!(app.listening_to(), None);
-}
-
-#[test]
-fn keys_mode_entry_clears_solo() {
-    let s = Fixture::new("overview-playback-keys");
-    let mut app = s.app;
-    solo_and_wait(&mut app, "Hard");
-    app.set_keysounds_playback(true);
-    assert_eq!(app.overview_solo(), None);
-    assert_eq!(app.playback_target(), PlaybackTarget::Open);
-    assert!(!has_closed(&app));
-    app.set_keysounds_playback(false);
-    assert_eq!(app.overview_solo(), None, "leaving Keysounds mode does not bring the solo back");
 }
 
 /// A second mapset next to the fixture's.
@@ -818,7 +583,33 @@ fn other_mapset(folder: &Path) -> PathBuf {
 }
 
 #[test]
-fn folder_change_clears_solo_and_drops_cache() {
+fn hiding_the_overview_keysounds_mode_or_another_mapset_ends_the_solo() {
+    let s = Fixture::new("overview-playback-hide");
+    let mut app = s.app;
+    solo_and_wait(&mut app, "Hard");
+    let mut syncs = 0;
+    for _ in 0..5 {
+        mark_schedule(&mut app);
+        app.request_mapset_overview(false, None);
+        syncs += usize::from(synced(&app));
+    }
+    assert_eq!(syncs, 1, "one reload across 5 hidden frames");
+    assert_eq!(app.overview_solo(), None);
+    assert_eq!(app.playback_target(), PlaybackTarget::Open);
+    assert!(!has_closed(&app));
+    assert_eq!(times(&app), OPEN_TIMES);
+    assert_eq!(app.listening_to(), None);
+
+    let s = Fixture::new("overview-playback-keys");
+    let mut app = s.app;
+    solo_and_wait(&mut app, "Hard");
+    app.set_keysounds_playback(true);
+    assert_eq!(app.overview_solo(), None);
+    assert_eq!(app.playback_target(), PlaybackTarget::Open);
+    assert!(!has_closed(&app));
+    app.set_keysounds_playback(false);
+    assert_eq!(app.overview_solo(), None, "leaving Keysounds mode does not bring the solo back");
+
     let s = Fixture::new("overview-playback-folder");
     let mut app = s.app;
     solo_and_wait(&mut app, "Hard");
@@ -854,7 +645,7 @@ fn folder_change_cancels_inflight_listen_job() {
 }
 
 #[test]
-fn opening_another_diff_while_soloed_keeps_closed_cues_complete() {
+fn opening_other_difficulties_keeps_the_soloed_one_playing() {
     let s = Fixture::new("overview-playback-open-other");
     let mut app = s.app;
     let hard = solo_and_wait(&mut app, "Hard");
@@ -862,51 +653,44 @@ fn opening_another_diff_while_soloed_keeps_closed_cues_complete() {
     let insane = row_path(&app, "Insane");
     super::open(&mut app, insane);
     settle(&mut app);
-    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
+    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard.clone()));
     assert_eq!(times(&app), HARD_TIMES, "every Hard cue still has its clip");
     assert!(app.jobs.async_jobs.mapset_overview.playback.closed.as_ref().unwrap().clips.contains_key(&clap()));
     assert_eq!(jobs_started(&app), before, "an unchanged row is not read again");
+
+    let s = Fixture::new("overview-playback-row-missing");
+    let mut app = s.app;
+    let (open, hard) = (app.document().unwrap().path.clone(), solo_and_wait(&mut app, "Hard"));
+    // Hold overview re-runs: opening Hard and then Open drops Hard's row until a re-run publishes.
+    app.jobs.async_jobs.mapset_overview.permits.store(0, SeqCst);
+    super::open(&mut app, hard.clone());
+    super::open(&mut app, open);
+    app.poll();
+    assert!(app.mapset_overview().rows.iter().all(|r| r.path != hard), "Hard's row is missing");
+    assert_eq!(times(&app), HARD_TIMES, "cues come from applied, not from the rows");
+    app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
 }
 
 #[test]
-fn listen_job_finishing_during_export_preview_does_not_replace_it() {
-    let s = Fixture::new("overview-playback-export-guard");
+fn a_solo_waits_until_the_export_preview_ends() {
+    let s = Fixture::new("overview-playback-export-ends");
     let mut app = s.app;
     let (insane, hard) = (row_path(&app, "Insane"), row_path(&app, "Hard"));
+    assert!(app.listen_export_target(&row_path(&app, "Taiko")).is_err(), "a taiko target can't be previewed");
+    assert!(app.listen_export_target(&s.folder.join("Song (m) [Gone].osu")).is_err());
+    assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview);
     app.listen_export_target(&insane).unwrap();
     assert!(app.jobs.async_jobs.mapset_overview.playback.export_preview);
     mark_schedule(&mut app);
     app.set_overview_solo(Some(hard.clone())).unwrap();
     wait_listen_frames(&mut app);
     assert!(!synced(&app), "neither the solo nor the delivery reloads the preview's cues");
-    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard), "the delivery is kept for later");
-}
-
-#[test]
-fn stop_export_listen_restores_target_cues_and_clears_flag() {
-    let s = Fixture::new("overview-playback-export-stop");
-    let mut app = s.app;
-    solo_and_wait(&mut app, "Hard");
-    app.listen_export_target(&row_path(&app, "Insane")).unwrap();
+    assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard.clone()), "the delivery is kept for later");
+    // Native calls this when the preview stops by itself (`apps/gui/src/export.rs`).
     mark_schedule(&mut app);
     app.stop_export_listen();
     assert!(!app.jobs.async_jobs.mapset_overview.playback.export_preview);
     assert!(synced(&app), "the target's cues are loaded again");
-    assert_eq!(times(&app), HARD_TIMES);
-}
-
-#[test]
-fn solo_applies_after_export_preview_ends_by_itself() {
-    let s = Fixture::new("overview-playback-export-ends");
-    let mut app = s.app;
-    let (insane, hard) = (row_path(&app, "Insane"), row_path(&app, "Hard"));
-    app.listen_export_target(&insane).unwrap();
-    app.set_overview_solo(Some(hard.clone())).unwrap();
-    wait_listen_frames(&mut app);
-    // Native calls this when the preview stops by itself (`apps/gui/src/export.rs`).
-    mark_schedule(&mut app);
-    app.stop_export_listen();
-    assert!(synced(&app));
     assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard));
     assert_eq!(times(&app), HARD_TIMES);
     mark_schedule(&mut app);

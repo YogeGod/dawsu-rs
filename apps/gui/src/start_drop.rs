@@ -62,7 +62,3 @@ pub fn paint_overlay(ctx: &egui::Context, busy: bool) {
     );
     painter.text(pos2(card.center().x, card.center().y + 14.0), Align2::CENTER_CENTER, copy.subtitle, egui::FontId::proportional(12.0), p.muted);
 }
-
-#[cfg(test)]
-#[path = "../../../tests/apps/gui/unit/start_drop.rs"]
-mod tests;

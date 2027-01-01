@@ -57,23 +57,17 @@ const CATALYST: (&str, &str) = ("owner/catalyst-hitsound-diff.osu", "owner/catal
 const CUSTOM: (&str, &str) = ("synthetic/custom-samples-and-edges.osu", "synthetic/bom-crlf-v14.osu");
 
 #[test]
-fn a_real_hitsound_diff_onto_its_mapset_difficulty() {
+fn copies_between_save_pack_maps_stay_the_same_byte_for_byte() {
     // Every source moment has an exact target here, so only the Merge default is pinned.
     check("catalyst-merge", CATALYST.0, CATALYST.1, &CopyOptions::default());
-}
 
-#[test]
-fn merge_and_later_wins_differ_where_two_source_times_share_a_target() {
     // At 250 ms the slider repeats at 1357 and 1714 ms both go to the target's 1500 ms edge.
     let merge = CopyOptions { leniency: 250.0, ..CopyOptions::default() };
     let later_wins = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..merge.clone() };
     let merged = check("custom-samples-merge", CUSTOM.0, CUSTOM.1, &merge);
     let later = check("custom-samples-later-wins", CUSTOM.0, CUSTOM.1, &later_wins);
     assert!(merged != later, "LaterWins gives the same output as Merge");
-}
 
-#[test]
-fn slider_ticks_and_slides_take_unmatched_source_hits() {
     // Slider audio only runs in Overwrite only defined (`copy_slider::plan`).
     let defined = CopyOptions { mode: CopyMode::OverwriteOnlyDefined, ..CopyOptions::default() };
     let slider_audio = CopyOptions { copy_to_slider_ticks: true, copy_to_slider_slides: true, ..defined.clone() };

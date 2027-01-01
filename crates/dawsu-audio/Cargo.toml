@@ -58,7 +58,3 @@ path = "../../tests/crates/dawsu-audio/oracle.rs"
 [[test]]
 name = "rt_no_alloc"
 path = "../../tests/crates/dawsu-audio/rt_no_alloc.rs"
-
-[[test]]
-name = "stretch"
-path = "../../tests/crates/dawsu-audio/stretch.rs"

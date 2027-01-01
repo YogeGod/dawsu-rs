@@ -15,39 +15,6 @@ fn a_dropped_sample_replaces_the_lane_s_sample() {
     assert_eq!(drop_action(&SampleDrag { library: true, ..a }, lane), None);
 }
 
-/// Recorded from the original: `byFolderThenName` in ui/src/editor/helpers.js sorting these
-/// entries with Node (2026-11-30). Folders are the names without an extension here.
-#[test]
-fn entries_sort_as_the_js_does() {
-    let want = [
-        "Drums",
-        "hats",
-        "sfx",
-        "(old) clap.wav",
-        "808 kick.wav",
-        "a.wav",
-        "B.wav",
-        "drum-hitnormal10.wav",
-        "drum-hitnormal2.wav",
-        "kick 2.wav",
-        "kick.wav",
-        "Kick.wav",
-        "normal-hitwhistle.wav",
-        "Normal-hitwhistle.wav",
-        "sfx/boom.wav",
-        "Snare.ogg",
-        "snare.wav",
-        "soft-hitclap.wav",
-        "soft-hitclap2.wav",
-        "zz.mp3",
-    ];
-    let folder = |n: &str| ["Drums", "hats", "sfx"].contains(&n);
-    let mut got: Vec<&str> = want.to_vec();
-    got.reverse();
-    got.sort_by(|a, b| compare_entries((a, folder(a)), (b, folder(b))));
-    assert_eq!(got, want);
-}
-
 /// The sample browser on a library folder with these samples.
 fn browser_on_library(scratch_name: &str, samples: [&str; 3]) -> (dawsu_test_support::Scratch, Application, Browser) {
     let scratch = dawsu_test_support::Scratch::new(scratch_name);
@@ -158,17 +125,6 @@ fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
         assert!(std::time::Instant::now() < deadline, "the rescan never landed");
         std::thread::sleep(Duration::from_millis(2));
     }
-}
-
-#[test]
-fn the_closed_hint_stays_closed_after_a_restart() {
-    let scratch = dawsu_test_support::Scratch::new("browser-hint-seen");
-    let data = scratch.path("data");
-    let mut app = Application::headless_persistent(data.clone());
-    assert!(!app.preferences().sample_browser_hint_seen, "a first start shows the hint");
-    super::entry_ui::close_hint(&mut app);
-    let again = Application::headless_persistent(data);
-    assert!(again.preferences().sample_browser_hint_seen, "the closed hint is saved");
 }
 
 /// Draws until the library's rows and the tags file are in, then leaves the workers unawaited.

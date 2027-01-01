@@ -55,6 +55,7 @@ fn run_sidecar(name: &str, ready: mpsc::Sender<()>, stop: &AtomicBool, mut answe
 fn protocol_v4_shm_effect_round_trip_and_metadata() {
     let name = format!("dawsu_v4_fx_test_{}", std::process::id());
     let mut channel = ShmChannel::create(&name, 48_000.0).unwrap();
+    assert!(ShmChannel::create(&name, 48_000.0).is_err(), "colliding SHM name must be refused via ERROR_ALREADY_EXISTS");
     channel.set_timeout_override_ms(Some(500));
     let (ready_tx, ready_rx) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -164,15 +165,6 @@ fn slow_synthetic_sidecar_triggers_late_blocks_without_corrupting_shm_and_recove
     assert!(!clobbered.load(Ordering::Relaxed), "SHM must never be overwritten while a seq is in flight");
     assert!(r3);
     assert!((out_l[0] - 0.6).abs() < 1e-6);
-}
-
-#[test]
-fn duplicate_shm_name_is_rejected_without_clobbering() {
-    let name = format!("dawsu_dup_shm_test_{}", std::process::id());
-    let first = ShmChannel::create(&name, 48_000.0).expect("first mapping succeeds");
-    let second = ShmChannel::create(&name, 48_000.0);
-    assert!(second.is_err(), "colliding SHM name must be refused via ERROR_ALREADY_EXISTS");
-    drop(first);
 }
 
 #[test]

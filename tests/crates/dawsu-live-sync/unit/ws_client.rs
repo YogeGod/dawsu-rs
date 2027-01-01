@@ -36,11 +36,6 @@ fn accept_ws_handshake(stream: &mut TcpStream) -> String {
 }
 
 #[test]
-fn rfc6455_accept_vector_matches_spec() {
-    assert_eq!(compute_ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
-}
-
-#[test]
 fn handles_trailing_bytes_16bit_payload_fragmentation_and_masked_pong() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -98,7 +93,7 @@ fn handles_trailing_bytes_16bit_payload_fragmentation_and_masked_pong() {
 }
 
 #[test]
-fn rejects_bad_accept_header_and_oversize_frame() {
+fn a_wrong_answer_or_a_message_that_is_too_long_ends_the_connection() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
 
@@ -125,6 +120,9 @@ fn rejects_bad_accept_header_and_oversize_frame() {
     let (mut reader, mut writer) = connect_loopback_ws(port, "/websocket/v2", &stop).unwrap();
     assert_eq!(read_next_text_message(&mut reader, &mut writer, &stop), Err(WsError::FrameTooLarge));
     server.join().unwrap();
+
+    // The right answer, from RFC 6455.
+    assert_eq!(compute_ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
 }
 
 #[test]

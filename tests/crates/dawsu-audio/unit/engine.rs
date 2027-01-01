@@ -70,23 +70,7 @@ fn send_sequenced_command_does_not_advance_seq_when_ring_is_full() {
 }
 
 #[test]
-fn polling_releases_replaced_song_without_another_load() {
-    let song = Arc::new(AudioClip { samples: vec![0.1], channels: 1, sample_rate: 48_000 });
-    let weak = Arc::downgrade(&song);
-    let mut mixer = Mixer::new(48_000);
-    mixer.song = Some(song);
-    let slot = Arc::new(OnceLock::new());
-    let mut slots = vec![slot.clone()];
-    let old = Schedule::prepare(None, vec![], 1.0).swap_into(&mut mixer);
-    assert!(slot.set(old).is_ok());
-    assert!(collect_retired(&mut slots));
-    drop(slot);
-    assert!(!collect_retired(&mut slots));
-    assert!(weak.upgrade().is_none());
-}
-
-#[test]
-fn the_caller_frees_listen_clips_never_the_audio_thread() {
+fn sounds_that_no_longer_play_are_let_go_but_never_on_the_audio_thread() {
     let slot = ListenSlot::default();
     let first = clip(0.1, 1000);
     let freed = Arc::downgrade(&first);
@@ -113,23 +97,38 @@ fn the_caller_frees_listen_clips_never_the_audio_thread() {
     assert!(!slot.is_listening());
     assert!(!slot.collect());
     assert!(slot.start(None).is_none() && !slot.is_listening());
-}
 
-#[test]
-fn sounds_heard_more_than_once_are_let_go() {
-    let heard = Heard::default();
-    let (one, two) = (clip(0.2, 1000), clip(0.3, 1000));
-    for sound in [&one, &one, &two] {
-        heard.audition(sound);
+    // Sounds that were heard more than once.
+    {
+        let heard = Heard::default();
+        let (one, two) = (clip(0.2, 1000), clip(0.3, 1000));
+        for sound in [&one, &one, &two] {
+            heard.audition(sound);
+        }
+        for sound in [&one, &two, &one, &one] {
+            heard.listen(Some(sound.clone()));
+        }
+        for sound in [&one, &two] {
+            heard.audition(sound);
+        }
+        drop((one, two));
+        assert!(!heard.collect(), "nothing plays, but a sound is still held");
     }
-    for sound in [&one, &two, &one, &one] {
-        heard.listen(Some(sound.clone()));
+    // A replaced song, without another load.
+    {
+        let song = Arc::new(AudioClip { samples: vec![0.1], channels: 1, sample_rate: 48_000 });
+        let weak = Arc::downgrade(&song);
+        let mut mixer = Mixer::new(48_000);
+        mixer.song = Some(song);
+        let slot = Arc::new(OnceLock::new());
+        let mut slots = vec![slot.clone()];
+        let old = Schedule::prepare(None, vec![], 1.0).swap_into(&mut mixer);
+        assert!(slot.set(old).is_ok());
+        assert!(collect_retired(&mut slots));
+        drop(slot);
+        assert!(!collect_retired(&mut slots));
+        assert!(weak.upgrade().is_none());
     }
-    for sound in [&one, &two] {
-        heard.audition(sound);
-    }
-    drop((one, two));
-    assert!(!heard.collect(), "nothing plays, but a sound is still held");
 }
 
 /// Looks every `poll_ms` whether the worker of `output` has done what it was told.

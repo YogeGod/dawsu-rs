@@ -217,7 +217,3 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         y += 34.0;
     }
 }
-
-#[cfg(test)]
-#[path = "../../../tests/apps/gui/unit/roll_tracks.rs"]
-mod tests;

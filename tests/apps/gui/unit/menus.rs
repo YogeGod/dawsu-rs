@@ -2,20 +2,6 @@ use super::*;
 use crate::menus_data::HOVER;
 use dawsu_test_support::Scratch;
 
-/// Every command a menu row names is in the editor's catalogue, as the Tauri app's own test
-/// checks commands.js (`the_menu_command_list_matches_the_command_catalogue`).
-#[test]
-fn every_menu_command_is_in_the_catalogue() {
-    let scratch = Scratch::new("native-menus");
-    let app = Application::with_data_root(scratch.path("data"));
-    let catalogue: Vec<String> = app.shortcuts().into_iter().map(|(id, _, _)| id.to_string()).collect();
-    let named: Vec<&str> = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).filter_map(|item| item.command).collect();
-    assert!(named.len() > 20, "the menus name commands");
-    for command in named {
-        assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
-    }
-}
-
 /// View › Note colors switches the fill between volume and lane colors and saves the choice.
 #[test]
 fn kittest_view_note_colors_switches_mode_and_persists() {
@@ -43,13 +29,14 @@ fn kittest_view_note_colors_switches_mode_and_persists() {
     click_submenu_item(&mut harness, "View", "Note colors", "Volume");
     assert_eq!(note_colors(), NoteColors::Volume);
     assert_eq!(read_note_colors(&root), NoteColors::Volume);
+    assert_eq!(NoteColors::parse("garbage"), NoteColors::Volume);
     let volume = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None);
     assert_eq!(volume, crate::theme::volume_colour(40), "Volume mode fills with the volume color");
 }
 
 /// Each toggle row reads back what it sets, both ways (the map-only one needs a map).
 #[test]
-fn a_toggle_row_reads_back_what_it_sets() {
+fn a_toggle_row_reads_back_what_it_sets_and_every_command_is_known() {
     let scratch = Scratch::new("native-menu-toggles");
     let mut app = Application::with_data_root(scratch.path("data"));
     let ids = MENUS
@@ -69,6 +56,19 @@ fn a_toggle_row_reads_back_what_it_sets() {
             assert_eq!(toggle(&app, id), Some(on), "{id}");
         }
     }
+
+    // Every command a menu row names is in the editor's catalogue, as the Tauri app's own test
+    // checks commands.js (`the_menu_command_list_matches_the_command_catalogue`).
+    let catalogue: Vec<String> = app.shortcuts().into_iter().map(|(id, _, _)| id.to_string()).collect();
+    let named: Vec<&str> = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).filter_map(|item| item.command).collect();
+    assert!(named.len() > 20, "the menus name commands");
+    for command in named {
+        assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
+    }
+
+    // Open has its usual key.
+    let open_keys = app.shortcuts().into_iter().find(|(id, _, _)| *id == "open").map(|(_, _, k)| k).unwrap_or_default();
+    assert!(open_keys.iter().any(|k| k.eq_ignore_ascii_case("Ctrl+O")), "expected Ctrl+O for open, got {open_keys:?}");
 }
 
 /// Tauri `menuRules`, `keysoundsSafe` and `keysoundsOff`: rows grey out with nothing to act on,
@@ -242,22 +242,11 @@ fn kittest_playback_skin_sounds_only_menu_item_toggles_the_flag() {
     harness.run_steps(2);
     click_menu_item(&mut harness, "Playback", "Skin sounds only");
     assert!(!harness.state().app.skin_sounds_only(), "and off again");
-}
 
-/// Skin sounds only can be switched off on every screen: Keysounds mode and the Overview too.
-#[test]
-fn skin_sounds_only_stays_on_in_keysounds_mode_and_on_the_overview() {
+    // Skin sounds only can be switched off on every screen: Keysounds mode and the Overview too.
     let idle = Rules::default();
     assert!(enabled("skinSoundsOnly", true, &idle));
     assert!(enabled("skinSoundsOnly", true, &Rules { keys_mode: true, ..idle }), "Keysounds mode");
     assert!(enabled("skinSoundsOnly", true, &Rules { overview: true, ..idle }), "Overview");
     assert!(HOVER.iter().any(|(id, text)| *id == "skinSoundsOnly" && text.contains("Ignore beatmap hitsounds")));
-}
-
-#[test]
-fn open_map_has_ctrl_o_shortcut_in_catalogue() {
-    let scratch = Scratch::new("native-menu-open-shortcut");
-    let app = Application::with_data_root(scratch.path("data"));
-    let open_keys = app.shortcuts().into_iter().find(|(id, _, _)| *id == "open").map(|(_, _, k)| k).unwrap_or_default();
-    assert!(open_keys.iter().any(|k| k.eq_ignore_ascii_case("Ctrl+O")), "expected Ctrl+O for open, got {open_keys:?}");
 }

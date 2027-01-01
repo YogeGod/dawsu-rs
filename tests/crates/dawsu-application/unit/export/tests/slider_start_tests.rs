@@ -56,7 +56,7 @@ fn exported(scratch: &Scratch, sounds: &[SampleIdentity]) -> (Hitsounds, [String
 /// Copy volumes gives the slider the clap's volume, and Silent puts a blank hitnormal beside the
 /// clap: both belong on the slider's start, so Export must not refuse the difficulty.
 #[test]
-fn a_lone_custom_clap_lands_on_a_slider_start_of_another_volume() {
+fn a_hit_on_a_slider_start_gives_the_slider_its_volume_too() {
     let scratch = Scratch::new("export-clap-slider-start");
     let clap = lane(SampleSet::Soft, Hitsound::Clap);
     let (hits, [first, _, last]) = exported(&scratch, std::slice::from_ref(&clap));
@@ -65,12 +65,9 @@ fn a_lone_custom_clap_lands_on_a_slider_start_of_another_volume() {
     assert_eq!((start.hits().cloned().collect::<Vec<_>>(), start.volume()), (vec![lane(SampleSet::Soft, Hitsound::Normal), clap], 70));
     assert_eq!(hits.bodies()[0].volume(), 70, "the slider follows its start, as for a hit with a hitnormal");
     assert_eq!(std::fs::read(scratch.path("soft-hitnormal5.wav")).unwrap(), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV);
-}
 
-/// Two hitnormals become one file that plays at 100 %, and the slider still gets its 70 %. When
-/// the start plays that file already, the slider keeps the volume the mapper gave it since.
-#[test]
-fn a_mix_on_a_slider_start_leaves_the_slider_at_the_hits_volume() {
+    // Two hitnormals become one file that plays at 100 %, and the slider still gets its 70 %. When
+    // the start plays that file already, the slider keeps the volume the mapper gave it since.
     let scratch = Scratch::new("export-mix-slider-start");
     let (hits, [_, edited, last]) = exported(&scratch, &[lane(SampleSet::Soft, Hitsound::Normal), lane(SampleSet::Drum, Hitsound::Normal)]);
     assert_eq!(edited, last);

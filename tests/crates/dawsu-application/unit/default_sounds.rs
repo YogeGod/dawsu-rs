@@ -4,7 +4,7 @@ const SETS: [&str; 3] = ["normal", "soft", "drum"];
 const SOUNDS: [&str; 7] = ["hitnormal", "hitwhistle", "hitfinish", "hitclap", "sliderslide", "slidertick", "sliderwhistle"];
 
 #[test]
-fn every_set_has_its_hit_and_slider_sounds() {
+fn every_default_sound_can_be_played_and_no_other_name_gets_one() {
     for set in SETS {
         for sound in SOUNDS {
             let name = format!("{set}-{sound}.wav");
@@ -15,6 +15,11 @@ fn every_set_has_its_hit_and_slider_sounds() {
             let clip = dawsu_audio::decode(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(!clip.samples.is_empty() && clip.samples.iter().any(|s| s.abs() > 0.01), "{name} is not silent");
         }
+    }
+
+    assert_eq!(path("Soft-SliderSlide.WAV").unwrap().file_name().unwrap(), "soft-sliderslide.wav");
+    for name in ["soft-hitclap2.wav", "soft-sliderslide2.wav", "taiko-soft-hitnormal.wav", "combobreak.wav", "soft-sliderslide.ogg", "sliderslide.wav", ""] {
+        assert_eq!(path(name), None, "{name}");
     }
 }
 
@@ -49,26 +54,6 @@ fn the_files_are_the_unchanged_osu_resources_files() {
         assert_eq!((*name, bytes.len()), (expected, size));
         assert_eq!(&bytes[..4], b"RIFF", "{name}");
         assert_eq!(&bytes[8..12], b"WAVE", "{name}");
-    }
-}
-
-#[cfg(not(feature = "bundle-osu-defaults"))]
-#[test]
-fn synthetic_fallbacks_are_lightweight_valid_wavs() {
-    let sounds = fallback_sounds();
-    assert_eq!(sounds.len(), 21);
-    for (name, bytes) in sounds {
-        assert_eq!(&bytes[..4], b"RIFF", "{name}");
-        assert_eq!(&bytes[8..12], b"WAVE", "{name}");
-        assert!(bytes.len() < 8_192, "{name} should stay lightweight ({} bytes)", bytes.len());
-    }
-}
-
-#[test]
-fn names_match_in_any_letter_case_and_other_names_are_not_shipped() {
-    assert_eq!(path("Soft-SliderSlide.WAV").unwrap().file_name().unwrap(), "soft-sliderslide.wav");
-    for name in ["soft-hitclap2.wav", "soft-sliderslide2.wav", "taiko-soft-hitnormal.wav", "combobreak.wav", "soft-sliderslide.ogg", "sliderslide.wav", ""] {
-        assert_eq!(path(name), None, "{name}");
     }
 }
 

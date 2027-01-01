@@ -103,7 +103,7 @@ fn crash_and_restore(desk: &Desk, mut app: Application, change: impl FnOnce(&mut
 }
 
 #[test]
-fn save_project_as_keeps_unsaved_hits_in_their_lanes() {
+fn save_project_as_keeps_the_lanes_of_an_unsaved_and_a_saved_map() {
     for hitsounds_difficulty in [false, true] {
         let desk = Desk::new("open-project-lanes-save-as");
         let mut app = kit(&desk);
@@ -117,10 +117,34 @@ fn save_project_as_keeps_unsaved_hits_in_their_lanes() {
         let mut app = desk.open(&desk.target);
         assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before, "opened again");
     }
+
+    // A saved map with more edits: Undo still goes back to its last Save.
+    let desk = Desk::new("open-project-lanes-saved-map");
+    let mut app = kit(&desk);
+    draw(&mut app, 1250.0);
+    app.save();
+    settle(&mut app);
+    drop(app);
+    let mut app = desk.open(&desk.map);
+    let saved = (on_screen(&app), drum_rows(&mut app), played(&app));
+    give_sound(&mut app, 5000);
+    hit(&mut app, 1);
+    let before = (on_screen(&app), drum_rows(&mut app), played(&app));
+    assert!(before.2.iter().any(|hit| hit.0 == 1250.0), "a hit with no object");
+    app.save_project_as(desk.target.clone());
+    settle(&mut app);
+    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before);
+    assert!(history(&mut app).undo());
+    assert_eq!((drum_rows(&mut app), played(&app)), (saved.1, saved.2), "Undo goes back to the last Save of the map");
+    assert!(history(&mut app).redo());
+    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before);
+    drop(app);
+    let mut app = desk.open(&desk.target);
+    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before, "opened again");
 }
 
 #[test]
-fn a_restored_recovery_copy_keeps_hits_in_their_lanes() {
+fn a_recovery_copy_keeps_hits_in_their_lanes_also_one_of_an_earlier_version() {
     let desk = Desk::new("open-project-lanes-recovery");
     let mut app = kit(&desk);
     let before = (on_screen(&app), drum_rows(&mut app), played(&app));
@@ -130,6 +154,26 @@ fn a_restored_recovery_copy_keeps_hits_in_their_lanes() {
     assert!(in_the_clap_lane(&app).is_empty(), "Undo goes back to the map as it was saved");
     assert!(history(&mut app).redo());
     assert_eq!(on_screen(&app), before.0);
+
+    // A copy of an earlier version does not say the lanes: the links of the last Save do.
+    let desk = Desk::new("open-project-lanes-old-copy");
+    let mut app = kit(&desk);
+    app.save();
+    settle(&mut app);
+    hit(&mut app, 1);
+    let before = on_screen(&app);
+    let app = crash_and_restore(&desk, app, |record| {
+        let checkpoint = &mut record["checkpoint"];
+        for part in ["working", "last_save"] {
+            assert!(checkpoint[part]["hits"].as_object_mut().unwrap().remove("lane_slots").is_some(), "{part}");
+        }
+    });
+    assert_eq!(on_screen(&app), before);
+    // The next copy has the Save of the old one in it, which still does not say it.
+    let mut app = crash_and_restore(&desk, app, |_| {});
+    assert_eq!(on_screen(&app), before);
+    assert!(history(&mut app).undo());
+    assert_eq!(in_the_clap_lane(&app), [1000.0]);
 }
 
 #[test]
@@ -161,52 +205,4 @@ fn a_sound_changed_after_the_last_save_replaces_the_link_of_that_save() {
         assert_eq!(clap_plays(&app), undone.2, "Undo brings the sound of that Save back to the lane");
         assert_eq!((with_hits(&app), played(&app)), (undone.0, undone.1), "opened again: {opened_again}");
     }
-}
-
-#[test]
-fn a_recovery_copy_of_an_earlier_version_uses_the_links_of_the_last_save() {
-    let desk = Desk::new("open-project-lanes-old-copy");
-    let mut app = kit(&desk);
-    app.save();
-    settle(&mut app);
-    hit(&mut app, 1);
-    let before = on_screen(&app);
-    let app = crash_and_restore(&desk, app, |record| {
-        let checkpoint = &mut record["checkpoint"];
-        for part in ["working", "last_save"] {
-            assert!(checkpoint[part]["hits"].as_object_mut().unwrap().remove("lane_slots").is_some(), "{part}");
-        }
-    });
-    assert_eq!(on_screen(&app), before);
-    // The next copy has the Save of the old one in it, which still does not say it.
-    let mut app = crash_and_restore(&desk, app, |_| {});
-    assert_eq!(on_screen(&app), before);
-    assert!(history(&mut app).undo());
-    assert_eq!(in_the_clap_lane(&app), [1000.0]);
-}
-
-#[test]
-fn save_project_as_on_a_saved_map_keeps_the_lanes_and_what_undo_goes_back_to() {
-    let desk = Desk::new("open-project-lanes-saved-map");
-    let mut app = kit(&desk);
-    draw(&mut app, 1250.0);
-    app.save();
-    settle(&mut app);
-    drop(app);
-    let mut app = desk.open(&desk.map);
-    let saved = (on_screen(&app), drum_rows(&mut app), played(&app));
-    give_sound(&mut app, 5000);
-    hit(&mut app, 1);
-    let before = (on_screen(&app), drum_rows(&mut app), played(&app));
-    assert!(before.2.iter().any(|hit| hit.0 == 1250.0), "a hit with no object");
-    app.save_project_as(desk.target.clone());
-    settle(&mut app);
-    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before);
-    assert!(history(&mut app).undo());
-    assert_eq!((drum_rows(&mut app), played(&app)), (saved.1, saved.2), "Undo goes back to the last Save of the map");
-    assert!(history(&mut app).redo());
-    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before);
-    drop(app);
-    let mut app = desk.open(&desk.target);
-    assert_eq!((on_screen(&app), drum_rows(&mut app), played(&app)), before, "opened again");
 }

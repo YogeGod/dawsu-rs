@@ -18,7 +18,7 @@ fn moment_volumes(app: &Application) -> Vec<i32> {
 }
 
 #[test]
-fn volume_transform_commits_single_undo_step_and_respects_floor() {
+fn a_volume_transform_is_one_undo_step_and_a_stray_mouse_up_does_not_end_it() {
     let scratch = Scratch::new("ctrl-transform-undo");
     let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:60:\n256,192,1500,1,0,0:0:0:60:\n256,192,2000,1,0,0:0:0:60:");
     app.command("selectAll");
@@ -46,27 +46,30 @@ fn volume_transform_commits_single_undo_step_and_respects_floor() {
     app.command("undo");
     assert_eq!(moment_volumes(&app), vec![60, 60, 60]);
     assert!(!app.is_dirty());
+
+    {
+        let scratch = Scratch::new("ctrl-transform-stray-up");
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:50:\n256,192,2000,1,0,0:0:0:70:");
+        app.command("selectAll");
+
+        assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
+        app.update_volume_transform(TransformMode::MoveVertically, 15.0);
+        // Stray PointerPhase::Up must neither drop controller_stroke nor leak an open transaction.
+        app.pointer(crate::PointerPhase::Up, dawsu_editor::tools::PointerInput::at(1000.0, 0));
+        assert!(app.is_stroke_open(), "stray Up must not clear Transform stroke");
+        app.update_volume_transform(TransformMode::MoveVertically, 20.0);
+        app.finish_volume_transform();
+        assert!(!app.is_stroke_open());
+        assert_eq!(moment_volumes(&app), vec![70, 90]);
+
+        app.command("undo");
+        assert_eq!(moment_volumes(&app), vec![50, 70]);
+        assert!(!app.is_dirty());
+    }
 }
 
 #[test]
-fn drag_and_return_to_zero_cancels_without_dirtying_or_undo_step() {
-    let scratch = Scratch::new("ctrl-transform-noop");
-    let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:");
-    app.command("selectAll");
-
-    assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
-    app.update_volume_transform(TransformMode::MoveVertically, 15.0);
-    assert_eq!(moment_volumes(&app), vec![55, 95]);
-    app.update_volume_transform(TransformMode::MoveVertically, 0.0);
-    assert_eq!(moment_volumes(&app), vec![40, 80]);
-    app.finish_volume_transform();
-
-    assert!(!app.is_dirty(), "drag-and-return must not dirty the beatmap");
-    assert!(!app.is_stroke_open());
-}
-
-#[test]
-fn cancel_volume_transform_restores_originals_and_preserves_selection() {
+fn a_volume_transform_that_is_cancelled_or_ends_where_it_began_changes_nothing() {
     let scratch = Scratch::new("ctrl-transform-cancel");
     let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:40:\n256,192,2000,1,0,0:0:0:80:");
     app.command("selectAll");
@@ -81,27 +84,17 @@ fn cancel_volume_transform_restores_originals_and_preserves_selection() {
     assert!(!app.is_dirty());
     assert_eq!(moment_volumes(&app), vec![40, 80]);
     assert_eq!(app.document().unwrap().composer.selected.items().len(), sel_before, "cancelling volume transform must preserve selection");
-}
 
-#[test]
-fn stray_pointer_up_during_transform_preserves_open_stroke_and_history() {
-    let scratch = Scratch::new("ctrl-transform-stray-up");
-    let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:50:\n256,192,2000,1,0,0:0:0:70:");
-    app.command("selectAll");
-
+    // Dragged and back to where it began.
     assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
     app.update_volume_transform(TransformMode::MoveVertically, 15.0);
-    // Stray PointerPhase::Up must neither drop controller_stroke nor leak an open transaction.
-    app.pointer(crate::PointerPhase::Up, dawsu_editor::tools::PointerInput::at(1000.0, 0));
-    assert!(app.is_stroke_open(), "stray Up must not clear Transform stroke");
-    app.update_volume_transform(TransformMode::MoveVertically, 20.0);
+    assert_eq!(moment_volumes(&app), vec![55, 95]);
+    app.update_volume_transform(TransformMode::MoveVertically, 0.0);
+    assert_eq!(moment_volumes(&app), vec![40, 80]);
     app.finish_volume_transform();
-    assert!(!app.is_stroke_open());
-    assert_eq!(moment_volumes(&app), vec![70, 90]);
 
-    app.command("undo");
-    assert_eq!(moment_volumes(&app), vec![50, 70]);
-    assert!(!app.is_dirty());
+    assert!(!app.is_dirty(), "drag-and-return must not dirty the beatmap");
+    assert!(!app.is_stroke_open());
 }
 
 /// Fix round 1 item 1: in Default mode a transform sets the skin hits; a kept index-2 hit keeps its volume.

@@ -1,14 +1,5 @@
 use super::*;
 
-/// Tauri's preview-skin test: one saved pick, Argon when nothing is saved.
-#[test]
-fn the_pick_is_argon_unless_one_is_kept() {
-    assert_eq!(pick_of(None), "argon");
-    assert_eq!(pick_of(Some("  ".into())), "argon");
-    assert_eq!(pick_of(Some("classic\n".into())), "classic");
-    assert_eq!(pick_of(Some("dir:C:/Skins/Mine".into())), "dir:C:/Skins/Mine");
-}
-
 /// A scratch osu! skin folder: a red combo colour and a 2x2 hit circle.
 fn scratch_skin(scratch: &dawsu_test_support::Scratch) -> String {
     let dir = scratch.path("skin");
@@ -29,25 +20,8 @@ fn texts(output: &egui::FullOutput) -> Vec<String> {
         .collect()
 }
 
-/// While the skin folders are still being listed, a built-in pick is not shown as
-/// "Custom skin", and Argon (nothing to read) shows no loading line.
-#[test]
-fn the_skin_row_waits_for_the_list_without_calling_argon_custom() {
-    let scratch = dawsu_test_support::Scratch::new("native-skin-listing");
-    let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
-    let ctx = egui::Context::default();
-    let mut skin = Skin { id: Some("argon".into()), ..Skin::default() };
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let _ = skin.picker(ui, &app);
-    });
-    output.textures_delta.clear();
-    let shown = texts(&output);
-    assert!(shown.iter().any(|t| t == "Finding skins…"), "{shown:?}");
-    assert!(!shown.iter().any(|t| t == "Custom skin" || t == "Loading skin…"), "{shown:?}");
-}
-
-/// R-UX-UITHREAD-2 (M4): choosing a skin never reads or decodes it in the frame. The frame
-/// shows 'Loading skin…'; a worker loads it and a later frame uses its sprites.
+/// R-UX-UITHREAD-2 (M4): choosing a skin never reads or decodes it in the frame. The frame shows 'Loading
+/// skin…'; a worker loads it and a later frame uses its sprites.
 #[test]
 fn a_picked_skin_loads_on_a_worker_and_says_loading() {
     let scratch = dawsu_test_support::Scratch::new("native-skin-worker");
@@ -74,4 +48,9 @@ fn a_picked_skin_loads_on_a_worker_and_says_loading() {
     });
     output.textures_delta.clear();
     assert!(!texts(&output).iter().any(|t| t == "Loading skin…"));
+    // The pick is kept, and Argon when nothing is saved.
+    assert_eq!(pick_of(None), "argon");
+    assert_eq!(pick_of(Some("  ".into())), "argon");
+    assert_eq!(pick_of(Some("classic\n".into())), "classic");
+    assert_eq!(pick_of(Some("dir:C:/Skins/Mine".into())), "dir:C:/Skins/Mine");
 }

@@ -229,6 +229,10 @@ fn per_role_copy_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
 /// A hit that changed is never kept by the keep rule: after an older dawsu!'s tiny per-role
 /// files are on disk, a Copy with another clap sound re-makes the moment at a new index and
 /// leaves the earlier files as they are.
+///
+/// Present behaviour, owner question open (review of 96d965f9, 2026-12-11): a repeat Copy of a
+/// per-role moment whose files this dawsu! wrote (mastered, so mastering changes nothing) does
+/// not find them at the circle's index, and moves the moment to a new custom index.
 #[test]
 fn a_copy_re_makes_a_per_role_mix_whose_sound_changed() {
     let scratch = Scratch::new("mix-keep-copy-roles-edited");
@@ -240,6 +244,11 @@ fn a_copy_re_makes_a_per_role_mix_whose_sound_changed() {
     let plan = copy(4);
     let first = names(&plan);
     plan.apply(&backups, &|| false).unwrap();
+
+    let repeat = copy(4);
+    assert_ne!(names(&repeat), first, "a new custom index");
+    assert!(repeat.mixes.iter().all(|mix| !mix.is_reused()), "the written files are not reused");
+
     let merged = first.iter().find(|name| name.contains("hitnormal")).unwrap_or_else(|| panic!("a merged hitnormal: {first:?}")).clone();
     let old = earlier(&unpadded(&mapset.join(&merged), 1));
     fs::write(mapset.join(&merged), &old).unwrap();
@@ -248,25 +257,6 @@ fn a_copy_re_makes_a_per_role_mix_whose_sound_changed() {
     assert!(!names(&changed).contains(&merged), "{:?}", names(&changed));
     assert!(changed.mixes.iter().all(|mix| !mix.is_reused()), "re-made");
     assert_eq!(fs::read(mapset.join(&merged)).unwrap(), old, "the earlier file is not touched by the plan");
-}
-
-/// Present behaviour, owner question open (review of 96d965f9, 2026-12-11): a repeat Copy of a
-/// per-role moment whose files this dawsu! wrote (mastered, so mastering changes nothing) does
-/// not find them at the circle's index, and moves the moment to a new custom index.
-#[test]
-fn a_repeat_copy_moves_a_mastered_per_role_mix_to_a_new_index() {
-    let scratch = Scratch::new("mix-keep-copy-roles-repeat");
-    let (mapset, target) = per_role_copy_mapset(&scratch);
-    let backups = scratch.path("backups");
-    let copy = || crate::output::copy(&per_role_copy_source(&mapset, 4), std::slice::from_ref(&target), &CopyOptions::default(), &|| false).unwrap();
-
-    let plan = copy();
-    let first = names(&plan);
-    plan.apply(&backups, &|| false).unwrap();
-
-    let repeat = copy();
-    assert_ne!(names(&repeat), first, "a new custom index");
-    assert!(repeat.mixes.iter().all(|mix| !mix.is_reused()), "the written files are not reused");
 }
 
 /// 2.4.0 left 0.5 ms of silence before the hit. A write keeps those files for an unchanged hit, as a

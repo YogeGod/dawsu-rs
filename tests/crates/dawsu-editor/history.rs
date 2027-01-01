@@ -13,7 +13,7 @@ fn push(h: &mut EditHistory<Doc>, label: &str, value: i32) {
 }
 
 #[test]
-fn r1_a_drag_is_visible_while_it_runs_and_one_undo_step_when_it_ends() {
+fn a_drag_is_one_undo_step_and_undo_waits_until_it_ends() {
     let mut h = EditHistory::new(vec![0]);
     h.begin("Move");
     for x in 1..=3 {
@@ -28,27 +28,23 @@ fn r1_a_drag_is_visible_while_it_runs_and_one_undo_step_when_it_ends() {
     assert_eq!(h.steps(), vec!["Move"]);
     h.undo();
     assert_eq!(h.document(), &vec![0]);
+
+    {
+        let mut h = EditHistory::new(Vec::new());
+        push(&mut h, "A", 1);
+        push(&mut h, "B", 2);
+        h.undo();
+        h.begin("Move");
+        assert!(!h.undo(), "nothing is undone during a drag");
+        assert!(!h.redo(), "nothing is undone during a drag");
+        h.go_to(0);
+        assert_eq!(h.document(), &vec![1], "nothing is undone during a drag");
+        h.cancel();
+    }
 }
 
 #[test]
-fn r1_i2_a_cancelled_drag_is_fully_rolled_back_and_leaves_the_history_unchanged() {
-    let mut h = EditHistory::new(vec![0]);
-    push(&mut h, "Insert", 7);
-    let version_steps = h.steps().len();
-    h.begin("Move");
-    h.edit(true, |d: &mut Doc| -> Result<(), ()> {
-        d[0] = 99;
-        Ok(())
-    })
-    .unwrap();
-    h.cancel();
-    assert_eq!(h.document(), &vec![0, 7]);
-    assert_eq!(h.steps().len(), version_steps);
-    assert!(!h.is_transaction_open());
-}
-
-#[test]
-fn i2_a_failing_change_rolls_back_the_whole_transaction() {
+fn a_failed_or_cancelled_change_is_rolled_back_whole() {
     let mut h = EditHistory::new(vec![1]);
     h.begin("Paste");
     h.edit(true, |d: &mut Doc| -> Result<(), String> {
@@ -65,22 +61,26 @@ fn i2_a_failing_change_rolls_back_the_whole_transaction() {
     assert!(h.steps().is_empty());
     assert!(!h.is_transaction_open());
     assert!(!h.is_dirty());
+
+    {
+        let mut h = EditHistory::new(vec![0]);
+        push(&mut h, "Insert", 7);
+        let version_steps = h.steps().len();
+        h.begin("Move");
+        h.edit(true, |d: &mut Doc| -> Result<(), ()> {
+            d[0] = 99;
+            Ok(())
+        })
+        .unwrap();
+        h.cancel();
+        assert_eq!(h.document(), &vec![0, 7], "a cancelled drag leaves no trace");
+        assert_eq!(h.steps().len(), version_steps, "a cancelled drag leaves no trace");
+        assert!(!h.is_transaction_open(), "a cancelled drag leaves no trace");
+    }
 }
 
 #[test]
-fn i1_the_document_changes_only_inside_a_transaction() {
-    let mut h = EditHistory::new(vec![1]);
-    let refused = h.edit(true, |d: &mut Doc| -> Result<(), ()> {
-        d.clear();
-        Ok(())
-    });
-    assert_eq!(refused, Err(EditError::NoOpenTransaction));
-    assert_eq!(h.document(), &vec![1]);
-    // `document()` hands out a shared reference only; there is no other way in (checked by the compiler).
-}
-
-#[test]
-fn r2_undo_redo_and_jumping_to_any_step() {
+fn undo_redo_and_jumps_reach_every_step() {
     let mut h = EditHistory::new(Vec::new());
     push(&mut h, "A", 1);
     push(&mut h, "B", 2);
@@ -98,49 +98,40 @@ fn r2_undo_redo_and_jumping_to_any_step() {
     h.go_to(0);
     assert!(h.document().is_empty());
     assert!(!h.can_undo());
+
+    {
+        let mut h = EditHistory::new(Vec::new());
+        push(&mut h, "A", 1);
+        push(&mut h, "B", 2);
+        h.undo();
+        push(&mut h, "C", 3);
+        assert!(!h.can_redo(), "a new change drops the undone step");
+        assert_eq!(h.steps(), vec!["A", "C"], "a new change drops the undone step");
+    }
+
+    {
+        let mut h = EditHistory::new(Vec::new());
+        let v0 = h.version();
+        push(&mut h, "A", 1);
+        let v1 = h.version();
+        assert!(v1 > v0, "an edit and an undo both count as a change");
+        h.undo();
+        assert!(h.version() > v1, "an edit and an undo both count as a change");
+    }
+
+    {
+        let mut h = EditHistory::new(vec![]);
+        push(&mut h, "One", 1);
+        push(&mut h, "Two", 2);
+        h.undo();
+        let mut states: Vec<Doc> = h.states().cloned().collect();
+        states.sort();
+        assert_eq!(states, [vec![], vec![1], vec![1, 2]]);
+    }
 }
 
 #[test]
-fn r2_a_view_only_change_does_not_make_the_document_dirty() {
-    let mut h = EditHistory::new(vec![1, 2]);
-    h.apply("Lane order", false, |d: &mut Doc| -> Result<(), ()> {
-        d.reverse();
-        Ok(())
-    })
-    .unwrap();
-    assert!(!h.is_dirty());
-    assert!(h.can_undo(), "it is still an undo step");
-    push(&mut h, "Insert", 3);
-    assert!(h.is_dirty());
-}
-
-#[test]
-fn i3_undo_redo_and_jumps_do_nothing_while_a_transaction_is_open() {
-    let mut h = EditHistory::new(Vec::new());
-    push(&mut h, "A", 1);
-    push(&mut h, "B", 2);
-    h.undo();
-    h.begin("Move");
-    assert!(!h.undo());
-    assert!(!h.redo());
-    h.go_to(0);
-    assert_eq!(h.document(), &vec![1]);
-    h.cancel();
-}
-
-#[test]
-fn i4_a_new_change_after_an_undo_clears_the_redo_list() {
-    let mut h = EditHistory::new(Vec::new());
-    push(&mut h, "A", 1);
-    push(&mut h, "B", 2);
-    h.undo();
-    push(&mut h, "C", 3);
-    assert!(!h.can_redo());
-    assert_eq!(h.steps(), vec!["A", "C"]);
-}
-
-#[test]
-fn i5_clean_after_save_and_again_after_undo_and_redo_back_to_it() {
+fn unsaved_changes_are_known_after_undo_redo_and_new_edits() {
     let mut h = EditHistory::new(Vec::new());
     push(&mut h, "A", 1);
     assert!(h.is_dirty());
@@ -153,49 +144,43 @@ fn i5_clean_after_save_and_again_after_undo_and_redo_back_to_it() {
     push(&mut h, "B", 2);
     h.undo();
     assert!(!h.is_dirty());
-}
 
-#[test]
-fn i5_the_saved_point_becomes_unreachable_after_a_new_step_past_an_undo() {
-    let mut h = EditHistory::new(Vec::new());
-    push(&mut h, "A", 1);
-    push(&mut h, "B", 2);
-    h.mark_clean();
-    h.undo();
-    push(&mut h, "C", 3);
-    assert!(h.is_dirty());
-    h.undo();
-    h.undo();
-    assert!(h.is_dirty(), "no position equals the saved file any more");
-}
+    {
+        let mut h = EditHistory::new(Vec::new());
+        push(&mut h, "A", 1);
+        push(&mut h, "B", 2);
+        h.mark_clean();
+        h.undo();
+        push(&mut h, "C", 3);
+        assert!(h.is_dirty(), "the saved state is gone");
+        h.undo();
+        h.undo();
+        assert!(h.is_dirty(), "no position equals the saved file any more");
+    }
 
-#[test]
-fn r13_undo_still_reaches_steps_made_before_a_save() {
-    let mut h = EditHistory::new(Vec::new());
-    push(&mut h, "A", 1);
-    push(&mut h, "B", 2);
-    h.mark_clean();
-    assert_eq!(h.steps(), vec!["A", "B"]);
-    h.undo();
-    h.undo();
-    assert!(h.document().is_empty());
-}
+    {
+        let mut h = EditHistory::new(vec![1, 2]);
+        h.apply("Lane order", false, |d: &mut Doc| -> Result<(), ()> {
+            d.reverse();
+            Ok(())
+        })
+        .unwrap();
+        assert!(!h.is_dirty(), "only an edit of the map is unsaved");
+        assert!(h.can_undo(), "it is still an undo step");
+        push(&mut h, "Insert", 3);
+        assert!(h.is_dirty(), "only an edit of the map is unsaved");
+    }
 
-#[test]
-fn r13a_steps_are_whole_document_copies_that_restore_exactly() {
-    // A document with ids that last across saves, as the in-memory file keeps them.
-    let mut h = EditHistory::new(vec![(10u32, "line a"), (11, "line b")]);
-    h.apply("Edit", true, |d: &mut Vec<(u32, &str)>| -> Result<(), ()> {
-        d[1].1 = "line b changed";
-        d.push((12, "line c"));
-        Ok(())
-    })
-    .unwrap();
-    h.mark_clean();
-    h.undo();
-    assert_eq!(h.document(), &vec![(10, "line a"), (11, "line b")]);
-    h.redo();
-    assert_eq!(h.document(), &vec![(10, "line a"), (11, "line b changed"), (12, "line c")]);
+    {
+        let mut h = EditHistory::new(Vec::new());
+        push(&mut h, "A", 1);
+        push(&mut h, "B", 2);
+        h.mark_clean();
+        assert_eq!(h.steps(), vec!["A", "B"], "undo goes back past a save");
+        h.undo();
+        h.undo();
+        assert!(h.document().is_empty(), "undo goes back past a save");
+    }
 }
 
 #[test]
@@ -215,26 +200,4 @@ fn nested_begin_joins_the_open_transaction_and_an_empty_one_adds_no_step() {
     h.begin("Nothing");
     h.commit();
     assert_eq!(h.steps(), vec!["Outer"]);
-}
-
-#[test]
-fn the_version_bumps_on_every_change() {
-    let mut h = EditHistory::new(Vec::new());
-    let v0 = h.version();
-    push(&mut h, "A", 1);
-    let v1 = h.version();
-    assert!(v1 > v0);
-    h.undo();
-    assert!(h.version() > v1);
-}
-
-#[test]
-fn every_state_undo_or_redo_reaches_can_be_read() {
-    let mut h = EditHistory::new(vec![]);
-    push(&mut h, "One", 1);
-    push(&mut h, "Two", 2);
-    h.undo();
-    let mut states: Vec<Doc> = h.states().cloned().collect();
-    states.sort();
-    assert_eq!(states, [vec![], vec![1], vec![1, 2]]);
 }

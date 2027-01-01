@@ -18,7 +18,7 @@ fn slider_with_loose_hits(scratch: &Scratch, times: &[f64]) -> Application {
 }
 
 #[test]
-fn review406_slider_steps_after_earlier_loose_hits() {
+fn review406_loose_hits_around_a_slider_are_found_and_do_not_disturb_its_steps() {
     let scratch = Scratch::new("review406-slider");
     let mut app = slider_with_loose_hits(&scratch, &[200., 300.]);
     assert_eq!(app.select_song_object(0, false), Some(1000.));
@@ -27,21 +27,7 @@ fn review406_slider_steps_after_earlier_loose_hits() {
     assert_eq!(app.step_slider_part(1), Some(2000.));
     assert_eq!(app.slider_part_node(), Some((0, 1)));
     assert_eq!(app.step_slider_part(-1), Some(1000.));
-}
 
-#[test]
-fn review406_nearby_mix_hits_finds_loose_hit_appended_after_slider_tail() {
-    let scratch = Scratch::new("review406-nearby");
-    let app = slider_with_loose_hits(&scratch, &[1500.]);
-    let drawn = app.selected_mix_hit().unwrap();
-    let nearby = app.nearby_mix_hits(1500.);
-    assert_eq!(nearby.len(), 1);
-    assert_eq!(nearby[0].ms, 1500.);
-    assert_eq!(nearby[0].key, drawn.key);
-}
-
-#[test]
-fn review406_nearby_window_keeps_collisions_in_id_order_and_refreshes_on_undo() {
     let scratch = Scratch::new("review406-window");
     let mut app = slider_with_loose_hits(&scratch, &[1541., 1540., 1419., 1420., 1500.]);
     let original = app.selected_mix_hit().unwrap().key;

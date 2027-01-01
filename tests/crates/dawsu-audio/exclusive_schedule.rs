@@ -123,13 +123,12 @@ fn frame_range(out: &[f32], from_ms: usize, to_ms: usize) -> &[f32] {
 }
 
 #[test]
-fn second_load_replaces_first_never_sums() {
-    check_second_load_replaces_first(RenderPath::Plain);
-}
-
-#[test]
-fn second_load_replaces_first_never_sums_through_fx_graph() {
-    check_second_load_replaces_first(RenderPath::FxGraph);
+fn another_difficulty_replaces_every_sound_of_the_last_one() {
+    for path in [RenderPath::Plain, RenderPath::FxGraph] {
+        check_second_load_replaces_first(path);
+        check_reload_mid_cue_rebuilds(path);
+        check_empty_reload_is_silent(path);
+    }
 }
 
 fn check_second_load_replaces_first(path: RenderPath) {
@@ -149,16 +148,6 @@ fn check_second_load_replaces_first(path: RenderPath) {
     // B is heard from its cue on, and never with A's level added on top.
     let b_part = frame_range(&after, 10, 60);
     assert!(b_part.iter().all(|s| *s > 0.0 && *s < a_level));
-}
-
-#[test]
-fn reload_mid_cue_rebuilds_only_new_overlapping_cues() {
-    check_reload_mid_cue_rebuilds(RenderPath::Plain);
-}
-
-#[test]
-fn reload_mid_cue_rebuilds_only_new_overlapping_cues_through_fx_graph() {
-    check_reload_mid_cue_rebuilds(RenderPath::FxGraph);
 }
 
 fn check_reload_mid_cue_rebuilds(path: RenderPath) {
@@ -185,16 +174,6 @@ fn check_reload_mid_cue_rebuilds(path: RenderPath) {
     for (channel, sample) in after[..CHANNELS].iter().enumerate() {
         assert!((sample - expected).abs() <= TOLERANCE, "{path:?} channel {channel}: {sample} != rebuilt B cue {expected}");
     }
-}
-
-#[test]
-fn empty_reload_is_silent_hitsounds() {
-    check_empty_reload_is_silent(RenderPath::Plain);
-}
-
-#[test]
-fn empty_reload_is_silent_hitsounds_through_fx_graph() {
-    check_empty_reload_is_silent(RenderPath::FxGraph);
 }
 
 fn check_empty_reload_is_silent(path: RenderPath) {
@@ -366,7 +345,7 @@ fn matching_samples_keep_onsets_on_the_song_clock_at_every_speed() {
 }
 
 #[test]
-fn matching_samples_seek_into_indexed_tail_and_wrapped_loop() {
+fn matching_samples_stay_on_song_time_after_a_seek_a_loop_and_live_sync() {
     for path in [RenderPath::Plain, RenderPath::FxGraph] {
         for speed in [0.5, 1.5] {
             for (end_ms, seek, expected) in [(None, 4.0, 11.0), (None, 4.5, 0.0), (Some(12.0), 8.0, 3.0)] {
@@ -377,10 +356,7 @@ fn matching_samples_seek_into_indexed_tail_and_wrapped_loop() {
             }
         }
     }
-}
 
-#[test]
-fn matching_samples_track_live_sync_through_loop_wrap_and_seek() {
     for path in [RenderPath::Plain, RenderPath::FxGraph] {
         let mut h = new_harness(path);
         load_matching(&mut h, ScheduledSound { end_ms: Some(12.0), ..sample_ramp() }, 1.5);

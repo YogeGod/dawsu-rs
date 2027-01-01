@@ -40,7 +40,7 @@ fn type_song_volume(harness: &mut Harness<'_, crate::Native>, text: &str, key: e
 }
 
 #[test]
-fn typed_db_value_sets_the_strip_volume() {
+fn typing_and_shift_click_set_the_strip_volume() {
     let (_s, mut harness) = mixer_open("mixer-type-volume");
     set_song_gain(&mut harness, 1.0);
     type_song_volume(&mut harness, "-6", egui::Key::Enter);
@@ -68,6 +68,17 @@ fn typed_db_value_sets_the_strip_volume() {
     // "-inf" is the fader's minimum (silence for Song).
     type_song_volume(&mut harness, "-inf", egui::Key::Enter);
     assert_eq!(song_gain(&harness), 0.0, "-inf must set the fader's minimum");
+
+    // Shift+click resets to 0 dB, on the fader and on its number.
+    set_song_gain(&mut harness, 0.25);
+    harness.get_by_role_and_label(Role::Slider, "Song fader").click_modifiers(Modifiers::SHIFT);
+    harness.run_steps(2);
+    assert!((song_gain(&harness) - 1.0).abs() < 1e-6, "Shift+click on the Song fader must reset it to 0 dB, got {}", song_gain(&harness));
+    set_song_gain(&mut harness, 0.25);
+    harness.get_by_role_and_label(Role::Button, "Song volume").click_modifiers(Modifiers::SHIFT);
+    harness.run_steps(2);
+    assert!((song_gain(&harness) - 1.0).abs() < 1e-6, "Shift+click on the Song readout must reset it to 0 dB, got {}", song_gain(&harness));
+    assert!(harness.query_by_label("Song volume value").is_none(), "Shift+click must not start typing");
 }
 
 /// It stopped at 20 % (-13.98 dB) before.
@@ -118,25 +129,6 @@ fn the_master_fader_goes_down_to_silence_and_stays_there_after_a_restart() {
     });
     harness.run_steps(2);
     assert!((level(&harness) + 57.5).abs() < 0.01, "Alt+wheel: {} dB", level(&harness));
-}
-
-#[test]
-fn shift_click_on_fader_resets_to_zero_db() {
-    let (_s, mut harness) = mixer_open("mixer-shift-fader");
-    set_song_gain(&mut harness, 0.25);
-    harness.get_by_role_and_label(Role::Slider, "Song fader").click_modifiers(Modifiers::SHIFT);
-    harness.run_steps(2);
-    assert!((song_gain(&harness) - 1.0).abs() < 1e-6, "Shift+click on the Song fader must reset it to 0 dB, got {}", song_gain(&harness));
-}
-
-#[test]
-fn shift_click_on_volume_readout_resets_to_zero_db() {
-    let (_s, mut harness) = mixer_open("mixer-shift-readout");
-    set_song_gain(&mut harness, 0.25);
-    harness.get_by_role_and_label(Role::Button, "Song volume").click_modifiers(Modifiers::SHIFT);
-    harness.run_steps(2);
-    assert!((song_gain(&harness) - 1.0).abs() < 1e-6, "Shift+click on the Song readout must reset it to 0 dB, got {}", song_gain(&harness));
-    assert!(harness.query_by_label("Song volume value").is_none(), "Shift+click must not start typing");
 }
 
 #[test]

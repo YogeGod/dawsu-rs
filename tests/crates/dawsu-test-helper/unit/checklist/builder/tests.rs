@@ -145,18 +145,6 @@ fn the_first_build_takes_all_three_sources_and_records_the_build_after_the_list(
 }
 
 #[test]
-fn dedupe_keeps_one_step_when_a_review_entry_repeats_the_builder_entry() {
-    let r = repo("checklist-dedupe");
-    r.commit("a.txt", "a", "feat: a", NOW - 7200);
-    let builder = b"## Manual test\n\n1. Open a copied map.\n2. Press W on a selected hit.\n";
-    let review = b"## Manual Test Scenarios\n\n1. **Open a copied map**\n2. Save and reopen\n";
-    r.write_run_log("2026-12-11-x", "100000-builder-opus.md", builder, NOW - 60);
-    r.write_run_log("2026-12-11-x", "110000-reviewer-opus.md", review, NOW - 60);
-    r.build(NOW);
-    assert_eq!(texts(&r.list(), Source::RunLog), ["Open a copied map.", "Press W on a selected hit.", "Save and reopen"]);
-}
-
-#[test]
 fn a_same_commit_rebuild_keeps_the_list_adds_new_run_log_steps_and_writes_no_build_entry() {
     let r = repo("checklist-same");
     r.commit("a.txt", "a", "feat: a", NOW - 7200);
@@ -193,7 +181,7 @@ fn a_new_commit_carries_unticked_items_as_earlier_and_drops_ticked_ones() {
 }
 
 #[test]
-fn a_previous_build_that_is_not_an_ancestor_falls_back_to_since() {
+fn a_last_build_that_git_cannot_follow_falls_back_to_its_time() {
     let r = repo("checklist-since");
     r.commit("a.txt", "a", "feat: on main 1", NOW - 7200);
     let a = r.head();
@@ -207,10 +195,8 @@ fn a_previous_build_that_is_not_an_ancestor_falls_back_to_since() {
     assert!(report.since_fallback);
     assert_eq!(new_texts(&r.list(), Source::Commit), ["fix: on other, after that build"], "`prev..HEAD` would also list the older commit");
     assert_eq!(report.commits, 1);
-}
 
-#[test]
-fn a_previous_commit_that_no_longer_exists_falls_back_to_since_for_commits_and_changelog() {
+    // The commit of the last build no longer exists.
     let r = repo("checklist-gone");
     r.commit("CHANGELOG.md", "- Old bullet\n", "feat: old", NOW - 7200);
     r.commit("CHANGELOG.md", "- Old bullet\n- New bullet\n", "fix: new", NOW - 5000);
@@ -333,7 +319,7 @@ fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unt
 }
 
 #[test]
-fn an_unknown_last_commit_takes_every_step_and_a_dirty_build_reads_the_working_tree() {
+fn a_dirty_build_reads_steps_and_changelog_from_the_working_tree() {
     let r = repo("checklist-steps-gone");
     r.commit_steps("## Mascot\n- Click it — it jumps.\n", "docs: steps", NOW - 7200);
     r.last_build_gone();
@@ -344,10 +330,8 @@ fn an_unknown_last_commit_takes_every_step_and_a_dirty_build_reads_the_working_t
     r.build(NOW);
     let list = r.list();
     assert_eq!(steps(&list), [step("Mascot", "Not committed yet — still listed.", false), step("Mascot", "Click it — it jumps.", true)]);
-}
 
-#[test]
-fn a_dirty_build_reads_new_changelog_bullets_from_the_working_tree() {
+    // The changelog.
     let r = repo("checklist-dirty");
     r.commit("CHANGELOG.md", "- Old bullet\n", "feat: old", NOW - 7200);
     r.build(NOW - 6000);

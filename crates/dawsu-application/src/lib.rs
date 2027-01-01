@@ -158,7 +158,7 @@ pub use dawsu_live_sync::{LiveSyncStatus, SyncAudioRouting, SyncDirection, Telem
 pub use document::{CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup};
 use document::{Pass, PreparedSave, compile_snapshot, last_written};
 #[cfg(test)]
-use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_record};
+use document::{PrepareSaveInput, compile_for_save, prepare_save};
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
 pub use live_sync::LiveSyncView;
 pub use midi_import::{

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn stale_ticks_and_a_single_sparse_jump_cannot_acknowledge_play() {
+fn play_and_pause_count_only_when_fresh_replies_show_them() {
     let mut clock = ClockLock::new();
     clock.ingest_sample(0, 1000.);
     clock.expect_playback(100_000_000, 600_000_000, true);
@@ -13,10 +13,8 @@ fn stale_ticks_and_a_single_sparse_jump_cannot_acknowledge_play() {
     let step = clock.ingest_sample(500_000_000, 1500.);
     assert_eq!(step.transport, TransportState::Playing);
     assert!(!clock.is_suppressed(500_000_000));
-}
 
-#[test]
-fn pause_requires_fresh_matching_post_command_samples() {
+    // Pause.
     let mut clock = ClockLock::new();
     clock.ingest_sample(0, 1000.);
     assert!(!clock.confirmed_pause(1));

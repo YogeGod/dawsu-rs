@@ -36,20 +36,7 @@ fn guided_and_extended_tours_cover_all_modes_with_clean_copy() {
 }
 
 #[test]
-fn scrim_rects_cover_screen_without_overlapping_spotlight_hole() {
-    let screen = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1600.0, 900.0));
-    let hole = Rect::from_min_max(Pos2::new(400.0, 100.0), Pos2::new(620.0, 148.0));
-    let bands = scrim_rects(screen, hole);
-    let total_area: f32 = bands.iter().map(|r| r.width().max(0.0) * r.height().max(0.0)).sum();
-    let expected_area = screen.width() * screen.height() - hole.width() * hole.height();
-    assert!((total_area - expected_area).abs() < 1.0);
-    for band in bands {
-        assert!(!band.intersect(hole).is_positive());
-    }
-}
-
-#[test]
-fn place_card_keeps_card_inside_screen_and_clear_of_spotlight() {
+fn the_tour_card_stays_in_the_window_and_off_the_control_it_shows() {
     let screen = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1280.0, 720.0));
     let cases = [
         (Rect::from_min_size(Pos2::new(16.0, 8.0), vec2(220.0, 36.0)), CardSide::Below),
@@ -62,5 +49,17 @@ fn place_card_keeps_card_inside_screen_and_clear_of_spotlight() {
         let (card, _) = place_card(screen, hole, side, 384.0, 186.0);
         assert!(screen.contains_rect(card), "card {card:?} escaped screen {screen:?}");
         assert!(!card.intersect(hole).is_positive(), "card {card:?} overlapped hole {hole:?}");
+    }
+    // The dark part leaves the control free.
+    {
+        let screen = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1600.0, 900.0));
+        let hole = Rect::from_min_max(Pos2::new(400.0, 100.0), Pos2::new(620.0, 148.0));
+        let bands = scrim_rects(screen, hole);
+        let total_area: f32 = bands.iter().map(|r| r.width().max(0.0) * r.height().max(0.0)).sum();
+        let expected_area = screen.width() * screen.height() - hole.width() * hole.height();
+        assert!((total_area - expected_area).abs() < 1.0);
+        for band in bands {
+            assert!(!band.intersect(hole).is_positive());
+        }
     }
 }

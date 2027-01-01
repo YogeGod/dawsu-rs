@@ -23,20 +23,8 @@ fn save_and_wait(app: &mut Application) {
 }
 
 #[test]
-fn new_volume_points_hold_until_explicitly_toggled() {
-    let mut env = VolumeEnvelope::default();
-    for (time_ms, volume) in [(0, 80), (1000, 20)] {
-        env.upsert(VolumePoint { time_ms, volume, curve: CurveKind::default() });
-    }
-    assert_eq!(env.at(500.0), 80.0);
-    assert_eq!(env.toggle_curve_at(0), Some(CurveKind::Linear));
-    assert_eq!(env.at(500.0), 50.0);
-    let legacy: VolumePoint = serde_json::from_str(r#"{"timeMs":0,"volume":80}"#).unwrap();
-    assert_eq!(legacy.curve, CurveKind::Linear);
-}
-
-#[test]
-fn derived_steps_keep_changes_beyond_the_old_64_point_limit() {
+fn the_volume_line_holds_until_the_next_volume_change() {
+    // 80 changes: more than the old limit of 64 points.
     use std::fmt::Write;
     let scratch = Scratch::new("volume-line-many-steps");
     let mut timing = String::from("0,500,4,1,0,100,1,0\r\n");
@@ -52,10 +40,8 @@ fn derived_steps_keep_changes_beyond_the_old_64_point_limit() {
     for i in 1..=80 {
         assert_eq!(env.at(f64::from(i * 100 + 50)), f64::from(100 - i));
     }
-}
 
-#[test]
-fn derive_volume_line_holds_until_each_volume_change() {
+    // Equal volumes in a row are one step.
     let scratch = Scratch::new("volume-line-derive");
     let (app, _) = open_map(
         &scratch,
@@ -72,6 +58,17 @@ fn derive_volume_line_holds_until_each_volume_change() {
     assert!((env.at(3000.0) - 50.0).abs() <= 1.0, "{env:?}");
     assert!((env.at(4000.0) - 20.0).abs() <= 1.0, "{env:?}");
     assert!(env.points.len() <= 4, "plateau should collapse redundant middle points: {env:?}");
+
+    // A new point holds too, until it is changed to a ramp. A point of an older file is a ramp.
+    let mut env = VolumeEnvelope::default();
+    for (time_ms, volume) in [(0, 80), (1000, 20)] {
+        env.upsert(VolumePoint { time_ms, volume, curve: CurveKind::default() });
+    }
+    assert_eq!(env.at(500.0), 80.0);
+    assert_eq!(env.toggle_curve_at(0), Some(CurveKind::Linear));
+    assert_eq!(env.at(500.0), 50.0);
+    let legacy: VolumePoint = serde_json::from_str(r#"{"timeMs":0,"volume":80}"#).unwrap();
+    assert_eq!(legacy.curve, CurveKind::Linear);
 }
 
 #[test]
@@ -119,7 +116,7 @@ fn apply_editor_volume_line_sets_uniform_volumes_in_one_undo_step_with_zero_wav_
 }
 
 #[test]
-fn snap_volume_line_ms_lands_on_unsnapped_object_near_grid_line() {
+fn a_volume_point_lands_on_an_object_that_is_beside_the_grid() {
     let scratch = Scratch::new("volume-line-unsnapped-snap");
     // 120 BPM (500 ms beat -> grid lines at 1000 ms and 2000 ms).
     // Unsnapped slider at 998 ms (2 ms before the 1000 ms grid line), empty beat at 2000 ms.
@@ -129,10 +126,8 @@ fn snap_volume_line_ms_lands_on_unsnapped_object_near_grid_line() {
     assert_eq!(app.snap_volume_line_ms(1001.0, 5.0, false), 998, "zoomed-out click near grid 1000 ms snaps to unsnapped slider at 998 ms");
     assert_eq!(app.snap_volume_line_ms(2002.0, 5.0, false), 2000, "empty grid beat still snaps to beat grid");
     assert_eq!(app.snap_volume_line_ms(1001.4, 5.0, true), 1001, "Ctrl/bypass_snap preserves exact raw ms");
-}
 
-#[test]
-fn apply_editor_volume_line_updates_unsnapped_slider_head_body_and_writes_green_line_on_object() {
+    // The head, the body and the green line of the Save follow it.
     let scratch = Scratch::new("volume-line-unsnapped-slider-save");
     let (mut app, map) =
         open_map(&scratch, "0,500,4,1,0,80,1,0\r\n", "100,100,998,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,2000.6,1,0,0:0:0:0:\r\n");
@@ -183,21 +178,6 @@ fn default_mode_volume_line_keeps_the_kept_hit_volume() {
     assert_eq!(app.document().unwrap().composer.history.version(), version, "the same line again adds no undo step");
     app.command("undo");
     assert_eq!(volumes(&app), (80, 30, 80));
-}
-
-#[test]
-fn editor_volume_line_survives_save_without_resurrecting_deleted_nodes() {
-    let scratch = Scratch::new("volume-line-save-persistence");
-    let (mut app, _) = open_map(
-        &scratch,
-        "0,500,4,1,0,80,1,0\r\n1000,-100,4,1,0,40,0,0\r\n2000,-100,4,1,0,80,0,0\r\n",
-        "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n",
-    );
-    // Flatten to a single 80% point (deleting the 40% node) and save via the async save pipeline.
-    let flattened = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step }]);
-    assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
-    save_and_wait(&mut app);
-    assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
 }
 
 #[test]
@@ -284,4 +264,17 @@ fn line_mode_writes_green_lines_and_per_note_writes_per_object_volume_in_osu() {
         "untouched circle still inherits green line:\n{saved2}"
     );
     assert!(saved2.contains("256,192,3000,1,0,1:0:0:85:") || saved2.contains("256,192,3000,1,0,0:0:0:85:"), "per-note edit writes object volume:\n{saved2}");
+
+    // 3. A deleted point stays deleted after a Save.
+    let scratch = Scratch::new("volume-line-save-persistence");
+    let (mut app, _) = open_map(
+        &scratch,
+        "0,500,4,1,0,80,1,0\r\n1000,-100,4,1,0,40,0,0\r\n2000,-100,4,1,0,80,0,0\r\n",
+        "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n",
+    );
+    // Flatten to a single 80% point (deleting the 40% node) and save via the async save pipeline.
+    let flattened = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step }]);
+    assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
+    save_and_wait(&mut app);
+    assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
 }

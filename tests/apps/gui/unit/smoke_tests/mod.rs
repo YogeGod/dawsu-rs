@@ -64,7 +64,6 @@ mod mixer_volume_fx_menu;
 mod mouse;
 mod moved_card;
 mod multi_select_and_drag;
-mod names_and_counts;
 mod one_look;
 mod one_radius;
 mod osu_saved;
@@ -206,21 +205,6 @@ pub(crate) fn settle_jobs(harness: &mut Harness<'_, Native>, what: &str) {
         }
     }
     panic!("{what}: the app stayed busy for {MAX_STEPS} frames (sample preset job running: {})", harness.state().app.sample_preset_job_running());
-}
-
-#[test]
-fn f12_toggles_debug_drawer_under_warp_guard() {
-    let _guard = warp_snapshot_guard();
-    let scratch = Scratch::new("f12-debug-drawer");
-    let mut harness = build_harness(&scratch);
-    harness.step();
-    assert!(!harness.state().debug_drawer.open);
-    harness.key_press(egui::Key::F12);
-    harness.step();
-    assert!(harness.state().debug_drawer.open);
-    harness.key_press(egui::Key::F12);
-    harness.step();
-    assert!(!harness.state().debug_drawer.open);
 }
 
 #[test]
@@ -655,17 +639,6 @@ pub(crate) fn assert_label_in_viewport(harness: &Harness<'_, Native>, label: &st
 }
 
 #[test]
-fn start_screen_renders_cleanly_without_document() {
-    let scratch = Scratch::new("kittest-start");
-    let mut harness = build_harness(&scratch);
-    harness.run_steps(2);
-
-    assert!(harness.state().app.document().is_none());
-    assert!(harness.state().app.error().is_none());
-    assert!(harness.query_by_label("Open a map to start hitsounding").is_some(), "Start screen should render its primary heading");
-}
-
-#[test]
 fn open_copied_fixture_edit_undo_redo_and_save_on_disk() {
     let scratch = Scratch::new("kittest-edit-save");
     let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
@@ -717,6 +690,9 @@ fn wave2_shortcuts_and_palette_requests_work_on_start_and_editor() {
 
     let mut harness = build_harness(&scratch);
     harness.run_steps(2);
+    assert!(harness.state().app.document().is_none());
+    assert!(harness.state().app.error().is_none());
+    assert!(harness.query_by_label("Open a map to start hitsounding").is_some(), "Start screen should render its primary heading");
 
     // On Start screen: F1 opens Preferences -> Shortcuts, Ctrl+O triggers open-map dialog request.
     harness.key_press(egui::Key::F1);

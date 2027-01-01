@@ -95,38 +95,35 @@ impl Set {
 }
 
 #[test]
-fn a_switch_and_back_keeps_the_passage_while_the_song_loads_and_after() {
-    let mut set = set("switch-there-and-back");
+fn switches_keep_the_passage_before_while_and_after_the_song_loads() {
+    let mut there = set("switch-there-and-back");
     for (ms, other) in [(30_000.0, "Normal"), (60_000.0, "Aleph-1")] {
-        set.app.seek(ms);
-        let seeks = set.app.playhead_seek_revision();
+        there.app.seek(ms);
+        let seeks = there.app.playhead_seek_revision();
         for version in [other, "Hitsounds"] {
-            set.hold_song(true);
-            set.switch(version);
-            assert!(set.app.is_song_loading());
-            set.stays_at(ms);
-            set.song_arrives();
-            set.stays_at(ms);
+            there.hold_song(true);
+            there.switch(version);
+            assert!(there.app.is_song_loading());
+            there.stays_at(ms);
+            there.song_arrives();
+            there.stays_at(ms);
         }
-        assert_eq!(set.app.playhead_seek_revision(), seeks, "a switch is no jump of the mapper");
+        assert_eq!(there.app.playhead_seek_revision(), seeks, "a switch is no jump of the mapper");
     }
-}
 
-#[test]
-fn a_switch_before_the_song_is_there_keeps_the_passage_too() {
-    let mut set = set("switch-fast");
-    set.app.seek(30_000.0);
-    set.hold_song(true);
+    let mut fast = set("switch-fast");
+    fast.app.seek(30_000.0);
+    fast.hold_song(true);
     for version in ["Normal", "Aleph-1", "Hitsounds"] {
-        set.switch(version);
-        set.stays_at(30_000.0);
+        fast.switch(version);
+        fast.stays_at(30_000.0);
     }
-    let late = JobResult::SongReady { generation: set.app.jobs.song_generation - 1, song: None, waveform: Vec::new(), levels: None, warning: None };
-    set.app.apply_song_job_result(late);
-    assert!(set.app.is_song_loading(), "the song of an earlier difficulty changes nothing");
-    set.stays_at(30_000.0);
-    set.song_arrives();
-    set.stays_at(30_000.0);
+    let late = JobResult::SongReady { generation: fast.app.jobs.song_generation - 1, song: None, waveform: Vec::new(), levels: None, warning: None };
+    fast.app.apply_song_job_result(late);
+    assert!(fast.app.is_song_loading(), "the song of an earlier difficulty changes nothing");
+    fast.stays_at(30_000.0);
+    fast.song_arrives();
+    fast.stays_at(30_000.0);
 }
 
 #[test]
@@ -253,38 +250,35 @@ fn what_the_mapper_does_meanwhile_wins() {
 }
 
 #[test]
-fn another_song_and_an_ordinary_open_start_as_before() {
-    let mut set = set("switch-other-song");
-    set.app.seek(30_000.0);
-    set.switch("Other");
-    assert_eq!(set.app.position_ms(), 0.0);
-    assert_ne!(set.view(), VIEW);
-    set.song_arrives();
-    set.app.seek(30_000.0);
-    let next = set.path("Hitsounds");
-    open(&mut set.app, next);
-    assert_eq!(set.app.position_ms(), 0.0);
-    set.song_arrives();
-    assert_eq!(set.app.position_ms(), 0.0);
-}
+fn another_song_starts_at_its_beginning_and_a_shorter_or_broken_one_ends_the_passage() {
+    let mut other = set("switch-other-song");
+    other.app.seek(30_000.0);
+    other.switch("Other");
+    assert_eq!(other.app.position_ms(), 0.0);
+    assert_ne!(other.view(), VIEW);
+    other.song_arrives();
+    other.app.seek(30_000.0);
+    let next = other.path("Hitsounds");
+    open(&mut other.app, next);
+    assert_eq!(other.app.position_ms(), 0.0, "an ordinary open starts at the beginning");
+    other.song_arrives();
+    assert_eq!(other.app.position_ms(), 0.0);
 
-#[test]
-fn a_shorter_or_broken_song_ends_the_passage_at_its_end() {
-    let mut set = set("switch-shorter");
-    set.app.seek(60_000.0);
-    std::fs::write(set.scratch.path("mapset/song.wav"), song(20)).unwrap();
-    set.hold_song(true);
-    set.switch("Normal");
-    set.stays_at(60_000.0);
-    set.song_arrives();
-    assert_eq!(set.app.position_ms(), 20_000.0);
+    let mut shorter = set("switch-shorter");
+    shorter.app.seek(60_000.0);
+    std::fs::write(shorter.scratch.path("mapset/song.wav"), song(20)).unwrap();
+    shorter.hold_song(true);
+    shorter.switch("Normal");
+    shorter.stays_at(60_000.0);
+    shorter.song_arrives();
+    assert_eq!(shorter.app.position_ms(), 20_000.0);
 
-    std::fs::write(set.scratch.path("mapset/song.wav"), b"no song").unwrap();
-    set.hold_song(true);
-    set.switch("Aleph-1");
-    set.song_arrives();
-    assert!(set.app.playback.song.is_none());
-    assert_eq!(set.app.position_ms(), set.app.duration_ms());
+    std::fs::write(shorter.scratch.path("mapset/song.wav"), b"no song").unwrap();
+    shorter.hold_song(true);
+    shorter.switch("Aleph-1");
+    shorter.song_arrives();
+    assert!(shorter.app.playback.song.is_none());
+    assert_eq!(shorter.app.position_ms(), shorter.app.duration_ms());
 }
 
 #[test]

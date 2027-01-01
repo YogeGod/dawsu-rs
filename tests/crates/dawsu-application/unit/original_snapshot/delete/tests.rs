@@ -372,7 +372,7 @@ fn an_unreadable_protection_check_after_preview_leaves_the_map_and_receipt() {
 }
 
 #[test]
-fn a_redirected_mapset_cannot_offer_a_different_folders_difficulty() {
+fn a_redirected_mapset_or_a_name_with_two_spellings_offers_no_difficulty() {
     let desk = Desk::new("delete-redirected-parent");
     let alias = desk.scratch.path("Songs/redirect");
     #[cfg(windows)]
@@ -391,22 +391,21 @@ fn a_redirected_mapset_cannot_offer_a_different_folders_difficulty() {
     let job = Job { data: desk.data(), projects: desk.projects(), presence: None, target: alias.join("easy.osu"), open: false, project: None };
     assert!(place(&job).is_err());
     assert_eq!(fs::read_to_string(desk.folder.join("easy.osu")).unwrap(), HARD.replace("Version:Hard", "Version:Easy"));
-}
 
-#[cfg(unix)]
-#[test]
-fn ambiguous_difficulty_casing_prevents_deletion() {
-    let desk = Desk::new("delete-case-clash");
-    let mut app = desk.open("hard.osu");
-    let made = desk.make(&mut app);
-    let other = made.with_file_name(file_name(&made).to_uppercase());
-    if other.exists() {
-        return;
+    #[cfg(unix)]
+    {
+        let desk = Desk::new("delete-case-clash");
+        let mut app = desk.open("hard.osu");
+        let made = desk.make(&mut app);
+        let other = made.with_file_name(file_name(&made).to_uppercase());
+        // A disk that takes both spellings for one file has no such clash.
+        if !other.exists() {
+            fs::copy(&made, &other).unwrap();
+            let original = desk.files();
+            assert!(refused(&mut app, &made).contains("Ambiguous"));
+            assert_eq!(desk.files(), original);
+        }
     }
-    fs::copy(&made, &other).unwrap();
-    let original = desk.files();
-    assert!(refused(&mut app, &made).contains("Ambiguous"));
-    assert_eq!(desk.files(), original);
 }
 
 #[test]

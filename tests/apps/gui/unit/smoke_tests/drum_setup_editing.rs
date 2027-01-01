@@ -72,23 +72,6 @@ fn delete_waits_for_typed_names_and_stays_out_of_messages() {
 }
 
 #[test]
-fn an_index_typed_before_a_sound_is_picked_counts() {
-    let scratch = Scratch::new("kittest-drum-typed-index");
-    let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Typed (Tests) [Test].osu");
-    press(&mut h, Modifiers::NONE, Key::ArrowDown);
-    press(&mut h, Modifiers::NONE, Key::Enter);
-    // The editor behind the window has number fields too; the open list is drawn last.
-    h.query_all_by_role(egui::accesskit::Role::SpinButton).last().expect("the index field").click();
-    h.run_steps(3);
-    press(&mut h, Modifiers::COMMAND, Key::A);
-    h.event(egui::Event::Text("12".into()));
-    h.run_steps(3);
-    h.query_all_by_label_contains("soft-hitwhistle").next().expect("the picker offers soft-hitwhistle").click();
-    h.run_steps(4);
-    assert_eq!(rows(&h)[0].1.as_deref(), Some("Skin|soft-hitwhistle12"));
-}
-
-#[test]
 fn fix_double_sounds_gives_each_row_its_own_index_and_undo_takes_it_back() {
     let scratch = Scratch::new("kittest-drum-fix-doubles");
     let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Doubles (Tests) [Test].osu");
@@ -118,7 +101,7 @@ fn fix_double_sounds_gives_each_row_its_own_index_and_undo_takes_it_back() {
 }
 
 #[test]
-fn the_arrow_keys_select_drums_and_enter_opens_the_osu_lane_picker() {
+fn the_arrow_keys_pick_a_drum_and_enter_gives_it_a_sound_with_a_typed_index() {
     let scratch = Scratch::new("kittest-drum-keys");
     let mut h = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Keys (Tests) [Test].osu");
     settle_jobs(&mut h, "before the keys");
@@ -141,4 +124,19 @@ fn the_arrow_keys_select_drums_and_enter_opens_the_osu_lane_picker() {
     press(&mut h, Modifiers::NONE, Key::Escape);
     assert!(h.query_by_label("Slot (sample set × sound)").is_none());
     assert!(h.state().drum_ui.setup, "Escape closes only the picker");
+
+    for _ in 0..2 {
+        press(&mut h, Modifiers::NONE, Key::ArrowUp);
+    }
+    assert_eq!(selected(&h), [0]);
+    press(&mut h, Modifiers::NONE, Key::Enter);
+    // The editor behind the window has number fields too; the open list is drawn last.
+    h.query_all_by_role(egui::accesskit::Role::SpinButton).last().expect("the index field").click();
+    h.run_steps(3);
+    press(&mut h, Modifiers::COMMAND, Key::A);
+    h.event(egui::Event::Text("12".into()));
+    h.run_steps(3);
+    h.query_all_by_label_contains("soft-hitwhistle").next().expect("the picker offers soft-hitwhistle").click();
+    h.run_steps(4);
+    assert_eq!(rows(&h)[0].1.as_deref(), Some("Skin|soft-hitwhistle12"), "the index typed before the sound was picked");
 }

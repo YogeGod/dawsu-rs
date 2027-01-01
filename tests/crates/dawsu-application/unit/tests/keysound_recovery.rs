@@ -119,7 +119,7 @@ fn save_keysounds(app: &mut Application) {
 }
 
 #[test]
-fn one_changed_note_alone_makes_a_copy() {
+fn a_copy_holds_only_what_is_unsaved_now() {
     let desk = Desk::new("keysound-copy-alone");
     let mut app = desk.open();
     note(&mut app, 1000.0);
@@ -146,14 +146,9 @@ fn one_changed_note_alone_makes_a_copy() {
     save_keysounds(&mut app);
     app.poll();
     assert!(desk.copies().is_empty());
-}
 
-#[test]
-fn saved_keysounds_leave_the_next_copy() {
-    let desk = Desk::new("keysound-copy-saved");
-    let mut app = desk.open();
     hit(&mut app, 63);
-    note(&mut app, 1000.0);
+    note(&mut app, 4000.0);
     app.autosave_recovery_now();
     assert!(desk.copy()["checkpoint"]["keysounds"].is_object());
     save_keysounds(&mut app);
@@ -163,7 +158,7 @@ fn saved_keysounds_leave_the_next_copy() {
 
 /// An older dawsu! reads past the keysounds, as this one does with a part that it does not know.
 #[test]
-fn a_reader_that_does_not_know_the_keysounds_still_gets_the_hits() {
+fn a_copy_without_readable_keysounds_brings_back_the_hits_only() {
     let desk = Desk::new("keysound-copy-older");
     let mut app = desk.open();
     hit(&mut app, 63);
@@ -179,10 +174,22 @@ fn a_reader_that_does_not_know_the_keysounds_still_gets_the_hits() {
     assert!(app.error().is_none(), "{:?}", app.error());
     assert_eq!(volume(&app), 63);
     assert!(app.has_dirty_beatmap() && app.keysound.keysounds.document.tracks.is_empty());
+
+    // A copy without keysounds leaves the saved ones alone.
+    {
+        let desk = Desk::new("keysound-copy-without");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        save_keysounds(&mut app);
+        hit(&mut app, 63);
+        let app = desk.crash_and_restore(app);
+        assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
+        assert!(!app.has_dirty_keysounds());
+    }
 }
 
 #[test]
-fn keysounds_come_back_after_a_crash_when_nothing_else_changed() {
+fn keysounds_come_back_after_a_crash_alone_and_with_hits() {
     let desk = Desk::new("keysound-crash-alone");
     let mut app = desk.open();
     note(&mut app, 1000.0);
@@ -201,21 +208,21 @@ fn keysounds_come_back_after_a_crash_when_nothing_else_changed() {
     assert!(desk.copies().is_empty() && !app.is_dirty());
     drop(app);
     assert_eq!(notes(&desk.open()), [1000.0, 2000.0]);
-}
 
-#[test]
-fn hits_and_keysounds_come_back_together() {
-    let desk = Desk::new("keysound-crash-both");
-    let mut app = desk.open();
-    hit(&mut app, 63);
-    note(&mut app, 1000.0);
-    let mut app = desk.crash_and_restore(app);
-    assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
-    assert!(app.has_dirty_keysounds() && app.has_dirty_beatmap());
-    save_keysounds(&mut app);
-    assert_eq!(desk.copies().len(), 1, "its hits are not saved yet");
-    save(&mut app);
-    assert!(desk.copies().is_empty());
+    // With unsaved hits, both come back.
+    {
+        let desk = Desk::new("keysound-crash-both");
+        let mut app = desk.open();
+        hit(&mut app, 63);
+        note(&mut app, 1000.0);
+        let mut app = desk.crash_and_restore(app);
+        assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
+        assert!(app.has_dirty_keysounds() && app.has_dirty_beatmap());
+        save_keysounds(&mut app);
+        assert_eq!(desk.copies().len(), 1, "its hits are not saved yet");
+        save(&mut app);
+        assert!(desk.copies().is_empty());
+    }
 }
 
 /// An export with a chord leaves sample files that the session keeps. They are no unsaved work.
@@ -238,7 +245,7 @@ fn a_copy_with_only_keysounds_opens_after_a_save_in_osu() {
 }
 
 #[test]
-fn a_copy_with_unsaved_hits_is_still_refused_after_a_save_in_osu() {
+fn a_copy_that_cannot_come_back_says_why_and_is_kept() {
     let desk = Desk::new("keysound-crash-refused");
     let mut app = desk.open();
     hit(&mut app, 63);
@@ -249,19 +256,19 @@ fn a_copy_with_unsaved_hits_is_still_refused_after_a_save_in_osu() {
     let app = desk.restore();
     assert!(app.error().is_some_and(|error| error.contains("changed on disk")), "{:?}", app.error());
     assert_eq!(desk.copies().len(), 1);
-}
 
-#[test]
-fn a_copy_with_only_keysounds_of_a_moved_map_says_what_to_do() {
-    let desk = Desk::new("keysound-crash-moved");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    app.autosave_recovery_now();
-    drop(app);
-    std::fs::rename(&desk.map, desk.map.with_file_name("moved.osu")).unwrap();
-    let app = desk.restore();
-    assert!(app.error().is_some_and(|error| error.contains("missing or moved") && error.contains("Discard")), "{:?}", app.error());
-    assert_eq!(desk.copies().len(), 1);
+    // The map has moved.
+    {
+        let desk = Desk::new("keysound-crash-moved");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        app.autosave_recovery_now();
+        drop(app);
+        std::fs::rename(&desk.map, desk.map.with_file_name("moved.osu")).unwrap();
+        let app = desk.restore();
+        assert!(app.error().is_some_and(|error| error.contains("missing or moved") && error.contains("Discard")), "{:?}", app.error());
+        assert_eq!(desk.copies().len(), 1);
+    }
 }
 
 #[test]
@@ -290,23 +297,6 @@ fn keysounds_that_were_saved_again_are_one_undo_away() {
     assert!(!app.has_dirty_keysounds());
 }
 
-#[test]
-fn a_damaged_keysound_file_does_not_block_the_restored_ones() {
-    let desk = Desk::new("keysound-crash-damaged");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    save_keysounds(&mut app);
-    note(&mut app, 2000.0);
-    app.autosave_recovery_now();
-    drop(app);
-    std::fs::write(desk.own_file(), b"{ damaged").unwrap();
-    let mut app = desk.restore();
-    assert!(warned(&app, "The keysounds saved here before could not be read. Save replaces them and keeps the old file in the backups folder."));
-    save(&mut app);
-    drop(app);
-    assert_eq!(notes(&desk.open()), [1000.0, 2000.0]);
-}
-
 /// Both reloads keep the restored keysounds, so their Save still puts the card away.
 #[test]
 fn a_reload_remembers_the_copy_that_the_keysounds_came_from() {
@@ -324,18 +314,6 @@ fn a_reload_remembers_the_copy_that_the_keysounds_came_from() {
         app.poll();
         assert!(desk.copies().is_empty(), "by hand: {by_hand}");
     }
-}
-
-#[test]
-fn a_copy_without_keysounds_leaves_the_saved_ones_alone() {
-    let desk = Desk::new("keysound-copy-without");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    save_keysounds(&mut app);
-    hit(&mut app, 63);
-    let app = desk.crash_and_restore(app);
-    assert_eq!((volume(&app), notes(&app)), (63, vec![1000.0]));
-    assert!(!app.has_dirty_keysounds());
 }
 
 #[test]
@@ -362,6 +340,23 @@ fn keysounds_that_cannot_be_read_do_not_hold_up_the_rest() {
             save(&mut app);
             assert_eq!(desk.copies().len(), 1, "a Save does not put away what never came back");
         }
+    }
+
+    // Here the saved file is damaged, and the copy is good.
+    {
+        let desk = Desk::new("keysound-crash-damaged");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        save_keysounds(&mut app);
+        note(&mut app, 2000.0);
+        app.autosave_recovery_now();
+        drop(app);
+        std::fs::write(desk.own_file(), b"{ damaged").unwrap();
+        let mut app = desk.restore();
+        assert!(warned(&app, "The keysounds saved here before could not be read. Save replaces them and keeps the old file in the backups folder."));
+        save(&mut app);
+        drop(app);
+        assert_eq!(notes(&desk.open()), [1000.0, 2000.0]);
     }
 }
 
@@ -402,7 +397,7 @@ fn rename_in_osu([hard, insane, normal]: &[PathBuf; 3]) {
 
 /// The saved keysounds go along, and the unsaved ones of the old [Hard] never land in the new one.
 #[test]
-fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
+fn keysounds_never_land_in_another_difficulty_with_the_same_name() {
     for opened_first in [false, true] {
         let mut desk = Desk::new("keysound-crash-name-taken");
         // Nothing but keysounds was ever saved, and neither window closed well.
@@ -436,19 +431,18 @@ fn a_copy_with_only_keysounds_stays_out_of_another_difficulty_with_its_name() {
         desk.map = hard;
         assert_eq!(notes(&desk.open()), [5000.0], "and the new [Hard] has those of [Normal]");
     }
-}
 
-/// dawsu! reloads by itself and finds another difficulty under this name, with keysounds of its own.
-#[test]
-fn a_note_drawn_during_a_reload_that_finds_another_difficulty_is_kept() {
-    let mut desk = Desk::new("keysound-reload-name-taken");
-    let (mut app, files) = open_hard_beside_normal(&mut desk);
-    rename_in_osu(&files);
-    app.start_reload_from_disk("Reloaded changes from disk", false);
-    note(&mut app, 2000.0);
-    wait(&mut app);
-    assert_eq!(notes(&app), [1000.0, 2000.0]);
-    assert!(app.has_dirty_keysounds() && app.external_osu_changed(), "{}", app.status());
+    // dawsu! reloads by itself and finds another difficulty under this name, with keysounds of its own.
+    {
+        let mut desk = Desk::new("keysound-reload-name-taken");
+        let (mut app, files) = open_hard_beside_normal(&mut desk);
+        rename_in_osu(&files);
+        app.start_reload_from_disk("Reloaded changes from disk", false);
+        note(&mut app, 2000.0);
+        wait(&mut app);
+        assert_eq!(notes(&app), [1000.0, 2000.0]);
+        assert!(app.has_dirty_keysounds() && app.external_osu_changed(), "{}", app.status());
+    }
 }
 
 /// Opens the map in a new window, which has to ask about its unsaved work first.
@@ -471,11 +465,28 @@ fn crash(mut app: Application) {
 }
 
 #[test]
-fn opening_a_map_after_a_crash_asks_and_continue_brings_the_notes_back() {
+fn opening_a_map_after_a_crash_asks_until_continue_brings_the_work_back() {
     let desk = Desk::new("keysound-ask-continue");
     let mut app = desk.open();
     note(&mut app, 1000.0);
     crash(app);
+
+    // Cancel opens nothing and keeps the copy.
+    let mut app = asked(&desk);
+    app.answer_project_question(None);
+    assert!(app.document().is_none() && app.project_question().is_none() && !app.is_busy());
+    assert_eq!(desk.copies().len(), 1);
+    drop(app);
+
+    // The first of several maps that open together asks like one that opens alone.
+    let other = desk.map.with_file_name("other.osu");
+    std::fs::write(&other, FIXTURE).unwrap();
+    let mut app = desk.window();
+    app.request_open_many(vec![desk.map.clone(), other]);
+    wait(&mut app);
+    assert!(app.project_question().is_some() && app.document().is_none());
+    drop(app);
+
     let mut app = asked(&desk);
     assert!(!app.status().contains("project"), "{}", app.status());
     answer(&mut app, true);
@@ -485,67 +496,22 @@ fn opening_a_map_after_a_crash_asks_and_continue_brings_the_notes_back() {
     assert!(desk.copies().is_empty());
     drop(app);
     assert_eq!(notes(&desk.open()), [1000.0]);
+
+    // Unsaved hits ask, too.
+    {
+        let desk = Desk::new("hits-ask");
+        let mut app = desk.open();
+        hit(&mut app, 63);
+        crash(app);
+        let mut app = asked(&desk);
+        answer(&mut app, true);
+        assert_eq!(volume(&app), 63);
+        assert!(app.has_dirty_beatmap());
+    }
 }
 
 #[test]
-fn dropped_work_goes_to_the_archive_and_is_not_asked_about_again() {
-    let desk = Desk::new("keysound-ask-drop");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    crash(app);
-    let mut app = asked(&desk);
-    answer(&mut app, false);
-    assert!(app.document().is_some() && notes(&app).is_empty() && !app.is_dirty());
-    assert!(desk.copies().is_empty());
-    assert_eq!(std::fs::read_dir(desk.scratch.path("data/recovery/archive")).unwrap().count(), 1);
-    drop(app);
-    let app = desk.open();
-    assert!(app.project_question().is_none() && app.document().is_some());
-}
-
-#[test]
-fn cancel_opens_nothing_and_keeps_the_copy() {
-    let desk = Desk::new("keysound-ask-cancel");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    crash(app);
-    let mut app = asked(&desk);
-    app.answer_project_question(None);
-    assert!(app.document().is_none() && app.project_question().is_none() && !app.is_busy());
-    assert_eq!(desk.copies().len(), 1);
-    drop(app);
-    drop(asked(&desk));
-}
-
-#[test]
-fn unsaved_hits_ask_too() {
-    let desk = Desk::new("hits-ask");
-    let mut app = desk.open();
-    hit(&mut app, 63);
-    crash(app);
-    let mut app = asked(&desk);
-    answer(&mut app, true);
-    assert_eq!(volume(&app), 63);
-    assert!(app.has_dirty_beatmap());
-}
-
-/// The first of several maps that open together asks like one that opens alone.
-#[test]
-fn the_first_of_several_maps_asks_too() {
-    let desk = Desk::new("keysound-ask-batch");
-    let other = desk.map.with_file_name("other.osu");
-    std::fs::write(&other, FIXTURE).unwrap();
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    crash(app);
-    let mut app = desk.window();
-    app.request_open_many(vec![desk.map.clone(), other]);
-    wait(&mut app);
-    assert!(app.project_question().is_some() && app.document().is_none());
-}
-
-#[test]
-fn after_the_newest_copy_the_older_one_is_asked_about() {
+fn a_dropped_copy_is_archived_and_only_an_older_one_is_asked_about() {
     let desk = Desk::new("keysound-ask-older");
     let mut app = desk.open();
     note(&mut app, 1000.0);
@@ -565,6 +531,22 @@ fn after_the_newest_copy_the_older_one_is_asked_about() {
     assert!(app.project_question().is_some() && app.document().is_none());
     answer(&mut app, true);
     assert_eq!(notes(&app), [1000.0]);
+
+    // Dropped work goes to the archive and is not asked about again.
+    {
+        let desk = Desk::new("keysound-ask-drop");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        crash(app);
+        let mut app = asked(&desk);
+        answer(&mut app, false);
+        assert!(app.document().is_some() && notes(&app).is_empty() && !app.is_dirty());
+        assert!(desk.copies().is_empty());
+        assert_eq!(std::fs::read_dir(desk.scratch.path("data/recovery/archive")).unwrap().count(), 1);
+        drop(app);
+        let app = desk.open();
+        assert!(app.project_question().is_none() && app.document().is_some());
+    }
 }
 
 /// The second copy goes on from the first. That one stays as the way back, but only until the work is
@@ -599,35 +581,8 @@ fn after_two_crashes_the_end_of_the_work_puts_both_copies_away() {
     }
 }
 
-/// The start screen still has it, and says there why it cannot come back.
 #[test]
-fn a_copy_that_no_longer_fits_is_not_asked_about() {
-    let desk = Desk::new("hits-ask-changed");
-    let mut app = desk.open();
-    hit(&mut app, 63);
-    crash(app);
-    desk.add_circle_in_osu();
-    let app = desk.open();
-    assert!(app.project_question().is_none() && app.document().is_some());
-    assert_eq!(desk.copies().len(), 1);
-}
-
-#[test]
-fn a_copy_of_another_difficulty_is_not_asked_about() {
-    let mut desk = Desk::new("keysound-ask-other");
-    let other = desk.map.with_file_name("other.osu");
-    std::fs::write(&other, FIXTURE).unwrap();
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    crash(app);
-    desk.map = other;
-    let app = desk.open();
-    assert!(app.project_question().is_none() && app.document().is_some());
-    assert_eq!(desk.copies().len(), 1);
-}
-
-#[test]
-fn reload_and_revert_never_ask_about_the_own_copy() {
+fn reload_revert_and_opening_again_never_ask_about_the_own_copy() {
     for restored in [false, true] {
         let desk = Desk::new("keysound-ask-own");
         let mut app = desk.open();
@@ -645,19 +600,19 @@ fn reload_and_revert_never_ask_about_the_own_copy() {
         wait(&mut app);
         assert!(app.project_question().is_none() && app.document().is_some(), "restored: {restored}");
     }
-}
 
-#[test]
-fn opening_the_open_map_again_never_asks_about_the_own_copy() {
-    let desk = Desk::new("keysound-ask-reopen");
-    let mut app = desk.open();
-    note(&mut app, 1000.0);
-    app.autosave_recovery_now();
-    app.request_open(desk.map.clone());
-    assert!(app.has_pending_open());
-    app.discard_and_open();
-    wait(&mut app);
-    assert!(app.project_question().is_none() && notes(&app).is_empty(), "{:?}", app.error());
+    // Nor does opening the open map again.
+    {
+        let desk = Desk::new("keysound-ask-reopen");
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        app.autosave_recovery_now();
+        app.request_open(desk.map.clone());
+        assert!(app.has_pending_open());
+        app.discard_and_open();
+        wait(&mut app);
+        assert!(app.project_question().is_none() && notes(&app).is_empty(), "{:?}", app.error());
+    }
 }
 
 /// The copy is that of the other window, which still has the notes.
@@ -882,7 +837,7 @@ fn live_sync_auto_switch_waits_while_an_unsaved_work_question_is_open() {
 }
 
 #[test]
-fn a_copy_whose_replacement_sample_changed_on_disk_is_not_asked_about() {
+fn a_copy_that_does_not_fit_this_map_is_not_asked_about() {
     let desk = Desk::new("keysound-ask-changed-overwrite");
     let sample = desk.map.with_file_name("soft-hitclap2.wav");
     std::fs::write(&sample, wave(1000)).unwrap();
@@ -894,6 +849,32 @@ fn a_copy_whose_replacement_sample_changed_on_disk_is_not_asked_about() {
     let app = desk.open();
     assert!(app.project_question().is_none() && app.document().is_some(), "unrestorable overwrite copy must not ask");
     assert_eq!(desk.copies().len(), 1, "start screen still keeps the card");
+
+    // A copy of another difficulty.
+    {
+        let mut desk = Desk::new("keysound-ask-other");
+        let other = desk.map.with_file_name("other.osu");
+        std::fs::write(&other, FIXTURE).unwrap();
+        let mut app = desk.open();
+        note(&mut app, 1000.0);
+        crash(app);
+        desk.map = other;
+        let app = desk.open();
+        assert!(app.project_question().is_none() && app.document().is_some());
+        assert_eq!(desk.copies().len(), 1);
+    }
+
+    // osu! saved the map since. The start screen still has the copy, and says there why it cannot come back.
+    {
+        let desk = Desk::new("hits-ask-changed");
+        let mut app = desk.open();
+        hit(&mut app, 63);
+        crash(app);
+        desk.add_circle_in_osu();
+        let app = desk.open();
+        assert!(app.project_question().is_none() && app.document().is_some());
+        assert_eq!(desk.copies().len(), 1);
+    }
 }
 
 /// A plug-in that finishes loading, or drums that finish rendering, can change the open map while

@@ -142,7 +142,7 @@ fn a_plugin_or_soundfont_is_found_again_only_through_this_computer_s_own_lists()
 }
 
 #[test]
-fn a_planted_path_is_cut_down_to_a_name_on_every_route() {
+fn a_planted_path_is_cut_down_to_a_name_that_loads_nothing_on_every_route() {
     let scratch = Scratch::new("project-file-planted");
     let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
     let map = mapset(&scratch);
@@ -183,12 +183,9 @@ fn a_planted_path_is_cut_down_to_a_name_on_every_route() {
         let text = String::from_utf8_lossy(bytes);
         assert!(!text.contains("server") && !text.contains("evil"), "{name} still holds a planted path");
     }
-}
 
-/// The names that stay for what is missing load nothing: every loader refuses a path that does
-/// not start at a drive or root, so a file beside the program or in the current folder is safe.
-#[test]
-fn a_name_without_a_folder_loads_nothing() {
+    // The names that stay load nothing: every loader refuses a path that does not start at a drive
+    // or root, so a file beside the program or in the current folder is safe.
     let refusal = dawsu_audio_instruments::SampleInstrument::load(Path::new("dawsuhs:9/Grand Piano.sf2")).err().unwrap();
     assert!(refusal.contains("not found on this computer"), "{refusal}");
     let refusal = dawsu_audio_instruments::SampleInstrument::load(Path::new("Piano.sfz")).err().unwrap();

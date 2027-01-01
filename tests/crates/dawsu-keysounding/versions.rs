@@ -36,14 +36,11 @@ const FIRST: &str = r#"{
 }"#;
 
 #[test]
-fn ordinary_keysounds_are_written_as_before() {
+fn a_keysound_file_is_written_as_before_and_a_newer_one_is_told_from_a_damaged_one() {
     assert_eq!(KeysoundProject::new("audio.mp3", "Keysounds").to_json().unwrap(), FIRST);
     assert_eq!(KeysoundProject::from_json(FIRST).unwrap().to_json().unwrap(), FIRST);
-}
 
-/// A newer file can hold anything else, so its version counts also when the rest cannot be read.
-#[test]
-fn a_newer_file_is_told_from_a_damaged_one() {
+    // A newer file can hold anything else, so its version counts also when the rest cannot be read.
     for newer in [
         FIRST.replace("\"version\": 1", "\"version\": 99"),
         r#"{"version": 3, "tracks": "somewhere else"}"#.into(),

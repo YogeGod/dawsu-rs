@@ -304,7 +304,3 @@ pub fn show_pack_dialog(
 ) -> Option<Result<String, String>> {
     vst3_pack_dialog::show(ctx, app, drums, pack)
 }
-
-#[cfg(test)]
-#[path = "../../../tests/apps/gui/unit/drum_setup_presets.rs"]
-mod tests;

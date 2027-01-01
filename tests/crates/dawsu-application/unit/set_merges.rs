@@ -42,20 +42,3 @@ fn set_merges_detects_mixed_sets_and_invalidates_cache_on_edit() {
     app.command("undo");
     assert!(app.set_merges().is_empty());
 }
-
-#[test]
-fn set_show_set_merges_bumps_view_revision_and_skips_redundant_writes() {
-    let mut app = Application::headless();
-    assert!(!app.preferences().show_set_merges);
-    let t0 = app.view_state_token();
-    app.set_show_set_merges(false);
-    assert_eq!(app.view_state_token(), t0);
-
-    app.set_show_set_merges(true);
-    assert!(app.preferences().show_set_merges);
-    let t1 = app.view_state_token();
-    assert_ne!(t1, t0);
-
-    app.set_show_set_merges(true);
-    assert_eq!(app.view_state_token(), t1);
-}

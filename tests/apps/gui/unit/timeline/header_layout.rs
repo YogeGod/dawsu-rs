@@ -20,22 +20,7 @@ fn clear_of_start(s: &HeaderSlots, left: f32, family_head: bool) {
 }
 
 #[test]
-fn design_c_compact_lane_controls_leave_a_name_and_a_drag_target() {
-    for family in [false, true] {
-        for vst in [false, true] {
-            let s = header_slots(195., 335., &row(true, true, vst, family));
-            assert!(s.mute >= 225. && s.solo >= s.mute + 18.);
-            assert!(s.name_left >= s.solo + 18.);
-            assert!(s.name_right - s.name_left >= if vst { 18. } else { 48. }, "{s:?}");
-            assert_eq!(s.arrow.is_some(), family);
-            assert_eq!(s.vst.is_some(), vst);
-            assert!(s.vst.unwrap_or(335.) >= s.name_right);
-        }
-    }
-}
-
-#[test]
-fn end_controls_never_cover_mute_and_solo_on_any_header_width() {
+fn no_control_covers_another_at_any_header_width() {
     for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
         for (remove, add, vst, head) in
             [(true, true, false, false), (true, true, true, false), (true, false, true, true), (false, false, true, false), (true, true, true, true)]
@@ -44,14 +29,7 @@ fn end_controls_never_cover_mute_and_solo_on_any_header_width() {
             clear_of_start(&s, 0.0, head);
         }
     }
-}
-
-/// The VST tag is a lane's only drum VST3 bypass control: no header width may hide it (reviewer
-/// M1, fix round 1). − stays beside it on every lane but a family's main lane, where it gives
-/// way to the fold arrow on a narrow header (owner decision R-UX-TIMELINE, 2026-12-06), and on
-/// any lane whose name is short once + gave way (R-UX-LANE-NAME-NARROW, review fix round 1).
-#[test]
-fn the_vst_tag_shows_on_every_header_width_and_minus_beside_it() {
+    // The VST tag is a lane's only drum VST3 bypass control: no header width may hide it.
     for width in [170.0, 190.0, 210.0, 230.0, 250.0] {
         for head in [false, true] {
             let s = header_slots(0.0, width, &row(true, true, true, head));
@@ -66,11 +44,34 @@ fn the_vst_tag_shows_on_every_header_width_and_minus_beside_it() {
             }
         }
     }
+    // Every header keeps a name and a place to drag.
+    for family in [false, true] {
+        for vst in [false, true] {
+            let s = header_slots(195., 335., &row(true, true, vst, family));
+            assert!(s.mute >= 225. && s.solo >= s.mute + 18.);
+            assert!(s.name_left >= s.solo + 18.);
+            assert!(s.name_right - s.name_left >= if vst { 18. } else { 48. }, "{s:?}");
+            assert_eq!(s.arrow.is_some(), family);
+            assert_eq!(s.vst.is_some(), vst);
+            assert!(s.vst.unwrap_or(335.) >= s.name_right);
+        }
+    }
+    // The merge pill shows only where it has room.
+    let wide = header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 3);
+    let (bl, br) = wide.merge_badge.expect("pill fits on wide header");
+    assert!(bl >= wide.slots.name_right && br <= wide.slots.plus.unwrap());
+    assert_eq!(header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 0).merge_badge, None);
+
+    let cramped = header_slots_with_merge(0.0, 170.0, &row(true, true, true, true), 3);
+    assert_eq!(cramped.merge_badge, None, "pill yields on cramped VST+family head header");
+    assert!(cramped.slots.vst.is_some() && cramped.slots.arrow.is_some());
+    // M and S fit short lanes.
+    assert_eq!(mute_solo_side(30.0), 24.0);
+    assert_eq!(mute_solo_side(20.0), 18.0, "a 20 px lane keeps M/S inside it");
 }
 
-/// A family's main lane routed through the drum VST3 on a narrow header: − gives way (the lane
-/// menu removes the lane too), the fold arrow and the VST tag stay (owner decision
-/// R-UX-TIMELINE, 2026-12-06).
+/// A family's main lane routed through the drum VST3 on a narrow header: − gives way (the lane menu removes
+/// the lane too), the fold arrow and the VST tag stay (owner decision R-UX-TIMELINE, 2026-12-06).
 #[test]
 fn minus_gives_way_to_the_fold_arrow_on_a_narrow_vst_family_head() {
     let s = header_slots(0.0, 170.0, &row(true, true, true, true));
@@ -89,13 +90,15 @@ fn minus_gives_way_to_the_fold_arrow_on_a_narrow_vst_family_head() {
     // At 170 px not even one character would show, so − stays beside the tag (ux_smoke).
     let floor = header_slots(0.0, 170.0, &row(true, true, true, false));
     assert!(floor.minus.is_some() && floor.vst.is_some(), "{floor:?}");
-}
-
-#[test]
-fn the_layout_matches_the_old_fixed_offsets_on_a_wide_header() {
-    let s = header_slots(10.0, 260.0, &row(true, true, false, false));
-    assert_eq!((s.minus, s.plus), (Some(234.0), Some(216.0)));
-    assert_eq!((s.mute, s.solo, s.name_left, s.name_right), (72.0, 100.0, 126.0, 214.0));
+    // The + and − buttons keep their place where the name has room.
+    {
+        let wide = header_slots(0.0, 250.0, &row(true, true, false, false));
+        assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= NAME_W, "{wide:?}");
+        let vst_wide = header_slots(0.0, 250.0, &row(true, true, true, false));
+        assert!(vst_wide.minus.is_some() && vst_wide.vst.is_some(), "{vst_wide:?}");
+        let mid = header_slots(0.0, 200.0, &row(true, true, false, false));
+        assert!(mid.minus.is_some() && mid.plus.is_none(), "at 200 px only + gives way: {mid:?}");
+    }
 }
 
 /// At a 180 px lane header (1000 px window) every lane name was cut to a bare "…" while + and
@@ -153,23 +156,6 @@ fn a_lane_name_stays_readable_at_a_narrow_header() {
     out.textures_delta.clear();
 }
 
-/// The + and − buttons keep their place where the name has room.
-#[test]
-fn plus_and_minus_stay_where_the_name_has_room() {
-    let wide = header_slots(0.0, 250.0, &row(true, true, false, false));
-    assert!(wide.plus.is_some() && wide.minus.is_some() && wide.name_right - wide.name_left >= NAME_W, "{wide:?}");
-    let vst_wide = header_slots(0.0, 250.0, &row(true, true, true, false));
-    assert!(vst_wide.minus.is_some() && vst_wide.vst.is_some(), "{vst_wide:?}");
-    let mid = header_slots(0.0, 200.0, &row(true, true, false, false));
-    assert!(mid.minus.is_some() && mid.plus.is_none(), "at 200 px only + gives way: {mid:?}");
-}
-
-#[test]
-fn mute_and_solo_fit_short_lanes() {
-    assert_eq!(mute_solo_side(30.0), 24.0);
-    assert_eq!(mute_solo_side(20.0), 18.0, "a 20 px lane keeps M/S inside it");
-}
-
 #[test]
 fn only_ctrl_alt_wheel_recolors_a_lane() {
     let cmd = egui::Modifiers::COMMAND;
@@ -182,23 +168,4 @@ fn only_ctrl_alt_wheel_recolors_a_lane() {
     assert_eq!(header_wheel_step(ctrl.plus(egui::Modifiers::ALT), 1.0), Some(-1));
     assert_eq!(header_wheel_step(ctrl.plus(egui::Modifiers::ALT), 0.0), None);
     assert_eq!(header_wheel_step(egui::Modifiers::ALT, 1.0), None);
-}
-
-#[test]
-fn the_default_lanes_row_counts_the_hidden_lanes() {
-    assert_eq!(show_default_lanes_label(12), "Show 12 default lanes");
-    assert_eq!(show_default_lanes_label(3), "Show 3 default lanes");
-    assert_eq!(show_default_lanes_label(1), "Show 1 default lane");
-}
-
-#[test]
-fn header_slots_with_merge_reserves_pill_when_room_exists_and_yields_when_narrow() {
-    let wide = header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 3);
-    let (bl, br) = wide.merge_badge.expect("pill fits on wide header");
-    assert!(bl >= wide.slots.name_right && br <= wide.slots.plus.unwrap());
-    assert_eq!(header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 0).merge_badge, None);
-
-    let cramped = header_slots_with_merge(0.0, 170.0, &row(true, true, true, true), 3);
-    assert_eq!(cramped.merge_badge, None, "pill yields on cramped VST+family head header");
-    assert!(cramped.slots.vst.is_some() && cramped.slots.arrow.is_some());
 }

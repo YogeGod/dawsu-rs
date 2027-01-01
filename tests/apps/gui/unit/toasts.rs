@@ -9,15 +9,6 @@ fn ids(list: &[Toast]) -> Vec<u64> {
 }
 
 /// Tauri's toasts.test.mjs, case for case (the action and markup cases aside).
-/// Recording of 19 December: a refused shortcut key pressed twice left two equal error cards.
-#[test]
-fn the_same_message_twice_is_one_card() {
-    let refused = |id| make_toast(&Input { tone: "error", title: "Shortcut".into(), body: "This key is unavailable.".into(), ..Input::default() }, id);
-    let other = make_toast(&input("error", "Shortcut"), 2);
-    let list = push_toast(&push_toast(&push_toast(&[], refused(1), 3), other, 3), refused(3), 3);
-    assert_eq!(ids(&list), [3, 2], "the newest copy stays, a different text keeps its own card");
-}
-
 #[test]
 fn toasts_behave_as_tauri_s() {
     let toast = make_toast(&input("", "Saved"), 7);
@@ -79,4 +70,11 @@ fn toasts_behave_as_tauri_s() {
     let list = push_toast(&push_toast(&push_toast(&[], first_saved, 4), other, 4), second_saved, 4);
     assert_eq!(ids(&list), [11, 12]);
     assert!(list[0].body.contains("Removed 3 unused"));
+    // A refused shortcut key pressed twice left two equal error cards.
+    {
+        let refused = |id| make_toast(&Input { tone: "error", title: "Shortcut".into(), body: "This key is unavailable.".into(), ..Input::default() }, id);
+        let other = make_toast(&input("error", "Shortcut"), 2);
+        let list = push_toast(&push_toast(&push_toast(&[], refused(1), 3), other, 3), refused(3), 3);
+        assert_eq!(ids(&list), [3, 2], "the newest copy stays, a different text keeps its own card");
+    }
 }

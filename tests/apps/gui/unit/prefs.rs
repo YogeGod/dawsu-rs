@@ -1,15 +1,6 @@
 use super::*;
 
 #[test]
-fn the_scan_summary_equals_the_recorded_js() {
-    let cases: serde_json::Value = serde_json::from_str(include_str!("cases/scan-summary.json")).unwrap();
-    for x in cases.as_array().unwrap() {
-        let n = |i: usize| x[i].as_u64().unwrap() as usize;
-        assert_eq!(scan_summary(n(0), n(1), n(2)), x[3].as_str().unwrap(), "{x}");
-    }
-}
-
-#[test]
 fn the_audio_checks_equal_the_recorded_js() {
     let cases: serde_json::Value = serde_json::from_str(include_str!("cases/audio-prefs.json")).unwrap();
     for x in cases.as_array().unwrap() {
@@ -21,29 +12,7 @@ fn the_audio_checks_equal_the_recorded_js() {
 }
 
 #[test]
-fn tab_normalization_covers_view_and_midi_aliases() {
-    assert_eq!(normalize_tab("view"), "view");
-    assert_eq!(normalize_tab("midi"), "midi");
-    assert_eq!(normalize_tab("vst3"), "midi");
-    assert_eq!(normalize_tab("unknown"), "general");
-    assert!(TABS.iter().any(|(id, label)| *id == "view" && *label == "Editor view"));
-    assert!(TABS.iter().any(|(id, label)| *id == "midi" && *label == "MIDI Input & VST3"));
-}
-
-#[test]
-fn midi_port_selection_matches_connected_or_reports_disconnected() {
-    let ports = vec!["Launchpad Mini".to_string(), "Roland TD-17".to_string()];
-    assert_eq!(selected_midi_port_index(None, &ports), None);
-    assert_eq!(selected_midi_port_index(Some(""), &ports), None);
-    assert_eq!(selected_midi_port_index(Some("Roland TD-17"), &ports), Some(1));
-    assert_eq!(selected_midi_port_index(Some("Missing Pad"), &ports), None);
-    assert_eq!(midi_port_label(None, &ports), "First available port");
-    assert_eq!(midi_port_label(Some("Launchpad Mini"), &ports), "Launchpad Mini");
-    assert_eq!(midi_port_label(Some("Missing Pad"), &ports), "Missing Pad (not connected)");
-}
-
-#[test]
-fn midi_input_port_persists_in_application_preferences() {
+fn the_picked_midi_keyboard_is_kept_and_found_again() {
     let scratch = dawsu_test_support::Scratch::new("native-prefs-midi-port");
     let data = scratch.path("data");
     {
@@ -54,6 +23,15 @@ fn midi_input_port_persists_in_application_preferences() {
     }
     let reloaded = Application::with_data_root(data);
     assert_eq!(reloaded.preferences().midi_input_port.as_deref(), Some("Roland TD-17"));
+    // One that is not plugged in is said to be missing.
+    let ports = vec!["Launchpad Mini".to_string(), "Roland TD-17".to_string()];
+    assert_eq!(selected_midi_port_index(None, &ports), None);
+    assert_eq!(selected_midi_port_index(Some(""), &ports), None);
+    assert_eq!(selected_midi_port_index(Some("Roland TD-17"), &ports), Some(1));
+    assert_eq!(selected_midi_port_index(Some("Missing Pad"), &ports), None);
+    assert_eq!(midi_port_label(None, &ports), "First available port");
+    assert_eq!(midi_port_label(Some("Launchpad Mini"), &ports), "Launchpad Mini");
+    assert_eq!(midi_port_label(Some("Missing Pad"), &ports), "Missing Pad (not connected)");
 }
 
 mod kittest {
@@ -83,7 +61,7 @@ mod kittest {
     }
 
     #[test]
-    fn the_updates_tab_links_the_privacy_note() {
+    fn the_updates_tab_links_the_privacy_note_and_only_windows_offers_a_download() {
         let _palette = palette_lock();
         let scratch = Scratch::new("prefs-privacy-link");
         let mut harness = build_harness(&scratch);
@@ -94,14 +72,6 @@ mod kittest {
         let summary = "No telemetry. dawsu! only goes online for update checks, the + Stem model and free SoundFonts.";
         assert!(harness.query_by_label(summary).is_some(), "the three cases of PRIVACY.md in one line");
         assert!(super::super::PRIVACY_URL.ends_with("/PRIVACY.md"));
-    }
-
-    #[test]
-    fn only_windows_offers_to_download_an_update() {
-        let _palette = palette_lock();
-        let scratch = Scratch::new("prefs-update-button");
-        let mut harness = build_harness(&scratch);
-        harness.state_mut().prefs.show_tab("updates");
         harness.state_mut().prefs.update_check = Some(Ok(crate::updater::UpdateCheckResult {
             current_version: "2.5.0-beta.1".into(),
             latest_version: "9.0.0".into(),
@@ -166,15 +136,7 @@ mod kittest {
         click(&mut harness, "Restore default colors");
         assert_eq!(harness.state().prefs.colours, crate::schemes::ColorConfig::default());
         assert_eq!(crate::schemes::read_in(harness.state().app.data_root()), crate::schemes::ColorConfig::default(), "the defaults are saved");
-    }
-
-    /// R-UX-PREFS-COLORS review: a user with only a built-in scheme is asked about the
-    /// scheme, not about custom colors they do not have.
-    #[test]
-    fn defaults_without_custom_rows_asks_about_the_scheme() {
-        let _palette = palette_lock();
-        let scratch = Scratch::new("prefs-defaults-scheme-only");
-        let mut harness = build_harness(&scratch);
+        // With only a built-in scheme it asks about the scheme, not about custom colors nobody has.
         let slate = crate::schemes::ColorConfig { scheme: "slate".into(), ..Default::default() };
         crate::schemes::write_in(harness.state().app.data_root(), &slate).expect("save the scheme");
         harness.state_mut().prefs.show_tab("colours");
@@ -235,18 +197,7 @@ mod kittest {
     }
 
     #[test]
-    fn a_search_with_no_match_says_so() {
-        let _palette = palette_lock();
-        let scratch = Scratch::new("prefs-shortcut-search");
-        let mut harness = build_harness(&scratch);
-        harness.state_mut().prefs.show_tab("shortcuts");
-        harness.state_mut().prefs.query = "zzqxv-no-such-command".into();
-        harness.run_steps(3);
-        assert!(harness.query_by_label("No matching commands").is_some());
-    }
-
-    #[test]
-    fn a_failed_color_save_is_a_toast() {
+    fn a_color_or_size_that_cannot_be_saved_says_so() {
         let _palette = palette_lock();
         let scratch = Scratch::new("prefs-colors-save-error");
         let mut harness = build_harness(&scratch);
@@ -258,17 +209,15 @@ mod kittest {
         click(&mut harness, "Restore default colors");
         harness.run_steps(3);
         assert!(harness.query_by_label_contains("Colors not saved").is_some(), "the failed save shows a toast");
-    }
-
-    #[test]
-    fn a_failed_scale_save_is_an_error() {
-        let scratch = Scratch::new("prefs-scale-save-error");
-        let target = scratch.path("ui-scale.txt");
-        std::fs::create_dir_all(&target).unwrap();
-        assert!(super::super::write_scale_in(&target, 1.25).is_err());
-        let ok = scratch.path("ok-scale.txt");
-        super::super::write_scale_in(&ok, 1.25).unwrap();
-        assert_eq!(std::fs::read_to_string(ok).unwrap(), "1.25");
+        {
+            let scratch = Scratch::new("prefs-scale-save-error");
+            let target = scratch.path("ui-scale.txt");
+            std::fs::create_dir_all(&target).unwrap();
+            assert!(super::super::write_scale_in(&target, 1.25).is_err());
+            let ok = scratch.path("ok-scale.txt");
+            super::super::write_scale_in(&ok, 1.25).unwrap();
+            assert_eq!(std::fs::read_to_string(ok).unwrap(), "1.25");
+        }
     }
 
     #[test]

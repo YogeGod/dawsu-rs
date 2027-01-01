@@ -2,7 +2,7 @@ use crate::local_notes::*;
 use dawsu_test_support::Scratch;
 use std::fs;
 #[test]
-fn invalid_or_newer_records_are_never_overwritten() {
+fn damaged_newer_or_meanwhile_changed_notes_are_never_overwritten() {
     let s = Scratch::new("private-notes");
     let path = s.path("notes.json");
     for bytes in ["{", "{\"version\":2,\"copies\":[]}"] {
@@ -11,9 +11,7 @@ fn invalid_or_newer_records_are_never_overwritten() {
         assert!(Book::default().save(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
     }
-}
-#[test]
-fn stale_writer_cannot_replace_newer_notes() {
+
     let s = Scratch::new("notes-race");
     let path = s.path("notes.json");
     let mut b = Book::load(&path).unwrap();
@@ -23,7 +21,6 @@ fn stale_writer_cannot_replace_newer_notes() {
     assert!(stale.save(&path).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "changed");
 }
-
 #[test]
 fn same_path_replacement_reopens_only_fixed_audio_and_keeps_tied_choices_explicit() {
     let scratch = Scratch::new("notes-changed");
@@ -56,6 +53,7 @@ fn same_path_replacement_reopens_only_fixed_audio_and_keeps_tied_choices_explici
     app.jump_note(&fresh, notes.comments[1].rows[0].target.as_ref().unwrap()).unwrap();
     assert_eq!(app.note_selection().unwrap().2, 1250);
 }
+
 #[test]
 fn failed_write_can_be_retried_and_notes_relinked_without_merging() {
     let s = Scratch::new("notes-retry");

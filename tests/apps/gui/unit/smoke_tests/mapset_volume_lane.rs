@@ -189,11 +189,27 @@ fn shift_drag_keeps_the_time() {
 }
 
 #[test]
-fn right_click_removes_point() {
+fn the_pinned_row_takes_points_and_only_a_right_click_removes_one() {
     let scratch = Scratch::new("vol-lane-remove");
     let (mut harness, hard) = open(&scratch, 4);
+    let hs = hard.with_file_name("dawsu! - Journey (Tests) [Hitsounds].osu");
+    unfold(&mut harness, "Hitsounds");
+    let at = lane_at(&harness, "Hitsounds", 0.3, 50.0);
+    click_at(&mut harness, at, 1);
+    let added = curve(&harness, &hs);
+    assert_eq!(added.len(), 1, "the pinned row's lane adds a point");
+    let from = point_pos(&harness, "Hitsounds", added[0]);
+    let to = lane_at(&harness, "Hitsounds", 0.6, 80.0);
+    drag(&mut harness, egui::PointerButton::Primary, from, to);
+    let moved = curve(&harness, &hs);
+    assert!(moved.len() == 1 && moved[0].time_ms > added[0].time_ms, "and moves it: {moved:?}");
+
     unfold(&mut harness, "Hard");
     let added = add_point(&mut harness, &hard);
+    let from = point_pos(&harness, "Hard", added);
+    let to = lane_at(&harness, "Hard", 0.7, 80.0);
+    drag(&mut harness, egui::PointerButton::Secondary, from, to);
+    assert_eq!(curve(&harness, &hard), vec![added], "a right-drag moves nothing");
     let empty = lane_at(&harness, "Hard", 0.8, 50.0);
     right_click(&mut harness, empty);
     assert_eq!(curve(&harness, &hard), vec![added], "a right-click away from a point removes nothing");
@@ -201,18 +217,6 @@ fn right_click_removes_point() {
     right_click(&mut harness, at);
     assert!(curve(&harness, &hard).is_empty(), "a right-click on the point removes it");
     assert_eq!(harness.state().overview.screen, Screen::Overview);
-}
-
-#[test]
-fn a_right_drag_leaves_the_point() {
-    let scratch = Scratch::new("vol-lane-right-drag");
-    let (mut harness, hard) = open(&scratch, 4);
-    unfold(&mut harness, "Hard");
-    let added = add_point(&mut harness, &hard);
-    let from = point_pos(&harness, "Hard", added);
-    let to = lane_at(&harness, "Hard", 0.7, 80.0);
-    drag(&mut harness, egui::PointerButton::Secondary, from, to);
-    assert_eq!(curve(&harness, &hard), vec![added], "a right-drag moves nothing");
 }
 
 #[test]
@@ -237,23 +241,6 @@ fn double_click_toggles_ramp_step() {
     click_at(&mut harness, b, 1);
     // The second click is egui's double-click; on an empty spot it still adds.
     assert!(curve(&harness, &hard).iter().any(|p| (68..=72).contains(&p.volume)), "the second fast click adds a point: {:?}", curve(&harness, &hard));
-}
-
-#[test]
-fn pinned_hitsound_row_lane_adds_and_moves() {
-    let scratch = Scratch::new("vol-lane-pinned");
-    let (mut harness, hard) = open(&scratch, 4);
-    let hs = hard.with_file_name("dawsu! - Journey (Tests) [Hitsounds].osu");
-    unfold(&mut harness, "Hitsounds");
-    let at = lane_at(&harness, "Hitsounds", 0.3, 50.0);
-    click_at(&mut harness, at, 1);
-    let added = curve(&harness, &hs);
-    assert_eq!(added.len(), 1, "the pinned row's lane adds a point");
-    let from = point_pos(&harness, "Hitsounds", added[0]);
-    let to = lane_at(&harness, "Hitsounds", 0.6, 80.0);
-    drag(&mut harness, egui::PointerButton::Primary, from, to);
-    let moved = curve(&harness, &hs);
-    assert!(moved.len() == 1 && moved[0].time_ms > added[0].time_ms, "and moves it: {moved:?}");
 }
 
 #[test]

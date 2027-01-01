@@ -159,7 +159,7 @@ const KEYS_85_96: (u16, u16) = (GEN_KEY_RANGE, u16::from_le_bytes([85, 96]));
 const SAMPLE_0: (u16, u16) = (GEN_SAMPLE_ID, 0);
 
 #[test]
-fn reversed_or_out_of_range_bags_fail_cleanly_instead_of_panicking() {
+fn a_damaged_soundfont_never_crashes_and_keeps_its_valid_part() {
     let igens = [KEYS_36_84, SAMPLE_0];
     // Instrument bag starts after it ends (2 > 0), or past the generator list.
     for ibag_gens in [[2u16, 0], [99, 1]] {
@@ -171,20 +171,14 @@ fn reversed_or_out_of_range_bags_fail_cleanly_instead_of_panicking() {
         let err = Sf2Instrument::from_bytes(&build_sf2(&pbag_gens, &[0], &[0, 2], &igens), "x").unwrap_err();
         assert!(err.contains("no playable presets"), "pbag {pbag_gens:?}: {err}");
     }
-}
 
-#[test]
-fn reversed_instrument_bag_is_skipped_and_valid_zone_survives() {
     // Bag 0 is reversed (4 > 2) and must not become a global zone; bag 1 covers generators 2..4.
     let igens = [KEYS_36_84, SAMPLE_0, KEYS_85_96, SAMPLE_0];
     let sf2 = Sf2Instrument::from_bytes(&build_sf2(&[0, 1], &[0], &[4, 2, 4], &igens), "x").unwrap();
     assert_eq!(sf2.presets.len(), 1);
     assert_eq!(sf2.presets[0].zones.len(), 1);
     assert_eq!((sf2.presets[0].zones[0].lokey, sf2.presets[0].zones[0].hikey), (85, 96));
-}
 
-#[test]
-fn reversed_preset_bag_is_skipped_and_valid_zone_survives() {
     // Bag 0 is reversed (2 > 1); bag 1 covers generator 1 (instrument 0).
     let sf2 = Sf2Instrument::from_bytes(&build_sf2(&[2, 1, 2], &[0, 0], &[0, 2], &[KEYS_36_84, SAMPLE_0]), "x").unwrap();
     assert_eq!(sf2.presets.len(), 1);

@@ -6,7 +6,7 @@ use dawsu_test_support::Scratch;
 use std::time::{Duration, Instant};
 
 #[test]
-fn created_map_recreated_after_revert_restores_tracking() {
+fn a_difficulty_that_dawsu_made_stays_known_after_undo_and_a_new_spelling() {
     let scratch = Scratch::new("undo-created");
     let data = scratch.path("data");
     let folder = scratch.path("maps");
@@ -20,21 +20,8 @@ fn created_map_recreated_after_revert_restores_tracking() {
     std::fs::write(&path, b"second").unwrap();
     record_map(&data, &path, true).unwrap();
     undo_revert(&data, &folder).unwrap();
-    assert_eq!(std::fs::read(path).unwrap(), b"first");
+    assert_eq!(std::fs::read(&path).unwrap(), b"first");
     assert_eq!(preview(&data, &folder).unwrap().set_aside, ["Hitsounds.osu"]);
-}
-
-#[test]
-fn case_renamed_created_map_remains_tracked() {
-    let scratch = Scratch::new("undo-case");
-    let data = scratch.path("data");
-    let folder = scratch.path("maps");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("original.osu"), b"original").unwrap();
-    capture_once(&data, &folder).unwrap();
-    let path = folder.join("Hitsounds.osu");
-    std::fs::write(&path, b"first").unwrap();
-    record_map(&data, &path, true).unwrap();
     std::fs::rename(&path, folder.join("HITSOUNDS.osu")).unwrap();
     assert_eq!(preview(&data, &folder).unwrap().set_aside, ["HITSOUNDS.osu"]);
 }
@@ -85,23 +72,6 @@ fn both_ownership_records_and_replaced_audio_round_trip() {
     assert_eq!(ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap(), pending_before);
 }
 #[test]
-fn partial_snapshot_and_interrupted_transaction_are_not_ready() {
-    let scratch = Scratch::new("partial-original");
-    let data = scratch.path("data");
-    let folder = scratch.path("map");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("a.osu"), b"current").unwrap();
-    let dir = snapshot_dir(&data, &folder);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.osu"), b"different").unwrap();
-    assert!(!has_snapshot(&data, &folder));
-    assert!(writer(&data, &folder).is_err());
-    let marker = data.join("mapset-locks").join(canonical_mapset_key(&folder)).with_extension("journal");
-    std::fs::write(marker, b"incomplete").unwrap();
-    assert!(lock(&data, &folder).is_err());
-}
-
-#[test]
 fn capture_once_is_immutable_and_restore_creates_pre_revert_backup() {
     let scratch = Scratch::new("orig-snap-immutable");
     let data_root = scratch.path("data");
@@ -133,6 +103,23 @@ fn capture_once_is_immutable_and_restore_creates_pre_revert_backup() {
     assert_eq!(pre_revert_dirs.len(), 1);
     let backed_up = pre_revert_dirs[0].path().join("DiffA.osu");
     assert_eq!(std::fs::read(&backed_up).unwrap(), edited_bytes);
+
+    // A first copy that was cut off is none, and nothing writes while a write is unfinished.
+    {
+        let scratch = Scratch::new("partial-original");
+        let data = scratch.path("data");
+        let folder = scratch.path("map");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.osu"), b"current").unwrap();
+        let dir = snapshot_dir(&data, &folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.osu"), b"different").unwrap();
+        assert!(!has_snapshot(&data, &folder));
+        assert!(writer(&data, &folder).is_err());
+        let marker = data.join("mapset-locks").join(canonical_mapset_key(&folder)).with_extension("journal");
+        std::fs::write(marker, b"incomplete").unwrap();
+        assert!(lock(&data, &folder).is_err());
+    }
 }
 
 #[test]
@@ -249,20 +236,6 @@ fn a_difficulty_of_another_upload_is_not_reverted() {
 }
 
 #[test]
-fn undo_takes_out_a_difficulty_that_revert_brought_back_without_ids() {
-    let scratch = Scratch::new("orig-snap-undo-brought-back");
-    let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
-    std::fs::create_dir_all(&mapset).unwrap();
-    with_set_ids(&mapset, &[("A.osu", "-1"), ("B.osu", "-1")]);
-    assert!(capture_once(&data, &mapset).unwrap());
-    std::fs::remove_file(mapset.join("B.osu")).unwrap();
-    with_set_ids(&mapset, &[("A.osu", "4200")]);
-    assert_eq!(restore_with_options(&data, &mapset, &["B.osu".into()]), Ok(2));
-    assert_eq!(undo_revert(&data, &mapset), Ok(1));
-    assert!(!mapset.join("B.osu").exists());
-}
-
-#[test]
 fn undo_gives_the_file_back_as_it_was_but_for_the_ids_of_a_later_upload() {
     let (uploaded, not_yet) = ("BeatmapID:1001\nBeatmapSetID:4200\n", "BeatmapID:0\nBeatmapSetID:-1\n");
     let text = |ids: &str, hit: &str| format!("osu file format v14\n\n[Metadata]\nTitle:Song\n{ids}\n[HitObjects]\n{hit}\n");
@@ -290,21 +263,35 @@ fn undo_gives_the_file_back_as_it_was_but_for_the_ids_of_a_later_upload() {
         assert_eq!(undo_revert(&data, &mapset), Ok(1));
         assert_eq!(std::fs::read_to_string(&osu).unwrap(), text(undone, new_hit), "{name}");
     }
-}
 
-#[test]
-fn undo_gives_a_file_without_ids_back_when_the_first_copy_is_gone() {
-    let scratch = Scratch::new("orig-snap-undo-no-copy");
-    let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
-    std::fs::create_dir_all(&mapset).unwrap();
-    with_set_ids(&mapset, &[("A.osu", "4200")]);
-    assert!(capture_once(&data, &mapset).unwrap());
-    let osu = mapset.join("A.osu");
-    std::fs::write(&osu, "osu file format v14\n\n[Metadata]\nTitle:No ids\n").unwrap();
-    assert_eq!(restore(&data, &mapset), Ok(1));
-    std::fs::remove_file(snapshot_dir(&data, &mapset).join("A.osu")).unwrap();
-    assert_eq!(undo_revert(&data, &mapset), Ok(1));
-    assert_eq!(std::fs::read_to_string(&osu).unwrap(), "osu file format v14\n\n[Metadata]\nTitle:No ids\n");
+    // Also when the first copy is gone.
+    {
+        let scratch = Scratch::new("orig-snap-undo-no-copy");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        let osu = mapset.join("A.osu");
+        std::fs::write(&osu, "osu file format v14\n\n[Metadata]\nTitle:No ids\n").unwrap();
+        assert_eq!(restore(&data, &mapset), Ok(1));
+        std::fs::remove_file(snapshot_dir(&data, &mapset).join("A.osu")).unwrap();
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+        assert_eq!(std::fs::read_to_string(&osu).unwrap(), "osu file format v14\n\n[Metadata]\nTitle:No ids\n");
+    }
+
+    // A difficulty that only Revert brought back goes again.
+    {
+        let scratch = Scratch::new("orig-snap-undo-brought-back");
+        let (data, mapset) = (scratch.path("data"), scratch.path("mapset"));
+        std::fs::create_dir_all(&mapset).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "-1"), ("B.osu", "-1")]);
+        assert!(capture_once(&data, &mapset).unwrap());
+        std::fs::remove_file(mapset.join("B.osu")).unwrap();
+        with_set_ids(&mapset, &[("A.osu", "4200")]);
+        assert_eq!(restore_with_options(&data, &mapset, &["B.osu".into()]), Ok(2));
+        assert_eq!(undo_revert(&data, &mapset), Ok(1));
+        assert!(!mapset.join("B.osu").exists());
+    }
 }
 
 #[test]

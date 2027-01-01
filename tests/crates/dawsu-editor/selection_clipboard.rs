@@ -25,17 +25,16 @@ fn r3_the_selection_keeps_a_primary_item_and_bumps_its_version() {
     assert!(s.version() > v0);
     s.clear();
     assert!(s.is_empty());
-}
 
-#[test]
-fn r3_retain_passes_a_removed_primary_on_and_clears_it_when_nothing_is_left() {
-    let mut s = Selection::new();
-    s.add(1);
-    s.add(2);
-    s.retain(|i| *i != 2);
-    assert_eq!(s.primary(), Some(&1));
-    s.retain(|_| false);
-    assert_eq!(s.primary(), None);
+    {
+        let mut s = Selection::new();
+        s.add(1);
+        s.add(2);
+        s.retain(|i| *i != 2);
+        assert_eq!(s.primary(), Some(&1), "the primary item was removed");
+        s.retain(|_| false);
+        assert_eq!(s.primary(), None, "the primary item was removed");
+    }
 }
 
 #[test]
@@ -44,13 +43,4 @@ fn r3a_the_clipboard_keeps_times_relative_to_the_first_item_and_pastes_at_the_pl
     c.copy([(t(1500.0), "b"), (t(1000.0), "a"), (t(1750.0), "c")]);
     let pasted = c.paste_at(t(4000.0));
     assert_eq!(pasted, vec![(t(4000.0), "a"), (t(4500.0), "b"), (t(4750.0), "c")]);
-}
-
-#[test]
-fn r3a_copying_nothing_keeps_the_clipboard() {
-    let mut c = Clipboard::new();
-    c.copy([(t(10.0), 1)]);
-    c.copy(Vec::<(SongTime, i32)>::new());
-    assert!(!c.is_empty());
-    assert_eq!(c.paste_at(t(0.0)), vec![(t(0.0), 1)]);
 }

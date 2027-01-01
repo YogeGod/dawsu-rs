@@ -65,6 +65,13 @@ fn the_drums_view_shows_the_backends_drum_rows() {
         }
     }
     assert!(shown_hits > 0, "the drum rows carry the map's hits");
+
+    // Turning the Drums view off shows the lanes exactly as before it was on.
+    let map = app.document().unwrap().path.clone();
+    drums.open_or_toggle_and_sync(&mut app, &map, None, false).unwrap();
+    let (after, rows) = shown(&app, &drums);
+    assert!(rows.is_none());
+    assert_eq!(after, plain);
 }
 
 /// A Drums view lane shows its drum row's own color, else the standard color of the row's
@@ -142,20 +149,6 @@ fn drum_rows_expose_can_replace_for_non_slider_lanes_only() {
     }];
     let mixed_lanes = drum_lanes_with(&scene, &mixed, &Default::default());
     assert!(!mixed_lanes.rows[0].can_replace, "merged drum row with a slider-body lane must not be replaceable");
-}
-
-/// Turning the Drums view off shows the lanes exactly as before it was on.
-#[test]
-fn turning_the_drums_view_off_shows_the_lanes_again() {
-    let (_scratch, mut app) = open("native-drum-off");
-    let mut drums = DrumView::for_editor();
-    let (before, _) = shown(&app, &drums);
-    load_kit(&mut app, &mut drums);
-    let map = app.document().unwrap().path.clone();
-    drums.open_or_toggle_and_sync(&mut app, &map, None, false).unwrap();
-    let (after, rows) = shown(&app, &drums);
-    assert!(rows.is_none());
-    assert_eq!(after, before);
 }
 
 /// Draw on a drum row puts the hit on that drum's lane, and Undo takes it away.
@@ -350,10 +343,8 @@ fn drum_helpers_match_the_js() {
         group_drum_presets(&names),
         (vec!["Full kit, all 12 samples", "General MIDI", "Yoge Expanded Kit"], vec!["GGD Matt Garstka", "SD3 Default", "Invasion", "Superior Drummer"])
     );
-}
 
-#[test]
-fn same_drum_vst_matches_uid_or_path() {
+    // The same instrument is found by its id, or by its file when it has none.
     assert!(is_same_drum_vst("uid-ggd", "/p/ggd.vst3", "uid-ggd", "/other.vst3"));
     assert!(is_same_drum_vst("", "/p/ggd.vst3", "", "/p/ggd.vst3"));
     assert!(!is_same_drum_vst("uid-ggd", "/p/ggd.vst3", "uid-sd3", "/p/sd3.vst3"));
@@ -388,23 +379,4 @@ fn kittest_test_is_off_without_a_drum_vst() {
     let tests: Vec<_> = harness.query_all_by_label("▶ Test").collect();
     assert!(!tests.is_empty(), "the Drum Map Editor lists its rows");
     assert!(tests.iter().all(|t| t.accesskit_node().is_disabled()), "Test is off without a drum VST3");
-}
-
-/// UX review M7 and Q-REV-4: the instrument slot names the off state as Drum Map Setup's
-/// Output does, and lists it once ("Custom Multi-Sampler" played the same samples).
-#[test]
-fn kittest_the_slot_names_the_lane_samples_once() {
-    use egui_kittest::kittest::Queryable;
-    let scratch = Scratch::new("kittest-drum-slot-lane-samples");
-    let mut harness = drums_mode(&scratch, "dawsu! - Lane Samples (Tests) [Test].osu");
-    harness.get_by_label_contains(&format!("{LANE_SAMPLES} ▾")).click();
-    harness.run_steps(3);
-    assert!(harness.query_by_label("Custom Multi-Sampler").is_none(), "no second name for the lane samples");
-    assert!(harness.query_by_label("dawsu! Stock Kit").is_none());
-    assert_eq!(harness.query_all_by_label(LANE_SAMPLES).count(), 1, "the list has one Lane samples entry");
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(2);
-    harness.state_mut().drum_ui.setup = true;
-    harness.run_steps(3);
-    assert!(harness.query_by_value(LANE_SAMPLES).is_some() || harness.query_by_label(LANE_SAMPLES).is_some(), "Drum Map Setup's Output uses the same name");
 }

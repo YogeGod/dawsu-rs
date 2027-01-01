@@ -215,6 +215,14 @@ fn drum_map_setup_opens_from_hitsounds_mode_and_fits_cramped_viewport() {
     for label in ["Drum maps", "+ New Map", "Instrument", "osu! lane", "Done"] {
         assert_label_in_viewport(&harness, label, "Drum Map Setup @ 1024x640");
     }
+
+    settle_jobs(&mut harness, "after opening Drum Map Setup");
+    harness.get_by_label("Drum sound defaults…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.defaults.open, "the window opens");
+    assert_label_in_viewport(&harness, "Apply to this drum map", "small window");
+    assert_label_in_viewport(&harness, "Reset row defaults", "small window");
+    assert!(!harness.state().drum_view.as_ref().is_some_and(|view| view.enabled), "Drums stays off");
 }
 
 /// P2-02 S5: In note, Out note and Channel hide behind "Show MIDI columns" (off by default) and
@@ -361,15 +369,11 @@ fn musical_typing_chip_shows_state_and_keysounds_turns_it_off() {
 
 /// Issue #129 S4: a seeded sample preset shows in Drum Map Setup's "Sample presets" section with
 /// its size; Apply runs on the worker, shows a spinner meanwhile, and ends with a status line.
-#[test]
-fn drum_map_setup_applies_a_seeded_sample_preset() {
-    applies_a_seeded_sample_preset("kittest-drum-map-sample-presets", true);
-}
-
-/// View > Open drum map… opens Drum Map Setup while still in Hitsounds mode (frame_menu.rs, `Ask::Window`):
+/// View > Open drum map… opens the window while still in Hitsounds mode (frame_menu.rs, `Ask::Window`):
 /// the presets still fit the drum rows and Apply still finds them.
 #[test]
-fn drum_map_setup_from_hitsounds_mode_applies_a_seeded_sample_preset() {
+fn a_sample_preset_can_be_applied_from_drums_and_from_hitsounds() {
+    applies_a_seeded_sample_preset("kittest-drum-map-sample-presets", true);
     applies_a_seeded_sample_preset("kittest-drum-map-sample-presets-hs", false);
 }
 

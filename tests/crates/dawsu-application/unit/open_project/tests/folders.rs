@@ -73,17 +73,16 @@ fn a_new_folder_is_work_that_the_project_keeps() {
 }
 
 #[test]
-fn a_folder_that_was_not_made_leaves_the_project_saved() {
+fn a_new_folder_is_unsaved_work_only_when_it_is_made() {
+    // It is there already.
     let desk = Desk::new("open-project-folder-taken");
     std::fs::create_dir_all(desk.map.with_file_name("Kicks")).unwrap();
     let mut app = desk.project();
     assert!(new_folder(&mut app, &desk, "", "kicks").is_err());
     compared(&mut app);
     assert!(!app.is_dirty() && !unsaved_on_disk(&app));
-}
 
-#[test]
-fn the_project_stays_unsaved_while_a_folder_is_being_made() {
+    // It is being made.
     let desk = Desk::new("open-project-folder-running");
     let mut app = desk.project();
     let making = app.project_folder_starts().unwrap().unwrap();
@@ -94,10 +93,8 @@ fn the_project_stays_unsaved_while_a_folder_is_being_made() {
     drop(making);
     compared(&mut app);
     assert!(app.is_dirty());
-}
 
-#[test]
-fn a_task_that_writes_the_mapset_blocks_new_folder() {
+    // Something else writes the mapset.
     let desk = Desk::new("open-project-folder-busy");
     let mut app = desk.project();
     app.jobs.busy = true;

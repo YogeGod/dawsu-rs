@@ -60,10 +60,8 @@ fn mute_empty_slider_ends_is_single_undo_step_and_idempotent() {
     assert_eq!(app.count_unmuted_empty_slider_ends(), 1);
     let tail_vol = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 1500.0).abs() < 1.0).unwrap().volume();
     assert_eq!(tail_vol, 80);
-}
 
-#[test]
-fn mute_empty_slider_ends_is_noop_on_hitsounds_mode() {
+    // A hitsound difficulty is left alone.
     let scratch = Scratch::new("slider-end-mute-hs-mode");
     let path = write_slider_map(&scratch, "Test - Sliders (Test) [Hitsounds].osu");
     let mut app = open_headless(&scratch, &path);

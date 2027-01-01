@@ -18,7 +18,7 @@ fn set_hits() -> Vec<(String, SampleIdentity, i32)> {
 }
 
 #[test]
-fn placing_a_set_at_a_time_without_an_object_adds_a_moment_and_is_one_undo_step() {
+fn placing_a_set_is_one_undo_step_and_happens_once_at_a_time() {
     let mut c = composer();
     let id = c.place_sound_set(1250.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).expect("placed");
     let h = c.hitsounds();
@@ -37,16 +37,31 @@ fn placing_a_set_at_a_time_without_an_object_adds_a_moment_and_is_one_undo_step(
     assert_eq!(c.hitsounds().moment(moment).hits().count(), 2, "the hits stay");
     c.undo();
     assert_eq!(c.hitsounds().placements().len(), 1, "unlink is one undo step");
-}
 
-#[test]
-fn placing_on_an_object_snaps_to_it_and_a_second_placement_of_the_set_there_changes_nothing() {
-    let mut c = composer();
-    c.place_sound_set(1002.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).unwrap();
-    assert_eq!(c.hitsounds().placements()[0].moment.0, 0, "on the circle");
-    let version = c.history.version();
-    assert!(c.place_sound_set(1000.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).is_none());
-    assert_eq!(c.history.version(), version, "no undo step");
+    {
+        let mut c = composer();
+        c.place_sound_set(1002.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).unwrap();
+        assert_eq!(c.hitsounds().placements()[0].moment.0, 0, "on the circle");
+        let version = c.history.version();
+        assert!(c.place_sound_set(1000.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).is_none(), "a second placement of the set at one time");
+        assert_eq!(c.history.version(), version, "no undo step");
+    }
+
+    {
+        let mut c = composer();
+        c.place_sound_set(1250.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).unwrap();
+        c.remove_selected();
+        let id = c.place_sound_set(1250.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).expect("placed again");
+        assert_eq!(c.hitsounds().placements().iter().map(|p| p.id).collect::<Vec<_>>(), [id], "the dead placement is replaced");
+    }
+
+    {
+        let mut c = composer();
+        let id = c.place_sound_set(1000.0, "set", "d1", 100, &set_hits(), SetHitnormal::ReplaceWithSet, 5.0).unwrap();
+        assert_eq!(c.selected_placement(), Some(id), "placing selects its hits");
+        c.selected.replace(Vec::new());
+        assert_eq!(c.selected_placement(), None, "nothing selected, so no placed set");
+    }
 }
 
 fn hitnormals(c: &Composer, moment: usize) -> Vec<(String, i32)> {
@@ -58,7 +73,7 @@ fn hitnormals(c: &Composer, moment: usize) -> Vec<(String, i32)> {
 }
 
 #[test]
-fn d6_a_set_with_a_hitnormal_replaces_the_moments_hitnormal_in_the_same_undo_step() {
+fn a_placed_set_changes_the_hitnormal_but_never_one_that_another_set_placed() {
     let mut c = composer();
     let before = hitnormals(&c, 0);
     assert_eq!(before.len(), 1, "the circle's own hitnormal");
@@ -70,42 +85,31 @@ fn d6_a_set_with_a_hitnormal_replaces_the_moments_hitnormal_in_the_same_undo_ste
     c.undo();
     assert_eq!(hitnormals(&c, 0), before);
     assert!(c.hitsounds().placements().is_empty());
-}
 
-#[test]
-fn d6b_an_additions_only_set_moves_the_moments_hitnormal_to_the_sets_index_at_its_volume() {
-    let mut c = composer();
-    let volume = hitnormals(&c, 0)[0].1;
-    let clap = vec![("m0".to_string(), read_sample_file_name("drum-hitclap2.wav").unwrap(), 60)];
-    let moved = read_sample_file_name("normal-hitnormal2.wav").unwrap();
-    c.place_sound_set(1000.0, "set", "d1", 100, &clap, SetHitnormal::Reindex(moved.clone()), 5.0).unwrap();
-    let m = &c.hitsounds().moments()[0];
-    assert_eq!(hitnormals(&c, 0).len(), 1);
-    assert_eq!(m.hit_volume(&moved), volume);
-    assert!(c.lanes.contains(&moved));
-    c.undo();
-    assert!(!c.hitsounds().moments()[0].has_hit(&moved), "one undo step");
-}
+    {
+        let mut c = composer();
+        let volume = hitnormals(&c, 0)[0].1;
+        let clap = vec![("m0".to_string(), read_sample_file_name("drum-hitclap2.wav").unwrap(), 60)];
+        let moved = read_sample_file_name("normal-hitnormal2.wav").unwrap();
+        c.place_sound_set(1000.0, "set", "d1", 100, &clap, SetHitnormal::Reindex(moved.clone()), 5.0).unwrap();
+        let m = &c.hitsounds().moments()[0];
+        assert_eq!(hitnormals(&c, 0).len(), 1, "a set without a hitnormal moves the one that is there");
+        assert_eq!(m.hit_volume(&moved), volume, "a set without a hitnormal moves the one that is there");
+        assert!(c.lanes.contains(&moved), "a set without a hitnormal moves the one that is there");
+        c.undo();
+        assert!(!c.hitsounds().moments()[0].has_hit(&moved), "one undo step");
+    }
 
-#[test]
-fn a_hitnormal_another_placement_added_stays_when_a_second_set_takes_the_moment() {
-    let mut c = composer();
-    c.place_sound_set(1000.0, "first", "d1", 100, &set_hits(), SetHitnormal::ReplaceWithSet, 5.0).unwrap();
-    let soft = vec![("s0".to_string(), read_sample_file_name("soft-hitnormal3.wav").unwrap(), 60)];
-    c.place_sound_set(1000.0, "second", "d1", 100, &soft, SetHitnormal::ReplaceWithSet, 5.0).unwrap();
-    assert!(c.hitsounds().moments()[0].has_hit(&set_hits()[0].1), "the first set keeps its hitnormal");
-    let clap_only = vec![("c0".to_string(), read_sample_file_name("normal-hitclap4.wav").unwrap(), 60)];
-    c.place_sound_set(1000.0, "third", "d1", 100, &clap_only, SetHitnormal::Reindex(read_sample_file_name("normal-hitnormal4.wav").unwrap()), 5.0).unwrap();
-    assert!(c.hitsounds().moments()[0].has_hit(&set_hits()[0].1) && c.hitsounds().moments()[0].has_hit(&soft[0].1), "placed hitnormals are never moved");
-}
-
-#[test]
-fn a_placement_whose_hits_were_all_deleted_no_longer_blocks_placing_the_set_again() {
-    let mut c = composer();
-    c.place_sound_set(1250.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).unwrap();
-    c.remove_selected();
-    let id = c.place_sound_set(1250.0, "set", "d1", 100, &set_hits(), SetHitnormal::Keep, 5.0).expect("placed again");
-    assert_eq!(c.hitsounds().placements().iter().map(|p| p.id).collect::<Vec<_>>(), [id], "the dead placement is replaced");
+    {
+        let mut c = composer();
+        c.place_sound_set(1000.0, "first", "d1", 100, &set_hits(), SetHitnormal::ReplaceWithSet, 5.0).unwrap();
+        let soft = vec![("s0".to_string(), read_sample_file_name("soft-hitnormal3.wav").unwrap(), 60)];
+        c.place_sound_set(1000.0, "second", "d1", 100, &soft, SetHitnormal::ReplaceWithSet, 5.0).unwrap();
+        assert!(c.hitsounds().moments()[0].has_hit(&set_hits()[0].1), "the first set keeps its hitnormal");
+        let clap_only = vec![("c0".to_string(), read_sample_file_name("normal-hitclap4.wav").unwrap(), 60)];
+        c.place_sound_set(1000.0, "third", "d1", 100, &clap_only, SetHitnormal::Reindex(read_sample_file_name("normal-hitnormal4.wav").unwrap()), 5.0).unwrap();
+        assert!(c.hitsounds().moments()[0].has_hit(&set_hits()[0].1) && c.hitsounds().moments()[0].has_hit(&soft[0].1), "placed hitnormals are never moved");
+    }
 }
 
 // ---------------------------------------------------------------- step 3: update, gain, reset
@@ -149,15 +153,6 @@ fn setting_a_placements_volume_and_resetting_its_edits_are_each_one_undo_step() 
     assert_eq!(c.placement_edits(id), Some((0, 2)));
     c.undo();
     assert_eq!(c.hitsounds().moment(moment).hit_volume(&clap), 90);
-}
-
-#[test]
-fn the_selected_placement_is_the_one_whose_added_hits_are_selected() {
-    let mut c = composer();
-    let id = c.place_sound_set(1000.0, "set", "d1", 100, &set_hits(), SetHitnormal::ReplaceWithSet, 5.0).unwrap();
-    assert_eq!(c.selected_placement(), Some(id), "placing selects its hits");
-    c.selected.replace(Vec::new());
-    assert_eq!(c.selected_placement(), None);
 }
 
 #[test]

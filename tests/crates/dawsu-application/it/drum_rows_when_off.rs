@@ -126,33 +126,21 @@ fn fn_body_violations(file: &str, src: &str, sig: &str) -> Vec<String> {
 }
 
 #[test]
-fn lane_replacement_takes_drum_row_groups_from_its_caller() {
+fn drum_map_setup_works_on_every_drum_row_while_the_drums_view_is_off() {
     let found: Vec<String> = LANE_REPLACEMENT_FNS.iter().flat_map(|(file, sig)| fn_body_violations(file, &read(file), sig)).collect();
     assert!(found.is_empty(), "Lane replacement reads drum rows only from app state:\n{}", found.join("\n"));
-}
 
-#[test]
-fn the_gate_catches_the_r_s1_bug() {
-    let found = fn_body_violations("crates/dawsu-application/src/app_editing.rs", PRE_FIX_LANE_MEMBERS, "fn lane_members(");
-    assert!(found.iter().any(|v| v.contains("`drum_row_groups`")), "the pre-fix lane_members must be flagged: {found:?}");
-}
-
-#[test]
-fn drum_map_setup_reads_drum_rows_even_when_the_drums_view_is_off() {
     let found: Vec<String> = SCANNED.iter().flat_map(|file| violations(file, &read(file))).collect();
     assert!(found.is_empty(), "Drum Map Setup reads drum rows through the Drums view switch:\n{}", found.join("\n"));
-}
 
-#[test]
-fn rows_even_when_off_builds_the_rows_with_the_view_forced_on() {
     let src = read("crates/dawsu-application/src/drum_view/kit.rs");
     let start = src.find("fn rows_even_when_off(").expect("`rows_even_when_off` not found in drum_view/kit.rs: update the gate");
     let body = &src[start..start + src[start..].find("\n    }").expect("function end")];
     assert!(body.contains("build_view_with(app, true, true)"), "rows_even_when_off must build the view with even_when_off = true:\n{body}");
-}
 
-#[test]
-fn the_gate_catches_the_r_i129_s3s4_bug() {
+    // The gate itself finds the two mistakes it was made for.
+    let found = fn_body_violations("crates/dawsu-application/src/app_editing.rs", PRE_FIX_LANE_MEMBERS, "fn lane_members(");
+    assert!(found.iter().any(|v| v.contains("`drum_row_groups`")), "the pre-fix lane_members must be flagged: {found:?}");
     let found = violations("crates/dawsu-application/src/drum_view_presets.rs", PRE_FIX_FIXTURE);
     assert!(found.iter().any(|v| v.contains("`build_view(`")), "the pre-fix row_lanes must be flagged: {found:?}");
 }

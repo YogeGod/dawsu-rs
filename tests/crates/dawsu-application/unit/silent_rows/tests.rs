@@ -161,16 +161,7 @@ fn save(app: &mut Application) {
 }
 
 #[test]
-fn until_a_drum_is_picked_every_hit_counts_and_the_session_is_the_old_one() {
-    let desk = Desk::new("silent-rows-none");
-    assert_eq!(desk.picked(), None);
-    assert!(!desk.app.is_dirty() && !desk.shown().selected && desk.on().is_empty());
-    assert_eq!(desk.version(), 1);
-    assert!(!std::fs::read_to_string(desk.session_file()).unwrap().contains("silent_rows"));
-}
-
-#[test]
-fn a_picked_drum_is_its_lane_and_never_the_one_on_the_same_note() {
+fn a_pick_takes_every_drum_on_its_lane_and_no_other_on_its_note() {
     let mut desk = Desk::new("silent-rows-pick");
     desk.app.set_silent_by_drum(&desk.drums, true).unwrap();
     assert_eq!(desk.picked(), lanes(&[]), "none is not every hit");
@@ -183,6 +174,21 @@ fn a_picked_drum_is_its_lane_and_never_the_one_on_the_same_note() {
     assert_eq!((desk.picked(), desk.on()), (None, vec!["Snare".to_owned()]), "every hit again, and the picks wait");
     desk.app.set_silent_by_drum(&desk.drums, true).unwrap();
     assert_eq!(desk.picked(), lanes(&["drum-hitclap5"]));
+
+    // Two drums on one lane are on or off together.
+    let mut desk = Desk::new("silent-rows-alias");
+    desk.pick("Hat again", true);
+    assert_eq!(desk.on(), ["Hat", "Hat again"]);
+    assert_eq!(desk.shown().drums[3].shares_with, ["Hat again"]);
+    desk.pick("Hat", false);
+    assert_eq!((desk.on(), desk.picked()), (vec![], lanes(&[])));
+
+    // Put on the lane of a picked drum later: it is that sound, so it shows as picked.
+    desk.pick("Snare", true);
+    desk.act(DrumMapAction::AssignRow { row_index: 6, lane_key: Some("BeatmapFile|drum-hitclap5.wav".into()) });
+    assert_eq!(desk.on(), ["Snare", "Crash"]);
+    desk.pick("Crash", false);
+    assert!(desk.on().is_empty());
 }
 
 #[test]
@@ -201,10 +207,8 @@ fn kick_snare_and_toms_takes_every_sound_of_them_and_each_can_go_again() {
     let shown = desk.shown();
     assert!(shown.drums[0].is_hitnormal && !shown.drums[1].is_hitnormal);
     assert_eq!(shown.drums[6].sound, None, "a drum without a hitsound can be picked, too");
-}
 
-#[test]
-fn kick_snare_and_toms_selects_only_those_drums_even_after_a_manual_pick() {
+    // After a pick by hand it selects only those drums.
     let mut desk = Desk::new("silent-rows-shortcut");
     desk.pick("Hat", true);
     desk.app.pick_silent_kick_snare_toms(&desk.drums).unwrap();
@@ -213,23 +217,6 @@ fn kick_snare_and_toms_selects_only_those_drums_even_after_a_manual_pick() {
     desk.save();
     desk.reopen();
     assert_eq!(desk.on(), ["Kick", "Snare", "Floor Tom"]);
-}
-
-#[test]
-fn drums_on_one_lane_are_on_or_off_together() {
-    let mut desk = Desk::new("silent-rows-alias");
-    desk.pick("Hat again", true);
-    assert_eq!(desk.on(), ["Hat", "Hat again"]);
-    assert_eq!(desk.shown().drums[3].shares_with, ["Hat again"]);
-    desk.pick("Hat", false);
-    assert_eq!((desk.on(), desk.picked()), (vec![], lanes(&[])));
-
-    // Put on the lane of a picked drum later: it is that sound, so it shows as picked.
-    desk.pick("Snare", true);
-    desk.act(DrumMapAction::AssignRow { row_index: 6, lane_key: Some("BeatmapFile|drum-hitclap5.wav".into()) });
-    assert_eq!(desk.on(), ["Snare", "Crash"]);
-    desk.pick("Crash", false);
-    assert!(desk.on().is_empty());
 }
 
 #[test]
@@ -331,19 +318,7 @@ fn a_save_that_runs_holds_the_picks_and_clears_only_its_own() {
 }
 
 #[test]
-fn a_pick_that_cannot_be_kept_is_refused() {
-    let mut desk = Desk::new("silent-rows-refused");
-    desk.pick("Snare", true);
-    let mut other = std::fs::read(desk.session_file()).unwrap();
-    other.push(b'\n');
-    std::fs::write(desk.session_file(), &other).unwrap();
-    assert!(desk.try_pick("Hat", true).unwrap_err().contains("changed on disk"));
-    assert_eq!(desk.on(), ["Snare"]);
-    assert_eq!(std::fs::read(desk.session_file()).unwrap(), other);
-}
-
-#[test]
-fn renamed_moved_and_reassigned_drums_keep_their_pick() {
+fn picks_follow_their_drum_when_the_drum_map_changes() {
     let mut desk = Desk::new("silent-rows-edits");
     desk.pick("Snare", true);
     desk.save();
@@ -356,10 +331,8 @@ fn renamed_moved_and_reassigned_drums_keep_their_pick() {
     assert!(desk.app.is_dirty(), "the next Save writes other hits alone");
     desk.reopen();
     assert!(desk.on().contains(&"Backbeat".to_owned()));
-}
 
-#[test]
-fn a_removed_or_unassigned_drum_keeps_its_pick_for_when_it_comes_back() {
+    // A removed or unassigned drum keeps its pick for when it comes back.
     let mut desk = Desk::new("silent-rows-gone");
     desk.pick("Snare", true);
     let before = kit_of(KIT, &ROWS);
@@ -372,11 +345,8 @@ fn a_removed_or_unassigned_drum_keeps_its_pick_for_when_it_comes_back() {
     desk.reopen();
     desk.load(before);
     assert_eq!(desk.on(), ["Snare"]);
-}
 
-/// Auto-detect calls its rows 1, 2, 3 again each time, in the same drum map id.
-#[test]
-fn an_id_that_now_means_another_drum_is_not_picked() {
+    // Auto-detect calls its rows 1, 2, 3 again each time, in the same drum map id.
     let mut desk = Desk::new("silent-rows-ids");
     desk.pick("Snare", true);
     let mut shifted = ROWS.to_vec();
@@ -413,7 +383,14 @@ fn each_drum_map_has_its_own_picks() {
 }
 
 #[test]
-fn an_older_build_refuses_the_session_and_an_unknown_one_stays_as_it_is() {
+fn an_older_build_refuses_only_a_session_with_picks_and_an_unknown_one_stays_as_it_is() {
+    // Until a drum is picked, every hit counts and the session is the old one.
+    let desk = Desk::new("silent-rows-none");
+    assert_eq!(desk.picked(), None);
+    assert!(!desk.app.is_dirty() && !desk.shown().selected && desk.on().is_empty());
+    assert_eq!(desk.version(), 1);
+    assert!(!std::fs::read_to_string(desk.session_file()).unwrap().contains("silent_rows"));
+
     let mut desk = Desk::new("silent-rows-version");
     desk.pick("Snare", true);
     assert_eq!(desk.version(), 3, "1 and 2 are what older builds read");
@@ -476,7 +453,17 @@ fn a_project_file_takes_the_picks_along_and_a_pick_is_unsaved_work_in_it() {
 }
 
 #[test]
-fn picks_wait_for_a_kit_when_the_difficulty_has_none_saved() {
+fn picks_that_cannot_be_kept_are_refused_and_picks_wait_for_a_kit() {
+    let mut desk = Desk::new("silent-rows-refused");
+    desk.pick("Snare", true);
+    let mut other = std::fs::read(desk.session_file()).unwrap();
+    other.push(b'\n');
+    std::fs::write(desk.session_file(), &other).unwrap();
+    assert!(desk.try_pick("Hat", true).unwrap_err().contains("changed on disk"));
+    assert_eq!(desk.on(), ["Snare"]);
+    assert_eq!(std::fs::read(desk.session_file()).unwrap(), other);
+
+    // The difficulty has no kit saved.
     let mut desk = Desk::new("silent-rows-no-kit");
     desk.app.set_saved_drum_map(None, None);
     desk.drums.per_diff.clear();

@@ -184,7 +184,7 @@ fn lazy_checkpoint_write_is_byte_identical_to_eager_checkpoint_data() {
 }
 
 #[test]
-fn autosave_is_due_only_after_the_configured_non_zero_interval() {
+fn autosave_writes_at_the_chosen_interval_and_never_when_it_is_off() {
     let start = std::time::Instant::now();
     let after = |secs: u64| start + std::time::Duration::from_secs(secs);
     assert!(autosave_due(None, start, 30), "the first write after a quiet period is due at once");
@@ -196,10 +196,8 @@ fn autosave_is_due_only_after_the_configured_non_zero_interval() {
     }
     // A clock that reads earlier than the last write is never due.
     assert!(!autosave_due(Some(after(5)), start, 15));
-}
 
-#[test]
-fn autosave_interval_normalizes_to_the_nearest_choice_and_keeps_off() {
+    // An interval from the preferences file becomes the nearest choice.
     let cases = [
         (0, 0),
         (1, 15),

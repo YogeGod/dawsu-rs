@@ -140,10 +140,18 @@ fn curves_load_once_per_folder_change_not_per_frame() {
     let mut s = set("vc-load-once", THREE);
     let gates = s.app.volume_curve_gates();
     assert_eq!(gates.loads.load(SeqCst), 1);
+    assert_eq!(s.app.volume_curves().load_state(), CurveLoad::Ready);
+    assert!(s.app.volume_curves().curves().is_empty());
+    assert!(s.app.volume_curves().status().is_none());
+    let threads = gates.threads.lock().unwrap().clone();
+    let loads: Vec<_> = threads.iter().filter(|(w, _)| *w == "load").collect();
+    assert_eq!(loads.len(), 1);
+    assert_ne!(loads[0].1, std::thread::current().id());
     for _ in 0..50 {
         s.app.request_mapset_overview(true, None);
         s.app.poll();
     }
+    assert!(!s.curves_path().exists(), "loading writes nothing");
     // Another difficulty of the same folder: no reload.
     let easy = s.path("Easy");
     open_map(&mut s.app, &easy);
@@ -157,15 +165,6 @@ fn curves_load_once_per_folder_change_not_per_frame() {
         s.app.request_mapset_overview(true, None);
     }
     assert_eq!(gates.loads.load(SeqCst), 2, "a folder change reads once more");
-}
-
-#[test]
-fn curves_load_off_the_ui_thread() {
-    let s = set("vc-load-thread", THREE);
-    let threads = s.app.volume_curve_gates().threads.lock().unwrap().clone();
-    let loads: Vec<_> = threads.iter().filter(|(w, _)| *w == "load").collect();
-    assert_eq!(loads.len(), 1);
-    assert_ne!(loads[0].1, std::thread::current().id());
 }
 
 #[test]
@@ -193,42 +192,17 @@ fn edits_refused_until_loaded() {
 }
 
 #[test]
-fn edit_bumps_view_revision() {
-    let mut s = set("vc-view-revision", THREE);
-    let before = s.app.view_state_token();
-    assert!(s.app.volume_curve_edit(&s.path("Hard"), add(1000, 50)));
-    assert_ne!(s.app.view_state_token(), before);
-    let before = s.app.view_state_token();
-    assert!(s.app.volume_curve_undo());
-    assert_ne!(s.app.view_state_token(), before);
-}
-
-#[test]
-fn curve_edit_returns_before_persist_completes() {
-    let mut s = set("vc-edit-returns", THREE);
-    let gates = s.app.volume_curve_gates();
-    gates.write_permits.store(0, SeqCst);
-    assert!(s.app.volume_curve_edit(&s.path("Hard"), add(1000, 50)));
-    assert_eq!(points(&s.app, "Hard"), vec![(1000, 50)], "memory changes at once");
-    poll_until(&mut s.app, "the write to start", |a| a.volume_curve_gates().writes_held.load(SeqCst) == 1);
-    assert!(s.app.volume_curves().is_writing());
-    assert!(!s.curves_path().exists(), "the write is held: nothing on disk yet");
-    assert_eq!(gates.writes_done.load(SeqCst), 0);
-    gates.write_permits.store(usize::MAX, SeqCst);
-    settle_writes(&mut s.app);
-    assert_eq!(file_curves(&s.curves_path())[&diff_name("Hard").to_lowercase()].points.len(), 1);
-    let writes: Vec<_> = gates.threads.lock().unwrap().iter().filter(|(w, _)| *w == "write").map(|(_, t)| *t).collect();
-    assert!(!writes.is_empty() && writes.iter().all(|t| *t != std::thread::current().id()));
-}
-
-#[test]
-fn edits_during_inflight_write_are_coalesced_into_one_more_write() {
+fn edits_show_at_once_while_a_slow_disk_writes_and_the_latest_ones_reach_the_file() {
     let mut s = set("vc-coalesce", THREE);
     let gates = s.app.volume_curve_gates();
     gates.write_permits.store(0, SeqCst);
     let hard = s.path("Hard");
     assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
+    assert_eq!(points(&s.app, "Hard"), vec![(1000, 50)], "memory changes at once");
     poll_until(&mut s.app, "the first write", |a| a.volume_curve_gates().writes_held.load(SeqCst) == 1);
+    assert!(s.app.volume_curves().is_writing());
+    assert!(!s.curves_path().exists(), "the write is held: nothing on disk yet");
+    assert_eq!(gates.writes_done.load(SeqCst), 0);
     for (i, v) in [40, 30, 20].into_iter().enumerate() {
         assert!(s.app.volume_curve_edit(&hard, add(2000 + i as i64, v)));
         for _ in 0..10 {
@@ -245,16 +219,22 @@ fn edits_during_inflight_write_are_coalesced_into_one_more_write() {
     let on_disk = file_curves(&s.curves_path());
     assert_eq!(&on_disk, s.app.volume_curves().curves(), "the latest snapshot wins");
     assert_eq!(on_disk[&diff_name("Hard").to_lowercase()].points.len(), 4);
+    let writes: Vec<_> = gates.threads.lock().unwrap().iter().filter(|(w, _)| *w == "write").map(|(_, t)| *t).collect();
+    assert!(!writes.is_empty() && writes.iter().all(|t| *t != std::thread::current().id()));
 }
 
 #[test]
-fn one_gesture_is_one_undo_step() {
+fn one_undo_takes_back_one_gesture_and_the_last_100_can_be_undone() {
     let mut s = set("vc-one-step", THREE);
     let hard = s.path("Hard");
+    let before = s.app.view_state_token();
     assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
+    assert_ne!(s.app.view_state_token(), before, "the screen is drawn again");
     assert!(s.app.volume_curve_edit(&hard, CurveEdit::Move { from_ms: 1000, to_ms: 1500, volume: 70 }));
     assert_eq!(points(&s.app, "Hard"), vec![(1500, 70)]);
+    let before = s.app.view_state_token();
     assert!(s.app.volume_curve_undo());
+    assert_ne!(s.app.view_state_token(), before, "the screen is drawn again");
     assert_eq!(points(&s.app, "Hard"), vec![(1000, 50)], "one undo reverts the whole drag");
     assert!(s.app.volume_curve_undo());
     assert!(points(&s.app, "Hard").is_empty());
@@ -262,6 +242,16 @@ fn one_gesture_is_one_undo_step() {
     assert!(!s.app.volume_curve_undo());
     assert!(!s.app.volume_curve_edit(&hard, CurveEdit::Remove { time_ms: 1000 }), "an edit that changes nothing is no step");
     assert!(!s.app.volume_curves().can_undo());
+
+    for i in 0..(CURVE_HISTORY_CAP as i64 + 5) {
+        assert!(s.app.volume_curve_edit(&hard, add(i * 10, 50)));
+    }
+    let mut undos = 0;
+    while s.app.volume_curve_undo() {
+        undos += 1;
+    }
+    assert_eq!(undos, 100);
+    assert_eq!(points(&s.app, "Hard").len(), 5, "the 5 oldest steps fell off the history");
 }
 
 #[test]
@@ -293,21 +283,6 @@ fn undo_redo_restore_all_grouped_rows() {
 }
 
 #[test]
-fn history_is_capped_at_100() {
-    let mut s = set("vc-history-cap", THREE);
-    let hard = s.path("Hard");
-    for i in 0..(CURVE_HISTORY_CAP as i64 + 5) {
-        assert!(s.app.volume_curve_edit(&hard, add(i * 10, 50)));
-    }
-    let mut undos = 0;
-    while s.app.volume_curve_undo() {
-        undos += 1;
-    }
-    assert_eq!(undos, 100);
-    assert_eq!(points(&s.app, "Hard").len(), 5, "the 5 oldest steps fell off the history");
-}
-
-#[test]
 fn folder_change_flushes_dirty_curves() {
     let mut s = set("vc-flush", THREE);
     let gates = s.app.volume_curve_gates();
@@ -318,8 +293,11 @@ fn folder_change_flushes_dirty_curves() {
     assert!(s.app.volume_curve_edit(&hard, add(2000, 30)), "dirty while the first write runs");
     let latest = s.app.volume_curves().curves().clone();
     let path = s.curves_path();
+    s.app.set_group_editing(Some(GroupMode::Absolute));
     s.open_other_folder();
-    assert!(s.app.volume_curves().curves().is_empty());
+    let vc = s.app.volume_curves();
+    assert!(vc.curves().is_empty() && !vc.can_undo() && !vc.can_redo() && vc.group().is_none());
+    assert_eq!(vc.load_state(), CurveLoad::Loading);
     gates.write_permits.store(usize::MAX, SeqCst);
     // The file may be mid-replace while polled: a failed read or parse just means "not yet".
     wait_for("the flush", || {
@@ -338,6 +316,7 @@ fn folder_change_flushes_dirty_curves() {
     open_map(&mut s.app, &s.paths[0].clone());
     show_and_load(&mut s.app, 3);
     assert_eq!(s.app.volume_curves().curves(), &latest);
+    assert!(!s.app.volume_curves().can_undo(), "the history does not come back");
 }
 
 /// Closing dawsu! right after another mapset opened waits for the curves of the one before, too.
@@ -384,35 +363,6 @@ fn closing_saves_a_point_that_is_newer_than_the_running_write() {
     assert!(!s.app.volume_curves().is_dirty());
     assert_eq!(file_curves(&s.curves_path()).values().map(|curve| curve.points.len()).sum::<usize>(), 2);
     disk.join().unwrap();
-}
-
-#[test]
-fn folder_change_drops_state_and_history() {
-    let mut s = set("vc-drop", THREE);
-    let hard = s.path("Hard");
-    assert!(s.app.volume_curve_edit(&hard, add(1000, 50)));
-    s.app.set_group_editing(Some(GroupMode::Absolute));
-    settle_writes(&mut s.app);
-    s.open_other_folder();
-    let vc = s.app.volume_curves();
-    assert!(vc.curves().is_empty() && !vc.can_undo() && !vc.can_redo() && vc.group().is_none());
-    assert_eq!(vc.load_state(), CurveLoad::Loading);
-    open_map(&mut s.app, &s.paths[0].clone());
-    show_and_load(&mut s.app, 3);
-    assert_eq!(points(&s.app, "Hard"), vec![(1000, 50)]);
-    assert!(!s.app.volume_curves().can_undo(), "the history does not come back");
-}
-
-#[test]
-fn missing_file_gives_empty_curves() {
-    let mut s = set("vc-missing", THREE);
-    assert_eq!(s.app.volume_curves().load_state(), CurveLoad::Ready);
-    assert!(s.app.volume_curves().curves().is_empty());
-    assert!(s.app.volume_curves().status().is_none());
-    for _ in 0..20 {
-        s.app.poll();
-    }
-    assert!(!s.curves_path().exists(), "loading writes nothing");
 }
 
 #[test]

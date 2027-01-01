@@ -39,6 +39,12 @@ fn a_library_set_file_is_read_again_only_when_its_time_or_size_changes() {
     assert_eq!(library_id(&path, &std::fs::metadata(&path).unwrap()).as_deref(), Some(SET_ID));
     std::fs::write(&path, "x").unwrap();
     assert_eq!(library_id(&path, &std::fs::metadata(&path).unwrap()), None, "a changed size reads it again");
+
+    // A drive that gives no time.
+    let error = || Err(std::io::Error::other("no time"));
+    assert!(stamp_of(error(), 10).is_some(), "a stamp the index can match");
+    assert_eq!(stamp_of(error(), 10), stamp_of(error(), 10));
+    assert_ne!(stamp_of(error(), 10), stamp_of(Ok(std::time::UNIX_EPOCH), 10));
 }
 
 #[test]
@@ -53,14 +59,6 @@ fn a_library_file_name_is_the_old_apps_label_and_id() {
     let other = "1c0ffee0-0000-4000-8000-000000000002";
     assert_eq!(set_file_name(&long_a, id), format!("{}-{id}.dawsuset", "x".repeat(80)), "cut to 80 characters");
     assert_ne!(set_file_name(&long_a, id), set_file_name(&long_b, other), "two sets sharing the first 80 characters get their own files");
-}
-
-#[test]
-fn a_file_with_no_modified_time_has_a_stamp_so_it_is_not_read_again_and_again() {
-    let error = || Err(std::io::Error::other("no time"));
-    assert!(stamp_of(error(), 10).is_some(), "a stamp the index can match");
-    assert_eq!(stamp_of(error(), 10), stamp_of(error(), 10));
-    assert_ne!(stamp_of(error(), 10), stamp_of(Ok(std::time::UNIX_EPOCH), 10));
 }
 
 #[test]

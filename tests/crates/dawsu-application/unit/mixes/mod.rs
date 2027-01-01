@@ -61,7 +61,7 @@ fn a_mix_never_takes_a_pending_only_index_or_name() {
 }
 
 #[test]
-fn a_rollback_keeps_the_ledger_entry_of_a_file_it_could_not_remove() {
+fn a_rollback_keeps_the_ledger_entry_of_a_file_that_stays_or_was_there_before() {
     let scratch = dawsu_test_support::Scratch::new("mix-rollback-locked");
     let root = scratch.path("mapset");
     fs::create_dir(&root).unwrap();
@@ -97,10 +97,7 @@ fn a_rollback_keeps_the_ledger_entry_of_a_file_it_could_not_remove() {
     assert!(!staged[1].path.exists(), "the other goes");
     let names: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| entry.name).collect();
     assert_eq!(names, ["dawsu-mix-a-1.wav"]);
-}
 
-#[test]
-fn a_rollback_keeps_an_entry_the_ledger_had_before_the_publish() {
     let scratch = dawsu_test_support::Scratch::new("mix-rollback-earlier-entry");
     let root = scratch.path("mapset");
     fs::create_dir(&root).unwrap();
@@ -253,30 +250,24 @@ fn staged_names(staged: &[StagedMix]) -> Vec<String> {
 
 #[test]
 #[allow(clippy::disallowed_methods)]
-fn pair_samples_export_of_a_clap_only_moment_writes_a_blank_and_clap() {
-    let scratch = dawsu_test_support::Scratch::new("pair-clap-only");
+fn claps_without_a_hitnormal_get_a_blank_and_never_a_number_with_a_hitnormal_file() {
     let claps = [(clap(SampleSet::Soft, 3), 50), (clap(SampleSet::Drum, 4), 40)];
-    let (file, staged) = pair_export(&scratch, &[("soft-hitclap3.wav", tiny_wav(4096)), ("drum-hitclap4.wav", tiny_wav(8192))], &claps, &[]);
+    let inputs = [("soft-hitclap3.wav", tiny_wav(4096)), ("drum-hitclap4.wav", tiny_wav(8192))];
+    let first = dawsu_test_support::Scratch::new("pair-clap-render");
+    let (file, staged) = pair_export(&first, &inputs, &claps, &[]);
     let names = staged_names(&staged);
     assert_eq!(names.len(), 2, "{names:?}");
     assert!(names[1].ends_with("-hitclap2.wav"), "{names:?}");
     assert_eq!(names[0], "normal-hitnormal2.wav");
     assert_eq!(staged[0].wav, crate::STANDARD_SILENT_WAV);
     assert_eq!(file.hit_objects()[0].hit_sample().unwrap().index, 2);
-    let hitnormal_at_2 = dawsu_osu_format::list_folder(&scratch.path("")).unwrap().iter().any(|name| name.ends_with("-hitnormal2.wav"));
+    let hitnormal_at_2 = dawsu_osu_format::list_folder(&first.path("")).unwrap().iter().any(|name| name.ends_with("-hitnormal2.wav"));
     assert!(!hitnormal_at_2);
     let objects = file.hit_objects();
     let sample = objects[0].hit_sample().unwrap();
     assert!(matches!(sample.normal_set, 0 | 1), "{sample:?}");
-}
 
-/// A previous blank replaced with a real hitnormal must not be reused.
-#[test]
-fn pair_samples_export_skips_an_index_with_a_hitnormal_file() {
-    let claps = [(clap(SampleSet::Soft, 3), 50), (clap(SampleSet::Drum, 4), 40)];
-    let inputs = [("soft-hitclap3.wav", tiny_wav(4096)), ("drum-hitclap4.wav", tiny_wav(8192))];
-    let first = dawsu_test_support::Scratch::new("pair-clap-render");
-    let (_, staged) = pair_export(&first, &inputs, &claps, &[]);
+    // The next export reuses it.
     let previous = staged_names(&staged);
     let mut files = inputs.to_vec();
     files.extend(previous.iter().zip(&staged).map(|(name, mix)| (name.as_str(), mix.wav.clone())));
@@ -286,6 +277,7 @@ fn pair_samples_export_skips_an_index_with_a_hitnormal_file() {
     assert_eq!(file.hit_objects()[0].hit_sample().unwrap().index, 2, "the earlier clap is reused");
     assert!(staged[0].reuse);
 
+    // A previous blank replaced with a real hitnormal must not be reused.
     files[inputs.len()].1 = tiny_wav(1024);
     let blocked = dawsu_test_support::Scratch::new("pair-clap-hitnormal");
     let (file, staged) = pair_export(&blocked, &files, &claps, &previous);

@@ -9,7 +9,7 @@ fn hit(rate: u32, lead: usize, duration: usize, hz: f32, gain: f32) -> AudioClip
     AudioClip { samples, sample_rate: rate, channels: 1 }
 }
 #[test]
-fn attack_match_aligns_levels_rates_and_ignores_padding() {
+fn a_hit_matches_at_any_level_and_rate_and_silence_matches_nothing() {
     let reference = measure(&hit(48000, 0, 215, 440., 0.2), 25).unwrap();
     let short = measure(&hit(44100, 41, 90, 440., 0.8), 25).unwrap();
     let wrong = measure(&hit(48000, 0, 90, 3100., 0.2), 25).unwrap();
@@ -19,9 +19,7 @@ fn attack_match_aligns_levels_rates_and_ignores_padding() {
     assert!(short.wave.peaks[0] == 0. && short.wave.peaks[40] > 0.9);
     assert!(reference.similarity(&short) > 0.95);
     assert!(reference.similarity(&wrong) < 0.5);
-}
-#[test]
-fn attack_match_silence_repeat_and_isolated_spike() {
+
     assert!(measure(&hit(48000, 0, 90, 440., 0.0009), 25).is_none());
     let mut clip = hit(48000, 0, 90, 440., 0.8);
     clip.samples[9600..10080].fill(0.003);

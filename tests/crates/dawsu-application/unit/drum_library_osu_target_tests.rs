@@ -28,22 +28,6 @@ fn row(id: &str, name: &str, lane: Option<&str>) -> DrumRow {
     }
 }
 
-#[test]
-fn missing_numbered_sample_never_binds_to_a_longer_index_or_skin() {
-    use dawsu_hitsounding::{Lane, LaneSource};
-    let scratch = Scratch::new("missing-ghost");
-    let mut kit = super::DrumMapLibrary::default().create_new(&scratch.path("data"), &Default::default()).unwrap();
-    let key = "BeatmapFile|drum-hitnormal3.wav";
-    kit.rows[0].lane = Some(key.into());
-    let lane = |index, source| Lane { identity: super::drum_osu_target(SampleSet::Drum, Hitsound::Normal, index), source };
-    let lanes = [lane(36, LaneSource::File("drum-hitnormal36.wav".into())), lane(25, LaneSource::File("drum-hitnormal25.wav".into()))];
-    super::bind_preset_lanes(&mut kit, &lanes);
-    assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
-    super::bind_preset_lanes(&mut kit, &[lane(3, LaneSource::Skin)]);
-    assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
-    assert_eq!(dawsu_hitsounding::drums::lane_for_key(key, &lanes), None);
-}
-
 fn drum_hitnormal() -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) }
 }
@@ -51,7 +35,8 @@ fn drum_hitnormal() -> SampleIdentity {
 /// Owner 2026-12-08 (R-DRUM-DEFAULTS-FOLLOWUP 1): "+ New Map" starter rows take the drum sound
 /// defaults, the dawsu! table and the user's changes, and the saved file has them too.
 #[test]
-fn new_map_starter_rows_use_the_drum_sound_defaults() {
+fn a_new_drum_map_takes_the_mappers_default_sounds_and_a_missing_file_stays_on_its_row() {
+    use dawsu_hitsounding::{Lane, LaneSource};
     let scratch = Scratch::new("drum-defaults-new-map");
     let lanes = |map: &dawsu_hitsounding::drums::DrumMap| map.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
     let mut library = super::DrumMapLibrary::default();
@@ -62,6 +47,18 @@ fn new_map_starter_rows_use_the_drum_sound_defaults() {
     assert_eq!(lanes(&map)[0], "Skin|normal-hitnormal", "the user's Kick default");
     let saved = std::fs::read_to_string(scratch.path("data").join("drum-maps").join(format!("{}.dawsudrum", map.id))).unwrap();
     assert_eq!(lanes(&dawsu_hitsounding::drums::read_dawsudrum(&saved).unwrap())[0], "Skin|normal-hitnormal");
+
+    // drum-hitnormal3.wav is missing: the row never takes file 36, file 25 or the skin sound instead.
+    let mut kit = library.create_new(&scratch.path("data"), &Default::default()).unwrap();
+    let key = "BeatmapFile|drum-hitnormal3.wav";
+    kit.rows[0].lane = Some(key.into());
+    let lane = |index, source| Lane { identity: super::drum_osu_target(SampleSet::Drum, Hitsound::Normal, index), source };
+    let lanes = [lane(36, LaneSource::File("drum-hitnormal36.wav".into())), lane(25, LaneSource::File("drum-hitnormal25.wav".into()))];
+    super::bind_preset_lanes(&mut kit, &lanes);
+    assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
+    super::bind_preset_lanes(&mut kit, &[lane(3, LaneSource::Skin)]);
+    assert_eq!(kit.rows[0].lane.as_deref(), Some(key));
+    assert_eq!(dawsu_hitsounding::drums::lane_for_key(key, &lanes), None);
 }
 
 fn wave(frames: u16) -> Vec<u8> {
@@ -105,7 +102,7 @@ fn drum_hitnormal_row(app: &Application) -> usize {
 }
 
 #[test]
-fn a_kick_note_with_the_drum_vst_live_lands_on_drum_hitnormal() {
+fn a_kick_drawn_with_a_drum_plug_in_is_a_drum_hitnormal_and_plays_as_one_with_skin_sounds_only() {
     let scratch = Scratch::new("drum-osu-target-kick");
     let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
     let offered = drums.build_view(&app, true).unwrap().drum_view.lanes;
@@ -128,14 +125,7 @@ fn a_kick_note_with_the_drum_vst_live_lands_on_drum_hitnormal() {
     assert!(!moment.hits().any(|l| matches!(l, SampleIdentity::File(f) if f.starts_with("vst-drum-"))), "not on a VST kit lane");
     // The drum view still plays it on the VST3 (goal 4).
     assert_eq!(app.drum_vst().unwrap().routed_note_for(&drum_hitnormal()), Some(24));
-}
 
-#[test]
-fn skin_sounds_only_plays_the_kick_note_as_the_skin_drum_hitnormal() {
-    let scratch = Scratch::new("drum-osu-target-skin");
-    let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
-    pick_drum_hitnormal(&mut app, &mut drums, &hs, kick);
-    app.paint_hits_on_lane(drum_hitnormal_row(&app), 1000.0, 1000.0);
     let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
     assert!(midi.iter().any(|c| c.note == 24), "skin sounds only off: the VST3 plays the kick");
     assert!(!sounds.iter().any(|s| (s.at_ms - 1000.0).abs() < 1.0 && s.clip.samples.len() == 700));
@@ -191,22 +181,6 @@ fn rebuild_from_instrument_takes_the_users_kick_default() {
     assert_eq!(row_lane(&drums, &app, "Snare").as_deref(), Some("Skin|soft-hitclap"), "other rows keep the owner's table");
 }
 
-#[test]
-fn changed_default_never_retargets_occupied_or_manually_confirmed_rows() {
-    for occupied in [true, false] {
-        let scratch = Scratch::new("rebuild-keep-kick");
-        let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
-        if occupied {
-            note(&mut app, &drum_hitnormal(), 1000.);
-        } else {
-            drums.assign_row(&app, &hs, kick, Some("Skin|drum-hitnormal")).unwrap();
-        }
-        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
-        drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
-        assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|drum-hitnormal"));
-    }
-}
-
 /// Puts one note on `lane` at `ms`.
 fn note(app: &mut Application, lane: &SampleIdentity, ms: f64) {
     let doc = app.doc_session.document.as_mut().unwrap();
@@ -226,7 +200,7 @@ fn lanes_at(app: &Application, ms: f64) -> Vec<SampleIdentity> {
 /// chose; Replace on overwrites it and moves its notes in one Undo step. Two rows that swap
 /// hitsounds keep their own notes.
 #[test]
-fn apply_keeps_a_chosen_row_unless_replace_is_on_and_notes_move_with_rows() {
+fn new_drum_defaults_keep_rows_the_mapper_chose_or_used_and_replace_moves_their_notes() {
     let scratch = Scratch::new("drum-defaults-apply");
     let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
     let snare = drums.build_view(&app, true).unwrap().drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case("snare")).unwrap().index;
@@ -253,6 +227,20 @@ fn apply_keeps_a_chosen_row_unless_replace_is_on_and_notes_move_with_rows() {
     assert_eq!(app.document().unwrap().composer.history.position(), before + 1, "one Undo step");
     assert!(app.doc_session.document.as_mut().unwrap().composer.history.undo());
     assert_eq!(lanes_at(&app, 1000.0), [clap], "Undo puts the notes back");
+
+    // Rebuild from instrument keeps a Kick that has notes or that the mapper picked.
+    for occupied in [true, false] {
+        let scratch = Scratch::new("rebuild-keep-kick");
+        let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
+        if occupied {
+            note(&mut app, &drum_hitnormal(), 1000.);
+        } else {
+            drums.assign_row(&app, &hs, kick, Some("Skin|drum-hitnormal")).unwrap();
+        }
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+        assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|drum-hitnormal"));
+    }
 }
 
 /// R-DRUM-DEFAULTS-SETUP acceptance 2 on a saved drum map: the file is written (with a backup),

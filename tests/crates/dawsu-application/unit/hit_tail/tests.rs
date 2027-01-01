@@ -28,7 +28,7 @@ fn start(app: &mut Application) -> String {
 }
 
 #[test]
-fn mapper_03_cancel_staged_and_reject_changed_source() {
+fn mapper_03_a_cancelled_or_outdated_cut_changes_nothing() {
     let (_scratch, mut app, path) = open_test_map("cut-cancel");
     let name = start(&mut app);
     app.render_hit_tail(true).unwrap();
@@ -42,10 +42,7 @@ fn mapper_03_cancel_staged_and_reject_changed_source() {
     assert!(finish(&mut app).is_err());
     assert_eq!(app.document().unwrap().composer.history.position(), 0);
     assert!(app.document().unwrap().pending.get(&name).is_none());
-}
 
-#[test]
-fn mapper_03_reject_reserved_sibling_and_stale_selection() {
     let (_scratch, mut app, path) = open_test_map("cut-reservation");
     let name = start(&mut app);
     let sibling = path.with_file_name("new.osu");
@@ -142,22 +139,6 @@ fn mapper_03b_orphan_can_be_cleared_without_a_selection_and_undo_restores_it() {
 }
 
 #[test]
-fn mapper_03b_cancel_or_change_history_drops_queued_result() {
-    let (_scratch, mut app, _path) = open_test_map("rule-stale");
-    let source = "normal-hitclap.wav";
-    app.open_cutoff_rules(Some(source.into())).unwrap();
-    app.cancel_cutoff_rules();
-    app.poll_cutoff_rules().unwrap();
-    assert!(app.cutoff_draft().is_none());
-    app.open_cutoff_rules(Some(source.into())).unwrap();
-    let rule = dawsu_hitsounding::choke::Rule { digest: "b".repeat(64), triggers: [SampleIdentity::File("other.wav".into())].into() };
-    assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules([(source.to_owned(), rule.clone())].into()));
-    assert!(app.poll_cutoff_rules().is_err());
-    assert!(app.cutoff_draft().is_none());
-    assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules()[source], rule);
-}
-
-#[test]
 fn mapper_03b_picker_omits_hidden_outputs_but_preserves_authored_hits_and_saved_rules() {
     let (_scratch, mut app, _path) = open_test_map("rule-output-lane");
     let source = "normal-hitclap.wav";
@@ -218,40 +199,17 @@ fn undo_named_cut(scratch: &dawsu_test_support::Scratch) -> (Application, String
 }
 
 #[test]
-fn review406_named_cut_fader_follows_undo_and_redo() {
-    let scratch = dawsu_test_support::Scratch::new("cut-fader-history");
+fn review406_named_cut_keeps_its_fader_through_undo_and_can_take_its_name_again() {
+    let scratch = dawsu_test_support::Scratch::new("cut-fader-edits");
     let (mut app, name) = undo_named_cut(&scratch);
-    let cut = SampleIdentity::File(name);
+    let source = SampleIdentity::File("hat.wav".into());
+    let cut = SampleIdentity::File(name.clone());
     assert_eq!(app.lane_gain(&cut), 1.0);
     app.go_to_history(1);
     wait(&mut app);
     assert_eq!(app.error(), None);
     assert_eq!(app.lane_gain(&cut), 0.5);
     assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&cut));
-}
-
-#[test]
-fn review406_named_cut_can_reuse_released_name_after_undo() {
-    let scratch = dawsu_test_support::Scratch::new("cut-fader-reuse");
-    let (mut app, name) = undo_named_cut(&scratch);
-    app.open_hit_tail().unwrap();
-    finish(&mut app).unwrap();
-    assert_eq!(app.hit_tail().unwrap().name(), name);
-    app.render_hit_tail(true).unwrap();
-    finish(&mut app).unwrap();
-    assert!(app.document().unwrap().pending.get(&name).is_some());
-    assert_eq!(app.lane_gain(&SampleIdentity::File(name)), 0.5);
-}
-
-#[test]
-fn review406_named_cut_keeps_later_mixer_edits_with_their_lanes() {
-    let scratch = dawsu_test_support::Scratch::new("cut-fader-edits");
-    let (mut app, name) = undo_named_cut(&scratch);
-    let source = SampleIdentity::File("hat.wav".into());
-    let cut = SampleIdentity::File(name.clone());
-    app.go_to_history(1);
-    wait(&mut app);
-    assert_eq!(app.error(), None);
     app.set_lane_gain(cut.clone(), 0.75);
     app.set_lane_gain(source.clone(), 0.25);
     app.go_to_history(0);
@@ -263,6 +221,16 @@ fn review406_named_cut_keeps_later_mixer_edits_with_their_lanes() {
     assert_eq!(app.error(), None);
     assert_eq!(app.lane_gain(&cut), 0.75);
     assert_eq!(app.lane_gain(&source), 0.25);
+
+    let scratch = dawsu_test_support::Scratch::new("cut-fader-reuse");
+    let (mut app, name) = undo_named_cut(&scratch);
+    app.open_hit_tail().unwrap();
+    finish(&mut app).unwrap();
+    assert_eq!(app.hit_tail().unwrap().name(), name);
+    app.render_hit_tail(true).unwrap();
+    finish(&mut app).unwrap();
+    assert!(app.document().unwrap().pending.get(&name).is_some());
+    assert_eq!(app.lane_gain(&SampleIdentity::File(name)), 0.5);
 }
 
 fn open_cutoff_draft(app: &mut Application) {
@@ -276,16 +244,26 @@ fn open_cutoff_draft(app: &mut Application) {
 }
 
 #[test]
-fn review406_cutoff_draft_closes_on_return_to_start() {
+fn mapper_03b_cut_off_rules_close_on_cancel_on_an_edit_and_with_the_map() {
+    let (_scratch, mut app, _path) = open_test_map("rule-stale");
+    let source = "normal-hitclap.wav";
+    app.open_cutoff_rules(Some(source.into())).unwrap();
+    app.cancel_cutoff_rules();
+    app.poll_cutoff_rules().unwrap();
+    assert!(app.cutoff_draft().is_none());
+    app.open_cutoff_rules(Some(source.into())).unwrap();
+    let rule = dawsu_hitsounding::choke::Rule { digest: "b".repeat(64), triggers: [SampleIdentity::File("other.wav".into())].into() };
+    assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules([(source.to_owned(), rule.clone())].into()));
+    assert!(app.poll_cutoff_rules().is_err());
+    assert!(app.cutoff_draft().is_none());
+    assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules()[source], rule);
+
     let (_scratch, mut app, _) = open_test_map("cutoff-close");
     open_cutoff_draft(&mut app);
     app.close_document();
     assert!(app.document().is_none());
     assert!(app.cutoff_draft().is_none());
-}
 
-#[test]
-fn review406_cutoff_draft_closes_on_difficulty_switch() {
     let (_scratch, mut app, path) = open_test_map("cutoff-switch");
     let sibling = path.with_file_name("hard.osu");
     fs::write(&sibling, fs::read_to_string(path).unwrap().replace("Version: Normal", "Version: Hard")).unwrap();

@@ -57,7 +57,7 @@ fn a_sound_set_file_round_trips_and_writing_refuses_what_reading_would() {
 }
 
 #[test]
-fn placing_a_set_plays_each_member_at_its_volume_times_the_gain() {
+fn a_placed_set_plays_each_sound_at_its_own_volume_times_the_gain() {
     let s = set(vec![
         member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 25, b"k"),
         member(2, SetSource::Skin, "soft-hitclap", "soft-hitclap", 80, b"c"),
@@ -65,10 +65,18 @@ fn placing_a_set_plays_each_member_at_its_volume_times_the_gain() {
     assert_eq!(placement_hits(&s, 100), [("BeatmapFile|drum-hitnormal.wav".to_string(), 25), ("Skin|soft-hitclap".to_string(), 80)]);
     assert_eq!(placement_hits(&s, 50).iter().map(|h| h.1).collect::<Vec<_>>(), [12, 40], "12.5 rounds half to even");
     assert_eq!(placement_hits(&s, 200).iter().map(|h| h.1).collect::<Vec<_>>(), [50, 100], "clamped to 100");
+
+    // Never below 5%, and a silent sound stays silent.
+    let s = set(vec![
+        member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 6, b"k"),
+        member(2, SetSource::File, "drum-hitclap.wav", "drum-hitclap", 0, b"c"),
+    ]);
+    assert_eq!(placement_hits(&s, 5).iter().map(|h| h.1).collect::<Vec<_>>(), [5, 0]);
+    assert_eq!(placement_hits(&s, 100).iter().map(|h| h.1).collect::<Vec<_>>(), [6, 0]);
 }
 
 #[test]
-fn a_snapshot_names_each_sample_by_its_role_at_the_lowest_free_index() {
+fn the_copies_of_a_set_get_free_names_in_the_map_folder() {
     let s = set(vec![
         member(1, SetSource::File, "drum-hitnormal.OGG", "drum-hitnormal", 20, b"kick"),
         member(2, SetSource::Skin, "soft-hitclap", "soft-hitclap", 80, b"clap"),
@@ -81,26 +89,8 @@ fn a_snapshot_names_each_sample_by_its_role_at_the_lowest_free_index() {
     assert!(snap.set.members.iter().all(|m| m.lane.source == SetSource::File));
     assert_eq!(snap.set.members[1].lane.name, "soft-hitclap4.wav");
     assert_eq!(snap.set.members[1].original_key, "BeatmapFile|soft-hitclap", "the original key stays");
-}
 
-#[test]
-fn invariant_11_a_set_placed_again_reuses_its_snapshot() {
-    let s = set(vec![member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 20, b"kick")]);
-    let first = snapshot(&s, &[], &[], None, &|_| None);
-    let on_disk = |name: &str| (name == "drum-hitnormal2.wav").then(|| b"kick".to_vec());
-    let again = snapshot(&first.set, &["drum-hitnormal2.wav"], &[], Some(&first.set), &on_disk);
-    assert!(again.files.is_empty(), "no new file");
-    assert_eq!(again.set, first.set);
-    // Changed on disk: a new file, never the changed one.
-    let changed = |name: &str| (name == "drum-hitnormal2.wav").then(|| b"other".to_vec());
-    assert_eq!(
-        snapshot(&first.set, &["drum-hitnormal2.wav"], &[], Some(&first.set), &changed).files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
-        ["drum-hitnormal3.wav"]
-    );
-}
-
-#[test]
-fn a_repeated_role_takes_the_next_free_index_after_the_shared_one() {
+    // A repeated role takes the next free index after the shared one.
     let s = set(vec![
         member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 20, b"kick"),
         member(2, SetSource::File, "drum-hitclap.wav", "drum-hitclap", 50, b"clap"),
@@ -108,6 +98,16 @@ fn a_repeated_role_takes_the_next_free_index_after_the_shared_one() {
     ]);
     let snap = snapshot(&s, &["normal-hitnormal3.wav"], &[], None, &|_| None);
     assert_eq!(snap.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["drum-hitnormal2.wav", "drum-hitclap2.wav", "drum-hitclap4.wav"]);
+
+    // A file of the mapper with the same bytes is never taken over.
+    let s = set(vec![member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 20, b"kick")]);
+    let same = |_: &str| Some(b"kick".to_vec());
+    let snap = snapshot(&s, &["drum-hitnormal2.wav"], &[], None, &same);
+    assert_eq!(snap.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["drum-hitnormal3.wav"]);
+
+    // Only formats that osu! plays.
+    let s = set(vec![member(1, SetSource::File, "kick.flac", "normal-hitnormal", 20, b"k")]);
+    assert!(plan_snapshot(&s, &[], &BTreeSet::new(), None, &|_| None).is_err());
 }
 
 #[test]
@@ -135,20 +135,20 @@ fn a_snapshot_is_reused_whole_or_copied_again_whole() {
     let mut edited = s.clone();
     edited.members[1].audio = b"clap!".to_vec();
     assert_eq!(snapshot(&edited, &folder, &[], Some(&first.set), &both).files.len(), 2);
-}
 
-#[test]
-fn a_file_with_the_same_bytes_is_never_taken_as_the_snapshot() {
+    // Invariant 11: the placed set itself, placed again, reuses its files.
     let s = set(vec![member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 20, b"kick")]);
-    let same = |_: &str| Some(b"kick".to_vec());
-    let snap = snapshot(&s, &["drum-hitnormal2.wav"], &[], None, &same);
-    assert_eq!(snap.files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["drum-hitnormal3.wav"]);
-}
-
-#[test]
-fn an_unsupported_extension_is_refused() {
-    let s = set(vec![member(1, SetSource::File, "kick.flac", "normal-hitnormal", 20, b"k")]);
-    assert!(plan_snapshot(&s, &[], &BTreeSet::new(), None, &|_| None).is_err());
+    let first = snapshot(&s, &[], &[], None, &|_| None);
+    let on_disk = |name: &str| (name == "drum-hitnormal2.wav").then(|| b"kick".to_vec());
+    let again = snapshot(&first.set, &["drum-hitnormal2.wav"], &[], Some(&first.set), &on_disk);
+    assert!(again.files.is_empty(), "no new file");
+    assert_eq!(again.set, first.set);
+    // Changed on disk: a new file, never the changed one.
+    let changed = |name: &str| (name == "drum-hitnormal2.wav").then(|| b"other".to_vec());
+    assert_eq!(
+        snapshot(&first.set, &["drum-hitnormal2.wav"], &[], Some(&first.set), &changed).files.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["drum-hitnormal3.wav"]
+    );
 }
 
 /// The local corpus (Yoge's files, not committed): `DAWSU_DRUM_CORPUS` holds the old app's
@@ -212,6 +212,17 @@ fn a_placement_records_which_hits_it_added_and_unlinking_keeps_the_hits() {
     h.unlink_placement(id);
     assert!(h.placements().is_empty());
     assert!(h.moment(moment).has_hit(&clap), "unlinking keeps the hits");
+
+    // An unknown placement changes nothing.
+    let (mut h, id, moment) = placed();
+    let before = sounds(&h, moment);
+    let untouched = h.clone();
+    h.update_placement(id + 1, "v2", 100, &[]);
+    h.reset_placement(id + 1);
+    assert_eq!(h, untouched, "a placement that isn't there changes nothing");
+    h.unlink_placement(id);
+    assert!(h.placements().is_empty());
+    assert_eq!(sounds(&h, moment), before);
 }
 
 // ---------------------------------------------------------------- capturing a selection
@@ -259,10 +270,8 @@ fn capturing_takes_each_hits_lane_role_volume_and_audio_like_the_old_app() {
         ["bbbbbbbb-0000-4000-8000-000000000002", "bbbbbbbb-0000-4000-8000-000000000003", "bbbbbbbb-0000-4000-8000-000000000004"]
     );
     assert_eq!(read_dawsuset(&write_dawsuset(&s).unwrap()).unwrap(), s);
-}
 
-#[test]
-fn capturing_refuses_slider_sounds_and_what_a_set_can_not_hold() {
+    // What a set cannot hold is refused.
     let mut ids = || ID.to_string();
     let slider = capture(&mut ids, "Slide", vec![hit(SetSource::File, "soft-sliderslide.wav", "BeatmapFile|soft-sliderslide.wav", 50, b"s")]).unwrap_err();
     assert!(slider.to_string().contains("hitnormal, whistle, finish or clap"), "{slider}");
@@ -360,30 +369,8 @@ fn a_volume_edit_that_flattens_member_gains_marks_them_edited_and_a_gain_change_
 }
 
 #[test]
-fn unlinking_keeps_every_hit_and_an_unknown_placement_changes_nothing() {
-    let (mut h, id, moment) = placed();
-    let before = sounds(&h, moment);
-    let untouched = h.clone();
-    h.update_placement(id + 1, "v2", 100, &[]);
-    h.reset_placement(id + 1);
-    assert_eq!(h, untouched, "a placement that isn't there changes nothing");
-    h.unlink_placement(id);
-    assert!(h.placements().is_empty());
-    assert_eq!(sounds(&h, moment), before);
-}
-
-#[test]
-fn a_sounding_member_never_plays_below_5_percent_and_a_silent_one_stays_silent() {
-    let s = set(vec![
-        member(1, SetSource::File, "drum-hitnormal.wav", "drum-hitnormal", 6, b"k"),
-        member(2, SetSource::File, "drum-hitclap.wav", "drum-hitclap", 0, b"c"),
-    ]);
-    assert_eq!(placement_hits(&s, 5).iter().map(|h| h.1).collect::<Vec<_>>(), [5, 0]);
-    assert_eq!(placement_hits(&s, 100).iter().map(|h| h.1).collect::<Vec<_>>(), [6, 0]);
-}
-
-#[test]
-fn an_update_never_removes_a_hitnormal_no_placement_added_and_leaves_the_sets_new_one_out() {
+fn an_updated_set_never_takes_a_hitnormal_away() {
+    // The mapper's own hitnormal stays.
     let mut h = map_hits();
     let moment = dawsu_hitsounding::MomentId(0);
     let own = h.moment(moment).hits().next().unwrap().clone();
@@ -394,43 +381,41 @@ fn an_update_never_removes_a_hitnormal_no_placement_added_and_leaves_the_sets_ne
     assert!(h.moment(moment).has_hit(&own), "your own hitnormal stays (D3)");
     assert!(!h.moment(moment).has_hit(&lane("drum-hitnormal2.wav")), "so the set's new one is not added");
     assert!(h.placements()[0].applied.iter().all(|a| a.member_id != "m1"));
-}
 
-#[test]
-fn an_update_keeps_a_hand_edited_hitnormal_the_placement_added_when_the_set_gains_a_hitnormal() {
-    let mut h = map_hits();
-    let moment = dawsu_hitsounding::MomentId(0);
-    let own = h.moment(moment).hits().next().unwrap().clone();
-    h.remove_hit(moment, &own);
-    // An additions-only set moved the moment's hitnormal to its index (D6b); the mapper then
-    // changed that hitnormal's volume.
-    let moved = lane("normal-hitnormal2.wav");
-    let placed = vec![("m2".to_string(), lane("drum-hitclap2.wav"), 60), ("moment-hitnormal".to_string(), moved.clone(), 70)];
-    let id = h.place_sound_set(moment, ID, "v1", 100, &placed).unwrap();
-    h.set_hit_volume(moment, &moved, 40);
-    let with_normal = vec![("m1".to_string(), lane("drum-hitnormal2.wav"), 60), placed[0].clone()];
-    assert!(h.update_placement(id, "v2", 100, &with_normal));
-    assert_eq!(h.moment(moment).hit_volume(&moved), 40, "the hand edit stays");
-    assert!(!h.moment(moment).has_hit(&lane("drum-hitnormal2.wav")));
-}
+    // A hitnormal that the mapper edited by hand stays.
+    {
+        let mut h = map_hits();
+        let moment = dawsu_hitsounding::MomentId(0);
+        let own = h.moment(moment).hits().next().unwrap().clone();
+        h.remove_hit(moment, &own);
+        // An additions-only set moved the moment's hitnormal to its index (D6b); the mapper then
+        // changed that hitnormal's volume.
+        let moved = lane("normal-hitnormal2.wav");
+        let placed = vec![("m2".to_string(), lane("drum-hitclap2.wav"), 60), ("moment-hitnormal".to_string(), moved.clone(), 70)];
+        let id = h.place_sound_set(moment, ID, "v1", 100, &placed).unwrap();
+        h.set_hit_volume(moment, &moved, 40);
+        let with_normal = vec![("m1".to_string(), lane("drum-hitnormal2.wav"), 60), placed[0].clone()];
+        assert!(h.update_placement(id, "v2", 100, &with_normal));
+        assert_eq!(h.moment(moment).hit_volume(&moved), 40, "the hand edit stays");
+        assert!(!h.moment(moment).has_hit(&lane("drum-hitnormal2.wav")));
+    }
 
-#[test]
-fn an_update_replaces_a_hitnormal_the_placement_moved_when_the_set_gains_one() {
-    let mut h = map_hits();
-    let moment = dawsu_hitsounding::MomentId(0);
-    let own = h.moment(moment).hits().next().unwrap().clone();
-    h.remove_hit(moment, &own);
-    let moved = lane("normal-hitnormal2.wav");
-    let placed = vec![("m2".to_string(), lane("drum-hitclap2.wav"), 60), ("moment-hitnormal".to_string(), moved.clone(), 70)];
-    let id = h.place_sound_set(moment, ID, "v1", 100, &placed).unwrap();
-    let with_normal = vec![("m1".to_string(), lane("drum-hitnormal2.wav"), 60), placed[0].clone()];
-    assert!(!h.update_placement(id, "v2", 100, &with_normal));
-    assert!(!h.moment(moment).has_hit(&moved));
-    assert!(h.moment(moment).has_hit(&lane("drum-hitnormal2.wav")));
-}
+    // One that only the set moved is replaced by the set's new one.
+    {
+        let mut h = map_hits();
+        let moment = dawsu_hitsounding::MomentId(0);
+        let own = h.moment(moment).hits().next().unwrap().clone();
+        h.remove_hit(moment, &own);
+        let moved = lane("normal-hitnormal2.wav");
+        let placed = vec![("m2".to_string(), lane("drum-hitclap2.wav"), 60), ("moment-hitnormal".to_string(), moved.clone(), 70)];
+        let id = h.place_sound_set(moment, ID, "v1", 100, &placed).unwrap();
+        let with_normal = vec![("m1".to_string(), lane("drum-hitnormal2.wav"), 60), placed[0].clone()];
+        assert!(!h.update_placement(id, "v2", 100, &with_normal));
+        assert!(!h.moment(moment).has_hit(&moved));
+        assert!(h.moment(moment).has_hit(&lane("drum-hitnormal2.wav")));
+    }
 
-#[test]
-fn an_update_that_drops_the_sets_hitnormal_leaves_it_as_an_ordinary_hit() {
+    // A set without its hitnormal leaves it as an ordinary hit.
     let (mut h, id, moment) = placed();
     let additions = vec![("m2".to_string(), lane("drum-hitclap2.wav"), 60), ("m3".to_string(), lane("drum-hitfinish2.wav"), 60)];
     h.update_placement(id, "v2", 100, &additions);

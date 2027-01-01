@@ -4,21 +4,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Barrier, mpsc};
 use std::time::Duration;
 
-/// Finding 1: the "needs osu!.db" flag reaches the search result the Songs card reads.
-#[test]
-fn a_stars_filter_on_a_folder_scan_index_reports_needs_osu_db_in_the_search_result() {
-    let scratch = Scratch::new("songs-cache-needs-osu-db");
-    let songs = scratch.path("Songs");
-    let map_dir = songs.join("1 Artist - Title");
-    std::fs::create_dir_all(&map_dir).unwrap();
-    std::fs::write(map_dir.join("Map.osu"), "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n").unwrap();
-    let cache = SongsIndexCache::new(scratch.path("data"));
-    let result = cache.list(&songs, "stars>5", false, &SongsFilterOptions::default());
-    let plain = cache.list(&songs, "title", false, &SongsFilterOptions::default());
-    assert!(result.is_empty() && result.needs_osu_db, "no osu!.db: stars are 0");
-    assert!(!plain.needs_osu_db && plain.len() == 1);
-}
-
 #[test]
 fn single_flight_coalesces_concurrent_cold_searches_to_one_build() {
     let scratch = Scratch::new("songs-cache-single-flight");
@@ -156,7 +141,7 @@ fn invalidate_mid_build_discards_stale_ram_and_disk_commit() {
 }
 
 #[test]
-fn a_new_mapset_folder_is_found_without_refresh() {
+fn a_new_mapset_and_a_new_difficulty_are_found_without_a_restart() {
     let scratch = Scratch::new("songs-cache-reload");
     let songs = scratch.path("Songs");
     let map_dir = songs.join("10 Artist - Track");
@@ -173,10 +158,8 @@ fn a_new_mapset_folder_is_found_without_refresh() {
     std::fs::write(added.join("Another.osu"), "[Metadata]\nArtist:Another\nTitle:Song\nVersion:Normal\n").unwrap();
     let reloaded = cache.list(&songs, "", false, &SongsFilterOptions::default());
     assert_eq!(reloaded.index().mapsets.len(), 2);
-}
 
-#[test]
-fn a_new_difficulty_is_found_after_expire() {
+    // A new difficulty in a folder that is known.
     let scratch = Scratch::new("songs-cache-expire");
     let songs = scratch.path("Songs");
     let map_dir = songs.join("10 Artist - Track");

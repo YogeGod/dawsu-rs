@@ -84,7 +84,7 @@ fn frame_after_the_export(ctx: &egui::Context, app: &mut Application, state: &mu
 
 /// Closing right after Ctrl+S waits for the Export after that Save, then closes by itself.
 #[test]
-fn close_waits_for_the_export_after_a_save() {
+fn closing_during_the_export_after_a_save_waits_and_loses_nothing() {
     let scratch = Scratch::new("closing-export-on-save");
     let (mut app, other) = exporting_after_a_save(&scratch);
     let ctx = egui::Context::default();
@@ -95,11 +95,8 @@ fn close_waits_for_the_export_after_a_save() {
     assert!(state.allowed, "the window closes without a second click");
     let clap = std::fs::read_to_string(&other).unwrap();
     assert!(clap.contains("256,192,0,1,8,"), "after the other difficulty was written: {clap}");
-}
 
-/// A hit drawn during that Export is not saved yet, so closing asks about it.
-#[test]
-fn close_asks_about_edits_newer_than_the_exported_save() {
+    // A hit drawn during that Export is not saved yet, so closing asks about it.
     let scratch = Scratch::new("closing-newer-edit");
     let (mut app, _) = exporting_after_a_save(&scratch);
     assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Whistle));
@@ -109,11 +106,33 @@ fn close_asks_about_edits_newer_than_the_exported_save() {
     assert!(!state.asking);
     frame_after_the_export(&ctx, &mut app, &mut state);
     assert!(state.asking && !state.allowed && app.error().is_none(), "{:?}", app.error());
+
+    // The window waits for the Export after a Save, and a curve point set meanwhile is not forgotten.
+    let ctx = egui::Context::default();
+    let scratch = Scratch::new("closing-export-and-curve");
+    let (mut app, _) = exporting_after_a_save(&scratch);
+    let mut state = Closing::default();
+    request_close(&ctx, &mut app, &mut state);
+    assert!(!state.allowed && app.error().is_none(), "it waits: {:?}", app.error());
+    add_curve_point(&mut app);
+    block_curves(&scratch);
+    request_close(&ctx, &mut app, &mut state);
+    frame_after_the_export(&ctx, &mut app, &mut state);
+    assert!(state.asking && !state.allowed && names_the_curves(&state), "allowed: {}, {:?}", state.allowed, state.curves_not_saved);
+
+    // And with the way free in time, it closes by itself.
+    let scratch = Scratch::new("closing-export-and-curve-saved");
+    let (mut app, _) = exporting_after_a_save(&scratch);
+    let mut state = Closing::default();
+    request_close(&ctx, &mut app, &mut state);
+    add_curve_point(&mut app);
+    frame_after_the_export(&ctx, &mut app, &mut state);
+    assert!(state.allowed && curve_points_on_disk(&scratch) == 1, "asking: {}, {:?}", state.asking, app.error());
 }
 
 /// What was recorded and is not on its lanes yet is unsaved work, too.
 #[test]
-fn close_asks_about_a_take_that_is_not_placed_yet() {
+fn close_asks_about_a_take_and_a_curve_point_that_no_file_has_yet() {
     let scratch = Scratch::new("closing-take");
     let map = scratch.path("Normal.osu");
     std::fs::write(&map, MAP).unwrap();
@@ -128,6 +147,18 @@ fn close_asks_about_a_take_that_is_not_placed_yet() {
     request_close(&ctx, &mut app, &mut state);
     assert!(state.asking && !state.allowed, "{:?}", app.error());
     assert!(app.is_dirty() && app.tap_recorded_count() == 0, "it is on its lane now");
+
+    // In a project, a curve point set right before the X is unsaved work like any other.
+    let ctx = egui::Context::default();
+    let scratch = Scratch::new("closing-curve-in-a-project");
+    let mut app = open_normal(&scratch);
+    app.save_project_as(scratch.path("Song.dawsuhs"));
+    poll_until(&mut app, |a| a.project_file().is_some() && !a.is_busy() && !a.is_saving_project());
+    assert!(!app.would_lose_work(), "all of it is in the file: {}", app.status());
+    add_curve_point(&mut app);
+    let mut state = Closing::default();
+    request_close(&ctx, &mut app, &mut state);
+    assert!(state.asking && !state.allowed, "asking: {}, {:?}", state.asking, app.error());
 }
 
 fn open_normal(scratch: &Scratch) -> Application {
@@ -261,31 +292,6 @@ fn no_close_loses_work_without_an_answer() {
     }
 }
 
-/// The window waits for the Export after a Save, and a curve point set meanwhile is not forgotten.
-#[test]
-fn close_after_an_export_asks_about_a_new_curve_point_that_cannot_be_saved() {
-    let ctx = egui::Context::default();
-    let scratch = Scratch::new("closing-export-and-curve");
-    let (mut app, _) = exporting_after_a_save(&scratch);
-    let mut state = Closing::default();
-    request_close(&ctx, &mut app, &mut state);
-    assert!(!state.allowed && app.error().is_none(), "it waits: {:?}", app.error());
-    add_curve_point(&mut app);
-    block_curves(&scratch);
-    request_close(&ctx, &mut app, &mut state);
-    frame_after_the_export(&ctx, &mut app, &mut state);
-    assert!(state.asking && !state.allowed && names_the_curves(&state), "allowed: {}, {:?}", state.allowed, state.curves_not_saved);
-
-    // And with the way free in time, it closes by itself.
-    let scratch = Scratch::new("closing-export-and-curve-saved");
-    let (mut app, _) = exporting_after_a_save(&scratch);
-    let mut state = Closing::default();
-    request_close(&ctx, &mut app, &mut state);
-    add_curve_point(&mut app);
-    frame_after_the_export(&ctx, &mut app, &mut state);
-    assert!(state.allowed && curve_points_on_disk(&scratch) == 1, "asking: {}, {:?}", state.asking, app.error());
-}
-
 /// The buttons of the question while a volume curve cannot be saved.
 #[test]
 fn the_question_names_the_volume_curves_until_they_are_saved_or_given_up() {
@@ -338,19 +344,4 @@ fn the_question_names_the_volume_curves_until_they_are_saved_or_given_up() {
     assert!(h.query_by_label_contains(curves).is_some() && h.query_by_label_contains(hits).is_some(), "one question for both");
     press(&mut h, "Quit without saving");
     assert!(h.state().1.allowed);
-}
-
-/// In a project, a curve point set right before the X is unsaved work like any other.
-#[test]
-fn close_asks_about_a_curve_point_that_the_project_file_lacks() {
-    let ctx = egui::Context::default();
-    let scratch = Scratch::new("closing-curve-in-a-project");
-    let mut app = open_normal(&scratch);
-    app.save_project_as(scratch.path("Song.dawsuhs"));
-    poll_until(&mut app, |a| a.project_file().is_some() && !a.is_busy() && !a.is_saving_project());
-    assert!(!app.would_lose_work(), "all of it is in the file: {}", app.status());
-    add_curve_point(&mut app);
-    let mut state = Closing::default();
-    request_close(&ctx, &mut app, &mut state);
-    assert!(state.asking && !state.allowed, "asking: {}, {:?}", state.asking, app.error());
 }

@@ -302,22 +302,6 @@ fn a_failed_export_says_why_and_can_be_tried_again() {
     assert_eq!(fs::read(&target).unwrap(), before, "the mapset stays as it is");
 }
 
-#[test]
-fn a_difficulty_without_an_object_near_a_hit_says_how_far_it_is() {
-    let scratch = Scratch::new("kittest-export-nothing-near");
-    let (source, target) = copy_synthetic_multi_diff(&scratch);
-    let mut later = fs::read_to_string(&target).unwrap();
-    for time in [2500, 2000, 1500, 1000] {
-        later = later.replace(&format!(",{time},1,0,"), &format!(",{},1,0,", time + 250));
-    }
-    fs::write(&target, later).unwrap();
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    // It holds nothing back: `open_export` waits for the button.
-    open_export(&mut harness);
-    shows(&harness, &["no hits land here, the nearest object is 250 ms away"]);
-}
-
 /// [Hard] with a green line at 1505 ms, where the skin sounds at 1500 need one of their own.
 pub(crate) fn crowd(target: &Path) {
     let text = fs::read_to_string(target).unwrap();
@@ -395,6 +379,21 @@ fn an_export_that_left_a_hit_out_says_so() {
     let text = "Exported to 1 difficulty. 3 of 4 hits. 1 keeps the sound the map had.";
     assert_eq!(harness.state().app.status(), text);
     assert_eq!(crate::announce::toast_tone("Exported", text), "warning");
+    drop(harness);
+
+    // No object of the other difficulty is near a hit.
+    let scratch = Scratch::new("kittest-export-nothing-near");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let mut later = fs::read_to_string(&target).unwrap();
+    for time in [2500, 2000, 1500, 1000] {
+        later = later.replace(&format!(",{time},1,0,"), &format!(",{},1,0,", time + 250));
+    }
+    fs::write(&target, later).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    // It holds nothing back: `open_export` waits for the button.
+    open_export(&mut harness);
+    shows(&harness, &["no hits land here, the nearest object is 250 ms away"]);
 }
 
 /// The new hitsound difficulty is no file yet. It can be heard, and its row has its slider option.
@@ -462,6 +461,15 @@ fn the_settings_open_on_the_side_and_fit_a_small_screen() {
     harness.get_by_label("Settings").click();
     harness.run_steps(3);
     assert!(harness.query_by_label(crate::hs_labels::MATCH_WITHIN).is_none());
+
+    harness.state_mut().app.set_locators(1500.0, 2500.0, false);
+    harness.run_steps(3);
+    harness.get_by_role_and_label(Role::Button, "Cycle range only").click();
+    harness.run_steps(3);
+    ready(&mut harness, ONE);
+    for label in ["Whole song", "Cycle range only", "00:01.500 to 00:02.500", super::section::NOTE, "Include Hard", ONE] {
+        assert_label_in_viewport(&harness, label, "with a cycle range");
+    }
 }
 
 /// Takes the hitsounds of the object at `ms` away, as a mapper does in osu!.

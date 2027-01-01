@@ -23,7 +23,7 @@ fn scan_empty_and_missing_paths_succeeds_without_sidecar() {
 }
 
 #[test]
-fn graceful_missing_sidecar_error_on_scan_and_load() {
+fn without_the_plugin_host_scan_load_and_export_say_so() {
     let scratch = Scratch::new("vst3-mgr-missing-sidecar");
     let plugin_path = scratch.path("Vital.vst3");
     fs::write(&plugin_path, b"placeholder").unwrap();
@@ -43,6 +43,15 @@ fn graceful_missing_sidecar_error_on_scan_and_load() {
 
     let load_fx_err = manager.load_effect_at_rate(&plugin_path, None, 44_100).unwrap_err();
     assert!(matches!(load_fx_err, Vst3Error::SidecarNotBuilt { .. }));
+
+    let scratch = Scratch::new("vst3-mgr-drum-export-no-sidecar");
+    let missing_sidecar = scratch.path("dawsu-vst3-host.exe");
+    let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(&missing_sidecar);
+
+    let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 85, name: "Kick".into() }];
+    let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
+    let err = manager.execute_vst3_drum_export_with_options("vst3-1", &plan, scratch.dir(), 48_000, true, None).unwrap_err();
+    assert!(matches!(err, Vst3Error::SidecarNotBuilt { .. }));
 }
 
 #[test]
@@ -66,10 +75,19 @@ fn state_listing_and_missing_instance_errors() {
 }
 
 #[test]
-fn preview_note_converts_to_clamped_midi_events() {
+fn a_preview_note_always_ends() {
     let events = Vst3Manager::preview_note_to_midi_events(MidiPreviewNote { channel: 20, note: 200, velocity: 127, duration_ms: 500 }, 48_000);
     assert_eq!(events[0], MidiEvent { frame: 0, status: 0x9F, data1: 127, data2: 127 });
     assert_eq!(events[1], MidiEvent { frame: 24_000, status: 0x8F, data1: 127, data2: 0 });
+
+    let mut closed = Vst3Manager::preview_note_to_midi_events(MidiPreviewNote { channel: 0, note: 60, velocity: 100, duration_ms: 100 }, 48_000).to_vec();
+    Vst3Manager::ensure_closed_midi_events(&mut closed);
+    assert_eq!(closed.len(), 2);
+
+    let mut dangling = vec![MidiEvent { frame: 10, status: 0x92, data1: 64, data2: 110 }, MidiEvent { frame: 20, status: 0xB2, data1: 64, data2: 127 }];
+    Vst3Manager::ensure_closed_midi_events(&mut dangling);
+    assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0xB2 && e.data1 == 64 && e.data2 == 0));
+    assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0x82 && e.data1 == 64));
 }
 
 #[test]
@@ -86,30 +104,6 @@ fn bounce_audio_to_wav_writes_trimmed_pcm16() {
         assert!(!out.truncated);
         assert_eq!(fs::read(&path).unwrap()[24..28], sample_rate.to_le_bytes(), "the rate in the file");
     }
-}
-
-#[test]
-fn execute_vst3_drum_export_reports_sidecar_not_built_gracefully() {
-    let scratch = Scratch::new("vst3-mgr-drum-export-no-sidecar");
-    let missing_sidecar = scratch.path("dawsu-vst3-host.exe");
-    let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(&missing_sidecar);
-
-    let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 85, name: "Kick".into() }];
-    let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
-    let err = manager.execute_vst3_drum_export_with_options("vst3-1", &plan, scratch.dir(), 48_000, true, None).unwrap_err();
-    assert!(matches!(err, Vst3Error::SidecarNotBuilt { .. }));
-}
-
-#[test]
-fn ensure_closed_midi_events_closes_dangling_notes_and_keeps_closed_pairs() {
-    let mut closed = Vst3Manager::preview_note_to_midi_events(MidiPreviewNote { channel: 0, note: 60, velocity: 100, duration_ms: 100 }, 48_000).to_vec();
-    Vst3Manager::ensure_closed_midi_events(&mut closed);
-    assert_eq!(closed.len(), 2);
-
-    let mut dangling = vec![MidiEvent { frame: 10, status: 0x92, data1: 64, data2: 110 }, MidiEvent { frame: 20, status: 0xB2, data1: 64, data2: 127 }];
-    Vst3Manager::ensure_closed_midi_events(&mut dangling);
-    assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0xB2 && e.data1 == 64 && e.data2 == 0));
-    assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0x82 && e.data1 == 64));
 }
 
 #[test]

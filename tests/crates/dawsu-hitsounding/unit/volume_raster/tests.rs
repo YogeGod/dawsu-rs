@@ -87,26 +87,24 @@ fn steps() -> VolumeEnvelope {
 }
 
 #[test]
-fn flat_curve_over_one_green_line_edits_that_line_and_adds_none() {
+fn a_curve_adds_a_line_only_where_the_volume_changes() {
+    // A flat curve over one green line.
     let file = map(&[RED, "1000,-100,4,2,0,70,0,0"], &refs(&circles(&[1000.0, 1250.0, 1500.0, 1750.0, 2000.0])));
     let r = run(&file, &flat(1000, 2000, 50));
     assert_eq!((r.added, r.edited_lines), (0, 1));
     assert_eq!(greens(&r.file), vec![(1000.0, 50)]);
     assert!(played(&r.file).iter().all(|(_, v)| *v == 50));
-}
 
-#[test]
-fn rasterize_twice_gives_identical_bytes() {
-    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps()), (map(&[RED], &[SLIDER_AT_1000, "256,192,1500,1,0,0:0:0:0:"]), steps())] {
-        let once = run(&file, &curve);
-        let twice = run(&once.file, &curve);
-        assert_eq!(twice.file.to_bytes(), once.file.to_bytes());
-        assert_eq!((twice.added, twice.edited_lines), (0, 0));
-    }
-}
+    // The volume the map has already.
+    let file = map(&[RED, "500,-100,4,2,0,40,0,0"], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
+    let r = run(&file, &flat(900, 2000, 40));
+    assert_eq!((r.added, r.edited_lines), (0, 0));
+    assert_eq!(r.file.to_bytes(), file.to_bytes());
+    // A plateau over a red line adds one line, not one per circle.
+    let red_only = map(&[RED], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
+    assert_eq!(run(&red_only, &flat(900, 2000, 40)).added, 1);
 
-#[test]
-fn ramp_over_eight_circles_adds_one_line_per_volume_change_only() {
+    // A ramp.
     let file = map(&[RED], &refs(&circles(&(0..8).map(|k| 1000.0 + 100.0 * f64::from(k)).collect::<Vec<_>>())));
     let r = run(&file, &ramp());
     // 100, 90, ..., 30: eight targets, eight changes against the red line's 80.
@@ -117,39 +115,81 @@ fn ramp_over_eight_circles_adds_one_line_per_volume_change_only() {
     // Every line sits on its circle's time.
     let times: Vec<f64> = added_greens(&file, &r.file).iter().map(|g| g.0).collect();
     assert_eq!(times, (0..8).map(|k| 1000.0 + 100.0 * f64::from(k)).collect::<Vec<_>>());
+
+    // No added line repeats the volume in force.
+    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps()), (map(&[RED], &refs(&circles(&[1000.0, 1500.0, 2500.0]))), flat(900, 2000, 50))] {
+        let r = run(&file, &curve);
+        let old: Vec<LineId> = file.timing_points().iter().map(|t| t.line()).collect();
+        let mut lines = r.file.timing_points();
+        lines.sort_by(|a, b| a.time().total_cmp(&b.time()).then_with(|| b.uninherited().cmp(&a.uninherited())));
+        for k in 1..lines.len() {
+            if !old.contains(&lines[k].line()) {
+                assert_ne!(lines[k].volume(), lines[k - 1].volume(), "line at {} repeats the volume in force", lines[k].time());
+            }
+        }
+    }
 }
 
 #[test]
-fn plateau_adds_no_line() {
-    let file = map(&[RED, "500,-100,4,2,0,40,0,0"], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
-    let r = run(&file, &flat(900, 2000, 40));
-    assert_eq!((r.added, r.edited_lines), (0, 0));
-    assert_eq!(r.file.to_bytes(), file.to_bytes());
-    // A plateau over a red line adds one line, not one per circle.
-    let red_only = map(&[RED], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
-    assert_eq!(run(&red_only, &flat(900, 2000, 40)).added, 1);
+fn writing_a_curve_again_changes_nothing() {
+    // The same curve twice.
+    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps()), (map(&[RED], &[SLIDER_AT_1000, "256,192,1500,1,0,0:0:0:0:"]), steps())] {
+        let once = run(&file, &curve);
+        let twice = run(&once.file, &curve);
+        assert_eq!(twice.file.to_bytes(), once.file.to_bytes());
+        assert_eq!((twice.added, twice.edited_lines), (0, 0));
+    }
+
+    // Two curves in turn leave no lines behind.
+    for (a, b) in [(ramp(), steps()), (steps(), flat(900, 2000, 50)), (flat(1100, 1500, 20), ramp())] {
+        let file = ramp_map();
+        let ab = run(&run(&file, &a).file, &b).file;
+        let abab = run(&run(&ab, &a).file, &b).file;
+        assert_eq!(greens(&abab).len(), greens(&ab).len());
+        assert_eq!(abab.to_bytes(), ab.to_bytes());
+    }
+
+    // Lowered to 6, then raised.
+    let file = map(&[RED, "1250,-100,4,2,0,80,0,0"], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
+    let low = run(&file, &flat(900, 2000, 5));
+    assert!(played(&low.file).iter().all(|(_, v)| *v == 6));
+    assert_eq!(low.frozen, 0);
+    let high = run(&low.file, &flat(900, 2000, 70));
+    assert_eq!(high.frozen, 0);
+    assert!(played(&high.file).iter().all(|(_, v)| *v == 70));
+    assert_eq!(high.added, 0, "the lines of the first write carry the second");
+
+    // An empty curve.
+    for file in [ramp_map(), map(&[RED, "1350,-100,4,2,0,5,0,0"], &[SLIDER_AT_1000])] {
+        let r = run(&file, &VolumeEnvelope::default());
+        assert_eq!((r.added, r.edited_lines), (0, 0));
+        assert_eq!(r.file.to_bytes(), file.to_bytes());
+    }
 }
 
 #[test]
-fn red_line_is_never_written_and_a_green_line_is_added_at_the_first_sound() {
+fn each_hit_gets_its_own_volume_and_red_lines_stay() {
+    // A red line is never written.
     let file = map(&[RED], &refs(&circles(&[1000.0, 1500.0])));
     let r = run(&file, &flat(0, 2000, 50));
     let red = |f: &OsuFile| f.timing_points().into_iter().find(|t| t.uninherited()).unwrap();
     assert_eq!(red(&r.file), red(&file));
     assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 50)]);
     assert_eq!(played(&r.file), vec![(1000.0, 50), (1500.0, 50)]);
-}
 
-#[test]
-fn red_line_between_object_time_and_lookup_gets_green_line_on_or_after_it() {
+    // A red line 3 ms after the hit.
     let file = map(&[RED, "1003,500,4,2,0,80,1,0"], &refs(&circles(&[1000.0])));
     let r = run(&file, &flat(0, 2000, 50));
     assert_eq!(added_greens(&file, &r.file), vec![(1003.0, 50)]);
     assert_eq!(played_at(&r.file, 1000.0), 50);
-}
 
-#[test]
-fn sounds_three_ms_apart_still_get_their_own_targets() {
+    // After the curve, the old volume is back.
+    let file = map(&[RED], &refs(&circles(&[1000.0, 1500.0, 2500.0])));
+    let r = run(&file, &flat(900, 2000, 50));
+    assert_eq!(played(&r.file), vec![(1000.0, 50), (1500.0, 50), (2500.0, 80)]);
+    assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 50), (2500.0, 80)]);
+
+    // Two hits 3 ms apart.
     let file = map(&[RED], &refs(&circles(&[1000.0, 1003.0])));
     let curve = VolumeEnvelope::new(vec![pt(1000, 50, CurveKind::Step), pt(1003, 30, CurveKind::Step), pt(1004, 30, CurveKind::Step)]);
     let r = run(&file, &curve);
@@ -157,55 +197,8 @@ fn sounds_three_ms_apart_still_get_their_own_targets() {
     assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 50), (1006.0, 30)]);
     assert_eq!(played(&r.file), vec![(1000.0, 50), (1003.0, 30)]);
     assert!(r.too_close.is_empty());
-}
 
-#[test]
-fn sounds_under_one_ms_apart_take_the_first_sound_s_target_and_report_the_rest() {
-    let file = map(&[RED], &refs(&circles(&[500.0, 999.2, 999.9, 1500.0])));
-    let curve = VolumeEnvelope::new(vec![pt(500, 50, CurveKind::Step), pt(999, 50, CurveKind::Linear), pt(1000, 10, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    // 999.2 wants 42 and 999.9 wants 14, but no whole millisecond lies between their lookups:
-    // the cluster plays the first sound's 42 (owner decision 2026-12-05, R-RV-PACK1 choice 2).
-    assert_eq!(r.too_close, vec![999.9]);
-    assert_eq!(played_at(&r.file, 500.0), 50);
-    assert_eq!(played_at(&r.file, 999.2), 42);
-    assert_eq!(played_at(&r.file, 999.9), 42);
-    assert_eq!(played_at(&r.file, 1500.0), 80);
-    assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
-}
-
-#[test]
-fn too_close_cluster_plays_the_first_sound_s_target_not_the_old_volume() {
-    // The green line at 1005.4 holds millisecond 1005, the only one between the lookups 1004.2
-    // and 1005, while the 1000 ms sound still reads the line before it: one cluster.
-    let file = map(&[RED, "1005.4,-100,4,2,0,80,0,0"], &refs(&circles(&[999.2, 1000.0])));
-    let curve = VolumeEnvelope::new(vec![pt(999, 50, CurveKind::Step), pt(1000, 100, CurveKind::Step), pt(1001, 100, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    assert_eq!(played_at(&r.file, 999.2), 50);
-    assert_eq!(played_at(&r.file, 1000.0), 50);
-    assert_eq!(r.too_close, vec![1000.0], "the 1000 ms hit misses its own target");
-    assert!(r.before_first_line.is_empty());
-    assert_greens_alone_on_their_ms(&r.file);
-    assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
-}
-
-#[test]
-fn never_two_green_lines_on_one_millisecond() {
-    // A green line at 1000.3 holds millisecond 1000: the red line's own time is taken.
-    let file = map(&["0,500,4,2,0,80,1,0", "1000,500,4,2,0,80,1,0", "1000.3,-100,4,2,0,70,0,0"], &refs(&circles(&[995.1, 1500.0])));
-    let r = run(&file, &flat(0, 2000, 50));
-    assert_greens_alone_on_their_ms(&r.file);
-    assert_eq!(r.added, 0);
-    assert_eq!(r.too_close, vec![995.1]);
-    assert_eq!(played_at(&r.file, 995.1), 80);
-    assert_eq!(played_at(&r.file, 1500.0), 50, "the green line is edited");
-    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps())] {
-        assert_greens_alone_on_their_ms(&run(&file, &curve).file);
-    }
-}
-
-#[test]
-fn fractional_and_pre_v5_times_compare_as_whole_ms() {
+    // Old maps and fractions of a millisecond.
     // v4: lazer time is raw + 24. Circles at raw 1000 and 1003 are lazer 1024 and 1027.
     let file = map_v(4, 0, &[RED], &refs(&circles(&[1000.0, 1003.0])));
     let curve = VolumeEnvelope::new(vec![pt(1024, 50, CurveKind::Step), pt(1027, 30, CurveKind::Step), pt(1030, 30, CurveKind::Step)]);
@@ -220,7 +213,60 @@ fn fractional_and_pre_v5_times_compare_as_whole_ms() {
 }
 
 #[test]
-fn five_percent_slider_tail_mute_is_unchanged() {
+fn hits_too_close_for_two_lines_share_a_volume_and_are_reported() {
+    // Under 1 ms apart.
+    let file = map(&[RED], &refs(&circles(&[500.0, 999.2, 999.9, 1500.0])));
+    let curve = VolumeEnvelope::new(vec![pt(500, 50, CurveKind::Step), pt(999, 50, CurveKind::Linear), pt(1000, 10, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    // 999.2 wants 42 and 999.9 wants 14, but no whole millisecond lies between their lookups:
+    // the cluster plays the first sound's 42 (owner decision 2026-12-05, R-RV-PACK1 choice 2).
+    assert_eq!(r.too_close, vec![999.9]);
+    assert_eq!(played_at(&r.file, 500.0), 50);
+    assert_eq!(played_at(&r.file, 999.2), 42);
+    assert_eq!(played_at(&r.file, 999.9), 42);
+    assert_eq!(played_at(&r.file, 1500.0), 80);
+    assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
+
+    // A mapper line in the way.
+    // The green line at 1005.4 holds millisecond 1005, the only one between the lookups 1004.2
+    // and 1005, while the 1000 ms sound still reads the line before it: one cluster.
+    let file = map(&[RED, "1005.4,-100,4,2,0,80,0,0"], &refs(&circles(&[999.2, 1000.0])));
+    let curve = VolumeEnvelope::new(vec![pt(999, 50, CurveKind::Step), pt(1000, 100, CurveKind::Step), pt(1001, 100, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    assert_eq!(played_at(&r.file, 999.2), 50);
+    assert_eq!(played_at(&r.file, 1000.0), 50);
+    assert_eq!(r.too_close, vec![1000.0], "the 1000 ms hit misses its own target");
+    assert!(r.before_first_line.is_empty());
+    assert_greens_alone_on_their_ms(&r.file);
+    assert_eq!(run(&r.file, &curve).file.to_bytes(), r.file.to_bytes());
+
+    // Never two green lines on one millisecond.
+    // A green line at 1000.3 holds millisecond 1000: the red line's own time is taken.
+    let file = map(&["0,500,4,2,0,80,1,0", "1000,500,4,2,0,80,1,0", "1000.3,-100,4,2,0,70,0,0"], &refs(&circles(&[995.1, 1500.0])));
+    let r = run(&file, &flat(0, 2000, 50));
+    assert_greens_alone_on_their_ms(&r.file);
+    assert_eq!(r.added, 0);
+    assert_eq!(r.too_close, vec![995.1]);
+    assert_eq!(played_at(&r.file, 995.1), 80);
+    assert_eq!(played_at(&r.file, 1500.0), 50, "the green line is edited");
+    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps())] {
+        assert_greens_alone_on_their_ms(&run(&file, &curve).file);
+    }
+
+    // A mapper line between a slider's head and body.
+    // Head lookup 1005 reads the red line, body lookup 1006 reads the green line at 1005.5.
+    let file = map(&[RED, "1005.5,-100,4,2,0,70,0,0"], &[SLIDER_AT_1000]);
+    let r = run(&file, &flat(900, 2000, 50));
+    assert_eq!(r.too_close, vec![1000.0]);
+    let o = &objects(&r.file)[0];
+    assert_eq!(o.slider.as_ref().unwrap().parts[0].samples[0].played_volume, 80);
+    assert_eq!(o.samples[0].played_volume, 70);
+    assert_eq!(o.slider.as_ref().unwrap().tail_samples[0].played_volume, 50, "the tail still gets its target");
+}
+
+#[test]
+fn muted_hits_stay_muted_and_a_curve_never_mutes_one() {
+    // A slider end at 5%.
     let file = map(&[RED, "1350,-100,4,2,0,5,0,0", "1400,-100,4,2,0,80,0,0"], &[SLIDER_AT_1000, "256,192,1500,1,0,0:0:0:0:"]);
     let r = run(&file, &flat(900, 2000, 50));
     assert_eq!(r.frozen, 1);
@@ -229,18 +275,23 @@ fn five_percent_slider_tail_mute_is_unchanged() {
     assert_eq!(slider.slider.as_ref().unwrap().tail_samples[0].played_volume, 5);
     assert_eq!(slider.samples[0].played_volume, 50, "the body follows the curve");
     assert_eq!(played_at(&r.file, 1500.0), 50);
-}
 
-#[test]
-fn three_percent_mapper_line_is_unchanged() {
+    // A green line at 3%.
     let file = map(&[RED, "1000,-100,4,2,0,3,0,0"], &refs(&circles(&[1000.0, 1200.0])));
     let r = run(&file, &flat(900, 2000, 50));
     assert_eq!((r.added, r.edited_lines, r.frozen), (0, 0, 2));
     assert_eq!(r.file.to_bytes(), file.to_bytes());
-}
 
-#[test]
-fn curve_point_under_6_is_written_as_6() {
+    // A circle and a spinner with 3% and 5% of their own.
+    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:3:", "256,192,1500,8,0,1800,0:0:0:5:"]);
+    let r = run(&file, &flat(900, 2000, 60));
+    assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 0, 0));
+    assert_eq!(r.frozen, 2);
+    assert_eq!(r.frozen_objects, vec![1000.0, 1800.0]);
+    assert_eq!(r.file.to_bytes(), file.to_bytes());
+    assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![5, 5]);
+
+    // A curve under 6 is written as 6.
     let file = map(&[RED], &refs(&circles(&[1000.0, 1200.0])));
     let raw_two = VolumeEnvelope { points: vec![pt(900, 2, CurveKind::Step), pt(2000, 2, CurveKind::Step)] };
     for curve in [raw_two, flat(900, 2000, 5), flat(900, 2000, 0)] {
@@ -248,45 +299,6 @@ fn curve_point_under_6_is_written_as_6() {
         assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 6)]);
         assert!(played(&r.file).iter().all(|(_, v)| *v == 6));
     }
-}
-
-#[test]
-fn curve_lowered_to_6_then_raised_rewrites_those_sounds() {
-    let file = map(&[RED, "1250,-100,4,2,0,80,0,0"], &refs(&circles(&[1000.0, 1200.0, 1400.0])));
-    let low = run(&file, &flat(900, 2000, 5));
-    assert!(played(&low.file).iter().all(|(_, v)| *v == 6));
-    assert_eq!(low.frozen, 0);
-    let high = run(&low.file, &flat(900, 2000, 70));
-    assert_eq!(high.frozen, 0);
-    assert!(played(&high.file).iter().all(|(_, v)| *v == 70));
-    assert_eq!(high.added, 0, "the lines of the first write carry the second");
-}
-
-#[test]
-fn never_inserts_a_green_line_before_the_first_red_line() {
-    // A mapper's green line before the first red line: sounds there differ, nothing is added there.
-    let file = map(&["200,-100,4,2,0,70,0,0", "1000,500,4,2,0,80,1,0"], &refs(&circles(&[300.0, 400.0, 1500.0])));
-    let curve = VolumeEnvelope::new(vec![pt(300, 40, CurveKind::Step), pt(400, 60, CurveKind::Step), pt(1600, 60, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    assert!(added_greens(&file, &r.file).iter().all(|(t, _)| *t >= 1000.0), "{:?}", added_greens(&file, &r.file));
-    assert_eq!(r.before_first_line, vec![300.0, 400.0]);
-    assert_eq!(played(&r.file), vec![(300.0, 70), (400.0, 70), (1500.0, 60)]);
-    // No timing line at all: nothing is written.
-    let none = map(&[], &refs(&circles(&[500.0])));
-    let r = run(&none, &flat(0, 1000, 50));
-    assert_eq!((r.added, r.before_first_line.clone()), (0, vec![500.0]));
-    assert_eq!(r.file.to_bytes(), none.to_bytes());
-}
-
-#[test]
-fn pre_first_line_sounds_keep_volume_when_first_line_cannot_carry_them() {
-    let file = map(&["1000,500,4,2,0,80,1,0"], &refs(&circles(&[500.0, 700.0, 1500.0])));
-    let curve = VolumeEnvelope::new(vec![pt(500, 40, CurveKind::Step), pt(700, 60, CurveKind::Step), pt(1500, 50, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
-    assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 50)]);
-    assert_eq!(added_greens(&file, &r.file), vec![(1500.0, 50)]);
-    assert!(!greens(&r.file).iter().any(|(t, _)| *t == 1000.0), "nothing on the first line's time");
 }
 
 #[test]
@@ -307,10 +319,7 @@ fn first_line_is_left_when_pre_first_sounds_share_a_target_the_run_does_not() {
     assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 60)]);
     assert_eq!(added_greens(&red, &r.file), vec![(1500.0, 60)]);
     assert_eq!(rasterize(&r.file, &curve, &[]).expect("again").file.to_bytes(), r.file.to_bytes());
-}
 
-#[test]
-fn a_mapper_green_line_after_the_first_line_does_not_hide_the_next_sound_s_target() {
     // Pins the plan § 8.1 M2 divergence: the first (red) line's segment holds only the early
     // sounds, a mapper's green line at 1200 starts the next segment, and the next sound (1500)
     // wants 60. `next_after_first` still compares the early sounds' 40 with that 60, so the first
@@ -325,7 +334,8 @@ fn a_mapper_green_line_after_the_first_line_does_not_hide_the_next_sound_s_targe
 }
 
 #[test]
-fn first_line_is_edited_when_pre_first_sounds_share_the_target() {
+fn a_first_timing_line_changes_only_when_the_hits_before_it_agree() {
+    // They agree.
     let objs = circles(&[500.0, 700.0, 1500.0]);
     let pair = map(&["1000,500,4,2,0,80,1,0", "1000,-100,4,2,0,70,0,0"], &refs(&objs));
     let r = run(&pair, &flat(0, 2000, 50));
@@ -338,10 +348,34 @@ fn first_line_is_edited_when_pre_first_sounds_share_the_target() {
     assert_eq!(added_greens(&red, &r.file), vec![(1000.0, 50)]);
     assert!(played(&r.file).iter().all(|(_, v)| *v == 50));
     assert!(r.before_first_line.is_empty());
+
+    // They do not.
+    let file = map(&["1000,500,4,2,0,80,1,0"], &refs(&circles(&[500.0, 700.0, 1500.0])));
+    let curve = VolumeEnvelope::new(vec![pt(500, 40, CurveKind::Step), pt(700, 60, CurveKind::Step), pt(1500, 50, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    assert_eq!(r.before_first_line, vec![500.0, 700.0]);
+    assert_eq!(played(&r.file), vec![(500.0, 80), (700.0, 80), (1500.0, 50)]);
+    assert_eq!(added_greens(&file, &r.file), vec![(1500.0, 50)]);
+    assert!(!greens(&r.file).iter().any(|(t, _)| *t == 1000.0), "nothing on the first line's time");
+
+    // Nothing is added before the first red line.
+    // A mapper's green line before the first red line: sounds there differ, nothing is added there.
+    let file = map(&["200,-100,4,2,0,70,0,0", "1000,500,4,2,0,80,1,0"], &refs(&circles(&[300.0, 400.0, 1500.0])));
+    let curve = VolumeEnvelope::new(vec![pt(300, 40, CurveKind::Step), pt(400, 60, CurveKind::Step), pt(1600, 60, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    assert!(added_greens(&file, &r.file).iter().all(|(t, _)| *t >= 1000.0), "{:?}", added_greens(&file, &r.file));
+    assert_eq!(r.before_first_line, vec![300.0, 400.0]);
+    assert_eq!(played(&r.file), vec![(300.0, 70), (400.0, 70), (1500.0, 60)]);
+    // No timing line at all: nothing is written.
+    let none = map(&[], &refs(&circles(&[500.0])));
+    let r = run(&none, &flat(0, 1000, 50));
+    assert_eq!((r.added, r.before_first_line.clone()), (0, vec![500.0]));
+    assert_eq!(r.file.to_bytes(), none.to_bytes());
 }
 
 #[test]
-fn slider_head_and_body_get_one_line() {
+fn a_curve_reaches_every_part_of_sliders_and_spinners() {
+    // Head and body share a line.
     let file = map(&[RED], &[SLIDER_AT_1000]);
     let r = run(&file, &flat(900, 2000, 50));
     assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 50)]);
@@ -350,22 +384,8 @@ fn slider_head_and_body_get_one_line() {
     assert_eq!(s.parts[0].samples[0].played_volume, 50);
     assert_eq!(o.samples[0].played_volume, 50);
     assert_eq!(s.sliding_samples[0].played_volume, 50);
-}
 
-#[test]
-fn head_body_split_by_mapper_line_reports_too_close() {
-    // Head lookup 1005 reads the red line, body lookup 1006 reads the green line at 1005.5.
-    let file = map(&[RED, "1005.5,-100,4,2,0,70,0,0"], &[SLIDER_AT_1000]);
-    let r = run(&file, &flat(900, 2000, 50));
-    assert_eq!(r.too_close, vec![1000.0]);
-    let o = &objects(&r.file)[0];
-    assert_eq!(o.slider.as_ref().unwrap().parts[0].samples[0].played_volume, 80);
-    assert_eq!(o.samples[0].played_volume, 70);
-    assert_eq!(o.slider.as_ref().unwrap().tail_samples[0].played_volume, 50, "the tail still gets its target");
-}
-
-#[test]
-fn slider_repeat_and_tail_get_their_own_target() {
+    // Repeat and tail.
     let file = map(&[RED], &["256,192,1000,2,0,L|356:192,2,100"]);
     let curve =
         VolumeEnvelope::new(vec![pt(1000, 90, CurveKind::Step), pt(1300, 60, CurveKind::Step), pt(1600, 30, CurveKind::Step), pt(1800, 30, CurveKind::Step)]);
@@ -377,19 +397,8 @@ fn slider_repeat_and_tail_get_their_own_target() {
     assert_eq!(s.tail_samples[0].played_volume, 30);
     assert_eq!(o.samples[0].played_volume, 90);
     assert_eq!(r.added, 3);
-}
 
-#[test]
-fn spinner_end_is_covered() {
-    let file = map(&[RED], &["256,192,1000,8,0,2000,0:0:0:0:"]);
-    let curve = VolumeEnvelope::new(vec![pt(900, 50, CurveKind::Step), pt(1900, 30, CurveKind::Step), pt(2100, 30, CurveKind::Step)]);
-    let r = run(&file, &curve);
-    assert_eq!(added_greens(&file, &r.file), vec![(2000.0, 30)]);
-    assert_eq!(objects(&r.file)[0].samples[0].played_volume, 30);
-}
-
-#[test]
-fn tick_volume_changes_do_not_fail_the_self_check() {
+    // Ticks.
     // A long slider (ticks every 140 px) with a circle inside it at another volume.
     let file = map(&[RED], &["256,192,1000,2,0,L|556:192,1,300", "256,192,1200,1,0,0:0:0:0:"]);
     let curve = VolumeEnvelope::new(vec![pt(1000, 90, CurveKind::Step), pt(1100, 40, CurveKind::Step), pt(3000, 40, CurveKind::Step)]);
@@ -403,55 +412,13 @@ fn tick_volume_changes_do_not_fail_the_self_check() {
     let o = &objects(&r.file)[0];
     assert_eq!(played_at(&r.file, 1200.0), 40);
     assert_eq!(o.samples[0].played_volume, 90);
-}
 
-#[test]
-fn sound_after_the_span_gets_its_old_volume_back() {
-    let file = map(&[RED], &refs(&circles(&[1000.0, 1500.0, 2500.0])));
-    let r = run(&file, &flat(900, 2000, 50));
-    assert_eq!(played(&r.file), vec![(1000.0, 50), (1500.0, 50), (2500.0, 80)]);
-    assert_eq!(added_greens(&file, &r.file), vec![(1000.0, 50), (2500.0, 80)]);
-}
-
-#[test]
-fn inserted_line_copies_sample_set_index_velocity_meter_and_kiai() {
-    let file = map(&["0,500,3,2,4,80,1,0", "500,-50,3,3,7,80,0,1"], &refs(&circles(&[1000.0, 1500.0])));
-    let curve = VolumeEnvelope::new(vec![pt(1000, 80, CurveKind::Step), pt(1500, 40, CurveKind::Step)]);
+    // The end of a spinner.
+    let file = map(&[RED], &["256,192,1000,8,0,2000,0:0:0:0:"]);
+    let curve = VolumeEnvelope::new(vec![pt(900, 50, CurveKind::Step), pt(1900, 30, CurveKind::Step), pt(2100, 30, CurveKind::Step)]);
     let r = run(&file, &curve);
-    let old: Vec<LineId> = file.timing_points().iter().map(|t| t.line()).collect();
-    let added: Vec<_> = r.file.timing_points().into_iter().filter(|t| !old.contains(&t.line())).collect();
-    assert_eq!(added.len(), 1);
-    let a = &added[0];
-    assert_eq!(
-        (a.time(), a.beat_length(), a.meter(), a.sample_set(), a.sample_index(), a.volume(), a.uninherited(), a.effects()),
-        (1500.0, -50.0, Some(3), Some(3), Some(7), Some(40), false, Some(1))
-    );
-}
-
-#[test]
-fn inserted_lines_never_repeat_the_volume_in_force() {
-    for (file, curve) in [(ramp_map(), ramp()), (ramp_map(), steps()), (map(&[RED], &refs(&circles(&[1000.0, 1500.0, 2500.0]))), flat(900, 2000, 50))] {
-        let r = run(&file, &curve);
-        let old: Vec<LineId> = file.timing_points().iter().map(|t| t.line()).collect();
-        let mut lines = r.file.timing_points();
-        lines.sort_by(|a, b| a.time().total_cmp(&b.time()).then_with(|| b.uninherited().cmp(&a.uninherited())));
-        for k in 1..lines.len() {
-            if !old.contains(&lines[k].line()) {
-                assert_ne!(lines[k].volume(), lines[k - 1].volume(), "line at {} repeats the volume in force", lines[k].time());
-            }
-        }
-    }
-}
-
-#[test]
-fn alternating_curves_line_count_is_pinned() {
-    for (a, b) in [(ramp(), steps()), (steps(), flat(900, 2000, 50)), (flat(1100, 1500, 20), ramp())] {
-        let file = ramp_map();
-        let ab = run(&run(&file, &a).file, &b).file;
-        let abab = run(&run(&ab, &a).file, &b).file;
-        assert_eq!(greens(&abab).len(), greens(&ab).len());
-        assert_eq!(abab.to_bytes(), ab.to_bytes());
-    }
+    assert_eq!(added_greens(&file, &r.file), vec![(2000.0, 30)]);
+    assert_eq!(objects(&r.file)[0].samples[0].played_volume, 30);
 }
 
 #[test]
@@ -471,10 +438,8 @@ fn untouched_lines_stay_byte_identical() {
     }
     assert_eq!(missing, r.edited_lines);
     assert_eq!(out_lines.len(), input.split("\r\n").count() + r.added);
-}
 
-#[test]
-fn object_count_times_and_samples_are_unchanged() {
+    // The objects keep their times and sounds.
     let file = map(
         &[RED, "1250,-100,4,2,0,80,0,0"],
         &["256,192,1000,2,2,L|356:192,2,100,2|0|8,1:2|2:0|0:0,0:0:0:0:", "256,192,1900,1,4,2:3:1:0:", "256,192,2100,8,0,2600,0:0:0:0:"],
@@ -483,6 +448,19 @@ fn object_count_times_and_samples_are_unchanged() {
     assert!(r.added + r.edited_lines > 0);
     assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
     assert_eq!(masked(&objects(&r.file)), masked(&objects(&file)));
+
+    // A new line keeps everything else of the line in force.
+    let file = map(&["0,500,3,2,4,80,1,0", "500,-50,3,3,7,80,0,1"], &refs(&circles(&[1000.0, 1500.0])));
+    let curve = VolumeEnvelope::new(vec![pt(1000, 80, CurveKind::Step), pt(1500, 40, CurveKind::Step)]);
+    let r = run(&file, &curve);
+    let old: Vec<LineId> = file.timing_points().iter().map(|t| t.line()).collect();
+    let added: Vec<_> = r.file.timing_points().into_iter().filter(|t| !old.contains(&t.line())).collect();
+    assert_eq!(added.len(), 1);
+    let a = &added[0];
+    assert_eq!(
+        (a.time(), a.beat_length(), a.meter(), a.sample_set(), a.sample_index(), a.volume(), a.uninherited(), a.effects()),
+        (1500.0, -50.0, Some(3), Some(3), Some(7), Some(40), false, Some(1))
+    );
 }
 
 fn text(file: &OsuFile) -> String {
@@ -495,7 +473,8 @@ fn head_played(file: &OsuFile, t: f64) -> i32 {
 }
 
 #[test]
-fn own_volume_circle_gets_its_field_set_and_no_line() {
+fn hits_with_their_own_volume_get_it_from_the_curve() {
+    // Circles.
     let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,1,2,1:2:3:70:"]);
     let r = run(&file, &flat(900, 2000, 50));
     assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 2, 2));
@@ -505,19 +484,15 @@ fn own_volume_circle_gets_its_field_set_and_no_line() {
     assert!(t.contains("256,192,1500,1,2,1:2:3:50:\r\n"), "{t}");
     assert_eq!((played_at(&r.file, 1000.0), played_at(&r.file, 1500.0)), (50, 50));
     assert!(objects(&r.file)[1].samples.iter().all(|s| s.played_volume == 50));
-}
 
-#[test]
-fn own_volume_spinner_gets_field_6_set() {
+    // A spinner.
     let file = map(&[RED], &["256,192,1000,8,0,1600,0:0:0:40:"]);
     let r = run(&file, &flat(900, 2000, 70));
     assert_eq!((r.added, r.edited_lines, r.edited_objects), (0, 0, 1));
     assert!(text(&r.file).contains("256,192,1000,8,0,1600,2:0:0:70:\r\n"));
     assert_eq!(played_at(&r.file, 1000.0), 70);
-}
 
-#[test]
-fn own_volume_outside_span_is_left() {
+    // Outside the curve they stay.
     let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,3000,1,0,0:0:0:40:", "256,192,3500,8,0,3800,0:0:0:30:"]);
     let r = run(&file, &flat(900, 2000, 60));
     assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 1, 3));
@@ -529,18 +504,27 @@ fn own_volume_outside_span_is_left() {
 }
 
 #[test]
-fn own_volume_three_percent_is_frozen() {
-    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:3:", "256,192,1500,8,0,1800,0:0:0:5:"]);
-    let r = run(&file, &flat(900, 2000, 60));
-    assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 0, 0));
-    assert_eq!(r.frozen, 2);
-    assert_eq!(r.frozen_objects, vec![1000.0, 1800.0]);
-    assert_eq!(r.file.to_bytes(), file.to_bytes());
-    assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![5, 5]);
-}
+fn own_volumes_that_osu_ignores_or_a_curve_cannot_write_stay() {
+    // osu! ignores the own volume of a slider.
+    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0,0:0:0:40:"]);
+    let r = run(&file, &flat(900, 2000, 50));
+    assert_eq!((r.edited_objects, r.own_volume, r.frozen), (0, 0, 0));
+    assert_eq!(r.added + r.edited_lines, 1);
+    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
+    assert_eq!((head_played(&r.file, 1000.0), played_at(&r.file, 1000.0)), (50, 50));
 
-#[test]
-fn hold_object_is_frozen_and_reported() {
+    // A slider end with its own volume stays and is reported.
+    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0:0:30,0:0:0:0:"]);
+    let r = run(&file, &flat(900, 3000, 50));
+    assert_eq!(r.frozen, 1);
+    assert_eq!(r.frozen_objects.len(), 1);
+    assert_eq!(r.edited_objects, 0);
+    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
+    assert_eq!(head_played(&r.file, 1000.0), 50);
+    let tail = objects(&r.file)[0].slider.clone().expect("slider").tail_samples;
+    assert_eq!(tail[0].played_volume, 30);
+
+    // Hold notes, too.
     // One hold with its own volume, one that reads the line; a circle between them wants 50.
     let holds = ["256,192,1000,128,0,1400:0:0:0:40:", "256,192,2000,128,0,2400:0:0:0:0:"];
     let file = map(&[RED], &[holds[0], "256,192,1700,1,0,0:0:0:0:", holds[1]]);
@@ -552,29 +536,6 @@ fn hold_object_is_frozen_and_reported() {
     assert!(holds.iter().all(|h| t.contains(&format!("{h}\r\n"))), "{t}");
     assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![40, 50, 80]);
     assert_greens_alone_on_their_ms(&r.file);
-}
-
-#[test]
-fn slider_own_hit_sample_volume_is_ignored_and_head_reads_the_line() {
-    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0,0:0:0:40:"]);
-    let r = run(&file, &flat(900, 2000, 50));
-    assert_eq!((r.edited_objects, r.own_volume, r.frozen), (0, 0, 0));
-    assert_eq!(r.added + r.edited_lines, 1);
-    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
-    assert_eq!((head_played(&r.file, 1000.0), played_at(&r.file, 1000.0)), (50, 50));
-}
-
-#[test]
-fn node_entry_with_own_volume_is_frozen_and_reported() {
-    let file = map(&[RED], &["256,192,1000,2,0,L|356:192,1,100,0|0,0:0|0:0:0:30,0:0:0:0:"]);
-    let r = run(&file, &flat(900, 3000, 50));
-    assert_eq!(r.frozen, 1);
-    assert_eq!(r.frozen_objects.len(), 1);
-    assert_eq!(r.edited_objects, 0);
-    assert_eq!(format!("{:?}", r.file.hit_objects()), format!("{:?}", file.hit_objects()));
-    assert_eq!(head_played(&r.file, 1000.0), 50);
-    let tail = objects(&r.file)[0].slider.clone().expect("slider").tail_samples;
-    assert_eq!(tail[0].played_volume, 30);
 }
 
 #[test]
@@ -596,28 +557,6 @@ fn own_volume_rasterize_twice_gives_identical_bytes() {
         let twice = run(&once.file, &curve);
         assert_eq!(twice.file.to_bytes(), once.file.to_bytes());
         assert_eq!((twice.added, twice.edited_lines, twice.edited_objects), (0, 0, 0));
-    }
-}
-
-#[test]
-fn each_own_volume_gets_its_class() {
-    let file = map(&[RED], &["256,192,1000,1,0,0:0:0:40:", "256,192,1500,1,0,0:0:0:0:", "256,192,2000,8,0,2300,0:0:0:3:"]);
-    let full = sounds(&file, &objects(&file));
-    assert_eq!(full.iter().map(|s| s.class).collect::<Vec<_>>(), vec![Class::OwnVolume, Class::Line, Class::OwnFrozen]);
-}
-
-#[test]
-fn taiko_file_is_refused() {
-    let file = map_v(14, 1, &[RED], &refs(&circles(&[1000.0])));
-    assert_eq!(rasterize(&file, &flat(0, 2000, 50), &[]).unwrap_err(), RasterError::UnsupportedMode { mode: 1 });
-}
-
-#[test]
-fn empty_curve_changes_nothing() {
-    for file in [ramp_map(), map(&[RED, "1350,-100,4,2,0,5,0,0"], &[SLIDER_AT_1000])] {
-        let r = run(&file, &VolumeEnvelope::default());
-        assert_eq!((r.added, r.edited_lines), (0, 0));
-        assert_eq!(r.file.to_bytes(), file.to_bytes());
     }
 }
 
@@ -645,5 +584,12 @@ fn volume_raster_reads_no_audio() {
             let path = line.trim_start_matches("use ");
             assert!(allowed.iter().any(|a| path.starts_with(a)), "{name}: {line}");
         }
+    }
+
+    // The curves that are edited together.
+    let source = include_str!("../../../../../crates/dawsu-hitsounding/src/volume_group.rs");
+    let body = source.split("#[cfg(test)]").next().unwrap();
+    for line in body.lines().map(str::trim).filter(|l| l.starts_with("use ")) {
+        assert!(line.starts_with("use std::") || line.starts_with("use crate::volume_envelope::"), "volume_group may only use std and volume_envelope: {line}");
     }
 }

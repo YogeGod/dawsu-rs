@@ -56,7 +56,29 @@ fn played_frames(app: &Application) -> Vec<usize> {
 fn a_custom_index_clap_plays_the_skin_clap_only_while_skin_sounds_only_is_on() {
     let scratch = Scratch::new("skin-only-clap");
     let mut app = open(&scratch);
+    // Lane audition and the media preview (`listen_clip_for_lane`, their wiring lines).
+    let clap2 = soft(Hitsound::Clap, 2);
+    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(100), "off: the mapset clap");
+    assert!(Arc::ptr_eq(app.listen_clip_for_lane(&clap2).unwrap(), app.clip_for_lane(&clap2).unwrap()));
+    app.set_skin_sounds_only(true);
+    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(300), "on: the default soft-hitclap");
+    assert_eq!(frames(app.listen_clip_for_lane(&soft(Hitsound::Normal, 2))), Some(500), "a skin lane is unchanged");
+    assert_eq!(frames(app.clip_for_lane(&clap2)), Some(100), "sound grouping still reads the mapset clap");
+    app.set_skin_sounds_only(false);
+    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(100), "off again");
+
+    // The Overview's soloed closed difficulty plays its own hits and clips (`listen_clip` with
+    // those, its wiring line); the skin's sound comes from the flag's clips when it lacks one.
     let hits = app.document().unwrap().composer.hitsounds().clone();
+    let file = SampleIdentity::File("soft-hitclap2.wav".into());
+    let closed: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::from([(file.clone(), app.playback.samples[&file].clone())]);
+    assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(100), "off: its mapset clap");
+    app.set_skin_sounds_only(true);
+    assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(300), "on: the default soft-hitclap");
+    let (sounds, _) = build_cues(&app, &hits, &[], |id| app.listen_clip(&hits, &closed, id).cloned());
+    assert!(sounds.iter().any(|s| s.clip.samples.len() == 300), "the closed difficulty's cue plays the skin clap");
+
+    let mut app = open_in(&scratch, "map 2");
     let clap2 = hits.lane(&soft(Hitsound::Clap, 2)).expect("soft clap 2 lane");
     assert_eq!(clap2.source, LaneSource::File("soft-hitclap2.wav".into()));
     // A map whose lanes never play the skin clap has none loaded: the flag's own clip plays.
@@ -94,38 +116,6 @@ fn skin_sounds_only_leaves_the_document_and_its_clips_alone() {
     }
     let map = std::fs::read(scratch.path("map").join("Map.osu")).unwrap();
     assert_eq!(map, MAP, "nothing is written to disk");
-}
-
-/// Lane audition and the media preview (`listen_clip_for_lane`, their wiring lines).
-#[test]
-fn a_lane_audition_plays_the_skin_sound_only_while_skin_sounds_only_is_on() {
-    let scratch = Scratch::new("skin-only-audition");
-    let mut app = open(&scratch);
-    let clap2 = soft(Hitsound::Clap, 2);
-    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(100), "off: the mapset clap");
-    assert!(Arc::ptr_eq(app.listen_clip_for_lane(&clap2).unwrap(), app.clip_for_lane(&clap2).unwrap()));
-    app.set_skin_sounds_only(true);
-    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(300), "on: the default soft-hitclap");
-    assert_eq!(frames(app.listen_clip_for_lane(&soft(Hitsound::Normal, 2))), Some(500), "a skin lane is unchanged");
-    assert_eq!(frames(app.clip_for_lane(&clap2)), Some(100), "sound grouping still reads the mapset clap");
-    app.set_skin_sounds_only(false);
-    assert_eq!(frames(app.listen_clip_for_lane(&clap2)), Some(100), "off again");
-}
-
-/// The Overview's soloed closed difficulty plays its own hits and clips (`listen_clip` with
-/// those, its wiring line); the skin's sound comes from the flag's clips when it lacks one.
-#[test]
-fn a_closed_difficulty_plays_the_skin_sound_only_while_skin_sounds_only_is_on() {
-    let scratch = Scratch::new("skin-only-closed");
-    let mut app = open(&scratch);
-    let hits = app.document().unwrap().composer.hitsounds().clone();
-    let file = SampleIdentity::File("soft-hitclap2.wav".into());
-    let closed: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::from([(file.clone(), app.playback.samples[&file].clone())]);
-    assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(100), "off: its mapset clap");
-    app.set_skin_sounds_only(true);
-    assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(300), "on: the default soft-hitclap");
-    let (sounds, _) = build_cues(&app, &hits, &[], |id| app.listen_clip(&hits, &closed, id).cloned());
-    assert!(sounds.iter().any(|s| s.clip.samples.len() == 300), "the closed difficulty's cue plays the skin clap");
 }
 
 /// Save writes the same bytes with the flag on or off: the same edit is saved in two copies

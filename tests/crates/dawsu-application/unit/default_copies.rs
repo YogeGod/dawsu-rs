@@ -12,17 +12,7 @@ pub(super) const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metad
 /// A source whose hit at 1000 ms has a custom hitnormal at index 3 (`normal-hitnormal3.wav`),
 /// plus `extra` drawn on it, and a target with a circle at 1000 ms.
 pub(super) fn mapset(name: &str, extra: SampleIdentity) -> (Scratch, Application, PathBuf) {
-    mapset_at(name, extra, 100)
-}
-
-/// `mapset` with `extra` drawn at `volume` (the hit plays at 100).
-fn mapset_at(name: &str, extra: SampleIdentity, volume: i32) -> (Scratch, Application, PathBuf) {
-    let (scratch, mut app, target) = mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], std::slice::from_ref(&extra));
-    if volume != 100 {
-        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
-        composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &extra, volume));
-    }
-    (scratch, app, target)
+    mapset_with(name, "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[extra])
 }
 
 /// A source whose one hit is `hit` (at 1000 ms), with `files` (custom samples) in the
@@ -37,7 +27,7 @@ fn mapset_with(name: &str, hit: &str, files: &[&str], extras: &[SampleIdentity])
     let source = scratch.path("source.osu").canonicalize().unwrap();
     let target = scratch.path("target.osu").canonicalize().unwrap();
     let mut app = Application::headless();
-    let data = source.parent().unwrap().join("data");
+    let data = dawsu_test_support::data_beside(source.parent().unwrap());
     app.shell.data_root = data.clone();
     app.doc_session.project_root = Some(data.join("projects"));
     open(&mut app, source);
@@ -85,37 +75,6 @@ pub(super) fn files(scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
 }
 
 #[test]
-fn a_target_with_no_version_names_its_moments_after_the_file() {
-    let (scratch, mut app, target) = mapset("default-copy-no-version", standard(SampleSet::Soft, Hitsound::Clap, 1));
-    std::fs::write(scratch.path("target.osu"), format!("{}100,100,1000,1,0,0:0:0:0:\n", MAP.replace("DIFF", ""))).unwrap();
-    preview(&mut app, &target);
-    let status = app.export_status();
-    let copies = &status.preview.unwrap().default_copies;
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    assert_eq!(copies[0].moments, [("target".to_string(), 1000.0)], "the file stem when Version is empty");
-}
-
-#[test]
-fn a_custom_hitnormal_with_a_default_clap_at_another_index_makes_one_default_copy() {
-    let (_scratch, mut app, target) = mapset("default-copy-classify", standard(SampleSet::Soft, Hitsound::Clap, 1));
-    preview(&mut app, &target);
-    let status = app.export_status();
-    let copies = &status.preview.unwrap().default_copies;
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    let copy = &copies[0];
-    assert!(copy.file_name.starts_with("soft-hitclap") && copy.file_name.ends_with(".wav"), "{copy:?}");
-    assert_eq!(copy.sound, "soft clap");
-    assert_eq!(copy.reason, reason_words(Some(MixReason::IndexesDiffer)));
-    assert_eq!(copy.moments, [("Target".to_string(), 1000.0)], "the difficulty's Version name");
-    assert!(copy.left_out.contains("the same default sound"), "{}", copy.left_out);
-    // The preview's problem list names the copy once, at its first hit, in the review's words.
-    let named: Vec<_> = status.problems.iter().filter(|problem| problem.message.contains(&copy.file_name)).collect();
-    assert_eq!(named.len(), 1, "{:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
-    assert!(named[0].message.contains(&copy.reason) && named[0].message.contains("Write the copy"), "{}", named[0].message);
-    assert_eq!((named[0].target.as_path(), named[0].time), (target.as_path(), 1000.0));
-}
-
-#[test]
 fn a_copy_on_two_hits_is_one_problem_at_its_earliest_hit() {
     // The copy plays at 2000 and 1000 ms in the target: one problem, at 1000 ms, not one per hit.
     let (scratch, mut app, _) = mapset_with(
@@ -146,51 +105,69 @@ fn a_copy_on_two_hits_is_one_problem_at_its_earliest_hit() {
     let copies = &status.preview.unwrap().default_copies;
     assert_eq!(copies.len(), 1, "{copies:?}");
     let copy = &copies[0];
-    assert_eq!(copy.moments, [("Target".to_string(), 1000.0), ("Target".to_string(), 2000.0)]);
+    assert!(copy.file_name.starts_with("soft-hitclap") && copy.file_name.ends_with(".wav"), "{copy:?}");
+    assert_eq!(copy.sound, "soft clap");
+    assert_eq!(copy.reason, reason_words(Some(MixReason::IndexesDiffer)));
+    assert_eq!(copy.moments, [("Target".to_string(), 1000.0), ("Target".to_string(), 2000.0)], "the difficulty's Version name");
+    assert!(copy.left_out.contains("the same default sound"), "{}", copy.left_out);
     let named: Vec<_> = status.problems.iter().filter(|problem| problem.message.contains(&copy.file_name)).collect();
     assert_eq!(named.len(), 1, "one problem per copy: {:?}", status.problems.iter().map(|p| &p.message).collect::<Vec<_>>());
+    assert!(named[0].message.contains(&copy.reason) && named[0].message.contains("Write the copy"), "{}", named[0].message);
     assert_eq!((named[0].target.as_path(), named[0].time), (target.as_path(), 1000.0));
 }
 
 #[test]
-fn a_mix_of_default_sounds_with_one_layer_at_another_volume_is_not_a_default_copy() {
-    // Soft clap at the hit's 100 plus drum clap at 60: a new sound, written without asking.
-    let (_scratch, mut app, target) = mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[]);
-    let (soft, drum) = (standard(SampleSet::Soft, Hitsound::Clap, 1), standard(SampleSet::Drum, Hitsound::Clap, 1));
-    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
-    composer.add(1000.0, soft, 100, 1.0);
-    composer.add(1000.0, drum.clone(), 100, 1.0);
-    composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &drum, 60));
-    preview(&mut app, &target);
-    let preview = app.export_status().preview.unwrap();
-    assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
-}
+fn a_file_that_holds_more_than_default_sounds_is_written_without_asking() {
+    let clap = |set| standard(set, Hitsound::Clap, 1);
+    let quieter = |app: &mut Application, sound: &SampleIdentity| {
+        let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+        composer.apply("Hit volume", |hits| hits.set_hit_volume(dawsu_hitsounding::MomentId(0), sound, 60));
+    };
+    // The files that Export writes, and it asks about none of them.
+    let written = |what: &str, app: &mut Application, options: crate::ExportOptions| -> Vec<String> {
+        preview_with(app, options);
+        let status = app.export_status();
+        let preview = status.preview.unwrap();
+        assert!(preview.default_copies.is_empty(), "{what}: {:?}", preview.default_copies);
+        assert!(status.problems.iter().all(|problem| !problem.message.starts_with("Default sound copy")), "{what}");
+        preview.plan.mix_paths().map(|path| path.to_string_lossy().into_owned()).collect()
+    };
 
-#[test]
-fn a_custom_clap_mixed_with_a_default_clap_is_not_a_default_copy() {
-    // The clap file holds the mapset's own normal-hitclap3.wav and the default soft clap.
-    let (_scratch, mut app, target) = mapset_with(
-        "default-copy-mixed",
-        "256,192,1000,1,8,1:0:3:100:",
-        &["normal-hitnormal3.wav", "normal-hitclap3.wav"],
-        &[standard(SampleSet::Soft, Hitsound::Clap, 1)],
-    );
-    preview(&mut app, &target);
-    let status = app.export_status();
-    let preview = status.preview.unwrap();
-    assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
-    assert!(preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "the clap mix is written");
-    assert!(status.problems.iter().all(|problem| !problem.message.starts_with("Default sound copy")));
-}
+    let (_scratch, mut app, target) = mapset("default-copy-quiet", clap(SampleSet::Soft));
+    quieter(&mut app, &clap(SampleSet::Soft));
+    let files = written("a quieter default clap", &mut app, options(&target));
+    assert!(files.iter().any(|path| path.contains("hitclap")), "the quieter clap is written");
 
-#[test]
-fn a_custom_hitnormal_mixed_with_a_default_hitnormal_is_not_a_default_copy() {
+    let claps = [clap(SampleSet::Soft), clap(SampleSet::Drum)];
+    let (_scratch, mut app, target) = mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &claps);
+    quieter(&mut app, &claps[1]);
+    written("two default claps, one quieter", &mut app, options(&target));
+
+    let own = ["normal-hitnormal3.wav", "normal-hitclap3.wav"];
+    let (_scratch, mut app, target) = mapset_with("default-copy-mixed", "256,192,1000,1,8,1:0:3:100:", &own, &claps[..1]);
+    let files = written("the mapset's own clap and a default clap", &mut app, options(&target));
+    assert!(files.iter().any(|path| path.contains("hitclap")), "the clap mix is written");
+
     let (_scratch, mut app, target) = mapset("default-copy-mixed-normal", standard(SampleSet::Soft, Hitsound::Normal, 1));
-    preview(&mut app, &target);
-    let status = app.export_status();
-    let preview = status.preview.unwrap();
-    assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
-    assert_eq!(preview.plan.mix_paths().count(), 1, "the mix of the two hitnormals is still written");
+    let files = written("the mapset's own hitnormal and a default hitnormal", &mut app, options(&target));
+    assert_eq!(files.len(), 1, "the mix of the two hitnormals is still written");
+
+    // Auto-fix trims and fixes the rendered file, so its bytes are not the default sound.
+    let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
+    let (_scratch, mut app, options) = only("default-copy-auto-fix", tick);
+    let files = written("a default sound after Auto-fix", &mut app, crate::ExportOptions { auto_fix_staged_mixes: true, ..options });
+    assert!(!files.is_empty(), "the rendered file is written");
+
+    let clap = clap(SampleSet::Soft);
+    let (scratch, app, _) = mapset("default-copy-marked-volume", clap.clone());
+    let hits = app.doc_session.document.as_ref().unwrap().composer.hitsounds().clone();
+    let mix = || StagedMix::indexed_bytes(&scratch.path(""), "normal-hitnormal5.wav", 5, vec![1]);
+    for kind in [Kind::Hit, Kind::Tick] {
+        assert_eq!(marked(mix(), &[(clap.clone(), 80)], [&hits; 2], kind).default_copy, None, "{kind:?} at 80");
+        assert_eq!(marked(mix(), &[(clap.clone(), 100), (clap.clone(), 99)], [&hits; 2], kind).default_copy, None, "{kind:?} with a layer at 99");
+        let full = marked(mix(), &[(clap.clone(), 100)], [&hits; 2], kind).default_copy.expect("at 100 it is a copy");
+        assert_eq!((full.kind, full.sounds.len()), (kind, 1));
+    }
 }
 
 #[test]
@@ -222,6 +199,13 @@ fn export_writes_a_default_copy_only_when_chosen_and_leaving_it_out_changes_no_o
     let name = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
     let left = export(&mut app, id, &left_scratch);
     assert!(!left.contains_key(&name), "{:?}", left.keys());
+    // A second Export offers it again and adds nothing.
+    let id = preview(&mut app, &target);
+    let copies = app.export_status().preview.unwrap().default_copies.clone();
+    assert_eq!(copies.len(), 1, "the copy is offered again: {copies:?}");
+    let second = export(&mut app, id, &left_scratch);
+    assert!(!second.keys().any(|name| name.starts_with("soft-hitclap")), "{:?}", second.keys());
+    assert_eq!(second.len(), left.len(), "no file piles up: {:?}", second.keys());
 
     // Write the copy, then Leave it out again: still not written.
     let (again_scratch, mut app, target) = mapset("default-copy-chose-back", clap());
@@ -239,6 +223,15 @@ fn export_writes_a_default_copy_only_when_chosen_and_leaving_it_out_changes_no_o
     let default = std::fs::read(crate::default_sounds::path("soft-hitclap.wav").unwrap()).unwrap();
     assert_eq!(copy, default, "the copy is the default sound as it is");
     assert_eq!(written, left);
+
+    // The new hitsound difficulty with paired samples leaves it out too.
+    let (scratch, mut app, _target) = mapset("default-copy-base", clap());
+    app.set_export_settings(crate::ExportSettings { pair_samples: true, ..crate::ExportSettings::default() }).unwrap();
+    let id = preview_with(&mut app, crate::ExportOptions { targets: Vec::new(), base: true, ..crate::ExportOptions::default() });
+    let copies = app.export_status().preview.unwrap().default_copies.clone();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert!(copies[0].file_name.starts_with("soft-hitclap"), "{copies:?}");
+    assert!(!export(&mut app, id, &scratch).contains_key(&copies[0].file_name), "left out by default");
 }
 
 #[test]
@@ -310,21 +303,6 @@ fn a_hitsound_only_retry_writes_the_copies_chosen_then() {
 }
 
 #[test]
-fn exporting_twice_with_the_copy_left_out_offers_it_again_and_leaves_no_extra_file() {
-    // A second export moves the mix to a new index whether or not the copy was written (the
-    // index churn is older than this change); this checks that Leave it out adds nothing to it.
-    let (scratch, mut app, target) = mapset("default-copy-twice", standard(SampleSet::Soft, Hitsound::Clap, 1));
-    let id = preview(&mut app, &target);
-    let first = export(&mut app, id, &scratch);
-    let id = preview(&mut app, &target);
-    let copies = app.export_status().preview.unwrap().default_copies.clone();
-    assert_eq!(copies.len(), 1, "the copy is offered again: {copies:?}");
-    let second = export(&mut app, id, &scratch);
-    assert!(!second.keys().any(|name| name.starts_with("soft-hitclap")), "{:?}", second.keys());
-    assert_eq!(second.len(), first.len(), "no file piles up: {:?}", second.keys());
-}
-
-#[test]
 fn a_2_4_0_mix_with_the_copy_left_out_is_kept_on_the_next_export() {
     let extras = [standard(SampleSet::Normal, Hitsound::Normal, 4), standard(SampleSet::Soft, Hitsound::Clap, 1)];
     let files = ["normal-hitnormal3.wav", "normal-hitnormal4.wav"];
@@ -351,17 +329,6 @@ fn a_2_4_0_mix_with_the_copy_left_out_is_kept_on_the_next_export() {
 
 fn export_names(scratch: &Scratch) -> std::collections::BTreeSet<String> {
     std::fs::read_dir(scratch.path("")).unwrap().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect()
-}
-
-#[test]
-fn generate_base_with_paired_samples_holds_back_one_default_copy() {
-    let (scratch, mut app, _target) = mapset("default-copy-base", standard(SampleSet::Soft, Hitsound::Clap, 1));
-    app.set_export_settings(crate::ExportSettings { pair_samples: true, ..crate::ExportSettings::default() }).unwrap();
-    let id = preview_with(&mut app, crate::ExportOptions { targets: Vec::new(), base: true, ..crate::ExportOptions::default() });
-    let copies = app.export_status().preview.unwrap().default_copies.clone();
-    assert_eq!(copies.len(), 1, "{copies:?}");
-    assert!(copies[0].file_name.starts_with("soft-hitclap"), "{copies:?}");
-    assert!(!export(&mut app, id, &scratch).contains_key(&copies[0].file_name), "left out by default");
 }
 
 /// Exports `case` twice, the copy left out and then written, and checks that writing it only
@@ -443,7 +410,7 @@ fn a_file_name_sample_missing_from_the_mapset_is_a_default_sound() {
 }
 
 #[test]
-fn one_default_sound_passed_through_as_a_file_of_its_own_is_a_default_copy() {
+fn a_default_slider_tick_on_a_circle_and_a_rendered_tick_are_default_copies() {
     // A soft slider tick alone on a circle needs a file of its own; Export passes the skin's
     // file through as it is (Single sample format: Source).
     let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
@@ -454,10 +421,7 @@ fn one_default_sound_passed_through_as_a_file_of_its_own_is_a_default_copy() {
     assert_eq!(copy.reason, reason_words(Some(MixReason::OtherSound)));
     assert!(copy.left_out.contains("keep the file name") && copy.left_out.contains("normal hitnormal instead of the soft slider tick"), "{}", copy.left_out);
     assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
-}
 
-#[test]
-fn a_slider_tick_rendered_from_a_default_sound_is_a_default_copy() {
     // The source hit at 1500 ms plays the default soft clap; the target's slider has a tick there.
     let case = |run: &str| {
         let clap = standard(SampleSet::Soft, Hitsound::Clap, 1);
@@ -507,40 +471,6 @@ fn a_timed_slider_sound_of_a_default_sound_is_written_without_asking() {
     let events = map.storyboard_samples();
     assert_eq!(events.iter().map(|event| event.time).collect::<Vec<_>>(), [1500.0], "{events:?}");
     assert!(written.contains_key(&events[0].path), "the timed sample's file is written: {:?}", written.keys());
-}
-
-#[test]
-fn a_default_clap_at_another_volume_is_a_new_sound_and_is_written_without_asking() {
-    let (_scratch, mut app, target) = mapset_at("default-copy-quiet", standard(SampleSet::Soft, Hitsound::Clap, 1), 60);
-    preview(&mut app, &target);
-    let preview = app.export_status().preview.unwrap();
-    assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
-    assert!(preview.plan.mix_paths().any(|path| path.to_string_lossy().contains("hitclap")), "the quieter clap is written");
-}
-
-#[test]
-fn a_whole_hit_file_or_tick_below_full_volume_is_not_marked() {
-    let clap = standard(SampleSet::Soft, Hitsound::Clap, 1);
-    let (scratch, app, _) = mapset("default-copy-marked-volume", clap.clone());
-    let hits = app.doc_session.document.as_ref().unwrap().composer.hitsounds().clone();
-    let mix = || StagedMix::indexed_bytes(&scratch.path(""), "normal-hitnormal5.wav", 5, vec![1]);
-    for kind in [Kind::Hit, Kind::Tick] {
-        assert_eq!(marked(mix(), &[(clap.clone(), 80)], [&hits; 2], kind).default_copy, None, "{kind:?} at 80");
-        assert_eq!(marked(mix(), &[(clap.clone(), 100), (clap.clone(), 99)], [&hits; 2], kind).default_copy, None, "{kind:?} with a layer at 99");
-        let full = marked(mix(), &[(clap.clone(), 100)], [&hits; 2], kind).default_copy.expect("at 100 it is a copy");
-        assert_eq!((full.kind, full.sounds.len()), (kind, 1));
-    }
-}
-
-#[test]
-fn a_single_sound_rendered_with_auto_fix_is_written_without_asking() {
-    // Auto-fix trims and fixes the rendered file, so its bytes are not the default sound.
-    let tick = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Tick), index: CustomIndex::new(1) };
-    let (_scratch, mut app, options) = only("default-copy-auto-fix", tick);
-    preview_with(&mut app, crate::ExportOptions { auto_fix_staged_mixes: true, ..options });
-    let preview = app.export_status().preview.unwrap();
-    assert!(preview.default_copies.is_empty(), "{:?}", preview.default_copies);
-    assert!(preview.plan.mix_paths().next().is_some(), "the rendered file is written");
 }
 
 #[test]

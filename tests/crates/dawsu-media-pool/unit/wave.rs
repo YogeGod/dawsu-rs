@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn attack_times_measure_the_silence_and_the_late_impact() {
+fn the_small_waveform_shows_clicks_quiet_sounds_and_the_silence_before_a_hit() {
     // 1 kHz rate: 12 frames of silence, a soft rise, then the peak at frame 20.
     let mut s = vec![0.0_f32; 40];
     s[12] = 0.01;
@@ -13,10 +13,7 @@ fn attack_times_measure_the_silence_and_the_late_impact() {
     assert_eq!(attack_times(&stereo, 2, 1_000), t, "frames, not samples");
     assert_eq!(attack_times(&[0.0001; 8], 1, 1_000), AttackTimes::default(), "silence has no attack");
     assert_eq!(attack_times(&[], 1, 0), AttackTimes::default());
-}
 
-#[test]
-fn a_click_lands_in_its_own_column_and_keeps_its_sign() {
     // 1,000 silent frames, a negative click at frame 500, stereo.
     let mut s = vec![0.0_f32; 2_000];
     s[1_000] = -0.5;
@@ -27,24 +24,18 @@ fn a_click_lands_in_its_own_column_and_keeps_its_sign() {
     assert_eq!(w.max[50], 32);
     assert!(w.rms[50] > 0);
     assert!(w.min[..50].iter().chain(&w.max[..50]).all(|v| *v == 0), "silence before the click is flat");
-}
 
-#[test]
-fn a_quiet_sample_never_rounds_to_zero_and_nan_counts_as_silence() {
+    // Very quiet, and samples that are no number.
     let w = WaveColumns::from_samples(&[0.001, f32::NAN, f32::INFINITY, -0.001], 1, 4);
     assert_eq!(w.max, [1, 0, 0, -1]);
     assert_eq!(w.min, [1, 0, 0, -1]);
-}
 
-#[test]
-fn fewer_frames_than_columns_fill_every_column() {
+    // A sample shorter than the picture is wide.
     let w = WaveColumns::from_samples(&[0.5, -0.5], 1, 8);
     assert_eq!(w.max, [64, 64, 64, 64, -64, -64, -64, -64]);
     assert_eq!(WaveColumns::from_samples(&[], 2, 3), WaveColumns { min: vec![0; 3], max: vec![0; 3], rms: vec![0; 3] });
-}
 
-#[test]
-fn folding_keeps_extremes_and_stretching_repeats() {
+    // Made narrower and wider.
     let w = WaveColumns { min: vec![-10, 0, -127, 0], max: vec![10, 127, 0, 5], rms: vec![255, 0, 255, 0] };
     let folded = w.fold(2);
     assert_eq!(folded.len(), 2);

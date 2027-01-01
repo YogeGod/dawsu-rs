@@ -90,17 +90,6 @@ fn one_delayed_poll_cannot_change_the_playback_speed() {
 }
 
 #[test]
-fn short_ticks_still_identify_sustained_slow_playback() {
-    for rate in STANDARD_OSU_RATES {
-        let mut clock = ClockLock::new();
-        for k in 0..=10 {
-            clock.ingest_sample(k * 8_000_000, 191_548. + (k * 8) as f64 * rate);
-        }
-        assert_eq!(clock.rate, rate);
-    }
-}
-
-#[test]
 fn pll_locks_within_2ms_under_10ms_jitter() {
     let mut lock = ClockLock::new();
     // Zero-mean +-10 ms scheduling jitter pattern at 50 Hz (20 ms nominal step).
@@ -124,7 +113,7 @@ fn pll_locks_within_2ms_under_10ms_jitter() {
 }
 
 #[test]
-fn rate_snaps_to_standard_osu_rates_within_1_5_percent() {
+fn every_speed_of_osu_is_recognised_with_long_and_short_ticks() {
     assert_eq!(snap_osu_rate(0.253), 0.25);
     assert_eq!(snap_osu_rate(0.506), 0.50);
     assert_eq!(snap_osu_rate(0.742), 0.75);
@@ -146,10 +135,19 @@ fn rate_snaps_to_standard_osu_rates_within_1_5_percent() {
         }
         assert_eq!(started_rate, Some(target_rate), "failed to lock standard rate {target_rate}");
     }
+
+    // Ticks of 8 ms.
+    for rate in STANDARD_OSU_RATES {
+        let mut clock = ClockLock::new();
+        for k in 0..=10 {
+            clock.ingest_sample(k * 8_000_000, 191_548. + (k * 8) as f64 * rate);
+        }
+        assert_eq!(clock.rate, rate);
+    }
 }
 
 #[test]
-fn detects_hard_seek_pause_hysteresis_and_drift_bands() {
+fn seeks_pauses_and_drift_of_osu_are_followed_also_when_it_goes_silent() {
     let mut lock = ClockLock::new();
     // Start playing at 1.0x.
     for k in 0..6usize {
@@ -182,6 +180,20 @@ fn detects_hard_seek_pause_hysteresis_and_drift_bands() {
     let hold_long = lock.ingest_sample(225_000_000, 5_000.0);
     assert_eq!(hold_long.transport, TransportState::Paused);
     assert!(hold_long.actions.iter().any(|a| matches!(a, SyncAction::PausePlayback { target_ms } if (*target_ms - 5_000.0).abs() < 0.1)));
+
+    // osu! sends nothing any more.
+    let mut lock = ClockLock::new();
+    for k in 0..4i64 {
+        lock.ingest_sample(k * 20_000_000, 2_000.0 + (k as f64) * 20.0);
+    }
+    assert_eq!(lock.transport(), TransportState::Playing);
+    // No new frames arrive after t = 60 ms (2060 ms song time); 100 ms later stays Playing.
+    assert_ne!(lock.evaluate_drift(160_000_000, 2_160.0, 0.0, true), SyncAction::PausePlayback { target_ms: 2_060.0 });
+    assert_eq!(lock.transport(), TransportState::Playing);
+    // Past STALE_PAUSE_NS (550 ms) after last frame -> transitions to Paused at last raw time + offset.
+    let action = lock.evaluate_drift(650_000_000, 2_200.0, 15.0, true);
+    assert_eq!(lock.transport(), TransportState::Paused);
+    assert_eq!(action, SyncAction::PausePlayback { target_ms: 2_075.0 });
 }
 
 #[test]
@@ -206,22 +218,6 @@ fn negative_lead_in_parks_at_zero_and_echo_suppression_blocks_bounce() {
     assert!(!lock.is_suppressed(1_250_000_000));
     let resumed = lock.ingest_sample(1_260_000_000, 25_000.0);
     assert_eq!(resumed.leader_ms, 25_000.0);
-}
-
-#[test]
-fn stale_stream_without_stationary_frames_auto_pauses() {
-    let mut lock = ClockLock::new();
-    for k in 0..4i64 {
-        lock.ingest_sample(k * 20_000_000, 2_000.0 + (k as f64) * 20.0);
-    }
-    assert_eq!(lock.transport(), TransportState::Playing);
-    // No new frames arrive after t = 60 ms (2060 ms song time); 100 ms later stays Playing.
-    assert_ne!(lock.evaluate_drift(160_000_000, 2_160.0, 0.0, true), SyncAction::PausePlayback { target_ms: 2_060.0 });
-    assert_eq!(lock.transport(), TransportState::Playing);
-    // Past STALE_PAUSE_NS (550 ms) after last frame -> transitions to Paused at last raw time + offset.
-    let action = lock.evaluate_drift(650_000_000, 2_200.0, 15.0, true);
-    assert_eq!(lock.transport(), TransportState::Paused);
-    assert_eq!(action, SyncAction::PausePlayback { target_ms: 2_075.0 });
 }
 
 #[test]
@@ -269,7 +265,7 @@ fn fast_120hz_direct_ticks_track_smoothly_and_do_not_false_play_on_rapid_scroll(
 }
 
 #[test]
-fn cycle_skip_requires_a_jump_even_when_continuous_ticks_enter_the_landing_window() {
+fn a_cycle_waits_for_the_real_jump_and_a_lost_seek_goes_back_to_where_osu_is() {
     let mut clock = ClockLock::new();
     for ms in (0..=96).step_by(8) {
         clock.ingest_sample(ms * 1_000_000, 900.0 + ms as f64);
@@ -282,6 +278,24 @@ fn cycle_skip_requires_a_jump_even_when_continuous_ticks_enter_the_landing_windo
     }
     clock.ingest_sample(152_000_000, 1_100.0);
     assert!(!clock.is_suppressed(152_000_000));
+
+    // The jump of a cycle never comes.
+    let mut clock = ClockLock::new();
+    clock.ingest_sample(0, 2_995.0);
+    clock.await_outbound_seek(0, 1_000.0, 500_000_000, true);
+    clock.ingest_sample(100_000_000, 3_010.0);
+    let expired = clock.ingest_sample(500_000_000, 3_010.0);
+    assert_eq!(expired.actions, [SyncAction::HardSeek { target_ms: 3_010.0 }]);
+    assert!(clock.ingest_sample(508_000_000, 3_010.0).actions.is_empty());
+
+    // The jump of a seek never comes, and osu! is paused.
+    let mut clock = ClockLock::new();
+    clock.ingest_sample(0, 1_000.0);
+    clock.await_outbound_seek(0, 5_000.0, 500_000_000, false);
+    assert!(clock.ingest_sample(100_000_000, 1_000.0).actions.is_empty());
+    let expired = clock.ingest_sample(500_000_000, 1_000.0);
+    assert_eq!(expired.actions, [SyncAction::HardSeek { target_ms: 1_000.0 }]);
+    assert!(clock.ingest_sample(508_000_000, 1_000.0).actions.is_empty());
 }
 
 fn seeking_clock(playing: bool) -> ClockLock {
@@ -342,7 +356,7 @@ fn seek_small_playing_jump_resumes_drift_promptly() {
 }
 
 #[test]
-fn seek_delayed_by_one_sample_still_relocks_after_old_reply() {
+fn a_seek_has_landed_only_when_osu_really_jumped() {
     let mut clock = seeking_clock(true);
     clock.await_outbound_seek(0, 2_000., 500_000_000, false);
     clock.await_outbound_seek(66_000_000, 2_040., 500_000_000, false);
@@ -353,20 +367,16 @@ fn seek_delayed_by_one_sample_still_relocks_after_old_reply() {
     let landed = clock.ingest_sample(88_000_000, 2_048.);
     assert_eq!(landed.actions, [SyncAction::HardSeek { target_ms: 2_048. }]);
     assert!(!clock.is_suppressed(88_000_000));
-}
 
-#[test]
-fn seek_does_not_confuse_arrival_jitter_with_a_jump() {
+    // A late reply is no jump.
     let mut clock = seeking_clock(true);
     clock.await_outbound_seek(0, 1_040., 500_000_000, false);
     for (t, pos) in [(8, 1_008.), (16, 1_016.), (24, 1_024.), (35, 1_032.), (40, 1_040.)] {
         assert!(clock.ingest_sample(t * 1_000_000, pos).actions.is_empty());
         assert!(clock.is_suppressed(t * 1_000_000));
     }
-}
 
-#[test]
-fn seek_continuous_playback_crossing_target_is_not_a_jump() {
+    // Playing past the target is no jump.
     let mut clock = seeking_clock(true);
     clock.await_outbound_seek(0, 1_040., 500_000_000, false);
     for ms in (8..=80).step_by(8) {
@@ -374,21 +384,22 @@ fn seek_continuous_playback_crossing_target_is_not_a_jump() {
         assert!(clock.ingest_sample(t, 1_000. + ms as f64).actions.is_empty());
         assert!(clock.is_suppressed(t), "continuous playback falsely confirmed a 40 ms seek");
     }
-}
 
-#[test]
-fn cycle_timeout_recovers_the_actual_position_even_if_osu_stays_paused() {
+    // A short jump while paused.
     let mut clock = ClockLock::new();
-    clock.ingest_sample(0, 2_995.0);
-    clock.await_outbound_seek(0, 1_000.0, 500_000_000, true);
-    clock.ingest_sample(100_000_000, 3_010.0);
-    let expired = clock.ingest_sample(500_000_000, 3_010.0);
-    assert_eq!(expired.actions, [SyncAction::HardSeek { target_ms: 3_010.0 }]);
-    assert!(clock.ingest_sample(508_000_000, 3_010.0).actions.is_empty());
+    clock.ingest_sample(0, 1_000.0);
+    clock.await_outbound_seek(10_000_000, 1_030.0, 500_000_000, false);
+    // Stale pre-seek tick still at 1000 ms must keep suppression active.
+    assert!(clock.ingest_sample(18_000_000, 1_000.0).actions.is_empty());
+    assert!(clock.is_suppressed(18_000_000));
+    // Actual landing at 1030 ms (30 ms forward while paused) must lift suppression immediately.
+    assert!(clock.ingest_sample(26_000_000, 1_030.0).actions.is_empty());
+    assert!(!clock.is_suppressed(26_000_000), "short paused forward seek landing must lift suppression immediately");
+    assert_eq!(clock.leader_song_ms(26_000_000), Some(1_030.0));
 }
 
 #[test]
-fn pause_then_seek_does_not_restart_the_follower_on_landing() {
+fn stop_lasts_through_a_seek_and_a_stop_that_osu_missed_is_noticed() {
     let mut clock = ClockLock::new();
     for ms in [0, 20, 40] {
         clock.ingest_sample(ms * 1_000_000, 1000.0 + ms as f64);
@@ -399,6 +410,21 @@ fn pause_then_seek_does_not_restart_the_follower_on_landing() {
     clock.ingest_sample(160_000_000, 0.0);
     assert!(!clock.is_suppressed(160_000_000));
     assert_eq!(clock.evaluate_drift(160_000_000, 0.0, 0.0, false), SyncAction::None);
+
+    // osu! plays on.
+    let mut clock = ClockLock::new();
+    for ms in [150_345, 150_378, 150_411] {
+        clock.ingest_sample(ms * 1_000_000, (ms + 127_003) as f64);
+    }
+    assert_eq!(clock.transport(), TransportState::Playing);
+    clock.expect_playback(150_412_000_000, 600_000_000, false);
+    assert!(!clock.leader_playing(150_420_000_000), "second Stop sees pause intent");
+    for (ms, song) in [(150483, 277491), (150513, 277524), (150579, 277590), (150612, 277622), (150711, 277721), (150936, 277921), (151113, 278124)] {
+        let step = clock.ingest_sample(ms * 1_000_000, song as f64);
+        assert_eq!(step.transport, TransportState::Playing, "missed Stop at {ms} ms");
+    }
+    assert!(clock.leader_playing(151_113_000_000));
+    assert!(!clock.confirmed_pause(151_113_000_000));
 }
 
 #[test]
@@ -484,48 +510,6 @@ fn outbound_seek_confirmation_lifts_suppression_immediately_on_landing_and_cycle
     nt += 8_000_000;
     assert!(clock.ingest_sample(nt, -20.0).actions.is_empty());
     assert!(clock.is_suppressed(nt), "negative lead-in must not trigger early Playing landing");
-}
-
-#[test]
-fn short_paused_forward_seek_lifts_suppression_immediately_on_landing() {
-    let mut clock = ClockLock::new();
-    clock.ingest_sample(0, 1_000.0);
-    clock.await_outbound_seek(10_000_000, 1_030.0, 500_000_000, false);
-    // Stale pre-seek tick still at 1000 ms must keep suppression active.
-    assert!(clock.ingest_sample(18_000_000, 1_000.0).actions.is_empty());
-    assert!(clock.is_suppressed(18_000_000));
-    // Actual landing at 1030 ms (30 ms forward while paused) must lift suppression immediately.
-    assert!(clock.ingest_sample(26_000_000, 1_030.0).actions.is_empty());
-    assert!(!clock.is_suppressed(26_000_000), "short paused forward seek landing must lift suppression immediately");
-    assert_eq!(clock.leader_song_ms(26_000_000), Some(1_030.0));
-}
-
-#[test]
-fn timed_out_paused_outbound_seek_recovers_accurate_follower_position() {
-    let mut clock = ClockLock::new();
-    clock.ingest_sample(0, 1_000.0);
-    clock.await_outbound_seek(0, 5_000.0, 500_000_000, false);
-    assert!(clock.ingest_sample(100_000_000, 1_000.0).actions.is_empty());
-    let expired = clock.ingest_sample(500_000_000, 1_000.0);
-    assert_eq!(expired.actions, [SyncAction::HardSeek { target_ms: 1_000.0 }]);
-    assert!(clock.ingest_sample(508_000_000, 1_000.0).actions.is_empty());
-}
-
-#[test]
-fn missed_pause_does_not_replace_advancing_stable_with_requested_state() {
-    let mut clock = ClockLock::new();
-    for ms in [150_345, 150_378, 150_411] {
-        clock.ingest_sample(ms * 1_000_000, (ms + 127_003) as f64);
-    }
-    assert_eq!(clock.transport(), TransportState::Playing);
-    clock.expect_playback(150_412_000_000, 600_000_000, false);
-    assert!(!clock.leader_playing(150_420_000_000), "second Stop sees pause intent");
-    for (ms, song) in [(150483, 277491), (150513, 277524), (150579, 277590), (150612, 277622), (150711, 277721), (150936, 277921), (151113, 278124)] {
-        let step = clock.ingest_sample(ms * 1_000_000, song as f64);
-        assert_eq!(step.transport, TransportState::Playing, "missed Stop at {ms} ms");
-    }
-    assert!(clock.leader_playing(151_113_000_000));
-    assert!(!clock.confirmed_pause(151_113_000_000));
 }
 
 #[test]

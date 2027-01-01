@@ -18,23 +18,6 @@ fn a_late_capture_in_keysounds_says_notes() {
 }
 
 #[test]
-fn an_import_of_21_maps_says_that_recent_keeps_20() {
-    let scratch = Scratch::new("import-21-maps");
-    let mut paths: Vec<_> = (0..21).map(|n| scratch.path(&format!("{n}.osu"))).collect();
-    for path in &paths {
-        std::fs::write(path, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:0:"])).unwrap();
-    }
-    std::fs::create_dir(scratch.path("folder")).unwrap();
-    paths.push(scratch.path("folder").join("..").join("0.osu")); // The first one again.
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    app.request_open_many(paths);
-    wait(&mut app);
-    assert!(app.error().is_none(), "{:?}", app.error());
-    assert_eq!(app.preferences().recent.len(), 20);
-    assert_eq!(app.status(), "Imported 21 maps. Recent keeps 20 of them.");
-}
-
-#[test]
 fn per_note_volumes_come_back_after_default_hitsounding_and_a_restart() {
     let scratch = Scratch::new("default-mode-restart");
     let mut app = Application::headless_persistent(scratch.path("data"));

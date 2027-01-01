@@ -158,7 +158,7 @@ fn choke_preserves_comparison_tags_and_uses_muted_triggers() {
 }
 
 #[test]
-fn build_cues_applies_lane_mute_and_solo_by_identity() {
+fn muted_and_soloed_lanes_and_listen_muted_hits_are_silent_for_sounds_and_drum_instruments() {
     let scratch = Scratch::new("cue-schedule-mute-solo");
     let mut app = fixture(&scratch);
     app.plugins.drum_vst = None;
@@ -173,13 +173,8 @@ fn build_cues_applies_lane_mute_and_solo_by_identity() {
     let (sounds, _) = cues_from_open(&app, &[]);
     assert_eq!(describe(&app, &sounds).len(), 1, "a lane solo silences every lane outside it");
     assert_eq!(times_of(&app, &sounds, &clap()), [1500.0]);
-}
 
-#[test]
-fn build_cues_skips_listen_mutes_only_when_given() {
-    let scratch = Scratch::new("cue-schedule-listen-mutes");
-    let mut app = fixture(&scratch);
-    app.plugins.drum_vst = None;
+    app.playback.solo.clear();
     assert!(!app.document().unwrap().composer.listen_muted.is_empty());
 
     let (sounds, _) = cues_from_open(&app, &[]);
@@ -194,47 +189,8 @@ fn build_cues_skips_listen_mutes_only_when_given() {
     let (sounds, _) = cues_from_open(&app, &many);
     assert_eq!(times_of(&app, &sounds, &normal())[0], 1500.0);
     assert_eq!(times_of(&app, &sounds, &clap()), [1500.0]);
-}
 
-#[test]
-fn build_cues_uses_only_the_given_clip_lookup() {
-    let scratch = Scratch::new("cue-schedule-clip-lookup");
-    let app = fixture(&scratch);
-    let hits = app.document().unwrap().composer.hitsounds();
-    assert!(!app.playback.samples.is_empty());
-
-    let (sounds, midi) = super::build_cues(&app, hits, &[], |_| None);
-    assert!(sounds.is_empty(), "a lookup with no clip gives no audio cue");
-    assert_eq!(midi.len(), 1, "drum VST MIDI does not need a clip");
-
-    let other = Arc::new(AudioClip { samples: vec![-1.0], channels: 1, sample_rate: 48_000 });
-    let (sounds, _) = super::build_cues(&app, hits, &[], |_| Some(other.clone()));
-    assert_eq!(sounds.len(), 8);
-    assert!(sounds.iter().all(|s| Arc::ptr_eq(&s.clip, &other)), "never reads the open samples");
-}
-
-#[test]
-fn build_cues_returns_midi_for_given_hits_only() {
-    let scratch = Scratch::new("cue-schedule-midi");
-    let app = fixture(&scratch);
-    let other_map = scratch.path("Other.osu");
-    std::fs::write(
-        &other_map,
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,4000,1,2,0:0:0:0:\n256,192,4500,1,0,0:0:0:0:\n",
-    )
-    .unwrap();
-    let other = Document::read(&other_map).unwrap();
-
-    let (sounds, midi) = super::build_cues(&app, other.composer.hitsounds(), &[], |id| app.playback.samples.get(id).cloned());
-    assert_eq!(midi, [drum_vst::DrumMidiCue { at_ms: 4000.0, note: 42, velocity: 127 }]);
-    assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0]);
-
-    let (_, open_midi) = cues_from_open(&app, &[]);
-    assert_eq!(open_midi.iter().map(|c| c.at_ms).collect::<Vec<_>>(), [3000.0]);
-}
-
-#[test]
-fn build_cues_filters_midi_by_mute_solo_and_listen_mute() {
+    // The notes for a drum instrument follow the same switches.
     let scratch = Scratch::new("cue-schedule-midi-filter");
     let mut app = fixture(&scratch);
     let hits = app.document().unwrap().composer.hitsounds().clone();
@@ -255,7 +211,39 @@ fn build_cues_filters_midi_by_mute_solo_and_listen_mute() {
 }
 
 #[test]
-fn build_cues_takes_midi_velocity_from_hit_volume_not_the_mixer_fader() {
+fn hits_of_another_map_play_with_their_own_sounds() {
+    let scratch = Scratch::new("cue-schedule-midi");
+    let app = fixture(&scratch);
+    let other_map = scratch.path("Other.osu");
+    std::fs::write(
+        &other_map,
+        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,4000,1,2,0:0:0:0:\n256,192,4500,1,0,0:0:0:0:\n",
+    )
+    .unwrap();
+    let other = Document::read(&other_map).unwrap();
+
+    let (sounds, midi) = super::build_cues(&app, other.composer.hitsounds(), &[], |id| app.playback.samples.get(id).cloned());
+    assert_eq!(midi, [drum_vst::DrumMidiCue { at_ms: 4000.0, note: 42, velocity: 127 }]);
+    assert_eq!(sounds.iter().map(|s| s.at_ms).collect::<Vec<_>>(), [4000.0, 4500.0]);
+
+    let (_, open_midi) = cues_from_open(&app, &[]);
+    assert_eq!(open_midi.iter().map(|c| c.at_ms).collect::<Vec<_>>(), [3000.0]);
+
+    let hits = app.document().unwrap().composer.hitsounds();
+    assert!(!app.playback.samples.is_empty());
+
+    let (sounds, midi) = super::build_cues(&app, hits, &[], |_| None);
+    assert!(sounds.is_empty(), "a lookup with no clip gives no audio cue");
+    assert_eq!(midi.len(), 1, "drum VST MIDI does not need a clip");
+
+    let foreign = Arc::new(AudioClip { samples: vec![-1.0], channels: 1, sample_rate: 48_000 });
+    let (sounds, _) = super::build_cues(&app, hits, &[], |_| Some(foreign.clone()));
+    assert_eq!(sounds.len(), 8);
+    assert!(sounds.iter().all(|s| Arc::ptr_eq(&s.clip, &foreign)), "never reads the open samples");
+}
+
+#[test]
+fn a_drum_instrument_gets_the_note_of_the_lane_and_the_strength_of_the_hit() {
     let scratch = Scratch::new("cue-schedule-midi-velocity");
     let mut app = fixture(&scratch);
     let mut hits = app.document().unwrap().composer.hitsounds().clone();
@@ -278,6 +266,17 @@ fn build_cues_takes_midi_velocity_from_hit_volume_not_the_mixer_fader() {
     assert_eq!(velocity(&app, &hits), 68);
     app.set_lane_gain(whistle(), 1.);
     assert_eq!(velocity(&app, &hits), 68);
+
+    let mut hits = app.document().unwrap().composer.hitsounds().clone();
+    // A skin whistle on custom index 2 plays the skin's whistle, which is routed to note 42.
+    let whistle2 = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: dawsu_foundation::CustomIndex::new(2) };
+    hits.ensure_virtual_lane(&whistle2);
+    let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(5000.0), 100);
+    hits.add_hit(moment, whistle2.clone());
+    assert_eq!(hits.lane(&whistle2).map(|l| l.plays_as()), Some(whistle()));
+    let (sounds, midi) = super::build_cues(&app, &hits, &[], |id| app.playback.samples.get(id).cloned());
+    assert_eq!(midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>(), [(3000.0, 42), (5000.0, 42)]);
+    assert!(!sounds.iter().any(|s| s.at_ms == 5000.0), "a routed hit is MIDI, not audio");
 }
 
 /// Clicking a drum plays it as hard as playback does: the Mixer fader stays out of the note.
@@ -368,20 +367,4 @@ fn mapper_28_keeps_shared_clip_hits_separate_and_rejects_live_and_stale_sources(
     assert!(sounds.iter().enumerate().any(|(i, c)| i != index && c.at_ms == selected.at_ms && Arc::ptr_eq(&c.clip, &selected.clip)));
     app.set_lane_gain(clap(), 0.25);
     assert!(job.poll(&app).is_err());
-}
-
-#[test]
-fn build_cues_routes_a_lane_through_the_sample_it_plays_as() {
-    let scratch = Scratch::new("cue-schedule-plays-as");
-    let app = fixture(&scratch);
-    let mut hits = app.document().unwrap().composer.hitsounds().clone();
-    // A skin whistle on custom index 2 plays the skin's whistle, which is routed to note 42.
-    let whistle2 = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: dawsu_foundation::CustomIndex::new(2) };
-    hits.ensure_virtual_lane(&whistle2);
-    let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(5000.0), 100);
-    hits.add_hit(moment, whistle2.clone());
-    assert_eq!(hits.lane(&whistle2).map(|l| l.plays_as()), Some(whistle()));
-    let (sounds, midi) = super::build_cues(&app, &hits, &[], |id| app.playback.samples.get(id).cloned());
-    assert_eq!(midi.iter().map(|c| (c.at_ms, c.note)).collect::<Vec<_>>(), [(3000.0, 42), (5000.0, 42)]);
-    assert!(!sounds.iter().any(|s| s.at_ms == 5000.0), "a routed hit is MIDI, not audio");
 }

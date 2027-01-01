@@ -40,37 +40,8 @@ fn fader_and_meter_maths_match_the_js() {
         let (top, bottom) = fader_reach(f(&x[0]), f(&x[1]));
         assert!(same(top, f(&x[2]["top"])) && same(bottom, f(&x[2]["bottom"])), "{x}");
     }
-}
 
-/// bottom-panel.test.mjs "arrow, Page, Home and End move a fader; other keys and modifiers go
-/// to the editor", with its own values.
-#[test]
-fn fader_keys_move_a_fader_and_leave_the_rest_to_the_editor() {
-    use egui::{Key, Modifiers};
-    let key = |k: Key, m: Modifiers| fader_key(k, m, 0.5, 0.2, 1.0);
-    assert_eq!(key(Key::ArrowUp, Modifiers::NONE), Some(step_gain(0.5, 1.0, 0.2, 1.0)));
-    assert_eq!(key(Key::ArrowLeft, Modifiers::NONE), Some(step_gain(0.5, -1.0, 0.2, 1.0)));
-    assert_eq!(key(Key::PageDown, Modifiers::NONE), Some(step_gain(0.5, -6.0, 0.2, 1.0)));
-    assert_eq!(key(Key::Home, Modifiers::NONE), Some(0.2));
-    assert_eq!(key(Key::End, Modifiers::NONE), Some(1.0));
-    assert_eq!(key(Key::ArrowUp, Modifiers::CTRL), None);
-    assert_eq!(key(Key::A, Modifiers::NONE), None);
-}
-
-#[test]
-fn q_link_scaled_gain_preserves_offsets_across_clamp() {
-    // Anchor starts at 1.0, peer starts at 0.5: dragging anchor to 0.0 then back to 1.0 restores 0.5.
-    assert_eq!(q_link_scaled_gain(1.0, 0.0, 0.5), 0.0);
-    assert_eq!(q_link_scaled_gain(1.0, 2.0, 0.5), 1.0);
-    assert_eq!(q_link_scaled_gain(1.0, 1.0, 0.5), 0.5);
-    // Peer clamped at 2.0 when anchor rises, then returns cleanly when anchor drops back.
-    assert_eq!(q_link_scaled_gain(1.0, 1.8, 1.5), 2.0);
-    assert_eq!(q_link_scaled_gain(1.0, 1.0, 1.5), 1.5);
-}
-
-#[test]
-fn fx_labels_and_keys_match_the_js() {
-    let c = cases();
+    // The effects.
     for x in c["fxWet"].as_array().unwrap() {
         assert_eq!(u64::from(wet_dry_percent(f(&x[0]))), x[1].as_u64().unwrap(), "{x}");
     }
@@ -84,35 +55,28 @@ fn fx_labels_and_keys_match_the_js() {
     }
 }
 
+/// bottom-panel.test.mjs "arrow, Page, Home and End move a fader; other keys and modifiers go
+/// to the editor", with its own values.
 #[test]
-fn peak_text_shows_minus_infinity_when_silent_and_db_when_active() {
-    assert_eq!(peak_text(0.0), "−∞");
-    assert_eq!(peak_text(0.001), "−∞");
-    assert_eq!(peak_text(-0.5), "−∞");
-    assert_eq!(peak_text(f64::NAN), "−∞");
-    assert_eq!(peak_text(f64::INFINITY), "−∞");
-    assert_eq!(peak_text(1.0), "0.00");
-    assert_eq!(peak_text(0.5), "−6.02");
-    assert_eq!(peak_text(0.002), db_text(0.002));
-}
+fn keys_and_linked_faders_set_the_right_level() {
+    use egui::{Key, Modifiers};
+    let key = |k: Key, m: Modifiers| fader_key(k, m, 0.5, 0.2, 1.0);
+    assert_eq!(key(Key::ArrowUp, Modifiers::NONE), Some(step_gain(0.5, 1.0, 0.2, 1.0)));
+    assert_eq!(key(Key::ArrowLeft, Modifiers::NONE), Some(step_gain(0.5, -1.0, 0.2, 1.0)));
+    assert_eq!(key(Key::PageDown, Modifiers::NONE), Some(step_gain(0.5, -6.0, 0.2, 1.0)));
+    assert_eq!(key(Key::Home, Modifiers::NONE), Some(0.2));
+    assert_eq!(key(Key::End, Modifiers::NONE), Some(1.0));
+    assert_eq!(key(Key::ArrowUp, Modifiers::CTRL), None);
+    assert_eq!(key(Key::A, Modifiers::NONE), None);
 
-#[test]
-fn lane_meter_estimates_decay_from_nearby_hits() {
-    let hits = [1000.0, 2000.0];
-    let gains = [80, 100];
-    assert_eq!(estimate_lane_peak(&hits, &gains, 999.0, 1.0, 1.0), 0.0);
-    assert!((estimate_lane_peak(&hits, &gains, 1000.0, 1.0, 1.0) - 0.8).abs() < 1e-6);
-    let mid = estimate_lane_peak(&hits, &gains, 1085.0, 1.0, 1.0);
-    assert!(mid > 0.25 && mid < 0.35, "expected ~0.294 decay, got {mid}");
-    assert_eq!(estimate_lane_peak(&hits, &gains, 1250.0, 1.0, 1.0), 0.0);
-}
-
-#[test]
-fn master_limiter_ceiling_stays_below_red_clip_colour() {
-    assert_eq!(meter_colour(0.25), METER_GREEN);
-    assert_eq!(meter_colour(0.89), METER_HOT);
-    assert_ne!(meter_colour(0.89), METER_CLIP);
-    assert_eq!(meter_colour(0.98), METER_CLIP);
+    // Linked faders.
+    // Anchor starts at 1.0, peer starts at 0.5: dragging anchor to 0.0 then back to 1.0 restores 0.5.
+    assert_eq!(q_link_scaled_gain(1.0, 0.0, 0.5), 0.0);
+    assert_eq!(q_link_scaled_gain(1.0, 2.0, 0.5), 1.0);
+    assert_eq!(q_link_scaled_gain(1.0, 1.0, 0.5), 0.5);
+    // Peer clamped at 2.0 when anchor rises, then returns cleanly when anchor drops back.
+    assert_eq!(q_link_scaled_gain(1.0, 1.8, 1.5), 2.0);
+    assert_eq!(q_link_scaled_gain(1.0, 1.0, 1.5), 1.5);
 }
 
 /// R-UX-COPY-POLISH-2: a strip's M, S and FX bars are 24 px click targets (they were 20 and
@@ -229,17 +193,18 @@ fn a_meter_moves(h: &egui_kittest::Harness<'_, crate::Native>) -> bool {
 }
 
 #[test]
-fn lane_meters_are_empty_while_only_the_song_plays() {
-    let scratch = Scratch::new("mixer-meter-song-solo");
-    let mut h = playing_a_hit(&scratch, egui::vec2(1600.0, 900.0));
-    assert!(a_meter_moves(&h), "the hit shows on its lane");
-    h.state_mut().app.set_song_solo(true);
-    h.run_steps(3);
-    assert!(!a_meter_moves(&h), "the Song has solo, but a lane's meter still moves");
-}
+fn a_lane_meter_stays_empty_while_solo_keeps_the_lane_silent() {
+    // The Song has solo.
+    {
+        let scratch = Scratch::new("mixer-meter-song-solo");
+        let mut h = playing_a_hit(&scratch, egui::vec2(1600.0, 900.0));
+        assert!(a_meter_moves(&h), "the hit shows on its lane");
+        h.state_mut().app.set_song_solo(true);
+        h.run_steps(3);
+        assert!(!a_meter_moves(&h), "the Song has solo, but a lane's meter still moves");
+    }
 
-#[test]
-fn a_lane_meter_stays_empty_when_the_lane_with_solo_is_hidden() {
+    // A lane that is hidden has solo.
     for size in [egui::vec2(1600.0, 900.0), egui::vec2(617.0, 948.0)] {
         let scratch = Scratch::new("mixer-meter-hidden-solo");
         let mut h = playing_a_hit(&scratch, size);

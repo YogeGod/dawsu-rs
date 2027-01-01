@@ -37,7 +37,7 @@ fn active_file(app: &Application) -> PendingFile {
 }
 
 #[test]
-fn assign_puts_the_bytes_and_the_clip_that_were_heard_on_the_lane() {
+fn assigning_an_unsaved_sample_uses_the_sound_that_was_heard() {
     let mut fx = fixture("unsaved-assign");
     let source = fx.app.unsaved_sample("Kick.wav").unwrap();
     let heard = fx.app.lane_clip(&fx.kick).unwrap();
@@ -47,6 +47,23 @@ fn assign_puts_the_bytes_and_the_clip_that_were_heard_on_the_lane() {
     let lane = fx.app.document().unwrap().composer.lanes[fx.app.active_lane()].clone();
     assert!(Arc::ptr_eq(&fx.app.lane_clip(&lane).unwrap(), &heard), "the same clip, not decoded again");
     assert_eq!(fx.app.status(), "Assigned Kick.wav");
+
+    // An older file with this name is still in the folder.
+    let mut fx = fixture("unsaved-over-saved");
+    std::fs::write(fx.map.with_file_name("Kick.wav"), wave(20)).unwrap();
+    let source = fx.app.unsaved_sample("Kick.wav").unwrap();
+    activate(&mut fx.app, &fx.normal);
+    fx.app.replace_lane_sample(&fx.map, &fx.normal, &source).unwrap();
+    assert_eq!(std::fs::read(active_file(&fx.app).path).unwrap(), wave(5000), "the version the lane plays");
+    assert!(fx.scratch.path("Kick.wav").is_file());
+
+    // Its own lane keeps it as it is.
+    let mut fx = fixture("unsaved-own-lane");
+    let source = fx.app.unsaved_sample("Kick.wav").unwrap();
+    activate(&mut fx.app, &fx.kick);
+    let before = fx.app.document().unwrap().pending.revision();
+    fx.app.replace_lane_sample(&fx.map, &fx.kick, &source).unwrap();
+    assert_eq!(fx.app.document().unwrap().pending.revision(), before, "no second copy");
 }
 
 #[test]
@@ -78,17 +95,8 @@ fn showing_the_old_sample_after_replacement_never_selects_the_new_sound() {
 }
 
 #[test]
-fn its_own_lane_keeps_it_as_it_is() {
-    let mut fx = fixture("unsaved-own-lane");
-    let source = fx.app.unsaved_sample("Kick.wav").unwrap();
-    activate(&mut fx.app, &fx.kick);
-    let before = fx.app.document().unwrap().pending.revision();
-    fx.app.replace_lane_sample(&fx.map, &fx.kick, &source).unwrap();
-    assert_eq!(fx.app.document().unwrap().pending.revision(), before, "no second copy");
-}
-
-#[test]
-fn a_name_that_stands_for_another_sound_by_now_is_refused() {
+fn an_unsaved_sample_that_changed_or_is_damaged_is_refused() {
+    // The name stands for another sound by now.
     let mut fx = fixture("unsaved-stale");
     let old = fx.app.unsaved_sample("Kick.wav").unwrap();
     fx.app.doc_session.document.as_mut().unwrap().pending.replace_in_place("Kick.wav", &wave(9000)).unwrap();
@@ -101,10 +109,8 @@ fn a_name_that_stands_for_another_sound_by_now_is_refused() {
     // After the Save the folder's own file counts.
     fx.app.doc_session.document.as_mut().unwrap().pending.release("Kick.wav");
     assert_eq!(fx.app.unsaved_sample("Kick.wav"), None);
-}
 
-#[test]
-fn a_damaged_kept_copy_is_not_assigned_but_its_lane_still_shows() {
+    // The kept copy is damaged. Its lane still shows.
     let mut fx = fixture("unsaved-damaged");
     let source = fx.app.unsaved_sample("Kick.wav").unwrap();
     std::fs::write(source.parent().unwrap(), wave(1)).unwrap();
@@ -114,15 +120,4 @@ fn a_damaged_kept_copy_is_not_assigned_but_its_lane_still_shows() {
     assert_eq!(*fx.app.document().unwrap().composer.hitsounds(), hits);
     assert_eq!(fx.app.add_lane_from_file(&fx.map, &source).unwrap(), fx.kick);
     assert_eq!(fx.app.document().unwrap().composer.lanes[fx.app.active_lane()], fx.kick);
-}
-
-#[test]
-fn a_new_version_counts_before_the_file_that_is_still_in_the_folder() {
-    let mut fx = fixture("unsaved-over-saved");
-    std::fs::write(fx.map.with_file_name("Kick.wav"), wave(20)).unwrap();
-    let source = fx.app.unsaved_sample("Kick.wav").unwrap();
-    activate(&mut fx.app, &fx.normal);
-    fx.app.replace_lane_sample(&fx.map, &fx.normal, &source).unwrap();
-    assert_eq!(std::fs::read(active_file(&fx.app).path).unwrap(), wave(5000), "the version the lane plays");
-    assert!(fx.scratch.path("Kick.wav").is_file());
 }

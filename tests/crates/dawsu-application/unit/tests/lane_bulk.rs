@@ -54,7 +54,7 @@ fn revision(fx: &Fx) -> u64 {
 }
 
 #[test]
-fn mute_on_a_selected_lane_mutes_the_selection_only() {
+fn mute_and_solo_on_a_header_are_for_the_selection_only_when_it_is_in_it() {
     let mut fx = fixture("bulk-mute-selected");
     let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
     select(&mut fx, &[clap.clone(), empty.clone()]);
@@ -63,70 +63,42 @@ fn mute_on_a_selected_lane_mutes_the_selection_only() {
     assert!(!fx.app.is_muted(&normal), "an unselected lane stays as it was");
     fx.app.mix_from_header(empty.clone(), "mute");
     assert!(!fx.app.is_muted(&clap) && !fx.app.is_muted(&empty), "a second M unmutes them together");
+
+    // On an unselected lane it is for that lane only.
+    {
+        let mut fx = fixture("bulk-mute-unselected");
+        let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
+        select(&mut fx, &[clap.clone(), empty.clone()]);
+        fx.app.mix_from_header(normal.clone(), "solo");
+        assert!(fx.app.is_solo(&normal));
+        assert!(!fx.app.is_solo(&clap) && !fx.app.is_solo(&empty));
+    }
+
+    // A selected folded row takes its own lanes and the whole selection.
+    {
+        let mut fx = fixture("bulk-mute-folded-row");
+        let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
+        select(&mut fx, &[clap.clone(), normal.clone()]);
+        fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
+        assert!(fx.app.is_muted(&clap) && fx.app.is_muted(&empty), "the row's lanes mute");
+        assert!(fx.app.is_muted(&normal), "the other selected lane mutes too");
+        fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
+        assert!(!fx.app.is_muted(&clap) && !fx.app.is_muted(&empty) && !fx.app.is_muted(&normal), "a second M unmutes them together");
+    }
+
+    // An unselected folded row takes only its lanes.
+    {
+        let mut fx = fixture("bulk-solo-folded-row");
+        let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
+        select(&mut fx, std::slice::from_ref(&normal));
+        fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "solo");
+        assert!(fx.app.is_solo(&clap) && fx.app.is_solo(&empty));
+        assert!(!fx.app.is_solo(&normal), "the unrelated selection stays as it was");
+    }
 }
 
 #[test]
-fn mute_on_an_unselected_lane_mutes_only_it() {
-    let mut fx = fixture("bulk-mute-unselected");
-    let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
-    select(&mut fx, &[clap.clone(), empty.clone()]);
-    fx.app.mix_from_header(normal.clone(), "solo");
-    assert!(fx.app.is_solo(&normal));
-    assert!(!fx.app.is_solo(&clap) && !fx.app.is_solo(&empty));
-}
-
-/// R-P2-FU-MS-SELECTION: M on a folded row (several lanes) that is part of the lane selection
-/// mutes the whole selection plus the row's own lanes; an unselected row mutes only its lanes.
-#[test]
-fn mute_on_a_selected_folded_row_mutes_the_whole_selection() {
-    let mut fx = fixture("bulk-mute-folded-row");
-    let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
-    select(&mut fx, &[clap.clone(), normal.clone()]);
-    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
-    assert!(fx.app.is_muted(&clap) && fx.app.is_muted(&empty), "the row's lanes mute");
-    assert!(fx.app.is_muted(&normal), "the other selected lane mutes too");
-    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "mute");
-    assert!(!fx.app.is_muted(&clap) && !fx.app.is_muted(&empty) && !fx.app.is_muted(&normal), "a second M unmutes them together");
-}
-
-#[test]
-fn solo_on_an_unselected_folded_row_solos_only_its_lanes() {
-    let mut fx = fixture("bulk-solo-folded-row");
-    let (clap, empty, normal) = (fx.clap.clone(), fx.empty.clone(), fx.normal.clone());
-    select(&mut fx, std::slice::from_ref(&normal));
-    fx.app.mix_row_from_header(vec![clap.clone(), empty.clone()], "solo");
-    assert!(fx.app.is_solo(&clap) && fx.app.is_solo(&empty));
-    assert!(!fx.app.is_solo(&normal), "the unrelated selection stays as it was");
-}
-
-#[test]
-fn colour_targets_every_selected_lane_and_is_one_undo_step() {
-    let mut fx = fixture("bulk-colour");
-    let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
-    select(&mut fx, &[clap.clone(), empty.clone()]);
-    let targets = fx.app.header_targets(&clap);
-    assert_eq!(targets.len(), 2);
-    let keys: Vec<String> = targets.iter().map(lane_layout_key).collect();
-    assert!(fx.app.set_lanes_color(&keys, Some("#ff8800")).unwrap());
-    fx.app.command("undo");
-    assert!(fx.app.set_lanes_color(&keys, Some("#ff8800")).unwrap(), "one undo took both colours back");
-}
-
-#[test]
-fn remove_selected_lanes_is_one_undo_step() {
-    let mut fx = fixture("bulk-remove");
-    let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
-    select(&mut fx, &[clap.clone(), empty.clone()]);
-    let rev = revision(&fx);
-    fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev).unwrap();
-    assert!(hidden(&fx, &clap) && hidden(&fx, &empty));
-    fx.app.command("undo");
-    assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty), "one undo brings both back");
-    assert_eq!(fx.app.selected_lanes().len(), 2, "and they come back selected");
-}
-
-#[test]
-fn bulk_remove_skips_protected_lanes_and_undo_still_works() {
+fn removing_or_coloring_several_lanes_is_one_undo_step_and_skips_protected_ones() {
     let mut fx = fixture("bulk-remove-protected");
     let (clap, normal) = (fx.clap.clone(), fx.normal.clone());
     fx.app.set_normal_protection(true);
@@ -143,17 +115,42 @@ fn bulk_remove_skips_protected_lanes_and_undo_still_works() {
     fx.app.delete_lanes(&fx.path, std::slice::from_ref(&clap), rev).unwrap();
     fx.app.command("undo");
     assert!(!hidden(&fx, &clap));
-}
 
-#[test]
-fn bulk_remove_with_a_stale_revision_changes_nothing() {
-    let mut fx = fixture("bulk-remove-stale");
-    let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
-    let rev = revision(&fx);
-    assert!(fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev + 1).is_err());
-    assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty));
-    assert!(!fx.app.is_dirty());
-    let _ = &fx.scratch;
+    // One Undo brings all lanes back.
+    {
+        let mut fx = fixture("bulk-remove");
+        let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
+        select(&mut fx, &[clap.clone(), empty.clone()]);
+        let rev = revision(&fx);
+        fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev).unwrap();
+        assert!(hidden(&fx, &clap) && hidden(&fx, &empty));
+        fx.app.command("undo");
+        assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty), "one undo brings both back");
+        assert_eq!(fx.app.selected_lanes().len(), 2, "and they come back selected");
+    }
+
+    // After another edit in between, nothing is removed.
+    {
+        let mut fx = fixture("bulk-remove-stale");
+        let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
+        let rev = revision(&fx);
+        assert!(fx.app.delete_lanes(&fx.path, &[clap.clone(), empty.clone()], rev + 1).is_err());
+        assert!(!hidden(&fx, &clap) && !hidden(&fx, &empty));
+        assert!(!fx.app.is_dirty());
+    }
+
+    // A color for all of them is one step as well.
+    {
+        let mut fx = fixture("bulk-colour");
+        let (clap, empty) = (fx.clap.clone(), fx.empty.clone());
+        select(&mut fx, &[clap.clone(), empty.clone()]);
+        let targets = fx.app.header_targets(&clap);
+        assert_eq!(targets.len(), 2);
+        let keys: Vec<String> = targets.iter().map(lane_layout_key).collect();
+        assert!(fx.app.set_lanes_color(&keys, Some("#ff8800")).unwrap());
+        fx.app.command("undo");
+        assert!(fx.app.set_lanes_color(&keys, Some("#ff8800")).unwrap(), "one undo took both colours back");
+    }
 }
 
 #[test]

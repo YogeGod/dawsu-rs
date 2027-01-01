@@ -172,7 +172,7 @@ fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
 
 #[test]
 #[cfg(feature = "test-helper")]
-fn helper_panel_opens_and_send_writes_one_chat_message() {
+fn helper_writes_one_chat_message_clears_the_chat_and_ends_with_the_app() {
     let scratch = Scratch::new("helper-send");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
     wait_for_hello(&mut h, &root);
@@ -193,6 +193,27 @@ fn helper_panel_opens_and_send_writes_one_chat_message() {
         assert!(Instant::now() < deadline, "the sent line is saved in chat.jsonl");
         std::thread::sleep(Duration::from_millis(10));
     }
+
+    // The sent line and the "Claude will see it when it connects" note (no Claude session here).
+    assert_eq!(with_helper(&h, |p| p.panel.lines.len()), 2);
+    h.get_by_label(MORE_LABEL).click();
+    h.run_steps(2);
+    assert!(with_helper(&h, |p| p.panel.more_open), "a click on More opens the menu");
+    h.get_by_label("Mute mascot").click();
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Mute mascot").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    let item = h.get_by_label(CLEAR_LABEL).rect();
+    assert!(panel_rect(&h).contains(item.center()), "the menu item {item:?} lies over the panel {:?}", panel_rect(&h));
+    assert_eq!(h.ctx.layer_id_at(item.center()).map(|l| l.id), Some(more_area_id()), "the menu is drawn over the panel");
+    h.get_by_label(CLEAR_LABEL).click();
+    h.run_steps(2);
+    assert!(with_helper(&h, |p| p.panel.lines.is_empty() && !p.panel.more_open), "Clear chat works and closes the menu");
+
+    let alive = with_helper(&h, |p| p.worker_alive());
+    assert!(alive.load(Ordering::SeqCst));
+    drop(h);
+    assert!(!alive.load(Ordering::SeqCst), "the worker thread ended");
+    assert!(matches!(AppLock::acquire(&HelperDirs::new(&root).lock_file()).unwrap(), LockOutcome::Held(_)), "app.lock is free again");
 }
 
 #[test]
@@ -493,43 +514,4 @@ fn helper_send_works_with_an_app_modal_open() {
     h.get_by_label("Send").click();
     step_until(&mut h, Duration::from_secs(3), |_| !outbox_files(&root, "chat").is_empty());
     assert!(h.state().closing.asking, "the modal stays open");
-}
-
-#[test]
-#[cfg(feature = "test-helper")]
-fn helper_more_menu_opens_on_top_of_the_panel() {
-    let scratch = Scratch::new("helper-more");
-    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    open_panel(&mut h);
-    type_text(&mut h, "first note");
-    h.get_by_label("Send").click();
-    h.run_steps(2);
-    // The sent line and the "Claude will see it when it connects" note (no Claude session here).
-    assert_eq!(with_helper(&h, |p| p.panel.lines.len()), 2);
-    h.get_by_label(MORE_LABEL).click();
-    h.run_steps(2);
-    assert!(with_helper(&h, |p| p.panel.more_open), "a click on More opens the menu");
-    h.get_by_label("Mute mascot").click();
-    h.run_steps(2);
-    assert_eq!(h.get_by_label("Mute mascot").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
-    let item = h.get_by_label(CLEAR_LABEL).rect();
-    assert!(panel_rect(&h).contains(item.center()), "the menu item {item:?} lies over the panel {:?}", panel_rect(&h));
-    assert_eq!(h.ctx.layer_id_at(item.center()).map(|l| l.id), Some(more_area_id()), "the menu is drawn over the panel");
-    h.get_by_label(CLEAR_LABEL).click();
-    h.run_steps(2);
-    assert!(with_helper(&h, |p| p.panel.lines.is_empty() && !p.panel.more_open), "Clear chat works and closes the menu");
-}
-
-#[test]
-#[cfg(feature = "test-helper")]
-fn helper_worker_ends_when_the_harness_is_dropped() {
-    let scratch = Scratch::new("helper-drop");
-    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
-    wait_for_hello(&mut h, &root);
-    let alive = with_helper(&h, |p| p.worker_alive());
-    assert!(alive.load(Ordering::SeqCst));
-    drop(h);
-    assert!(!alive.load(Ordering::SeqCst), "the worker thread ended");
-    assert!(matches!(AppLock::acquire(&HelperDirs::new(&root).lock_file()).unwrap(), LockOutcome::Held(_)), "app.lock is free again");
 }

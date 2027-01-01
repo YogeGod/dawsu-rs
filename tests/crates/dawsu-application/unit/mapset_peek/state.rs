@@ -62,16 +62,14 @@ fn states() {
 }
 
 #[test]
-fn progress_names_its_difficulty_and_what_is_left() {
+fn progress_points_at_the_last_hitsound_and_counts_what_is_left() {
     let progress = map_progress(&[diff("Hard", 100, 0), diff("Hitsounds", 50, 40)]);
     assert_eq!(progress.from, Some(PathBuf::from("Hitsounds.osu")));
     assert_eq!((progress.last_hitsound_ms, progress.moments_left), (Some(40_000.0), 60));
     // Without hitsounds there is nothing to point at.
     assert_eq!(map_progress(&[diff("Hard", 100, 0)]).from, None);
-}
 
-#[test]
-fn the_answer_does_not_depend_on_the_row_order() {
+    // The order of the rows does not matter.
     let mut rows = vec![diff("B hs", 50, 50), diff("A hs", 50, 10), diff("Hard", 100, 0), diff("Extra", 100, 3)];
     let expected = map_progress(&rows);
     assert_eq!(expected.from, Some(PathBuf::from("A hs.osu")), "equal hits: the first path");
@@ -79,10 +77,7 @@ fn the_answer_does_not_depend_on_the_row_order() {
     assert_eq!(map_progress(&rows), expected);
     rows.swap(0, 2);
     assert_eq!(map_progress(&rows), expected);
-}
 
-#[test]
-fn a_moment_beside_the_last_hitsound_is_the_same_moment() {
     // The hitsound difficulty sits 2 ms before the playable one, as after a timing nudge.
     let mut hs = diff("Hitsounds", 100, 92);
     hs.sounds.last_hitsound_ms = Some(92_998.0);

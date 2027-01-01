@@ -129,18 +129,12 @@ fn the_picture_waits_for_the_rows_of_the_mapset_that_opens() {
 }
 
 #[test]
-fn a_project_beside_the_map_opens_without_a_zoom() {
-    let scratch = Scratch::new("zoom-project");
-    let (harness, map) = list(&scratch);
-    let native = harness.state();
-    assert!(native.start.scene(&native.app, &map).is_some());
-    assert!(native.start.scene(&native.app, &map.with_file_name("Mine.dawsuhs")).is_none(), "it is no difficulty of the picture");
-}
-
-#[test]
 fn a_mapset_zooms_into_its_overview_and_back() {
     let scratch = Scratch::new("zoom-in-out");
     let (mut harness, map) = list(&scratch);
+    let native = harness.state();
+    assert!(native.start.scene(&native.app, &map).is_some());
+    assert!(native.start.scene(&native.app, &map.with_file_name("Mine.dawsuhs")).is_none(), "it is no difficulty of the picture");
     harness.get_by_label(crate::start::OPEN).click();
     harness.run_steps(2);
     assert_eq!(way(harness.state()), "in");

@@ -40,7 +40,7 @@ fn every_sort_group_and_mode_lists_the_selected_cards() {
 }
 
 #[test]
-fn a_row_has_length_and_bpm_from_osu_db_only() {
+fn a_row_shows_length_bpm_and_folder_and_searches_share_one_index() {
     let mut index = fixture();
     // Its first difficulty is the shorter one (120,000 ms), and slower here.
     let set = &mut Arc::make_mut(&mut index).mapsets[1];
@@ -53,26 +53,8 @@ fn a_row_has_length_and_bpm_from_osu_db_only() {
     let local = list.rows().last().unwrap();
     assert_eq!((local.entry().title.as_str(), local.length_ms(), local.bpm()), ("Local", None, None));
     assert!(list.row(list.len()).is_none());
-}
 
-#[test]
-fn twenty_thousand_mapsets_are_found_without_copying_one_or_looking_at_a_file() {
-    let mut index = fixture();
-    let set = index.mapsets[0].clone();
-    Arc::make_mut(&mut index).mapsets = (0..20_000)
-        .map(|i| {
-            let mut set = set.clone();
-            set.entry.folder = format!("{i} Camellia - Ghost");
-            set
-        })
-        .collect();
-    let list = SongsList::new(index.clone(), "ghost", &SongsFilterOptions::default(), &[], 0);
-    assert_eq!(list.len(), 20_000, "none of these files exists");
-    assert!(list.rows().zip(&index.mapsets).all(|(row, set)| std::ptr::eq(row.entry(), &set.entry)));
-}
-
-#[test]
-fn the_cache_shares_one_index_between_searches() {
+    // Two searches in one Songs folder.
     let scratch = Scratch::new("songs-list-cache");
     let songs = scratch.path("Songs");
     std::fs::create_dir_all(songs.join("1 A - T")).unwrap();

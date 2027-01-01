@@ -86,10 +86,8 @@ fn a_sound_stays_whole_when_the_effect_restarts_itself() {
         assert_eq!(error, None, "effect {i}");
         assert!(heard == sound().samples, "effect {i}: {} samples, the first {:?}", heard.len(), &heard[..3]);
     }
-}
 
-#[test]
-fn an_effect_that_does_not_stop_restarting_is_named_and_the_sound_stays_dry() {
+    // An effect that does not stop restarting is named, and the sound stays as it was without it.
     let often: Vec<usize> = (1..100).map(|i| i * 5).collect();
     for (blocks, away) in [(vec![1], Duration::from_secs(60)), (often, Duration::from_millis(1))] {
         let (heard, error) = run(Restarting { blocks, away, ..Default::default() });

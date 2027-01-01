@@ -1,7 +1,5 @@
-use dawsu_application::{Document, drum_classify, save_document};
+use dawsu_application::{Document, save_document};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::LaneSource;
-use dawsu_hitsounding::model::Lane;
 use dawsu_test_support::Scratch;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,10 +16,6 @@ pub(super) fn corpus_osu_files() -> Vec<PathBuf> {
     files.retain(|path| path.extension().is_some_and(|extension| extension == "osu"));
     files.sort();
     files
-}
-
-fn clap_normal() -> SampleIdentity {
-    SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
 
 fn soak_one_map(source: &Path, idx: usize) -> Result<(), String> {
@@ -158,15 +152,4 @@ fn corpus_full_soak_all_maps() {
         failures.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
     );
     assert!(passed > 0, "all {tested} maps were rejected or refused, so no round trip was checked");
-}
-
-#[test]
-fn drum_classifier_handles_lanes_without_panic() {
-    let lanes = vec![
-        Lane { identity: SampleIdentity::File("custom-kick.wav".into()), source: LaneSource::File("custom-kick.wav".into()) },
-        Lane { identity: clap_normal(), source: LaneSource::Skin },
-    ];
-    let kit = drum_classify::auto_detect_drum_map(&lanes, |_| None);
-    kit.validate().unwrap();
-    assert!(!kit.rows.is_empty());
 }

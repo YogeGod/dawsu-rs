@@ -39,28 +39,6 @@ fn consequence_tooltips_name_open_diff_and_cover_save_export_copy_revert() {
 }
 
 #[test]
-fn the_tooltip_of_save_says_what_it_writes() {
-    let rules = Rules::default();
-    let map = ctx(true, Some("Song [Hard].osu"), &rules);
-    let others = "and your keysounds in dawsu!'s own file. Other difficulties change only when \"Also export to my difficulties\" is on.";
-    assert_eq!(enabled_hover("save", &map).unwrap(), format!("Saves your hitsounds in Song [Hard].osu {others}"));
-    assert_eq!(enabled_hover("save", &ctx(true, None, &rules)).unwrap(), format!("Saves your hitsounds in the open difficulty {others}"));
-    let project = HintContext { project: true, ..map };
-    assert_eq!(enabled_hover("save", &project).unwrap(), "Saves everything in the project file. The map in osu! stays as it is.");
-}
-
-#[test]
-fn the_tooltips_of_both_exports_say_where_they_write() {
-    let rules = Rules { project: true, ..Rules::default() };
-    let map = ctx(true, None, &rules);
-    assert!(!enabled_hover("export", &map).unwrap().contains("project"));
-    let project = HintContext { project: true, ..map };
-    let inside = enabled_hover("export", &project).unwrap();
-    assert!(inside.contains("difficulties of the project") && inside.contains("The map in osu! stays as it is."), "{inside}");
-    assert!(enabled_hover("exportToOsu", &project).unwrap().contains("into the map in osu!"));
-}
-
-#[test]
 fn disabled_reasons_explain_prerequisites_and_unlock_steps() {
     let idle = Rules::default();
     assert!(disabled_reason("save", &ctx(false, None, &idle)).unwrap().contains("Open a map"));

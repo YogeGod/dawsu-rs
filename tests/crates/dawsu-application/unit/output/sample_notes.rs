@@ -6,7 +6,8 @@ fn note(peak: Option<f32>, notes: MixNotes) -> SampleNote {
 }
 
 #[test]
-fn a_turned_down_file_that_still_peaks_is_one_warning_with_both_numbers() {
+fn every_problem_of_a_new_sound_file_is_told_once() {
+    // Turned down and still too loud: one warning with both numbers.
     let both = note(Some(-0.2999), MixNotes { quieter_db: 0.7, ..MixNotes::default() });
     assert_eq!(
         both.lines("a.wav"),
@@ -15,10 +16,8 @@ fn a_turned_down_file_that_still_peaks_is_one_warning_with_both_numbers() {
         ]
     );
     assert!(!both.only_adjusted());
-}
 
-#[test]
-fn a_peak_alone_and_a_turned_down_file_alone_say_only_that() {
+    // One of the two alone says only that.
     let peak = note(Some(0.5), MixNotes::default());
     assert_eq!(
         peak.lines("a.wav"),
@@ -27,10 +26,8 @@ fn a_peak_alone_and_a_turned_down_file_alone_say_only_that() {
     let done = note(None, MixNotes { quieter_db: 1.6, ..MixNotes::default() });
     assert_eq!(done.lines("a.wav"), ["a.wav: dawsu! already turned it down 1.6 dB to prevent clipping. Check that it is still loud enough."]);
     assert!(done.only_adjusted() && !peak.only_adjusted());
-}
 
-#[test]
-fn other_problems_stay_beside_the_level() {
+    // Other problems stay beside the level.
     let mut all = note(Some(0.5), MixNotes { trimmed_ms: 3.0, late_impact_ms: Some(9.0), quiet: true, quieter_db: 0.05 });
     all.issues.push(SampleHealthIssue::TooShort { duration_ms: 10.0 });
     let lines = all.lines("a.wav");

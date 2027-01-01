@@ -478,8 +478,10 @@ fn difficulty_plus_reviews_hs_without_writing_a_map() {
 }
 
 #[test]
-fn daw_plain_wheel_pans_when_lanes_fit_without_seeking() {
-    let scratch = Scratch::new("daw-wheel-fit");
+fn the_plain_wheel_pans_until_the_mapper_chooses_something_else() {
+    use dawsu_application::wheel::{WheelAction, WheelKeys};
+    let scratch = Scratch::new("wheel-choice");
+    // All lanes fit, so the wheel has nothing to scroll up and down.
     let mut harness = super::build_harness_with_size(&scratch, egui::vec2(1440., 1600.));
     open_copied_map(&mut harness, write_tempo_shift_map(&scratch, 5000));
     harness.state_mut().view.ms_per_px = 2.;
@@ -492,14 +494,7 @@ fn daw_plain_wheel_pans_when_lanes_fit_without_seeking() {
     super::scroll_at(&mut harness, lane.right_center() + egui::vec2(80., 0.), -80.);
     assert!(harness.state().view.start_ms > before);
     assert_eq!(harness.state().app.visual_position_ms(), playhead);
-}
 
-#[test]
-fn the_users_wheel_choice_replaces_the_presets() {
-    use dawsu_application::wheel::{WheelAction, WheelKeys};
-    let scratch = Scratch::new("wheel-choice");
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, write_tempo_shift_map(&scratch, 5000));
     harness.state_mut().app.choose_key_preset("DAW");
     harness.state_mut().app.choose_wheel(WheelKeys::None, Some(WheelAction::Zoom));
     harness.run_steps(3);

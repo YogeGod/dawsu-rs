@@ -198,10 +198,18 @@ fn when_every_layered_hit_changed_it_is_said_once_and_the_next_save_settles_it()
     let app = cold(&scratch, &path);
     assert_eq!(voices(&app), mixed);
     assert!(app.warnings().is_empty(), "{:?}", app.warnings());
+
+    // Two hits are too little to say that the whole map moved.
+    let scratch = Scratch::new("osu-offset-few");
+    let (path, _) = saved(&scratch, "1000,Kick R,80\n1000,Snare,40\n2300,Kick R,60\n2300,Ride Bow,30");
+    in_osu(&path, |text| moved_in_osu(&text, 6));
+    let app = cold(&scratch, &path);
+    assert_eq!(voices(&app), as_osu_saved(&scratch, &path));
+    assert!(says(&app, "Your layered hits were not put back"), "{:?}", app.warnings());
 }
 
 #[test]
-fn layers_move_with_a_new_offset() {
+fn layers_move_with_a_new_offset_also_when_osu_added_an_object_before_them() {
     for ms in [6, -6, 1] {
         let scratch = Scratch::new("osu-offset");
         let (path, expected) = saved(&scratch, CLICKS);
@@ -215,10 +223,8 @@ fn layers_move_with_a_new_offset() {
         assert_eq!(fs::read(&path).unwrap(), osu);
         assert_eq!(voices(&cold(&scratch, &path)), expected, "{ms} ms");
     }
-}
 
-#[test]
-fn layers_move_with_a_small_offset_also_when_osu_added_an_object_before_them() {
+    // osu! also added an object before them.
     let scratch = Scratch::new("osu-offset-and-object");
     let (path, expected) = saved(&scratch, CLICKS);
     in_osu(&path, |text| {
@@ -255,12 +261,21 @@ fn layers_and_own_circles_stay_in_the_part_that_osu_did_not_move() {
 }
 
 #[test]
-fn a_changed_hit_is_named_where_it_is_when_only_a_later_part_moved() {
+fn the_message_names_changed_hits_where_they_are_now_and_five_at_most() {
     let scratch = Scratch::new("osu-later-part-changed");
     let (path, _) = saved(&scratch, CLICKS);
     in_osu(&path, |text| later_part_moved_in_osu(&other_volume(other_volume(text, 1000), 3000), 2500, 300));
     let app = cold(&scratch, &path);
     assert!(says(&app, "2 hits changed in osu!") && says(&app, ": 00:01.000, 00:03.300. All"), "{:?}", app.warnings());
+
+    // Seven changed hits.
+    let scratch = Scratch::new("osu-many-changed");
+    let clicks: Vec<_> = (1..=8).map(|n| format!("{n}000,Kick R,80\n{n}000,Snare,40")).collect();
+    let (path, _) = saved(&scratch, &clicks.join("\n"));
+    in_osu(&path, |text| (2..=8).fold(text, |text, n| other_volume(text, n * 1000)));
+    let app = cold(&scratch, &path);
+    assert!(says(&app, "7 hits changed in osu!"), "{:?}", app.warnings());
+    assert!(says(&app, ": 00:02.000, 00:03.000, 00:04.000, 00:05.000, 00:06.000 and 2 more. All"), "{:?}", app.warnings());
 }
 
 /// Sliders a second apart. `end` is what osu! writes behind those at an even second.
@@ -306,15 +321,12 @@ fn left_out_claps_then(name: &str, before: &str, after: &str) {
 }
 
 #[test]
-fn left_out_hits_whose_spots_osu_changed_do_not_land_on_other_sliders() {
+fn left_out_hits_do_not_land_on_other_sliders_when_osu_changed_or_deleted_their_part() {
     let finish = ",0|4,0:0|0:0,0:0:0:0:";
     left_out_claps_then("osu-left-out-changed", &sliders(2..8, ""), &sliders(2..8, finish));
     // One object less before them gives the next slider the number of the changed one.
     left_out_claps_then("osu-left-out-changed-and-moved-up", &sliders(1..8, ""), &sliders(2..8, finish));
-}
-
-#[test]
-fn left_out_hits_of_a_part_that_osu_deleted_do_not_land_on_the_next_part() {
+    // The whole part is gone.
     left_out_claps_then("osu-left-out-deleted", &sliders(2..14, ""), &sliders(8..14, ""));
 }
 
@@ -338,17 +350,7 @@ fn a_left_out_hit_on_a_slider_end_that_osu_rounded_survives_a_save_that_is_cut_o
 }
 
 #[test]
-fn two_hits_are_too_little_to_say_that_the_whole_map_moved() {
-    let scratch = Scratch::new("osu-offset-few");
-    let (path, _) = saved(&scratch, "1000,Kick R,80\n1000,Snare,40\n2300,Kick R,60\n2300,Ride Bow,30");
-    in_osu(&path, |text| moved_in_osu(&text, 6));
-    let app = cold(&scratch, &path);
-    assert_eq!(voices(&app), as_osu_saved(&scratch, &path));
-    assert!(says(&app, "Your layered hits were not put back"), "{:?}", app.warnings());
-}
-
-#[test]
-fn a_hit_that_osu_moved_alone_is_not_followed() {
+fn a_hit_that_osu_moved_alone_or_doubled_plays_what_osu_saved() {
     let scratch = Scratch::new("osu-one-moved");
     let (path, expected) = saved(&scratch, CLICKS);
     in_osu(&path, |text| text.replace("256,192,2500,", "256,192,2540,"));
@@ -359,10 +361,8 @@ fn a_hit_that_osu_moved_alone_is_not_followed() {
     }
     assert_eq!(at(&now, 2540), at(&as_osu_saved(&scratch, &path), 2540));
     assert!(says(&app, "1 hit changed in osu!") && says(&app, "00:02.500"), "{:?}", app.warnings());
-}
 
-#[test]
-fn of_two_stacked_circles_with_one_sound_neither_is_guessed() {
+    // Two stacked circles with one sound: neither is guessed.
     let scratch = Scratch::new("osu-stacked");
     let (path, expected) = saved(&scratch, CLICKS);
     in_osu(&path, |text| {
@@ -466,7 +466,7 @@ fn saved_with_tap(scratch: &Scratch) -> (PathBuf, Voices, PathBuf) {
 }
 
 #[test]
-fn a_missing_sound_that_a_hit_played_itself_pauses_save_too() {
+fn a_missing_sound_of_a_hit_pauses_save_unless_osu_took_it_off_the_hit() {
     let scratch = Scratch::new("osu-own-sound-gone");
     let (path, expected, tap) = saved_with_tap(&scratch);
     let bytes = fs::read(&tap).unwrap();
@@ -480,10 +480,8 @@ fn a_missing_sound_that_a_hit_played_itself_pauses_save_too() {
     drop(app);
     fs::write(&tap, bytes).unwrap();
     assert_eq!(before(voices(&cold(&scratch, &path)), 9000), expected, "with the sound back, everything is there");
-}
 
-#[test]
-fn a_sound_that_osu_took_off_its_hit_may_be_deleted() {
+    // osu! took the sound off its hit, so the file may be deleted.
     let scratch = Scratch::new("osu-own-sound-replaced");
     let (path, expected, tap) = saved_with_tap(&scratch);
     in_osu(&path, |text| text.replace("tap.wav", ""));
@@ -493,17 +491,6 @@ fn a_sound_that_osu_took_off_its_hit_may_be_deleted() {
     assert!(says(&app, "1 hit changed in osu!") && says(&app, "00:04.000"), "{:?}", app.warnings());
     assert_eq!(before(voices(&app), 4000), before(expected, 4000));
     save_through_summary(&mut app, scratch.path("backups"));
-}
-
-#[test]
-fn a_message_names_five_times_and_counts_the_rest() {
-    let scratch = Scratch::new("osu-many-changed");
-    let clicks: Vec<_> = (1..=8).map(|n| format!("{n}000,Kick R,80\n{n}000,Snare,40")).collect();
-    let (path, _) = saved(&scratch, &clicks.join("\n"));
-    in_osu(&path, |text| (2..=8).fold(text, |text, n| other_volume(text, n * 1000)));
-    let app = cold(&scratch, &path);
-    assert!(says(&app, "7 hits changed in osu!"), "{:?}", app.warnings());
-    assert!(says(&app, ": 00:02.000, 00:03.000, 00:04.000, 00:05.000, 00:06.000 and 2 more. All"), "{:?}", app.warnings());
 }
 
 #[test]
@@ -579,10 +566,8 @@ fn a_save_that_was_cut_off_before_osu_saved_is_not_guessed_at() {
         let kept = kept_pairs(&scratch, &fs::read(&path).unwrap());
         assert_eq!(kept_sounds(&scratch, &kept[0]["settings"]["gain_recovery"]["pending"]), 8, "first Save {first_save}");
     }
-}
 
-#[test]
-fn a_first_save_cut_off_before_it_wrote_the_map_is_no_change_in_osu() {
+    // A first Save that was cut off before it wrote the map is no change in osu!.
     let scratch = Scratch::new("osu-first-cut-off");
     let (path, _) = saved(&scratch, CLICKS);
     let session = session_file(&scratch, &path);

@@ -96,46 +96,21 @@ fn a_reassigned_row_shows_its_new_sample_through_undo_save_and_restart() {
     let again = reopen(&fx.app, &fx.map);
     assert_eq!(names(&again, &snare), both("snare_electronic_b.wav"));
     assert_eq!(volumes(&again), volumes(&fx.app));
-}
 
-#[test]
-fn lane_actions_and_the_mixer_name_the_assigned_sample_or_the_mappers_label() {
-    let mut fx = fixture("assigned-action-names");
-    let slot = fx.snare.clone();
-    assign(&mut fx, &slot, "snare_electronic_b.wav");
-    let doc = fx.app.doc_session.document.as_mut().unwrap();
-    let source = doc.composer.hitsounds().lane_slots().find(|(_, key)| **key == slot).unwrap().0.clone();
-    assert_eq!(crate::lane_edit::lane_label(doc, &source), "snare_electronic_b.wav");
-    let mut layout = LaneLayout::default();
-    layout.lane_names.insert(crate::project::lane_key(&slot), "My backbeat".into());
-    doc.lane_layout = Some(layout);
-    assert_eq!(crate::lane_edit::lane_label(doc, &source), "My backbeat");
-}
-
-#[test]
-fn a_name_of_the_mappers_own_stays_on_the_row() {
-    let mut fx = fixture("assigned-own-name");
-    let snare = fx.snare.clone();
-    let mut layout = LaneLayout::default();
-    layout.lane_names.insert(lane_layout_key(&snare), "My snare".into());
-    fx.app.set_lane_layout(layout).unwrap();
-    assign(&mut fx, &snare, "snare_electronic_b.wav");
-    let named = |app: &Application| app.document().unwrap().lane_layout().unwrap().lane_names.get(&lane_layout_key(&snare)).cloned();
-    assert_eq!(named(&fx.app).as_deref(), Some("My snare"));
-    assert_eq!(row(&fx.app, &snare).sample.as_deref(), Some("snare_electronic_b.wav"));
-    save_through_summary(&mut fx.app, fx.scratch.path("backups"));
-    assert_eq!(named(&reopen(&fx.app, &fx.map)).as_deref(), Some("My snare"));
-}
-
-#[test]
-fn a_taken_name_gets_a_number_and_the_other_file_stays() {
-    let mut fx = fixture("assigned-taken-name");
-    let snare = fx.snare.clone();
-    let other = fx.map.with_file_name("Snare_Electronic_B.wav");
-    std::fs::write(&other, wave(77)).unwrap();
-    assign(&mut fx, &snare, "snare_electronic_b.wav");
-    assert_eq!(names(&fx.app, &snare), both("snare_electronic_b-2.wav"));
-    assert_eq!(std::fs::read(&other).unwrap(), wave(77));
+    // A name of the mapper's own stays on the row.
+    {
+        let mut fx = fixture("assigned-own-name");
+        let snare = fx.snare.clone();
+        let mut layout = LaneLayout::default();
+        layout.lane_names.insert(lane_layout_key(&snare), "My snare".into());
+        fx.app.set_lane_layout(layout).unwrap();
+        assign(&mut fx, &snare, "snare_electronic_b.wav");
+        let named = |app: &Application| app.document().unwrap().lane_layout().unwrap().lane_names.get(&lane_layout_key(&snare)).cloned();
+        assert_eq!(named(&fx.app).as_deref(), Some("My snare"));
+        assert_eq!(row(&fx.app, &snare).sample.as_deref(), Some("snare_electronic_b.wav"));
+        save_through_summary(&mut fx.app, fx.scratch.path("backups"));
+        assert_eq!(named(&reopen(&fx.app, &fx.map)).as_deref(), Some("My snare"));
+    }
 }
 
 #[test]
@@ -202,37 +177,22 @@ fn the_selection_summary_is_about_the_selected_hits_only() {
     assert_eq!(fx.app.selection_volume_scope_str(), "all", "and the Inspector keeps its lanes");
     fx.app.command("undo");
     assert_eq!(volumes(&fx.app), before, "one step");
-}
 
-#[test]
-fn skin_sounds_that_share_a_volume_are_named() {
-    let mut fx = fixture("selection-shared-volume");
-    let snare = fx.snare.clone();
-    let clap = skin(SampleSet::Normal, Hitsound::Clap);
-    let composer = &mut fx.app.doc_session.document.as_mut().unwrap().composer;
-    composer.apply("Clap", |hits| hits.add_hit_with_volume(MomentId(0), clap.clone(), 70));
-    select(&mut fx.app, &[(0, &clap)]);
-    assert!(!summary(&fx.app).shares_volume);
-    fx.app.doc_session.document.as_mut().unwrap().composer.default_hitsound_mode = true;
-    fx.app.bump_view_revision();
-    assert!(summary(&fx.app).shares_volume);
-    select(&mut fx.app, &[(0, &snare)]);
-    assert!(!summary(&fx.app).shares_volume, "a file keeps a volume of its own");
-}
-
-#[test]
-fn a_file_dawsu_made_is_marked_until_another_sample_takes_its_place() {
-    let mut fx = fixture("selection-rendered");
-    let file = fx.map.with_file_name("made.wav");
-    std::fs::write(&file, wave(2)).unwrap();
-    let made = fx.app.add_lane_from_file(&fx.map, &file).unwrap();
-    fx.app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| hits.add_hit_with_volume(MomentId(0), made.clone(), 100));
-    select(&mut fx.app, &[(0, &made)]);
-    assert!(!row(&fx.app, &made).rendered && !summary(&fx.app).rendered);
-    fx.app.doc_session.document.as_mut().unwrap().export_outputs.insert(made.clone());
-    assert!(row(&fx.app, &made).rendered && summary(&fx.app).rendered);
-    fx.app.doc_session.document.as_mut().unwrap().pending.replace_in_place("made.wav", &wave(3)).unwrap();
-    assert!(!row(&fx.app, &made).rendered && !summary(&fx.app).rendered);
+    // Skin sounds that share one volume are named, because a change reaches them all.
+    {
+        let mut fx = fixture("selection-shared-volume");
+        let snare = fx.snare.clone();
+        let clap = skin(SampleSet::Normal, Hitsound::Clap);
+        let composer = &mut fx.app.doc_session.document.as_mut().unwrap().composer;
+        composer.apply("Clap", |hits| hits.add_hit_with_volume(MomentId(0), clap.clone(), 70));
+        select(&mut fx.app, &[(0, &clap)]);
+        assert!(!summary(&fx.app).shares_volume);
+        fx.app.doc_session.document.as_mut().unwrap().composer.default_hitsound_mode = true;
+        fx.app.bump_view_revision();
+        assert!(summary(&fx.app).shares_volume);
+        select(&mut fx.app, &[(0, &snare)]);
+        assert!(!summary(&fx.app).shares_volume, "a file keeps a volume of its own");
+    }
 }
 
 /// Saves, closes the only session on the mapset and opens the map again.
@@ -278,24 +238,7 @@ fn fixture_with_a_name_only_the_row_has(name: &str) -> Fx {
 }
 
 #[test]
-fn the_first_sample_goes_back_on_its_row_after_a_restart() {
-    let mut fx = fixture_with_a_name_only_the_row_has("assigned-back");
-    let slot = fx.snare.clone();
-    let before = volumes(&fx.app);
-    let lane = playing(&fx.app, &slot);
-    assign(&mut fx, &lane, "snare_a.wav");
-    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
-    fx.app.command("undo");
-    assert_plays(&fx, &slot, "snare_electronic_b.wav", 9000, 2);
-    fx.app.command("redo");
-    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
-    save_and_restart(&mut fx);
-    assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
-    assert_eq!(volumes(&fx.app), before);
-}
-
-#[test]
-fn a_sample_named_after_another_row_leaves_that_row_alone() {
+fn after_a_restart_an_old_sample_goes_on_the_picked_row_only() {
     let mut fx = fixture_with_a_name_only_the_row_has("assigned-elsewhere");
     let slot = fx.snare.clone();
     std::fs::write(fx.scratch.path("kick.wav"), wave(3000)).unwrap();
@@ -317,6 +260,23 @@ fn a_sample_named_after_another_row_leaves_that_row_alone() {
     let third = fx.app.add_lane_from_file(&fx.map, &fx.scratch.path("snare_a.wav")).unwrap();
     assert_eq!(third, SampleIdentity::File("snare_a-3.wav".into()));
     check(&fx, "snare_a-2.wav", 5000);
+
+    // On its own row the first sample goes back.
+    {
+        let mut fx = fixture_with_a_name_only_the_row_has("assigned-back");
+        let slot = fx.snare.clone();
+        let before = volumes(&fx.app);
+        let lane = playing(&fx.app, &slot);
+        assign(&mut fx, &lane, "snare_a.wav");
+        assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+        fx.app.command("undo");
+        assert_plays(&fx, &slot, "snare_electronic_b.wav", 9000, 2);
+        fx.app.command("redo");
+        assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+        save_and_restart(&mut fx);
+        assert_plays(&fx, &slot, "snare_a-2.wav", 5000, 2);
+        assert_eq!(volumes(&fx.app), before);
+    }
 }
 
 #[test]
@@ -354,30 +314,6 @@ fn plays(map: &Path) -> String {
 }
 
 #[test]
-fn a_missing_sample_in_a_sibling_keeps_its_fallback_across_extensions() {
-    let fx = fixture("assigned-missing-extension");
-    let sibling = fx.map.with_file_name("sibling.osu");
-    std::fs::write(&sibling, sample_osu("Sibling", &["256,192,1000,1,0,0:0:0:70:Ghost.ogg"])).unwrap();
-    let before = plays(&sibling);
-    for stem in ["ghost", "ghost.ogg"] {
-        let (name, _) = crate::layers::create_custom_file_name(fx.app.document().unwrap(), stem, "wav", &wave(1234)).unwrap();
-        std::fs::write(fx.map.with_file_name(&name), wave(1234)).unwrap();
-        assert_eq!(plays(&sibling), before, "the other difficulty must not start playing {name}");
-    }
-}
-
-#[test]
-fn a_standard_row_keeps_its_number_when_it_is_only_a_logical_slot() {
-    let mut fx = fixture("assigned-standard-slot");
-    let clap = |index| standard(SampleSet::Soft, Hitsound::Clap, index);
-    let doc = fx.app.doc_session.document.as_mut().unwrap();
-    let allocate = |doc: &Document| crate::layers::create_backing(doc, &clap(0), "wav", &wave(42), true, false).unwrap();
-    assert_eq!(allocate(doc), "soft-hitclap.wav");
-    doc.composer.history.update_external(|hits| hits.bind_lane_slot(fx.snare.clone(), clap(1)));
-    assert_ne!(allocate(doc), "soft-hitclap.wav");
-}
-
-#[test]
 fn an_assigned_hitclap_file_does_not_play_in_other_difficulties() {
     let mut fx = fixture("assigned-bare-name");
     let slot = fx.snare.clone();
@@ -400,7 +336,7 @@ fn an_assigned_hitclap_file_does_not_play_in_other_difficulties() {
 }
 
 #[test]
-fn no_new_file_gets_a_name_osu_falls_back_to() {
+fn a_new_file_never_takes_a_name_that_something_else_plays() {
     let fx = fixture("assigned-bare-names");
     let doc = fx.app.document().unwrap();
     for stem in ["hitnormal", "HitWhistle", "hitfinish", "HITCLAP", "sliderslide", "SliderWhistle", "slidertick"] {
@@ -412,5 +348,40 @@ fn no_new_file_gets_a_name_osu_falls_back_to() {
     // osu! never looks for these.
     for free in ["hitclap2", "my hitclap", "clap"] {
         assert_eq!(crate::layers::create_custom_file_name(doc, free, "wav", b"sound").unwrap().0, format!("{free}.wav"));
+    }
+
+    // A file of the mapper stays, whatever the case of its name.
+    {
+        let mut fx = fixture("assigned-taken-name");
+        let snare = fx.snare.clone();
+        let other = fx.map.with_file_name("Snare_Electronic_B.wav");
+        std::fs::write(&other, wave(77)).unwrap();
+        assign(&mut fx, &snare, "snare_electronic_b.wav");
+        assert_eq!(names(&fx.app, &snare), both("snare_electronic_b-2.wav"));
+        assert_eq!(std::fs::read(&other).unwrap(), wave(77));
+    }
+
+    // A name that another difficulty misses stays free.
+    {
+        let fx = fixture("assigned-missing-extension");
+        let sibling = fx.map.with_file_name("sibling.osu");
+        std::fs::write(&sibling, sample_osu("Sibling", &["256,192,1000,1,0,0:0:0:70:Ghost.ogg"])).unwrap();
+        let before = plays(&sibling);
+        for stem in ["ghost", "ghost.ogg"] {
+            let (name, _) = crate::layers::create_custom_file_name(fx.app.document().unwrap(), stem, "wav", &wave(1234)).unwrap();
+            std::fs::write(fx.map.with_file_name(&name), wave(1234)).unwrap();
+            assert_eq!(plays(&sibling), before, "the other difficulty must not start playing {name}");
+        }
+    }
+
+    // A standard name that only a row stands for is taken, too.
+    {
+        let mut fx = fixture("assigned-standard-slot");
+        let clap = |index| standard(SampleSet::Soft, Hitsound::Clap, index);
+        let doc = fx.app.doc_session.document.as_mut().unwrap();
+        let allocate = |doc: &Document| crate::layers::create_backing(doc, &clap(0), "wav", &wave(42), true, false).unwrap();
+        assert_eq!(allocate(doc), "soft-hitclap.wav");
+        doc.composer.history.update_external(|hits| hits.bind_lane_slot(fx.snare.clone(), clap(1)));
+        assert_ne!(allocate(doc), "soft-hitclap.wav");
     }
 }

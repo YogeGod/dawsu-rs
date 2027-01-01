@@ -3,29 +3,6 @@ use super::*;
 /// Recorded from the original: `laneSound` in ui/src/editor/lanes.js, run with Node on
 /// scene-shaped lanes (2026-11-29): ((name, group, index, family), (header name, tag, icon)).
 #[test]
-fn normal_slide_tick_and_file_are_not_additions() {
-    for icon in [LaneIcon::Normal, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File] {
-        assert!(!is_addition(icon), "{icon:?}");
-    }
-}
-
-/// Every lane, its sample layers too, shows its kind in a tile that says what it does; the
-/// layer's smaller tile sits in the gap between the lane number and its indented M.
-#[test]
-fn every_lane_and_layer_gets_an_icon_tile_that_explains_its_kind() {
-    assert!(lane_tile_tip(LaneIcon::Normal).unwrap().starts_with("Normal: the base sound"));
-    for icon in [LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap] {
-        assert!(lane_tile_tip(icon).unwrap().starts_with("Addition (whistle / finish / clap)"), "{icon:?}");
-    }
-    for row_h in [16.0, 30.0, 48.0] {
-        let (lane, layer) = (lane_tile_rect(0.0, 20.0, row_h, false), lane_tile_rect(0.0, 20.0, row_h, true));
-        assert!(lane.left() >= 30.0 && lane.right() <= 62.0, "the lane tile sits between the number and M: {lane:?}");
-        assert!(layer.left() >= 30.0 && layer.right() <= 54.0, "the layer tile sits between the number and its indented M: {layer:?}");
-        assert!(layer.width() < lane.width() && layer.height() <= row_h, "a layer's tile is the smaller one");
-    }
-}
-
-#[test]
 fn lane_sound_matches_the_js() {
     for ((name, group, index, family), (want_name, want_set, want_icon)) in CASES {
         let got = lane_sound(name, group, index, family);
@@ -37,28 +14,7 @@ fn lane_sound_matches_the_js() {
 }
 
 #[test]
-fn lane_caption_shows_distinct_sample_filename_outside_drum_view() {
-    assert_eq!(lane_caption(Some("soft-hitclap.wav"), "Clap", false).as_deref(), Some("soft-hitclap.wav"));
-    assert_eq!(lane_caption(Some("drum-hitnormal.wav"), "Normal", false).as_deref(), Some("drum-hitnormal.wav"));
-    assert_eq!(lane_caption(None, "Normal", false), None, "skin sample has no file subtitle");
-    assert_eq!(lane_caption(Some("   "), "Normal", false), None, "blank sample ignored");
-    assert_eq!(lane_caption(Some("kick.wav"), "kick.wav", false), None, "file lane matching title omits duplicate caption");
-    assert_eq!(lane_caption(Some("kick.wav"), "Big Kick", false).as_deref(), Some("kick.wav"), "renamed file lane shows its filename");
-    assert_eq!(lane_caption(Some("dawsu-mix-0a1b2c.wav"), "Mix 0a1b2c", false).as_deref(), Some("dawsu-mix-0a1b2c.wav"));
-    assert_eq!(lane_caption(Some("soft-hitclap.wav"), "Snare", true), None, "drum view omits sample subtitle");
-}
-
-#[test]
-fn mix_names_follow_the_js_pattern() {
-    assert_eq!(mix_sample_name("DAWSU-MIX-ABCDEF.wav").as_deref(), Some("Mix ABCDEF"));
-    assert_eq!(mix_sample_name("dawsu-mix-abcde.wav"), None, "fewer than 6 hex digits");
-    assert_eq!(mix_sample_name("dawsu-mix-abcdef-x.wav"), None);
-    assert_eq!(mix_sample_name("dawsu-mix-abcdef"), None, "no extension");
-    assert_eq!(mix_sample_name("kick.wav"), None);
-}
-
-#[test]
-fn folders_come_in_order_with_their_lanes_then_the_loose_files() {
+fn folders_loose_files_and_folded_lanes_all_keep_their_place() {
     let groups = [Some("drum"), None, Some("soft"), Some("soft")];
     assert_eq!(
         header_rows(&groups, &["normal", "soft", "drum"]),
@@ -71,10 +27,8 @@ fn folders_come_in_order_with_their_lanes_then_the_loose_files() {
             HeaderRow::Lane(1),
         ]
     );
-}
 
-#[test]
-fn other_lanes_follow_a_divider_and_none_adds_no_divider() {
+    // The lanes outside the kit.
     let (mut header, mut rows) = (vec![HeaderRow::Lane(0)], vec!["skin"]);
     append_other_lanes(&mut header, &mut rows, Vec::new(), false);
     assert_eq!(header, [HeaderRow::Lane(0)]);

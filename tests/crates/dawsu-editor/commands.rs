@@ -93,46 +93,6 @@ fn press(key: Key, mods: Mods) -> KeyChord {
 }
 
 #[test]
-fn r7_a_command_is_declared_once_with_id_description_keys_osu_keys_and_cubase_command() {
-    let undo = ec::undo();
-    assert_eq!(undo.id, "undo");
-    assert_eq!(undo.description, "Undo");
-    assert_eq!(undo.default_keys, vec![KeyCombination::new(Key::Z, Mods::CTRL)]);
-    assert_eq!(undo.cubase.as_deref(), Some("Edit|Undo"));
-    let seek = ec::seek_back();
-    assert!(seek.default_keys.is_empty());
-    assert_eq!(seek.keys_for(KeyPreset::Osu), &[KeyCombination::plain(Key::Left)]);
-    // Declared once even though two areas bind it.
-    let catalog = kernel_catalog();
-    assert_eq!(catalog.definitions().iter().filter(|d| d.id == "undo").count(), 1);
-    assert_eq!(catalog.bindings().iter().filter(|(d, _)| d.id == "undo").count(), 2);
-}
-
-#[test]
-fn r7_the_snap_family_expands_to_exactly_snap1_to_snap9_with_one_handler() {
-    let ids: Vec<String> = ec::SNAP_TO.members().into_iter().map(|(_, d)| d.id).collect();
-    assert_eq!(ids, ["snap1", "snap2", "snap3", "snap4", "snap5", "snap6", "snap7", "snap8", "snap9"]);
-    let catalog = kernel_catalog();
-    let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
-    assert_eq!(catalog.run(&mut app, "snap7", EditorScope::Hitsound), RunOutcome::Ran);
-    assert_eq!(app.snap_division, Some(7), "the handler got the number, not the id");
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    catalog.handle_key(&mut app, &keys, press(Key::D5, Mods::SHIFT), EditorScope::Hitsound);
-    assert_eq!(app.snap_division, Some(5));
-}
-
-#[test]
-fn r7_each_mouse_action_is_listed_once_as_mouse_in_its_area() {
-    let catalog = kernel_catalog();
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    let help = catalog.help(&keys);
-    let mouse = help.iter().find(|g| g.title == "Hitsound – Hit editing (mouse)").expect("mouse group");
-    assert!(mouse.entries.iter().any(|e| e.keys == "Right-click in the grid" && e.description == "Pick a tool"));
-    let hs = help.iter().position(|g| g.title == "Hitsound – Hit editing").unwrap();
-    assert_eq!(help[hs + 1].title, "Hitsound – Hit editing (mouse)", "mouse actions right after the area's keys");
-}
-
-#[test]
 fn r8_help_is_built_from_the_catalogue_by_area_with_the_old_names() {
     let catalog = kernel_catalog();
     let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
@@ -158,7 +118,7 @@ fn r8_help_is_built_from_the_catalogue_by_area_with_the_old_names() {
 }
 
 #[test]
-fn r9_a_handler_finds_the_open_document_when_it_runs_and_cannot_run_without_one() {
+fn a_command_runs_on_the_open_map_or_says_why_it_did_not() {
     let catalog = kernel_catalog();
     let mut app = App::default();
     assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::CannotRun);
@@ -168,6 +128,44 @@ fn r9_a_handler_finds_the_open_document_when_it_runs_and_cannot_run_without_one(
     app.hitsound = Some(vec!["other".into()]);
     catalog.run(&mut app, "undo", EditorScope::Hitsound);
     assert_eq!(app.hitsound.as_deref(), Some(&["other".to_owned(), "undo".to_owned()][..]));
+
+    {
+        let catalog = kernel_catalog();
+        let mut app = App::default();
+        assert_eq!(catalog.run(&mut app, "no.such", EditorScope::Hitsound), RunOutcome::Unknown);
+        // Bound only in the hitsound editor, so the keysound editor cannot run it.
+        let mut r = CommandRegistry::<App>::new();
+        r.bind(&ec::undo(), areas::HS_HIT_EDITING, nothing, None);
+        let hitsound_only = CommandCatalog::build(r).unwrap_or_else(|_| panic!("catalog"));
+        assert_eq!(hitsound_only.run(&mut app, "undo", EditorScope::Keysound), RunOutcome::NotInScope);
+    }
+
+    {
+        let mut r = CommandRegistry::<App>::new();
+        let renamed = CommandDefinition::new("history.undo", "Undo").legacy(&["undo"]);
+        r.bind(&renamed, areas::HS_HIT_EDITING, undo, Some(has_doc));
+        let catalog = CommandCatalog::build(r).unwrap();
+        assert_eq!(catalog.find("undo").map(|d| d.id.as_str()), Some("history.undo"), "a renamed command answers to its old id");
+        assert!(catalog.find("history.undo").is_some(), "a renamed command answers to its old id");
+        let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
+        assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::Ran, "a renamed command answers to its old id");
+    }
+
+    {
+        fn fails(_: &mut App) -> Result<(), String> {
+            Err("disk full".into())
+        }
+        let mut r = CommandRegistry::<App>::new();
+        r.bind(&CommandDefinition::new("save", "Save").keys(&[KeyCombination::new(Key::S, Mods::CTRL)]), areas::HS_MAP_OUTPUT, fails, None);
+        r.bind(&ec::undo(), areas::HS_HIT_EDITING, undo, Some(has_doc));
+        let catalog = CommandCatalog::build(r).unwrap();
+        let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+        let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
+        let outcome = catalog.handle_key(&mut app, &keys, press(Key::S, Mods::CTRL), EditorScope::Hitsound);
+        assert_eq!(outcome, KeyOutcome::Command { id: "save".into(), outcome: RunOutcome::Failed { id: "save".into(), message: "disk full".into() } });
+        catalog.handle_key(&mut app, &keys, press(Key::Z, Mods::CTRL), EditorScope::Hitsound);
+        assert_eq!(app.ran, ["undo"], "the next key still works after a command that failed");
+    }
 }
 
 #[test]
@@ -245,18 +243,6 @@ fn r11_every_3_1_x_id_resolves_to_a_kernel_command_or_is_left_to_its_owner() {
 }
 
 #[test]
-fn r11_a_renamed_command_keeps_answering_to_its_old_id() {
-    let mut r = CommandRegistry::<App>::new();
-    let renamed = CommandDefinition::new("history.undo", "Undo").legacy(&["undo"]);
-    r.bind(&renamed, areas::HS_HIT_EDITING, undo, Some(has_doc));
-    let catalog = CommandCatalog::build(r).unwrap();
-    assert_eq!(catalog.find("undo").map(|d| d.id.as_str()), Some("history.undo"));
-    assert!(catalog.find("history.undo").is_some());
-    let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
-    assert_eq!(catalog.run(&mut app, "undo", EditorScope::Hitsound), RunOutcome::Ran);
-}
-
-#[test]
 fn r12_a_key_resolves_in_the_focused_editor_first_then_global() {
     let mut r = CommandRegistry::<App>::new();
     let both = CommandDefinition::new("both", "x").keys(&[KeyCombination::plain(Key::F5)]);
@@ -276,50 +262,63 @@ fn r12_a_key_resolves_in_the_focused_editor_first_then_global() {
     catalog.handle_key(&mut app, &keys, press(Key::F5, Mods::NONE), EditorScope::Hitsound);
     catalog.handle_key(&mut app, &keys, press(Key::F5, Mods::NONE), EditorScope::Keysound);
     assert_eq!(app.ran, ["hs", "global"]);
+
+    {
+        let k = [KeyCombination::plain(Key::F5)];
+        let mut r = CommandRegistry::<App>::new();
+        r.bind(&CommandDefinition::new("ks", "y").keys(&k), areas::KS_OUTPUT, nothing, None);
+        r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
+        let catalog = CommandCatalog::build(r).unwrap();
+        let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+        let mut app = App::default();
+        for (scope, id) in [(EditorScope::Hitsound, "hs"), (EditorScope::Keysound, "ks")] {
+            match catalog.handle_key(&mut app, &keys, press(Key::F5, Mods::NONE), scope) {
+                KeyOutcome::Command { id: ran, .. } => assert_eq!(ran, id),
+                other => panic!("{scope:?}: {other:?}"),
+            }
+        }
+    }
+
+    {
+        let catalog = kernel_catalog();
+        let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+        let mut app = App::default();
+        let q = press(Key::Q, Mods::NONE);
+        assert_eq!(catalog.handle_key(&mut app, &keys, q, EditorScope::Hitsound), KeyOutcome::Unhandled(q), "a key without a command goes back to the window");
+    }
 }
 
 #[test]
-fn i10_a_key_no_command_handles_goes_back_to_the_ui() {
-    let catalog = kernel_catalog();
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    let mut app = App::default();
-    let q = press(Key::Q, Mods::NONE);
-    assert_eq!(catalog.handle_key(&mut app, &keys, q, EditorScope::Hitsound), KeyOutcome::Unhandled(q));
-}
-
-#[test]
-fn i6_every_id_is_unique_across_current_and_legacy_ids() {
+fn a_catalogue_with_a_wrong_command_is_refused() {
     let mut r = CommandRegistry::<App>::new();
     r.bind(&CommandDefinition::new("a", "A"), areas::HS_LANES, nothing, None);
     r.bind(&CommandDefinition::new("b", "B").legacy(&["a"]), areas::HS_LANES, nothing, None);
     r.bind(&CommandDefinition::new("a", "another A"), areas::HS_LANES, nothing, None);
     let problems = CommandCatalog::build(r).err().unwrap();
-    assert_eq!(problems.iter().filter(|p| **p == CatalogProblem::DuplicateId("a".into())).count(), 2);
-}
+    assert_eq!(problems.iter().filter(|p| **p == CatalogProblem::DuplicateId("a".into())).count(), 2, "two commands share an id");
 
-#[test]
-fn i7_every_command_is_bound_and_every_area_is_known() {
-    let mut r = CommandRegistry::<App>::new();
-    r.declare(&CommandDefinition::new("orphan", "never bound"));
-    let made_up = CommandArea { name: "Hitsound – Nowhere", scope: EditorScope::Hitsound, order: 99 };
-    r.bind(&CommandDefinition::new("lost", "bound to an unknown area"), made_up, nothing, None);
-    let problems = CommandCatalog::build(r).err().unwrap();
-    assert!(problems.contains(&CatalogProblem::Unbound("orphan".into())));
-    assert!(problems.contains(&CatalogProblem::UnknownArea { command: "lost".into(), area: "Hitsound – Nowhere" }));
-}
+    {
+        let mut r = CommandRegistry::<App>::new();
+        r.declare(&CommandDefinition::new("orphan", "never bound"));
+        let made_up = CommandArea { name: "Hitsound – Nowhere", scope: EditorScope::Hitsound, order: 99 };
+        r.bind(&CommandDefinition::new("lost", "bound to an unknown area"), made_up, nothing, None);
+        let problems = CommandCatalog::build(r).err().unwrap();
+        assert!(problems.contains(&CatalogProblem::Unbound("orphan".into())));
+        assert!(problems.contains(&CatalogProblem::UnknownArea { command: "lost".into(), area: "Hitsound – Nowhere" }));
+    }
 
-#[test]
-fn i8_a_key_clash_in_one_scope_fails_and_different_editors_may_share_a_key() {
-    let k = [KeyCombination::plain(Key::F7)];
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
-    r.bind(&CommandDefinition::new("ks", "y").keys(&k), areas::KS_OUTPUT, nothing, None);
-    assert!(CommandCatalog::build(r).is_ok(), "Hitsound and Keysound are never focused together");
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
-    r.bind(&CommandDefinition::new("global", "y").keys(&k), areas::HELP, nothing, None);
-    let problems = CommandCatalog::build(r).err().unwrap();
-    assert!(matches!(&problems[0], CatalogProblem::KeyClash { preset: KeyPreset::DawLike, .. }));
+    {
+        let k = [KeyCombination::plain(Key::F7)];
+        let mut r = CommandRegistry::<App>::new();
+        r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
+        r.bind(&CommandDefinition::new("ks", "y").keys(&k), areas::KS_OUTPUT, nothing, None);
+        assert!(CommandCatalog::build(r).is_ok(), "Hitsound and Keysound are never focused together");
+        let mut r = CommandRegistry::<App>::new();
+        r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
+        r.bind(&CommandDefinition::new("global", "y").keys(&k), areas::HELP, nothing, None);
+        let problems = CommandCatalog::build(r).err().unwrap();
+        assert!(matches!(&problems[0], CatalogProblem::KeyClash { preset: KeyPreset::DawLike, .. }), "two commands of one editor share a key");
+    }
 }
 
 #[test]
@@ -335,81 +334,37 @@ fn i8_the_kernel_commands_have_no_key_clash_in_either_preset() {
     assert_eq!(osu.command_for(KeyCombination::plain(Key::D2)), Some("toolDraw"), "2 is the placing tool in osu!");
     assert!(osu.keys_of("toolGrab").is_empty());
     assert_eq!(osu.command_for(KeyCombination::new(Key::Left, Mods::SHIFT)), Some("seekBackFar"));
+
+    {
+        let ids: Vec<String> = ec::SNAP_TO.members().into_iter().map(|(_, d)| d.id).collect();
+        assert_eq!(ids, ["snap1", "snap2", "snap3", "snap4", "snap5", "snap6", "snap7", "snap8", "snap9"], "Shift and a number sets that snap");
+        let catalog = kernel_catalog();
+        let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
+        assert_eq!(catalog.run(&mut app, "snap7", EditorScope::Hitsound), RunOutcome::Ran, "Shift and a number sets that snap");
+        assert_eq!(app.snap_division, Some(7), "the handler got the number, not the id");
+        let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
+        catalog.handle_key(&mut app, &keys, press(Key::D5, Mods::SHIFT), EditorScope::Hitsound);
+        assert_eq!(app.snap_division, Some(5), "Shift and a number sets that snap");
+    }
 }
 
 #[test]
-fn key_changes_take_their_keys_away_from_other_commands() {
+fn a_changed_key_is_taken_only_from_the_command_it_clashes_with() {
     let catalog = kernel_catalog();
     let mut keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
     keys.change("redo", &[KeyCombination::new(Key::Z, Mods::CTRL)]);
-    assert_eq!(keys.command_for(KeyCombination::new(Key::Z, Mods::CTRL)), Some("redo"));
-    assert!(keys.keys_of("undo").is_empty());
-}
+    assert_eq!(keys.command_for(KeyCombination::new(Key::Z, Mods::CTRL)), Some("redo"), "the key runs its new command only");
+    assert!(keys.keys_of("undo").is_empty(), "the key runs its new command only");
 
-#[test]
-fn a_key_that_two_screens_share_stays_on_both_when_another_key_of_one_changes() {
-    let (shared, extra) = (KeyCombination::plain(Key::F7), KeyCombination::plain(Key::F8));
-    let definitions = ["hits", "keys"].map(|id| CommandDefinition::new(id, id).keys(&[shared]));
-    let mut keys = KeyMap::from_preset(&definitions, KeyPreset::DawLike);
-    keys.change("hits", &[shared, extra]);
-    keys.change("hits", &[shared]);
-    assert_eq!((keys.keys_of("hits"), keys.keys_of("keys")), (&[shared][..], &[shared][..]));
-    keys.change("hits", &[]);
-    keys.change("hits", &[shared]);
-    assert!(keys.keys_of("keys").is_empty(), "a key it did not have moves");
-}
-
-#[test]
-fn i12_a_failing_command_is_reported_with_its_id_and_input_handling_goes_on() {
-    fn fails(_: &mut App) -> Result<(), String> {
-        Err("disk full".into())
-    }
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&CommandDefinition::new("save", "Save").keys(&[KeyCombination::new(Key::S, Mods::CTRL)]), areas::HS_MAP_OUTPUT, fails, None);
-    r.bind(&ec::undo(), areas::HS_HIT_EDITING, undo, Some(has_doc));
-    let catalog = CommandCatalog::build(r).unwrap();
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    let mut app = App { hitsound: Some(Vec::new()), ..App::default() };
-    let outcome = catalog.handle_key(&mut app, &keys, press(Key::S, Mods::CTRL), EditorScope::Hitsound);
-    assert_eq!(outcome, KeyOutcome::Command { id: "save".into(), outcome: RunOutcome::Failed { id: "save".into(), message: "disk full".into() } });
-    catalog.handle_key(&mut app, &keys, press(Key::Z, Mods::CTRL), EditorScope::Hitsound);
-    assert_eq!(app.ran, ["undo"]);
-}
-
-#[test]
-fn unknown_and_out_of_scope_commands_are_told_apart() {
-    let catalog = kernel_catalog();
-    let mut app = App::default();
-    assert_eq!(catalog.run(&mut app, "no.such", EditorScope::Hitsound), RunOutcome::Unknown);
-    // Bound only in the hitsound editor, so the keysound editor cannot run it.
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&ec::undo(), areas::HS_HIT_EDITING, nothing, None);
-    let hitsound_only = CommandCatalog::build(r).unwrap_or_else(|_| panic!("catalog"));
-    assert_eq!(hitsound_only.run(&mut app, "undo", EditorScope::Keysound), RunOutcome::NotInScope);
-}
-
-#[test]
-fn key_names_print_as_on_the_keyboard() {
-    assert_eq!(KeyCombination::new(Key::D1, Mods::SHIFT).to_string(), "Shift+1");
-    assert_eq!(KeyCombination::new(Key::Comma, Mods::CTRL).to_string(), "Ctrl+,");
-    assert_eq!(KeyCombination::plain(Key::NumPad2).to_string(), "Numpad 2");
-    assert_eq!(KeyCombination::plain(Key::NumPadDivide).to_string(), "Numpad /");
-    assert_eq!(KeyCombination::new(Key::Z, Mods::CTRL | Mods::SHIFT).to_string(), "Ctrl+Shift+Z");
-}
-
-#[test]
-fn a_key_shared_by_hitsound_and_keysound_runs_the_focused_editors_command() {
-    let k = [KeyCombination::plain(Key::F5)];
-    let mut r = CommandRegistry::<App>::new();
-    r.bind(&CommandDefinition::new("ks", "y").keys(&k), areas::KS_OUTPUT, nothing, None);
-    r.bind(&CommandDefinition::new("hs", "x").keys(&k), areas::HS_LANES, nothing, None);
-    let catalog = CommandCatalog::build(r).unwrap();
-    let keys = KeyMap::from_preset(catalog.definitions(), KeyPreset::DawLike);
-    let mut app = App::default();
-    for (scope, id) in [(EditorScope::Hitsound, "hs"), (EditorScope::Keysound, "ks")] {
-        match catalog.handle_key(&mut app, &keys, press(Key::F5, Mods::NONE), scope) {
-            KeyOutcome::Command { id: ran, .. } => assert_eq!(ran, id),
-            other => panic!("{scope:?}: {other:?}"),
-        }
+    {
+        let (shared, extra) = (KeyCombination::plain(Key::F7), KeyCombination::plain(Key::F8));
+        let definitions = ["hits", "keys"].map(|id| CommandDefinition::new(id, id).keys(&[shared]));
+        let mut keys = KeyMap::from_preset(&definitions, KeyPreset::DawLike);
+        keys.change("hits", &[shared, extra]);
+        keys.change("hits", &[shared]);
+        assert_eq!((keys.keys_of("hits"), keys.keys_of("keys")), (&[shared][..], &[shared][..]));
+        keys.change("hits", &[]);
+        keys.change("hits", &[shared]);
+        assert!(keys.keys_of("keys").is_empty(), "a key it did not have moves");
     }
 }

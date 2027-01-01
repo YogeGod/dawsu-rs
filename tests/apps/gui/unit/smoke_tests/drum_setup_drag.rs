@@ -114,23 +114,31 @@ fn a_grip_drag_moves_all_selected_rows_and_one_undo_takes_them_back() {
 }
 
 #[test]
-fn dragging_a_group_past_the_edge_scrolls_the_table_before_the_drop() {
-    let (_scratch, mut h) = setup("kittest-drum-group-drag-scroll");
-    let before = stored(&h);
-    select(&mut h, &[0, 1], 0);
-    let top = h.state().drum_ui.setup_ui.row_rects[0].top();
-    let at = hold(&mut h, 1, before.len());
-    h.run_steps(8);
-    assert!(h.state().drum_ui.setup_ui.row_rects[0].top() < top - 4.0, "the table follows the held grip down");
-    assert_eq!(stored(&h), before);
-    press(&mut h, Modifiers::NONE, Key::Escape);
+fn dragged_rows_land_where_they_are_dropped_and_the_next_edit_goes_to_them() {
+    let (_scratch, mut h) = setup("kittest-drum-group-drag-places");
+    // A row outside the selection moves alone.
+    let before = rows(&h);
+    select(&mut h, &[1, 2], 1);
+    let at = hold(&mut h, 4, 0);
+    assert!(h.query_by_label_contains("Moving").is_none(), "one row moves without a count");
     button(&mut h, at, false);
-    assert_eq!(stored(&h), before, "cancelling after a scroll leaves the kit alone");
-}
+    h.run_steps(2);
+    let order: Vec<usize> = [4, 0, 1, 2, 3].into_iter().chain(5..before.len()).collect();
+    assert_eq!(rows(&h), picked(&before, &order));
+    assert_eq!(selected(&h), [2, 3], "the selection stays on its drums");
+    let ui = &h.state().drum_ui.setup_ui;
+    assert_eq!((ui.selection_anchor, ui.cursor), (Some(2), Some(2)));
 
-#[test]
-fn a_group_goes_to_the_top_and_to_the_end() {
-    let (_scratch, mut h) = setup("kittest-drum-group-drag-ends");
+    let before = rows(&h);
+    select(&mut h, &[1, 3], 1);
+    drag(&mut h, 1, 6);
+    assert_eq!(selected(&h), [4, 5]);
+    press(&mut h, Modifiers::NONE, Key::Delete);
+    let order: Vec<usize> = [0, 2, 4, 5].into_iter().chain(6..before.len()).collect();
+    assert_eq!(rows(&h), picked(&before, &order), "Delete removes the two dragged drums");
+
+    // All rows again, and a group goes to the top and to the end.
+    press(&mut h, Modifiers::COMMAND, Key::Z);
     let before = rows(&h);
     let len = before.len();
     select(&mut h, &[2, 4], 2);
@@ -143,34 +151,6 @@ fn a_group_goes_to_the_top_and_to_the_end() {
     let order: Vec<usize> = [0, 1, 3].into_iter().chain(5..len).chain([2, 4]).collect();
     assert_eq!(rows(&h), picked(&before, &order));
     assert_eq!(selected(&h), [len - 2, len - 1]);
-}
-
-#[test]
-fn the_edit_after_a_group_drag_goes_to_the_same_drums() {
-    let (_scratch, mut h) = setup("kittest-drum-group-drag-edit");
-    let before = rows(&h);
-    select(&mut h, &[1, 3], 1);
-    drag(&mut h, 1, 6);
-    assert_eq!(selected(&h), [4, 5]);
-    press(&mut h, Modifiers::NONE, Key::Delete);
-    let order: Vec<usize> = [0, 2, 4, 5].into_iter().chain(6..before.len()).collect();
-    assert_eq!(rows(&h), picked(&before, &order), "Delete removes the two dragged drums");
-}
-
-#[test]
-fn a_row_outside_the_selection_moves_alone_and_the_selection_stays_on_its_drums() {
-    let (_scratch, mut h) = setup("kittest-drum-group-drag-alone");
-    let before = rows(&h);
-    select(&mut h, &[1, 2], 1);
-    let at = hold(&mut h, 4, 0);
-    assert!(h.query_by_label_contains("Moving").is_none(), "one row moves without a count");
-    button(&mut h, at, false);
-    h.run_steps(2);
-    let order: Vec<usize> = [4, 0, 1, 2, 3].into_iter().chain(5..before.len()).collect();
-    assert_eq!(rows(&h), picked(&before, &order));
-    assert_eq!(selected(&h), [2, 3]);
-    let ui = &h.state().drum_ui.setup_ui;
-    assert_eq!((ui.selection_anchor, ui.cursor), (Some(2), Some(2)));
 }
 
 #[test]
@@ -202,5 +182,16 @@ fn a_click_a_drop_in_place_and_escape_move_nothing() {
     button(&mut h, at, false);
     assert_eq!(stored(&h), before, "Escape");
     assert_eq!(selected(&h), [1, 4]);
+
+    // Held under the last row, the table scrolls along before the drop.
+    select(&mut h, &[0, 1], 0);
+    let top = h.state().drum_ui.setup_ui.row_rects[0].top();
+    let at = hold(&mut h, 1, before.len());
+    h.run_steps(8);
+    assert!(h.state().drum_ui.setup_ui.row_rects[0].top() < top - 4.0, "the table follows the held grip down");
+    assert_eq!(stored(&h), before);
+    press(&mut h, Modifiers::NONE, Key::Escape);
+    button(&mut h, at, false);
+    assert_eq!(stored(&h), before, "cancelling after a scroll leaves the kit alone");
     assert_eq!(h.state().drums.window_steps(), steps, "no Undo step");
 }

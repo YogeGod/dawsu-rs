@@ -105,10 +105,13 @@ fn save_with_samples_is_refused_while_a_preset_job_runs() {
 
     app.refresh_sample_presets().unwrap();
     assert!(app.sample_preset_job_running());
+    // The window-close guard (apps/gui/src/closing.rs) refuses while `is_busy()`.
+    assert!(app.is_busy(), "a preset job in flight must block closing");
     let out = scratch.path("kit.dawsudrum");
     let export = DrumMapAction::Preset(PresetAction::Export { id, path: out.clone() });
     let err = drums.apply_action_and_sync(&mut app, &map, export).unwrap_err();
     assert!(err.contains("Wait for the current sample preset job"), "{err}");
     until(&mut app, "the preset job", |a| !a.sample_preset_job_running());
+    assert!(!app.is_busy());
     assert!(!out.exists(), "a refused save writes no file");
 }

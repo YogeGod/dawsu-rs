@@ -12,7 +12,7 @@ fn saved(ideas: &Path) -> String {
 }
 
 #[test]
-fn a_request_that_is_not_written_puts_the_status_back() {
+fn an_idea_keeps_its_true_status_when_a_request_fails_or_an_answer_is_late() {
     let scratch = Scratch::new("helper-ideas-io-rollback");
     let ideas = scratch.path("ideas");
     let id = saved(&ideas);
@@ -33,10 +33,8 @@ fn a_request_that_is_not_written_puts_the_status_back() {
     });
     assert_eq!(again, 0, "a second mockup request is never written");
     assert_eq!(load_status(&ideas.join(&id)).unwrap().status, Stage::MockupAsked);
-}
 
-#[test]
-fn a_late_mockup_keeps_queue_asked_and_unknown_ids_change_nothing() {
+    // A late mockup and an answer for an idea that does not exist.
     let scratch = Scratch::new("helper-ideas-io-inbound");
     let ideas = scratch.path("ideas");
     let id = saved(&ideas);

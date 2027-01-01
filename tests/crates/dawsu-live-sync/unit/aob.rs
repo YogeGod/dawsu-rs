@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn aob_pattern_matches_exact_and_wildcards() {
+fn a_pattern_in_memory_is_found_with_gaps_and_across_two_blocks() {
     let pat = AobPattern::parse("5E 5F ?? ?? A1 ?? 04").unwrap();
     let data = [0x00, 0x5E, 0x5F, 0xAA, 0xBB, 0xA1, 0x12, 0x04, 0x5E, 0x5F, 0x11, 0x22, 0xA1, 0xFF, 0x04];
     let mut hits = Vec::new();
@@ -12,10 +12,8 @@ fn aob_pattern_matches_exact_and_wildcards() {
     assert_eq!(hits, vec![1, 8]);
     assert!(AobPattern::parse("").is_none());
     assert!(AobPattern::parse("ZZ").is_none());
-}
 
-#[test]
-fn chunk_overlap_scanner_finds_pattern_straddling_boundary() {
+    // Half in one block, half in the next.
     let pat = AobPattern::parse("F8 01 74 04 83 65").unwrap();
     let mut region = [0x90u8; 64];
     // Place signature right across a 32-byte chunk boundary (bytes 29..35).

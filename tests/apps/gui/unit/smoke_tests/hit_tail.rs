@@ -2,16 +2,12 @@ use super::*;
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 
 #[test]
-fn mapper_03_shorten_one_crash() {
+fn mapper_03_shorten_a_crash_by_dragging_or_typing() {
     shorten_crash(48000, 38400, |h| {
         let rect = h.get_by_label("Crash cutoff").rect();
         drag(h, egui::PointerButton::Primary, rect.center(), egui::pos2(rect.left() + rect.width() * 0.4, rect.center().y));
         assert_eq!(h.state().app.hit_tail().unwrap().end(), 15360);
     });
-}
-
-#[test]
-fn mapper_03_type_cutoff_one_digit_per_frame() {
     shorten_crash(44100, 37485, |h| {
         h.state_mut().app.set_hit_tail_end(37484);
         h.run_steps(3);

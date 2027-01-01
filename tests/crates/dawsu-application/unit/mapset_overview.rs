@@ -7,13 +7,7 @@ fn points(lines: &[&str]) -> Vec<TimingPoint> {
 }
 
 #[test]
-fn kiai_intervals_open_and_close_across_green_lines() {
-    let tps = points(&["0,500,4,2,0,60,1,0", "1000,500,4,2,0,60,1,1", "3000,-100,4,2,0,60,0,0", "5000,-100,4,2,0,60,0,1"]);
-    assert_eq!(kiai_intervals(&tps, 8000.0), vec![(1000.0, 3000.0), (5000.0, 8000.0)]);
-}
-
-#[test]
-fn kiai_same_time_red_green_uses_file_order() {
+fn kiai_starts_and_ends_where_osu_puts_it() {
     // Red then green at one time (the usual file order): the green line's flag wins.
     let red_then_green = points(&["1000,500,4,2,0,60,1,0", "1000,-100,4,2,0,60,0,1"]);
     assert_eq!(kiai_intervals(&red_then_green, 4000.0), vec![(1000.0, 4000.0)]);
@@ -27,24 +21,20 @@ fn kiai_same_time_red_green_uses_file_order() {
     // Two reds and no green: the first red wins.
     let two_reds = points(&["1000,500,4,2,0,60,1,1", "1000,400,4,2,0,60,1,0"]);
     assert_eq!(kiai_intervals(&two_reds, 4000.0), vec![(1000.0, 4000.0)]);
-}
 
-#[test]
-fn kiai_later_non_adjacent_line_at_same_time_replaces_earlier() {
+    let tps = points(&["0,500,4,2,0,60,1,0", "1000,500,4,2,0,60,1,1", "3000,-100,4,2,0,60,0,0", "5000,-100,4,2,0,60,0,1"]);
+    assert_eq!(kiai_intervals(&tps, 8000.0), vec![(1000.0, 3000.0), (5000.0, 8000.0)]);
+
+    // A later line at the same time replaces the earlier one, also with a line between them.
     let tps = points(&["1000,-100,4,2,0,60,0,1", "2000,-100,4,2,0,60,0,0", "1000,-100,4,2,0,60,0,0"]);
     assert!(kiai_intervals(&tps, 4000.0).is_empty());
-}
 
-#[test]
-fn kiai_out_of_order_line_repeating_the_state_before_it_is_skipped() {
     // Lazer drops the 1000 "off" line as redundant (nothing before it is on), so the
     // later 500 "on" line runs to the song end.
     let tps = points(&["1000,-100,4,2,0,60,0,0", "500,-100,4,2,0,60,0,1"]);
     assert_eq!(kiai_intervals(&tps, 4000.0), vec![(500.0, 4000.0)]);
-}
 
-#[test]
-fn kiai_ignores_sections_starting_after_song_end() {
+    // Kiai after the end of the song is left out.
     let tps = points(&["0,500,4,2,0,60,1,0", "9000,-100,4,2,0,60,0,1"]);
     assert!(kiai_intervals(&tps, 8000.0).is_empty());
 }

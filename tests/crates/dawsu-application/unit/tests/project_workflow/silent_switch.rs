@@ -100,6 +100,17 @@ fn the_switch_decides_what_plays_under_a_hit_drawn_alone() {
     map.save(&mut app);
     assert_eq!((map.plays(), map.blanks()), ((4, 2), 1));
     assert!(app.shell.status.starts_with("Saved with backup. 2 hits play alone, with a silent hitnormal."), "{}", app.shell.status);
+
+    // Flipped and flipped back, nothing is unsaved.
+    app.set_silent_hitnormals(false);
+    assert!(app.is_dirty());
+    app.set_silent_hitnormals(true);
+    assert!(!app.is_dirty());
+
+    // A preference file from before the switch has it on.
+    let mut json = serde_json::to_value(Preferences::default()).unwrap();
+    json.as_object_mut().unwrap().remove("silent_hitnormals").unwrap();
+    assert!(serde_json::from_value::<Preferences>(json).unwrap().silent_hitnormals);
 }
 
 /// Also for objects with a sample set of their own: off, they get the hitnormal of that set back.
@@ -141,7 +152,7 @@ fn on_off_and_on_again_gives_the_same_file() {
 /// Opened with the switch the other way than it was saved with: nothing is unsaved, and Ctrl+S
 /// writes the hits as the switch says.
 #[test]
-fn a_difficulty_saved_the_other_way_follows_the_switch_at_the_next_save() {
+fn a_difficulty_saved_the_other_way_changes_only_in_hits_drawn_alone() {
     let map = map("silent-switch-other");
     let mut app = map.open(true);
     map.draw(&mut app);
@@ -153,18 +164,19 @@ fn a_difficulty_saved_the_other_way_follows_the_switch_at_the_next_save() {
     assert_eq!(map.plays(), (6, 2));
     let lines = changed_lines(&on, &off);
     assert!(!lines.is_empty() && lines.iter().all(|line| !line.starts_with("256,192,4000,") && !line.starts_with("256,192,5000,")), "{lines:?}");
-}
 
-#[test]
-fn flipping_the_switch_back_leaves_nothing_unsaved() {
-    let map = map("silent-switch-back");
+    // Hits with a hitnormal, and hits with only the skin's additions, are not the switch's.
+    let map = self::map("silent-switch-others");
     let mut app = map.open(true);
-    map.draw(&mut app);
-    map.save(&mut app);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Both", |hits| {
+        hits.add_hit(MomentId(0), map.clap.clone());
+        hits.set_moment_state(MomentId(3), 80, [(skin(SampleSet::Drum, Hitsound::Whistle), 80)]);
+    });
+    let on = map.save(&mut app);
     app.set_silent_hitnormals(false);
-    assert!(app.is_dirty());
-    app.set_silent_hitnormals(true);
     assert!(!app.is_dirty());
+    assert_eq!(map.save(&mut app), on);
+    assert_eq!(map.blanks(), 0);
 }
 
 /// The switch is kept with the preferences, so a recovery copy would hold nothing new, and one taken
@@ -215,22 +227,6 @@ fn green_lines_added_since_the_difficulty_was_opened_change_no_hitnormal() {
     assert_eq!((map.skin_hitnormals("soft"), map.skin_hitnormals("normal"), map.blanks()), (7, 0, 0), "{off}");
 }
 
-/// Hits with a hitnormal, and hits with only the skin's additions, are not the switch's.
-#[test]
-fn the_switch_leaves_every_other_hit_alone() {
-    let map = map("silent-switch-others");
-    let mut app = map.open(true);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Both", |hits| {
-        hits.add_hit(MomentId(0), map.clap.clone());
-        hits.set_moment_state(MomentId(3), 80, [(skin(SampleSet::Drum, Hitsound::Whistle), 80)]);
-    });
-    let on = map.save(&mut app);
-    app.set_silent_hitnormals(false);
-    assert!(!app.is_dirty());
-    assert_eq!(map.save(&mut app), on);
-    assert_eq!(map.blanks(), 0);
-}
-
 /// Drums mode: loose hits become circles, one of them drawn after the switch was flipped.
 #[test]
 fn a_new_hit_in_hitsounds_mode_follows_the_switch_with_the_earlier_ones() {
@@ -259,13 +255,6 @@ fn a_new_hit_in_hitsounds_mode_follows_the_switch_with_the_earlier_ones() {
     drop(app);
     let mut app = map.open(true);
     assert_eq!(map.save(&mut app), on);
-}
-
-#[test]
-fn an_old_preference_file_has_the_switch_on() {
-    let mut json = serde_json::to_value(Preferences::default()).unwrap();
-    json.as_object_mut().unwrap().remove("silent_hitnormals").unwrap();
-    assert!(serde_json::from_value::<Preferences>(json).unwrap().silent_hitnormals);
 }
 
 /// Export follows the switch on every map. The choice kept with the map is used only when it is off.
@@ -342,12 +331,9 @@ fn export_without_the_switch_gives_back_the_difficulty_s_own_hitnormal() {
         assert_eq!(hitnormals(), before, "{objects}{off}");
         assert_eq!(export(&mut app, true), on, "{objects}");
     }
-}
 
-/// The new hitsound difficulty has the open one's timing line, and its hitnormal too, also when the
-/// mapset has a blank file for that.
-#[test]
-fn a_new_hitsound_difficulty_without_the_switch_plays_the_line_s_own_hitnormal() {
+    // The new hitsound difficulty has the open one's timing line, and its hitnormal too, also when the
+    // mapset has a blank file for that.
     let map = map_with("silent-switch-export-base", &format!("{}{OBJECTS}", MAP.replace("4,2,0,80", "4,2,5,80")));
     fs::write(map.dir.join("soft-hitnormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
     let mut app = map.open(false);

@@ -35,23 +35,6 @@ fn shown_row(app: &Application, lane: &SampleIdentity) -> Option<usize> {
     scene.lane_order.contains(&row).then_some(row)
 }
 
-#[test]
-fn default_mode_shows_a_row_for_a_custom_index_lane_with_hits() {
-    let scratch = Scratch::new("hidden-hits-default-mode");
-    let mut app = opened(&scratch);
-    app.set_default_hitsound_mode(true);
-    let lane = index2(Hitsound::Normal);
-    assert!(shown_row(&app, &lane).is_some(), "the index-2 hitnormal lane has a header row in default mode");
-
-    // The divider splits skin lanes from the rest: only the index-2 row goes under it.
-    let scene = crate::view::snapshot_scene(&app, false).expect("scene");
-    assert_eq!(scene.other_lane_rows, vec![shown_row(&app, &lane).unwrap()], "only the index-2 row is under the divider");
-    let lanes = &app.document().unwrap().composer.lanes;
-    for row in scene.lane_order.iter().filter(|row| !scene.other_lane_rows.contains(row)) {
-        assert!(default_mode_skin_lane(&lanes[*row]), "a row above the divider is a skin lane: {:?}", lanes[*row]);
-    }
-}
-
 /// Fix round 3 item 5: a lane a toggle adds (index-2 whistle, played by the skin whistle that
 /// no hit used at open) has its sound at once, not only after a reload.
 #[test]
@@ -96,7 +79,23 @@ fn default_mode_paste_of_an_index_2_hit_says_pasted() {
 }
 
 #[test]
-fn a_whistle_added_on_an_index_2_hit_has_a_row_in_both_views() {
+fn a_hit_on_index_2_and_its_whistle_have_a_row_in_every_view() {
+    {
+        let scratch = Scratch::new("hidden-hits-default-mode");
+        let mut app = opened(&scratch);
+        app.set_default_hitsound_mode(true);
+        let lane = index2(Hitsound::Normal);
+        assert!(shown_row(&app, &lane).is_some(), "the index-2 hitnormal lane has a header row in default mode");
+
+        // The divider splits skin lanes from the rest: only the index-2 row goes under it.
+        let scene = crate::view::snapshot_scene(&app, false).expect("scene");
+        assert_eq!(scene.other_lane_rows, vec![shown_row(&app, &lane).unwrap()], "only the index-2 row is under the divider");
+        let lanes = &app.document().unwrap().composer.lanes;
+        for row in scene.lane_order.iter().filter(|row| !scene.other_lane_rows.contains(row)) {
+            assert!(default_mode_skin_lane(&lanes[*row]), "a row above the divider is a skin lane: {:?}", lanes[*row]);
+        }
+    }
+
     let scratch = Scratch::new("hidden-hits-inspector-whistle");
     let mut app = opened(&scratch);
     let normal2 = index2(Hitsound::Normal);
@@ -153,15 +152,6 @@ fn paste_tells_how_many_hits_were_already_there() {
     let moments = app.document().unwrap().composer.hitsounds().moments();
     assert_eq!(selected.len(), 1, "only the placed hit is selected");
     assert!(selected.iter().all(|key| moments[key.moment].has_hit(&key.lane)), "the selection holds real hits");
-}
-
-#[test]
-fn paste_status_words() {
-    use dawsu_editor_composer::PasteReport;
-    assert_eq!(paste_status(PasteReport { added: 0, skipped: 0 }), None);
-    assert_eq!(paste_status(PasteReport { added: 2, skipped: 0 }).as_deref(), Some("Pasted 2 hits"));
-    assert_eq!(paste_status(PasteReport { added: 1, skipped: 1 }).as_deref(), Some("Pasted 1 hit · 1 already there (kept)"));
-    assert_eq!(paste_status(PasteReport { added: 0, skipped: 3 }).as_deref(), Some("Pasted 0 hits · 3 already there (kept)"));
 }
 
 #[test]

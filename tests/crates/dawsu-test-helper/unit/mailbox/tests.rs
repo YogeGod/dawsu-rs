@@ -55,7 +55,7 @@ fn names_match_only_the_message_pattern() {
 }
 
 #[test]
-fn a_sent_message_is_received_once_and_moves_to_done() {
+fn every_message_arrives_once_also_when_two_would_get_the_same_name() {
     let scratch = Scratch::new("helper-roundtrip");
     let dirs = dirs(&scratch);
     let session = new_session_id();
@@ -72,12 +72,7 @@ fn a_sent_message_is_received_once_and_moves_to_done() {
     assert!(pending_names(&dirs.outbox()).unwrap().is_empty());
     assert_eq!(pending_names(&dirs.outbox().join("done")).unwrap().len(), 1);
     assert!(receiver.take(10).unwrap().messages.is_empty());
-}
 
-#[test]
-fn a_name_collision_retries_with_the_next_counter() {
-    let scratch = Scratch::new("helper-collision");
-    let dirs = dirs(&scratch);
     // Two senders in one process with the same clock make the same first name.
     let a = Sender::with_clock(dirs.inbox(), None, fixed_clock);
     let b = Sender::with_clock(dirs.inbox(), None, fixed_clock);
@@ -110,7 +105,7 @@ fn oversize_messages_are_refused_on_send_and_set_aside_on_receive() {
 }
 
 #[test]
-fn unknown_kinds_and_versions_are_skipped_and_wrong_direction_is_invalid() {
+fn unknown_and_path_shaped_messages_are_set_aside_and_the_rest_arrives() {
     let scratch = Scratch::new("helper-unknown");
     let dirs = dirs(&scratch);
     std::fs::write(dirs.inbox().join("1765430000123-1-0-dance.json"), br#"{"v":1,"session":"s","id":"i","kind":"dance"}"#).unwrap();
@@ -125,12 +120,11 @@ fn unknown_kinds_and_versions_are_skipped_and_wrong_direction_is_invalid() {
     assert_eq!(reasons[0], &SkipReason::Unknown);
     assert_eq!(reasons[1], &SkipReason::Unknown);
     assert!(matches!(reasons[2], SkipReason::Invalid(_)));
-}
 
-#[test]
-fn a_path_shaped_idea_id_in_the_inbox_is_never_delivered() {
+    // An idea id that is a path.
     let scratch = Scratch::new("helper-path-id");
-    let dirs = dirs(&scratch);
+    let dirs = HelperDirs::new(scratch.path("test-helper"));
+    dirs.ensure().unwrap();
     let json = br#"{"v":1,"session":"s","id":"i","kind":"mockup_ready","idea_id":"..\\..\\Windows","html_only":false}"#;
     std::fs::write(dirs.inbox().join("1765430000123-1-0-mockup_ready.json"), json).unwrap();
     let report = Receiver::new(dirs.inbox(), Direction::ToApp).take(10).unwrap();
@@ -217,9 +211,24 @@ fn a_delivery_repeated_after_a_failed_move_is_not_acted_on_twice() {
 }
 
 #[test]
-fn done_keeps_only_the_newest_messages() {
-    let scratch = Scratch::new("helper-rotation");
+fn many_messages_arrive_oldest_first_and_done_keeps_only_the_newest() {
+    let scratch = Scratch::new("helper-limit");
     let dirs = dirs(&scratch);
+    let sender = Sender::new(dirs.inbox(), None);
+    for i in 0..25 {
+        sender.send(&reply("s", &format!("m{i}"))).unwrap();
+    }
+    let mut receiver = Receiver::new(dirs.inbox(), Direction::ToApp);
+    let first = receiver.take(crate::INBOUND_PER_TICK).unwrap();
+    assert_eq!(first.messages.len(), 20);
+    assert_eq!(first.messages[0].envelope.message, Message::Reply { text: "m0".into() });
+    assert_eq!(first.messages[19].envelope.message, Message::Reply { text: "m19".into() });
+    assert_eq!(receiver.take(crate::INBOUND_PER_TICK).unwrap().messages.len(), 5);
+
+    // The folder of read messages does not grow for ever.
+    let scratch = Scratch::new("helper-rotation");
+    let dirs = HelperDirs::new(scratch.path("test-helper"));
+    dirs.ensure().unwrap();
     let sender = Sender::new(dirs.inbox(), None);
     for i in 0..7 {
         sender.send(&reply("s", &format!("m{i}"))).unwrap();
@@ -234,22 +243,6 @@ fn done_keeps_only_the_newest_messages() {
     let done = pending_names(&dirs.inbox().join("done")).unwrap();
     assert_eq!(done.len(), 3);
     assert_eq!(done.last().unwrap(), &report.messages[6].name);
-}
-
-#[test]
-fn take_honours_the_per_tick_limit_oldest_first() {
-    let scratch = Scratch::new("helper-limit");
-    let dirs = dirs(&scratch);
-    let sender = Sender::new(dirs.inbox(), None);
-    for i in 0..25 {
-        sender.send(&reply("s", &format!("m{i}"))).unwrap();
-    }
-    let mut receiver = Receiver::new(dirs.inbox(), Direction::ToApp);
-    let first = receiver.take(crate::INBOUND_PER_TICK).unwrap();
-    assert_eq!(first.messages.len(), 20);
-    assert_eq!(first.messages[0].envelope.message, Message::Reply { text: "m0".into() });
-    assert_eq!(first.messages[19].envelope.message, Message::Reply { text: "m19".into() });
-    assert_eq!(receiver.take(crate::INBOUND_PER_TICK).unwrap().messages.len(), 5);
 }
 
 #[test]

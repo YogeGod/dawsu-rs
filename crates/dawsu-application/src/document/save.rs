@@ -36,7 +36,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
 }
 
 /// The status line's words for project records a failed write after the `.osu` write could not keep.
-pub(crate) fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> String {
+fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> String {
     if recovery && !left_out && !links {
         return "Gain recovery could not be finalized.".into();
     }

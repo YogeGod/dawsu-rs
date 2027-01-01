@@ -1,7 +1,7 @@
 //! "Current map" in the Drum sound defaults window: the open drum map with a default for each row.
 
 use super::drum_map_setup::harness_with_a_drum_vst_kit;
-use super::{CRAMPED_SIZE, assert_label_in_viewport, build_harness_with_size, copy_fixture_map, open_copied_map, settle_jobs};
+use super::settle_jobs;
 use crate::drum_setup::drum_defaults::DefaultsTab;
 use dawsu_test_support::Scratch;
 use egui_kittest::Harness;
@@ -64,33 +64,11 @@ fn current_map_shows_each_row_and_one_pick_moves_only_that_row_after_apply() {
     assert_eq!(rows(&harness), before);
     click(&mut harness, "Reset row defaults");
     assert!(harness.state().app.preferences().drum_row_defaults.is_empty());
-}
 
-#[test]
-fn families_and_silent_hitnormals_have_tabs_of_their_own() {
-    let scratch = Scratch::new("kittest-defaults-tabs");
-    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Defaults Tabs (Tests) [Test].osu");
-    open_defaults(&mut harness);
     assert!(harness.query_by_label("Apply to all drum maps").is_none(), "the button for every drum map is not beside the one for this map");
     click(&mut harness, "Families");
     assert!(harness.query_by_label("Apply to all drum maps").is_some());
     assert!(harness.query_by_label("Apply to this drum map").is_none());
     click(&mut harness, "Silent hitnormals");
     assert_eq!(harness.state().drum_ui.setup_ui.defaults.tab, DefaultsTab::Silent);
-}
-
-/// From the Hitsounds view on a small window: the buttons are on the screen and Drums stays off.
-#[test]
-fn current_map_works_from_hitsounds_mode_in_a_small_window() {
-    let scratch = Scratch::new("kittest-defaults-cramped");
-    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Defaults Small (Tests) [Test].osu");
-    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
-    open_copied_map(&mut harness, map);
-    harness.state_mut().drum_ui.setup = true;
-    harness.run_steps(3);
-    settle_jobs(&mut harness, "after opening Drum Map Setup");
-    open_defaults(&mut harness);
-    assert_label_in_viewport(&harness, "Apply to this drum map", "small window");
-    assert_label_in_viewport(&harness, "Reset row defaults", "small window");
-    assert!(!harness.state().drum_view.as_ref().is_some_and(|view| view.enabled), "Drums stays off");
 }

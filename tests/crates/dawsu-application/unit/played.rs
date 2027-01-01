@@ -1,16 +1,14 @@
 use super::*;
 
 #[test]
-fn a_sound_is_found_by_its_name_with_any_ending() {
+fn sounds_that_a_storyboard_taiko_or_mania_plays_count_as_played() {
     let names = ["SB/Boom.ogg".to_owned(), "soft-hitclap2.wav".to_owned(), "boom.txt".to_owned()];
     let map = "osu file format v14\n\n[Events]\nSample,1000,0,\"sb\\boom.wav\",80\nSample,1500,0,\"gone.wav\",80\n";
     let file = OsuFile::read(map.as_bytes().to_vec()).file;
     assert_eq!(played(&file, &names), BTreeSet::from(["SB/Boom.ogg".to_owned()]));
     assert_eq!(stem("a.b/soft-hitclap2"), "a.b/soft-hitclap2");
-}
 
-#[test]
-fn taiko_and_mania_play_every_sound_with_an_index_or_name_they_use() {
+    // Taiko and mania play every sound with an index or a name that they use.
     let names = ["other.wav", "soft-hitclap2.wav", "soft-hitclap3.wav", "sounds/Key.ogg", "taiko-drum-hitnormal2.wav"].map(str::to_owned);
     for mode in [1, 3] {
         let map = format!(

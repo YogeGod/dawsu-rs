@@ -40,6 +40,11 @@ fn a_free_instrument_is_there_after_its_download_and_a_failed_one_is_not() {
     assert_eq!(app.free_soundfont_file(font), Some(done.path));
     assert_eq!(done.track, None, "no map is open to load it in");
     assert_eq!(app.free_soundfont_progress(), None);
+
+    for font in &FREE_SOUNDFONTS {
+        assert!(font.url().starts_with("https://github.com/freepats/") && font.url().contains("/download/v1.0.0/"), "{}", font.url());
+        assert!(font.sha256.len() == 64 && font.sha256.bytes().all(|b| b.is_ascii_hexdigit()) && font.size > 1_000_000);
+    }
 }
 
 #[test]
@@ -79,13 +84,5 @@ fn the_free_instruments_download_and_play() {
             eprintln!("{}: {} regions, key {pitch} peaks at {peak:.2}", font.name, summary.region_count);
             assert!(peak > 0.01 && peak <= 2.0, "{}: key {pitch} peaks at {peak}", font.name);
         }
-    }
-}
-
-#[test]
-fn every_free_instrument_has_one_fixed_address() {
-    for font in &FREE_SOUNDFONTS {
-        assert!(font.url().starts_with("https://github.com/freepats/") && font.url().contains("/download/v1.0.0/"), "{}", font.url());
-        assert!(font.sha256.len() == 64 && font.sha256.bytes().all(|b| b.is_ascii_hexdigit()) && font.size > 1_000_000);
     }
 }

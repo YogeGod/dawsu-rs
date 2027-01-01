@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn review406_keep_strum_on_second_key_of_chord() {
+fn review406_keep_strum_goes_to_the_chosen_key_of_a_chord() {
     let scratch = Scratch::new("review406-strum-target");
     let mut h = setup(&scratch, 29);
     let n = h.state_mut();
@@ -18,10 +18,9 @@ fn review406_keep_strum_on_second_key_of_chord() {
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0]["key"], 1);
     assert_eq!(groups[0]["notes"], json!([[60, 0., 78, 0, 400.], [64, 12., 64, 1, 365.], [67, 24., 53, 2, 330.], [72, 36., 88, 3, 300.]]));
-}
+    drop(h);
 
-#[test]
-fn review406_choose_strum_destination_independently_of_split() {
+    // The key chosen for a split changes nothing.
     let scratch = Scratch::new("review406-strum-choice");
     let mut h = setup(&scratch, 29);
     perform(&mut h, "Key 4");

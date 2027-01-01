@@ -2,14 +2,6 @@ use super::*;
 use crate::lanes::LaneIcon;
 use crate::timeline::Row;
 
-#[test]
-fn a_dropped_file_whose_name_ends_a_damaged_ones_name_was_added() {
-    let status = "Added 1 of 3 samples. Not added: soft-clap.mp3 (the file is damaged), kick.mp3 (the file is damaged).";
-    let (_, tail) = status.split_once("Not added:").unwrap();
-    let failed = ["clap.mp3", "soft-clap.mp3", "kick.mp3"].map(|name| was_not_added(tail, name));
-    assert_eq!(failed, [false, true, true], "clap.mp3, soft-clap.mp3, kick.mp3");
-}
-
 fn sample_row(can_replace: bool) -> Row {
     Row {
         key: "k".into(),
@@ -54,7 +46,7 @@ fn header_250_geometry(last_slot: usize) -> LaneDropGeometry {
 }
 
 #[test]
-fn hit_test_rejects_non_replaceable_lane_and_outside_positions() {
+fn a_dropped_sound_lands_on_the_lane_under_it_and_nowhere_else() {
     let geom = two_row_geometry();
     let lanes = Lanes { rows: vec![sample_row(false), sample_row(true)], header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)], ..Default::default() };
     // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
@@ -68,27 +60,31 @@ fn hit_test_rejects_non_replaceable_lane_and_outside_positions() {
     // Lower timeline area below lanes (e.g. volume lane when lanes fill viewport) returns AddNewLane when allowed.
     assert!(matches!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), true), Some(DropTarget::AddNewLane { .. })));
     assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), false), None);
+    // An empty drum row takes the sound itself.
+    {
+        let geom = two_row_geometry();
+        let lanes = Lanes {
+            rows: vec![sample_row(true)],
+            header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
+            ..Default::default()
+        };
+        assert!(matches!(
+            hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
+            Some(DropTarget::ReplaceDrumRow { header_slot: 1, drum_row_index: 4, .. })
+        ));
+        assert!(matches!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 220.0), false), Some(DropTarget::ReplaceRow { lane_idx: 0, .. })));
+        // Empty space below drum rows does not add unrelated lanes when allow_add_new is false.
+        assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 320.0), false), None);
+    }
+    // A file whose name ends the name of a damaged one was added.
+    let status = "Added 1 of 3 samples. Not added: soft-clap.mp3 (the file is damaged), kick.mp3 (the file is damaged).";
+    let (_, tail) = status.split_once("Not added:").unwrap();
+    let failed = ["clap.mp3", "soft-clap.mp3", "kick.mp3"].map(|name| was_not_added(tail, name));
+    assert_eq!(failed, [false, true, true], "clap.mp3, soft-clap.mp3, kick.mp3");
 }
 
 #[test]
-fn hit_test_targets_unmapped_drum_rows_instead_of_adding_unrelated_lanes() {
-    let geom = two_row_geometry();
-    let lanes = Lanes {
-        rows: vec![sample_row(true)],
-        header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
-        ..Default::default()
-    };
-    assert!(matches!(
-        hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
-        Some(DropTarget::ReplaceDrumRow { header_slot: 1, drum_row_index: 4, .. })
-    ));
-    assert!(matches!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 220.0), false), Some(DropTarget::ReplaceRow { lane_idx: 0, .. })));
-    // Empty space below drum rows does not add unrelated lanes when allow_add_new is false.
-    assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 320.0), false), None);
-}
-
-#[test]
-fn reorder_zone_excludes_family_arrow_vst_tag_and_plus_minus() {
+fn only_the_handle_and_the_name_start_a_lane_drag() {
     let geom = header_250_geometry(0);
     let draggable = |row: &Row, x: f32| in_lane_reorder_zone_with_merge(&geom, row, x, None);
     let mut row = sample_row(true);
@@ -109,16 +105,15 @@ fn reorder_zone_excludes_family_arrow_vst_tag_and_plus_minus() {
     assert!(draggable(&row, 185.0));
     assert!(!draggable(&row, 210.0));
     assert!(!draggable(&row, 230.0));
-}
-
-#[test]
-fn reorder_zone_with_merge_excludes_amber_merge_pill() {
-    let geom = header_250_geometry(0);
-    let row = sample_row(true);
-    let with_merge = crate::timeline::header_layout::header_slots_with_merge(geom.outer.left(), geom.time_left, &row, 4);
-    let badge = with_merge.merge_badge.expect("merge pill fits at 250 px");
-    assert!(in_lane_reorder_zone_with_merge(&geom, &row, (with_merge.slots.name_left + with_merge.slots.name_right) * 0.5, Some(badge)));
-    assert!(!in_lane_reorder_zone_with_merge(&geom, &row, (badge.0 + badge.1) * 0.5, Some(badge)));
+    // Nor does the merge pill.
+    {
+        let geom = header_250_geometry(0);
+        let row = sample_row(true);
+        let with_merge = crate::timeline::header_layout::header_slots_with_merge(geom.outer.left(), geom.time_left, &row, 4);
+        let badge = with_merge.merge_badge.expect("merge pill fits at 250 px");
+        assert!(in_lane_reorder_zone_with_merge(&geom, &row, (with_merge.slots.name_left + with_merge.slots.name_right) * 0.5, Some(badge)));
+        assert!(!in_lane_reorder_zone_with_merge(&geom, &row, (badge.0 + badge.1) * 0.5, Some(badge)));
+    }
 }
 
 #[test]

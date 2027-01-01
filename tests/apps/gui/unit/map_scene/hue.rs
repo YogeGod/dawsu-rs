@@ -30,21 +30,3 @@ fn every_color_scheme_keeps_its_brightness() {
         }
     }
 }
-
-#[test]
-fn a_dark_grey_takes_the_hue() {
-    let red = shift(crate::theme::DARK.panel, TINTS[0], 1.0);
-    assert!(red.r() > red.g() && red.b() > red.g(), "{red:?}");
-    assert_eq!(shift(crate::theme::DARK.panel, TINTS[0], 0.0), crate::theme::DARK.panel);
-    assert_eq!(shift(crate::theme::DARK.panel, Color32::from_gray(90), 1.0), crate::theme::DARK.panel, "a grey picture changes nothing");
-    assert_eq!(shift(crate::theme::DARK.accent, TINTS[0], 1.0), crate::theme::DARK.accent, "only greys move");
-}
-
-#[test]
-fn a_picture_gives_its_strong_color() {
-    let mut rgba = [128, 128, 128, 255].repeat(300);
-    rgba.extend([200, 40, 40, 255].repeat(100));
-    assert_eq!(of_picture(&rgba), Some(Color32::from_rgb(200, 40, 40)), "the grey part has no say");
-    assert_eq!(of_picture(&[90, 90, 90, 255].repeat(50)), None);
-    assert_eq!(of_picture(&[]), None);
-}

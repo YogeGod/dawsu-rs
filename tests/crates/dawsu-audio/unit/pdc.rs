@@ -1,22 +1,7 @@
 use super::*;
 
 #[test]
-fn simple_two_strip_merge_compensates_dry_path_to_512_samples() {
-    let master = 3;
-    let plan = compute_pdc(&[
-        PdcNode { id: 0, own_latency: 0, outputs: vec![master] },
-        PdcNode { id: 16, own_latency: 512, outputs: vec![master] },
-        PdcNode { id: master, own_latency: 0, outputs: vec![] },
-    ])
-    .unwrap();
-
-    assert_eq!(plan.total_latency, 512);
-    assert_eq!(plan.delay_for_edge(0, master), 512);
-    assert_eq!(plan.delay_for_edge(16, master), 0);
-}
-
-#[test]
-fn diamond_send_bus_dag_aligns_every_path_to_total_latency() {
+fn every_path_through_the_mixer_arrives_together_and_a_circle_is_refused() {
     let nodes = vec![
         PdcNode { id: 16, own_latency: 100, outputs: vec![2, 20] },
         PdcNode { id: 17, own_latency: 400, outputs: vec![2] },
@@ -37,10 +22,7 @@ fn diamond_send_bus_dag_aligns_every_path_to_total_latency() {
     assert_eq!(plan.delay_for_edge(1, 3), 336);
     assert_eq!(plan.delay_for_edge(2, 3), 0);
     assert_eq!(plan.total_latency, 496);
-}
 
-#[test]
-fn cycle_returns_err() {
     let res = compute_pdc(&[PdcNode { id: 1, own_latency: 10, outputs: vec![2] }, PdcNode { id: 2, own_latency: 10, outputs: vec![1] }]);
     assert!(res.is_err());
 }

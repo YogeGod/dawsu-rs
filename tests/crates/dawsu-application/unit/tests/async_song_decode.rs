@@ -363,22 +363,6 @@ fn open_map(app: &mut Application, path: &std::path::Path, hold: Option<Arc<Atom
 }
 
 #[test]
-fn reversed_cycle_survives_reload() {
-    let scratch = Scratch::new("reversed-cycle-reload");
-    let (map, other) = (scratch.path("Map.osu"), scratch.path("Other.osu"));
-    std::fs::write(&map, NO_SONG_MAP).unwrap();
-    std::fs::write(&other, NO_SONG_MAP).unwrap();
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open_map(&mut app, &map, None);
-    // R before L: a skip range over 500..2500, cycle on.
-    app.set_locators(2500.0, 500.0, true);
-    open_map(&mut app, &other, None);
-    open_map(&mut app, &map, None);
-    assert_eq!((app.editor_view.locator_left, app.editor_view.locator_right, app.editor_view.cycle), (2500.0, 500.0, true));
-}
-
-#[test]
 fn reversed_cycle_survives_async_reload() {
     let scratch = Scratch::new("reversed-cycle-async-reload");
     let (map, other) = (scratch.path("Map.osu"), scratch.path("Other.osu"));

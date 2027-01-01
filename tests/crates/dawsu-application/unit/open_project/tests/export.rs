@@ -111,6 +111,14 @@ fn an_export_in_a_project_is_unsaved_work_until_the_next_save() {
     assert_eq!(app.export_status().write_error, None);
     let after = std::fs::read(easy(&app)).unwrap();
     assert_ne!(after, before);
+    let outside = Desk::new("open-project-export-map");
+    let mut in_map = outside.open(&outside.map);
+    add_clap(&mut in_map);
+    save(&mut in_map);
+    export(&mut in_map);
+    let map = files(&in_map.document().unwrap().path);
+    assert_ne!(map["easy.osu"], MAP.replace("Hard", "Easy").into_bytes());
+    assert_eq!(files(&app.document().unwrap().path), map, "an Export writes the same in a project as in a map");
     assert!(app.is_dirty(), "Easy is not in the file yet");
     app.check_project_now();
     assert!(app.is_dirty() && unsaved_on_disk(&app));
@@ -149,7 +157,18 @@ fn a_crash_after_an_export_offers_it_again() {
 }
 
 #[test]
-fn a_check_from_before_the_export_does_not_call_it_saved() {
+fn only_a_choice_or_a_write_of_export_is_unsaved_work() {
+    let desk = Desk::new("open-project-export-look");
+    let mut app = desk.project();
+    check(&mut app, ExportWriteMode::Direct);
+    app.cancel_export_preview();
+    app.check_project_now();
+    assert!(!app.is_dirty(), "nothing was chosen or written");
+    app.request_export_preview(ExportOptions::default()).unwrap();
+    app.check_project_now();
+    assert!(app.is_dirty(), "Easy is switched off");
+
+    // A check that read the folder before the write does not call it saved.
     let desk = Desk::new("open-project-export-late-check");
     let mut app = desk.project();
     let (send, receive) = mpsc::channel();
@@ -188,34 +207,6 @@ fn an_export_that_cannot_be_noted_down_writes_nothing() {
     export(&mut app);
     assert!(unsaved_on_disk(&app), "it is written down this time");
     assert_ne!(files(&app.document().unwrap().path), before);
-}
-
-#[test]
-fn an_export_writes_the_same_in_a_project_as_in_a_map() {
-    let written = |name: &str, in_project: bool| {
-        let desk = Desk::new(name);
-        let mut app = if in_project { desk.project() } else { desk.open(&desk.map) };
-        add_clap(&mut app);
-        save(&mut app);
-        export(&mut app);
-        files(&app.document().unwrap().path)
-    };
-    let (map, project) = (written("open-project-export-map", false), written("open-project-export-same", true));
-    assert_ne!(map["easy.osu"], MAP.replace("Hard", "Easy").into_bytes());
-    assert_eq!(project, map);
-}
-
-#[test]
-fn looking_at_the_export_window_is_no_work_and_a_choice_is() {
-    let desk = Desk::new("open-project-export-look");
-    let mut app = desk.project();
-    check(&mut app, ExportWriteMode::Direct);
-    app.cancel_export_preview();
-    app.check_project_now();
-    assert!(!app.is_dirty(), "nothing was chosen or written");
-    app.request_export_preview(ExportOptions::default()).unwrap();
-    app.check_project_now();
-    assert!(app.is_dirty(), "Easy is switched off");
 }
 
 /// Every working folder ends in `map`, so its name cannot be the name of the folder.

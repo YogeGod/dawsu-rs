@@ -204,13 +204,24 @@ fn every_mix_follows_the_slot(name: &str, hs: bool) {
 }
 
 #[test]
-fn a_new_sound_in_the_slot_is_in_every_saved_mix_of_a_gameplay_difficulty() {
-    every_mix_follows_the_slot("slot-remix", false);
-}
+fn a_new_sound_in_the_slot_is_in_every_saved_mix() {
+    for hs in [false, true] {
+        println!("hitsound difficulty {hs}");
+        every_mix_follows_the_slot("slot-remix", hs);
+    }
 
-#[test]
-fn a_new_sound_in_the_slot_is_in_every_saved_mix_of_a_hitsound_difficulty() {
-    every_mix_follows_the_slot("slot-remix-hs", true);
+    // An edit elsewhere and a Save after it start from the difficulty as it was opened, too.
+    let kit = kit("slot-remix-later-edit", false);
+    let mut app = kit.open();
+    kit.new_snare(&mut app, NEW_SNARE);
+    kit.save(&mut app);
+    let new = kit.played(&kit.map, FIRST);
+    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_moment_state(MomentId(3), 40, [(lane(SLOT), 40)]));
+    kit.save(&mut app);
+    assert_eq!(kit.played(&kit.map, FIRST), new);
+    let mut levels = expected(0.0, 1.0);
+    levels[3].1[3] *= 0.8;
+    assert_heard("osu! after the edit", &kit.as_osu_reads(&kit.map), &levels);
 }
 
 /// The sample editor's Bounce & Replace on a numbered drum slot, with no change to the notes.
@@ -242,22 +253,6 @@ fn raising_the_snare_in_drums_updates_its_mixes_and_leaves_the_other_drums_alone
     assert_heard("the reopened snare", &reopened, &levels);
     kit.save(&mut reopened);
     assert!(files_in(&kit.dir) == files, "no extra mixes or renumbering on an unchanged Save");
-}
-
-/// An edit elsewhere and a Save after it start from the difficulty as it was opened, too.
-#[test]
-fn a_later_edit_in_the_same_session_keeps_the_new_mixes() {
-    let kit = kit("slot-remix-later-edit", false);
-    let mut app = kit.open();
-    kit.new_snare(&mut app, NEW_SNARE);
-    kit.save(&mut app);
-    let new = kit.played(&kit.map, FIRST);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_moment_state(MomentId(3), 40, [(lane(SLOT), 40)]));
-    kit.save(&mut app);
-    assert_eq!(kit.played(&kit.map, FIRST), new);
-    let mut levels = expected(0.0, 1.0);
-    levels[3].1[3] *= 0.8;
-    assert_heard("osu! after the edit", &kit.as_osu_reads(&kit.map), &levels);
 }
 
 #[test]
@@ -299,6 +294,18 @@ fn a_file_that_changed_or_left_since_the_replacement_is_not_written_over() {
         kit.save(&mut app);
         assert_eq!(kit.slot(), tone(700.0));
     }
+
+    // Undo gave the slot up, and another program wrote it. Redo does not make that file the one to replace.
+    let kit = kit("slot-remix-redo-changed", false);
+    let mut app = kit.open();
+    kit.new_snare(&mut app, NEW_SNARE);
+    app.command("undo");
+    fs::write(kit.dir.join(SLOT), tone(3000.0)).unwrap();
+    app.command("redo");
+    assert!(app.shell.error.is_none() && waits_in_place(&app), "{:?}", app.shell.error);
+    let why = kit.refused(&mut app);
+    assert!(why.contains(SLOT), "{why}");
+    assert_eq!(kit.slot(), tone(3000.0));
 }
 
 fn set_song(map: &Path) {
@@ -307,22 +314,8 @@ fn set_song(map: &Path) {
 }
 
 #[test]
-fn replacing_a_snare_never_changes_a_song_with_the_same_name() {
-    for own in [false, true] {
-        let kit = kit("slot-remix-song", false);
-        let song = if own { kit.map.clone() } else { kit.sibling("Easy", "256,192,500,1,0,0:0:0:0:\n") };
-        set_song(&song);
-        let mut app = kit.open();
-        kit.new_snare(&mut app, NEW_SNARE);
-        assert!(!waits_in_place(&app), "own song: {own}");
-        kit.save(&mut app);
-        assert_eq!(kit.slot(), tone(SNARE));
-        assert_heard("only the snare changed", &kit.as_osu_reads(&kit.map), &expected(0.0, 1.0));
-    }
-}
-
-#[test]
-fn song_and_recovery_checks_are_repeated_at_save_time() {
+fn a_save_looks_again_at_everything_that_may_need_the_slot() {
+    const DAMAGED: &str = "256,192,500,1,8,1:2:6:60:\nthis is not a hit object\n";
     for song in [true, false] {
         let kit = kit("slot-remix-guard", false);
         let mut app = kit.open();
@@ -340,12 +333,25 @@ fn song_and_recovery_checks_are_repeated_at_save_time() {
         kit.refused(&mut app);
         assert_eq!(kit.slot(), tone(SNARE));
     }
+
+    // The other difficulty got a line nobody can read, right after the open. A look at the folder during
+    // the edit would stop there: the edit goes by what the open found, and the write looks again.
+    for shared in [false, true] {
+        let kit = kit("slot-remix-no-scan", false);
+        let easy = kit.sibling("Easy", if shared { "256,192,500,1,8,1:2:6:60:\n" } else { "256,192,500,1,0,0:0:0:0:\n" });
+        let mut app = kit.open();
+        fs::write(&easy, format!("{}{DAMAGED}", HEAD.replace("NAME", "Easy"))).unwrap();
+        kit.new_snare(&mut app, NEW_SNARE);
+        assert_eq!(waits_in_place(&app), !shared);
+        kit.refused(&mut app);
+        assert_eq!(kit.slot(), tone(SNARE));
+    }
 }
 
 /// Everything else that needs the old sound: the row's new sound then gets a file of its own.
 #[test]
 fn a_slot_that_something_else_needs_keeps_its_sound() {
-    for user in ["difficulty", "own storyboard", "storyboard file", "saved mix"] {
+    for user in ["difficulty", "own storyboard", "storyboard file", "own song", "other song", "saved mix"] {
         let kit = kit("slot-remix-shared", false);
         let event = format!("Sample,500,0,\"{SLOT}\",80\n");
         match user {
@@ -355,6 +361,8 @@ fn a_slot_that_something_else_needs_keeps_its_sound() {
                 fs::write(&kit.map, text).unwrap();
             }
             "storyboard file" => fs::write(kit.dir.join("test.osb"), format!("[Events]\n{event}")).unwrap(),
+            "own song" => set_song(&kit.map),
+            "other song" => set_song(&kit.sibling("Easy", "256,192,500,1,0,0:0:0:0:\n")),
             _ => {
                 // [Easy] plays the snare in a mix only: its editable hits still need the file.
                 let easy = kit.sibling("Easy", "256,192,500,1,0,0:0:0:0:\n");
@@ -393,7 +401,7 @@ fn a_slot_that_something_else_needs_keeps_its_sound() {
 
 /// The other difficulty began to play the file after the row got its new sound.
 #[test]
-fn a_save_refuses_a_slot_that_another_difficulty_plays_since() {
+fn a_slot_that_another_difficulty_starts_to_play_later_keeps_its_sound() {
     let kit = kit("slot-remix-shared-later", false);
     let mut app = kit.open();
     kit.new_snare(&mut app, NEW_SNARE);
@@ -409,6 +417,17 @@ fn a_save_refuses_a_slot_that_another_difficulty_plays_since() {
     assert!(kit.played(&easy, 500).contains(&(SLOT.to_owned(), tone(SNARE))));
     app.command("undo");
     assert!(app.shell.error.is_none() && waits_in_place(&app), "{:?}", app.shell.error);
+
+    // With the Drums view on, a difficulty that osu! writes is looked at in the background.
+    let kit = self::kit("slot-remix-follow", false);
+    let mut app = kit.open();
+    kit.drums_on(&mut app);
+    let user = |app: &Application| app.document().unwrap().pending.others().seen().unwrap().needs.user_of(SLOT).unwrap().map(str::to_owned);
+    assert_eq!(user(&app), None);
+    kit.sibling("Easy", "256,192,500,1,8,1:2:6:60:\n");
+    until(&mut app, "the look at the new difficulty", |app| user(app).is_some());
+    kit.new_snare(&mut app, NEW_SNARE);
+    assert!(!waits_in_place(&app));
 }
 
 /// Export: only the chosen difficulty follows, and an exported one keeps its sound until then.
@@ -446,13 +465,11 @@ fn an_export_follows_the_slot(name: &str, hs: bool) {
 }
 
 #[test]
-fn an_export_follows_the_slot_of_a_gameplay_difficulty() {
-    an_export_follows_the_slot("slot-remix-export", false);
-}
-
-#[test]
-fn an_export_follows_the_slot_of_a_hitsound_difficulty() {
-    an_export_follows_the_slot("slot-remix-export-hs", true);
+fn only_the_exported_difficulty_follows_a_new_sound_in_the_slot() {
+    for hs in [false, true] {
+        println!("from a hitsound difficulty {hs}");
+        an_export_follows_the_slot("slot-remix-export", hs);
+    }
 }
 
 #[test]
@@ -513,41 +530,10 @@ fn an_export_writes_over_the_slot_only_after_the_open_difficulty_is_saved() {
     assert!((heard_at(&kit.as_osu_reads(&alone), ALONE)[3] - 0.1).abs() < 0.004);
 }
 
-/// The other difficulty got a line nobody can read, right after the open. A look at the folder during
-/// the edit would stop there: the edit goes by what the open found, and the write looks again.
 #[test]
-fn a_replacement_reads_no_difficulty_and_the_save_reads_them_all() {
-    const DAMAGED: &str = "256,192,500,1,8,1:2:6:60:\nthis is not a hit object\n";
-    for shared in [false, true] {
-        let kit = kit("slot-remix-no-scan", false);
-        let easy = kit.sibling("Easy", if shared { "256,192,500,1,8,1:2:6:60:\n" } else { "256,192,500,1,0,0:0:0:0:\n" });
-        let mut app = kit.open();
-        fs::write(&easy, format!("{}{DAMAGED}", HEAD.replace("NAME", "Easy"))).unwrap();
-        kit.new_snare(&mut app, NEW_SNARE);
-        assert_eq!(waits_in_place(&app), !shared);
-        kit.refused(&mut app);
-        assert_eq!(kit.slot(), tone(SNARE));
-    }
-}
-
-/// With the Drums view on, a difficulty that osu! writes is looked at in the background.
-#[test]
-fn a_difficulty_that_changes_later_counts_for_the_next_replacement() {
-    let kit = kit("slot-remix-follow", false);
-    let mut app = kit.open();
-    kit.drums_on(&mut app);
-    let user = |app: &Application| app.document().unwrap().pending.others().seen().unwrap().needs.user_of(SLOT).unwrap().map(str::to_owned);
-    assert_eq!(user(&app), None);
-    kit.sibling("Easy", "256,192,500,1,8,1:2:6:60:\n");
-    until(&mut app, "the look at the new difficulty", |app| user(app).is_some());
-    kit.new_snare(&mut app, NEW_SNARE);
-    assert!(!waits_in_place(&app));
-}
-
-/// An unreadable record can be the only trace of a renamed difficulty's layers. A new
-/// snare can still get a number of its own, but the original sound must stay available.
-#[test]
-fn a_broken_record_of_a_gone_difficulty_protects_the_old_slot() {
+fn a_damaged_record_protects_the_old_slot_unless_it_is_of_another_mapset() {
+    // An unreadable record can be the only trace of a renamed difficulty's layers. A new
+    // snare can still get a number of its own, but the original sound must stay available.
     let kit = kit("slot-remix-gone", false);
     let old_name = kit.dir.canonicalize().unwrap().join("test [Old].osu");
     let projects = kit.scratch.path("data/projects");
@@ -557,6 +543,28 @@ fn a_broken_record_of_a_gone_difficulty_protects_the_old_slot() {
     kit.new_snare(&mut app, NEW_SNARE);
     assert!(!waits_in_place(&app));
     assert_eq!(kit.slot(), tone(SNARE));
+
+    // A damaged recovery copy could need any sound, unless it still says that it is of another mapset.
+    let kit = self::kit("slot-remix-damaged-copy", false);
+    let elsewhere = kit.scratch.path("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let map = elsewhere.join("other [Hard].osu");
+    fs::write(&map, format!("{}256,192,500,1,0,0:0:0:0:\n", HEAD.replace("NAME", "Hard"))).unwrap();
+    let mut other = kit.open_map(&map);
+    other.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(MomentId(0), 40));
+    other.poll();
+    let copy = kit.scratch.path("data").join("recovery").join(other.write_recovery_copy().unwrap().unwrap().id);
+    for verified in [true, false] {
+        let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+        record["checkpoint"]["working"] = "damaged".into();
+        if !verified {
+            record["checkpoint"]["source"] = "".into();
+        }
+        fs::write(&copy, serde_json::to_vec(&record).unwrap()).unwrap();
+        let mut app = kit.open();
+        kit.new_snare(&mut app, NEW_SNARE);
+        assert_eq!(waits_in_place(&app), verified);
+    }
 }
 
 /// Returning the shared file to its old sound must not decode that file on the UI thread.
@@ -643,7 +651,7 @@ fn undo_after_saving_a_skin_backed_numbered_slot_restores_the_fallback() {
 }
 
 #[test]
-fn undo_cannot_remove_a_sample_that_changed_or_another_difficulty_uses() {
+fn going_back_to_the_skin_never_removes_a_sound_that_changed_or_is_used() {
     for shared in [false, true] {
         let kit = kit("slot-remix-fallback-changed", false);
         let (mut app, _, _) = filled_skin_slot(&kit);
@@ -657,6 +665,34 @@ fn undo_cannot_remove_a_sample_that_changed_or_another_difficulty_uses() {
         let why = kit.refused(&mut app);
         assert!(why.contains(EMPTY), "{why}");
     }
+
+    // A second new sound does not take the changed file over.
+    let kit = kit("slot-remix-return-external", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
+    let path = app.document().unwrap().path.clone();
+    app.set_active_lane(snare(&app).0);
+    let why = app.replace_lane_sample(&path, &original, &kit.scratch.path("new.wav")).unwrap_err();
+    assert!(why.contains(EMPTY), "{why}");
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+    assert_eq!(app.document().unwrap().pending.skin_returns.len(), 1);
+
+    // The file changed before Undo: the edit stays until the file is back.
+    let kit = self::kit("slot-remix-return-foreign", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
+    app.command("undo");
+    assert!(app.error().is_some_and(|why| why.contains(EMPTY)), "{:?}", app.error());
+    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
+    let document = app.document().unwrap();
+    assert!(document.pending.skin_returns.is_empty());
+    assert_ne!(document.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    app.clear_error();
+    fs::write(kit.dir.join(EMPTY), tone(NEW_SNARE)).unwrap();
+    app.command("undo");
+    assert_eq!(app.error(), None);
+    assert_eq!(app.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
 }
 
 #[test]
@@ -694,20 +730,6 @@ fn undoing_a_second_assignment_recovers_the_skin_even_if_the_old_file_was_still_
         assert_eq!(reader.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
         assert!(reader.lane_clip(&original).unwrap().samples == dawsu_audio::decode_bytes(tone(KICK), Some("wav")).unwrap().samples);
     }
-}
-
-#[test]
-fn a_second_assignment_cannot_adopt_an_external_file_awaiting_skin_restore() {
-    let kit = kit("slot-remix-return-external", false);
-    let (mut app, _, original) = filled_skin_slot(&kit);
-    app.command("undo");
-    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
-    let path = app.document().unwrap().path.clone();
-    app.set_active_lane(snare(&app).0);
-    let why = app.replace_lane_sample(&path, &original, &kit.scratch.path("new.wav")).unwrap_err();
-    assert!(why.contains(EMPTY), "{why}");
-    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
-    assert_eq!(app.document().unwrap().pending.skin_returns.len(), 1);
 }
 
 #[test]
@@ -752,24 +774,6 @@ fn cancelling_after_moving_the_slot_restores_its_bytes_and_ownership() {
     assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
     let ledger = document.pending.ledger().unwrap().strict_entries().unwrap();
     assert!(ledger.contains(&document.pending.skin_returns[0]));
-}
-
-#[test]
-fn a_foreign_sound_in_the_slot_stops_undo_without_losing_the_edit() {
-    let kit = kit("slot-remix-return-foreign", false);
-    let (mut app, _, original) = filled_skin_slot(&kit);
-    fs::write(kit.dir.join(EMPTY), tone(750.0)).unwrap();
-    app.command("undo");
-    assert!(app.error().is_some_and(|why| why.contains(EMPTY)), "{:?}", app.error());
-    assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(750.0));
-    let document = app.document().unwrap();
-    assert!(document.pending.skin_returns.is_empty());
-    assert_ne!(document.composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
-    app.clear_error();
-    fs::write(kit.dir.join(EMPTY), tone(NEW_SNARE)).unwrap();
-    app.command("undo");
-    assert_eq!(app.error(), None);
-    assert_eq!(app.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
 }
 
 #[test]
@@ -827,8 +831,17 @@ fn a_save_cut_off_after_returning_a_sample_to_the_skin_can_finish() {
 }
 
 #[test]
-fn undoing_a_recovered_skin_return_preserves_the_saved_slot() {
-    let kit = kit("slot-remix-recovery-undo", false);
+fn a_recovered_undo_back_to_the_skin_can_be_saved_or_undone() {
+    let kit = kit("slot-remix-fallback-recovery", false);
+    let (mut app, _, original) = filled_skin_slot(&kit);
+    app.command("undo");
+    let mut restored = restored_copy(&mut app);
+    assert_eq!(restored.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
+    kit.save(&mut restored);
+    assert!(!kit.dir.join(EMPTY).exists());
+
+    // Undone again after the recovery, the saved sound stays.
+    let kit = self::kit("slot-remix-recovery-undo", false);
     let (mut app, _, original) = filled_skin_slot(&kit);
     app.command("undo");
     let mut restored = restored_copy(&mut app);
@@ -851,17 +864,6 @@ fn undoing_a_recovered_skin_return_preserves_the_saved_slot() {
     restored.command("undo");
     kit.save(&mut restored);
     assert!(fs::read(kit.dir.join(EMPTY)).unwrap() == tone(NEW_SNARE));
-}
-
-#[test]
-fn a_crash_between_undo_and_save_keeps_the_request_to_restore_the_skin() {
-    let kit = kit("slot-remix-fallback-recovery", false);
-    let (mut app, _, original) = filled_skin_slot(&kit);
-    app.command("undo");
-    let mut restored = restored_copy(&mut app);
-    assert_eq!(restored.document().unwrap().composer.hitsounds().lane(&original).unwrap().source, LaneSource::Skin);
-    kit.save(&mut restored);
-    assert!(!kit.dir.join(EMPTY).exists());
 }
 
 /// The row had no file yet: the hit that played the snare alone is on a slot that waits for its first.
@@ -889,11 +891,8 @@ fn a_slot_without_a_file_is_checked_against_the_other_difficulties_too() {
         }
         assert_eq!(kit.dir.join(EMPTY).exists(), !plays);
     }
-}
 
-/// The other difficulty began to ask for the empty slot between the preparation and the write.
-#[test]
-fn the_last_look_before_the_write_includes_a_slot_without_a_file() {
+    // The other difficulty began to ask for the empty slot between the preparation and the write.
     let kit = kit("slot-remix-empty-late", false);
     let mut app = kit.open();
     fill_empty_slot(&mut app);
@@ -924,10 +923,8 @@ fn a_slot_with_a_file_of_another_type_is_left_alone() {
     fs::write(kit.dir.join("soft-hitclap6.mp3"), tone(3000.0)).unwrap();
     kit.new_snare(&mut app, NEW_SNARE);
     assert!(!waits_in_place(&app));
-}
 
-#[test]
-fn a_file_that_would_hide_the_new_sound_stops_the_write() {
+    // The last look before the write finds such a file, too.
     let scratch = Scratch::new("slot-remix-hidden");
     let dir = scratch.path("map");
     fs::create_dir(&dir).unwrap();
@@ -940,46 +937,6 @@ fn a_file_that_would_hide_the_new_sound_stops_the_write() {
         let checked = pending::shared::check_replacements(&dir, ledger.as_ref(), &[], None, &staged, &BTreeSet::from([new.to_owned()]));
         assert_eq!(checked.is_err_and(|why| why.contains(other) && why.contains(new)), hidden, "{new} beside {other}");
         fs::remove_file(dir.join(other)).unwrap();
-    }
-}
-
-/// Undo gave the slot up, and another program wrote it. Redo does not make that file the one to replace.
-#[test]
-fn redo_does_not_write_over_a_file_that_came_after_undo() {
-    let kit = kit("slot-remix-redo-changed", false);
-    let mut app = kit.open();
-    kit.new_snare(&mut app, NEW_SNARE);
-    app.command("undo");
-    fs::write(kit.dir.join(SLOT), tone(3000.0)).unwrap();
-    app.command("redo");
-    assert!(app.shell.error.is_none() && waits_in_place(&app), "{:?}", app.shell.error);
-    let why = kit.refused(&mut app);
-    assert!(why.contains(SLOT), "{why}");
-    assert_eq!(kit.slot(), tone(3000.0));
-}
-
-/// A damaged recovery copy could need any sound, unless it still says that it is of another mapset.
-#[test]
-fn a_damaged_recovery_copy_of_another_mapset_blocks_no_replacement() {
-    let kit = kit("slot-remix-damaged-copy", false);
-    let elsewhere = kit.scratch.path("elsewhere");
-    fs::create_dir(&elsewhere).unwrap();
-    let map = elsewhere.join("other [Hard].osu");
-    fs::write(&map, format!("{}256,192,500,1,0,0:0:0:0:\n", HEAD.replace("NAME", "Hard"))).unwrap();
-    let mut other = kit.open_map(&map);
-    other.doc_session.document.as_mut().unwrap().composer.apply("Quieter", |hits| hits.set_volume(MomentId(0), 40));
-    other.poll();
-    let copy = kit.scratch.path("data").join("recovery").join(other.write_recovery_copy().unwrap().unwrap().id);
-    for verified in [true, false] {
-        let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
-        record["checkpoint"]["working"] = "damaged".into();
-        if !verified {
-            record["checkpoint"]["source"] = "".into();
-        }
-        fs::write(&copy, serde_json::to_vec(&record).unwrap()).unwrap();
-        let mut app = kit.open();
-        kit.new_snare(&mut app, NEW_SNARE);
-        assert_eq!(waits_in_place(&app), verified);
     }
 }
 

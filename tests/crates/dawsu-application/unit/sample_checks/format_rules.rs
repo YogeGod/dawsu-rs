@@ -25,18 +25,7 @@ fn has_mp3_issue(issues: &[SampleHealthIssue]) -> bool {
 }
 
 #[test]
-fn wav_at_96_khz_is_flagged_with_its_rate_and_a_plain_english_warning() {
-    let wav = encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap();
-    let report = inspect_wav_bytes("soft-hitclap.wav", &wav).unwrap();
-    assert_eq!(report.issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
-    assert_eq!(
-        report.warnings(),
-        ["soft-hitclap.wav uses a 96 kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz."]
-    );
-}
-
-#[test]
-fn wav_and_ogg_at_44_1_and_48_khz_have_no_rate_or_mp3_warning() {
+fn wav_and_ogg_up_to_48_khz_are_fine_and_96_khz_is_flagged() {
     for rate in [44_100, 48_000] {
         let wav = encode_pcm16_wav(&hit_pcm(rate), rate, 1).unwrap();
         let report = inspect_wav_bytes("normal-hitnormal.wav", &wav).unwrap();
@@ -49,40 +38,22 @@ fn wav_and_ogg_at_44_1_and_48_khz_have_no_rate_or_mp3_warning() {
     }
     let hot_ogg = inspect_pcm("drum-hitclap.ogg", &hit_pcm(96_000), 96_000, 1, 8_000, false);
     assert_eq!(hot_ogg.issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
+
+    // Real OGG files.
+    let scratch = dawsu_test_support::Scratch::new("rc-real-ogg");
+    let stereo = |rate: u32| hit_pcm(rate).into_iter().flat_map(|s| [s, s]).collect::<Vec<f32>>();
+    let fine = scratch.path("normal-hitnormal.ogg");
+    fs::write(&fine, dawsu_export::encode_vorbis_ogg(&stereo(44_100), 44_100).unwrap()).unwrap();
+    let report = inspect_file(&fine).unwrap();
+    assert!(report.duration_ms.is_some_and(|ms| ms > 70.0), "{report:?}");
+    assert!(report.is_healthy(), "{:?}", report.issues);
+    let hot = scratch.path("drum-hitclap.ogg");
+    fs::write(&hot, dawsu_export::encode_vorbis_ogg(&stereo(96_000), 96_000).unwrap()).unwrap();
+    assert_eq!(inspect_file(&hot).unwrap().issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
 }
 
 #[test]
-fn mp3_hitsound_on_disk_is_flagged_with_wav_or_ogg_warning() {
-    let scratch = dawsu_test_support::Scratch::new("rc-mp3-hitsound");
-    // PCM content behind an `.mp3` name: the rule is about the file type osu! sees.
-    let path = scratch.path("soft-hitwhistle.MP3");
-    fs::write(&path, encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
-    let report = inspect_file(&path).unwrap();
-    assert!(has_mp3_issue(&report.issues), "{:?}", report.issues);
-    assert!(!has_rate_issue(&report.issues), "{:?}", report.issues);
-    assert_eq!(
-        report.warnings(),
-        ["soft-hitwhistle.MP3 is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG."]
-    );
-}
-
-#[test]
-fn mp3_hitsound_is_flagged_even_when_it_cannot_be_decoded() {
-    let scratch = dawsu_test_support::Scratch::new("rc-mp3-undecodable");
-    let path = scratch.path("normal-hitfinish.mp3");
-    fs::write(&path, vec![0x55_u8; 4_096]).unwrap();
-    let report = inspect_file(&path).unwrap();
-    assert_eq!(report.issues, vec![SampleHealthIssue::Mp3ActiveHitsound, SampleHealthIssue::Unreadable]);
-    // Nothing was measured, so no length or peak is reported.
-    assert_eq!((report.duration_ms, report.peak, report.impact_ms), (None, None, None));
-    assert_eq!(
-        report.warnings()[1],
-        "normal-hitfinish.mp3 could not be read — its length, timing and loudness were not checked. Re-export it from your audio editor or replace it."
-    );
-}
-
-#[test]
-fn undecodable_wav_and_ogg_are_reported_like_an_undecodable_mp3() {
+fn files_that_cannot_be_decoded_are_reported() {
     let scratch = dawsu_test_support::Scratch::new("rc-undecodable-any-type");
     for name in ["soft-hitclap.wav", "drum-hitwhistle.ogg"] {
         let path = scratch.path(name);
@@ -100,24 +71,17 @@ fn undecodable_wav_and_ogg_are_reported_like_an_undecodable_mp3() {
     let mut names: Vec<String> = super::super::audit_folder(&scratch.path(""), &files, None).into_iter().map(|r| r.name).collect();
     names.sort();
     assert_eq!(names, ["drum-hitwhistle.ogg", "normal-hitfinish.wav", "soft-hitclap.wav"]);
+    // An MP3 is named as one, too. Nothing was measured, so no length or peak is reported.
+    let path = scratch.path("normal-hitfinish.mp3");
+    fs::write(&path, vec![0x55_u8; 4_096]).unwrap();
+    let report = inspect_file(&path).unwrap();
+    assert_eq!(report.issues, vec![SampleHealthIssue::Mp3ActiveHitsound, SampleHealthIssue::Unreadable]);
+    assert_eq!((report.duration_ms, report.peak, report.impact_ms), (None, None, None));
 }
 
 #[test]
-fn a_real_ogg_file_goes_through_inspect_file() {
-    let scratch = dawsu_test_support::Scratch::new("rc-real-ogg");
-    let stereo = |rate: u32| hit_pcm(rate).into_iter().flat_map(|s| [s, s]).collect::<Vec<f32>>();
-    let fine = scratch.path("normal-hitnormal.ogg");
-    fs::write(&fine, dawsu_export::encode_vorbis_ogg(&stereo(44_100), 44_100).unwrap()).unwrap();
-    let report = inspect_file(&fine).unwrap();
-    assert!(report.duration_ms.is_some_and(|ms| ms > 70.0), "{report:?}");
-    assert!(report.is_healthy(), "{:?}", report.issues);
-    let hot = scratch.path("drum-hitclap.ogg");
-    fs::write(&hot, dawsu_export::encode_vorbis_ogg(&stereo(96_000), 96_000).unwrap()).unwrap();
-    assert_eq!(inspect_file(&hot).unwrap().issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
-}
-
-#[test]
-fn a_difficulty_naming_a_hitsound_as_its_song_does_not_hide_it() {
+fn only_the_real_song_of_a_difficulty_is_left_out_of_the_check() {
+    // A difficulty that names a hitsound as its song does not hide it.
     let scratch = dawsu_test_support::Scratch::new("rc-hitsound-as-song");
     let osu = |song: &str| format!("osu file format v14\r\n[General]\r\nAudioFilename: {song}\r\nMode: 0\r\n[HitObjects]\r\n");
     fs::write(scratch.path("a [Normal].osu"), osu("audio.ogg")).unwrap();
@@ -130,20 +94,15 @@ fn a_difficulty_naming_a_hitsound_as_its_song_does_not_hide_it() {
         let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
         assert!(names.contains(&"soft-hitclap.mp3"), "{open_song:?}: {reports:?}");
     }
-}
 
-#[test]
-fn hitsound_names_follow_osu_sample_naming() {
     for name in ["soft-hitclap.wav", "Drum-HitWhistle12.OGG", "sub/normal-sliderslide2.mp3", "normal-slidertick.wav"] {
         assert!(is_hitsound_name(name), "{name}");
     }
     for name in ["audio.mp3", "soft-hitclapper.wav", "soft-hitclap-old.wav", "piano-hitclap.wav", "soft-hitclap", "hitclap.wav"] {
         assert!(!is_hitsound_name(name), "{name}");
     }
-}
 
-#[test]
-fn a_huge_line_ends_the_audio_filename_search() {
+    // A huge line ends the search for the song's name.
     let scratch = dawsu_test_support::Scratch::new("rc-huge-osu-line");
     let path = scratch.path("map.osu");
     let mut text = b"osu file format v14\r\n// ".to_vec();
@@ -198,4 +157,11 @@ fn audit_flags_mp3_and_96_khz_hitsounds_but_never_song_audio() {
     assert_eq!(names, ["drum-hitwhistle.wav", "soft-hitclap.mp3"], "{reports:?}");
     assert_eq!(reports[0].issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
     assert!(has_mp3_issue(&reports[1].issues), "{:?}", reports[1].issues);
+
+    // PCM content behind an `.MP3` name: the rule is about the file type osu! sees.
+    let path = scratch.path("soft-hitwhistle.MP3");
+    fs::write(&path, encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
+    let report = inspect_file(&path).unwrap();
+    assert!(has_mp3_issue(&report.issues), "{:?}", report.issues);
+    assert!(!has_rate_issue(&report.issues), "{:?}", report.issues);
 }

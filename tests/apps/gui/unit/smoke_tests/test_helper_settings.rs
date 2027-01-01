@@ -113,7 +113,7 @@ fn panel_harness(scratch: &Scratch, draw: fn(&mut egui::Ui, &mut Application)) -
 }
 
 #[test]
-fn the_preferences_switches_turn_the_helper_and_its_developer_tools_on_and_off() {
+fn the_preferences_and_the_help_menu_turn_the_helper_on_and_off() {
     let scratch = Scratch::new("helper-prefs-section");
     let mut harness = panel_harness(&scratch, helper::settings::section);
     harness.run();
@@ -134,10 +134,8 @@ fn the_preferences_switches_turn_the_helper_and_its_developer_tools_on_and_off()
     assert!(!harness.state().preferences().helper.enabled);
     let saved = Application::headless_persistent(scratch.path("data"));
     assert_eq!(saved.preferences().helper, harness.state().preferences().helper, "the switches are saved");
-}
 
-#[test]
-fn the_help_menu_turns_the_helper_on_and_opens_it() {
+    // The Help menu, in a fresh app.
     let scratch = Scratch::new("helper-help-menu");
     let mut harness = panel_harness(&scratch, |ui, app| {
         helper::settings::help_menu(ui, app);

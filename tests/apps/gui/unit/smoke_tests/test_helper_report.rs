@@ -105,7 +105,7 @@ fn saved_developer_preferences_cannot_enable_chat_or_sending() {
 }
 
 #[test]
-fn a_tester_sees_the_intro_once_and_no_developer_tools() {
+fn a_tester_sees_the_intro_once_no_developer_tools_and_can_turn_the_helper_off() {
     let scratch = Scratch::new("helper-public-intro");
     let (mut h, _) = tester(&scratch, HelperPreferences { intro_seen: false, ..TESTER });
     #[cfg(not(feature = "test-helper"))]
@@ -125,15 +125,16 @@ fn a_tester_sees_the_intro_once_and_no_developer_tools() {
     assert!(h.state().app.preferences().helper.intro_seen, "the cards never come back");
     assert!(h.query_by_label(TEXT_LABEL).is_some(), "then the report form shows");
     assert!(h.query_by_label(IDEA_LABEL).is_some());
-}
 
-#[test]
-fn skip_ends_the_intro_too() {
+    // Skip ends the cards too, and the button in the panel turns the helper off.
     let scratch = Scratch::new("helper-public-skip");
     let (mut h, _) = tester(&scratch, HelperPreferences { intro_seen: false, ..TESTER });
     click(&mut h, INTRO_SKIP);
     assert!(h.state().app.preferences().helper.intro_seen);
     assert!(h.query_by_label(TEXT_LABEL).is_some());
+    click(&mut h, TURN_OFF_LABEL);
+    assert!(!h.state().app.preferences().helper.enabled);
+    assert!(h.query_by_label(MASCOT_LABEL).is_none());
 }
 
 #[test]
@@ -207,15 +208,6 @@ fn copy_report_copies_the_text_and_open_issue_saves_then_opens_github() {
     assert!(opened[0].starts_with(&format!("url {ISSUES_URL}?labels=bug&title=%5Bbug%5D%20The%20play%20button")), "{opened:?}");
     assert_eq!(opened[1], format!("folder {}", reports.display()), "the folder opens so the zip can be dragged in");
     assert!(h.query_by_label(ISSUE_NOTE).is_some(), "the note says to attach the zip");
-}
-
-#[test]
-fn turn_off_in_the_panel_hides_the_helper() {
-    let scratch = Scratch::new("helper-public-off");
-    let (mut h, _) = tester(&scratch, TESTER);
-    click(&mut h, TURN_OFF_LABEL);
-    assert!(!h.state().app.preferences().helper.enabled);
-    assert!(h.query_by_label(MASCOT_LABEL).is_none());
 }
 
 #[test]

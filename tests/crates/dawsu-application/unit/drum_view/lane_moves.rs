@@ -20,7 +20,7 @@ const B: &str = "Skin|drum-hitnormal";
 const C: &str = "Skin|soft-hitfinish";
 
 #[test]
-fn a_swap_goes_back_and_a_lane_picked_since_or_another_drum_map_stays() {
+fn a_lane_move_reaches_the_drum_map_on_disk_only_with_a_save() {
     let (before, after) = (map([A, B]), map([B, A]));
     let mut unsaved = UnsavedLanes::default();
     unsaved.add(LaneMove::between(&before, &after));
@@ -30,10 +30,8 @@ fn a_swap_goes_back_and_a_lane_picked_since_or_another_drum_map_stays() {
     assert_eq!(lanes_on_disk(&unsaved, &other), [B, A]);
     assert_eq!(unsaved.as_on_disk(None), None);
     assert_eq!(unsaved.as_on_disk(Some("{")).as_deref(), Some("{"), "what can't be read stays as it is");
-}
 
-#[test]
-fn undo_while_a_save_runs_waits_for_the_next_save() {
+    // Undo while a Save runs waits for the next Save.
     let (before, after) = (map([A, B]), map([C, B]));
     let there = LaneMove::between(&before, &after);
     let back: Vec<_> = there.iter().map(LaneMove::back).collect();

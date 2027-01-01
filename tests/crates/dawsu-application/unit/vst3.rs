@@ -115,7 +115,7 @@ fn a_late_plugin_for_the_drums_does_not_come_back_with_the_next_pick() {
 }
 
 #[test]
-fn queued_warnings_show_on_the_status_line_after_a_poll() {
+fn a_plugin_warning_stays_before_the_done_text_while_it_is_on_screen() {
     let mut app = app_with_status("Rendered 3 drum samples");
     let queue = app.plugins.vst3.warnings().clone();
     queue.apply_state(Err::<(), _>("rejected"), kontakt());
@@ -126,20 +126,8 @@ fn queued_warnings_show_on_the_status_line_after_a_poll() {
     app.apply_plugin_warnings();
     assert_eq!(app.shell.status, format!("{KONTAKT_REJECTED} {KONTAKT_SILENT}"));
     assert!(queue.take_all().is_empty(), "the poll drained the queue");
-}
 
-#[test]
-fn an_empty_poll_keeps_the_status_and_the_view_revision() {
-    let mut app = app_with_status("Rendered 3 drum samples");
-    let revision = app.editor_view.view_revision;
-    app.apply_plugin_warnings();
-    app.apply_plugin_warnings();
-    assert_eq!(app.shell.status, "Rendered 3 drum samples");
-    assert_eq!(app.editor_view.view_revision, revision, "an empty poll must not invalidate the UI");
-}
-
-#[test]
-fn the_done_status_after_a_render_keeps_the_warning_first() {
+    // The text at the end of a render comes after the warning.
     let mut app = app_with_status("idle");
     app.plugins.vst3.warnings().push(no_sound_message("Kontakt 7"));
     app.apply_plugin_warnings();
@@ -148,10 +136,8 @@ fn the_done_status_after_a_render_keeps_the_warning_first() {
     app.plugins.vst3.warnings().push(no_sound_message("Kontakt 7"));
     app.set_status_after_plugin_render("Done.");
     assert_eq!(app.shell.status, format!("{KONTAKT_SILENT} Done."));
-}
 
-#[test]
-fn the_done_status_without_warnings_is_just_the_done_text() {
+    // Another message took its place.
     let mut app = app_with_status("idle");
     app.plugins.vst3.warnings().push(no_sound_message("Kontakt 7"));
     app.apply_plugin_warnings();

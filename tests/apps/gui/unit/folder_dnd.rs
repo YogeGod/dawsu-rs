@@ -5,20 +5,15 @@ fn v(items: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn moving_a_folder_puts_it_at_the_insertion_point() {
+fn a_dragged_folder_lands_where_the_mapper_drops_it() {
     let shown = v(&["normal", "soft", "drum"]);
     assert_eq!(moved_order(&shown, "drum", 0), v(&["drum", "normal", "soft"]));
     assert_eq!(moved_order(&shown, "normal", 3), v(&["soft", "drum", "normal"]));
     assert_eq!(moved_order(&shown, "normal", 2), v(&["soft", "normal", "drum"]));
-}
 
-#[test]
-fn folders_without_shown_lanes_keep_a_place_after_the_rest() {
+    // A folder without shown lanes keeps a place after the rest.
     assert_eq!(moved_order(&v(&["normal", "soft"]), "soft", 0), v(&["soft", "normal", "drum"]));
-}
 
-#[test]
-fn dragging_folder_past_tall_expanded_folder_snaps_at_header_and_bottom_midpoints() {
     // Normal (1 row: 0..30), Soft (tall 11 rows: 30..360), Drum (3 rows: 360..450).
     let row_h = 30.0;
     let spans = vec![("normal".to_owned(), 0.0, 30.0), ("soft".to_owned(), 30.0, 360.0), ("drum".to_owned(), 360.0, 450.0)];

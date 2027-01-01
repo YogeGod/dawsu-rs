@@ -66,65 +66,68 @@ fn outcome(source: &OsuFile, target: &OsuFile, options: &CopyOptions) -> CopyOut
 }
 
 #[test]
-fn the_first_time_is_in_and_the_last_is_out() {
-    let times = [999.5, 1000.0, 1500.0, 1999.5, 2000.0];
-    let (source, target) = (map(&circles(&times, 8)), map(&circles(&times, 2)));
-    for mode in [CopyMode::OverwriteEverything, CopyMode::OverwriteOnlyDefined] {
-        let plan = checked(&source, &target, &CopyOptions { mode, ..section(1000.0, 2000.0) });
-        assert_eq!(changed_lines(&target, &plan.file), ["1000", "1500", "1999.5"]);
-        assert_eq!((plan.moments.len(), plan.matched, plan.changed, plan.dropped.len()), (3, 3, 3, 0), "hits outside are not counted");
-    }
-}
-
-#[test]
-fn a_section_of_the_whole_song_is_the_whole_song() {
+fn a_section_changes_only_the_hits_from_its_first_time_up_to_its_last() {
     let source = map("100,100,1000,6,0,L|660:100,2,560,8|2|4,0:0|0:0|0:0,0:0:0:0:\r\n100,100,6000,1,8,0:0:0:30:");
     let target = map("100,100,1000,6,2,L|660:100,2,560\r\n100,100,6000,1,0,0:0:0:0:\r\n100,100,7000,1,2,0:0:0:0:");
     let whole = plan(&source, &target, &CopyOptions { leave_out: true, ..CopyOptions::default() });
     let all = plan(&source, &target, &section(0.0, 100_000.0));
-    assert_eq!(all.file.to_bytes(), whole.file.to_bytes());
-    assert_eq!((all.moments, all.changed, all.matched), (whole.moments, whole.changed, whole.matched));
-}
+    assert_eq!(all.file.to_bytes(), whole.file.to_bytes(), "a section of the whole song is the whole song");
+    assert_eq!((all.moments, all.changed, all.matched), (whole.moments, whole.changed, whole.matched), "a section of the whole song is the whole song");
 
-/// Without the section, 999 is nearer to 1000 than 1004 and 2001 nearer to 1999 than 1995.
-#[test]
-fn a_nearer_hit_outside_never_takes_part() {
+    let times = [999.5, 1000.0, 1500.0, 1999.5, 2000.0];
+    let (source, target) = (map(&circles(&times, 8)), map(&circles(&times, 2)));
+    for mode in [CopyMode::OverwriteEverything, CopyMode::OverwriteOnlyDefined] {
+        let plan = checked(&source, &target, &CopyOptions { mode, ..section(1000.0, 2000.0) });
+        assert_eq!(changed_lines(&target, &plan.file), ["1000", "1500", "1999.5"], "the first time is in, the last is out");
+        assert_eq!((plan.moments.len(), plan.matched, plan.changed, plan.dropped.len()), (3, 3, 3, 0), "hits outside are not counted");
+    }
+
+    // Without the section, 999 is nearer to 1000 than 1004 and 2001 nearer to 1999 than 1995.
     let source = map(&circles(&[1000.0, 1995.0, 2001.0], 8));
     let target = map(&circles(&[999.0, 1004.0, 1999.0, 2003.0], 2));
     let plan = checked(&source, &target, &section(1000.0, 2000.0));
-    assert_eq!([999.0, 1004.0, 1999.0, 2003.0].map(|ms| has_clap(&plan.file, ms)), [false, true, true, false]);
+    assert_eq!([999.0, 1004.0, 1999.0, 2003.0].map(|ms| has_clap(&plan.file, ms)), [false, true, true, false], "a nearer hit outside takes no part");
     let later = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..section(1000.0, 2000.0) };
     let plan = checked(&source, &target, &later);
-    assert!(plan.collisions.is_empty() && has_clap(&plan.file, 1999.0));
-}
+    assert!(plan.collisions.is_empty() && has_clap(&plan.file, 1999.0), "a nearer hit outside takes no part");
 
-#[test]
-fn a_hit_whose_only_object_is_outside_reaches_none() {
     let (source, target) = (map(&circles(&[1000.0], 8)), map(&circles(&[999.0], 0)));
     let plan = checked(&source, &target, &section(1000.0, 2000.0));
-    assert_eq!(plan.file.to_bytes(), target.to_bytes());
-    assert_eq!((plan.moments.len(), plan.dropped.len(), plan.changed), (1, 1, 0));
-    assert_eq!(plan.moments[0].outcome, MomentOutcome::NoTarget);
-}
+    assert_eq!(plan.file.to_bytes(), target.to_bytes(), "the only object is outside");
+    assert_eq!((plan.moments.len(), plan.dropped.len(), plan.changed), (1, 1, 0), "the only object is outside");
+    assert_eq!(plan.moments[0].outcome, MomentOutcome::NoTarget, "the only object is outside");
 
-/// Times in a file before version 5 play 24 ms later. Hits still match by the times in the files.
-#[test]
-fn old_files_are_cut_at_the_time_they_play() {
+    // Times in a file before version 5 play 24 ms later. Hits still match by the times in the files.
     let timing = "0,500,4,2,1,60,1,0";
     let source = map(&circles(&[1000.0, 1010.0], 8));
     let target = map_with("osu file format v3", "Normal", timing, &circles(&[1000.0, 1010.0], 0));
     let plan = checked(&source, &target, &section(1000.0, 1030.0));
-    assert_eq!(changed_lines(&target, &plan.file), ["1000"]);
+    assert_eq!(changed_lines(&target, &plan.file), ["1000"], "an old file is cut at the time it plays");
     let (old, new) = (map_with("osu file format v3", "Normal", timing, &circles(&[1000.0, 1010.0], 8)), map(&circles(&[1000.0, 1010.0], 0)));
     let plan = checked(&old, &new, &section(1000.0, 1030.0));
-    assert_eq!(changed_lines(&new, &plan.file), ["1000"]);
+    assert_eq!(changed_lines(&new, &plan.file), ["1000"], "an old file is cut at the time it plays");
+
+    let (source, target) = (map(&circles(&[1500.0, 2000.0], 8)), map("256,192,1000,12,2,2000,0:0:0:0:"));
+    assert_eq!(checked(&source, &target, &section(1000.0, 2000.0)).file.to_bytes(), target.to_bytes(), "a spinner counts when it ends");
+    assert!(has_clap(&checked(&source, &target, &section(1500.0, 2001.0)).file, 2000.0), "a spinner counts when it ends");
 }
 
 /// Starts at 1000, turns at 3000 and ends at 5000, with a tick every 500 ms.
 const LONG: &str = "100,100,1000,6,2,L|660:100,2,560";
 
 #[test]
-fn each_part_of_a_slider_counts_at_its_own_time() {
+fn a_section_changes_each_part_of_a_slider_at_its_own_time() {
+    // A start that gets another volume leaves the volume of a slide that goes on after the section.
+    let source = map("100,100,1000,6,8,L|660:100,1,560,8|0,0:0|0:0,0:0:0:0:");
+    let source = read(&String::from_utf8(source.to_bytes()).unwrap().replace("0,500,4,2,1,60,1,0", "0,500,4,2,1,25,1,0").into_bytes());
+    let target = map("100,100,1000,6,2,L|660:100,1,560");
+    let plan = plan(&source, &target, &section(900.0, 2000.0));
+    assert_eq!(volume_at(&plan.file, 1000.0), 25, "only the start of a slide that goes on");
+    assert!(has_clap(&plan.file, 1000.0), "only the start of a slide that goes on");
+    let (before, after) = (dec(&target), dec(&plan.file));
+    assert_eq!(after.bodies()[0].state(), before.bodies()[0].state(), "only the start of a slide that goes on");
+    assert_eq!(volume_at(&plan.file, 3000.0), 60, "only the start of a slide that goes on");
+
     let source = map("256,192,1000,1,8,0:0:0:30:\r\n256,192,3000,1,8,0:0:0:30:\r\n256,192,5000,1,8,0:0:0:30:");
     let target = map(LONG);
     for (from, to, inside) in [(900.0, 3000.0, 1000.0), (2900.0, 3600.0, 3000.0), (3000.0, 5000.0, 3000.0), (4900.0, 5001.0, 5000.0)] {
@@ -134,20 +137,14 @@ fn each_part_of_a_slider_counts_at_its_own_time() {
             assert_eq!((has_clap(&plan.file, ms), volume_at(&plan.file, ms)), if ms == inside { (true, 30) } else { (false, 60) }, "{ms} of {from} to {to}");
         }
     }
-}
 
-/// The turn plays quieter, and the ticks after it only as far as the section goes.
-#[test]
-fn ticks_after_the_section_keep_their_volume() {
+    // The turn plays quieter, and the ticks after it only as far as the section goes.
     let source = map("256,192,3000,1,8,0:0:0:30:");
     let plan = checked(&source, &map(LONG), &section(2900.0, 4000.0));
     let hits = dec(&plan.file);
     let ticks: Vec<_> = hits.bodies()[0].tick_events().map(|(time, _, volume)| (time.ms(), volume)).filter(|(time, _)| *time > 3000.0).collect();
-    assert_eq!(ticks, [(3500.0, 30), (4000.0, 60), (4500.0, 60)]);
-}
+    assert_eq!(ticks, [(3500.0, 30), (4000.0, 60), (4500.0, 60)], "ticks after the section keep their volume");
 
-#[test]
-fn only_a_slide_that_is_wholly_inside_changes() {
     let slider = |sound: u32| map(&format!("100,100,1000,6,{sound},L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:"));
     let (plain, whistle) = (slider(0), slider(2));
     for (range, changes) in [((1000.0, 1500.0), true), ((1000.0, 1499.0), false), ((1000.5, 1600.0), false)] {
@@ -164,27 +161,6 @@ fn checked_slide(source: &OsuFile, target: &OsuFile, range: (f64, f64)) -> Targe
     let plan = plan(source, target, &section(range.0, range.1));
     verify_compiled_osu(&plan.file.to_bytes(), &plan.expected_hitsounds, &[]).unwrap();
     plan
-}
-
-/// A start that gets another volume leaves the volume of a slide that goes on after the section.
-#[test]
-fn a_start_inside_leaves_a_slide_that_goes_on() {
-    let source = map("100,100,1000,6,8,L|660:100,1,560,8|0,0:0|0:0,0:0:0:0:");
-    let source = read(&String::from_utf8(source.to_bytes()).unwrap().replace("0,500,4,2,1,60,1,0", "0,500,4,2,1,25,1,0").into_bytes());
-    let target = map("100,100,1000,6,2,L|660:100,1,560");
-    let plan = plan(&source, &target, &section(900.0, 2000.0));
-    assert_eq!(volume_at(&plan.file, 1000.0), 25);
-    assert!(has_clap(&plan.file, 1000.0));
-    let (before, after) = (dec(&target), dec(&plan.file));
-    assert_eq!(after.bodies()[0].state(), before.bodies()[0].state());
-    assert_eq!(volume_at(&plan.file, 3000.0), 60);
-}
-
-#[test]
-fn a_spinner_counts_when_it_ends() {
-    let (source, target) = (map(&circles(&[1500.0, 2000.0], 8)), map("256,192,1000,12,2,2000,0:0:0:0:"));
-    assert_eq!(checked(&source, &target, &section(1000.0, 2000.0)).file.to_bytes(), target.to_bytes());
-    assert!(has_clap(&checked(&source, &target, &section(1500.0, 2001.0)).file, 2000.0));
 }
 
 #[test]
@@ -209,42 +185,43 @@ fn overwrite_fallback_and_mute_stay_inside() {
 }
 
 #[test]
-fn a_section_without_hits_writes_nothing_and_says_so() {
+fn a_section_without_hits_or_without_length_is_refused() {
     let (source, target) = (map(&circles(&[500.0, 2000.0], 8)), map(&circles(&[1000.0], 2)));
     let CopyOutcome::Targets(outcomes) = outcome(&source, &target, &section(1000.0, 2000.0)) else { panic!("not planned") };
     assert!(matches!(&outcomes[0], TargetOutcome::Refused(why) if why.contains("no hits")), "{:?}", outcomes[0]);
-}
 
-#[test]
-fn a_section_that_is_no_section_is_refused() {
     let one = map(&circles(&[1000.0], 8));
     for (from, to) in [(2000.0, 1000.0), (1000.0, 1000.0), (f64::NAN, 1000.0), (0.0, f64::INFINITY)] {
         assert!(matches!(outcome(&one, &one, &section(from, to)), CopyOutcome::InvalidOptions(_)), "{from} to {to}");
     }
 }
 
-/// The end of the slider needs a timing line that would also change the circle half a ms later.
 #[test]
-fn a_change_that_would_reach_past_the_section_is_left_out() {
-    let source = map("256,192,2000,1,8,0:0:0:30:");
-    let target = map("100,100,1500,2,0,L|240:100,1,140\r\n100,100,2000.5,1,0,0:0:0:0:");
-    let plan = checked(&source, &target, &defined(1000.0, 2000.5));
-    assert_eq!(plan.left_out.iter().map(|problem| problem.time.ms()).collect::<Vec<_>>(), [2000.0]);
-    assert_eq!(plan.file.to_bytes(), target.to_bytes());
-}
-
-/// A second slider ticks right after the section, inside the reach of the line that the end needs.
-#[test]
-fn a_tick_right_after_the_section_counts_too() {
+fn nothing_is_written_that_would_reach_past_the_section() {
+    // A second slider ticks right after the section, inside the reach of the line that the end needs.
     let source = map("256,192,2000,1,8,0:0:0:30:");
     let target = map("100,100,1002,2,0,L|660:100,1,560\r\n100,100,1500,2,0,L|240:100,1,140");
     let at = |leave_out| plan(&source, &target, &CopyOptions { leave_out, ..defined(1900.0, 2001.0) });
     let (left_out, kept) = (at(true), at(false));
-    assert_eq!((left_out.left_out.len(), left_out.problems.len()), (1, 0));
-    assert_eq!((kept.left_out.len(), kept.problems.len()), (0, 1));
+    assert_eq!((left_out.left_out.len(), left_out.problems.len()), (1, 0), "a tick right after the section");
+    assert_eq!((kept.left_out.len(), kept.problems.len()), (0, 1), "a tick right after the section");
     for plan in [left_out, kept] {
-        assert_eq!(plays(&plan.file), plays(&target));
+        assert_eq!(plays(&plan.file), plays(&target), "a tick right after the section");
     }
+
+    let source = map(&circles(&[1999.0], 8));
+    let target = map("100,100,1000,2,0,L|660:100,1,560");
+    let options = |to| CopyOptions { copy_to_slider_ticks: true, ..defined(1500.0, to) };
+    let (out, inside) = (plan(&source, &target, &options(2000.0)), plan(&source, &target, &options(2001.0)));
+    assert_eq!((out.slider_placements.len(), out.dropped.len()), (0, 1), "a leftover hit takes no tick outside");
+    assert_eq!((inside.slider_placements.len(), inside.dropped.len()), (1, 0), "a leftover hit takes no tick outside");
+
+    // The end of the slider needs a timing line that would also change the circle half a ms later.
+    let source = map("256,192,2000,1,8,0:0:0:30:");
+    let target = map("100,100,1500,2,0,L|240:100,1,140\r\n100,100,2000.5,1,0,0:0:0:0:");
+    let plan = checked(&source, &target, &defined(1000.0, 2000.5));
+    assert_eq!(plan.left_out.iter().map(|problem| problem.time.ms()).collect::<Vec<_>>(), [2000.0], "a circle half a ms after the section");
+    assert_eq!(plan.file.to_bytes(), target.to_bytes(), "a circle half a ms after the section");
 }
 
 #[test]
@@ -269,23 +246,13 @@ fn storyboard_sounds_outside_stay_and_none_is_added_there() {
     assert_eq!(events(&with("osu file format v3", 0, "old.wav")), list(&[(999.5, "old.wav"), (1000.0, "new.wav"), (1990.0, "old.wav"), (2000.0, "old.wav")]));
 }
 
-#[test]
-fn a_leftover_hit_takes_no_tick_outside() {
-    let source = map(&circles(&[1999.0], 8));
-    let target = map("100,100,1000,2,0,L|660:100,1,560");
-    let options = |to| CopyOptions { copy_to_slider_ticks: true, ..defined(1500.0, to) };
-    let (out, inside) = (plan(&source, &target, &options(2000.0)), plan(&source, &target, &options(2001.0)));
-    assert_eq!((out.slider_placements.len(), out.dropped.len()), (0, 1));
-    assert_eq!((inside.slider_placements.len(), inside.dropped.len()), (1, 0));
-}
-
 fn entries(own: &OwnChanges) -> Vec<((usize, usize), u8)> {
     own.entries().map(|(spot, parts)| (spot, parts.bits())).collect()
 }
 
-/// Two parts of one object can be on both sides: the start is inside, and the slide goes on.
 #[test]
-fn remembered_changes_split_by_time_and_come_back_together() {
+fn changes_of_the_mapper_outside_the_section_are_kept_for_later() {
+    // Two parts of one object can be on both sides: the start is inside, and the slide goes on.
     let now = map(&[&circles(&[500.0], 0), LONG, &circles(&[6000.0], 0)].join("\r\n"));
     let start = Parts::from_bits(Parts::CLAP.bits() | Parts::BODY_SOUNDS.bits() | Parts::BODY_VOLUME.bits()).unwrap();
     let slide = Parts::BODY_SOUNDS.bits() | Parts::BODY_VOLUME.bits();
@@ -305,15 +272,12 @@ fn remembered_changes_split_by_time_and_come_back_together() {
     assert_eq!(inside, own);
     let (inside, _) = own.split_range(&now, (1000.0, 5000.0));
     assert_eq!(entries(&inside)[0], ((1, 0), start.bits()));
-}
 
-#[test]
-fn changes_of_the_mapper_outside_are_kept_for_later_and_not_shown() {
     let times = [1000.0, 2000.0, 3000.0];
     let (source, target) = (map(&circles(&times, 8)), map(&circles(&times, 2)));
     let own = OwnChanges::from_entries([0, 1, 2].map(|object| ((object, 0), Parts::CLAP)));
     let plan = checked(&source, &target, &CopyOptions { own_changes: vec![own.clone()], ..section(2000.0, 3000.0) });
-    assert_eq!(plan.kept_changes.iter().map(|change| change.time.ms()).collect::<Vec<_>>(), [2000.0]);
-    assert!(!has_clap(&plan.file, 2000.0));
-    assert_eq!(plan.own_changes, own);
+    assert_eq!(plan.kept_changes.iter().map(|change| change.time.ms()).collect::<Vec<_>>(), [2000.0], "only the change inside is used and shown");
+    assert!(!has_clap(&plan.file, 2000.0), "only the change inside is used and shown");
+    assert_eq!(plan.own_changes, own, "only the change inside is used and shown");
 }

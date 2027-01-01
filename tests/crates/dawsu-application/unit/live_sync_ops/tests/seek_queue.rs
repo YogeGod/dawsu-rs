@@ -22,15 +22,21 @@ fn drain(app: &mut Application) {
 }
 
 #[test]
-fn pause_before_wheel_timeout_keeps_the_seek() {
-    let scratch = Scratch::new("sync-pause-wheel");
-    let mut app = synced(&scratch, true);
-    app.seek(2500.);
-    app.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
-    app.command("play");
-    drain(&mut app);
-    assert!(!app.transport_playing());
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(2500., vec![])]);
+fn pause_right_after_scrolling_sends_only_the_last_position() {
+    // One step of the wheel, or a second one in the same frame.
+    for (first, second) in [(2500., None), (1100., Some(1600.))] {
+        let scratch = Scratch::new("sync-pause-wheel");
+        let mut app = synced(&scratch, true);
+        app.seek(first);
+        app.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
+        if let Some(second) = second {
+            app.seek(second);
+        }
+        app.command("play");
+        drain(&mut app);
+        assert!(!app.transport_playing());
+        assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(second.unwrap_or(first), vec![])]);
+    }
 }
 
 #[test]
@@ -73,7 +79,7 @@ fn selection_queued_after_busy_toggle_keeps_latest_target_and_combo_order() {
 }
 
 #[test]
-fn follow_only_cancels_unsent_actions_even_if_bidirectional_resumes_before_poll() {
+fn follow_only_and_no_play_control_cancel_what_was_not_sent() {
     let scratch = Scratch::new("sync-toggle-follow");
     let mut app = synced(&scratch, false);
     let (tx, rx) = mpsc::channel();
@@ -88,22 +94,8 @@ fn follow_only_cancels_unsent_actions_even_if_bidirectional_resumes_before_poll(
     assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
     assert!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.is_empty());
     assert!(!app.transport_playing());
-}
 
-#[test]
-fn wheel_and_pause_in_one_frame_send_only_the_latest_position() {
-    let scratch = Scratch::new("sync-toggle-same-frame");
-    let mut app = synced(&scratch, true);
-    app.seek(1100.);
-    app.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
-    app.seek(1600.);
-    app.command("play");
-    drain(&mut app);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1600., vec![])]);
-}
-
-#[test]
-fn disabling_play_control_cancels_the_toggle_but_keeps_wheel_navigation() {
+    // Without control of Play only the toggle goes, the wheel still counts.
     let scratch = Scratch::new("sync-toggle-control");
     let mut app = synced(&scratch, false);
     let (tx, rx) = mpsc::channel();
@@ -120,7 +112,8 @@ fn disabling_play_control_cancels_the_toggle_but_keeps_wheel_navigation() {
 }
 
 #[test]
-fn cycle_does_not_replace_an_explicit_seek_after_a_stalled_worker() {
+fn a_loop_does_not_replace_a_seek_of_the_mapper() {
+    // The seek is not sent yet.
     let scratch = Scratch::new("sync-toggle-stall");
     let mut app = synced(&scratch, true);
     app.set_locators(1000., 1050., true);
@@ -128,6 +121,17 @@ fn cycle_does_not_replace_an_explicit_seek_after_a_stalled_worker() {
     app.capture_pending_user_seek(40_000_000);
     assert_eq!(app.prepare_cycle_seek(800_000_000), None);
     assert_eq!(app.plugins.live_sync.pending_outbound_uri.as_ref().map(|p| p.ms), Some(2500.));
+
+    // osu! is slow to answer it.
+    let scratch = Scratch::new("sync-cycle-overlap");
+    let mut app = synced(&scratch, true);
+    app.set_locators(1000., 1050., true);
+    let (sent, _) = seek_while_playing(&mut app, false);
+    let now = sent + 510_000_000;
+    app.ingest_live_sync_sample(now, 1540., 0.);
+    app.poll_pending_play(now);
+    assert_eq!(app.prepare_cycle_seek(now), None);
+    assert_eq!(app.plugins.live_sync.seek_landing.as_ref().unwrap().sent_ns, sent);
 }
 
 #[test]
@@ -160,7 +164,7 @@ fn backward_wheel_then_play_waits_for_the_matching_position_before_toggling() {
 }
 
 #[test]
-fn play_after_dispatched_seek_does_not_send_it_twice_or_start_after_cancel() {
+fn play_that_waits_for_a_seek_is_cancelled_by_a_second_press_or_a_failed_seek() {
     let scratch = Scratch::new("sync-no-duplicate");
     let mut app = synced(&scratch, false);
     app.seek_timeline(500.);
@@ -173,22 +177,8 @@ fn play_after_dispatched_seek_does_not_send_it_twice_or_start_after_cancel() {
     drain(&mut app);
     assert!(!app.transport_playing() && !app.is_playing());
     assert_eq!(app.plugins.live_sync.pending_play_toggle, None);
-}
 
-#[test]
-fn one_frame_seek_does_not_sample_the_advancing_audio_cursor() {
-    let scratch = Scratch::new("sync-exact-wheel-target");
-    let mut app = synced(&scratch, true);
-    app.command("seekBack");
-    let requested = app.position_ms();
-    app.set_playback_position(requested + 17.);
-    app.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(requested, vec![])]);
-    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
-}
-
-#[test]
-fn failing_seek_worker_cancels_waiting_play() {
+    // The seek could not be sent.
     let scratch = Scratch::new("sync-seek-failed");
     let mut app = synced(&scratch, false);
     app.seek_timeline(500.);
@@ -203,7 +193,43 @@ fn failing_seek_worker_cancels_waiting_play() {
 }
 
 #[test]
-fn continuous_wheel_sends_first_and_latest_without_waiting_for_scrolling_to_stop() {
+fn scrolling_while_playing_counts_from_the_last_target_and_waits_for_the_song_in_osu() {
+    // The position that was asked for is sent, not where the audio is by then.
+    let scratch = Scratch::new("sync-exact-wheel-target");
+    let mut app = synced(&scratch, true);
+    app.command("seekBack");
+    let requested = app.position_ms();
+    app.set_playback_position(requested + 17.);
+    app.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(requested, vec![])]);
+    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
+
+    // The next step goes on from that position.
+    let scratch = Scratch::new("phase2-wheel");
+    let mut app = synced(&scratch, true);
+    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::AllInDawsu;
+    app.command("seekForward");
+    let first = app.position_ms();
+    app.advance_simulated_playback_for_tests(36.);
+    app.command("seekForward");
+    let expected = 1000. + 2. * (first - 1000.);
+    assert_eq!(app.position_ms(), expected);
+    app.advance_simulated_playback_for_tests(18.);
+    assert_eq!(app.visual_position_ms(), expected);
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), 1);
+    assert!(app.is_playing());
+
+    // With the song in osu!, dawsu! waits for it.
+    let scratch = Scratch::new("phase2-split");
+    let mut app = synced(&scratch, true);
+    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
+    app.command("seekForward");
+    assert!(!app.is_playing(), "do not play future hits over stable's old song position");
+    assert!(app.transport_playing());
+}
+
+#[test]
+fn scrolling_sends_the_first_and_the_latest_position_and_no_jump_twice() {
     let scratch = Scratch::new("sync-wheel-stream");
     let mut app = synced(&scratch, false);
     app.command("seekBack");
@@ -218,10 +244,23 @@ fn continuous_wheel_sends_first_and_latest_without_waiting_for_scrolling_to_stop
     app.command("seekForward");
     assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(first, vec![]), (app.position_ms(), vec![])]);
     assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
+
+    // Back to the position that is on its way.
+    let scratch = Scratch::new("phase2-wheel-return");
+    let mut app = synced(&scratch, false);
+    app.command("seekForward");
+    let first = app.position_ms();
+    app.command("seekForward");
+    app.command("seekBack");
+    assert_eq!(app.position_ms(), first);
+    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(first, vec![])]);
+    app.dispatch_outbound_uri(first, vec![4], true);
+    assert_eq!(app.plugins.live_sync.pending_outbound_uri.as_ref().unwrap().combos, vec![4]);
 }
 
 #[test]
-fn play_after_an_unanswered_seek_times_out_without_toggling() {
+fn a_seek_that_osu_never_answers_is_reported_and_starts_nothing() {
     let scratch = Scratch::new("sync-wheel-timeout");
     let mut app = synced(&scratch, false);
     app.command("seekBack");
@@ -237,10 +276,32 @@ fn play_after_an_unanswered_seek_times_out_without_toggling() {
     app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns(), 875., 0.);
     drain(&mut app);
     assert!(!app.transport_playing());
+
+    // The answer comes too late.
+    let scratch = Scratch::new("sync-expired-ack");
+    let mut app = synced(&scratch, false);
+    app.notify_outbound_seek(1200.);
+    app.command("play");
+    app.plugins.live_sync.seek_landing.as_mut().unwrap().sent_ns -= 950_000_000;
+    app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns(), 1200., 0.);
+    drain(&mut app);
+    assert!(app.plugins.live_sync.sent_play_toggles_for_tests.is_empty());
+    assert!(app.plugins.live_sync.last_error.as_ref().is_some_and(|e| e.contains("did not confirm")));
+
+    // Without Play, the position goes back to where osu! is.
+    let scratch = Scratch::new("phase2-expiry");
+    let mut app = synced(&scratch, false);
+    app.command("seekForward");
+    let sent = app.plugins.live_sync.seek_landing.as_ref().unwrap().sent_ns;
+    app.ingest_live_sync_sample(sent + 950_000_000, 1000., 0.);
+    assert_eq!(app.visual_position_ms(), 1000.);
+    assert!(app.plugins.live_sync.last_error.as_ref().is_some_and(|e| e.contains("did not confirm")));
+    assert!(app.plugins.live_sync.sent_play_toggles_for_tests.is_empty());
 }
 
 #[test]
-fn locator_play_waits_for_the_range_start_before_local_audio() {
+fn play_from_another_place_waits_for_osu_before_any_sound() {
+    // Play of the marked range.
     let scratch = Scratch::new("sync-locator-wait");
     let mut app = synced(&scratch, false);
     app.doc_session.document.as_mut().unwrap().composer.range = Some(dawsu_editor::tools::TimeRange {
@@ -252,10 +313,8 @@ fn locator_play_waits_for_the_range_start_before_local_audio() {
     app.command("playLocatorRange");
     assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1500., vec![])]);
     assert!(app.transport_playing() && !app.is_playing());
-}
 
-#[test]
-fn play_from_a_diverged_position_does_not_run_ahead_of_osu() {
+    // Play where osu! is not.
     let scratch = Scratch::new("sync-diverged");
     let mut app = synced(&scratch, false);
     app.set_playback_position(500.);
@@ -276,7 +335,7 @@ fn seek_while_playing(app: &mut Application, cycle: bool) -> (i64, f64) {
 }
 
 #[test]
-fn slow_playing_seek_waits_for_the_actual_stable_confirmation() {
+fn a_seek_while_playing_resumes_once_when_osu_confirmed_it() {
     // Measured with stable under load: still advancing at 497 ms, landing at
     // 538 ms and one stationary confirmation at 621 ms.
     for (cycle, last_tick) in [(false, 497), (true, 497), (false, 510), (true, 510)] {
@@ -294,6 +353,33 @@ fn slow_playing_seek_waits_for_the_actual_stable_confirmation() {
             );
         }
         assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests, [true]);
+    }
+
+    // The first tick that can confirm it does, and only once.
+    for cycle in [false, true] {
+        let scratch = Scratch::new("first-direct-confirmation");
+        let mut app = synced(&scratch, true);
+        let (sent, target) = seek_while_playing(&mut app, cycle);
+        let landed = sent + 140_000_000;
+        for dt in [0, 64, 80] {
+            let at = landed + dt * 1_000_000;
+            app.ingest_live_sync_sample(at, target, 0.);
+            app.poll_pending_play(at);
+            assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests.len(), usize::from(dt >= 64));
+        }
+    }
+
+    // osu! reports a low time for a moment before it lands.
+    for cycle in [false, true] {
+        let scratch = Scratch::new("sync-transient-low");
+        let mut app = synced(&scratch, true);
+        let (sent, target) = seek_while_playing(&mut app, cycle);
+        for (elapsed, ms) in [(510, 15.), (798, target), (864, target)] {
+            let at = sent + elapsed * 1_000_000;
+            app.ingest_live_sync_sample(at, ms, 0.);
+            app.poll_pending_play(at);
+        }
+        assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests, [true], "cycle={cycle}");
     }
 }
 
@@ -318,63 +404,40 @@ fn late_resume_needs_a_fresh_exact_landing_and_no_user_stop() {
 }
 
 #[test]
-fn restart_latency_first_eligible_direct_tick_resumes_once() {
+fn playback_goes_on_once_osu_landed_after_the_wheel_or_a_loop() {
     for cycle in [false, true] {
-        let scratch = Scratch::new("first-direct-confirmation");
-        let mut app = synced(&scratch, true);
-        let (sent, target) = seek_while_playing(&mut app, cycle);
-        let landed = sent + 140_000_000;
-        for dt in [0, 64, 80] {
-            let at = landed + dt * 1_000_000;
-            app.ingest_live_sync_sample(at, target, 0.);
-            app.poll_pending_play(at);
-            assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests.len(), usize::from(dt >= 64));
+        for routing in [SyncAudioRouting::SongInOsu, SyncAudioRouting::AllInDawsu, SyncAudioRouting::VisualOnly] {
+            let scratch = Scratch::new("sync-stationary-seek");
+            let mut app = synced(&scratch, true);
+            app.shell.preferences.live_sync_audio_routing = routing;
+            app.playback.simulated_playing = Some(routing != SyncAudioRouting::VisualOnly);
+            let (sent, target) = seek_while_playing(&mut app, cycle);
+            let landed = sent + 120_000_000;
+            app.ingest_live_sync_sample(landed, target, 0.);
+            app.poll_pending_play(landed);
+            assert!(!app.is_playing(), "do not play the first beats twice while waiting for osu!");
+            assert!(!app.plugins.live_sync.clock_lock.is_suppressed(landed), "a landing alone cannot justify Space");
+            // The direct reader sends one more tick after the play time stops changing.
+            app.ingest_live_sync_sample(landed + 76_000_000, target, 0.);
+            app.poll_pending_play(landed + 76_000_000);
+            assert!(app.plugins.live_sync.clock_lock.is_suppressed(landed + 76_000_000), "no resume after stationary landing");
+            assert!(app.transport_playing());
+            assert!(!app.is_playing(), "wait for advancing samples before starting the audio engine");
+            for dt in [84, 92, 100] {
+                app.ingest_live_sync_sample(landed + dt * 1_000_000, target + (dt - 76) as f64, 0.);
+                app.poll_pending_play(landed + dt * 1_000_000);
+            }
+            assert_eq!(app.plugins.live_sync.clock_lock.transport(), TransportState::Playing);
+            assert_eq!(app.is_playing(), routing != SyncAudioRouting::VisualOnly);
+            assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests, [true]);
+            assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), usize::from(!cycle));
+            assert!(app.plugins.live_sync.pending_play_toggle.is_none());
         }
     }
 }
 
-fn check_stationary_arrival(cycle: bool) {
-    for routing in [SyncAudioRouting::SongInOsu, SyncAudioRouting::AllInDawsu, SyncAudioRouting::VisualOnly] {
-        let scratch = Scratch::new("sync-stationary-seek");
-        let mut app = synced(&scratch, true);
-        app.shell.preferences.live_sync_audio_routing = routing;
-        app.playback.simulated_playing = Some(routing != SyncAudioRouting::VisualOnly);
-        let (sent, target) = seek_while_playing(&mut app, cycle);
-        let landed = sent + 120_000_000;
-        app.ingest_live_sync_sample(landed, target, 0.);
-        app.poll_pending_play(landed);
-        assert!(!app.is_playing(), "do not play the first beats twice while waiting for osu!");
-        assert!(!app.plugins.live_sync.clock_lock.is_suppressed(landed), "a landing alone cannot justify Space");
-        // The direct reader sends one more tick after the play time stops changing.
-        app.ingest_live_sync_sample(landed + 76_000_000, target, 0.);
-        app.poll_pending_play(landed + 76_000_000);
-        assert!(app.plugins.live_sync.clock_lock.is_suppressed(landed + 76_000_000), "no resume after stationary landing");
-        assert!(app.transport_playing());
-        assert!(!app.is_playing(), "wait for advancing samples before starting the audio engine");
-        for dt in [84, 92, 100] {
-            app.ingest_live_sync_sample(landed + dt * 1_000_000, target + (dt - 76) as f64, 0.);
-            app.poll_pending_play(landed + dt * 1_000_000);
-        }
-        assert_eq!(app.plugins.live_sync.clock_lock.transport(), TransportState::Playing);
-        assert_eq!(app.is_playing(), routing != SyncAudioRouting::VisualOnly);
-        assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests, [true]);
-        assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), usize::from(!cycle));
-        assert!(app.plugins.live_sync.pending_play_toggle.is_none());
-    }
-}
-
 #[test]
-fn wheel_during_playback_resumes_after_a_stationary_landing() {
-    check_stationary_arrival(false);
-}
-
-#[test]
-fn cycle_wrap_resumes_after_a_stationary_landing() {
-    check_stationary_arrival(true);
-}
-
-#[test]
-fn intentional_pause_during_a_seek_must_not_toggle_an_already_paused_editor() {
+fn a_pause_during_or_after_a_seek_stays_a_pause() {
     for cycle in [false, true] {
         for before in [false, true] {
             let scratch = Scratch::new("sync-user-pause");
@@ -395,10 +458,8 @@ fn intentional_pause_during_a_seek_must_not_toggle_an_already_paused_editor() {
             assert!(app.plugins.live_sync.pending_play_toggle.is_none());
         }
     }
-}
 
-#[test]
-fn later_pause_after_advancing_is_not_a_seek_pause() {
+    // osu! played on for a while and was paused then.
     for cycle in [false, true] {
         let scratch = Scratch::new("sync-natural-pause");
         let mut app = synced(&scratch, true);
@@ -467,7 +528,7 @@ fn cycle_can_resume_three_consecutive_stationary_wraps() {
 }
 
 #[test]
-fn crash_trace_waits_for_the_slow_first_seek_before_sending_the_latest() {
+fn a_new_seek_waits_until_osu_answered_the_one_before() {
     // Speculation: the next wheel step came at +686 ms, the first landing at +798 ms.
     let scratch = Scratch::new("sync-slow-overlap");
     let mut app = synced(&scratch, false);
@@ -486,6 +547,19 @@ fn crash_trace_waits_for_the_slow_first_seek_before_sending_the_latest() {
     app.flush_pending_outbound_uri(at);
     assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(247000., vec![]), (247287., vec![])]);
     assert!(app.plugins.live_sync.sent_play_toggles_for_tests.is_empty());
+
+    // The same with the ruler.
+    let scratch = Scratch::new("sync-ruler-overlap");
+    let mut app = synced(&scratch, false);
+    app.notify_outbound_seek(1200.);
+    app.plugins.live_sync.last_outbound_uri_at = Some(Instant::now() - Duration::from_millis(686));
+    app.seek_timeline(1600.);
+    app.notify_outbound_seek(1600.);
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), 1);
+    let at = dawsu_audio::monotonic_now_ns();
+    app.ingest_live_sync_sample(at, 1200., 0.);
+    app.flush_pending_outbound_uri(at);
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1200., vec![]), (1600., vec![])]);
 }
 
 #[test]
@@ -513,7 +587,7 @@ fn crash_trace_scroll_after_stationary_cycle_landing_preserves_play_unless_stopp
 }
 
 #[test]
-fn crash_trace_silent_editor_must_not_receive_more_commands() {
+fn a_silent_editor_gets_no_commands_but_tosu_may_leave_out_paused_ticks() {
     let scratch = Scratch::new("sync-stalled-editor");
     let mut app = synced(&scratch, false);
     let now = dawsu_audio::monotonic_now_ns();
@@ -530,6 +604,28 @@ fn crash_trace_silent_editor_must_not_receive_more_commands() {
     assert!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.is_empty());
     app.notify_outbound_seek(1400.);
     assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1400., vec![])]);
+
+    // The wheel is dropped as well, until the mode changes.
+    let scratch = Scratch::new("sync-quiet-navigation");
+    let mut app = synced(&scratch, false);
+    app.plugins.live_sync.active_source = dawsu_live_sync::TelemetrySource::Direct;
+    let now = dawsu_audio::monotonic_now_ns();
+    app.ingest_live_sync_sample(now - 2_000_000_000, 1000., 0.);
+    app.seek(1250.);
+    app.capture_pending_user_seek(now);
+    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
+    app.set_live_sync_direction(SyncDirection::EditsOnly);
+    app.set_live_sync_direction(SyncDirection::Bidirectional);
+    app.notify_outbound_seek(1500.);
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1500., vec![])]);
+
+    // tosu sends nothing while osu! is paused.
+    let scratch = Scratch::new("sync-tosu-silent");
+    let mut app = synced(&scratch, false);
+    app.plugins.live_sync.active_source = dawsu_live_sync::TelemetrySource::Tosu;
+    app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns() - 5_000_000_000, 1000., 0.);
+    app.notify_outbound_seek(1200.);
+    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1200., vec![])]);
 }
 
 #[test]
@@ -555,59 +651,6 @@ fn crash_trace_play_waits_for_late_ack_but_rejects_expired_or_cancelled_ack() {
 }
 
 #[test]
-fn crash_trace_tosu_may_omit_unchanged_paused_ticks() {
-    let scratch = Scratch::new("sync-tosu-silent");
-    let mut app = synced(&scratch, false);
-    app.plugins.live_sync.active_source = dawsu_live_sync::TelemetrySource::Tosu;
-    app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns() - 5_000_000_000, 1000., 0.);
-    app.notify_outbound_seek(1200.);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1200., vec![])]);
-}
-
-#[test]
-fn crash_trace_transient_low_timestamp_before_slow_landing() {
-    for cycle in [false, true] {
-        let scratch = Scratch::new("sync-transient-low");
-        let mut app = synced(&scratch, true);
-        let (sent, target) = seek_while_playing(&mut app, cycle);
-        for (elapsed, ms) in [(510, 15.), (798, target), (864, target)] {
-            let at = sent + elapsed * 1_000_000;
-            app.ingest_live_sync_sample(at, ms, 0.);
-            app.poll_pending_play(at);
-        }
-        assert_eq!(app.plugins.live_sync.sent_play_toggles_for_tests, [true], "cycle={cycle}");
-    }
-}
-
-#[test]
-fn cycle_must_not_overtake_a_slow_wheel_seek_after_suppression_expires() {
-    let scratch = Scratch::new("sync-cycle-overlap");
-    let mut app = synced(&scratch, true);
-    app.set_locators(1000., 1050., true);
-    let (sent, _) = seek_while_playing(&mut app, false);
-    let now = sent + 510_000_000;
-    app.ingest_live_sync_sample(now, 1540., 0.);
-    app.poll_pending_play(now);
-    assert_eq!(app.prepare_cycle_seek(now), None);
-    assert_eq!(app.plugins.live_sync.seek_landing.as_ref().unwrap().sent_ns, sent);
-}
-
-#[test]
-fn ruler_preserves_the_old_request_until_the_editor_replies() {
-    let scratch = Scratch::new("sync-ruler-overlap");
-    let mut app = synced(&scratch, false);
-    app.notify_outbound_seek(1200.);
-    app.plugins.live_sync.last_outbound_uri_at = Some(Instant::now() - Duration::from_millis(686));
-    app.seek_timeline(1600.);
-    app.notify_outbound_seek(1600.);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), 1);
-    let at = dawsu_audio::monotonic_now_ns();
-    app.ingest_live_sync_sample(at, 1200., 0.);
-    app.flush_pending_outbound_uri(at);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1200., vec![]), (1600., vec![])]);
-}
-
-#[test]
 fn expired_or_stopped_seek_cannot_arm_a_later_scroll() {
     for expired in [true, false] {
         let scratch = Scratch::new("sync-stop-overlap");
@@ -630,89 +673,6 @@ fn expired_or_stopped_seek_cannot_arm_a_later_scroll() {
         assert!(!app.playing_seek(), "expired={expired}");
         assert!(!app.transport_playing());
     }
-}
-
-#[test]
-fn expired_reply_reports_failure_even_if_a_tick_arrives_before_poll() {
-    let scratch = Scratch::new("sync-expired-ack");
-    let mut app = synced(&scratch, false);
-    app.notify_outbound_seek(1200.);
-    app.command("play");
-    app.plugins.live_sync.seek_landing.as_mut().unwrap().sent_ns -= 950_000_000;
-    app.ingest_live_sync_sample(dawsu_audio::monotonic_now_ns(), 1200., 0.);
-    drain(&mut app);
-    assert!(app.plugins.live_sync.sent_play_toggles_for_tests.is_empty());
-    assert!(app.plugins.live_sync.last_error.as_ref().is_some_and(|e| e.contains("did not confirm")));
-}
-
-#[test]
-fn silent_navigation_is_discarded_before_recovery_and_resets_on_mode_change() {
-    let scratch = Scratch::new("sync-quiet-navigation");
-    let mut app = synced(&scratch, false);
-    app.plugins.live_sync.active_source = dawsu_live_sync::TelemetrySource::Direct;
-    let now = dawsu_audio::monotonic_now_ns();
-    app.ingest_live_sync_sample(now - 2_000_000_000, 1000., 0.);
-    app.seek(1250.);
-    app.capture_pending_user_seek(now);
-    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
-    app.set_live_sync_direction(SyncDirection::EditsOnly);
-    app.set_live_sync_direction(SyncDirection::Bidirectional);
-    app.notify_outbound_seek(1500.);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(1500., vec![])]);
-}
-
-#[test]
-fn phase2_scroll_accumulates_from_requested_target_while_audio_moves() {
-    let scratch = Scratch::new("phase2-wheel");
-    let mut app = synced(&scratch, true);
-    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::AllInDawsu;
-    app.command("seekForward");
-    let first = app.position_ms();
-    app.advance_simulated_playback_for_tests(36.);
-    app.command("seekForward");
-    let expected = 1000. + 2. * (first - 1000.);
-    assert_eq!(app.position_ms(), expected);
-    app.advance_simulated_playback_for_tests(18.);
-    assert_eq!(app.visual_position_ms(), expected);
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests.len(), 1);
-    assert!(app.is_playing());
-}
-
-#[test]
-fn phase2_split_audio_waits_for_the_song_after_wheel() {
-    let scratch = Scratch::new("phase2-split");
-    let mut app = synced(&scratch, true);
-    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::SongInOsu;
-    app.command("seekForward");
-    assert!(!app.is_playing(), "do not play future hits over stable's old song position");
-    assert!(app.transport_playing());
-}
-
-#[test]
-fn phase2_reversing_wheel_to_inflight_target_skips_redundant_jump() {
-    let scratch = Scratch::new("phase2-wheel-return");
-    let mut app = synced(&scratch, false);
-    app.command("seekForward");
-    let first = app.position_ms();
-    app.command("seekForward");
-    app.command("seekBack");
-    assert_eq!(app.position_ms(), first);
-    assert!(app.plugins.live_sync.pending_outbound_uri.is_none());
-    assert_eq!(app.plugins.live_sync.dispatched_outbound_uris_for_tests, [(first, vec![])]);
-    app.dispatch_outbound_uri(first, vec![4], true);
-    assert_eq!(app.plugins.live_sync.pending_outbound_uri.as_ref().unwrap().combos, vec![4]);
-}
-
-#[test]
-fn phase2_lost_paused_seek_recovers_fresh_clock_without_play() {
-    let scratch = Scratch::new("phase2-expiry");
-    let mut app = synced(&scratch, false);
-    app.command("seekForward");
-    let sent = app.plugins.live_sync.seek_landing.as_ref().unwrap().sent_ns;
-    app.ingest_live_sync_sample(sent + 950_000_000, 1000., 0.);
-    assert_eq!(app.visual_position_ms(), 1000.);
-    assert!(app.plugins.live_sync.last_error.as_ref().is_some_and(|e| e.contains("did not confirm")));
-    assert!(app.plugins.live_sync.sent_play_toggles_for_tests.is_empty());
 }
 
 #[test]

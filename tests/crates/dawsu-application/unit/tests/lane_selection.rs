@@ -37,80 +37,48 @@ fn row(fx: &Fx, lane: &SampleIdentity) -> usize {
 }
 
 #[test]
-fn plain_click_selects_one_lane_and_activates_it() {
-    let mut fx = fixture("lane-sel-plain");
-    let (shown, l1) = (fx.lanes.clone(), fx.lanes[1].clone());
-    fx.app.select_lane(std::slice::from_ref(&l1), LaneClick::Plain, &shown);
-    assert_eq!(fx.app.selected_lanes(), vec![l1.clone()]);
-    assert_eq!(fx.app.active_lane(), row(&fx, &l1));
-    let l3 = fx.lanes[3].clone();
-    fx.app.select_lane(std::slice::from_ref(&l3), LaneClick::Plain, &shown);
-    assert_eq!(fx.app.selected_lanes(), vec![l3], "a plain click replaces the selection");
-}
-
-#[test]
-fn ctrl_click_toggles_and_keeps_others() {
-    let mut fx = fixture("lane-sel-toggle");
+fn clicks_select_the_lanes_meant_and_the_selection_follows_a_reorder_until_another_map_opens() {
+    let mut fx = fixture("lane-sel-clicks");
     let shown = fx.lanes.clone();
-    let (l0, l2) = (fx.lanes[0].clone(), fx.lanes[2].clone());
-    fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Plain, &shown);
-    fx.app.select_lane(std::slice::from_ref(&l2), LaneClick::Toggle, &shown);
-    assert_eq!(sorted(fx.app.selected_lanes()), sorted(vec![l0.clone(), l2.clone()]));
-    assert_eq!(fx.app.active_lane(), row(&fx, &l2), "toggling a lane on makes it active");
-    fx.app.select_lane(std::slice::from_ref(&l0), LaneClick::Toggle, &shown);
-    assert_eq!(fx.app.active_lane(), row(&fx, &l2), "toggling a lane off leaves the active lane alone");
-    assert_eq!(fx.app.selected_lanes(), vec![l2]);
-}
+    let one = |i: usize| std::slice::from_ref(&shown[i]);
+    fx.app.select_lane(one(3), LaneClick::Range, &shown);
+    assert_eq!(fx.app.selected_lanes(), vec![shown[3].clone()], "a Shift-click without an earlier click selects one lane");
+    assert_eq!(fx.app.active_lane(), row(&fx, &shown[3]));
 
-#[test]
-fn shift_click_takes_the_layers_of_the_folded_row_it_starts_from() {
-    let mut fx = fixture("lane-sel-range-folded");
-    let shown = fx.lanes.clone();
-    fx.app.select_lane(&shown[2..=3], LaneClick::Plain, &shown);
-    fx.app.select_lane(std::slice::from_ref(&shown[0]), LaneClick::Range, &shown);
-    assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[0..=3].to_vec()));
-}
-
-#[test]
-fn shift_click_selects_the_shown_range_from_the_anchor() {
-    let mut fx = fixture("lane-sel-range");
-    let shown = fx.lanes.clone();
-    fx.app.select_lane(std::slice::from_ref(&shown[1]), LaneClick::Plain, &shown);
-    fx.app.select_lane(std::slice::from_ref(&shown[4]), LaneClick::Range, &shown);
+    fx.app.select_lane(one(1), LaneClick::Plain, &shown);
+    assert_eq!(fx.app.selected_lanes(), vec![shown[1].clone()], "a plain click replaces the selection");
+    assert_eq!(fx.app.active_lane(), row(&fx, &shown[1]));
+    fx.app.select_lane(one(4), LaneClick::Range, &shown);
     assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[1..=4].to_vec()));
     // The anchor stays on the plain click, so a second Shift-click re-spans from it.
-    fx.app.select_lane(std::slice::from_ref(&shown[0]), LaneClick::Range, &shown);
+    fx.app.select_lane(one(0), LaneClick::Range, &shown);
     assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[0..=1].to_vec()));
-}
 
-#[test]
-fn range_without_anchor_acts_as_plain() {
-    let mut fx = fixture("lane-sel-range-plain");
-    let shown = fx.lanes.clone();
-    fx.app.select_lane(std::slice::from_ref(&shown[3]), LaneClick::Range, &shown);
-    assert_eq!(fx.app.selected_lanes(), vec![shown[3].clone()]);
-    assert_eq!(fx.app.active_lane(), row(&fx, &shown[3]));
-}
-
-#[test]
-fn a_row_with_several_member_lanes_selects_them_all() {
     // A folded family head or a Drums-view row stands for several lanes.
-    let mut fx = fixture("lane-sel-members");
-    let shown = fx.lanes.clone();
     fx.app.select_lane(&shown[2..=3], LaneClick::Plain, &shown);
     assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[2..=3].to_vec()));
-}
+    fx.app.select_lane(one(0), LaneClick::Range, &shown);
+    assert_eq!(sorted(fx.app.selected_lanes()), sorted(shown[0..=3].to_vec()), "the range takes every lane of the folded row");
 
-#[test]
-fn selection_survives_lane_reorder() {
-    let mut fx = fixture("lane-sel-reorder");
-    let shown = fx.lanes.clone();
-    fx.app.select_lane(std::slice::from_ref(&shown[1]), LaneClick::Plain, &shown);
-    fx.app.select_lane(std::slice::from_ref(&shown[3]), LaneClick::Toggle, &shown);
+    fx.app.select_lane(one(0), LaneClick::Plain, &shown);
+    fx.app.select_lane(one(2), LaneClick::Toggle, &shown);
+    assert_eq!(sorted(fx.app.selected_lanes()), sorted(vec![shown[0].clone(), shown[2].clone()]));
+    assert_eq!(fx.app.active_lane(), row(&fx, &shown[2]), "toggling a lane on makes it active");
+    fx.app.select_lane(one(0), LaneClick::Toggle, &shown);
+    assert_eq!(fx.app.active_lane(), row(&fx, &shown[2]), "toggling a lane off leaves the active lane alone");
+    assert_eq!(fx.app.selected_lanes(), vec![shown[2].clone()]);
+
+    fx.app.select_lane(one(1), LaneClick::Plain, &shown);
+    fx.app.select_lane(one(3), LaneClick::Toggle, &shown);
     let mut order: Vec<String> = shown.iter().map(lane_layout_key).collect();
     order.swap(1, 3);
     fx.app.reorder_lanes(order).unwrap();
-    assert_eq!(sorted(fx.app.selected_lanes()), sorted(vec![shown[1].clone(), shown[3].clone()]));
+    assert_eq!(sorted(fx.app.selected_lanes()), sorted(vec![shown[1].clone(), shown[3].clone()]), "the selection follows the lanes");
+
+    let other = fx._scratch.path("other.osu");
+    std::fs::write(&other, MAP).unwrap();
+    open(&mut fx.app, other);
+    assert!(fx.app.selected_lanes().is_empty(), "another map starts without a selection");
 }
 
 #[test]
@@ -154,17 +122,6 @@ fn replace_sample_keeps_the_lane_selected() {
     assert_eq!(selected.len(), 1, "the replaced lane stays selected");
     assert_ne!(selected[0], old, "it is now shown under its new sample");
     assert_eq!(app.selected_lane_slots(), std::collections::BTreeSet::from([old]), "the Selected lanes scope keeps the slot");
-}
-
-#[test]
-fn opening_another_map_clears_it() {
-    let mut fx = fixture("lane-sel-reopen");
-    let shown = fx.lanes.clone();
-    fx.app.select_lane(std::slice::from_ref(&shown[1]), LaneClick::Plain, &shown);
-    let other = fx._scratch.path("other.osu");
-    std::fs::write(&other, MAP).unwrap();
-    open(&mut fx.app, other);
-    assert!(fx.app.selected_lanes().is_empty());
 }
 
 #[test]

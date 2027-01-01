@@ -106,15 +106,6 @@ fn stable_snap_colors_are_opt_in_and_follow_drums_and_hitsounds_after_restart() 
 }
 
 #[test]
-fn editor_playhead_reads_against_the_actual_saturated_background() {
-    let mut cfg = ColorConfig::default();
-    cfg.rows.insert("gridBg".into(), Hsb { h: 0., s: 0.8, b: 1. });
-    let p = native_palette(&cfg);
-    let ink = crate::timeline_ux::playhead_ink(&p);
-    assert!(contrast32(ink, p.grid_bg) >= 4.5, "{ink:?} on {:?}", p.grid_bg);
-}
-
-#[test]
 fn piano_draw_preview_stays_visible_on_a_white_grid() {
     let _palette = palette_lock();
     let scratch = Scratch::new("editor-grid-preview-ink");
@@ -261,23 +252,6 @@ pub(super) fn face_and_icon(harness: &Harness<'_, Native>, at: Pos2) -> (Color32
     (face.expect("a painted button"), icon.expect("a painted icon"))
 }
 
-#[test]
-fn a_lit_icon_is_easy_to_see_in_every_scheme() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("colors-lit");
-    let mut harness = open(&scratch);
-    let _restore = Restore(harness.ctx.clone(), theme::palette());
-    for (scheme, p) in schemes() {
-        theme::set_palette(&harness.ctx, p);
-        harness.run_steps(3);
-        for label in ["Show or hide the song waveform", "Left Inspector"] {
-            let (face, icon) = face_and_icon(&harness, harness.get_by_label(label).rect().center());
-            assert!(contrast32(icon, face) >= 4.5, "{scheme}: {label} has {icon:?} on {face:?}, {:.1}:1", contrast32(icon, face));
-            assert!(![p.control, p.hover, p.chrome, p.panel, p.selected].contains(&face), "{scheme}: {label} has a wash of the accent");
-        }
-    }
-}
-
 /// The outline of the box in front of a menu row.
 fn box_outline(harness: &Harness<'_, Native>, row: Rect) -> Color32 {
     let found = shapes(harness).filter_map(|s| match s {
@@ -392,9 +366,9 @@ fn a_picked_sample_in_media_takes_the_color_of_the_scheme() {
 
 /// Center stays switched off until Follow is on. egui fades it by half, so its ink must start strong.
 #[test]
-fn a_switched_off_icon_is_still_visible_in_every_scheme() {
+fn icons_can_be_seen_lit_and_switched_off_in_every_scheme() {
     let _palette = palette_lock();
-    let scratch = Scratch::new("colors-off");
+    let scratch = Scratch::new("colors-icons");
     let mut harness = open(&scratch);
     crate::menus::set_toggle(&mut harness.state_mut().app, "follow", false);
     harness.run_steps(3);
@@ -402,6 +376,11 @@ fn a_switched_off_icon_is_still_visible_in_every_scheme() {
     for (scheme, p) in schemes() {
         theme::set_palette(&harness.ctx, p);
         harness.run_steps(3);
+        for label in ["Show or hide the song waveform", "Left Inspector"] {
+            let (face, icon) = face_and_icon(&harness, harness.get_by_label(label).rect().center());
+            assert!(contrast32(icon, face) >= 4.5, "{scheme}: {label} has {icon:?} on {face:?}, {:.1}:1", contrast32(icon, face));
+            assert!(![p.control, p.hover, p.chrome, p.panel, p.selected].contains(&face), "{scheme}: {label} has a wash of the accent");
+        }
         let button = harness.get_by_label("Center");
         assert!(button.accesskit_node().is_disabled());
         let at = button.rect().center();
@@ -411,13 +390,19 @@ fn a_switched_off_icon_is_still_visible_in_every_scheme() {
         });
         let back = p.toolbar_bg();
         let got = contrast32(back.blend(icon.last().expect("a painted icon")), back);
-        assert!(got >= 3.0, "{scheme}: {got:.1}:1");
+        assert!(got >= 3.0, "{scheme}: Center has {got:.1}:1");
     }
 }
 
 /// The volume handles paint the accent on the lane, on a lit pill, on the readout and on the Alt chip.
 #[test]
-fn the_volume_handles_read_on_each_of_their_backgrounds() {
+fn the_playhead_and_the_volume_handles_can_be_seen_on_their_backgrounds() {
+    let mut cfg = ColorConfig::default();
+    cfg.rows.insert("gridBg".into(), Hsb { h: 0., s: 0.8, b: 1. });
+    let p = native_palette(&cfg);
+    let ink = crate::timeline_ux::playhead_ink(&p);
+    assert!(contrast32(ink, p.grid_bg) >= 4.5, "the playhead: {ink:?} on {:?}", p.grid_bg);
+
     for (scheme, p) in schemes() {
         let look = crate::volume_handles_paint::Look::of(&p);
         for (what, ink, back) in [

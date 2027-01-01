@@ -69,7 +69,7 @@ fn four_bars(c: &mut Composer) {
 }
 
 #[test]
-fn a_start_one_millisecond_before_the_line_advances_as_far_as_one_on_it() {
+fn each_copy_lands_on_the_beat_it_belongs_to() {
     for start in [5975.0, 5976.0, 29975.0, 29976.0] {
         for (gap, steps) in [(1, 1.0), (2, 2.0), (64, 64.0)] {
             let mut c = signal(&[]);
@@ -81,15 +81,38 @@ fn a_start_one_millisecond_before_the_line_advances_as_far_as_one_on_it() {
             assert!((moved - steps * STEP).abs() < 0.05, "start {start}, gap {gap}: moved {moved} ms");
         }
     }
-}
 
-#[test]
-fn a_copy_attaches_to_the_object_of_its_beat_not_to_its_own() {
-    let mut c = signal(&[5975, 6063, 6152]);
-    c.add(5975.0, kick(), 70, 5.0);
-    let _ = c.repeat_selected(2, 1);
-    assert_eq!(times_of(&c, &kick()), [5975.0, 6063.0, 6152.0]);
-    assert_eq!(c.hitsounds().moments().len(), 3, "no loose hit beside an object");
+    {
+        let mut c = signal(&[5975, 6063, 6152]);
+        c.add(5975.0, kick(), 70, 5.0);
+        let _ = c.repeat_selected(2, 1);
+        assert_eq!(times_of(&c, &kick()), [5975.0, 6063.0, 6152.0], "a copy takes the object of its beat");
+        assert_eq!(c.hitsounds().moments().len(), 3, "no loose hit beside an object");
+    }
+
+    {
+        // Across a tempo change, a copy keeps its own distance to the line.
+        let mut c = signal(&[]);
+        // The red line stands 0.6 ms after the line of the old grid: that sliver is no step.
+        c.tempo = TempoMap::new(vec![section(0.0, 400.0, 4), section(1600.6, 200.0, 4)]);
+        c.add(1200.0, kick(), 70, 0.0);
+        let first = c.selected.primary().unwrap().clone();
+        c.add(1237.0, snare(), 70, 0.0);
+        c.selected.add(first);
+        let _ = c.repeat_selected(3, 4);
+        assert_times(&times_of(&c, &kick()), &[1200.0, 1600.6, 1800.6, 2000.6]);
+        assert_times(&times_of(&c, &snare()), &[1237.0, 1637.6, 1837.6, 2037.6]);
+    }
+
+    {
+        // Duplicate and the arrow keys step as before.
+        let mut c = signal(&[]);
+        c.add(5975.0, kick(), 80, 0.0);
+        c.duplicate();
+        assert_times(&times_of(&c, &kick()), &[5975.0, 5975.0 + STEP]);
+        let grid = c.tempo.grid_step(SongTime::from_ms(5975.0), 1, SnapSpacing::fraction(4).unwrap());
+        assert!((grid.ms() - 5976.0).abs() < 1e-3, "the global grid still steps to the next line");
+    }
 }
 
 #[test]
@@ -112,7 +135,7 @@ fn four_bars_repeat_from_bar_nine() {
 }
 
 #[test]
-fn nothing_new_keeps_the_selection_the_history_and_the_saved_state() {
+fn a_copy_that_is_already_there_adds_no_hit_and_no_undo_step() {
     let mut c = signal(&[5975, 6063]);
     c.add(6063.0, kick(), 30, 5.0);
     c.add(5975.0, kick(), 70, 5.0);
@@ -133,6 +156,37 @@ fn nothing_new_keeps_the_selection_the_history_and_the_saved_state() {
     assert_eq!((c.history.version(), c.history.position()), (version, position));
     assert!(c.history.can_redo(), "Redo stays");
     assert_eq!(c.selected.snapshot(), selected);
+
+    {
+        let mut c = signal(&[]);
+        c.add(1000.0, kick(), 70, 0.0);
+        let first = c.selected.primary().unwrap().clone();
+        c.add(1000.0 + 2.0 * STEP, kick(), 40, 0.0);
+        c.selected.add(first);
+        let _ = c.repeat_selected(3, 1);
+        let times: Vec<_> = (0..6).map(|i| 1000.0 + f64::from(i) * STEP).collect();
+        assert_times(&times_of(&c, &kick()), &times);
+        assert_eq!(c.selected.items().len(), 4, "two copies on one place are one hit");
+    }
+
+    {
+        let mut c = signal(&[]);
+        c.add(1000.0, kick(), 70, 0.0);
+        let original = c.selected.snapshot();
+        assert!(!c.repeat_selected(1, 1025), "the gap limit stays at 1024 steps");
+        assert!(c.repeat_selected(1, 1024));
+        c.selected.restore(original);
+        assert!(!c.repeat_selected(1, 1024), "the second attempt adds nothing");
+    }
+
+    {
+        let mut c = signal(&[]);
+        c.add(1000.0, kick(), 70, 0.0);
+        let source = c.selected.primary().unwrap().clone();
+        c.add(1000.0 + STEP + 1e-9, kick(), 70, 0.0);
+        c.selected.replace([source]);
+        assert_eq!(c.repeat_with_report(1, 1).unwrap().counts, Some(RepeatCounts { added: 0, hitnormals: 0, skipped: 1 }), "hits a rounding apart are one hit");
+    }
 }
 
 #[test]
@@ -159,33 +213,6 @@ fn hits_that_are_already_there_keep_volume_color_and_strike() {
     assert!((added.time().ms() - 1000.0 - 2.0 * STEP).abs() < 1e-3);
     assert_eq!((added.hit_volume(&kick()), added.hit_color(&kick())), (70, Some("#ff0000")));
     assert_eq!(added.strike(&kick()), Some(&DrumStrike { velocity: 111, row_id: Some("snare".into()) }));
-}
-
-#[test]
-fn a_copy_that_lands_on_another_copy_is_one_hit() {
-    let mut c = signal(&[]);
-    c.add(1000.0, kick(), 70, 0.0);
-    let first = c.selected.primary().unwrap().clone();
-    c.add(1000.0 + 2.0 * STEP, kick(), 40, 0.0);
-    c.selected.add(first);
-    let _ = c.repeat_selected(3, 1);
-    let times: Vec<_> = (0..6).map(|i| 1000.0 + f64::from(i) * STEP).collect();
-    assert_times(&times_of(&c, &kick()), &times);
-    assert_eq!(c.selected.items().len(), 4);
-}
-
-#[test]
-fn the_copies_follow_a_tempo_change_and_keep_their_own_timing() {
-    let mut c = signal(&[]);
-    // The red line stands 0.6 ms after the line of the old grid: that sliver is no step.
-    c.tempo = TempoMap::new(vec![section(0.0, 400.0, 4), section(1600.6, 200.0, 4)]);
-    c.add(1200.0, kick(), 70, 0.0);
-    let first = c.selected.primary().unwrap().clone();
-    c.add(1237.0, snare(), 70, 0.0);
-    c.selected.add(first);
-    let _ = c.repeat_selected(3, 4);
-    assert_times(&times_of(&c, &kick()), &[1200.0, 1600.6, 1800.6, 2000.6]);
-    assert_times(&times_of(&c, &snare()), &[1237.0, 1637.6, 1837.6, 2037.6]);
 }
 
 #[test]
@@ -221,7 +248,7 @@ fn default_mode_adds_only_what_fits_beside_the_hits_that_are_there() {
 }
 
 #[test]
-fn default_mode_gives_a_loose_addition_its_hitnormal() {
+fn a_repeated_addition_gets_its_hitnormal_in_default_mode() {
     let mut c = signal(&[]);
     c.default_hitsound_mode = true;
     let (clap, normal) = (standard(SampleSet::Soft, Hitsound::Clap), standard(SampleSet::Soft, Hitsound::Normal));
@@ -230,16 +257,17 @@ fn default_mode_gives_a_loose_addition_its_hitnormal() {
     assert_times(&times_of(&c, &clap), &[1000.0, 1000.0 + STEP, 1000.0 + 2.0 * STEP]);
     assert_eq!(hits_of(&c, &normal).iter().map(|(_, volume)| *volume).collect::<Vec<_>>(), [60, 60]);
     assert_eq!(c.selected.items().len(), 2);
-}
 
-#[test]
-fn duplicate_and_arrow_steps_stay_as_they_were() {
-    let mut c = signal(&[]);
-    c.add(5975.0, kick(), 80, 0.0);
-    c.duplicate();
-    assert_times(&times_of(&c, &kick()), &[5975.0, 5975.0 + STEP]);
-    let grid = c.tempo.grid_step(SongTime::from_ms(5975.0), 1, SnapSpacing::fraction(4).unwrap());
-    assert!((grid.ms() - 5976.0).abs() < 1e-3, "the global grid still steps to the next line");
+    {
+        let mut c = signal(&[]);
+        c.default_hitsound_mode = true;
+        c.add(1000.0, standard(SampleSet::Soft, Hitsound::Clap), 60, 0.0);
+        let hits = |c: &Composer| c.hitsounds().moments().iter().map(|m| m.hits().count()).sum::<usize>();
+        let before = hits(&c);
+        let preview = c.repeat_with_report(2, 1).unwrap();
+        assert_eq!(preview.counts, Some(RepeatCounts { added: 2, hitnormals: 2, skipped: 0 }), "the preview counts the new hitnormals");
+        assert_eq!(hits(&c), before + 4, "the preview counts the new hitnormals");
+    }
 }
 
 /// The bars of the red lines, as the editor shows them without its own time signatures.
@@ -282,6 +310,18 @@ fn a_filled_selection_repeats_in_bars() {
     let mut c = signal(&[]);
     kicks(&mut c, &[16.0, 17.0, 18.0, 19.0]);
     assert_eq!(suggest(&c), bars(1, 16));
+
+    {
+        let mut c = signal(&[]);
+        // Kicks on 1 of four 7/8 bars.
+        kicks(&mut c, &[0.0, 3.5, 7.0, 10.5]);
+        let shown = c.suggest_repeat(|time| {
+            let eighths = (time.ms() + 24.0) / (BEAT / 2.0);
+            let whole = (eighths + 1e-9).floor();
+            BarPosition { bar: 1 + whole as i64 / 7, beat: 1 + whole as u32 % 7, beat_fraction: (eighths - whole).max(0.0), meter: (7, 8) }
+        });
+        assert_eq!(shown, bars(4, 56), "the shown meter counts, not the one of the red line");
+    }
 }
 
 #[test]
@@ -321,30 +361,6 @@ fn bars_that_change_before_the_copy_repeat_in_steps() {
 }
 
 #[test]
-fn the_shown_meter_counts_not_the_one_of_the_red_line() {
-    let mut c = signal(&[]);
-    // Kicks on 1 of four 7/8 bars.
-    kicks(&mut c, &[0.0, 3.5, 7.0, 10.5]);
-    let shown = c.suggest_repeat(|time| {
-        let eighths = (time.ms() + 24.0) / (BEAT / 2.0);
-        let whole = (eighths + 1e-9).floor();
-        BarPosition { bar: 1 + whole as i64 / 7, beat: 1 + whole as u32 % 7, beat_fraction: (eighths - whole).max(0.0), meter: (7, 8) }
-    });
-    assert_eq!(shown, bars(4, 56));
-}
-
-#[test]
-fn repeat_reports_an_edit_only_when_it_adds_a_hit() {
-    let mut c = signal(&[]);
-    c.add(1000.0, kick(), 70, 0.0);
-    let original = c.selected.snapshot();
-    assert!(!c.repeat_selected(1, 1025), "the gap limit stays at 1024 steps");
-    assert!(c.repeat_selected(1, 1024));
-    c.selected.restore(original);
-    assert!(!c.repeat_selected(1, 1024), "the second attempt adds nothing");
-}
-
-#[test]
 fn the_preview_is_what_repeat_does() {
     let mut c = signal(&[11270]);
     four_bars(&mut c);
@@ -362,38 +378,15 @@ fn the_preview_is_what_repeat_does() {
     let after: Vec<_> = [times_of(&c, &kick()), times_of(&c, &snare())].concat();
     assert_eq!(after.len(), before + 35);
     assert!((after.iter().copied().fold(0.0, f64::max) - preview.last_ms).abs() < 1e-6);
-}
 
-#[test]
-fn the_preview_counts_the_hitnormals_of_default_mode() {
-    let mut c = signal(&[]);
-    c.default_hitsound_mode = true;
-    c.add(1000.0, standard(SampleSet::Soft, Hitsound::Clap), 60, 0.0);
-    let hits = |c: &Composer| c.hitsounds().moments().iter().map(|m| m.hits().count()).sum::<usize>();
-    let before = hits(&c);
-    let preview = c.repeat_with_report(2, 1).unwrap();
-    assert_eq!(preview.counts, Some(RepeatCounts { added: 2, hitnormals: 2, skipped: 0 }));
-    assert_eq!(hits(&c), before + 4);
-}
-
-#[test]
-fn a_huge_repeat_is_not_counted_first_and_the_limits_hold() {
-    let mut c = signal(&[]);
-    kicks(&mut c, &(0..400).map(|i| f64::from(i) / 2.0).collect::<Vec<_>>());
-    let preview = c.repeat_preview(64, 800).unwrap();
-    assert_eq!(preview.counts, None);
-    assert_eq!(c.repeat_with_report(64, 800).unwrap().counts.unwrap().added, 400 * 64);
-    for (copies, gap) in [(0, 1), (65, 1), (1, 0), (1, MAX_REPEAT_GAP + 1)] {
-        assert_eq!(c.repeat_with_report(copies, gap), None);
+    {
+        let mut c = signal(&[]);
+        kicks(&mut c, &(0..400).map(|i| f64::from(i) / 2.0).collect::<Vec<_>>());
+        let preview = c.repeat_preview(64, 800).unwrap();
+        assert_eq!(preview.counts, None);
+        assert_eq!(c.repeat_with_report(64, 800).unwrap().counts.unwrap().added, 400 * 64);
+        for (copies, gap) in [(0, 1), (65, 1), (1, 0), (1, MAX_REPEAT_GAP + 1)] {
+            assert_eq!(c.repeat_with_report(copies, gap), None);
+        }
     }
-}
-
-#[test]
-fn loose_hits_a_rounding_apart_are_the_same_hit() {
-    let mut c = signal(&[]);
-    c.add(1000.0, kick(), 70, 0.0);
-    let source = c.selected.primary().unwrap().clone();
-    c.add(1000.0 + STEP + 1e-9, kick(), 70, 0.0);
-    c.selected.replace([source]);
-    assert_eq!(c.repeat_with_report(1, 1).unwrap().counts, Some(RepeatCounts { added: 0, hitnormals: 0, skipped: 1 }));
 }

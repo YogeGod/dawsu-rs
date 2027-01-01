@@ -52,64 +52,57 @@ fn merge_from_disk(app: &mut Application) {
 }
 
 #[test]
-fn review406_r4_external_speed_change_cannot_mark_local_cutoffs_saved() {
-    external_change_with_local_cutoff(false);
-}
-
-#[test]
-fn review406_r4_keep_my_edits_keeps_the_local_cutoff_dirty() {
-    external_change_with_local_cutoff(true);
-}
-
-fn external_change_with_local_cutoff(keep: bool) {
+fn a_local_cutoff_stays_unsaved_after_a_change_in_osu_and_after_keep_my_edits() {
     use dawsu_foundation::digest::sha256_hex;
     use dawsu_hitsounding::choke::{Rule, Rules};
-    let scratch = Scratch::new("sync-retain-rule");
-    let bytes = dawsu_test_support::wav16(48_000, 1, &[8192; 24_000]);
-    std::fs::write(scratch.path("open.wav"), &bytes).unwrap();
-    std::fs::write(scratch.path("pedal.wav"), &bytes).unwrap();
-    let map = crate::tests::sample_osu("Hats", &["256,192,1000,1,0,0:0:0:65:open.wav", "256,192,1100,1,0,0:0:0:85:pedal.wav"]);
-    let (mut app, path) = crate::tests::open_text(&scratch, "hat.osu", &map);
-    let triggers = [SampleIdentity::File("pedal.wav".into())].into();
-    let rules = Rules::from([("open.wav".into(), Rule { digest: sha256_hex(&bytes), triggers })]);
-    assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules(rules.clone()));
-    app.refresh_recovery_edit();
-    std::fs::write(&path, map.replace("Mode: 0", "Mode: 0\nSamplesMatchPlaybackRate: 1")).unwrap();
-    if keep {
-        app.doc_session.external_osu_changed = true;
-        let generation = app.document_generation();
-        app.keep_my_edits();
-        crate::tests::until(&mut app, "keep my edits", |a| a.document_generation() != generation);
-    } else {
-        merge_from_disk(&mut app);
-    }
-    assert!(app.samples_match_playback_rate());
-    assert!(app.has_dirty_beatmap(), "local rule marked clean");
-    if !keep {
-        app.command("undo");
-        assert!(app.samples_match_playback_rate() && !app.is_dirty());
-        app.command("redo");
-        assert!(app.has_dirty_beatmap());
-    }
-    let offer = app.write_recovery_copy().unwrap().unwrap();
-    drop(app);
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    app.restore_recovery(&offer.id).unwrap();
-    wait(&mut app);
-    assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
-    assert!(app.samples_match_playback_rate() && app.has_dirty_beatmap());
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    if app.save_review_pending() {
-        app.answer_save_review(true);
+    for keep in [false, true] {
+        let scratch = Scratch::new("sync-retain-rule");
+        let bytes = dawsu_test_support::wav16(48_000, 1, &[8192; 24_000]);
+        std::fs::write(scratch.path("open.wav"), &bytes).unwrap();
+        std::fs::write(scratch.path("pedal.wav"), &bytes).unwrap();
+        let map = crate::tests::sample_osu("Hats", &["256,192,1000,1,0,0:0:0:65:open.wav", "256,192,1100,1,0,0:0:0:85:pedal.wav"]);
+        let (mut app, path) = crate::tests::open_text(&scratch, "hat.osu", &map);
+        let triggers = [SampleIdentity::File("pedal.wav".into())].into();
+        let rules = Rules::from([("open.wav".into(), Rule { digest: sha256_hex(&bytes), triggers })]);
+        assert!(app.doc_session.document.as_mut().unwrap().composer.set_choke_rules(rules.clone()));
+        app.refresh_recovery_edit();
+        std::fs::write(&path, map.replace("Mode: 0", "Mode: 0\nSamplesMatchPlaybackRate: 1")).unwrap();
+        if keep {
+            app.doc_session.external_osu_changed = true;
+            let generation = app.document_generation();
+            app.keep_my_edits();
+            crate::tests::until(&mut app, "keep my edits", |a| a.document_generation() != generation);
+        } else {
+            merge_from_disk(&mut app);
+        }
+        assert!(app.samples_match_playback_rate());
+        assert!(app.has_dirty_beatmap(), "local rule marked clean, keep my edits {keep}");
+        if !keep {
+            app.command("undo");
+            assert!(app.samples_match_playback_rate() && !app.is_dirty());
+            app.command("redo");
+            assert!(app.has_dirty_beatmap());
+        }
+        let offer = app.write_recovery_copy().unwrap().unwrap();
+        drop(app);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.restore_recovery(&offer.id).unwrap();
         wait(&mut app);
+        assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
+        assert!(app.samples_match_playback_rate() && app.has_dirty_beatmap());
+        app.save_with_backups(scratch.path("backups"));
+        wait(&mut app);
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+            wait(&mut app);
+        }
+        assert!(!app.is_dirty(), "{:?}", app.error());
+        drop(app);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        crate::tests::open(&mut app, path);
+        assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
+        assert!(app.samples_match_playback_rate() && !app.is_dirty());
     }
-    assert!(!app.is_dirty(), "{:?}", app.error());
-    drop(app);
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    crate::tests::open(&mut app, path);
-    assert_eq!(app.document().unwrap().composer.hitsounds().choke_rules(), &rules);
-    assert!(app.samples_match_playback_rate() && !app.is_dirty());
 }
 
 #[test]
@@ -137,39 +130,32 @@ fn hit(sound: Hitsound) -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
 }
 
-fn review_conflict(during_review: bool) {
-    let scratch = Scratch::new("review-conflict");
-    let mut app = pending_fixture(&scratch);
-    app.shell.preferences.live_sync_auto_push_edits = false;
-    let target = scratch.path("song.dawsuks");
-    app.keysound.keysound_history.project_path = Some(target.clone());
-    crate::keysound_session::handle(&mut app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
-    if during_review {
-        app.review_save();
+#[test]
+fn a_conflict_with_osu_before_or_during_the_save_review_writes_nothing() {
+    for during_review in [false, true] {
+        let scratch = Scratch::new("review-conflict");
+        let mut app = pending_fixture(&scratch);
+        app.shell.preferences.live_sync_auto_push_edits = false;
+        let target = scratch.path("song.dawsuks");
+        app.keysound.keysound_history.project_path = Some(target.clone());
+        crate::keysound_session::handle(&mut app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
+        if during_review {
+            app.review_save();
+            wait(&mut app);
+            assert!(app.save_review_pending(), "{:?}", app.shell.error);
+        }
+        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
+        assert!(app.edit_disputed());
+        if during_review {
+            app.answer_save_review(true);
+        } else {
+            app.review_save();
+        }
         wait(&mut app);
-        assert!(app.save_review_pending(), "{:?}", app.shell.error);
+        assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
+        assert!(!target.exists() && app.has_dirty_keysounds());
+        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("Pick Take osu! or Keep dawsu!")));
     }
-    app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
-    assert!(app.edit_disputed());
-    if during_review {
-        app.answer_save_review(true);
-    } else {
-        app.review_save();
-    }
-    wait(&mut app);
-    assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
-    assert!(!target.exists() && app.has_dirty_keysounds());
-    assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("Pick Take osu! or Keep dawsu!")));
-}
-
-#[test]
-fn beta21_conflict_before_review() {
-    review_conflict(false);
-}
-
-#[test]
-fn beta21_conflict_during_review() {
-    review_conflict(true);
 }
 
 #[test]
@@ -217,12 +203,16 @@ fn merged_slider(scratch: &Scratch) -> Application {
 }
 
 #[test]
-fn beta21_merge_keeps_tick_until_undo() {
+fn a_merge_from_osu_keeps_the_slider_tick_the_own_circle_and_the_unsaved_sample() {
     let scratch = Scratch::new("merge-tick");
     let mut app = merged_slider(&scratch);
     assert_eq!(app.slider_tick_override_at(2500.), Some((SampleSet::Soft, 3)));
     assert!(app.is_dirty());
     assert_eq!(crate::tick_sounds::tick_changes(app.document().unwrap()).len(), 1);
+    let doc = app.document().unwrap();
+    assert_eq!(doc.owned_hs_circles, [doc.compile_base.hit_objects()[0].line()].into_iter().collect());
+    assert!(doc.pending.get("pending.wav").is_some());
+    assert!(!doc.files.iter().any(|name| name == "pending.wav"));
     app.command("undo");
     assert_eq!(app.slider_tick_override_at(2500.), None);
     assert!(!app.is_dirty());
@@ -246,17 +236,16 @@ fn saved_slider(scratch: &Scratch) -> (std::path::PathBuf, String, Application) 
 }
 
 #[test]
-fn beta21_merge_does_not_replay_already_saved_tick_or_dirty_clean_session() {
+fn a_merge_from_osu_neither_replays_a_saved_tick_nor_loses_a_cleared_one() {
+    // The tick was saved, and osu! saved without it.
     let scratch = Scratch::new("merge-saved-tick");
     let (map, text, mut app) = saved_slider(&scratch);
     std::fs::write(&map, text.replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,2,0:0:0:0:")).unwrap();
     merge_from_disk(&mut app);
     assert!(!app.is_dirty());
     assert_eq!(app.slider_tick_override_at(2500.), None);
-}
 
-#[test]
-fn beta21_merge_keeps_unsaved_clear_of_saved_tick_across_as_written() {
+    // The saved tick was cleared here, and osu! saved with it.
     let scratch = Scratch::new("merge-clear-tick");
     let (map, _, mut app) = saved_slider(&scratch);
     app.set_slider_tick_override(0, 2500., None).unwrap();
@@ -266,23 +255,6 @@ fn beta21_merge_keeps_unsaved_clear_of_saved_tick_across_as_written() {
     merge_from_disk(&mut app);
     assert!(app.is_dirty());
     assert_eq!(app.slider_tick_override_at(2500.), None);
-}
-
-#[test]
-fn beta21_merge_reanchors_owned_circle() {
-    let scratch = Scratch::new("merge-circle");
-    let app = merged_slider(&scratch);
-    let doc = app.document().unwrap();
-    assert_eq!(doc.owned_hs_circles, [doc.compile_base.hit_objects()[0].line()].into_iter().collect());
-}
-
-#[test]
-fn beta21_merge_keeps_pending_out_of_disk_files() {
-    let scratch = Scratch::new("merge-files");
-    let app = merged_slider(&scratch);
-    let doc = app.document().unwrap();
-    assert!(doc.pending.get("pending.wav").is_some());
-    assert!(!doc.files.iter().any(|name| name == "pending.wav"));
 }
 
 #[test]
@@ -324,7 +296,8 @@ fn assert_merge_recovers(app: &mut Application, scratch: &Scratch) -> Applicatio
 }
 
 #[test]
-fn disk_merge_recovers_orphan_and_sound_set_placement_after_deletion() {
+fn unsaved_edits_come_back_after_a_merge_from_osu_and_a_crash() {
+    // A hit whose circle osu! deleted, with a sound set on it.
     let scratch = Scratch::new("live-sync-restore-orphan");
     let mut app = merge_fixture(&scratch, &external_updated_map().replace("256,192,1000,1,0,0:0:0:0:\n", ""));
     app.doc_session.document.as_mut().unwrap().composer.apply("Place set", |hits| {
@@ -336,17 +309,13 @@ fn disk_merge_recovers_orphan_and_sound_set_placement_after_deletion() {
     let placed = hits.moment(hits.placements()[0].moment);
     assert_eq!(placed.time().ms(), 1000.0);
     assert_eq!(placed.place(), dawsu_hitsounding::Place::NoObject);
-}
 
-#[test]
-fn disk_merge_recovers_unsaved_edits_against_new_disk_bytes() {
+    // Right after the merge.
     let scratch = Scratch::new("live-sync-restore-before-save");
     let mut app = merge_fixture(&scratch, &external_updated_map());
     assert_merge_recovers(&mut app, &scratch);
-}
 
-#[test]
-fn disk_merge_recovers_after_save_and_another_edit() {
+    // After a Save and another edit.
     let scratch = Scratch::new("live-sync-restore-after-save");
     let mut app = merge_fixture(&scratch, &external_updated_map());
     app.save();
@@ -505,18 +474,19 @@ fn pending_fixture(scratch: &Scratch) -> Application {
 }
 
 #[test]
-fn pending_confirmed_clap_can_be_removed_in_stable() {
-    let scratch = Scratch::new("pending-ack");
+fn a_new_clap_stays_until_osu_has_it_and_can_be_removed_there_then() {
+    // osu! reports other changes, and the conflict blocks Save.
+    let scratch = Scratch::new("pending-live");
     let mut app = pending_fixture(&scratch);
+    assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(2000, 2, 0)]));
+    assert!(app.plugins.live_sync.auto_push_due.is_some());
+    app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
+    assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Clap)));
+    assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
     app.save();
-    wait(&mut app);
-    app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 8, 0)]);
-    assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 0, 0)]));
-    assert!(app.plugins.live_sync.pending_conflicts.is_empty());
-}
+    assert!(!app.is_busy());
 
-#[test]
-fn pending_clap_survives_stale_disk_save() {
+    // osu! saves its older version over it.
     let scratch = Scratch::new("pending-clap");
     let mut app = pending_fixture(&scratch);
     app.save();
@@ -528,19 +498,15 @@ fn pending_clap_survives_stale_disk_save() {
     assert!(hits.moments().iter().any(|m| m.time().ms() == 1000. && m.has_hit(&hit(Hitsound::Clap))));
     assert!(hits.moments().iter().any(|m| m.time().ms() == 2000. && m.has_hit(&hit(Hitsound::Whistle))));
     assert!(app.is_dirty());
-}
 
-#[test]
-fn pending_clap_survives_live_changes_and_conflicts_block_save() {
-    let scratch = Scratch::new("pending-live");
+    // osu! has the clap, and then removes it.
+    let scratch = Scratch::new("pending-ack");
     let mut app = pending_fixture(&scratch);
-    assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(2000, 2, 0)]));
-    assert!(app.plugins.live_sync.auto_push_due.is_some());
-    app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, 0)]);
-    assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Clap)));
-    assert_eq!(app.plugins.live_sync.pending_conflicts.len(), 1);
     app.save();
-    assert!(!app.is_busy());
+    wait(&mut app);
+    app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 8, 0)]);
+    assert!(app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 0, 0)]));
+    assert!(app.plugins.live_sync.pending_conflicts.is_empty());
 }
 
 /// [`pending_fixture`] after a Save, and the question about its first circle: osu! saved `circle` there.
@@ -570,7 +536,7 @@ fn first_hit_saved_after_take_osu(app: &mut Application) -> MomentHitsSnapshot {
 }
 
 #[test]
-fn a_report_from_osu_changes_only_the_open_question() {
+fn a_report_from_osu_changes_only_the_open_question_and_starts_from_what_osu_saved() {
     let scratch = Scratch::new("question-first");
     let mut app = question_from_disk(&scratch, "256,192,1000,1,8,2:0:0:35:");
     let ours = first_hit(&app);
@@ -584,10 +550,8 @@ fn a_report_from_osu_changes_only_the_open_question() {
     let hits = [(drum(Hitsound::Normal), 35), (drum(Hitsound::Clap), 35)].into();
     assert_eq!(first_hit(&app), MomentHitsSnapshot { default_volume: 35, hits });
     assert_eq!(saved, first_hit(&app));
-}
 
-#[test]
-fn a_report_from_osu_starts_from_what_osu_saved() {
+    // osu! saved a file of its own on the circle.
     let scratch = Scratch::new("question-file");
     let mut app = question_from_disk(&scratch, "256,192,1000,1,0,0:0:5:85:kick-layer.wav");
     // The file plays instead of the hitnormal. The whistle gets the volume and the number of the circle.

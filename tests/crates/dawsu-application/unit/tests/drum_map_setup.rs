@@ -92,26 +92,6 @@ fn new_copy_edit_remove_and_reopen_persist_custom_drum_maps() {
 }
 
 #[test]
-fn editing_a_builtin_preset_persists_across_reopen_without_mutating_builtin() {
-    let (scratch, map, mut app) = open_drum_fixture("drum-setup-builtin-edit");
-    let mut drums = DrumView::for_editor();
-    drums.sync_on_document_open(&mut app);
-    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
-    assert!(app.saved_drum_map().0.is_some(), "LoadBuiltin persists per-diff so sibling switches never clobber it");
-
-    // Reorder row 0 -> 1 on the built-in kit: must promote to per-diff and persist.
-    let first_before = drums.build_view(&app, true).unwrap().drum_view.rows[0].name.clone();
-    let second_before = drums.build_view(&app, true).unwrap().drum_view.rows[1].name.clone();
-    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
-    assert!(app.saved_drum_map().0.is_some());
-
-    let (reopened, fresh) = reopen_drums(&scratch, &map);
-    let restored = fresh.build_view(&reopened, true).unwrap().drum_view;
-    assert_eq!(restored.rows[0].name, second_before);
-    assert_eq!(restored.rows[1].name, first_before);
-}
-
-#[test]
 fn library_skips_corrupt_files_and_exports_atomically() {
     let (scratch, map, mut app) = open_drum_fixture("drum-setup-corrupt");
     let lib_dir = scratch.path("data").join("drum-maps");
@@ -158,12 +138,14 @@ fn editing_builtin_row_does_not_bleed_into_sibling_difficulty() {
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
+    assert!(app.saved_drum_map().0.is_some(), "LoadBuiltin persists per-diff so sibling switches never clobber it");
     let before = drums.build_view(&app, true).unwrap().drum_view.rows;
     let first_name = before[0].name.clone();
     let second_name = before[1].name.clone();
 
     // Edit Hard's built-in kit; this must promote Hard to per_diff without mutating mapsets.
     drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
+    assert!(app.saved_drum_map().0.is_some());
 
     // Switch to sibling Insane difficulty: Hard's drum map must never bleed into Insane.
     open(&mut app, insane);
@@ -176,11 +158,16 @@ fn editing_builtin_row_does_not_bleed_into_sibling_difficulty() {
     assert_eq!(sibling_rows[0].name, first_name, "sibling diff must not inherit per-diff reorder");
     assert_eq!(sibling_rows[1].name, second_name);
     // Switching back to Hard restores Hard's reordered drum map intact.
-    open(&mut app, hard_path);
+    open(&mut app, hard_path.clone());
     drums.sync_on_document_open(&mut app);
     let hard_rows = drums.build_view(&app, true).unwrap().drum_view.rows;
     assert_eq!(hard_rows[0].name, second_name, "Hard must keep its own reordered drum map after visiting sibling");
     assert_eq!(hard_rows[1].name, first_name);
+
+    let (reopened, fresh) = reopen_drums(&scratch, &hard_path);
+    let restored = fresh.build_view(&reopened, true).unwrap().drum_view;
+    assert_eq!(restored.rows[0].name, second_name, "the new order reopens");
+    assert_eq!(restored.rows[1].name, first_name);
 }
 
 #[test]
@@ -562,62 +549,48 @@ fn saved_kick(name: &str) -> SavedKick {
 }
 
 #[test]
-fn drums_mode_assign_and_save_overwrites_slot_without_duplicating_files() {
-    let SavedKick { _scratch, mut app, folder, map, lane, other, other_bytes, .. } = saved_kick("drum-assign-save-no-dup");
+fn a_replaced_drum_sample_is_written_in_place_by_save_and_not_after_undo() {
+    for undone_first in [false, true] {
+        let SavedKick { _scratch, mut app, folder, map, lane, first, other, other_bytes } = saved_kick("drum-assign-undo-no-write");
+        let save = |app: &mut Application| {
+            app.command("save");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while app.jobs.busy {
+                app.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
 
-    // 2. Assign second sample to the same drum lane and Save -> overwrites `drum-hitnormal.wav` in place!
-    app.replace_lane_sample(&map, &lane, &other).unwrap();
-    assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+        // Assign sample 2 to the same drum lane.
+        app.replace_lane_sample(&map, &lane, &other).unwrap();
+        assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
+        assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
+        if undone_first {
+            // Ctrl+Z releases the pending overwrite, and Save leaves the first sound intact.
+            app.command("undo");
+            assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
+            save(&mut app);
+            assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), first, "undone overwrite must not touch disk");
+            app.command("redo");
+            assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
+        }
+
+        // Save writes the other sound in place and backs up the first into removed-samples.
+        save(&mut app);
+        assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
+        assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
+        let wavs: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        assert_eq!(wavs, vec!["drum-hitnormal.wav"], "must have zero duplicate .wav files in mapset folder");
+        let prev_sha = dawsu_foundation::digest::sha256_hex(&first);
+        let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
+        assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
     }
-    assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
-    let wavs: Vec<String> = std::fs::read_dir(&folder)
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".wav"))
-        .collect();
-    assert_eq!(wavs, vec!["drum-hitnormal.wav"], "must have zero duplicate .wav files in mapset folder");
-}
-
-#[test]
-fn drums_mode_in_place_overwrite_undo_and_save_leaves_disk_untouched() {
-    let SavedKick { _scratch, mut app, folder, map, lane, first, other, other_bytes } = saved_kick("drum-assign-undo-no-write");
-
-    // 2. Assign sample 2 in place, then immediately Ctrl+Z -> releases pending overwrite, Save leaves the first sound intact!
-    app.replace_lane_sample(&map, &lane, &other).unwrap();
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
-    app.command("undo");
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), first, "undone overwrite must not touch disk");
-
-    // 3. Redo + Save -> writes the other sound and backs up the first into removed-samples!
-    app.command("redo");
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
-    let prev_sha = dawsu_foundation::digest::sha256_hex(&first);
-    let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
-    assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
 }
 
 #[test]
@@ -781,16 +754,7 @@ fn two_rows_on_one_lane(name: &str) -> (Scratch, PathBuf, Application, DrumView,
 }
 
 #[test]
-fn muting_two_rows_of_one_lane_mutes_the_lane() {
-    let (_scratch, map, mut app, mut drums, lane) = two_rows_on_one_lane("drum-setup-mute-two-rows");
-    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowsMuted { rows: vec![0, 1], muted: true }).unwrap();
-    assert!(app.is_muted(&lane), "Mute all on both rows mutes their lane");
-    let rows = drums.build_view(&app, true).unwrap().drum_view.rows;
-    assert!(rows[0].muted && rows[1].muted, "both rows show it");
-}
-
-#[test]
-fn a_lane_unmuted_on_its_other_row_still_plays_after_reopening() {
+fn mute_on_two_rows_of_one_lane_is_the_mute_of_that_lane() {
     let (scratch, map, mut app, mut drums, lane) = two_rows_on_one_lane("drum-setup-unmute-other-row");
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::ToggleRowMute { row_index: 0 }).unwrap();
     assert!(app.is_muted(&lane));
@@ -801,4 +765,13 @@ fn a_lane_unmuted_on_its_other_row_still_plays_after_reopening() {
     open(&mut reopened, map);
     DrumView::for_editor().sync_on_document_open(&mut reopened);
     assert!(!reopened.is_muted(&lane), "the lane still plays after the map is opened again");
+
+    // Mute all on both rows mutes their lane.
+    {
+        let (_scratch, map, mut app, mut drums, lane) = two_rows_on_one_lane("drum-setup-mute-two-rows");
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowsMuted { rows: vec![0, 1], muted: true }).unwrap();
+        assert!(app.is_muted(&lane), "Mute all on both rows mutes their lane");
+        let rows = drums.build_view(&app, true).unwrap().drum_view.rows;
+        assert!(rows[0].muted && rows[1].muted, "both rows show it");
+    }
 }

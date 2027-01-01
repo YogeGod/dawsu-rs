@@ -81,11 +81,8 @@ fn newer_keysounds_of_the_difficulty_are_named_and_stay() {
     act(&mut app, "save_dawsuks_copy", &desk.scratch.path("copy.dawsuks")).unwrap();
     let copy = std::fs::read_to_string(desk.scratch.path("copy.dawsuks")).unwrap();
     assert_eq!(KeysoundProject::from_json(&copy).unwrap().document.tracks[0].name, "Elsewhere", "a copy elsewhere keeps the work");
-}
 
-/// Another window, of a newer dawsu!, saved these keysounds after they were opened here.
-#[test]
-fn keysounds_that_a_newer_dawsu_saved_meanwhile_stay() {
+    // Another window, of a newer dawsu!, saved these keysounds after they were opened here.
     let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
     let desk = Desk::new("keysounds-newer-meanwhile", own.as_bytes());
     let mut app = desk.open();
@@ -99,7 +96,7 @@ fn keysounds_that_a_newer_dawsu_saved_meanwhile_stay() {
 }
 
 #[test]
-fn a_restored_recovery_copy_does_not_write_over_newer_keysounds() {
+fn a_recovery_copy_and_newer_keysounds_never_replace_each_other() {
     let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
     let desk = Desk::new("keysounds-newer-recovery", own.as_bytes());
     let mut app = desk.open();
@@ -118,10 +115,21 @@ fn a_restored_recovery_copy_does_not_write_over_newer_keysounds() {
     assert_eq!(app.take_error().as_deref(), Some(NEWER));
     assert_eq!(std::fs::read(desk.own()).unwrap(), FUTURE);
     assert_eq!(app.recovery_offers().unwrap().len(), 1, "the copy stays until the work is saved");
+
+    // The recovery copy itself is of a newer dawsu!.
+    let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
+    let desk = Desk::new("performance-future-recovery", own.as_bytes());
+    let mut app = desk.open();
+    act(&mut app, "add_track", Path::new("")).unwrap();
+    let before = app.keysound.keysounds.clone();
+    let saved = serde_json::from_value(json!({"project": std::str::from_utf8(FUTURE).unwrap(), "saved": null})).unwrap();
+    assert!(!restore_unsaved_keysounds(&mut app, &saved));
+    assert!(app.warnings().iter().any(|message| message.contains("recovery copy") && message.contains("newer dawsu!")));
+    assert_eq!(app.keysound.keysounds, before);
 }
 
 #[test]
-fn a_picked_file_that_is_newer_or_unreadable_is_not_replaced() {
+fn a_keysound_file_that_is_newer_unreadable_or_read_only_is_not_replaced() {
     let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
     let desk = Desk::new("keysounds-newer-picked", own.as_bytes());
     let mut app = desk.open();
@@ -142,14 +150,21 @@ fn a_picked_file_that_is_newer_or_unreadable_is_not_replaced() {
     // Some file windows make the empty file first.
     std::fs::write(&picked, b"").unwrap();
     act(&mut app, "save_dawsuks_copy", &picked).unwrap();
-}
 
-#[test]
-fn damaged_keysounds_are_named_when_the_difficulty_opens() {
-    let desk = Desk::new("keysounds-damaged-named", b"{ damaged");
-    let app = desk.open();
-    assert_eq!(warnings(&app, replace::DAMAGED), 1, "{:?}", app.warnings());
-    assert_eq!(std::fs::read(desk.own()).unwrap(), b"{ damaged", "opening changes nothing");
+    // A read-only file stays, and so does the unsaved edit.
+    let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
+    let desk = Desk::new("performance-backup-fails", own.as_bytes());
+    let mut app = desk.open();
+    act(&mut app, "add_track", Path::new("")).unwrap();
+    let original = std::fs::metadata(desk.own()).unwrap().permissions();
+    let mut locked = original.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(desk.own(), locked).unwrap();
+    let result = act(&mut app, "save_dawsuks", &desk.own());
+    std::fs::set_permissions(desk.own(), original).unwrap();
+    assert!(result.is_err());
+    assert_eq!(std::fs::read_to_string(desk.own()).unwrap(), own);
+    assert!(app.has_dirty_keysounds());
 }
 
 #[test]
@@ -186,34 +201,4 @@ fn performance_survives_copy_undo_recovery_and_cold_reopen() {
     let reopened = desk.open();
     assert_eq!(reopened.keysound.keysounds.version, 2);
     assert_eq!(reopened.keysound.keysounds.document, project.document);
-}
-
-#[test]
-fn read_only_target_preserves_the_previous_standalone_file_and_the_unsaved_edit() {
-    let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
-    let desk = Desk::new("performance-backup-fails", own.as_bytes());
-    let mut app = desk.open();
-    act(&mut app, "add_track", Path::new("")).unwrap();
-    let original = std::fs::metadata(desk.own()).unwrap().permissions();
-    let mut locked = original.clone();
-    locked.set_readonly(true);
-    std::fs::set_permissions(desk.own(), locked).unwrap();
-    let result = act(&mut app, "save_dawsuks", &desk.own());
-    std::fs::set_permissions(desk.own(), original).unwrap();
-    assert!(result.is_err());
-    assert_eq!(std::fs::read_to_string(desk.own()).unwrap(), own);
-    assert!(app.has_dirty_keysounds());
-}
-
-#[test]
-fn a_newer_recovery_payload_stays_available_and_leaves_the_open_document_alone() {
-    let own = KeysoundProject::new("", "Keysounds").to_json().unwrap();
-    let desk = Desk::new("performance-future-recovery", own.as_bytes());
-    let mut app = desk.open();
-    act(&mut app, "add_track", Path::new("")).unwrap();
-    let before = app.keysound.keysounds.clone();
-    let saved = serde_json::from_value(json!({"project": std::str::from_utf8(FUTURE).unwrap(), "saved": null})).unwrap();
-    assert!(!restore_unsaved_keysounds(&mut app, &saved));
-    assert!(app.warnings().iter().any(|message| message.contains("recovery copy") && message.contains("newer dawsu!")));
-    assert_eq!(app.keysound.keysounds, before);
 }

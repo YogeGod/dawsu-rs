@@ -188,6 +188,15 @@ pub fn ranked_copy(scratch: &Scratch) -> PathBuf {
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// dawsu!'s data folder for a test whose mapset is the scratch folder itself: beside it, as in use.
+/// Inside it, the folder watch takes dawsu!'s own stored samples for new sounds of the map. It goes
+/// away with the scratch folder.
+pub fn data_beside(mapset: &Path) -> PathBuf {
+    let mut name = mapset.file_name().expect("a scratch folder").to_owned();
+    name.push("-data");
+    mapset.with_file_name(name)
+}
+
 /// A fresh folder for one test in the system's temporary folder, removed when dropped.
 /// Tests run in parallel, so every scratch folder is unique.
 pub struct Scratch(PathBuf);
@@ -196,6 +205,7 @@ impl Scratch {
     pub fn new(name: &str) -> Scratch {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let dir = std::env::temp_dir().join(format!("dawsu-test-{name}-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(data_beside(&dir));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch folder");
         // The folder's real spelling: the temporary folder may be a short name (`RUNNER~1` on a
@@ -216,6 +226,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
+        let _ = fs::remove_dir_all(data_beside(&self.0));
         let _ = fs::remove_dir_all(&self.0);
     }
 }

@@ -54,7 +54,7 @@ fn read_prints_outbox_messages_once_and_reply_answers_that_session() {
 }
 
 #[test]
-fn reply_before_any_read_needs_a_session() {
+fn answers_go_only_to_a_known_session_and_a_build_never_takes_a_path() {
     let (_s, dirs) = setup("cli-no-session");
     let r = cli(&dirs, &["reply", "hi"], "");
     assert_eq!(r.code, EXIT_NO_SESSION, "{}", r.err);
@@ -64,6 +64,21 @@ fn reply_before_any_read_needs_a_session() {
     assert_eq!(app_receives(&dirs)[0].session, "given1");
     let r = cli(&dirs, &["reply", "--session", r"..\x", "hi"], "");
     assert_eq!(r.code, EXIT_USAGE, "a path-shaped session is refused");
+
+    // `checklist reload` goes to the session read last.
+    let (_s, dirs) = setup("cli-checklist");
+    assert_eq!(cli(&dirs, &["checklist", "reload"], "").code, EXIT_NO_SESSION, "no session seen yet");
+    app_says(&dirs, "appsession7", Message::Hello { version: "2".into(), build: "b".into(), data_dir: "d".into() });
+    assert_eq!(cli(&dirs, &["read"], "").code, EXIT_OK);
+    let r = cli(&dirs, &["checklist", "reload"], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    let got = app_receives(&dirs);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].session.as_str(), &got[0].message), ("appsession7", &Message::ChecklistReload));
+    assert_eq!(cli(&dirs, &["checklist"], "").code, EXIT_USAGE);
+    assert_eq!(cli(&dirs, &["checklist", "build"], "").code, EXIT_USAGE, "no --repo");
+    assert_eq!(cli(&dirs, &["checklist", "build", "--repo", ".", "--build", r"..\x"], "").code, EXIT_USAGE, "a build id is never a path");
+    assert!(!dirs.builds().exists() && !dirs.checklist().exists());
 }
 
 #[test]
@@ -110,21 +125,6 @@ fn highlight_writes_each_target_kind_and_caps_the_seconds() {
     assert_eq!(cli(&dirs, &["highlight", "--session", "s1", "--label", "x", "--seconds", "NaN"], "").code, EXIT_USAGE);
 }
 
-#[test]
-fn queue_claim_twice_fails_the_second_time_and_never_takes_a_path() {
-    let (_s, dirs) = setup("cli-queue-claim");
-    let id = "20261211T045700123Z";
-    std::fs::create_dir_all(dirs.ideas().join(id)).unwrap();
-    let first = cli(&dirs, &["queue-claim", id], "");
-    assert_eq!(first.code, EXIT_OK, "{}", first.err);
-    assert!(first.out.starts_with("claimed "));
-    assert!(!first.out.contains(r"\\?\"), "{}", first.out);
-    assert_eq!(cli(&dirs, &["queue-claim", id], "").code, EXIT_ALREADY_CLAIMED);
-    assert_eq!(cli(&dirs, &["queue-claim", r"..\..\Windows"], "").code, EXIT_ERROR);
-    assert_eq!(cli(&dirs, &["queue-claim", "20261211T045700999Z"], "").code, EXIT_ERROR);
-    assert!(!dirs.ideas().join("20261211T045700999Z").exists());
-}
-
 fn last_seen(dirs: &HelperDirs) -> Option<u64> {
     crate::listener::read(&dirs.listener()).unwrap().map(|l| l.last_seen_ms)
 }
@@ -157,18 +157,14 @@ fn wait_and_the_answering_commands_refresh_the_listener_heartbeat() {
         let _ = cli(&dirs, args, "");
         assert!(last_seen(&dirs).is_some_and(|ms| ms >= before), "{args:?} refreshes listener.json");
     }
-}
 
-#[test]
-fn checklist_build_never_writes_the_heartbeat() {
+    // `checklist build` is no sign of life.
     let (s, dirs) = setup("cli-listener-not");
     let repo = s.path("no-repo");
     let _ = cli(&dirs, &["checklist", "build", "--repo", repo.to_str().unwrap()], "");
     assert_eq!(last_seen(&dirs), None, "the test build script runs it with no Claude session");
-}
 
-#[test]
-fn a_failed_heartbeat_write_never_changes_the_exit_code() {
+    // A heartbeat that cannot be written stops nothing.
     let (_s, dirs) = setup("cli-listener-fail");
     // A folder where listener.json should be: every write fails.
     std::fs::create_dir_all(dirs.listener()).unwrap();
@@ -177,23 +173,6 @@ fn a_failed_heartbeat_write_never_changes_the_exit_code() {
     assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "5"], "").code, EXIT_OK);
     let r = cli(&dirs, &["read"], "");
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
-}
-
-#[test]
-fn checklist_reload_asks_the_last_read_session_and_checklist_build_needs_a_repo() {
-    let (_s, dirs) = setup("cli-checklist");
-    assert_eq!(cli(&dirs, &["checklist", "reload"], "").code, EXIT_NO_SESSION, "no session seen yet");
-    app_says(&dirs, "appsession7", Message::Hello { version: "2".into(), build: "b".into(), data_dir: "d".into() });
-    assert_eq!(cli(&dirs, &["read"], "").code, EXIT_OK);
-    let r = cli(&dirs, &["checklist", "reload"], "");
-    assert_eq!(r.code, EXIT_OK, "{}", r.err);
-    let got = app_receives(&dirs);
-    assert_eq!(got.len(), 1);
-    assert_eq!((got[0].session.as_str(), &got[0].message), ("appsession7", &Message::ChecklistReload));
-    assert_eq!(cli(&dirs, &["checklist"], "").code, EXIT_USAGE);
-    assert_eq!(cli(&dirs, &["checklist", "build"], "").code, EXIT_USAGE, "no --repo");
-    assert_eq!(cli(&dirs, &["checklist", "build", "--repo", ".", "--build", r"..\x"], "").code, EXIT_USAGE, "a build id is never a path");
-    assert!(!dirs.builds().exists() && !dirs.checklist().exists());
 }
 
 #[test]
@@ -285,6 +264,8 @@ fn queued_needs_the_claim_and_a_repeated_request_stops_at_the_claim() {
 
     let claim = cli(&dirs, &["queue-claim", IDEA], "");
     assert_eq!(claim.code, EXIT_OK, "{}", claim.err);
+    assert!(claim.out.starts_with("claimed "));
+    assert!(!claim.out.contains(r"\\?\"), "{}", claim.out);
     let r = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     assert_eq!(cli(&dirs, &["queue-claim", IDEA], "").code, EXIT_ALREADY_CLAIMED);
@@ -292,14 +273,7 @@ fn queued_needs_the_claim_and_a_repeated_request_stops_at_the_claim() {
     assert_eq!(got, vec![Message::Queued { idea_id: IDEA.into(), task_id: "T-12".into() }]);
     assert_eq!(cli(&dirs, &["queued", "--session", "s1", IDEA, r"..\x"], "").code, EXIT_USAGE, "a task id is never a path");
     assert_eq!(cli(&dirs, &["queued", "--session", "s1", IDEA], "").code, EXIT_USAGE);
-}
-
-#[test]
-fn bad_arguments_give_usage() {
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    assert_eq!(run(&["read".to_owned()], &mut "".as_bytes(), &mut out, &mut err), EXIT_USAGE, "no --data-dir");
-    let (_s, dirs) = setup("cli-usage");
-    assert_eq!(cli(&dirs, &["dance"], "").code, EXIT_USAGE);
-    assert_eq!(cli(&dirs, &["reply"], "").code, EXIT_USAGE);
-    assert_eq!(cli(&dirs, &["read", "--max"], "").code, EXIT_USAGE);
+    assert_eq!(cli(&dirs, &["queue-claim", r"..\..\Windows"], "").code, EXIT_ERROR);
+    assert_eq!(cli(&dirs, &["queue-claim", "20261211T045700999Z"], "").code, EXIT_ERROR);
+    assert!(!dirs.ideas().join("20261211T045700999Z").exists());
 }

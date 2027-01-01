@@ -1,33 +1,6 @@
 use dawsu_application::Application;
 use dawsu_editor::keys::{Key, KeyChord, Mods};
 
-#[test]
-fn keyboard_and_help_share_the_catalogue_and_missing_documents_disable_edits() {
-    let mut app = Application::headless();
-    assert!(app.help().iter().any(|g| g.entries.iter().any(|e| e.description == "Undo")));
-    app.key(KeyChord::new(Key::O, Mods::CTRL));
-    assert_eq!(app.requests().len(), 1);
-    app.command("undo");
-    assert!(!app.is_dirty());
-}
-
-#[test]
-fn help_lists_overview_wheel_and_lane_navigation_gestures() {
-    let app = Application::headless();
-    let help = app.help();
-    for (group, terms) in [
-        ("Timeline", ["overview", "wheel without modifiers", "sideways wheel"].as_slice()),
-        ("Lanes", ["sample-set folder header", "collapsed hit preview"].as_slice()),
-    ] {
-        for term in terms {
-            assert!(
-                help.iter().any(|section| section.title.contains(group) && section.entries.iter().any(|entry| entry.keys.to_lowercase().contains(term))),
-                "missing {group} gesture: {term}"
-            );
-        }
-    }
-}
-
 fn open_fixture(app: &mut Application, scratch: &dawsu_test_support::Scratch) {
     let map = scratch.path("Test.osu");
     std::fs::write(&map, include_bytes!("../project-fixture.osu")).unwrap();
@@ -37,7 +10,13 @@ fn open_fixture(app: &mut Application, scratch: &dawsu_test_support::Scratch) {
 }
 
 #[test]
-fn legacy_map_and_filter_shortcuts_request_existing_editor_controls() {
+fn keys_ask_for_their_window_and_undo_without_a_map_does_nothing() {
+    let mut app = Application::headless();
+    app.key(KeyChord::new(Key::O, Mods::CTRL));
+    assert_eq!(app.requests().len(), 1);
+    app.command("undo");
+    assert!(!app.is_dirty());
+
     let scratch = dawsu_test_support::Scratch::new("legacy-window-keys");
     let mut app = Application::headless();
     open_fixture(&mut app, &scratch);

@@ -9,17 +9,6 @@ fn enter_input() -> egui::RawInput {
 }
 
 #[test]
-fn generate_dialog_closes_when_document_missing() {
-    let scratch = dawsu_test_support::Scratch::new("generate-dialog-stale");
-    let mut app = Application::with_data_root(scratch.path("data"));
-    let ctx = egui::Context::default();
-    let mut dialog = GenerateDialog { open: true, source: PathBuf::from("a [Insane].osu") };
-    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| dialog.show(ui.ctx(), &mut app));
-    out.textures_delta.clear();
-    assert!(!dialog.open);
-}
-
-#[test]
 fn output_review_modal_wraps_long_paths_without_overflowing_frame() {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
@@ -80,13 +69,12 @@ fn the_review_sections_read_as_tauri_s() {
     let warning = "hot-cymbal.wav reaches +0.5 dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.";
     assert_eq!(review_sample_warnings(&json!({ "sampleWarnings": [warning] })), vec![warning.to_string()]);
     assert!(review_sample_warnings(&json!({})).is_empty());
-}
-
-#[test]
-fn a_warning_about_a_new_mix_shows_once() {
-    let warning = "hot-cymbal.wav reaches +0.5 dBTP";
-    let review = json!({ "details": ["Copy from Hard", warning], "sampleWarnings": [warning] });
-    assert_eq!(review_mix_sections(&review).2, ["Copy from Hard"], "the warning has its own line already");
+    // A warning about a new mix shows once.
+    {
+        let warning = "hot-cymbal.wav reaches +0.5 dBTP";
+        let review = json!({ "details": ["Copy from Hard", warning], "sampleWarnings": [warning] });
+        assert_eq!(review_mix_sections(&review).2, ["Copy from Hard"], "the warning has its own line already");
+    }
 }
 
 #[test]
@@ -113,6 +101,16 @@ fn generate_dialog_enter_is_consumed_and_does_not_auto_confirm_output_review() {
     assert!(!dlg.open, "GenerateDialog should submit on Enter");
     assert!(!enter_remaining, "Key::Enter must be consumed so same-frame prompts::show cannot auto-confirm");
     assert_eq!(app.error(), Some("Check me"), "same-frame prompts::show must not auto-confirm from GenerateDialog's Enter");
+    // Without an open map the dialog closes.
+    {
+        let scratch = dawsu_test_support::Scratch::new("generate-dialog-stale");
+        let mut app = Application::with_data_root(scratch.path("data"));
+        let ctx = egui::Context::default();
+        let mut dialog = GenerateDialog { open: true, source: PathBuf::from("a [Insane].osu") };
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| dialog.show(ui.ctx(), &mut app));
+        out.textures_delta.clear();
+        assert!(!dialog.open);
+    }
 }
 
 /// Map › Generate hitsound difficulty on a ranked-style difficulty (R-HSDIFF-NO-MIXES).
@@ -137,7 +135,7 @@ mod generate_menu_copies_the_source {
     }
 
     #[test]
-    fn generate_writes_only_the_hitsounds_diff_and_opens_it() {
+    fn generate_writes_only_the_hitsounds_diff_and_never_from_unsaved_edits() {
         let scratch = dawsu_test_support::Scratch::new("native-generate-no-mixes");
         let folder = ranked_copy(&scratch);
         let source = folder.join(RANKED_SOURCE);
@@ -159,23 +157,22 @@ mod generate_menu_copies_the_source {
         assert_eq!(std::fs::read(&source).unwrap(), source_bytes, "the source stays byte-identical");
         let opened = app.document().map(|d| d.path.file_name().unwrap().to_string_lossy().into_owned());
         assert_eq!(opened.as_deref(), Some("Artist - Song (Mapper) [Hitsounds].osu"), "the new difficulty opens");
-    }
+        // Unsaved edits ask to save first.
+        {
+            let scratch = dawsu_test_support::Scratch::new("native-generate-unsaved");
+            let folder = ranked_copy(&scratch);
+            let mut app = Application::headless_with_projects(scratch.path("data"));
+            open_without_window(&mut app, folder.join(RANKED_SOURCE));
+            assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
 
-    #[test]
-    fn unsaved_edits_ask_to_save_first() {
-        let scratch = dawsu_test_support::Scratch::new("native-generate-unsaved");
-        let folder = ranked_copy(&scratch);
-        let mut app = Application::headless_with_projects(scratch.path("data"));
-        open_without_window(&mut app, folder.join(RANKED_SOURCE));
-        assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
+            let mut dialog = GenerateDialog::default();
+            dialog.open(&app);
+            press_enter(&mut dialog, &mut app);
+            settle_without_window(&mut app);
 
-        let mut dialog = GenerateDialog::default();
-        dialog.open(&app);
-        press_enter(&mut dialog, &mut app);
-        settle_without_window(&mut app);
-
-        assert!(dialog.open, "the dialog stays open to Generate after the save");
-        assert!(!names(&folder).iter().any(|n| n.contains("[Hitsounds]")), "nothing is generated from unsaved edits");
+            assert!(dialog.open, "the dialog stays open to Generate after the save");
+            assert!(!names(&folder).iter().any(|n| n.contains("[Hitsounds]")), "nothing is generated from unsaved edits");
+        }
     }
 }
 

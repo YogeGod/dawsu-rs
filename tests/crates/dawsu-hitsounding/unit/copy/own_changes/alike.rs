@@ -12,21 +12,17 @@ fn stream(offset: i64) -> impl Iterator<Item = (i64, i64)> {
 }
 
 #[test]
-fn the_same_objects_are_alike_after_a_new_offset() {
+fn a_difficulty_is_known_again_after_a_new_offset_and_never_taken_for_another() {
     let old = map(stream(0));
     assert_eq!(alike(&old, &old), 40);
     assert_eq!(alike(&old, &map(stream(12))), 40);
     assert_eq!(alike(&old, &map(stream(0).map(|(time, x)| if time < 2000 { (time, 450) } else { (time, x) }))), 36);
     assert_eq!(alike(&old, &map(std::iter::empty())), 0);
-}
 
-#[test]
-fn one_rhythm_at_other_places_is_another_difficulty() {
+    // One rhythm at other places is another difficulty.
     assert_eq!(alike(&map(stream(0)), &map(stream(0).map(|(time, x)| (time, x + 60)))), 0);
-}
 
-#[test]
-fn hitsound_circles_need_the_same_times() {
+    // Hitsound circles all sit in the centre, so their times decide.
     let centered = |every: i64| map((0..40).map(move |n| (1000 + every * n, 256)));
     assert_eq!(alike(&centered(250), &centered(250)), 40);
     let other = alike(&centered(250), &centered(333));

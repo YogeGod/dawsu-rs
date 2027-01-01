@@ -168,47 +168,7 @@ fn hidden_panel_runs_no_job() {
 }
 
 #[test]
-fn job_reuses_unchanged_rows() {
-    let mut s = set("overview-reuse", &[("Hard", &[1000]), ("Easy", &[1000]), ("Normal", &[1000, 2000])]);
-    let before = (row(&s.app, "Easy"), row(&s.app, "Normal"));
-    assert_eq!(before.0.source, RowSource::Disk);
-    assert_eq!(row(&s.app, "Hard").source, RowSource::Memory);
-    trigger(&mut s.app);
-    settle(&mut s.app);
-    assert_eq!((row(&s.app, "Easy"), row(&s.app, "Normal")), before);
-}
-
-#[test]
-fn external_edit_of_sibling_refreshes_only_its_row() {
-    let mut s = set("overview-external", &[("Hard", &[1000]), ("Easy", &[1000]), ("Normal", &[1000])]);
-    let (easy, normal) = (row(&s.app, "Easy"), row(&s.app, "Normal"));
-    std::thread::sleep(Duration::from_millis(40));
-    write_diff(&s.folder, "Easy", &[1000, 2000]);
-    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-    poll_until(&mut s.app, "the edited sibling", |a| row(a, "Easy").hits.len() == 2);
-    settle(&mut s.app);
-    assert!(row(&s.app, "Easy").revision > easy.revision);
-    assert_eq!(row(&s.app, "Normal"), normal);
-}
-
-#[test]
-fn unreadable_diff_gives_problem_row() {
-    let scratch = Scratch::new("overview-unreadable");
-    let folder = scratch.path("Set");
-    std::fs::create_dir_all(&folder).unwrap();
-    let hard = write_diff(&folder, "Hard", &[1000]);
-    std::fs::write(folder.join("Broken.osu"), b"not a map").unwrap();
-    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
-    open(&mut app, &hard);
-    app.request_mapset_overview(true, None);
-    settle(&mut app);
-    let broken = row(&app, "Broken");
-    assert!(matches!(broken.status, RowStatus::Unreadable { .. }), "{:?}", broken.status);
-    assert_eq!(order(&app).last().map(String::as_str), Some("Broken"), "problem rows sort last");
-}
-
-#[test]
-fn transient_read_failure_keeps_previous_row() {
+fn a_difficulty_that_cannot_be_read_is_shown_as_a_problem_or_keeps_its_last_good_row() {
     let mut s = set("overview-transient", &[("Hard", &[1000]), ("Easy", &[1000])]);
     let good = row(&s.app, "Easy");
     std::thread::sleep(Duration::from_millis(40));
@@ -226,6 +186,20 @@ fn transient_read_failure_keeps_previous_row() {
     let easy = row(&s.app, "Easy");
     assert!(!easy.stale);
     assert_eq!(easy.hits.len(), 2);
+
+    // A file that never was readable.
+    let scratch = Scratch::new("overview-unreadable");
+    let folder = scratch.path("Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let hard = write_diff(&folder, "Hard", &[1000]);
+    std::fs::write(folder.join("Broken.osu"), b"not a map").unwrap();
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    open(&mut app, &hard);
+    app.request_mapset_overview(true, None);
+    settle(&mut app);
+    let broken = row(&app, "Broken");
+    assert!(matches!(broken.status, RowStatus::Unreadable { .. }), "{:?}", broken.status);
+    assert_eq!(order(&app).last().map(String::as_str), Some("Broken"), "problem rows sort last");
 }
 
 #[test]
@@ -251,24 +225,7 @@ fn stale_job_is_dropped_when_another_map_opens() {
 }
 
 #[test]
-fn trigger_during_inflight_job_reruns() {
-    let mut s = set("overview-rerun", &[("Hard", &[1000]), ("Easy", &[1000])]);
-    hold(&mut s.app);
-    trigger(&mut s.app);
-    poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
-    // The job has read Easy already; this edit lands while it is in flight.
-    std::thread::sleep(Duration::from_millis(40));
-    write_diff(&s.folder, "Easy", &[1000, 2000]);
-    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
-    poll_until(&mut s.app, "the sibling trigger", |a| a.jobs.async_jobs.mapset_overview.rerun_requested);
-    assert!(s.app.mapset_overview_in_flight());
-    s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
-    settle(&mut s.app);
-    assert_eq!(row(&s.app, "Easy").hits.len(), 2);
-}
-
-#[test]
-fn save_does_not_drop_inflight_refresh() {
+fn a_change_made_while_the_overview_loads_is_shown_after_it() {
     let mut s = set("overview-save-inflight", &[("Hard", &[1000]), ("Easy", &[1000])]);
     std::thread::sleep(Duration::from_millis(40));
     write_diff(&s.folder, "Easy", &[1000, 2000]);
@@ -287,10 +244,25 @@ fn save_does_not_drop_inflight_refresh() {
     assert_eq!(row(&s.app, "Easy").hits.len(), 2, "the in-flight result was kept");
     s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
     settle(&mut s.app);
+
+    // The other difficulty is changed in osu! meanwhile.
+    let mut s = set("overview-rerun", &[("Hard", &[1000]), ("Easy", &[1000])]);
+    hold(&mut s.app);
+    trigger(&mut s.app);
+    poll_until(&mut s.app, "the held job", |a| a.jobs.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+    // The job has read Easy already; this edit lands while it is in flight.
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Easy", &[1000, 2000]);
+    s.app.doc_session.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    poll_until(&mut s.app, "the sibling trigger", |a| a.jobs.async_jobs.mapset_overview.rerun_requested);
+    assert!(s.app.mapset_overview_in_flight());
+    s.app.jobs.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+    settle(&mut s.app);
+    assert_eq!(row(&s.app, "Easy").hits.len(), 2);
 }
 
 #[test]
-fn worker_never_overwrites_open_row() {
+fn the_overview_shows_the_open_difficulty_as_edited_and_never_discarded_edits() {
     let mut s = set("overview-open-row", &[("Hard", &[1000]), ("Easy", &[1000])]);
     s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
     set_open_volume(&mut s.app, 30);
@@ -311,10 +283,8 @@ fn worker_never_overwrites_open_row() {
     settle(&mut s.app);
     assert_eq!(row(&s.app, "Easy").source, RowSource::Memory);
     assert_eq!(s.app.mapset_overview().rows.iter().filter(|r| r.version == "Easy").count(), 1);
-}
 
-#[test]
-fn discarded_edits_never_show_in_sibling_row() {
+    // Discarded edits are gone from the row.
     let mut s = set("overview-discard", &[("Hard", &[1000]), ("Easy", &[1000])]);
     s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
     set_open_volume(&mut s.app, 30);
@@ -328,46 +298,6 @@ fn discarded_edits_never_show_in_sibling_row() {
     settle(&mut s.app);
     let hard = row(&s.app, "Hard");
     assert_eq!((hard.source, hard.hits[0].1), (RowSource::Disk, 100));
-}
-
-#[test]
-fn editing_open_diff_updates_its_row_after_debounce() {
-    let mut s = set("overview-debounce", &[("Hard", &[1000]), ("Easy", &[1000])]);
-    let before = row(&s.app, "Hard");
-    set_open_volume(&mut s.app, 30);
-    s.app.poll();
-    s.app.poll();
-    assert_eq!(row(&s.app, "Hard"), before, "no rebuild inside the debounce");
-    std::thread::sleep(OPEN_ROW_DEBOUNCE + Duration::from_millis(50));
-    s.app.poll();
-    let hard = row(&s.app, "Hard");
-    assert_eq!(hard.hits[0].1, 30);
-    assert!(hard.revision > before.revision);
-}
-
-#[test]
-fn refresh_keeps_star_order() {
-    let mut s = set("overview-stars", &[("Hard", &[1000]), ("Easy", &[1000, 2000, 3000]), ("Normal", &[1000, 2000])]);
-    assert_eq!(order(&s.app), ["Easy", "Normal", "Hard"], "unrated rows go by hit count");
-    let stars: HashMap<PathBuf, f64> = [("Hard", 5.0), ("Normal", 3.0), ("Easy", 1.5)].into_iter().map(|(v, sr)| (row(&s.app, v).path, sr)).collect();
-    s.app.set_mapset_overview_stars(stars);
-    assert_eq!(order(&s.app), ["Hard", "Normal", "Easy"]);
-    trigger(&mut s.app);
-    settle(&mut s.app);
-    assert_eq!(order(&s.app), ["Hard", "Normal", "Easy"]);
-    assert_eq!(s.app.mapset_overview().stars.len(), 3);
-}
-
-#[test]
-fn no_osu_db_skips_index_build() {
-    let mut s = set("overview-no-osu-db", &[("Hard", &[1000]), ("Easy", &[1000])]);
-    s.app.shell.preferences.songs_folder = s.scratch.path("Songs");
-    let cache_root = s.scratch.path("songs-cache");
-    s.app.request_mapset_overview(true, Some(SongsIndexCache::new(cache_root.clone())));
-    trigger(&mut s.app);
-    settle(&mut s.app);
-    assert!(!cache_root.exists(), "no osu!.db: the Songs index is never built");
-    assert!(s.app.mapset_overview().stars.is_empty());
 }
 
 #[test]

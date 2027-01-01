@@ -13,7 +13,8 @@ fn difficulty(setting: &str) -> OsuFile {
 }
 
 #[test]
-fn sample_rate_matching_tracks_only_edits_from_the_original_difficulty() {
+fn the_sample_speed_setting_is_kept_through_edits_and_changes_from_osu_but_not_copied() {
+    // Only a real edit counts.
     for (setting, original) in [("", false), ("SamplesMatchPlaybackRate: 0", false), ("SamplesMatchPlaybackRate: 1", true)] {
         let saved = dec(&difficulty(setting));
         assert_eq!(saved.samples_match_playback_rate(), original);
@@ -27,10 +28,8 @@ fn sample_rate_matching_tracks_only_edits_from_the_original_difficulty() {
         assert_eq!(edited.sample_rate_override(), None);
         assert_eq!(edited, saved);
     }
-}
 
-#[test]
-fn sample_rate_matching_survives_reanchor_without_spreading_to_copy_targets() {
+    // An edit stays after osu! saved the map, and does not go to copy targets.
     let source = difficulty("");
     let mut edited = dec(&source);
     edited.set_samples_match_playback_rate(true);
@@ -41,10 +40,8 @@ fn sample_rate_matching_survives_reanchor_without_spreading_to_copy_targets() {
     assert!(!plan.expected_hitsounds.samples_match_playback_rate());
     assert_eq!(plan.expected_hitsounds.sample_rate_override(), None);
     assert_eq!(plan.file.general("SamplesMatchPlaybackRate"), None);
-}
 
-#[test]
-fn sample_rate_matching_rebases_local_edits_against_incoming_disk_state() {
+    // The edit is compared with what osu! saved.
     let mut hits = dec(&difficulty(""));
     hits.rebase_sample_rate(true, false);
     assert!(!hits.samples_match_playback_rate());

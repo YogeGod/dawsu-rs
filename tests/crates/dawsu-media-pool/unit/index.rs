@@ -8,7 +8,7 @@ fn write_wav(path: &Path, rate: u32, channels: u16, frames: usize) {
 }
 
 #[test]
-fn large_pack_cannot_hide_other_packs_at_the_limit() {
+fn a_library_over_the_limit_says_so_and_still_shows_every_pack() {
     let scratch = dawsu_test_support::Scratch::new("media-pack-share");
     let lib = scratch.path("library");
     for name in ["A/deep/a.wav", "A/deep/b.wav", "A/deep/c.wav", "B/b.wav", "C/kits/c.wav"] {
@@ -21,10 +21,24 @@ fn large_pack_cannot_hide_other_packs_at_the_limit() {
     for path in ["A/deep/a.wav", "A/deep/b.wav", "B/b.wav", "C/kits/c.wav"] {
         assert!(index.entry(path).is_some(), "missing {path}");
     }
+
+    // Exactly at the limit, and one over it.
+    let scratch = dawsu_test_support::Scratch::new("media-pool-cap");
+    let lib = scratch.path("library");
+    std::fs::create_dir_all(lib.join("sub")).unwrap();
+    for name in ["a.wav", "b.wav", "sub/c.wav"] {
+        write_wav(&lib.join(name), 44_100, 1, 100);
+    }
+    let cache = scratch.path("cache");
+    assert!(!MediaPoolIndex::scan_with_cache(&lib, &cache, 3, None).unwrap().truncated(), "exactly the cap: nothing left out");
+    let cut = MediaPoolIndex::scan_with_cache(&lib, &cache, 2, None).unwrap();
+    assert_eq!(cut.len(), 2);
+    assert!(cut.truncated());
+    assert!(!MediaPoolIndex::from_entries(lib, Vec::new()).truncated());
 }
 
 #[test]
-fn folders_without_samples_are_listed_and_need_no_cache_file() {
+fn folders_without_samples_or_with_a_space_in_front_are_found() {
     let scratch = dawsu_test_support::Scratch::new("media-pool-folders");
     let (lib, cache) = (scratch.path("library"), scratch.path("cache"));
     std::fs::create_dir_all(&lib).unwrap();
@@ -39,22 +53,18 @@ fn folders_without_samples_are_listed_and_need_no_cache_file() {
     // Written and read again, as after a restart.
     index.save_to_cache(&cache).unwrap();
     assert_eq!(MediaPoolIndex::scan_with_cache(&lib, &cache, 100, None).unwrap().folders(), index.folders());
-}
 
-#[test]
-fn truncated_says_when_the_cap_left_audio_out() {
-    let scratch = dawsu_test_support::Scratch::new("media-pool-cap");
-    let lib = scratch.path("library");
-    std::fs::create_dir_all(lib.join("sub")).unwrap();
-    for name in ["a.wav", "b.wav", "sub/c.wav"] {
-        write_wav(&lib.join(name), 44_100, 1, 100);
-    }
-    let cache = scratch.path("cache");
-    assert!(!MediaPoolIndex::scan_with_cache(&lib, &cache, 3, None).unwrap().truncated(), "exactly the cap: nothing left out");
-    let cut = MediaPoolIndex::scan_with_cache(&lib, &cache, 2, None).unwrap();
-    assert_eq!(cut.len(), 2);
-    assert!(cut.truncated());
-    assert!(!MediaPoolIndex::from_entries(lib, Vec::new()).truncated());
+    // A name that starts with a space.
+    let scratch = dawsu_test_support::Scratch::new("media-pool-leading-space");
+    let root = scratch.path("library");
+    let spaced = root.join(" Leading Pack");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let wav = spaced.join("kick.wav");
+    std::fs::write(&wav, b"RIFF0000WAVEfmt ").unwrap();
+
+    let resolved = resolve_media_path(&root, " Leading Pack/kick.wav").expect("leading-space folder must resolve");
+    assert_eq!(resolved, wav.canonicalize().unwrap());
+    assert!(resolve_media_path(&root, "   ").is_err(), "whitespace-only path must still be rejected");
 }
 
 #[test]
@@ -179,20 +189,6 @@ fn root_key_cache_reuses_normalized_key_until_invalidated() {
 
     cache.invalidate(&lib);
     assert_eq!(cache.cached_root_key_count(), 0);
-}
-
-#[test]
-fn resolve_media_path_preserves_leading_spaces_in_folder_names() {
-    let scratch = dawsu_test_support::Scratch::new("media-pool-leading-space");
-    let root = scratch.path("library");
-    let spaced = root.join(" Leading Pack");
-    std::fs::create_dir_all(&spaced).unwrap();
-    let wav = spaced.join("kick.wav");
-    std::fs::write(&wav, b"RIFF0000WAVEfmt ").unwrap();
-
-    let resolved = resolve_media_path(&root, " Leading Pack/kick.wav").expect("leading-space folder must resolve");
-    assert_eq!(resolved, wav.canonicalize().unwrap());
-    assert!(resolve_media_path(&root, "   ").is_err(), "whitespace-only path must still be rejected");
 }
 
 #[test]

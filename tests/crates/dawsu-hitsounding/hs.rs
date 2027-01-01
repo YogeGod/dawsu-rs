@@ -69,7 +69,7 @@ fn moments_without_an_object_get_centred_circles_and_other_edits_still_land() {
 }
 
 #[test]
-fn moments_within_one_millisecond_share_a_circle_and_two_volumes_need_a_mix() {
+fn hits_without_an_object_get_one_circle_per_millisecond_at_their_own_time() {
     let file = map(14);
     let mut h = dec(&file);
     let a = h.add_moment(SongTime::from_ms(2999.9), 80);
@@ -77,38 +77,29 @@ fn moments_within_one_millisecond_share_a_circle_and_two_volumes_need_a_mix() {
     let b = h.add_moment(SongTime::from_ms(3000.2), 80);
     h.add_hit(b, hit(Hitsound::Clap));
     let (out, problems, created) = done(compile_hs(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}));
-    assert!(problems.is_empty());
+    assert!(problems.is_empty(), "{problems:?}");
     assert_eq!((created, out.hit_objects().len()), (1, 3), "one circle for both");
 
     h.set_volume(b, 40);
     let (out, problems, _) = done(compile_hs(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}));
     assert!(matches!(problems.as_slice(), [p] if matches!(p.kind, ProblemKind::NeedsSampleMix(_))), "{problems:?}");
     assert_eq!(out.hit_objects().len(), 3, "the circle stays, bare");
-}
 
-#[test]
-fn a_moment_at_an_existing_object_s_time_gets_its_own_circle() {
     let file = map(14);
     let mut h = dec(&file);
     let a = h.add_moment(SongTime::from_ms(1000.0), 80);
     h.add_hit(a, hit(Hitsound::Finish));
     let (out, _, created) = done(compile_hs(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}));
-    assert_eq!((created, out.hit_objects().len()), (1, 3));
-}
+    assert_eq!((created, out.hit_objects().len()), (1, 3), "a hit at the time of an object gets its own circle");
 
-#[test]
-fn early_format_circles_are_written_in_file_time() {
     // Before v5 lazer adds 24 ms; a moment at song time 3024 is written at 3000.
     let file = map(4);
     let mut h = dec(&file);
     let a = h.add_moment(SongTime::from_ms(3024.0), 80);
     h.add_hit(a, hit(Hitsound::Normal));
     let (out, _, _) = done(compile_hs(&file, &h, Placement::OnObjects, &|| false, &mut |_, _| {}));
-    assert!(out.hit_objects().iter().any(|o| o.time() == 3000.0));
-}
+    assert!(out.hit_objects().iter().any(|o| o.time() == 3000.0), "an old file");
 
-#[test]
-fn with_no_moment_to_place_it_is_plain_compile_and_a_stop_stops() {
     let file = map(14);
     let h = dec(&file);
     let (out, problems, created) = done(compile_hs(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}));
