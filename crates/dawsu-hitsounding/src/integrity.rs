@@ -7,7 +7,9 @@
 //! does, and compares, per child object moment the master covers, what each lane plays:
 //! - a plan problem Copy could not render (`compile::problem_is_mixable` false) counts as
 //!   `blocking`: Copy refuses the whole plan while any is left;
-//! - a mixable problem is a `PileUp` (layers Copy would render into a mix), never compared;
+//! - a mixable problem is a `PileUp` (layers Copy would render into a mix), unless the child plays
+//!   just those layers: additions drawn alone, over the silent hitnormal that Export wrote;
+//! - a hitnormal whose file is silent is left out on both sides;
 //! - otherwise sounds the plan plays and the child does not are Missing, the reverse are Extra,
 //!   and the same sounds at other gains are VolumeOnly.
 //!
@@ -19,7 +21,7 @@
 use crate::compile::{Placement, ProblemKind, SaveProblem, problem_is_mixable};
 use crate::copy::{CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, copy_hitsounds};
 use crate::decompile::{Decompiled, decompile};
-use crate::model::{Hitsounds, Moment, Place, legacy_sample};
+use crate::model::{Hitsounds, Moment, MomentId, Place, legacy_sample};
 use crate::rules::{Plays, played_volume, resolve_one};
 use dawsu_foundation::{Hitsound, SampleIdentity, SongTime, Sound};
 use dawsu_osu_format::OsuFile;
@@ -160,7 +162,21 @@ pub fn check(
     options: &CopyOptions,
     cancel: &dyn Fn() -> bool,
 ) -> IntegrityOutcome {
-    let child = match decompile(child_file, folder_files, cancel, &mut |_, _| {}) {
+    check_heard(master, master_file, child_file, folder_files, &HashSet::new(), options, cancel)
+}
+
+/// Same as [`check`] for a caller that knows which files of the folder are `silent`, by name as
+/// `folder_files` lists them: a hitnormal that plays one of them is no difference.
+pub fn check_heard(
+    master: &Hitsounds,
+    master_file: &OsuFile,
+    child_file: &OsuFile,
+    folder_files: &[String],
+    silent: &HashSet<String>,
+    options: &CopyOptions,
+    cancel: &dyn Fn() -> bool,
+) -> IntegrityOutcome {
+    let mut child = match decompile(child_file, folder_files, cancel, &mut |_, _| {}) {
         Decompiled::Done(h) => h,
         Decompiled::UnsupportedMode { mode } => return IntegrityOutcome::UnsupportedMode { mode },
         Decompiled::Cancelled => return IntegrityOutcome::Cancelled,
@@ -168,7 +184,15 @@ pub fn check(
     let targets = std::slice::from_ref(child_file);
     match copy_hitsounds(master, master_file, targets, folder_files, options, cancel, &mut |_, _| {}) {
         CopyOutcome::Targets(outcomes) => match outcomes.into_iter().next() {
-            Some(TargetOutcome::Planned(plan)) => compare(&plan.expected_hitsounds, &plan.moments, &plan.problems, &child, folder_files),
+            Some(TargetOutcome::Planned(mut plan)) => {
+                drop_silent_hitnormals(&mut plan.expected_hitsounds, folder_files, silent);
+                let had_one = drop_silent_hitnormals(&mut child, folder_files, silent);
+                plan.problems.retain(|problem| {
+                    let moments = had_one.iter().map(|&index| &child.moments()[index]);
+                    !moments.filter(|m| m.place() == problem.place && m.time() == problem.time).any(|m| plays_just(m, problem, folder_files, silent))
+                });
+                compare(&plan.expected_hitsounds, &plan.moments, &plan.problems, &child, folder_files)
+            }
             Some(TargetOutcome::UnsupportedMode { mode }) => IntegrityOutcome::UnsupportedMode { mode },
             Some(TargetOutcome::Refused(why)) => IntegrityOutcome::Refused(why),
             None => IntegrityOutcome::Refused("Copy planned no target".into()),
@@ -176,6 +200,39 @@ pub fn check(
         CopyOutcome::InvalidOptions(why) => IntegrityOutcome::Refused(why),
         CopyOutcome::Cancelled => IntegrityOutcome::Cancelled,
     }
+}
+
+fn is_silent_hitnormal(lane: &SampleIdentity, folder_files: &[String], silent: &HashSet<String>) -> bool {
+    matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })
+        && matches!(resolve_one(&legacy_sample(lane), folder_files).plays, Plays::BeatmapFile(name) if silent.contains(&name))
+}
+
+/// Whether `have` plays the layers that `problem` wants mixed, each once and at its volume. The plan's
+/// expected hitsounds cannot tell: where layers need a mix they keep the child's own.
+fn plays_just(have: &Moment, problem: &SaveProblem, folder_files: &[String], silent: &HashSet<String>) -> bool {
+    let ProblemKind::NeedsSampleMix(layers) = &problem.kind else { return false };
+    let own = sounds(have, folder_files);
+    let heard: Vec<_> = layers.iter().filter(|(lane, _)| !is_silent_hitnormal(lane, folder_files, silent)).collect();
+    let keys: HashSet<String> = heard.iter().map(|(lane, _)| plays_key(lane, folder_files)).collect();
+    keys.len() == heard.len()
+        && own.len() == heard.len()
+        && heard.iter().all(|(lane, volume)| own.get(&plays_key(lane, folder_files)).is_some_and(|(_, played)| *played == played_volume(*volume)))
+}
+
+/// Answers with the moments that had one.
+fn drop_silent_hitnormals(hits: &mut Hitsounds, folder_files: &[String], silent: &HashSet<String>) -> Vec<usize> {
+    let mut had_one = Vec::new();
+    if silent.is_empty() {
+        return had_one;
+    }
+    for index in 0..hits.moments().len() {
+        let lanes: Vec<SampleIdentity> = hits.moments()[index].hits().filter(|lane| is_silent_hitnormal(lane, folder_files, silent)).cloned().collect();
+        lanes.iter().for_each(|lane| hits.remove_hit(MomentId(index), lane));
+        if !lanes.is_empty() {
+            had_one.push(index);
+        }
+    }
+    had_one
 }
 
 /// Compares the plan's `expected` hitsounds with the child's own, moment by moment.

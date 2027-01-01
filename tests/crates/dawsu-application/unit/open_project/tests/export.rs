@@ -138,6 +138,42 @@ fn an_export_in_a_project_is_unsaved_work_until_the_next_save() {
     assert_eq!(tree(desk.map.parent().unwrap()), osu);
 }
 
+/// Export in the window ends with the normal Save of the project, also when only the other
+/// difficulties changed.
+#[test]
+fn an_export_in_a_project_is_in_the_project_file_without_a_second_click() {
+    for only_others in [true, false] {
+        let desk = Desk::new("open-project-export-saves");
+        let mut app = desk.project();
+        add_clap(&mut app);
+        if only_others {
+            save(&mut app);
+        }
+        let osu = tree(desk.map.parent().unwrap());
+        let id = check(&mut app, ExportWriteMode::Direct);
+        app.run_export_and_save(id).unwrap();
+        settle(&mut app);
+        assert!(!app.is_dirty() && !unsaved_on_disk(&app), "{}", app.status());
+        assert_eq!(app.status(), "Exported to 1 difficulty. 1 default sound left out. Saved Thrash.dawsuhs.");
+        assert_eq!(tree(desk.map.parent().unwrap()), osu, "the map in osu! is only written by Export to osu!");
+        app.request_open(easy(&app));
+        assert!(!app.has_pending_open(), "opening another difficulty asks nothing");
+        settle(&mut app);
+        assert!(!app.is_dirty());
+        let ours = files(&app.document().unwrap().path);
+        assert_ne!(ours["easy.osu"], MAP.replace("Hard", "Easy").into_bytes());
+        assert_ne!(ours["hard.osu"], MAP.as_bytes());
+        drop(app);
+
+        // The file alone has both difficulties.
+        let mut there = Application::headless_with_projects(desk.scratch.path("other-computer"));
+        there.request_open(desk.target.clone());
+        settle(&mut there);
+        assert!(!there.is_dirty());
+        assert_eq!(files(&there.document().unwrap().path), ours);
+    }
+}
+
 #[test]
 fn a_crash_after_an_export_offers_it_again() {
     let desk = Desk::new("open-project-export-crash");
@@ -233,4 +269,22 @@ fn each_project_has_its_own_hitsound_only_folder() {
     });
     assert_ne!(folders[0], folders[1]);
     assert_eq!(tree(desk.map.parent().unwrap()), osu);
+}
+
+/// With only keysounds unsaved there is one message, the one of the project.
+#[test]
+fn an_export_in_a_project_with_new_keysounds_gives_one_message() {
+    let desk = Desk::new("open-project-export-keysounds");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save(&mut app);
+    crate::keysound_session::handle(&mut app, &serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    let id = check(&mut app, ExportWriteMode::Direct);
+    app.run_export_and_save(id).unwrap();
+    until(&mut app, "the project", |app| {
+        assert!(!app.status().starts_with("Saved Keysound project"), "{}", app.status());
+        !app.is_busy() && !app.saves_after_export()
+    });
+    assert!(app.status().starts_with("Exported to ") && app.status().ends_with(" Saved Thrash.dawsuhs."), "{}", app.status());
+    assert!(!app.is_dirty());
 }

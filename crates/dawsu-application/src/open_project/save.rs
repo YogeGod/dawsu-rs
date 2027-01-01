@@ -234,7 +234,8 @@ impl Application {
             parts.push("Newer edits are still open.".into());
         }
         self.shell.warnings.extend(warnings);
-        self.record_output_save(parts.join(" "));
+        let text = self.told_after_export(parts.join(" "));
+        self.record_output_save(text);
         if let Some(path) = self.shell.pending_open.take() {
             // Edits made while it saved get the question again.
             self.resume_open(path);
@@ -244,7 +245,8 @@ impl Application {
     fn project_not_saved(&mut self, error: &str) {
         let name = self.project_name().unwrap_or_default();
         self.shell.status = format!("{name} was not saved");
-        self.shell.error = Some(format!("{name} was not saved: {error}\nYour work is still here. File > Save project as… saves it under another name."));
+        let text = format!("{name} was not saved: {error}\nYour work is still here. File > Save project as… saves it under another name.");
+        self.shell.error = Some(self.told_after_export(text));
         self.shell.pending_open = None;
         self.bump_view_revision();
     }

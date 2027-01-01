@@ -282,17 +282,25 @@ impl Application {
             self.jobs.busy = true;
         }
         let mut changed = self.save_export.export.poll_cleanup();
-        // The window closed before the report came (`clear`): the status line shows it.
+        // The window closed before the report came (`clear`): the status line shows it. With a Save
+        // after this Export, which would write over that line, the message of both does.
+        let after_save = self.tells_after_save();
         if changed
-            && self.save_export.export.written.is_none()
-            && self.save_export.export.write_error.is_none()
+            && (after_save || self.save_export.export.written.is_none() && self.save_export.export.write_error.is_none())
             && let Some(report) = self.save_export.export.cleanup.take()
         {
-            if let Some(summary) = report.summary() {
-                self.shell.status = summary;
-            }
-            if let Some(error) = report.error {
-                self.shell.error = Some(format!("Export's clean-up stopped: {error}"));
+            if after_save {
+                // One message: an error line beside it would cover it.
+                if let Some(summary) = report.summary() {
+                    self.note_cleanup(&summary);
+                }
+            } else {
+                if let Some(summary) = report.summary() {
+                    self.shell.status = summary;
+                }
+                if let Some(error) = report.error {
+                    self.shell.error = Some(format!("Export's clean-up stopped: {error}"));
+                }
             }
         }
         // An open, close or sweep that started meanwhile holds `busy` for itself.

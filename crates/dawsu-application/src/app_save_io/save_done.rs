@@ -87,7 +87,7 @@ impl Application {
                     }
                 }
                 self.keep_save_warnings(&path, checked_save);
-                let exports = then_export.by_hand && self.export_on_save();
+                let exports = then_export.by_hand && !then_export.after_export && self.export_on_save();
                 let with_save_warnings = |mut error: String| {
                     if let Some(reason) = &keysound_error {
                         error.push_str(&format!("\nKeysound project was not saved: {reason}"));
@@ -214,7 +214,15 @@ impl Application {
                         Some(Err(reason)) => parts.push(format!("Not exported: {reason}")),
                         None => {}
                     }
-                    if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
+                    // A project tells about the Export once its file is written.
+                    if self.save_export.then.is_some() && self.doc_session.project_file.is_none() {
+                        parts.insert(0, format!("Saved [{}].", self.version_name()));
+                        self.told_after_export(parts.join(" "))
+                    } else if parts.is_empty() {
+                        "Saved with backup".into()
+                    } else {
+                        format!("Saved with backup. {}", parts.join(" "))
+                    }
                 };
                 if report.wrote_beatmap {
                     let outcome = match warning {

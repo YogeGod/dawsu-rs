@@ -158,3 +158,35 @@ fn the_five_outcomes_add_up_to_the_hits_of_the_open_difficulty() {
         assert_eq!(counts.no_object, if path == set.target { 2 } else { 0 }, "{path:?} {counts:?}");
     }
 }
+
+/// What else there is to say survives the Save: what the clean-up moved, and an older error.
+#[test]
+fn the_save_after_an_export_writes_over_no_other_message() {
+    for refused in [false, true] {
+        let set = mapset("unsaved-source-messages");
+        let mut app = opened(&set.source);
+        quieter(&mut app);
+        let id = preview(&mut app, options(std::slice::from_ref(&set.target)));
+        app.run_export_and_save(id).unwrap();
+        poll_until(&mut app, "the write", |app| app.export_status().written.is_some());
+        app.cancel_export_preview();
+        let (send, receive) = mpsc::channel();
+        send.send(crate::export_manifest::StaleCleanupReport { moved_to_removed: vec!["old.wav".into()], error: (!refused).then(|| "it broke.".into()) })
+            .unwrap();
+        (app.save_export.export.cleanup_work, app.save_export.export.cleanup_job) = (None, Some(receive));
+        if refused {
+            app.shell.error = Some("An older problem.".into());
+            let text = std::fs::read_to_string(&set.source).unwrap();
+            write_new(&set.source, format!("{text}256,192,9000,1,0,0:0:0:0:\n").as_bytes()).unwrap();
+        }
+        until(&mut app, "the Save", |app| !app.is_busy() && !app.saves_after_export());
+        assert!(app.status().contains("Export archived old.wav to removed-samples."), "{}", app.status());
+        if refused {
+            let error = app.error().unwrap_or_default();
+            assert!(error.contains("An older problem.") && error.contains("is not saved: This difficulty changed on disk"), "{error}");
+        } else {
+            assert!(app.status().ends_with(" Then it stopped: it broke. Saved [Source]."), "{}", app.status());
+            assert_eq!(app.error(), None, "one message, not two");
+        }
+    }
+}

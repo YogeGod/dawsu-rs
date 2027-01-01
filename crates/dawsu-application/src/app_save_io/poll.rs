@@ -121,8 +121,12 @@ impl Application {
                 self.jobs.jobs = None;
                 self.jobs.busy = self.save_export.export.cleaning_up();
                 self.jobs.job_progress = None;
-                self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
-                self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
+                if self.save_export.export.exported.is_some() {
+                    self.export_not_written("The write stopped unexpectedly.");
+                } else {
+                    self.shell.error = Some("The background job stopped unexpectedly. Your open edits are kept.".into());
+                    self.wrote_after_save(Some("The write stopped unexpectedly.".into()));
+                }
                 self.project_open_stopped();
                 self.doc_session.switch = None;
                 self.bump_view_revision();
@@ -584,16 +588,7 @@ impl Application {
                     }
                 }
                 JobResult::Output(result) => match result {
-                    Err(e) => {
-                        self.save_export.export.exported = None;
-                        self.publish_kept_after_failed_write();
-                        self.shell.status = "Output did not complete".into();
-                        if !self.save_export.export.take_write(&Err(e.clone())) {
-                            self.shell.error = Some(e.clone());
-                        }
-                        self.wrote_after_save(Some(e.clone()));
-                        self.look_after_refusal(&e, self.open_folder());
-                    }
+                    Err(e) => self.export_not_written(&e),
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
                         self.save_export.export.take_write(&Ok(count));
@@ -604,7 +599,7 @@ impl Application {
                         self.load_published_clips(&published);
                         let cycle = match self.save_export.export.exported.take() {
                             Some((exported, range)) => {
-                                self.record_output_save(exported.message());
+                                self.exported(exported.message());
                                 range.is_some()
                             }
                             None => {
@@ -644,6 +639,9 @@ impl Application {
                 JobResult::Save { job, result } => {
                     let done = self.finish_save(job, result);
                     self.project_save_wrote(done);
+                    if !done {
+                        self.settle_then();
+                    }
                 }
             }
         }
@@ -651,6 +649,7 @@ impl Application {
         self.poll_osu_watch();
         self.poll_live_sync();
         self.poll_project();
+        self.poll_then();
         // While paused, audition requests below still play immediately. Build
         // the song schedule once at playback start, using the latest edit.
         if self.is_playing() {

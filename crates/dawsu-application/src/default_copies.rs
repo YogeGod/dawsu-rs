@@ -179,6 +179,10 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
     if !plan.mixes.iter().any(is_held) {
         return (Vec::new(), Vec::new());
     }
+    // Generate's own mixes come first, and its receipt lists that many.
+    if let Some((_, count)) = plan.generated.as_mut() {
+        *count -= plan.mixes.iter().take(*count).filter(|mix| is_held(mix)).count();
+    }
     let (held, kept): (Vec<StagedMix>, _) = std::mem::take(&mut plan.mixes).into_iter().partition(is_held);
     plan.mixes = kept;
     let marked: Vec<(String, Mark)> = held.iter().filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?))).collect();

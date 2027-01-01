@@ -20,6 +20,8 @@ pub(crate) struct SaveJob {
 pub(crate) struct ThenExport {
     /// Live Sync saves by itself, and that never exports.
     pub(crate) by_hand: bool,
+    /// The Save after an Export. The other difficulties are written already.
+    pub(crate) after_export: bool,
     /// This Save stopped the export of the Save before it, whose message never came: whether that
     /// Save wrote the difficulty.
     pub(crate) dropped: Option<bool>,

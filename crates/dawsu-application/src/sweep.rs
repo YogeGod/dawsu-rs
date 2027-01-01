@@ -624,10 +624,8 @@ impl Application {
         if let Some(error) = error {
             self.shell.error = Some(error);
         }
-        if let Some(problem) = &problem {
-            self.shell.status = format!("{}. {problem}", self.shell.status.trim_end_matches('.'));
-        } else if let Some(removed) = removed_status(left + removed.len()) {
-            self.shell.status = format!("{}. {removed}", self.shell.status.trim_end_matches('.'));
+        if let Some(note) = problem.or_else(|| removed_status(left + removed.len())) {
+            self.note_cleanup(&note);
         }
         self.bump_view_revision();
         keep

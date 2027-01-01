@@ -98,6 +98,8 @@ impl Application {
     /// Exports `drawn`, the hits a Save just wrote, also when newer edits are open. The message and
     /// everything else that follows a Save wait for it.
     pub(crate) fn start_export_on_save(&mut self, targets: Vec<PathBuf>, drawn: Hitsounds, saved: SavedMap) {
+        // This message tells about the Save and the export.
+        self.told_after_export(String::new());
         let Some(document) = self.doc_session.document.as_ref() else { return };
         let options = document.export_choices().cloned().unwrap_or_default().options(targets);
         let own = OwnChoices { skip_unknown: true, ..OwnChoices::default() };
@@ -261,7 +263,7 @@ impl Application {
     }
 
     /// The open difficulty's name, such as HS.
-    fn version_name(&self) -> String {
+    pub(crate) fn version_name(&self) -> String {
         self.doc_session.document.as_ref().and_then(|document| document.file.value("Metadata", "Version")).unwrap_or_default()
     }
 }

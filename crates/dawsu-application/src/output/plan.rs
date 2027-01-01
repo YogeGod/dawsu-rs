@@ -1,8 +1,9 @@
 //! Generate, new-difficulty, and combined Export planning.
 
 use super::execute::{copy_after, plan_copies};
-use super::left_out::{LeftOutGroups, Sounds, base_moments};
+use super::left_out::{LeftOutGroups, SkippedTarget, Sounds, base_moments};
 use super::{PlannedFile, Silence, Source, VerifyExpectation, WritePlan};
+use crate::refusals::GenerateRefusal;
 use crate::{OutputProblem, SilentHitnormals, generate_receipt, mixes};
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::copy::CopyOptions;
@@ -117,7 +118,7 @@ pub(crate) fn generate_report_for_version(
     cancel: &dyn Fn() -> bool,
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
-) -> Result<WritePlan, String> {
+) -> Result<WritePlan, GenerateRefusal> {
     let name = source.path.file_name().ok_or("Missing source filename")?.to_string_lossy();
     let root = source.path.parent().ok_or("Missing mapset folder")?;
     let file_name = dawsu_hitsounding::generate::file_name_for(&source.file, &name, version);
@@ -138,7 +139,7 @@ pub(crate) fn generate_report_for_version(
     let mut sounds = Sounds::new(source, defaults);
     let (mut file, mut mixes, expected_hitsounds) = loop {
         let outcome = dawsu_hitsounding::generate::generate_without(&source.hits, &source.file, &name, version, &siblings, &left_out.times(), cancel, progress);
-        let GenerateOutcome::Planned { file, problems, expected_hitsounds, .. } = outcome else { return Err(crate::refusals::generate(&outcome)) };
+        let GenerateOutcome::Planned { file, problems, expected_hitsounds, .. } = outcome else { return Err(GenerateRefusal::of(&outcome)) };
         let unfit: Vec<_> = problems.iter().filter(|problem| !mixes::can_render(problem, dawsu_hitsounding::Placement::OnObjects)).cloned().collect();
         let can_mix = unfit.is_empty();
         let staged = if leave_out && !unfit.is_empty() {
@@ -183,7 +184,7 @@ pub(crate) fn generate_report_for_version(
             let diagnostic = OutputProblem::new(problem, &target, &source.path);
             if can_mix { diagnostic.with_message(&error) } else { diagnostic }
         }));
-        return Err(error);
+        return Err(error.into());
     };
     let moments = expected_hitsounds.as_deref().map(|circles| base_moments(source, &file, circles, &left_out)).unwrap_or_default();
     let left_out = left_out.into_problems();
@@ -340,25 +341,27 @@ pub(crate) fn export_prepared(
         let (auto_fix, format, single_format) = (options.auto_fix_staged_mixes, options.mix_format, options.single_format);
         copy_after(source, defaults, copies, already_staged, base_plays, auto_fix, format, single_format, cancel, diagnostics)
     };
-    let copies = match copies {
-        Some(copies) if !options.base => {
-            let plan = stage_copies(copies, Vec::new(), Vec::new(), diagnostics)?;
-            // On a Save the message says in which difficulty the mapper has to choose first.
-            if plan.files.is_empty() && !options.own.skip_unknown {
-                let skipped = plan.skipped.iter().map(|skipped| format!("{}: {}", display_file_name(&skipped.path), skipped.reason));
-                return Err(skipped.collect::<Vec<_>>().join("\n"));
-            }
-            return Ok(plan);
+    let only_copies = |copies, diagnostics: &mut Vec<OutputProblem>| {
+        let plan = stage_copies(copies, Vec::new(), Vec::new(), diagnostics)?;
+        // On a Save the message says in which difficulty the mapper has to choose first.
+        if plan.files.is_empty() && !options.own.skip_unknown {
+            let skipped = plan.skipped.iter().map(|skipped| format!("{}: {}", display_file_name(&skipped.path), skipped.reason));
+            return Err(skipped.collect::<Vec<_>>().join("\n"));
         }
+        Ok(plan)
+    };
+    let copies = match copies {
+        Some(copies) if !options.base => return only_copies(copies, diagnostics),
         copies => copies,
     };
     let hitnormals = copies.as_ref().map(|copies| copies.hitnormals()).unwrap_or_default();
     let selected = options.copy.silent_lanes.as_ref().map(|lanes| prepared.selected(lanes));
+    let version = dawsu_hitsounding::generate::HITSOUNDS_VERSION;
     let silent = SilentHitnormals::asked(options.addition_only_normal, selected.as_ref());
     let others: &[SampleIdentity] = if silent == SilentHitnormals::Off { &[] } else { &hitnormals };
-    let mut base = generate_report_for_version(
+    let base = generate_report_for_version(
         source,
-        dawsu_hitsounding::generate::HITSOUNDS_VERSION,
+        version,
         defaults,
         settings,
         projects,
@@ -370,8 +373,18 @@ pub(crate) fn export_prepared(
         cancel,
         diagnostics,
         &mut |done, total| progress(copy_total + done, copy_total + total),
-    )?;
-    let Some(copies) = copies else { return Ok(base) };
+    );
+    let (mut base, copies) = match (base, copies) {
+        // The [Hitsounds] that is there stays, and the others are exported.
+        (Err(GenerateRefusal::Stays { row, .. }), Some(copies)) => {
+            let mut plan = only_copies(copies, diagnostics)?;
+            let (path, name) = (source.path.with_file_name(format!("{version}.osu")), version.to_owned());
+            plan.skipped.push(SkippedTarget { path, name, reason: row.into(), unknown: false, new_difficulty: true });
+            return Ok(plan);
+        }
+        (base, Some(copies)) => (base?, copies),
+        (base, None) => return Ok(base?),
+    };
     let generated = base.generated.clone().ok_or("Generate must write one difficulty.")?;
     let base_name = generated.0.file_name().map(|name| name.to_string_lossy().to_lowercase());
     if options.targets.iter().any(|target| target.file_name().map(|name| name.to_string_lossy().to_lowercase()) == base_name) {

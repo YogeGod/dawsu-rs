@@ -230,6 +230,7 @@ impl Application {
                 output_silent: None,
                 export: export::Slot::default(),
                 on_save: None,
+                then: None,
                 saves: Default::default(),
                 pending_save_review: None,
                 output_problems: Vec::new(),

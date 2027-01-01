@@ -929,4 +929,49 @@ fn a_hitsounds_difficulty_of_the_mapper_is_never_replaced() {
     assert_eq!(std::fs::read_to_string(&generated).unwrap(), edited);
 }
 
+/// A [Hitsounds] that dawsu! may not replace holds up nobody: its row says why, and the others get
+/// the hits.
+#[test]
+fn a_hitsounds_difficulty_that_has_to_stay_does_not_stop_the_export_to_the_others() {
+    let named = |name: &str| format!("{}100,100,1000,1,0,0:0:0:0:\n", MIXED.replace("VERSION", name));
+    let made = |app: &mut Application, source: &std::path::Path| {
+        run_preview(app, with_base(&[], false));
+        crate::generate_receipt::output_path(app.doc_session.project_root.as_deref().unwrap(), source).unwrap()
+    };
+    for (case, why) in [
+        ("foreign", "[Hitsounds] was not made from this difficulty, so it stays"),
+        ("edited", "[Hitsounds] was changed since dawsu! made it, so it stays"),
+        ("taken", "another file is called [Hitsounds] already, so it stays"),
+    ] {
+        let (scratch, source, target, _) = mixed_mapset(&format!("export-base-stays-{case}"));
+        let mut app = opened(&source);
+        let stays = match case {
+            "edited" => made(&mut app, &source),
+            "foreign" => {
+                let path = made(&mut app, &source);
+                std::fs::remove_dir_all(app.doc_session.project_root.as_ref().unwrap().join("generated")).unwrap();
+                path
+            }
+            _ => scratch.path("theirs.osu"),
+        };
+        std::fs::write(&stays, named("Hitsounds")).unwrap();
+        reopen(&mut app, &source);
+        let before = (std::fs::read(&stays).unwrap(), std::fs::read(&target).unwrap());
+
+        app.request_export_preview(with_base(std::slice::from_ref(&target), false)).unwrap();
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().error, None, "{case}");
+        let preview = app.export_status().preview.unwrap();
+        let skipped = &preview.plan.skipped;
+        assert_eq!(skipped.iter().map(|s| (s.reason.as_str(), s.new_difficulty)).collect::<Vec<_>>(), [(why, true)], "{case}");
+        let id = preview.id;
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert_eq!((app.shell.error.as_deref(), app.export_status().write_error), (None, None), "{case}");
+        assert!(app.status().starts_with("Exported to 1 difficulty.") && app.status().contains("1 difficulty skipped"), "{}", app.status());
+        assert_eq!(std::fs::read(&stays).unwrap(), before.0, "{case}: byte for byte");
+        assert_ne!(std::fs::read(&target).unwrap(), before.1, "{case}: the other difficulty has the hits");
+    }
+}
+
 include!("output_and_cleanup.rs");

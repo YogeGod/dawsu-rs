@@ -462,3 +462,21 @@ fn a_section_in_a_project_goes_to_its_working_copy() {
     assert!(set.app.project_unsaved());
     assert_eq!(folder(&mapset), before, "the map in osu! stays as it is");
 }
+
+/// The Save after an Export of a range writes the whole open difficulty, as Ctrl+S does.
+#[test]
+fn an_export_of_the_cycle_range_saves_the_open_difficulty_too() {
+    let mut set = one("cycle-export-saves", &PLAIN);
+    set.app.doc_session.document.as_mut().unwrap().composer.apply("Change volume", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 40));
+    let options = section(&mut set, MIDDLE);
+    let id = set.preview_with(options);
+    set.plan();
+    set.app.run_export_and_save(id).unwrap();
+    until(&mut set.app, "the export and the Save", |app| !app.is_busy() && !app.saves_after_export());
+    assert_eq!((set.app.error(), set.app.is_dirty()), (None, false));
+    assert!(set.app.status().starts_with("Exported to 1 difficulty.") && set.app.status().contains("Saved [HS]."), "{}", set.app.status());
+    assert_eq!(sounds(&set, 0), ["0", "8", "0"], "only the range changed in the other difficulty");
+    let source = set.app.document().unwrap().path.clone();
+    reopen(&mut set.app, &source);
+    assert_eq!(set.app.document().unwrap().composer.hitsounds().moments()[0].volume(), 40);
+}

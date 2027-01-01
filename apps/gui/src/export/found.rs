@@ -106,7 +106,8 @@ impl Results {
             );
         }
         for skipped in &plan.skipped {
-            rows.insert(skipped.path.clone(), Found { skipped: Some(skipped.reason.clone()), ..Found::default() });
+            let path = if skipped.new_difficulty { super::NEW_DIFFICULTY.into() } else { skipped.path.clone() };
+            rows.insert(path, Found { skipped: Some(skipped.reason.clone()), ..Found::default() });
         }
         *self = Self { preview: Some(preview.id), rows, new_difficulty: plan.generated_file().map(Path::to_path_buf) };
     }

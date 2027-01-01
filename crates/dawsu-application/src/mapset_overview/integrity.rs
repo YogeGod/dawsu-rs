@@ -21,11 +21,14 @@
 
 use super::{DiffSummary, RowStatus};
 use crate::Application;
+use crate::sample_checks::is_blank_wav;
 use crate::sample_watch::file_stamp;
-use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check, import_options};
+use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
+use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check_heard, import_options};
+use dawsu_hitsounding::rules::read_sample_file_name;
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::{OsuFile, list_folder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -164,6 +167,8 @@ struct Master {
 pub(super) struct CacheEntry {
     key: MasterKey,
     stamp: Stamp,
+    /// The silent hitnormal files it was made with.
+    silent: HashSet<String>,
     integrity: RowIntegrity,
 }
 
@@ -267,6 +272,18 @@ fn saved_master(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Mast
     Ok(Some(Master { key, hits, file, folder_files }))
 }
 
+/// The hitnormals of `folder_files` that are files without a sound, as Export writes and knows them.
+#[allow(clippy::disallowed_methods)]
+fn silent_hitnormals(folder: &Path, folder_files: &[String]) -> HashSet<String> {
+    let is_silent = |name: &&String| {
+        let hitnormal = matches!(read_sample_file_name(name), Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+        let path = folder.join(name);
+        // Only such a short file is read.
+        hitnormal && std::fs::metadata(&path).is_ok_and(|file| file.len() < 100) && std::fs::read(&path).is_ok_and(|bytes| is_blank_wav(&bytes))
+    };
+    folder_files.iter().filter(is_silent).cloned().collect()
+}
+
 /// The worker step: checks every child against the master the fresh rows give. `None` when
 /// cancelled, without a master, or when the open document became the master since the job started
 /// (a rerun follows).
@@ -300,6 +317,7 @@ pub(super) fn run_step(input: &StepInput, mut children: Vec<Child>, generation: 
         }
     };
     let cancelled = || cancel.load(Ordering::Relaxed);
+    let silent = path.parent().map(|folder| silent_hitnormals(folder, &master.folder_files)).unwrap_or_default();
     let mut cache = Cache::new();
     let mut results = Vec::with_capacity(children.len());
     let mut timing = IntegrityTiming::default();
@@ -314,7 +332,7 @@ pub(super) fn run_step(input: &StepInput, mut children: Vec<Child>, generation: 
             RowStatus::Ready => {
                 // The stamp is taken before the read: a later write gives a new stamp.
                 let stamp = file_stamp(&child.path);
-                let current = input.cache.get(&child.path).filter(|e| stamp.is_some() && e.stamp == stamp && e.key == master.key);
+                let current = input.cache.get(&child.path).filter(|e| stamp.is_some() && e.stamp == stamp && e.key == master.key && e.silent == silent);
                 let (integrity, cacheable) = match current {
                     Some(entry) => {
                         timing.reused += 1;
@@ -328,13 +346,13 @@ pub(super) fn run_step(input: &StepInput, mut children: Vec<Child>, generation: 
                         if let Some(hook) = input.before_read.lock().unwrap().as_mut() {
                             hook(&child.path);
                         }
-                        let integrity = check_child(master, &child.path, &cancelled)?;
+                        let integrity = check_child(master, &child.path, &silent, &cancelled)?;
                         // A write during the read gives a new stamp: the result may mix both versions.
                         (integrity, file_stamp(&child.path) == stamp)
                     }
                 };
                 if cacheable {
-                    cache.insert(child.path.clone(), CacheEntry { key: master.key.clone(), stamp, integrity: integrity.clone() });
+                    cache.insert(child.path.clone(), CacheEntry { key: master.key.clone(), stamp, silent: silent.clone(), integrity: integrity.clone() });
                 } else {
                     stale_read = true;
                 }
@@ -352,7 +370,7 @@ pub(super) fn run_step(input: &StepInput, mut children: Vec<Child>, generation: 
 }
 
 /// One child read from disk and checked. `None` when cancelled.
-fn check_child(master: &Master, path: &Path, cancelled: &dyn Fn() -> bool) -> Option<RowIntegrity> {
+fn check_child(master: &Master, path: &Path, silent: &HashSet<String>, cancelled: &dyn Fn() -> bool) -> Option<RowIntegrity> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => return Some(RowIntegrity::NotChecked(format!("Could not read this difficulty: {e}"))),
@@ -361,7 +379,7 @@ fn check_child(master: &Master, path: &Path, cancelled: &dyn Fn() -> bool) -> Op
     if file.format_version().is_none() {
         return Some(RowIntegrity::NotChecked("This is not an osu! difficulty".into()));
     }
-    Some(match check(&master.hits, &master.file, &file, &master.folder_files, &import_options(), cancelled) {
+    Some(match check_heard(&master.hits, &master.file, &file, &master.folder_files, silent, &import_options(), cancelled) {
         IntegrityOutcome::Report(report) => RowIntegrity::Report(Arc::new(report)),
         IntegrityOutcome::NotChecked(why) | IntegrityOutcome::Refused(why) => RowIntegrity::NotChecked(why),
         IntegrityOutcome::UnsupportedMode { .. } => RowIntegrity::NotChecked(UNSUPPORTED.into()),

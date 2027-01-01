@@ -252,3 +252,41 @@ fn a_check_that_cannot_compare_says_so_and_is_never_clean() {
     let outcome = run_with(&dec(&master, &[]), &master, &map_mode(1, PLAIN), &[]);
     assert_eq!(outcome, IntegrityOutcome::UnsupportedMode { mode: 1 });
 }
+
+/// Export puts a silent hitnormal under a clap that is drawn alone. It hides nothing else: a sound that
+/// is missing, or that should play twice, still shows.
+#[test]
+fn a_silent_hitnormal_is_no_difference_and_hides_none() {
+    let files = ["soft-hitclap5.wav", "soft-hitnormal5.wav", "soft-hitwhistle5.wav"].map(str::to_owned);
+    let silent = HashSet::from(["soft-hitnormal5.wav".to_owned()]);
+    let heard = |master: &Hitsounds, file: &OsuFile, child: &OsuFile, files: &[String]| match check_heard(
+        master,
+        file,
+        child,
+        files,
+        &silent,
+        &import_options(),
+        &|| false,
+    ) {
+        IntegrityOutcome::Report(report) => report,
+        other => panic!("{other:?}"),
+    };
+    let clap = "256,192,1000,1,8,2:2:5:80:";
+    let child = map(clap);
+    let mut alone = dec(&child, &files);
+    alone.remove_hit(MomentId(0), &std_lane(SampleSet::Soft, Hitsound::Normal, 5));
+    let r = heard(&alone, &child, &child, &files);
+    assert!(r.is_clean(), "{r:?}");
+
+    // On Linux two files can differ only in capitals, and the first one is the one that plays.
+    let mut capitals = vec!["Soft-hitnormal5.wav".to_owned()];
+    capitals.extend(files.iter().cloned());
+    let r = heard(&alone, &child, &child, &capitals);
+    assert!(!r.is_clean(), "the hitnormal that plays can be heard: {r:?}");
+
+    for (what, second) in [("a whistle is missing", "256,192,1000,1,2,2:2:5:40:"), ("the clap plays twice", clap)] {
+        let master = map(&format!("{clap}\r\n{second}"));
+        let r = heard(&dec(&master, &files), &master, &child, &files);
+        assert_eq!((r.is_clean(), r.pile_ups.len()), (false, 1), "{what}: {r:?}");
+    }
+}

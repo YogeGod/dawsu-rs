@@ -9,6 +9,9 @@ use dawsu_hitsounding::MomentId;
 use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
 use std::fs;
 
+#[path = "export_then_save.rs"]
+mod export_then_save;
+
 const HEAD: &str = "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[Metadata]\nVersion:NAME\n[TimingPoints]\n0,500,4,2,0,80,1,0\n[HitObjects]\n";
 const CIRCLES: &str = "256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n256,192,3000,1,0,0:0:0:0:\n";
 

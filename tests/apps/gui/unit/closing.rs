@@ -130,6 +130,70 @@ fn closing_during_the_export_after_a_save_waits_and_loses_nothing() {
     assert!(state.allowed && curve_points_on_disk(&scratch) == 1, "asking: {}, {:?}", state.asking, app.error());
 }
 
+/// Closing right after a click on Export waits for the Save after it. When that Save is refused, the
+/// window stays and asks, and the hits are still there.
+#[test]
+fn closing_during_the_save_after_an_export_loses_nothing() {
+    for refused in [false, true] {
+        let scratch = Scratch::new("closing-save-after-export");
+        let map = scratch.path("Song [Normal].osu");
+        let text = MAP.replace("kick.wav", "");
+        std::fs::write(&map, &text).unwrap();
+        std::fs::write(scratch.path("Song [Hard].osu"), text.replace("Version: Normal", "Version: Hard")).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+        let rows: Vec<usize> = (0..app.document().unwrap().composer.lanes.len()).collect();
+        app.select_box(-1.0, 1000.0, &rows, false, None);
+        assert!(app.toggle_selection_addition(dawsu_foundation::Hitsound::Clap));
+        app.request_export_preview(dawsu_application::ExportOptions { targets: app.export_targets(), ..Default::default() }).unwrap();
+        poll_until(&mut app, |a| a.export_status().preview.is_some());
+        let id = app.export_status().preview.unwrap().id;
+        app.run_export_and_save(id).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut state = Closing::default();
+        request_close(&ctx, &mut app, &mut state);
+        assert!(!state.allowed && !state.asking && app.error().is_none(), "it waits: {:?}", app.error());
+        poll_until(&mut app, |a| a.export_status().written.is_some());
+        if refused {
+            std::fs::write(&map, format!("{text}256,192,500,1,0,0:0:0:0:\n")).unwrap();
+        }
+        poll_until(&mut app, |a| !a.saves_after_export());
+        frame_after_the_export(&ctx, &mut app, &mut state);
+        assert_eq!((state.allowed, state.asking), (!refused, refused), "{} {:?}", app.status(), app.error());
+        let saved = std::fs::read_to_string(&map).unwrap().contains("256,192,0,1,8,");
+        assert!(if refused { app.is_dirty() && app.status().contains("[Normal] is not saved: ") } else { saved }, "{}", app.status());
+    }
+}
+
+/// Nothing is unsaved, and the Export that the close waited for was refused. Quitting would hide that.
+#[test]
+fn closing_during_an_export_that_is_refused_stays_open() {
+    let scratch = Scratch::new("closing-refused-export");
+    let (map, other) = (scratch.path("Song [Normal].osu"), scratch.path("Song [Hard].osu"));
+    let text = MAP.replace("kick.wav", "");
+    std::fs::write(&map, text.replace("256,192,0,1,0,", "256,192,0,1,8,")).unwrap();
+    std::fs::write(&other, text.replace("Version: Normal", "Version: Hard")).unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.request_open(map);
+    poll_until(&mut app, |a| a.document().is_some() && !a.is_busy());
+    app.request_export_preview(dawsu_application::ExportOptions { targets: app.export_targets(), ..Default::default() }).unwrap();
+    poll_until(&mut app, |a| a.export_status().preview.is_some());
+    let id = app.export_status().preview.unwrap().id;
+    std::fs::write(&other, text.replace("Version: Normal", "Version: Hard\nTags: osu")).unwrap();
+    app.run_export_and_save(id).unwrap();
+    let ctx = egui::Context::default();
+    let mut state = Closing::default();
+    request_close(&ctx, &mut app, &mut state);
+    assert!(!state.allowed);
+    poll_until(&mut app, |a| !a.saves_after_export());
+    frame_after_the_export(&ctx, &mut app, &mut state);
+    assert!(!state.allowed && !state.asking);
+    assert!(app.export_status().write_error.is_some(), "the Export window says why");
+    assert!(app.document().is_some());
+}
+
 /// What was recorded and is not on its lanes yet is unsaved work, too.
 #[test]
 fn close_asks_about_a_take_and_a_curve_point_that_no_file_has_yet() {
