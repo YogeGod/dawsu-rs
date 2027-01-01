@@ -44,7 +44,10 @@ fn main() {
 /// The compiler `DAWSU_PAMUSO_CC` names, else the one in the folder `LIBCLANG_PATH`, else the one on the PATH.
 fn clang() -> PathBuf {
     if let Some(compiler) = env::var_os("DAWSU_PAMUSO_CC") {
-        return compiler.into();
+        let compiler = PathBuf::from(compiler);
+        // dawsu! asked for `clang-cl` here until pamuso 1.0.1. Clang is in the same folder.
+        let old = compiler.file_stem().is_some_and(|name| name == "clang-cl");
+        return if old { compiler.with_file_name(format!("clang{}", env::consts::EXE_SUFFIX)) } else { compiler };
     }
     env::var_os("LIBCLANG_PATH")
         .map(|folder| Path::new(&folder).join(format!("clang{}", env::consts::EXE_SUFFIX)))
