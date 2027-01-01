@@ -53,14 +53,18 @@ impl Export {
         let song = self.whole.as_ref().unwrap_or(&self.choices);
         if song.write_mode == ExportWriteMode::Direct {
             self.mine = (song.left_out.clone(), song.base);
+            self.mine_in_cycle = self.whole.is_some().then(|| self.choices.left_out.clone());
         }
         self.midi = place == Place::Midi;
         // Every place starts its own check, also when nothing else is different.
         self.wanted = None;
         self.finds_rows = false;
-        let (mode, rows) = match place {
+        let mode = match place {
             Place::Midi => return self.stop_listening(app),
-            Place::Difficulties => (ExportWriteMode::Direct, self.mine.clone()),
+            Place::Difficulties => {
+                self.set_rows(self.mine.1, <[String]>::to_vec);
+                ExportWriteMode::Direct
+            }
             Place::Osz | Place::Folder => {
                 // [Hitsounds] is for all of them. Another difficulty only for those it was exported to before.
                 let for_all = app.document().is_some_and(|document| document.hs_mode);
@@ -68,35 +72,42 @@ impl Export {
                     self.finds_rows = true;
                     app.read_export_records();
                 }
-                let off = targets.iter().map(|target| name_of(target)).filter(|name| !for_all || self.starts_off(name)).collect();
-                (if place == Place::Osz { ExportWriteMode::Osz } else { ExportWriteMode::HitsoundOnly }, (off, false))
+                self.start_rows(targets, |_| for_all);
+                if place == Place::Osz { ExportWriteMode::Osz } else { ExportWriteMode::HitsoundOnly }
             }
         };
-        self.set_rows(rows);
         for choices in std::iter::once(&mut self.choices).chain(&mut self.whole) {
             choices.write_mode = mode;
         }
     }
 
-    fn set_rows(&mut self, (left_out, base): (Vec<String>, bool)) {
-        for choices in std::iter::once(&mut self.choices).chain(&mut self.whole) {
-            (choices.left_out, choices.base) = (left_out.clone(), base);
+    /// `off` makes the list of a place from the one of My difficulties. The cycle range has its own.
+    fn set_rows(&mut self, base: bool, off: impl Fn(&[String]) -> Vec<String>) {
+        let song = off(&self.mine.0);
+        let cycle = self.mine_in_cycle.as_deref().map(&off);
+        if let Some(whole) = &mut self.whole {
+            (whole.left_out, whole.base) = (song.clone(), base);
         }
+        (self.choices.left_out, self.choices.base) = (cycle.unwrap_or(song), base);
+    }
+
+    /// The rows of an `.osz` or a folder: those that `gets` the hits. One that is off under My difficulties
+    /// or new in the folder starts without it: a guest's difficulty gets no new sounds in a file that is
+    /// uploaded.
+    fn start_rows(&mut self, targets: &[PathBuf], gets: impl Fn(&Path) -> bool) {
+        let new = self.seen.1.clone();
+        let is_off = |mine: &[String], name: &String| mine.contains(name) || new.contains(name);
+        self.set_rows(false, |mine| {
+            targets.iter().map(|target| (target, name_of(target))).filter(|(target, name)| !gets(target) || is_off(mine, name)).map(|(_, name)| name).collect()
+        });
     }
 
     /// Switches on the difficulties that got the hits of this one before, once that is known.
     pub(super) fn follow_records(&mut self, app: &Application, targets: &[PathBuf]) {
         if self.finds_rows && app.has_export_records() {
             self.finds_rows = false;
-            let off = targets.iter().filter(|target| !app.was_exported_from_here(target) || self.starts_off(&name_of(target)));
-            self.set_rows((off.map(|target| name_of(target)).collect(), false));
+            self.start_rows(targets, |target| app.was_exported_from_here(target));
         }
-    }
-
-    /// Off under My difficulties, or new in the folder. An `.osz` and a folder start without it too: a
-    /// guest's difficulty gets no new sounds in a file that is uploaded.
-    fn starts_off(&self, name: &String) -> bool {
-        self.mine.0.contains(name) || self.seen.1.contains(name)
     }
 
     /// Notices a difficulty that appears in the folder while the window is open. `opens`: it opens now.
@@ -177,7 +188,8 @@ pub(super) fn says(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
     let open = difficulty_name(&key.source);
     let is_skipped = |path: &Path| preview.is_some_and(|preview| preview.plan.skipped.iter().any(|skip| skip.path == path));
     let mut names: Vec<_> = key.targets.iter().filter(|path| !is_skipped(path)).map(|path| difficulty_name(path)).collect();
-    if key.choices.base && !key.choices.cycle {
+    let no_new = preview.is_some_and(|preview| preview.plan.skipped.iter().any(|skip| skip.new_difficulty));
+    if key.choices.base && !key.choices.cycle && !no_new {
         names.push("a new hitsound difficulty".into());
     }
     let (on, names) = (!names.is_empty(), listed(&names));

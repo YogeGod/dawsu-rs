@@ -102,6 +102,8 @@ pub struct Export {
     /// The rows of My difficulties while another place has its own: the ones that are off, and
     /// whether the new hitsound difficulty is on.
     mine: (Vec<String>, bool),
+    /// The ones that are off in My difficulties for the cycle range only.
+    mine_in_cycle: Option<Vec<String>>,
     /// The names of the difficulties since the window opened, and of those that appeared after that.
     seen: (Vec<String>, Vec<String>),
     /// The rows wait until dawsu! knows where this difficulty was exported to before.
@@ -342,6 +344,7 @@ impl Export {
     /// Whole song, or only the cycle range.
     fn choose_section(&mut self, app: &mut Application, targets: &[PathBuf], cycle: bool) {
         self.keep_choices(app, targets);
+        self.mine_in_cycle = None;
         if cycle {
             self.whole = Some(self.choices.clone());
             self.choices.cycle = true;
@@ -355,6 +358,7 @@ impl Export {
         if let Some(whole) = self.whole.take() {
             self.choices = whole;
         }
+        self.mine_in_cycle = None;
         app.cancel_export_preview();
         self.stop_listening(app);
         (self.was_open, self.open) = (false, false);
@@ -443,6 +447,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
         export.results.refresh(preview, || Sounds::of(app, shown));
     }
     match (check, app.export_status().preview.map(|preview| preview.id)) {
+        // The mapper has to see what it does to a difficulty that changed since.
+        (Check::Done, Some(_)) if !app.is_folder_as_before() => export.write_next = false,
         (Check::Done, Some(preview)) if export.write_next => export.write(app, preview),
         (Check::Failed | Check::None, _) => export.write_next = false,
         _ => {}

@@ -46,7 +46,7 @@ pub(super) fn draw(ui: &mut egui::Ui, s: &mut CopySwitches, volumes: bool) {
         });
         switch(ui, "Never create silent hitnormals", "An object that would get one keeps its own sound.", &mut s.never_silent);
 
-        let tip = "Timed samples that the other difficulties have are removed, unless Keep hits without a match is on.";
+        let tip = "With Keep hits without a match on, timed samples that are already there stay as they are, also their volume. Without it, Export replaces them all.";
         switch(ui, "Copy storyboard samples", tip, &mut s.storyboard);
         only_if(ui, s.storyboard, |ui| switch(ui, "Skip samples a hit already plays", "", &mut s.skip_played));
         only_if(ui, s.storyboard, |ui| switch(ui, "Skip samples at any hit", "", &mut s.skip_at_hits));

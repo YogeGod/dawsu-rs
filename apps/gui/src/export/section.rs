@@ -33,9 +33,7 @@ pub(super) fn draw(ui: &mut egui::Ui, cycle: bool, markers: Result<Range, &'stat
             ui.add_space(8.0);
             let changed = crate::chrome::segmented_tabs(ui, &mut now, &[(false, "Whole song", true), (true, "Cycle range only", cycle || markers.is_ok())]);
             let (text, ink) = match markers {
-                Ok((left, right)) => {
-                    (format!("{} to {}", crate::cycle_ruler::kiai::clock(left), crate::cycle_ruler::kiai::clock(right)), if cycle { p.text } else { p.muted })
-                }
+                Ok((left, right)) => (format!("{} to {}", super::words::time(left), super::words::time(right)), if cycle { p.text } else { p.muted }),
                 Err(why) => (why.to_owned(), if cycle { p.warning } else { p.muted }),
             };
             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(ink)).truncate());

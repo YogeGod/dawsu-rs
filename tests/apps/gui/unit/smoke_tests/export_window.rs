@@ -413,6 +413,7 @@ fn the_new_hitsound_difficulty_stays_off_with_its_reason_when_one_exists() {
     harness.run_steps(3);
     ready(&mut harness, ONE);
     shows(&harness, &["✓ all 4 hits", "[Hitsounds] was not made from this difficulty, so it stays"]);
+    shows(&harness, &["Writes Hard. Changed files are backed up first."]);
     assert!(harness.get_by_label("Include New hitsound difficulty").accesskit_node().is_disabled());
     export(&mut harness, ONE);
     settle(&mut harness);
@@ -569,6 +570,8 @@ fn the_first_export_to_a_difficulty_with_hitsounds_asks_whose_stay() {
     open_export(&mut harness);
     open_first_row(&mut harness);
     shows(&harness, &["✓ all 4 hits · replaces the hitsounds it has", "1 object here has its own sound or volume. This first Export replaces it."]);
+    let top = |label: &str| harness.get_by_label(label).rect().top();
+    assert!(top("Keep mine") < top("Hits in Hard"), "what the yellow words are about comes first");
     // The folder gets a copy, and the mapset keeps its file.
     harness.state_mut().export.choices.write_mode = ExportWriteMode::HitsoundOnly;
     ready(&mut harness, ONE);
@@ -635,4 +638,35 @@ fn a_difficulty_that_is_off_or_new_starts_switched_off_in_an_osz_and_a_folder() 
     harness.get_by_label("My difficulties").click();
     harness.run_steps(3);
     assert!(on(&harness, "New"), "the map's own list does not change by itself");
+}
+
+/// osu! saves the other difficulty between the check and the click.
+#[test]
+fn try_again_shows_a_difficulty_that_changed_meanwhile_before_it_writes() {
+    for (place, button) in [("My difficulties", ONE), (".osz file", "Export .osz…"), ("Hitsound-only folder", ONE)] {
+        let scratch = Scratch::new("kittest-export-changed-meanwhile");
+        let (mut harness, target, conflict) = ready_with_a_conflict(&scratch);
+        harness.get_by_label(place).click();
+        ready(&mut harness, button);
+        let archive = scratch.path("map.osz");
+        let pick = || crate::prompts::EXPORT_OSZ_PICK_FOR_TEST.with(|slot| *slot.borrow_mut() = Some(archive.clone()));
+        let finish = fs::read_to_string(&target).unwrap().replacen(",1000,1,0,", ",1000,1,4,", 1);
+        fs::write(&target, &finish).unwrap();
+        pick();
+        harness.get_by_role_and_label(Role::Button, button).click();
+        step_until(&mut harness, Duration::from_secs(10), |native| native.export.error.is_some());
+        fs::remove_file(&conflict).unwrap();
+        ready(&mut harness, "Try again");
+        pick();
+        harness.get_by_role_and_label(Role::Button, "Try again").click();
+        ready(&mut harness, button);
+        harness.run_steps(20);
+        assert!(harness.state().export.open && harness.state().export.writing.is_none(), "{place}");
+        let replaces = place != "Hitsound-only folder";
+        shows(&harness, &[if replaces { "✓ all 4 hits · replaces the hitsounds it has" } else { "✓ all 4 hits" }]);
+        assert_eq!(fs::read_to_string(&target).unwrap(), finish);
+        assert!(!archive.exists() && !conflict.exists());
+        pick();
+        export(&mut harness, button);
+    }
 }

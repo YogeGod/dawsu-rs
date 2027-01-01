@@ -256,30 +256,30 @@ fn body(ui: &mut egui::Ui, row: &Row<'_>, look: &mut Look, at: Playing, sections
 
 fn result(ui: &mut egui::Ui, row: &Row<'_>, found: &Found, look: &mut Look, at: Playing) -> Option<Ask> {
     let p = crate::theme::palette();
-    let mut asked = None;
     if let Some(failed) = &found.failed {
         bar(ui, p.error, |ui| {
             let text = format!("{failed} Switch this difficulty off to export the others.");
             ui.add(egui::Label::new(RichText::new(text).size(12.0).color(on_bar(p.error))).wrap_mode(egui::TextWrapMode::Wrap));
         });
     }
+    // What the words in the closed row are about, so it stays in sight.
+    let mut asked = crate::controls::enabled_ui(ui, row.current, |ui| own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset, row.takes))
+        .inner
+        .map(|asked| match asked {
+            own::Ask::Show(ms) => Ask::Show(ms),
+            asked => Ask::Own(asked),
+        });
     if !found.timeline.is_empty() {
-        asked = hit_timeline::draw(ui, row.name, &found.timeline, look, at).map(|asked| match asked {
+        let clicked = hit_timeline::draw(ui, row.name, &found.timeline, look, at).map(|asked| match asked {
             Asked::Seek(ms) => Ask::Seek(ms),
             Asked::Command(command) => Ask::Command(command),
         });
+        asked = clicked.or(asked);
         legend(ui, found);
     }
     if let Some(text) = words::no_object(&found.hits) {
         ui.add(egui::Label::new(RichText::new(text).size(12.0).color(p.secondary)).wrap_mode(egui::TextWrapMode::Wrap));
     }
-    asked = crate::controls::enabled_ui(ui, row.current, |ui| own::draw(ui, &found.own, row.chosen, found.changes, row.into_mapset, row.takes))
-        .inner
-        .map(|asked| match asked {
-            own::Ask::Show(ms) => Ask::Show(ms),
-            asked => Ask::Own(asked),
-        })
-        .or(asked);
     for kept in &found.kept {
         asked = kept_bar(ui, kept).map(Ask::Show).or(asked);
     }

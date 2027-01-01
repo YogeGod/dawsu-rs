@@ -298,3 +298,36 @@ fn a_pending_check_cannot_take_overwrite_permission_from_the_old_cycle_row() {
     export(&mut harness, ONE);
     assert_eq!(fs::read_to_string(target).unwrap(), changed);
 }
+
+#[test]
+fn a_difficulty_switched_off_for_a_cycle_stays_off_at_every_place() {
+    let scratch = Scratch::new("kittest-export-cycle-rows");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let guest = target.with_file_name("dawsu! - Journey (Tests) [Guest].osu");
+    fs::write(&guest, fs::read_to_string(&target).unwrap().replace("Version:Hard", "Version:Guest")).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    crate::smoke_tests::settle_jobs(&mut harness, "the open");
+    crate::smoke_tests::click_menu_item(&mut harness, "File", "Export…");
+    ready(&mut harness, "Export to 2 difficulties");
+    markers(&mut harness, 1500.0, 2500.0);
+    pick(&mut harness, CYCLE);
+    harness.get_by_label("Include Guest").click();
+    markers(&mut harness, 1500.0, 2_339.591);
+    assert!(shows(&harness, "00:01.500 to 00:02.339"));
+    let on = |harness: &Harness<'_, Native>| {
+        ["Hard", "Guest"].map(|name| harness.get_by_label(&format!("Include {name}")).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True))
+    };
+    for place in [".osz file", "Hitsound-only folder", "MIDI file", "My difficulties", ".osz file", "My difficulties"] {
+        harness.get_by_label(place).click();
+        harness.run_steps(3);
+        if place != "MIDI file" {
+            assert_eq!(on(&harness), [true, false], "{place}");
+        }
+    }
+    pick(&mut harness, WHOLE);
+    assert_eq!(on(&harness), [true, true], "the whole song has its own list");
+    harness.get_by_label(".osz file").click();
+    harness.run_steps(3);
+    assert_eq!(on(&harness), [true, true]);
+}
