@@ -1,8 +1,8 @@
 use super::{export_lanes, follow::follow};
 use crate::export::transaction::settle;
 use crate::{
-    Document, Loaded, OutputProblem, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path, sound_sets, sweep,
-    unwritten,
+    Document, Loaded, OutputProblem, generate_receipt, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path,
+    sound_sets, sweep, unwritten,
 };
 use dawsu_audio::AudioClip;
 use dawsu_editor::transport::BookmarkList;
@@ -125,6 +125,11 @@ pub(crate) fn load(
     // The records of the last Save go onto a map that osu! saved since while its hits are as read.
     document.saved_circles = project.as_ref().and_then(|project| project.settings.hs_circle_ownership.clone());
     let followed = follow(&mut document, project.as_mut(), opens_last_save);
+    // The last Save in a recovery copy is made again with the circles that it knew. The next normal
+    // opening adds these.
+    if opens_last_save && project_root.is_some_and(|root| generate_receipt::is_output(root, &document.path, &document.difficulties)) {
+        document.owned_hs_circles.extend(project::circles_by_time(&document.file).into_values().flatten());
+    }
     if let Some(project) = &project
         && !project.settings.choke_rules.is_empty()
     {

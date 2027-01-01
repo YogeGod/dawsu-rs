@@ -35,6 +35,14 @@ pub(super) fn output_path(root: &Path, source: &Path) -> Option<PathBuf> {
     Some(source.parent()?.join(receipt.file_name))
 }
 
+/// Whether Generate made `map` from one of `others`, the difficulties of its folder. A receipt that
+/// can't be read says nothing.
+pub(super) fn is_output(root: &Path, map: &Path, others: &[PathBuf]) -> bool {
+    let Some(name) = map.file_name().and_then(|name| name.to_str()) else { return false };
+    let made = |source: &PathBuf| read(&path(root, source)).ok().flatten().is_some_and(|receipt| receipt.made(name));
+    others.iter().filter(|source| *source != map).any(made)
+}
+
 pub(super) fn previous(receipt_path: Option<&Path>, target: &Path) -> Result<Option<Previous>, GenerateRefusal> {
     let metadata = match fs::symlink_metadata(target) {
         Ok(metadata) => metadata,

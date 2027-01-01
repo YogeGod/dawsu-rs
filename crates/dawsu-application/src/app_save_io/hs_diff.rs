@@ -334,11 +334,15 @@ impl Application {
         }
 
         let target = folder.join(&file_name);
-        create_file(data, &target, &planned.bytes_to_write(), cancel, |canonical_target| {
+        let bytes = planned.bytes_to_write();
+        create_file(data, &target, &bytes, cancel, |canonical_target| {
             if let Some(project_root) = project_root {
                 let proj = project::Project::load(project_root, None, canonical_target)?;
                 let mut settings = proj.settings.clone();
                 settings.hs_mode = Some(true);
+                // All of its circles are dawsu!'s own, so one leaves the map with its last hit.
+                let circles = project::circles_by_time(&planned).into_values().flatten().collect();
+                settings.hs_circle_ownership = project::HsCircleOwnership::capture(&planned, &bytes, &circles).map(|made| made.with_times(&planned));
                 return Ok(Some((proj, settings)));
             }
             Ok(None)
