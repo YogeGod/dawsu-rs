@@ -169,7 +169,7 @@ const NOTE_CASES: &[&str] = &[
 
 #[test]
 fn pamuso_holds_normal_lines_of_every_kind() {
-    for line in ["0,500", "0,500,4,1,0,60,1,0", "1900,-66.6666666666667,4,2,1,70,0,1"] {
+    for line in ["0,500", "0,500,4,1,0,60,1,0", "1900,-66.6666666666667,4,2,1,70,0,1", "1900,500,4,2,1,70,1,8", "1900,-66.6666666666667,4,2,1,70,0,9"] {
         assert!(holds_timing_line(line), "{line}");
     }
     for line in [

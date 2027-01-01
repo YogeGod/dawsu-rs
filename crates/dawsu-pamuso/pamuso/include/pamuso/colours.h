@@ -9,9 +9,13 @@ typedef struct pamuso_colour {
     unsigned char blue;
 } pamuso_colour;
 
+typedef struct pamuso_colours_list {
+    pamuso_colour* colours;
+    size_t count;
+} pamuso_colours_list;
+
 typedef struct pamuso_colours {
-    pamuso_colour* combo_colours;
-    size_t combo_colours_count;
+    pamuso_colours_list combo_colours;
     pamuso_colour slider_track_override;
     bool has_slider_track_color;
     pamuso_colour slider_border;

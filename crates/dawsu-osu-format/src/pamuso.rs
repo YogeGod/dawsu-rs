@@ -113,7 +113,8 @@ fn timing_point(line: LineId, text: &str, values: &dawsu_pamuso::TimingPoint) ->
         sample_index: (fields > 4).then_some(values.sample_index),
         volume: (fields > 5).then_some(values.volume),
         uninherited: values.uninherited,
-        effects: (fields > 7).then_some(values.effects),
+        // pamuso keeps only these two bits. It writes a line with any other bit differently, so none gets here.
+        effects: (fields > 7).then_some(i32::from(values.effects.kiai) | i32::from(values.effects.omit_barline) << 3),
         field_count: fields,
     })
 }

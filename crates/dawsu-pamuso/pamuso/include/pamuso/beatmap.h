@@ -12,10 +12,8 @@
 
 #include <stddef.h>
 
-typedef enum pamuso_beatmap_version : int {
-    PAMUSO_STABLE_VERSION = 14,
-    PAMUSO_LAZER_VERSION = 128,
-} pamuso_beatmap_version;
+#define PAMUSO_STABLE_VERSION 14
+#define PAMUSO_LAZER_VERSION 128
 
 typedef struct pamuso_beatmap {
     bool lazer_format_version;
@@ -24,11 +22,9 @@ typedef struct pamuso_beatmap {
     pamuso_metadata metadata;
     pamuso_difficulty difficulty;
     pamuso_events events;
-    pamuso_timingpoint* timingpoints;
-    size_t timingpoints_count;
+    pamuso_timingpoints_list timingpoints;
     pamuso_colours colors;
-    pamuso_hitobject* hitobjects;
-    size_t hitobjects_count;
+    pamuso_hitobjects_list hitobjects;
 } pamuso_beatmap;
 
 #endif
