@@ -30,6 +30,7 @@ impl Native {
                 undo_revert: self.app.can_undo_revert(),
                 overview: !editor,
                 project: self.app.project_file().is_some(),
+                keysounds_refused: self.app.keysounds_need_another_file(),
             }
         };
         let menu_checks = menus::Checks {
@@ -208,13 +209,6 @@ impl Native {
             Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
             Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
             Some(menus::Ask::Window("generate")) => self.generate.open(&self.app),
-            Some(menus::Ask::Window("copyHitsounds")) => {
-                if !self.app.is_busy()
-                    && let Some(scene) = self.scene.as_ref()
-                {
-                    self.copy = copy_dialog::CopyDialog::start(scene);
-                }
-            }
             Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
             Some(menus::Ask::Window("openCrashLogs")) => {
                 let folder = dawsu_application::folders::Folder::CrashLogs;
@@ -264,7 +258,6 @@ impl Native {
                 }
             }
             Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
-            Some(menus::Ask::Window("saveKeysoundProject")) => self.roll.run(&mut self.app, keysound_files::save()),
             Some(menus::Ask::Window("saveKeysoundsAs")) => keysound_files::save_as(&mut self.app, &mut self.roll),
             Some(menus::Ask::Window("exportMidi")) => self.export.open_at(Place::Midi),
             Some(menus::Ask::Window("importManiaHitsounds")) => {

@@ -42,7 +42,6 @@ fn static_hover(id: &str) -> Option<&'static str> {
         "saveProjectAs" => "Puts the whole map and everything dawsu! knows about it in one .dawsuhs file. The map in osu! stays as it is.",
         "exportOsz" => "Packages the saved mapset folder into a .osz archive for sharing or upload.",
         "exportMidi" => "Exports the open difficulty's hitsounds to a standard .mid file.",
-        "copyHitsounds" => "Copies hitsounds between difficulties with custom matching options.",
         "generate" => "Generates a dedicated [Hitsounds] difficulty from this mapset.",
         "revert" => "Discards unsaved edits and reloads the last saved .osu file.",
         "revertOriginal" => "Restores the mapset from the pre-edit original backup snapshot.",

@@ -1,9 +1,10 @@
 //! Under the difficulties in the Export window: what needs a look, and one
 //! closed fold with every file it writes, reuses or moves out.
 
+use super::Export;
 use super::default_copies::{self, Asked};
 use dawsu_application::osz_budget::format_mb;
-use dawsu_application::{DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
+use dawsu_application::{Application, DefaultCopy, ExportPreview, ExportWriteMode, output::SampleNote, output::WritePlan};
 use eframe::egui::{self, RichText, vec2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -265,6 +266,19 @@ fn kept_lines(changed: usize, in_use: usize) -> Vec<String> {
     let files = |n: usize| if n == 1 { "1 old dawsu! file stays".to_string() } else { format!("{n} old dawsu! files stay") };
     let reasons = [(changed, "changed outside dawsu!"), (in_use, "still played, or needed for Undo")];
     reasons.into_iter().filter(|(count, _)| *count > 0).map(|(count, why)| format!("{}: {why}.", files(count))).collect()
+}
+
+/// The size of the map now, and after this Export.
+pub(super) fn map_size(ctx: &egui::Context, app: &Application, export: &mut Export, preview: Option<&ExportPreview>) -> Size {
+    let revision = app.document_generation().wrapping_mul(31).wrapping_add(preview.map_or(0, |preview| preview.id));
+    let now = export.size.poll(ctx, export.for_map.as_deref().and_then(Path::parent), revision);
+    let after = |now| match preview {
+        Some(preview) if export.choices.write_mode != ExportWriteMode::HitsoundOnly => {
+            dawsu_application::osz_budget::projected_export_bytes(now, preview.plan.staged_new_bytes(), preview.stale_archive_bytes)
+        }
+        _ => now,
+    };
+    Size { bytes: now.map(after), limit: app.bancho_osz_limit_bytes() }
 }
 
 #[cfg(test)]

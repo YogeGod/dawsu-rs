@@ -70,7 +70,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Separator,
             Row::Item { id: "save", label: "Save", command: Some("save") },
             Row::Item { id: "saveProjectAs", label: "Save project as…", command: None },
-            Row::Item { id: "saveKeysoundProject", label: "Save keysound project", command: None },
+            // Only while a Save cannot keep them with the difficulty.
             Row::Item { id: "saveKeysoundsAs", label: "Save keysounds as…", command: None },
             Row::Item { id: "reloadInOsu", label: "Reload in osu!", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
@@ -165,7 +165,6 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "newDifficulty", label: "New hitsound difficulty…", command: Some("newDiff") },
             Row::Separator,
             Row::Item { id: "generate", label: "Generate hitsound difficulty…", command: Some("generate") },
-            Row::Item { id: "copyHitsounds", label: "Copy hitsounds…", command: None },
             Row::Item { id: "sharedBase", label: "Shared Base layer…", command: None },
             Row::Item { id: "keysounds", label: "Keysounds & VST3…", command: None },
             Row::Separator,

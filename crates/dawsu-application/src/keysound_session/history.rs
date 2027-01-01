@@ -50,6 +50,8 @@ pub struct KeysoundUndoHistory {
     pub project_path: Option<PathBuf>,
     /// Exact bytes last loaded from or written to `project_path` (for optimistic-concurrency save).
     pub saved_bytes: Option<Vec<u8>>,
+    /// A Save could not write them with the difficulty.
+    pub(crate) save_refused: bool,
     /// Per-track loaded VST3 instance IDs (`track_id -> vst3 instance_id`).
     pub track_instances: BTreeMap<u64, String>,
     /// Cached parsed `.sfz` / `.sf2` instruments so Piano Roll previews and bounces don't re-parse.
@@ -69,6 +71,7 @@ impl Default for KeysoundUndoHistory {
             active_track_id: None,
             project_path: None,
             saved_bytes: None,
+            save_refused: false,
             track_instances: BTreeMap::new(),
             soundfont_cache: HashMap::new(),
         }

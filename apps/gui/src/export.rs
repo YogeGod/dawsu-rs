@@ -3,7 +3,7 @@
 //! application's own calls (`request_export_preview`, `export_status`, `run_export`,
 //! `listen_export_target`).
 
-use dawsu_application::{Application, ExportPreview, ExportWriteMode, desktop_services::ExportCache};
+use dawsu_application::{Application, ExportWriteMode, desktop_services::ExportCache};
 use eframe::egui::{self, RichText, Stroke, vec2};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ mod choices;
 #[path = "../../../tests/apps/gui/unit/smoke_tests/export_window_cycle.rs"]
 mod cycle_smoke;
 pub(crate) mod default_copies;
+mod footer;
 mod found;
 mod hit_timeline;
 mod more_options;
@@ -35,7 +36,6 @@ use found::Results;
 use hit_timeline::{Look, Playing, Sounds};
 use places::Place;
 use rows::{Ask, Row};
-use words::Block;
 
 /// Generate's name for the new hitsound difficulty (`HITSOUNDS_VERSION`).
 pub const BASE_NAME: &str = "Hitsounds";
@@ -489,7 +489,7 @@ fn draw(ctx: &egui::Context, app: &mut Application, export: &mut Export, key: &K
         });
         m.body(|ui| body(ui, app, export, key, targets, check, &mut asked));
         let mut close = false;
-        m.footer(|ui| close = footer(ui, app, export, key, check, &mut asked));
+        m.footer(|ui| close = footer::draw(ui, app, export, key, check, &mut asked));
         if close {
             m.close();
         }
@@ -554,7 +554,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, ta
         error.filter(|_| !export.midi).map(|error| ui.painter().layout(error.to_owned(), egui::FontId::proportional(12.5), error_ink, width - 2.0 * MARGIN));
     let error_h = error.as_ref().map_or(0.0, |error| error.size().y + 16.0);
     let preview = status.preview.filter(|_| check == Check::Done);
-    let size = map_size(ui.ctx(), app, export, preview);
+    let size = written::map_size(ui.ctx(), app, export, preview);
     let warnings = if export.midi { Vec::new() } else { written::warnings(preview, size) };
     let top = egui::Frame::NONE.inner_margin(egui::Margin { left: MARGIN as i8, right: MARGIN as i8, top: 10, bottom: 10 }).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
@@ -670,71 +670,4 @@ fn list(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
             asked.row = Some((path.clone(), is_new, ask));
         }
     }
-}
-
-fn map_size(ctx: &egui::Context, app: &Application, export: &mut Export, preview: Option<&ExportPreview>) -> written::Size {
-    let revision = app.document_generation().wrapping_mul(31).wrapping_add(preview.map_or(0, |preview| preview.id));
-    let now = export.size.poll(ctx, export.for_map.as_deref().and_then(Path::parent), revision);
-    let after = |now| match preview {
-        Some(preview) if export.choices.write_mode != ExportWriteMode::HitsoundOnly => {
-            dawsu_application::osz_budget::projected_export_bytes(now, preview.plan.staged_new_bytes(), preview.stale_archive_bytes)
-        }
-        _ => now,
-    };
-    written::Size { bytes: now.map(after), limit: app.bancho_osz_limit_bytes() }
-}
-
-/// Answers whether to close the window.
-fn footer(ui: &mut egui::Ui, app: &Application, export: &mut Export, key: &Key, check: Check, asked: &mut Asked) -> bool {
-    let p = crate::theme::palette();
-    let status = app.export_status();
-    let plan = status.preview.map(|preview| &preview.plan).filter(|_| check == Check::Done);
-    let skipped = plan.map_or(0, |plan| plan.skipped.len());
-    let writing = export.writing.is_some();
-    let busy = !writing && app.is_busy();
-    let blocked = words::blocked(if export.midi {
-        // It is made from what is on screen, so there is nothing to check.
-        Block { writing, busy, ..Block::default() }
-    } else {
-        Block {
-            invalid: !valid(&export.choices),
-            no_range: key.no_range(),
-            // An `.osz` of the mapset as it is saved is no export of a range.
-            none_on: key.count() == 0 && (key.choices.cycle || !export.osz()),
-            writing,
-            busy,
-            checking: check == Check::Busy,
-            failed: plan.is_some_and(|plan| !plan.verification.passed),
-            none_written: key.count() > 0 && skipped == key.count(),
-        }
-    });
-    if !export.midi && rows::icon_button(ui, Some("Settings"), "Settings", export.settings, 0.0).clicked() {
-        export.settings = !export.settings;
-    }
-    let failed = !export.midi && (export.error.is_some() || check == Check::Failed);
-    let mut close = false;
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        if failed {
-            asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy() && !key.no_range()).clicked();
-        } else {
-            let label = match export.place() {
-                Place::Midi => places::EXPORT_MIDI.into(),
-                Place::Osz => words::EXPORT_OSZ.into(),
-                _ => words::export_label(key.count() - skipped),
-            };
-            if crate::chrome::primary_button(ui, &label, blocked.is_none()).clicked() {
-                asked.midi = export.midi;
-                // The preview still there just after the last difficulty was switched off is an old one.
-                asked.pack = export.osz() && key.count() == 0;
-                asked.export = status.preview.map(|preview| preview.id).filter(|_| !asked.pack && !asked.midi);
-            }
-        }
-        close = crate::chrome::secondary_button(ui, "Close", true).clicked();
-        if let Some(reason) = blocked.filter(|_| !failed) {
-            ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(reason).size(12.0).color(p.muted)).truncate());
-        }
-    });
-    close
 }

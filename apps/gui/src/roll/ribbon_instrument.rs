@@ -275,7 +275,6 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             .corner_radius(crate::theme::RADIUS_SMALL)
             .min_size(vec2(if compact { 18.0 } else { 20.0 }, 26.0));
         let any_notes = summary.as_ref().is_some_and(|s| s.tracks.iter().any(|t| t.note_count > 0));
-        let dirty = summary.as_ref().is_some_and(|s| s.dirty);
         let (inst_resp, _) = egui::containers::menu::MenuButton::from_button(inst_btn).ui(ui, |ui| {
             if crate::controls::add_enabled(ui, loaded_vst3, egui::Button::new("Open plugin editor"))
                 .on_disabled_hover_text("Load a VST3 instrument on this track first.")
@@ -320,14 +319,6 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 ui.close();
             }
             ui.separator();
-            if ui.button(if dirty { "Save keysound project •" } else { "Save keysound project" }).clicked() {
-                asks.push(crate::keysound_files::save());
-                ui.close();
-            }
-            if ui.button("Save keysounds as…").clicked() {
-                asks.extend(crate::keysound_files::ask_save_as(app));
-                ui.close();
-            }
             if ui.button("Open keysound project…").clicked() {
                 asks.extend(crate::keysound_files::ask_open());
                 ui.close();

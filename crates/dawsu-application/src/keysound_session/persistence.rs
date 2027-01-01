@@ -20,7 +20,7 @@ use std::sync::Arc;
 const MAX_DAWSUKS_BYTES: u64 = 192 * 1024 * 1024;
 
 /// Another window saved the keysounds of this difficulty since they were read here.
-const CHANGED: &str = "These keysounds changed on disk since you opened them. Use Save keysounds as… to keep yours, then open the difficulty again.";
+const CHANGED: &str = "These keysounds changed on disk since you opened them. Use File > Save keysounds as… to keep yours, then open the difficulty again.";
 
 fn is_dawsuks(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dawsuks"))
@@ -239,7 +239,10 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
                     app.keysound.keysounds = loaded;
                     app.keysound.keysound_history = KeysoundUndoHistory::for_loaded(bound, raw_bytes, first_id);
                 }
-                Err(Unreadable::Newer) => app.shell.warnings.push(guard::NEWER.into()),
+                Err(Unreadable::Newer) => {
+                    app.keysound.keysound_history.save_refused = true;
+                    app.shell.warnings.push(guard::NEWER.into());
+                }
                 Err(Unreadable::Damaged(_)) => app.shell.warnings.push(super::replace::DAMAGED.into()),
             },
             Err(error) => app.shell.warnings.push(error),
@@ -276,6 +279,12 @@ fn write_first_session(app: &mut Application) {
 
 /// Saves the open Keysound project safely using optimistic concurrency against `saved_bytes`.
 pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathBuf>, allow_overwrite_unloaded: bool) -> Result<PathBuf, String> {
+    let saved = write_dawsuks(app, explicit_path, allow_overwrite_unloaded);
+    app.keysound.keysound_history.save_refused = saved.is_err();
+    saved
+}
+
+fn write_dawsuks(app: &mut Application, explicit_path: Option<PathBuf>, allow_overwrite_unloaded: bool) -> Result<PathBuf, String> {
     let path = match explicit_path {
         Some(p) => {
             validate_dawsuks_path(&p)?;

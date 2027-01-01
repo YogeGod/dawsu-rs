@@ -126,6 +126,9 @@ pub fn entries(app: &Application) -> Vec<Entry> {
         .collect()
 }
 
+/// Names of windows that are gone, for mappers who look for them.
+const OLD_NAMES: [(&str, &str); 1] = [("reviewOutput", "Copy hitsounds")];
+
 /// `MAX_RECENT`: the palette remembers this many commands.
 pub const MAX_RECENT: usize = 8;
 
@@ -138,7 +141,12 @@ pub fn rank<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a
         .iter()
         .enumerate()
         .map(|(i, e)| {
-            let score = if query.is_empty() { 1 } else { score_match(&e.label, &e.group, &e.keys.iter().map(String::as_str).collect::<Vec<_>>(), query) };
+            let old_names = OLD_NAMES.iter().filter(|(id, _)| *id == e.id).map(|(_, name)| score_match(name, "", &[], query));
+            let score = if query.is_empty() {
+                1
+            } else {
+                score_match(&e.label, &e.group, &e.keys.iter().map(String::as_str).collect::<Vec<_>>(), query).max(old_names.max().unwrap_or(0))
+            };
             (score, recent_pos(&e.id), i, e)
         })
         .filter(|(score, ..)| *score > 0)

@@ -22,6 +22,10 @@ impl Application {
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
     }
+    /// The last Save could not write the keysounds with the difficulty, or a newer dawsu! wrote those there.
+    pub fn keysounds_need_another_file(&self) -> bool {
+        self.keysound.keysound_history.save_refused
+    }
     pub(crate) fn outgoing_edits(&self) -> Option<crate::app_state::OutgoingEdits> {
         let hits = self.doc_session.document.as_ref()?.composer.history.version();
         Some(crate::app_state::OutgoingEdits { hits, keysounds: self.keysound.keysound_history.edits })

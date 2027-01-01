@@ -23,7 +23,6 @@ pub enum Ask {
     Generate,
     SwitchDifficulty(std::path::PathBuf),
     NewDifficulty,
-    Copy,
     MergeSettings,
     TrackColor { keys: Vec<String>, label: String, current: Option<String>, at: egui::Pos2 },
     AssignDrumSlot { row_index: usize, set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32 },

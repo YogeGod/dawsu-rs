@@ -11,7 +11,6 @@ fn consequence_tooltips_name_open_diff_and_cover_save_export_copy_revert() {
     assert!(enabled_hover("save", &c).unwrap().contains("[Hard].osu"));
     assert!(enabled_hover("export", &c).unwrap().contains("backups"));
     assert!(enabled_hover("exportOsz", &c).unwrap().contains(".osz"));
-    assert!(enabled_hover("copyHitsounds", &c).unwrap().contains("Copies hitsounds"));
     assert!(enabled_hover("revert", &c).unwrap().contains("Discards unsaved edits"));
     assert!(enabled_hover("skinSoundsOnly", &c).unwrap().contains("Ignore beatmap hitsounds"));
     // Every id advertised by `has_enabled_hover` yields `Some`.
@@ -21,7 +20,6 @@ fn consequence_tooltips_name_open_diff_and_cover_save_export_copy_revert() {
         "exportToOsu",
         "exportOsz",
         "exportMidi",
-        "copyHitsounds",
         "generate",
         "revert",
         "revertOriginal",

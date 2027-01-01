@@ -46,6 +46,7 @@ mod hit_tail;
 mod hs_labels;
 mod inspector_entry;
 mod keep_edits_card;
+mod keysound_saves;
 mod keysounds_wave_a;
 mod keysounds_wave_b;
 mod keysounds_wave_c_export;
