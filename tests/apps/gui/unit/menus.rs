@@ -221,7 +221,7 @@ fn overview_leaves_only_read_only_rows_on() {
         assert_eq!(on, allowed.contains(&id), "{id} on the Overview");
         assert_eq!(overview_allows(id), allowed.contains(&id), "{id} handler guard");
     }
-    for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
+    for id in ["importMidi", "importManiaHitsounds", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
         assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
     }
 }

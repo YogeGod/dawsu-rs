@@ -99,6 +99,8 @@ pub(crate) struct Slot {
     pub(crate) stamp: Option<String>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
     pub(super) write_id: Option<u64>,
+    /// The difficulty of the running write and where it goes, unless it is for a cycle range.
+    pub(super) place: Option<(PathBuf, super::ExportWriteMode)>,
     /// Where the last hitsound-only Export wrote, for Open folder. Kept when Export closes.
     pub(super) last_hitsound_only_dir: Option<PathBuf>,
     /// The last Export write's result: files written, or why nothing was.
@@ -221,7 +223,7 @@ impl Slot {
         self.written = None;
         self.write_error = None;
         self.cleanup = None;
-        (self.direct_from, self.landed) = (None, None);
+        (self.direct_from, self.landed, self.place) = (None, None, None);
         let id = self.write_id.map_or(1, |last| last + 1);
         self.write_id = Some(id);
         id

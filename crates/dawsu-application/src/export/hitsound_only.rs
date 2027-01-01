@@ -58,6 +58,7 @@ impl Application {
             Ok((files, notes)) => {
                 let count = files.osu_files.len();
                 self.save_export.export.take_write(&Ok(count));
+                self.keep_place();
                 let (s, folder) = (if count == 1 { "" } else { "s" }, dawsu_foundation::display_path(&files.output_dir));
                 let done = format!("Exported {count} hitsound-only file{s} to {folder} (mapset untouched).");
                 self.shell.status = std::iter::once(done).chain(notes).collect::<Vec<_>>().join(" ");

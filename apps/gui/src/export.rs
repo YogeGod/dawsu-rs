@@ -102,6 +102,8 @@ pub struct Export {
     /// The rows of My difficulties while another place has its own: the ones that are off, and
     /// whether the new hitsound difficulty is on.
     mine: (Vec<String>, bool),
+    /// The names of the difficulties since the window opened, and of those that appeared after that.
+    seen: (Vec<String>, Vec<String>),
     /// The rows wait until dawsu! knows where this difficulty was exported to before.
     finds_rows: bool,
     /// What the window shows now, and when the check of it starts.
@@ -115,6 +117,8 @@ pub struct Export {
     osz_target: Option<PathBuf>,
     /// The write this window started.
     writing: Option<u64>,
+    /// What that write or the last one was asked for.
+    written: Option<Key>,
     /// Why the check or the write failed, in full.
     error: Option<String>,
     listen_error: Option<String>,
@@ -219,9 +223,10 @@ impl Export {
         }
     }
 
-    /// A failed write used up a finished check. A failed check has none, and its result is unknown.
+    /// A failed write used up a finished check. A failed check has none, and its result is unknown. So is
+    /// the one of anything that changed since that write.
     fn write_failed(&self) -> bool {
-        self.error.is_some() && self.checked.is_some()
+        self.error.is_some() && self.checked.is_some() && self.written.is_some() && self.written == self.wanted
     }
 
     /// Takes over a change. Runs before `follow_write`: a change made while Export writes must not
@@ -314,6 +319,7 @@ impl Export {
 
     fn write(&mut self, app: &mut Application, preview: u64) {
         self.write_next = false;
+        self.written = self.checked.as_ref().map(|(_, key)| key.clone());
         self.stop_listening(app);
         let started = match self.osz_target.take().filter(|_| self.osz()) {
             Some(target) => app.run_export_osz(preview, target),
@@ -328,7 +334,7 @@ impl Export {
     /// Keeps a change with the map whose check has not started yet. Those for the cycle range are not
     /// kept.
     fn keep_choices(&mut self, app: &mut Application, targets: &[PathBuf]) {
-        if self.due.take().is_some() && !self.choices.cycle && valid(&self.choices) && app.document().is_some() {
+        if self.due.take().is_some() && !self.midi && !self.choices.cycle && valid(&self.choices) && app.document().is_some() {
             let _ = app.request_export_preview(options(&self.choices, targets, None));
         }
     }
@@ -353,7 +359,7 @@ impl Export {
         self.stop_listening(app);
         (self.was_open, self.open) = (false, false);
         (self.wanted, self.checked, self.writing, self.write_next) = (None, None, None, false);
-        (self.error, self.listen_error) = (None, None);
+        (self.error, self.listen_error, self.written) = (None, None, None);
         // Unlike the settings, a choice about the mapper's own changes counts for what was on screen.
         self.choices.own = Default::default();
         self.look = Look::default();
@@ -412,6 +418,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
     }
     let other_map = export.follow_map(app);
     let targets = export.cache.refresh_targets(app).to_vec();
+    export.follow_folder(&targets, other_map || !export.was_open);
     if export.open
         && let Some(place) = export.asked_for.take().or_else(|| (other_map || !export.was_open).then(|| export.place()))
     {

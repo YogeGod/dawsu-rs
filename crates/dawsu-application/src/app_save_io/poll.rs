@@ -593,6 +593,7 @@ impl Application {
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
                         self.save_export.export.take_write(&Ok(count));
+                        self.keep_place();
                         self.note_exported_lanes(&published);
                         let published: Vec<_> = published.into_iter().map(|file| file.name).collect();
                         self.pending_published(&published, &[]);

@@ -129,3 +129,19 @@ fn a_save_and_another_open_do_not_make_the_others_look_behind_on_real_maps() {
         }
     }
 }
+
+#[test]
+fn a_difficulty_without_a_name_matches_no_record() {
+    let mut set = opened_beside_two("behind-no-name", false);
+    let source = set.app.document().unwrap().path.clone();
+    let text = std::fs::read_to_string(&source).unwrap().replace("Version:HS", "Version:");
+    write_new(&source, text.as_bytes()).unwrap();
+    let easy = set.targets[0].clone();
+    reopen(&mut set.app, &easy);
+    reopen(&mut set.app, &source);
+    let options = all(&set);
+    export(&mut set, options);
+    draw(&mut set, 1000.0);
+    assert_eq!(behind(&mut set), [false; 2], "another one without a name looks the same");
+    assert!(!set.app.was_exported_from_here(&easy));
+}

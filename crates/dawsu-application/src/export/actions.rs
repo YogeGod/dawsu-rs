@@ -100,7 +100,7 @@ impl Application {
             .collect();
         let silent = self.silent_hitnormals();
         // A range is for this Export only, and so is all that was chosen with it. The place is kept
-        // only when an Export runs (`keep_place`).
+        // only after an Export wrote there (`keep_place`).
         if let Some(document) = self.doc_session.document.as_mut().filter(|_| options.copy.range.is_none()) {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let silences_all = silent == crate::SilentHitnormals::All;
@@ -221,11 +221,14 @@ impl Application {
     /// Answers with the write's id, which the window matches against `write_id`.
     pub(crate) fn run_export_in(&mut self, preview_id: u64, backups: PathBuf) -> Result<u64, String> {
         let (mut preview, exported) = self.take_checked_preview(preview_id, false)?;
-        self.keep_place(&preview.options);
+        let document = self.doc_session.document.as_ref().filter(|_| preview.options.copy.range.is_none());
+        let place = document.map(|document| (document.path.clone(), preview.options.write_mode));
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             // The folder gets every file, also those that did not change.
             let notes = output::Exported { unchanged: 0, ..exported }.notes();
-            return Ok(self.start_hitsound_only_write(preview, notes));
+            let id = self.start_hitsound_only_write(preview, notes);
+            self.save_export.export.place = place;
+            return Ok(id);
         }
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
@@ -235,14 +238,17 @@ impl Application {
         self.save_export.export.exported = Some((exported, preview.options.copy.range));
         let id = self.save_export.export.begin_write();
         self.save_export.export.direct_from = self.exported_from(id);
+        self.save_export.export.place = place;
         Ok(id)
     }
 
     /// Keeps where an Export of the whole song went with the map, for the next time the window opens.
-    fn keep_place(&mut self, options: &ExportOptions) {
-        if let Some(choices) = self.doc_session.document.as_mut().and_then(|document| document.export_choices.as_mut()).filter(|_| options.copy.range.is_none())
+    /// Only after a good write.
+    pub(crate) fn keep_place(&mut self) {
+        if let Some((path, mode)) = self.save_export.export.place.take()
+            && let Some(choices) = self.doc_session.document.as_mut().filter(|document| document.path == path).and_then(|d| d.export_choices.as_mut())
         {
-            choices.write_mode = options.write_mode.kept(choices.write_mode);
+            choices.write_mode = mode.kept(choices.write_mode);
         }
     }
 

@@ -12,7 +12,7 @@ pub(super) fn draw(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
     let plan = status.preview.map(|preview| &preview.plan).filter(|_| check == Check::Done);
     let skipped = plan.map_or(0, |plan| plan.skipped.len());
     let writing = export.writing.is_some();
-    let busy = !writing && app.is_busy();
+    let busy = !writing && (app.is_busy() || app.exports_after_save());
     let blocked = words::blocked(if export.midi {
         // It is made from what is on screen, so there is nothing to check.
         Block { writing, busy, ..Block::default() }
@@ -37,7 +37,7 @@ pub(super) fn draw(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         if failed {
-            asked.again = crate::chrome::primary_button(ui, "Try again", !app.is_busy() && !key.no_range()).clicked();
+            asked.again = crate::chrome::primary_button(ui, "Try again", !busy && !key.no_range()).clicked();
         } else {
             let label = match export.place() {
                 Place::Midi => places::EXPORT_MIDI.into(),

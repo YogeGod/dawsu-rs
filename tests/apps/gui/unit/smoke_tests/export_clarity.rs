@@ -133,7 +133,7 @@ fn one_click_on_export_saves_the_open_difficulty_too() {
     open_copied_map(&mut h, source.clone());
     edit(&mut h, 40);
     open_export(&mut h);
-    assert!(h.query_by_label("Saves [Hitsounds], then writes Hard. Changed files are backed up first.").is_some());
+    assert!(h.query_by_label("Writes Hard, then saves [Hitsounds]. Changed files are backed up first.").is_some());
     export(&mut h, ONE);
     super::step_until(&mut h, std::time::Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
     settle_jobs(&mut h, "the export and the Save");

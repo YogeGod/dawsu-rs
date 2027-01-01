@@ -117,7 +117,7 @@ fn an_osz_has_the_saved_map_until_this_difficulty_was_exported_to_another() {
     h.state_mut().app.selection_volume(40, false);
     h.get_by_role_and_label(Role::Button, "Export…").click();
     ready(&mut h, ONE);
-    assert!(h.query_by_label("Saves [Hard], then writes Hitsounds. Changed files are backed up first.").is_some());
+    assert!(h.query_by_label("Writes Hitsounds, then saves [Hard]. Changed files are backed up first.").is_some());
     export(&mut h, ONE);
     step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
     settle_jobs(&mut h, "the export and the Save");
@@ -193,4 +193,16 @@ fn the_midi_place_writes_the_file_of_before_and_everything_fits_a_small_window()
     h.get_by_role_and_label(Role::Button, "Export…").click();
     ready(&mut h, ONE);
     assert!(h.query_by_label("Settings").is_some());
+
+    // Opened at the MIDI file, the other places are checked too.
+    h.get_by_label(TABS[3]).click();
+    h.run_steps(3);
+    h.key_press(eframe::egui::Key::Escape);
+    h.run_steps(3);
+    click_menu_item(&mut h, "File", "Export…");
+    assert_eq!(h.state().export.place(), Place::Midi);
+    std::thread::sleep(Duration::from_millis(350));
+    h.run_steps(5);
+    h.get_by_label(TABS[0]).click();
+    ready(&mut h, ONE);
 }

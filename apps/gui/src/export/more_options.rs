@@ -46,7 +46,7 @@ pub(super) fn draw(ui: &mut egui::Ui, s: &mut CopySwitches, volumes: bool) {
         });
         switch(ui, "Never create silent hitnormals", "An object that would get one keeps its own sound.", &mut s.never_silent);
 
-        let tip = "Timed samples of the open difficulty. The ones in the other difficulties go first, unless Keep hits without a match is on.";
+        let tip = "Timed samples that the other difficulties have are removed, unless Keep hits without a match is on.";
         switch(ui, "Copy storyboard samples", tip, &mut s.storyboard);
         only_if(ui, s.storyboard, |ui| switch(ui, "Skip samples a hit already plays", "", &mut s.skip_played));
         only_if(ui, s.storyboard, |ui| switch(ui, "Skip samples at any hit", "", &mut s.skip_at_hits));
@@ -55,7 +55,7 @@ pub(super) fn draw(ui: &mut egui::Ui, s: &mut CopySwitches, volumes: bool) {
         only_if(ui, timed, |ui| switch(ui, COPY_TICK_SAMPLES, tip, &mut s.on_ticks));
         only_if(ui, timed, |ui| switch(ui, COPY_SLIDE_SAMPLES, tip, &mut s.on_slides));
 
-        switch(ui, COPY_MUTE_BY_DIVISOR, "Goes before Mute slider ends (5%).", &mut s.mute_by_beat);
+        switch(ui, COPY_MUTE_BY_DIVISOR, "Used instead of Mute slider ends (5%).", &mut s.mute_by_beat);
         if s.mute_by_beat {
             mute(ui, s);
         }

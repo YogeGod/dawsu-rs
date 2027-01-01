@@ -56,6 +56,15 @@ fn copy_hitsounds_validation_cancel_hygiene_and_review_write_flow() {
     // The window still has the wrong list, as it keeps its other settings.
     super::click_menu_item(&mut harness, "File", "Export…");
     harness.run_steps(10);
+    harness.get_by_role_and_label(Role::SpinButton, "Muted sample number").scroll_to_me();
+    harness.run_steps(20);
+    harness.get_by_role_and_label(Role::SpinButton, "Muted sample number").click();
+    harness.run_steps(2);
+    super::replace_focused_text(&mut harness, "abc");
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    let muted = harness.get_by_role_and_label(Role::SpinButton, "Muted sample number").accesskit_node().numeric_value();
+    assert_eq!(muted, Some(-1.0), "Keep stays when the text is no number");
     harness.get_by_role_and_label(Role::TextInput, "Beat divisors").scroll_to_me();
     harness.run_steps(20);
     harness.get_by_role_and_label(Role::TextInput, "Beat divisors").click();
@@ -63,6 +72,13 @@ fn copy_hitsounds_validation_cancel_hygiene_and_review_write_flow() {
     super::replace_focused_text(&mut harness, "1, 4");
     harness.run_steps(3);
     super::project_file::shoot(&mut harness, "more-options-mute");
+    crate::export::smoke::ready(&mut harness, crate::export::smoke::ONE);
+    harness.get_by_label("Include Hard").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Switch on a difficulty first").is_some());
+    assert!(harness.get_by_role_and_label(Role::Button, "Export").accesskit_node().is_disabled());
+    assert_eq!(fs::read(&target).unwrap(), original_target_bytes);
+    harness.get_by_label("Include Hard").click();
     crate::export::smoke::ready(&mut harness, crate::export::smoke::ONE);
     crate::export::smoke::export(&mut harness, crate::export::smoke::ONE);
     assert!(harness.state().app.error().is_none());
@@ -100,7 +116,9 @@ fn export_and_copy_primary_controls_fit_inside_cramped_viewport() {
     open_more_options(&mut harness, crate::hs_labels::COPY_MUTE_BY_DIVISOR);
     assert_label_in_viewport(&harness, crate::hs_labels::COPY_MUTE_BY_DIVISOR, "More options 1024x640");
     assert_label_in_viewport(&harness, crate::export::smoke::ONE, "More options 1024x640 primary action");
-    for btn in harness.query_all_by_label("Close") {
+    let close_buttons: Vec<_> = harness.query_all_by_label("Close").collect();
+    assert!(!close_buttons.is_empty(), "More options 1024x640 must have Close button");
+    for btn in close_buttons {
         super::assert_rect_in_viewport(btn.rect(), harness.ctx.content_rect(), "More options 1024x640 -> Close");
     }
     super::project_file::shoot(&mut harness, "more-options-cramped");

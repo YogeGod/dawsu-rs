@@ -55,6 +55,8 @@ impl Export {
             self.mine = (song.left_out.clone(), song.base);
         }
         self.midi = place == Place::Midi;
+        // Every place starts its own check, also when nothing else is different.
+        self.wanted = None;
         self.finds_rows = false;
         let (mode, rows) = match place {
             Place::Midi => return self.stop_listening(app),
@@ -66,7 +68,7 @@ impl Export {
                     self.finds_rows = true;
                     app.read_export_records();
                 }
-                let off = if for_all { Vec::new() } else { targets.iter().map(|target| name_of(target)).collect() };
+                let off = targets.iter().map(|target| name_of(target)).filter(|name| !for_all || self.starts_off(name)).collect();
                 (if place == Place::Osz { ExportWriteMode::Osz } else { ExportWriteMode::HitsoundOnly }, (off, false))
             }
         };
@@ -86,8 +88,31 @@ impl Export {
     pub(super) fn follow_records(&mut self, app: &Application, targets: &[PathBuf]) {
         if self.finds_rows && app.has_export_records() {
             self.finds_rows = false;
-            self.set_rows((targets.iter().filter(|target| !app.was_exported_from_here(target)).map(|target| name_of(target)).collect(), false));
+            let off = targets.iter().filter(|target| !app.was_exported_from_here(target) || self.starts_off(&name_of(target)));
+            self.set_rows((off.map(|target| name_of(target)).collect(), false));
         }
+    }
+
+    /// Off under My difficulties, or new in the folder. An `.osz` and a folder start without it too: a
+    /// guest's difficulty gets no new sounds in a file that is uploaded.
+    fn starts_off(&self, name: &String) -> bool {
+        self.mine.0.contains(name) || self.seen.1.contains(name)
+    }
+
+    /// Notices a difficulty that appears in the folder while the window is open. `opens`: it opens now.
+    pub(super) fn follow_folder(&mut self, targets: &[PathBuf], opens: bool) {
+        if opens {
+            self.seen = Default::default();
+        }
+        let new: Vec<_> = targets.iter().map(|target| name_of(target)).filter(|name| !self.seen.0.contains(name)).collect();
+        self.seen.0.extend(new.iter().cloned());
+        if opens || new.is_empty() {
+            return;
+        }
+        for choices in std::iter::once(&mut self.choices).chain(&mut self.whole).filter(|choices| choices.write_mode != ExportWriteMode::Direct) {
+            choices.left_out.extend(new.iter().cloned());
+        }
+        self.seen.1.extend(new);
     }
 
     /// Asks where the `.osz` goes. False when the mapper cancelled.
@@ -156,7 +181,6 @@ pub(super) fn says(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
         names.push("a new hitsound difficulty".into());
     }
     let (on, names) = (!names.is_empty(), listed(&names));
-    let edited = app.has_dirty_beatmap();
     match export.place() {
         Place::Difficulties => match app.project_name() {
             Some(project) => {
@@ -165,7 +189,7 @@ pub(super) fn says(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
                 line(ui, IN_OSU, p.secondary);
             }
             None if !on => line(ui, "Every difficulty is switched off.", p.secondary),
-            None if edited => line(ui, format!("Saves [{open}], then writes {names}. Changed files are backed up first."), p.secondary),
+            None if app.is_dirty() => line(ui, format!("Writes {names}, then saves [{open}]. Changed files are backed up first."), p.secondary),
             None => line(ui, format!("Writes {names}. Changed files are backed up first."), p.secondary),
         },
         Place::Osz => {

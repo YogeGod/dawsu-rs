@@ -90,7 +90,7 @@ impl Application {
 
     /// Whether the last Export into `target` came from the open difficulty.
     pub fn was_exported_from_here(&self, target: &Path) -> bool {
-        matches!(self.made_from(target), Some(Some(from)) if from.difficulty == self.version_name())
+        matches!(self.made_from(target), Some(Some(from)) if !from.difficulty.is_empty() && from.difficulty == self.version_name())
     }
 
     /// Whether `target` does not have the newest hits of the open difficulty: its last Export came
@@ -103,6 +103,10 @@ impl Application {
             self.save_export.records.open = Some((now, MadeFrom::of(&document.file, document.composer.hitsounds())));
         }
         let open = self.save_export.records.open.as_ref().map(|(_, open)| open);
+        // Without a name it cannot be told from another one without a name.
+        if open.is_some_and(|open| open.difficulty.is_empty()) {
+            return false;
+        }
         match self.made_from(target) {
             // An older dawsu! exported there, so nothing is known.
             Some(None) => false,

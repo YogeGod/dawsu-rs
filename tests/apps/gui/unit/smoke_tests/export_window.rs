@@ -257,9 +257,13 @@ fn a_change_during_the_write_loses_nothing() {
     harness.state_mut().export.choices.copy_volumes ^= true;
     fails_to_write(&mut harness);
 
+    // The mapper has not seen what the changed setting does, so Try again only checks.
     fs::remove_file(&conflict).unwrap();
     ready(&mut harness, "Try again");
-    start_writing(&mut harness, "Try again");
+    harness.get_by_role_and_label(Role::Button, "Try again").click();
+    ready(&mut harness, ONE);
+    assert!(harness.state().export.open && !conflict.exists());
+    start_writing(&mut harness, ONE);
     harness.state_mut().export.choices.copy_volumes ^= true;
     let chosen = harness.state().export.choices.clone();
     step_until(&mut harness, Duration::from_secs(10), |native| !native.export.open);
@@ -577,4 +581,58 @@ fn the_first_export_to_a_difficulty_with_hitsounds_asks_whose_stay() {
     export(&mut harness, ONE);
     let written = fs::read_to_string(&target).unwrap();
     assert!(written.contains(",1000,1,4,"), "{written}");
+}
+
+#[test]
+fn try_again_at_another_place_writes_nothing_before_it_was_seen() {
+    let scratch = Scratch::new("kittest-export-try-again-elsewhere");
+    let (mut harness, target, _) = ready_with_a_conflict(&scratch);
+    let before = fs::read(&target).unwrap();
+    start_writing(&mut harness, ONE);
+    harness.state_mut().export.choices.write_mode = ExportWriteMode::Direct;
+    fails_to_write(&mut harness);
+    let kept = harness.state().app.document().unwrap().export_choices().unwrap().write_mode;
+    assert_eq!(kept, ExportWriteMode::Direct, "the map keeps no place where nothing was written");
+    ready(&mut harness, "Try again");
+    harness.get_by_role_and_label(Role::Button, "Try again").click();
+    ready(&mut harness, ONE);
+    assert!(harness.state().export.open);
+    assert_eq!(fs::read(&target).unwrap(), before);
+}
+
+/// A guest's difficulty gets no hitsounds in the file that is uploaded when it gets none here.
+#[test]
+fn a_difficulty_that_is_off_or_new_starts_switched_off_in_an_osz_and_a_folder() {
+    let scratch = Scratch::new("kittest-export-off-everywhere");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let guest = target.with_file_name("dawsu! - Journey (Tests) [Guest].osu");
+    fs::write(&guest, fs::read_to_string(&target).unwrap().replace("Version:Hard", "Version:Guest")).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    settle(&mut harness);
+    click_menu_item(&mut harness, "File", "Export…");
+    harness.run_steps(3);
+    harness.get_by_label("Include Guest").click();
+    ready(&mut harness, ONE);
+    let on = |harness: &Harness<'_, Native>, name: &str| {
+        harness.get_by_label(&format!("Include {name}")).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    for place in [".osz file", "Hitsound-only folder"] {
+        harness.get_by_label(place).click();
+        harness.run_steps(3);
+        assert_eq!(["Hard", "Guest"].map(|name| on(&harness, name)), [true, false], "{place}");
+    }
+
+    // Another one appears in the folder while the window is open.
+    let new = target.with_file_name("dawsu! - Journey (Tests) [New].osu");
+    fs::write(&new, fs::read_to_string(&target).unwrap().replace("Version:Hard", "Version:New")).unwrap();
+    harness.state_mut().export.cache.targets.push(new);
+    harness.run_steps(3);
+    assert!(!on(&harness, "New"));
+    harness.get_by_label(".osz file").click();
+    harness.run_steps(3);
+    assert_eq!(["Hard", "Guest", "New"].map(|name| on(&harness, name)), [true, false, false]);
+    harness.get_by_label("My difficulties").click();
+    harness.run_steps(3);
+    assert!(on(&harness, "New"), "the map's own list does not change by itself");
 }
