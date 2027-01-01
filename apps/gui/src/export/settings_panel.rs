@@ -9,6 +9,8 @@ use eframe::egui::{self, Align, Layout, RichText, vec2};
 
 pub(super) const WIDTH: f32 = 330.0;
 const ROW_H: f32 = 26.0;
+/// Under the sound for objects without a hit, which has nothing to do then.
+const KEPT: &str = "Keep hits without a match is on, so these objects keep the sounds they have.";
 
 fn file_type(format: MixFormat) -> &'static str {
     match format {
@@ -104,7 +106,12 @@ pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<u
     });
 
     section(ui, "Objects without a hit");
-    without_a_hit(ui, c);
+    let kept = c.switches.keep_unmatched;
+    crate::controls::enabled_ui(ui, !kept, |ui| without_a_hit(ui, c));
+    if kept {
+        let text = RichText::new(KEPT).size(12.0).color(crate::theme::palette().muted);
+        ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Wrap));
+    }
     switch(
         ui,
         crate::hs_labels::EXPORT_MUTE_UNMATCHED,

@@ -327,3 +327,28 @@ fn a_first_export_that_keeps_hits_without_a_match_knows_that_they_are_the_mapper
     set.write(id);
     assert_eq!([3500, 6000].map(|ms| sound(&set, ms)), ["4", "8"]);
 }
+
+#[test]
+fn a_hit_on_a_slider_sounds_once_with_timed_samples_and_slider_ticks() {
+    // [HS] has a whistle at 2500, on a tick of a slider in [Easy], and a finish at 4250 during another.
+    let mut set = opened_set("switches-once", false);
+    let ticks = |switches: &CopySwitches, set: &Set| {
+        ExportChoices { tick_policy: dawsu_hitsounding::tick_render::TickPolicy::Render, ..choices(switches) }.options(set.targets.clone())
+    };
+    let used_ticks = |set: &Set| set.plan().tick_writes.values().map(Vec::len).sum::<usize>();
+    let options = ticks(&CopySwitches { hitsounds: false, ..CopySwitches::default() }, &set);
+    set.preview_with(options);
+    assert_eq!(used_ticks(&set), 0, "without hitsounds there is nothing to write");
+    let options = ticks(&CopySwitches::default(), &set);
+    set.preview_with(options);
+    assert_eq!(used_ticks(&set), 1);
+    for (on_ticks, on_slides) in [(true, false), (false, true), (true, true)] {
+        for _ in 0..2 {
+            let options = ticks(&CopySwitches { keep_unmatched: true, on_ticks, on_slides, ..CopySwitches::default() }, &set);
+            let id = set.preview_with(options);
+            assert_eq!(used_ticks(&set), 0, "ticks {on_ticks}, slides {on_slides}");
+            set.write(id);
+            assert_eq!(set.text(0).lines().filter(|line| line.starts_with("Sample,2500,")).count(), 1);
+        }
+    }
+}

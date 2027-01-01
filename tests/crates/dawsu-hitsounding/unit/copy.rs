@@ -142,7 +142,7 @@ fn fallback_sound_applies_only_to_unmatched_objects_and_clamps_volume() {
     // With fallback_sound: Some(Soft Normal @ 60%), matched object at 1000ms keeps Drum Clap @ 85%,
     // while unmatched object at 2000ms gets Soft Normal @ 60%.
     let opts_with_fallback = CopyOptions {
-        mode: CopyMode::OverwriteOnlyDefined,
+        mode: CopyMode::OverwriteEverything,
         fallback_sound: Some(FallbackSound::new(SampleSet::Soft, Hitsound::Normal, 60)),
         ..CopyOptions::default()
     };
@@ -252,4 +252,23 @@ fn addition_only_normal_preserves_gain_override_alignment() {
     let clap_vol = layers.iter().find(|(l, _)| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).map(|(_, v)| *v);
     assert_eq!(whistle_vol, Some(50), "whistle volume override must stay 50");
     assert_eq!(clap_vol, Some(90), "clap volume override must stay 90");
+}
+
+#[test]
+fn the_sound_for_objects_without_a_hit_leaves_kept_objects_and_the_5_percent_alone() {
+    let source = test_map("256,192,1000,1,8,0:0:0:0:");
+    let target = test_map("100,100,1000,1,0,0:0:0:0:\r\n100,100,2000,1,4,0:0:0:80:\r\n100,100,3000,1,0,0:0:0:5:");
+    let options = |mode| CopyOptions {
+        mode,
+        fallback_sound: Some(FallbackSound::new(SampleSet::Soft, Hitsound::Normal, 60)),
+        always_preserve_5_volume: true,
+        ..CopyOptions::default()
+    };
+    let keep = run_plan(&source, &target, &options(CopyMode::OverwriteOnlyDefined));
+    let (before, after) = (moment_volumes(&target), moment_volumes(&keep.file));
+    assert_eq!((keep.fallback_applied, &after[1..]), (0, &before[1..]), "objects without a hit keep their own sound");
+
+    let overwrite = moment_volumes(&run_plan(&source, &target, &options(CopyMode::OverwriteEverything)).file);
+    assert_eq!((overwrite[1].2, &overwrite[1].3), (60, &vec![hitnormal(SampleSet::Soft, 0)]));
+    assert_eq!(overwrite[2].2, 5, "the mapper made this one silent");
 }

@@ -261,6 +261,7 @@ pub(super) fn plan_target(
     };
     let mut fallback_applied = HashSet::new();
     if options.copy_hitsounds
+        && options.mode == CopyMode::OverwriteEverything
         && let Some(fb) = options.fallback_sound
     {
         let fb_volume = fb.clamped_volume();
@@ -270,7 +271,9 @@ pub(super) fn plan_target(
                 continue;
             }
             fallback_applied.insert(i);
-            if set_moment(&mut to, MomentId(i), &fb_lanes, fb_volume) && changed_moments.insert(i) {
+            let stays_quiet = options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
+            let volume = if stays_quiet { MINIMUM_PLAYED_VOLUME } else { fb_volume };
+            if set_moment(&mut to, MomentId(i), &fb_lanes, volume) && changed_moments.insert(i) {
                 changed += 1;
             }
         }

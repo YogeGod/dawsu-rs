@@ -128,7 +128,7 @@ impl Check {
         if options.addition_only_normal != AdditionOnlyNormal::Silent {
             plan.details.push(format!("Addition-only hitnormal policy: {:?}.", options.addition_only_normal));
         }
-        if options.tick_policy == TickPolicy::Render {
+        if options.tick_policy == TickPolicy::Render && options.copy.copy_hitsounds {
             render_slider_ticks(&mut plan, prepared.source(), root, &defaults, &options, &manifest.slider_history, cancel)?;
         }
         let mut plan = prepared.finish(plan)?;
@@ -204,6 +204,12 @@ fn render_slider_ticks(
             dawsu_hitsounding::Decompiled::Done(h) => h,
             _ => continue,
         };
+        // A hit that became a timed sample here already sounds.
+        let reports = plan.moments.iter().filter(|(path, _)| *path == planned_file.path).flat_map(|(_, reports)| reports);
+        let timed: Vec<_> = reports.filter(|report| matches!(report.outcome, MomentOutcome::OnSliderBody { .. })).collect();
+        let is_timed = |moment: &dawsu_hitsounding::Moment| {
+            timed.iter().any(|report| report.source_time.ms().to_bits() == moment.time().ms().to_bits() && report.lanes.iter().eq(moment.hits()))
+        };
         let node_times: Vec<f64> = target_hits.moments().iter().map(|m| m.time().ms()).collect();
         let mut writes: Vec<dawsu_hitsounding::tick_render::TickWrite> = Vec::new();
         for body in target_hits.bodies() {
@@ -214,7 +220,7 @@ fn render_slider_ticks(
                 }
                 let mut layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = Vec::new();
                 let mut max_vol = 0i32;
-                for sm in &source_moments {
+                for sm in source_moments.iter().filter(|moment| !is_timed(moment)) {
                     if (sm.time().ms() - tick_ms).abs() <= options.copy.leniency {
                         for lane in sm.hits() {
                             let v = sm.hit_volume(lane).clamp(5, 100);

@@ -294,6 +294,16 @@ fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target
     assert_eq!(got.len(), 2, "the target's own stays");
     let twice = plan(&source, &read(&plan(&source, &target, &options).file.to_bytes()), &options).file.storyboard_samples();
     assert_eq!(twice.len(), 2, "never doubled");
+
+    // A new volume replaces the old one, also of the same file at the same time on another layer not.
+    let mut target = map("100,100,1000,1,0,0:0:0:0:");
+    for sample in ["Sample,3000.25,0,\"whoosh.wav\",40", "Sample,3000.25,1,\"whoosh.wav\",40"] {
+        target.insert_storyboard_sample(sample);
+    }
+    let got = plan(&source, &read(&target.to_bytes()), &options).file.storyboard_samples();
+    let mut got: Vec<_> = got.iter().map(|s| (s.layer.as_str(), s.volume)).collect();
+    got.sort_by(|a, b| a.0.cmp(b.0));
+    assert_eq!(got, [("0", 70.0), ("1", 40.0)]);
 }
 
 // ---------------------------------------------------------------- outcomes
