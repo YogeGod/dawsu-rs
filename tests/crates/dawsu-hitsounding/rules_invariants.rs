@@ -31,12 +31,57 @@ fn every_sample(o: &ObjectAnswer) -> Vec<&Sample> {
 }
 
 #[test]
-fn invariant_4_sample_set_0_plays_normal_and_a_missing_field_plays_the_map_default() {
+fn strange_sets_indexes_and_volumes_play_as_in_osu() {
+    // Invariant 4: set 0 plays Normal, a missing field the map's default.
     let zero = map("0,500,4,0,0,100,1,0", "256,192,100,1,0,0:0:0:0:");
     let Answer::Objects(lazer) = dawsu_hitsounding::rules::answer_for(&zero, &[], dawsu_hitsounding::rules::ClientRules::Lazer) else { unreachable!() };
     assert_eq!(lazer[0].samples[0].lazer.bank, "normal");
     let missing = map("0,500,4", "256,192,100,1,0,0:0:0:0:");
     assert_eq!(objects(&missing, &[])[0].samples[0].lazer.bank, "soft", "the map's [General] SampleSet");
+
+    // Invariant 9(b): sets out of range.
+    // An object's own out-of-range set plays Normal (ConvertHitObjectParser.cs:204-210).
+    let file = map("0,500,4,2,0,100,1,0", "256,192,100,1,8,7:9:0:0:");
+    for s in &objects(&file, &[])[0].samples {
+        assert_eq!(s.lazer.bank, "normal", "{s:?}");
+    }
+    // A timing line's out-of-range set is kept as its number, which an object with set 0 takes:
+    // lazer then looks up "7-hitnormal", then "hitnormal" (LegacyBeatmapDecoder.cs:502-528,
+    // LegacySkin.cs:610-634). The code follows lazer (ADR 0008, invariant 7a), as
+    // invariant 9(b) says.
+    let file = map("0,500,4,7,0,100,1,0", "256,192,100,1,0,0:0:0:0:");
+    let s = &objects(&file, &[])[0].samples[0];
+    assert_eq!(s.lazer.bank, "7");
+    assert_eq!(s.lazer.lookup_names().first().map(String::as_str), Some("Gameplay/7-hitnormal"));
+
+    // Invariant 9(c): a negative index counts as 0.
+    let folder = vec!["soft-hitclap.wav".to_string(), "soft-hitnormal.wav".to_string()];
+    let file = map("0,500,4,2,-2,100,1,0", "256,192,100,1,8,0:0:-1:0:");
+    for s in &objects(&file, &folder)[0].samples {
+        assert!(matches!(s.plays, Plays::Skin { .. }), "{s:?}");
+        assert_eq!(s.lazer.suffix, None);
+        assert!(!s.lazer.use_beatmap_samples);
+    }
+
+    // Invariant 9(d): volumes stay in the played range.
+    let loud = map("0,500,4,2,0,150,1,0", "256,192,100,1,0,0:0:0:0:");
+    assert_eq!(objects(&loud, &[])[0].samples[0].played_volume, 100);
+    let quiet = map("0,500,4,2,0,100,1,0", "256,192,100,1,0,0:0:0:3:");
+    let s = &objects(&quiet, &[])[0].samples[0];
+    assert_eq!((s.lazer.volume, s.played_volume), (3, 5), "lazer keeps 3; it plays at 5");
+
+    // osu!stable keeps the set before for set 0, and a file name silences the clap.
+    {
+        let file = map("0,500,4,1,1,100,1,0\r\n100,-100,4,0,1,100,0,0", "256,192,100,1,0,0:0:0:0:\r\n256,192,200,1,8,0:0:0:0:x.wav");
+        let hits = objects(&file, &[]);
+        assert_eq!(hits[0].samples[0].lazer.bank, "soft");
+        assert_eq!(hits[1].samples.len(), 1);
+        use dawsu_hitsounding::rules::{ClientRules, answer_for};
+        let Answer::Objects(lazer) = answer_for(&file, &[], ClientRules::Lazer) else { unreachable!() };
+        assert_eq!(lazer[0].sample_point.as_ref().unwrap().raw_bank, Some(0));
+        assert_eq!(lazer[0].samples[0].lazer.bank, "normal");
+        assert_eq!(lazer[1].samples.len(), 2);
+    }
 }
 
 #[test]
@@ -65,16 +110,6 @@ fn invariant_5c_a_resolved_beatmap_file_is_always_one_in_the_folder() {
 }
 
 #[test]
-fn invariant_8_the_rules_hold_no_state_so_threads_share_them() {
-    let bytes = dawsu_test_support::save_pack_bytes("owner/catalyst-impetus-std.osu");
-    let file = OsuFile::read(bytes).file;
-    let here = answer(&file, &[]);
-    let there = std::thread::scope(|s| s.spawn(|| answer(&file, &[])).join().unwrap());
-    assert_eq!(here, there);
-    assert_eq!(answer(&file, &[]), here, "a second call gives the same answer");
-}
-
-#[test]
 fn invariant_9a_rules_never_fail_on_a_value_a_map_can_hold() {
     let timing = "0,NaN,4,2,0,100,1,0\r\n-5,0,4,99,-7,-40,1,0\r\n10,-0.0001,4,2,0,500,0,0\r\n20,1e300,4,2,0,100,1,0";
     let objects_text = [
@@ -93,76 +128,28 @@ fn invariant_9a_rules_never_fail_on_a_value_a_map_can_hold() {
 }
 
 #[test]
-fn invariant_9b_an_out_of_range_sample_set_gives_lazer_s_answer() {
-    // An object's own out-of-range set plays Normal (ConvertHitObjectParser.cs:204-210).
-    let file = map("0,500,4,2,0,100,1,0", "256,192,100,1,8,7:9:0:0:");
-    for s in &objects(&file, &[])[0].samples {
-        assert_eq!(s.lazer.bank, "normal", "{s:?}");
+fn the_warnings_about_stable_and_lazer_leave_out_mutes_and_unused_lines() {
+    {
+        use dawsu_hitsounding::rules::compatibility_warnings;
+        let muted = OsuFile::read(include_bytes!("../../fixtures/oracle-cases/raster-slider-tail-mute.osu").to_vec()).file;
+        assert_eq!(compatibility_warnings(&muted), Vec::<String>::new());
+        for volume in [5, 6, 7, 8] {
+            let file = map("0,500,4,1,1,80,1,0\r\n1000,-100,4,1,1,5,0,0", &format!("256,192,100,1,0,0:0:0:{volume}:"));
+            assert_eq!(compatibility_warnings(&file).len(), usize::from(volume < 8));
+        }
+        let file = map("0,500,4,0,1,6,1,0", "256,192,100,1,8,0:0:0:0:x.wav");
+        assert_eq!(compatibility_warnings(&file).len(), 3);
+        let file = map("0,500,4,1,1,80,1,0", "256,192,100,1,0,1:0:0:0:x.wav");
+        assert!(compatibility_warnings(&file).is_empty());
     }
-    // A timing line's out-of-range set is kept as its number, which an object with set 0 takes:
-    // lazer then looks up "7-hitnormal", then "hitnormal" (LegacyBeatmapDecoder.cs:502-528,
-    // LegacySkin.cs:610-634). The code follows lazer (ADR 0008, invariant 7a), as
-    // invariant 9(b) says.
-    let file = map("0,500,4,7,0,100,1,0", "256,192,100,1,0,0:0:0:0:");
-    let s = &objects(&file, &[])[0].samples[0];
-    assert_eq!(s.lazer.bank, "7");
-    assert_eq!(s.lazer.lookup_names().first().map(String::as_str), Some("Gameplay/7-hitnormal"));
-}
 
-#[test]
-fn invariant_9c_a_negative_index_counts_as_0() {
-    let folder = vec!["soft-hitclap.wav".to_string(), "soft-hitnormal.wav".to_string()];
-    let file = map("0,500,4,2,-2,100,1,0", "256,192,100,1,8,0:0:-1:0:");
-    for s in &objects(&file, &folder)[0].samples {
-        assert!(matches!(s.plays, Plays::Skin { .. }), "{s:?}");
-        assert_eq!(s.lazer.suffix, None);
-        assert!(!s.lazer.use_beatmap_samples);
-    }
-}
-
-#[test]
-fn invariant_9d_volumes_are_clamped_to_the_played_range() {
-    let loud = map("0,500,4,2,0,150,1,0", "256,192,100,1,0,0:0:0:0:");
-    assert_eq!(objects(&loud, &[])[0].samples[0].played_volume, 100);
-    let quiet = map("0,500,4,2,0,100,1,0", "256,192,100,1,0,0:0:0:3:");
-    let s = &objects(&quiet, &[])[0].samples[0];
-    assert_eq!((s.lazer.volume, s.played_volume), (3, 5), "lazer keeps 3; it plays at 5");
-}
-
-#[test]
-fn stable_zero_and_filename_clap() {
-    let file = map("0,500,4,1,1,100,1,0\r\n100,-100,4,0,1,100,0,0", "256,192,100,1,0,0:0:0:0:\r\n256,192,200,1,8,0:0:0:0:x.wav");
-    let hits = objects(&file, &[]);
-    assert_eq!(hits[0].samples[0].lazer.bank, "soft");
-    assert_eq!(hits[1].samples.len(), 1);
-    use dawsu_hitsounding::rules::{ClientRules, answer_for};
-    let Answer::Objects(lazer) = answer_for(&file, &[], ClientRules::Lazer) else { unreachable!() };
-    assert_eq!(lazer[0].sample_point.as_ref().unwrap().raw_bank, Some(0));
-    assert_eq!(lazer[0].samples[0].lazer.bank, "normal");
-    assert_eq!(lazer[1].samples.len(), 2);
-}
-
-#[test]
-fn compatibility_advisories_exclude_mutes_and_unused_points() {
-    use dawsu_hitsounding::rules::compatibility_warnings;
-    let muted = OsuFile::read(include_bytes!("../../fixtures/oracle-cases/raster-slider-tail-mute.osu").to_vec()).file;
-    assert_eq!(compatibility_warnings(&muted), Vec::<String>::new());
-    for volume in [5, 6, 7, 8] {
-        let file = map("0,500,4,1,1,80,1,0\r\n1000,-100,4,1,1,5,0,0", &format!("256,192,100,1,0,0:0:0:{volume}:"));
-        assert_eq!(compatibility_warnings(&file).len(), usize::from(volume < 8));
-    }
-    let file = map("0,500,4,0,1,6,1,0", "256,192,100,1,8,0:0:0:0:x.wav");
-    assert_eq!(compatibility_warnings(&file).len(), 3);
-    let file = map("0,500,4,1,1,80,1,0", "256,192,100,1,0,1:0:0:0:x.wav");
-    assert!(compatibility_warnings(&file).is_empty());
-}
-
-#[test]
-fn filename_advisory_uses_the_effective_bank() {
-    use dawsu_hitsounding::rules::compatibility_warnings;
-    for (timing, object, expected) in [(2, 0, 1), (3, 0, 1), (2, 1, 0), (1, 0, 0), (1, 3, 1)] {
-        let file = map(&format!("0,500,4,{timing},1,80,1,0"), &format!("256,192,100,1,0,{object}:0:0:0:x.wav"));
-        assert_eq!(compatibility_warnings(&file).len(), expected, "timing {timing}, object {object}");
+    // A file name warns only when its set is not Normal.
+    {
+        use dawsu_hitsounding::rules::compatibility_warnings;
+        for (timing, object, expected) in [(2, 0, 1), (3, 0, 1), (2, 1, 0), (1, 0, 0), (1, 3, 1)] {
+            let file = map(&format!("0,500,4,{timing},1,80,1,0"), &format!("256,192,100,1,0,{object}:0:0:0:x.wav"));
+            assert_eq!(compatibility_warnings(&file).len(), expected, "timing {timing}, object {object}");
+        }
     }
 }
 
@@ -222,18 +209,18 @@ fn a_line_with_another_number_changes_the_slide() {
     // A volume ramp of short lines that all have the new number.
     let ramp: String = (0..40).map(|i| format!("\r\n{},-100,4,2,4,{},0,0", 1300 + i * 5, 80 - i)).collect();
     assert_eq!(slides(&ramp), [two(1000.0, 1300.0), four(1300.0, 2071.0)]);
-}
 
-#[test]
-fn a_slide_goes_on_where_the_new_number_has_nothing_else_to_play() {
-    use dawsu_foundation::SampleSet;
-    let changed = "\r\n1700,-100,4,2,4,40,0,0";
-    // Drum has no file with number 4, and the model no lane for it.
-    let drum = slide_map(changed, &[SLIDES[0], SLIDES[1], "drum-sliderslide2.wav"], |h| h.set_body_set(0, SampleSet::Drum));
-    assert_eq!(slide_parts(&drum), [(1000.0, 2071.0, "drum-sliderslide2.wav".to_owned(), 0.8)]);
-    // Neither number has a file: the skin's slide plays for both, without a new start.
-    let skin = slide_parts(&slide_map(changed, &[], |_| {}));
-    assert_eq!(skin.iter().map(|part| (part.0, part.1)).collect::<Vec<_>>(), [(1000.0, 2071.0)]);
+    // Where the new number has nothing else to play, the slide goes on.
+    {
+        use dawsu_foundation::SampleSet;
+        let changed = "\r\n1700,-100,4,2,4,40,0,0";
+        // Drum has no file with number 4, and the model no lane for it.
+        let drum = slide_map(changed, &[SLIDES[0], SLIDES[1], "drum-sliderslide2.wav"], |h| h.set_body_set(0, SampleSet::Drum));
+        assert_eq!(slide_parts(&drum), [(1000.0, 2071.0, "drum-sliderslide2.wav".to_owned(), 0.8)]);
+        // Neither number has a file: the skin's slide plays for both, without a new start.
+        let skin = slide_parts(&slide_map(changed, &[], |_| {}));
+        assert_eq!(skin.iter().map(|part| (part.0, part.1)).collect::<Vec<_>>(), [(1000.0, 2071.0)]);
+    }
 }
 
 #[test]

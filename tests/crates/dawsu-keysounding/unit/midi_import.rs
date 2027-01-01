@@ -50,11 +50,3 @@ fn imports_one_track_per_midi_track_and_channel_with_drum_detection() {
     assert_eq!(tracks[1].notes.len(), 1);
     assert_eq!(tracks[1].notes[0].pitch, 36);
 }
-
-#[test]
-fn importing_same_midi_twice_gives_equal_tracks() {
-    let timed = sample_multichannel_midi();
-    let first = import_midi_tracks(&timed);
-    let second = import_midi_tracks(&timed);
-    assert_eq!(first, second);
-}

@@ -19,12 +19,40 @@ fn wait_until(app: &mut Application, deadline: Instant) {
 }
 
 #[test]
-fn create_rejects_an_in_flight_keysound_write() {
+fn a_hitsounds_difficulty_that_cannot_be_made_writes_nothing() {
+    // Keysounds are being written.
     let mut app = Application::headless();
     let (_tx, rx) = std::sync::mpsc::channel();
     app.jobs.async_jobs.keysounds_bounce = Some(rx);
     assert!(app.begin_create_hitsound_diff("unused.osu".into(), project::HsStarterMode::Default12).is_err());
     assert!(app.jobs.jobs.is_none());
+
+    // The copy of the originals cannot be made.
+    let scratch = Scratch::new("hs-create-failed");
+    let folder = ranked_copy(&scratch);
+    let mut app = Application::headless();
+    app.shell.data_root = scratch.path("data");
+    std::fs::create_dir_all(&app.shell.data_root).unwrap();
+    std::fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
+    let before = names(&folder);
+    app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
+    wait_until(&mut app, Instant::now() + Duration::from_secs(10));
+    assert!(app.shell.error.is_some());
+    assert_eq!(names(&folder), before);
+
+    // The open difficulty has unsaved edits.
+    let scratch = Scratch::new("hs-diff-no-mixes-dirty");
+    let folder = ranked_copy(&scratch);
+    let before = names(&folder);
+
+    let mut app = Application::headless();
+    app.doc_session.project_root = Some(scratch.path("projects"));
+    open(&mut app, folder.join(SOURCE));
+    assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
+    assert!(app.has_dirty_beatmap());
+    let error = app.create_hitsound_diff_from_current().unwrap_err();
+    assert!(error.starts_with("Save the difficulty first"), "{error}");
+    assert_eq!(names(&folder), before, "nothing is written");
 }
 
 #[test]
@@ -156,21 +184,6 @@ fn cancelled_generate_releases_reservation_and_retry_opens_once() {
     assert!(app.take_created_difficulty());
     assert!(!app.take_created_difficulty());
 }
-#[test]
-fn failed_capture_keeps_start_reference_untouched() {
-    let scratch = Scratch::new("hs-create-failed");
-    let folder = ranked_copy(&scratch);
-    let mut app = Application::headless();
-    app.shell.data_root = scratch.path("data");
-    std::fs::create_dir_all(&app.shell.data_root).unwrap();
-    std::fs::write(app.shell.data_root.join("original-snapshots"), b"blocked").unwrap();
-    let before = names(&folder);
-    app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
-    wait_until(&mut app, Instant::now() + Duration::from_secs(10));
-    assert!(app.shell.error.is_some());
-    assert_eq!(names(&folder), before);
-}
-
 fn names(folder: &Path) -> BTreeSet<String> {
     std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
 }
@@ -303,20 +316,4 @@ fn generated_diff_is_centred_circles_with_each_moment_of_sliders_and_spinners() 
 
     let folder_files = crate::pending::sample_folder(&folder);
     assert_eq!(played(&created, &folder_files), played(&source, &folder_files), "each moment plays the source's hits at its volume");
-}
-
-#[test]
-fn unsaved_edits_are_refused_and_nothing_is_written() {
-    let scratch = Scratch::new("hs-diff-no-mixes-dirty");
-    let folder = ranked_copy(&scratch);
-    let before = names(&folder);
-
-    let mut app = Application::headless();
-    app.doc_session.project_root = Some(scratch.path("projects"));
-    open(&mut app, folder.join(SOURCE));
-    assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
-    assert!(app.has_dirty_beatmap());
-    let error = app.create_hitsound_diff_from_current().unwrap_err();
-    assert!(error.starts_with("Save the difficulty first"), "{error}");
-    assert_eq!(names(&folder), before, "nothing is written");
 }

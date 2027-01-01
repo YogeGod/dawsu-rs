@@ -23,17 +23,8 @@ fn only_circle_and_slider_head_trigger_mp3_and_delay() {
     }
 }
 #[test]
-fn live_silence_cutoff_leaves_editor_audio_alone() {
-    for peak in [0., 0.0099, 0.01] {
-        let r = sample_checks::inspect_pcm("quiet.wav", &[peak; 2400], 48000, 1, 4844, true);
-        assert_eq!(r.is_healthy(), peak != 0.);
-        let mut rows = vec![];
-        health(&mut rows, &(r, None), &[]);
-        assert_eq!(rows.len(), usize::from(peak < 0.01));
-    }
-}
-#[test]
-fn nested_maps_are_not_siblings() {
+fn the_check_takes_the_open_map_from_memory_and_only_maps_of_its_own_folder() {
+    // A map in a subfolder does not belong to the mapset.
     let scratch = dawsu_test_support::Scratch::new("rc-backup");
     let path = scratch.path("test.osu");
     let root = path.parent().unwrap();
@@ -44,21 +35,20 @@ fn nested_maps_are_not_siblings() {
     let doc = crate::Document::read(&path).unwrap();
     assert!(scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false).is_empty());
     assert!(!disk_state(root).contains_key("backup/hs.osu"));
-}
-#[cfg(windows)]
-#[test]
-fn active_map_uses_memory_even_with_different_case() {
-    let scratch = dawsu_test_support::Scratch::new("rc-case");
-    let path = scratch.path("test.osu");
-    let root = path.parent().unwrap();
-    let map = "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n";
-    fs::write(&path, map).unwrap();
-    let doc = crate::Document::read(&path).unwrap();
-    fs::write(&path, map.replace("Mode:0", "Mode:3")).unwrap();
-    assert!(scan(root, &root.join("TEST.OSU"), &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false).is_empty());
-}
-#[test]
-fn unsupported_sibling_reports_partial_sample_coverage() {
+
+    // The open map has changed on disk. Windows does not care about upper and lower case.
+    if cfg!(windows) {
+        let scratch = dawsu_test_support::Scratch::new("rc-case");
+        let path = scratch.path("test.osu");
+        let root = path.parent().unwrap();
+        let map = "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n";
+        fs::write(&path, map).unwrap();
+        let doc = crate::Document::read(&path).unwrap();
+        fs::write(&path, map.replace("Mode:0", "Mode:3")).unwrap();
+        assert!(scan(root, &root.join("TEST.OSU"), &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false).is_empty());
+    }
+
+    // A difficulty of another mode cannot be checked, and the report says so.
     let scratch = dawsu_test_support::Scratch::new("rc-other-mode");
     let path = scratch.path("test.osu");
     let root = path.parent().unwrap();
@@ -98,7 +88,7 @@ fn changed_and_deleted_samples_are_rechecked() {
     assert!(cache.is_empty());
 }
 #[test]
-fn severity_table() {
+fn each_sample_problem_is_reported_as_serious_as_it_is() {
     use Level::*;
     for (issue, level, local) in [
         (Issue::TooShort { duration_ms: 24. }, Problem, false),
@@ -123,9 +113,17 @@ fn severity_table() {
         health(&mut rows, &(r, Some(delay)), &[Usage { active_edge: true, ..Default::default() }]);
         assert_eq!(rows[0].level, level);
     }
-}
-#[test]
-fn uneven_channels_give_only_a_stereo_notice() {
+
+    // Almost silent: a problem of the file here, but not for the editor's audio.
+    for peak in [0., 0.0099, 0.01] {
+        let r = sample_checks::inspect_pcm("quiet.wav", &[peak; 2400], 48000, 1, 4844, true);
+        assert_eq!(r.is_healthy(), peak != 0.);
+        let mut rows = vec![];
+        health(&mut rows, &(r, None), &[]);
+        assert_eq!(rows.len(), usize::from(peak < 0.01));
+    }
+
+    // Uneven channels give only a stereo notice.
     let samples = [0.25, 0.1].repeat(4800);
     let report = sample_checks::inspect_pcm("stereo.wav", &samples, 48000, 2, 19244, true);
     assert!(matches!(report.issues.as_slice(), [Issue::StereoImbalance { .. }]));

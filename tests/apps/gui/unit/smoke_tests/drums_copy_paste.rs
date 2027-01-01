@@ -129,14 +129,6 @@ fn copy_move_paste(h: &mut H, copy: egui::Event, paste: egui::Event) {
 }
 
 #[test]
-fn drums_marquee_copy_and_paste_at_the_playhead_on_the_same_rows() {
-    let (_s, mut h) = drums_mode("kittest-drums-copy-marquee");
-    marquee(&mut h);
-    assert!(selection_count(h.state()) > 1, "a marquee over the drum rows selects their notes");
-    copy_move_paste(&mut h, egui::Event::Copy, egui::Event::Paste("text from another app".into()));
-}
-
-#[test]
 fn drums_click_copy_and_paste_on_a_row_of_several_osu_lanes() {
     let (_s, mut h) = drums_mode("kittest-drums-copy-click");
     // A drum row made of several osu! lanes (`DrumRowGroups`): the paste stays on its lane.

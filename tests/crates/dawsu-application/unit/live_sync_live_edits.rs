@@ -104,7 +104,7 @@ fn pending_slider_disk_conflict_requires_choice() {
 }
 
 #[test]
-fn pending_slider_choice_and_ambiguous_time_are_safe() {
+fn take_osu_can_be_undone_and_keep_dawsu_leaves_undo_and_redo_alone() {
     assert_eq!(super::LiveEditIndex::nearest(&[(1000., 0), (1000., 1)], 1000.), None);
     let scratch = Scratch::new("pending-body");
     let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
@@ -135,6 +135,20 @@ fn pending_slider_choice_and_ambiguous_time_are_safe() {
     assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Normal));
     app.command("undo");
     assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+
+    // Keep dawsu!, after an Undo.
+    let scratch = Scratch::new("keep-dawsu-redo");
+    let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+    set_drum_body(&mut app);
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
+    app.command("undo");
+    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+    assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+
+    app.resolve_live_sync_conflicts(false);
+    let doc = app.document().unwrap();
+    assert_eq!(doc.composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+    assert_eq!((doc.composer.history.position(), doc.composer.history.can_redo()), (1, true));
 }
 
 /// The slider of [`LIVE_EDIT_MAP`] as osu!'s editor reports it.
@@ -167,7 +181,24 @@ fn saved_body_delta(sound_type: i32) -> LiveObjectHitsoundDelta {
 }
 
 #[test]
-fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
+fn a_slider_question_ends_when_osu_has_our_slider_and_osu_can_change_it_then() {
+    let scratch = Scratch::new("settled-body");
+    let mut app = with_a_saved_drum_body(&scratch);
+    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+    assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
+    app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+    assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
+
+    // The same before any Save.
+    let scratch = Scratch::new("agreed-body");
+    let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
+    set_drum_body(&mut app);
+    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
+    assert_eq!(app.live_sync_view().pending_conflict_count, 1, "Drum here, Normal in osu!");
+    app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
+    assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! has Drum too now");
+
+    // osu! reads the saved slider and then adds a whistle.
     let scratch = Scratch::new("confirmed-body");
     let mut app = with_a_saved_drum_body(&scratch);
     app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
@@ -177,28 +208,7 @@ fn a_saved_slider_body_that_osu_has_can_be_changed_there() {
 }
 
 #[test]
-fn a_slider_conflict_ends_when_osu_has_the_saved_slider() {
-    let scratch = Scratch::new("settled-body");
-    let mut app = with_a_saved_drum_body(&scratch);
-    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
-    assert_eq!(app.live_sync_view().pending_conflict_count, 1, "osu! still has an older version and changes that");
-    app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
-    assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! took the saved version: nothing is left to ask");
-}
-
-#[test]
-fn a_slider_conflict_ends_when_both_agree_before_a_save() {
-    let scratch = Scratch::new("agreed-body");
-    let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
-    set_drum_body(&mut app);
-    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
-    assert_eq!(app.live_sync_view().pending_conflict_count, 1, "Drum here, Normal in osu!");
-    app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
-    assert_eq!(app.live_sync_view().pending_conflict_count, 0, "osu! has Drum too now");
-}
-
-#[test]
-fn what_osu_does_not_report_of_a_slider_stays_in_the_question() {
+fn a_report_from_osu_changes_only_what_it_says_in_the_open_question_about_a_slider() {
     let scratch = Scratch::new("file-only-volume");
     let mut app = with_a_saved_drum_body(&scratch);
     let ours = app.document().unwrap().composer.hitsounds().bodies()[0].state();
@@ -214,10 +224,8 @@ fn what_osu_does_not_report_of_a_slider_stays_in_the_question() {
     assert_eq!((theirs.set, theirs.volume), (Some(SampleSet::Normal), 35), "osu! reports the set only");
     app.apply_live_osu_hitsound_deltas(&[saved_body_delta(0)]);
     assert_eq!(asked(&app), Some(in_file), "the set is the same now, the volume and the number are not");
-}
 
-#[test]
-fn a_report_from_osu_changes_only_the_open_question_about_a_slider() {
+    // The slider itself stays until the answer.
     let scratch = Scratch::new("body-question-first");
     let mut app = with_a_saved_drum_body(&scratch);
     let state = |app: &Application| app.document().unwrap().composer.hitsounds().bodies()[0].state();
@@ -252,7 +260,8 @@ fn a_sound_that_osu_adds_gets_the_volume_of_the_hit() {
 }
 
 #[test]
-fn after_take_osu_the_next_change_there_needs_no_answer() {
+fn a_change_in_osu_asks_only_when_dawsu_has_a_newer_edit() {
+    // After Take osu!, the next change there needs no answer.
     let scratch = Scratch::new("after-take");
     let mut app = with_a_saved_drum_body(&scratch);
     app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
@@ -264,16 +273,10 @@ fn after_take_osu_the_next_change_there_needs_no_answer() {
     app.resolve_live_sync_conflicts(true);
     assert_eq!(report(&mut app, 2), 0);
     assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Soft));
-}
 
-#[test]
-fn an_older_report_does_not_let_osu_change_a_newer_edit() {
+    // An older report does not let osu! change a newer edit.
     let scratch = Scratch::new("stale-report");
     let (mut app, _) = open_map(&scratch, "Stale.osu", LIVE_EDIT_MAP);
-    let report = |app: &mut Application, sample_set: i32| {
-        app.apply_live_osu_hitsound_deltas(&[circle_delta(1000, 2, sample_set), body_delta(0, sample_set)]);
-        app.live_sync_view().pending_conflict_count
-    };
     // osu! makes a hit and a slider Normal and then Soft again, and dawsu! has both changes.
     assert_eq!(report(&mut app, 1), 0);
     app.command("undo");
@@ -311,22 +314,6 @@ fn a_question_about_the_end_of_a_slider_ends_when_both_agree() {
     let in_file = asked.clone();
     assert_eq!(report(&mut app, 8), 1, "the sound is the same now, its volume and its number are not");
     assert_eq!(app.plugins.live_sync.pending_conflicts[0].incoming_hits, in_file);
-}
-
-#[test]
-fn keep_dawsu_adds_no_undo_step_and_leaves_redo() {
-    let scratch = Scratch::new("keep-dawsu-redo");
-    let (mut app, _) = open_map(&scratch, "Slider.osu", LIVE_EDIT_MAP);
-    set_drum_body(&mut app);
-    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, hit(SampleSet::Soft, Hitsound::Clap), 80, 1.0);
-    app.command("undo");
-    app.apply_live_osu_hitsound_deltas(&[body_delta(0, 1)]);
-    assert_eq!(app.live_sync_view().pending_conflict_count, 1);
-
-    app.resolve_live_sync_conflicts(false);
-    let doc = app.document().unwrap();
-    assert_eq!(doc.composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
-    assert_eq!((doc.composer.history.position(), doc.composer.history.can_redo()), (1, true));
 }
 
 #[test]

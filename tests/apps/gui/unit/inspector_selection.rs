@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn volume_change_mode_supports_absolute_scale_and_relative() {
+fn a_volume_change_stays_in_range_and_shows_before_it_is_made() {
     assert_eq!(VolumeChangeMode::Absolute.starting_amount(), 100);
     assert_eq!(VolumeChangeMode::Absolute.clamp_amount(150), 100);
 
@@ -12,10 +12,8 @@ fn volume_change_mode_supports_absolute_scale_and_relative() {
     assert_eq!(VolumeChangeMode::Relative.starting_amount(), 0);
     assert_eq!(VolumeChangeMode::Relative.clamp_amount(-150), -100);
     assert_eq!(VolumeChangeMode::Relative.clamp_amount(120), 100);
-}
 
-#[test]
-fn volume_readout_previews_live_slider_draft_for_uniform_and_mixed_ranges() {
+    // What the slider says while it moves.
     assert_eq!(format_volume_readout(80, 80, None), "80%");
     assert_eq!(format_volume_readout(80, 80, Some(45)), "45%");
     assert_eq!(format_volume_readout(60, 80, None), "60–80%");

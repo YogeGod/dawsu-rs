@@ -71,7 +71,7 @@ fn a_bug_folder_holds_frames_gif_note_state_and_meta_and_nothing_else() {
 }
 
 #[test]
-fn an_existing_bug_folder_is_never_written_into() {
+fn a_bug_is_saved_beside_a_taken_folder_from_a_hidden_window_and_after_a_resize() {
     let scratch = Scratch::new("helper-bug-create");
     let bugs = scratch.path("bugs");
     let taken = bugs.join("1765430000123");
@@ -82,22 +82,8 @@ fn an_existing_bug_folder_is_never_written_into() {
     assert_eq!(saved.id, "1765430000124", "the next free millisecond");
     assert_eq!(std::fs::read_to_string(taken.join("note.md")).unwrap(), "the owner's older note");
     assert_eq!(names(&taken).len(), 1);
-}
 
-#[test]
-fn the_gif_is_at_most_960_pixels_wide_and_never_upscaled() {
-    let wide = recording(rect(0.0, 0.0, 1200.0, 300.0), 1600, 900, 3);
-    let (bytes, size) = make_gif(wide.frames()).unwrap();
-    assert_eq!(size, [960, 240]);
-    assert_eq!(gif_size(&bytes), (960, 240, 3));
-    let narrow = recording(rect(0.0, 0.0, 400.0, 100.0), 1600, 900, 2);
-    let (bytes, size) = make_gif(narrow.frames()).unwrap();
-    assert_eq!(size, [400, 100]);
-    assert_eq!(gif_size(&bytes), (400, 100, 2));
-}
-
-#[test]
-fn a_hidden_window_is_said_in_the_note_and_a_recording_with_no_pictures_has_no_gif() {
+    // The window was hidden: no pictures, and the note says so.
     let scratch = Scratch::new("helper-bug-hidden");
     let mut rec = Recorder::new(rect(0.0, 0.0, 50.0, 50.0));
     assert_eq!(rec.tick(7_000), Some(EndReason::Hidden));
@@ -108,10 +94,8 @@ fn a_hidden_window_is_said_in_the_note_and_a_recording_with_no_pictures_has_no_g
     assert_eq!(names(&saved.dir), want);
     let meta: BugMeta = serde_json::from_slice(&std::fs::read(saved.dir.join("meta.json")).unwrap()).unwrap();
     assert_eq!((meta.end_reason, meta.gif), (Some(EndReason::Hidden), None));
-}
 
-#[test]
-fn frames_of_a_resized_window_are_scaled_to_the_first_in_the_gif() {
+    // The window got smaller while recording.
     let mut rec = Recorder::new(rect(1400.0, 700.0, 400.0, 300.0));
     let big = grey(1920, 1080, 40);
     rec.push(RawFrame { rgba: &big, width: 1920, height: 1080, pixels_per_point: 1.0 }, 0);

@@ -35,34 +35,31 @@ fn slow_double_click(harness: &mut Harness<'_, Native>, pos: egui::Pos2) {
 
 #[test]
 fn a_menu_choice_in_overview_selects_the_difficulty_for_open_in_editor() {
-    let scratch = Scratch::new("ovc-menu");
-    let mut harness = open(&scratch, DEFAULT_SIZE, 0);
-    click_submenu_item(&mut harness, "Map", "Difficulty", "[Normal]");
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.mapset_overview_in_flight());
-    harness.run_steps(15);
-    assert_eq!(harness.state().overview.screen, Screen::Overview);
-    assert_eq!(harness.state().overview.selected.as_deref().map(crate::strip::label).as_deref(), Some("Normal"));
-    harness.get_by_label(crate::overview_screen::row::OPEN).click();
-    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.overview.screen == Screen::Editor);
-    assert_eq!(crate::strip::label(&harness.state().app.document().unwrap().path), "Normal");
-}
-
-#[test]
-fn a_menu_choice_in_a_manually_opened_overview_selects_the_new_row() {
-    let scratch = Scratch::new("ovc-menu-manual");
-    let (_, hard) = overview_screen::four_diff_mapset(&scratch);
-    let mut h = build_harness(&scratch);
-    h.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
-    open_copied_map_to_overview(&mut h, hard);
-    assert_eq!(h.state().overview.screen, Screen::Editor);
-    h.get_by_label("Overview").click();
-    step_until(&mut h, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
-    h.run_steps(15);
-    click_submenu_item(&mut h, "Map", "Difficulty", "[Normal]");
-    step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.mapset_overview_in_flight());
-    h.run_steps(15);
-    assert_eq!(h.state().overview.screen, Screen::Overview);
-    assert_eq!(h.state().overview.selected.as_deref().map(crate::strip::label).as_deref(), Some("Normal"));
+    for by_hand in [false, true] {
+        let scratch = Scratch::new("ovc-menu");
+        let mut h = if by_hand {
+            let (_, hard) = overview_screen::four_diff_mapset(&scratch);
+            let mut h = build_harness(&scratch);
+            h.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
+            open_copied_map_to_overview(&mut h, hard);
+            assert_eq!(h.state().overview.screen, Screen::Editor);
+            h.get_by_label("Overview").click();
+            step_until(&mut h, Duration::from_secs(10), |n| n.app.mapset_overview().rows.len() == 4 && !n.app.mapset_overview_in_flight());
+            h.run_steps(15);
+            h
+        } else {
+            open(&scratch, DEFAULT_SIZE, 0)
+        };
+        click_submenu_item(&mut h, "Map", "Difficulty", "[Normal]");
+        step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.mapset_overview_in_flight());
+        h.run_steps(15);
+        assert_eq!(h.state().overview.screen, Screen::Overview, "opened by hand: {by_hand}");
+        let selected = h.state().overview.selected.as_deref().map(crate::strip::label);
+        assert_eq!(selected.as_deref(), Some("Normal"), "opened by hand: {by_hand}");
+        h.get_by_label(crate::overview_screen::row::OPEN).click();
+        step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && n.overview.screen == Screen::Editor);
+        assert_eq!(crate::strip::label(&h.state().app.document().unwrap().path), "Normal", "opened by hand: {by_hand}");
+    }
 }
 
 #[test]
@@ -128,7 +125,7 @@ fn the_x_of_the_differences_is_as_big_as_the_others_and_takes_no_focus() {
 
 /// A slow frame can hold a whole double-click.
 #[test]
-fn a_double_click_within_one_frame_opens_the_row() {
+fn two_clicks_within_one_frame_open_the_row_and_two_slow_ones_do_not() {
     // On the names and on the lanes.
     for x in [150.0, 900.0] {
         let scratch = Scratch::new("ovc-one-frame");
@@ -145,10 +142,7 @@ fn a_double_click_within_one_frame_opens_the_row() {
         let pending = harness.state().overview.pending.as_ref().expect("a difficulty opens");
         assert!(pending.path.to_string_lossy().contains("[Normal]"), "{x}: {:?}", pending.path);
     }
-}
 
-#[test]
-fn a_click_after_a_pause_is_not_a_double_click() {
     let scratch = Scratch::new("ovc-two-clicks");
     let mut harness = open(&scratch, DEFAULT_SIZE, 0);
     let row = row_rect(&harness, "Normal");
@@ -159,7 +153,7 @@ fn a_click_after_a_pause_is_not_a_double_click() {
         press(&mut harness, at, false);
         harness.run_steps(30);
     }
-    assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert_eq!(harness.state().overview.screen, Screen::Overview, "two clicks with a pause open nothing");
 }
 
 #[test]

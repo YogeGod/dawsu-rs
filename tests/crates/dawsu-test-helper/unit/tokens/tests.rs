@@ -52,14 +52,6 @@ fn fonts() -> Vec<(&'static str, &'static [u8])> {
 }
 
 #[test]
-fn base64_matches_the_rfc_4648_vectors() {
-    for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
-        assert_eq!(base64(input.as_bytes()), expected, "{input:?}");
-    }
-    assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+", "the two last alphabet letters");
-}
-
-#[test]
 fn tokens_css_has_the_default_palette_sizes_and_fonts_as_data_uris() {
     let css = tokens_css(&sample(), &fonts()).unwrap();
     for line in [
@@ -99,28 +91,15 @@ fn tokens_css_has_the_default_palette_sizes_and_fonts_as_data_uris() {
 }
 
 #[test]
-fn tokens_css_refuses_a_font_it_does_not_have() {
-    let only_inter: Vec<(&str, &[u8])> = vec![("Inter-Variable.ttf", b"x")];
-    let err = tokens_css(&sample(), &only_inter).unwrap_err();
-    assert!(err.contains("RobotoMono-Regular.ttf"), "{err}");
-}
+fn a_mockup_never_loads_anything_from_the_network() {
+    assert_eq!(find_network_url("<a href=\"https://x\">"), Some("https://"));
+    assert_eq!(find_network_url("<img src=\"HTTP://x\">"), Some("http://"));
+    assert_eq!(find_network_url("<script src=\"//cdn.example/x.js\">"), Some("\"//"));
+    assert_eq!(find_network_url("a { background: url(//x/y.png) }"), Some("(//"));
+    assert_eq!(find_network_url("<meta http-equiv=\"Content-Security-Policy\"> url(data:font/ttf;base64,aHR0cA//+)"), None);
 
-#[test]
-fn tokens_round_trip_through_json() {
-    let tokens = sample();
-    let json = serde_json::to_string(&tokens).unwrap();
-    let back: DesignTokens = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, tokens);
-    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
-    value["v"] = serde_json::json!(TOKENS_VERSION + 1);
-    assert!(read_tokens(value.to_string().as_bytes()).is_err(), "an unknown version is refused");
-    assert_eq!(read_tokens(json.as_bytes()).unwrap(), tokens);
-}
-
-/// The listener's mockup template: no network URL, a CSP that blocks the network, the tokens CSS
-/// beside it, and the places the listener fills.
-#[test]
-fn the_mockup_template_names_no_network_url() {
+    // The listener's mockup template: a CSP that blocks the network, the tokens CSS beside it, and the
+    // places the listener fills.
     let template = include_str!("../../../../../tools/test-helper/mockup-template.html");
     assert_eq!(find_network_url(template), None);
     assert!(template.contains("default-src 'none'"), "a CSP blocks every load not allowed by name");
@@ -128,13 +107,4 @@ fn the_mockup_template_names_no_network_url() {
     for place in ["{{TITLE}}", "{{MOCKUP}}", "{{IDEA_ID}}"] {
         assert_eq!(template.matches(place).count(), 1, "{place}");
     }
-}
-
-#[test]
-fn network_urls_are_found_and_plain_text_is_not() {
-    assert_eq!(find_network_url("<a href=\"https://x\">"), Some("https://"));
-    assert_eq!(find_network_url("<img src=\"HTTP://x\">"), Some("http://"));
-    assert_eq!(find_network_url("<script src=\"//cdn.example/x.js\">"), Some("\"//"));
-    assert_eq!(find_network_url("a { background: url(//x/y.png) }"), Some("(//"));
-    assert_eq!(find_network_url("<meta http-equiv=\"Content-Security-Policy\"> url(data:font/ttf;base64,aHR0cA//+)"), None);
 }

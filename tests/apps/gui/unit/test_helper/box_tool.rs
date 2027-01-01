@@ -10,17 +10,8 @@ fn input(events: Vec<Event>) -> RawInput {
 }
 
 #[test]
-fn grab_takes_the_press_and_its_release_in_one_pass_and_keeps_the_pointer() {
-    let mut holding = false;
-    let mut raw = input(vec![Event::PointerMoved(pos2(10.0, 10.0)), button(pos2(10.0, 10.0), true), button(pos2(10.0, 10.0), false)]);
-    let grab = grab(&mut raw, &mut holding, |_| false);
-    assert_eq!((grab.press, grab.release), (Some(pos2(10.0, 10.0)), Some(pos2(10.0, 10.0))));
-    assert!(!holding);
-    assert_eq!(raw.events, vec![Event::PointerMoved(pos2(10.0, 10.0)), Event::PointerMoved(pos2(10.0, 10.0))]);
-}
-
-#[test]
-fn grab_takes_a_release_that_comes_passes_later_and_leaves_other_buttons() {
+fn the_pointing_tools_take_only_their_own_clicks_from_dawsu() {
+    // A release that comes passes later is taken, another button is not.
     let mut holding = false;
     let mut raw = input(vec![button(pos2(5.0, 5.0), true)]);
     assert_eq!(grab(&mut raw, &mut holding, |_| false).press, Some(pos2(5.0, 5.0)));
@@ -33,20 +24,26 @@ fn grab_takes_a_release_that_comes_passes_later_and_leaves_other_buttons() {
     let mut raw = input(vec![button(pos2(40.0, 40.0), false)]);
     assert_eq!(grab(&mut raw, &mut holding, |_| false).release, Some(pos2(40.0, 40.0)));
     assert!(raw.events.is_empty() && !holding);
-}
 
-#[test]
-fn grab_leaves_presses_on_the_helper_and_takes_esc() {
+    // A press on the helper itself stays, Esc is taken.
     let mut holding = false;
     let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     let mut raw = input(vec![button(pos2(1500.0, 800.0), true), button(pos2(1500.0, 800.0), false), esc]);
     let g = grab(&mut raw, &mut holding, |p| p.x > 1400.0);
     assert_eq!((g.press, g.release, g.escape), (None, None, true));
     assert_eq!(raw.events, vec![button(pos2(1500.0, 800.0), true), button(pos2(1500.0, 800.0), false)]);
+
+    // Press and release in one pass: the pointer still moves.
+    let mut holding = false;
+    let mut raw = input(vec![Event::PointerMoved(pos2(10.0, 10.0)), button(pos2(10.0, 10.0), true), button(pos2(10.0, 10.0), false)]);
+    let grab = grab(&mut raw, &mut holding, |_| false);
+    assert_eq!((grab.press, grab.release), (Some(pos2(10.0, 10.0)), Some(pos2(10.0, 10.0))));
+    assert!(!holding);
+    assert_eq!(raw.events, vec![Event::PointerMoved(pos2(10.0, 10.0)), Event::PointerMoved(pos2(10.0, 10.0))]);
 }
 
 #[test]
-fn the_box_tool_swallows_its_drag_and_clamps_the_box_to_the_window() {
+fn a_drawn_box_never_reaches_dawsu_ends_at_the_window_edge_and_esc_cancels_it() {
     let mut tool = BoxTool::default();
     tool.arm();
     let mut holding = false;
@@ -61,10 +58,8 @@ fn the_box_tool_swallows_its_drag_and_clamps_the_box_to_the_window() {
     assert!(raw.events.iter().all(|e| !matches!(e, Event::PointerButton { .. })), "{:?}", raw.events);
     assert_eq!(tool, BoxTool::Done(Rect::from_min_max(pos2(1500.0, 700.0), pos2(1600.0, 900.0))));
     assert!(!tool.wants_pointer());
-}
 
-#[test]
-fn a_click_keeps_the_box_tool_armed_and_esc_cancels_it() {
+    // A click is no box, and Esc ends a drag.
     let mut tool = BoxTool::default();
     tool.arm();
     let mut holding = false;

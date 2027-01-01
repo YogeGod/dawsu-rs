@@ -14,45 +14,25 @@ fn window_and_button() -> Vec<TreeNode> {
 }
 
 #[test]
-fn a_button_inside_a_window_wins_over_the_window() {
+fn pointing_at_a_control_names_the_smallest_one_and_never_the_helper_itself() {
     let nodes = window_and_button();
     // The hash order of egui's sets must not matter.
     for hovered in [[1, 2, 3], [3, 2, 1], [2, 3, 1]] {
         assert_eq!(pick(&nodes, &hovered, &[]).map(|n| n.id), Some(2), "{hovered:?}");
     }
-}
 
-#[test]
-fn only_containers_give_the_fallback_box() {
-    let nodes = vec![node(3, Role::GenericContainer, None, [0.0, 0.0, 1600.0, 900.0]), node(4, Role::Pane, Some("Timeline"), [0.0, 300.0, 1600.0, 600.0])];
-    assert_eq!(pick(&nodes, &[3, 4], &[]), None);
-    let probe = Probe { pos: pos2(812.0, 430.0), hovered: vec![3, 4], around: vec![], own: vec![], ppp: 1.25, waited: 0 };
-    let element = probe.resolve(Some(&nodes));
-    assert_eq!(element.node_id, None);
-    assert_eq!(element.inside.as_deref(), Some("Timeline"));
-    assert_eq!(element.rect_points, WireRect { min: [780.0, 398.0], max: [844.0, 462.0] });
-    assert_eq!(element.rect_pixels, WireRect { min: [975.0, 497.5], max: [1055.0, 577.5] });
-    assert_eq!(element.pointer, Some([812.0, 430.0]));
-    assert_eq!(describe(&element), "inside: Timeline, at 812,430");
-}
-
-#[test]
-fn the_helpers_own_ids_are_skipped() {
+    // The helper's own button lies on top.
     let mut nodes = window_and_button();
     nodes.push(node(9, Role::Button, Some("Send"), [450.0, 360.0, 470.0, 370.0]));
     assert_eq!(pick(&nodes, &[1, 2, 9], &[9]).map(|n| n.id), Some(2));
     assert_eq!(pick(&nodes, &[9], &[9]), None);
-}
 
-#[test]
-fn a_hovered_id_with_no_node_is_skipped() {
+    // A hovered id that is not in the tree.
     let nodes = window_and_button();
     assert_eq!(pick(&nodes, &[77, 1], &[]).map(|n| n.id), Some(1), "the window is the only node left");
     assert_eq!(pick(&nodes, &[77], &[]), None);
-}
 
-#[test]
-fn a_picked_node_records_role_label_and_both_rectangles() {
+    // What the message to Claude holds.
     let nodes = window_and_button();
     let probe = Probe { pos: pos2(410.0, 360.0), hovered: vec![1, 2], around: vec![], own: vec![], ppp: 2.0, waited: 0 };
     let element = probe.resolve(Some(&nodes));
@@ -64,21 +44,18 @@ fn a_picked_node_records_role_label_and_both_rectangles() {
     // No tree at all: the fallback box, nothing inside.
     let element = probe.resolve(None);
     assert_eq!((element.node_id, element.inside.as_deref()), (None, None));
-}
 
-#[test]
-fn the_pick_line_names_the_label_without_the_raw_role() {
-    let at = |role: Option<&str>, label: Option<&str>| Element {
-        role: role.map(str::to_owned),
-        label: label.map(str::to_owned),
-        inside: Some("Timeline".into()),
-        pointer: Some([812.0, 430.0]),
-        ..element(Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0)), 1.0)
-    };
-    assert_eq!(describe(&at(Some("Unknown"), Some("Snap 1/4"))), "\"Snap 1/4\"", "build-3 finding 46");
-    assert_eq!(describe(&at(None, Some("Snap 1/4"))), "\"Snap 1/4\"", "a label with no role still shows");
-    assert_eq!(describe(&at(Some("Button"), None)), "Button", "no label: the role is all there is");
-    assert_eq!(describe(&at(Some("Unknown"), None)), "inside: Timeline, at 812,430", "no label and no real role: where it is");
+    // Only containers under the pointer: a box around the click.
+    let nodes = vec![node(3, Role::GenericContainer, None, [0.0, 0.0, 1600.0, 900.0]), node(4, Role::Pane, Some("Timeline"), [0.0, 300.0, 1600.0, 600.0])];
+    assert_eq!(pick(&nodes, &[3, 4], &[]), None);
+    let probe = Probe { pos: pos2(812.0, 430.0), hovered: vec![3, 4], around: vec![], own: vec![], ppp: 1.25, waited: 0 };
+    let element = probe.resolve(Some(&nodes));
+    assert_eq!(element.node_id, None);
+    assert_eq!(element.inside.as_deref(), Some("Timeline"));
+    assert_eq!(element.rect_points, WireRect { min: [780.0, 398.0], max: [844.0, 462.0] });
+    assert_eq!(element.rect_pixels, WireRect { min: [975.0, 497.5], max: [1055.0, 577.5] });
+    assert_eq!(element.pointer, Some([812.0, 430.0]));
+    assert_eq!(describe(&element), "inside: Timeline, at 812,430");
 }
 
 #[test]

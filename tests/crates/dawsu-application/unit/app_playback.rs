@@ -58,6 +58,8 @@ fn sync_audio_sends_the_playback_cues_to_the_drum_vst_schedule() {
     until(&mut app, "the listen job", |a| !a.jobs.async_jobs.mapset_overview.playback.job_running());
     assert_eq!(app.playback_target(), PlaybackTarget::Soloed(hard_row));
     let scheduled = resync_and_read_back(&mut app);
-    assert_eq!(scheduled, sorted(app.playback_cues(app.document().unwrap()).1));
+    let (sounds, midi) = app.playback_cues(app.document().unwrap());
+    assert!(sounds.is_empty(), "every lane is routed to the drum VST");
+    assert_eq!(scheduled, sorted(midi));
     assert_eq!(at(&scheduled), [(500.0, 36), (1500.0, 36), (1500.0, 38)], "the soloed difficulty only");
 }

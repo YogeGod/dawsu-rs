@@ -91,17 +91,6 @@ fn json(r: &Request) -> serde_json::Value {
 }
 
 #[test]
-fn without_a_client_id_or_relay_the_form_says_so_and_keeps_the_link() {
-    let scratch = Scratch::new("helper-send-off");
-    let h = tester(&scratch, Sender::with(cfg(false, false), Fake::answering(&[]), Arc::new(MemoryStore::default()), false));
-    assert!(h.query_by_label(NOT_SET_UP).is_some(), "plain words say sending is not set up");
-    for hidden in [SIGN_IN_LABEL, NO_ACCOUNT_LABEL, SEND_LABEL] {
-        assert!(h.query_by_label(hidden).is_none(), "{hidden} needs a client id or a relay");
-    }
-    assert!(h.query_by_label(ISSUE_LABEL).is_some(), "the prefilled link stays");
-}
-
-#[test]
 fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_public_tick() {
     let scratch = Scratch::new("helper-send-relay");
     let fake = Fake::answering(&[
@@ -174,10 +163,15 @@ fn text_typed_while_a_report_is_sent_stays_in_the_box() {
 /// With a picture the report is made a few frames after the click, without one at the click. What is typed right after
 /// the click is in the issue or still in the box.
 #[test]
-fn text_typed_while_the_issue_is_saved_is_not_lost() {
+fn without_a_way_to_send_the_form_says_so_and_the_issue_link_loses_no_typed_text() {
     for picture in [false, true] {
         let scratch = Scratch::new("helper-issue-typing");
         let mut h = tester(&scratch, Sender::with(cfg(false, false), Arc::new(Fake::default()), Arc::new(MemoryStore::default()), false));
+        assert!(h.query_by_label(NOT_SET_UP).is_some(), "plain words say sending is not set up");
+        for hidden in [SIGN_IN_LABEL, NO_ACCOUNT_LABEL, SEND_LABEL] {
+            assert!(h.query_by_label(hidden).is_none(), "{hidden} needs a client id or a relay");
+        }
+        assert!(h.query_by_label(ISSUE_LABEL).is_some(), "the prefilled link stays");
         with_helper(&h, |p| p.panel.report.keep_shot = picture);
         write(&mut h, "The metronome clicks late");
         h.get_by_label(ISSUE_LABEL).scroll_to_me();
@@ -212,20 +206,6 @@ fn the_public_upload_tick_changes_nothing_when_the_report_is_only_saved() {
 }
 
 #[test]
-fn a_relay_refusal_keeps_the_text_for_another_try() {
-    let scratch = Scratch::new("helper-send-429");
-    let fake = Fake::answering(&[(429, "")]);
-    let mut h = tester(&scratch, Sender::with(cfg(false, true), fake, Arc::new(MemoryStore::default()), false));
-    write(&mut h, "Crash on export");
-    click(&mut h, NO_ACCOUNT_LABEL);
-    step_until_helper(&mut h, Duration::from_secs(20), "the send failed", |p| !p.panel.report.sender.busy() && p.panel.report.saved.is_some());
-    h.run_steps(2);
-    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "Crash on export");
-    let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
-    assert!(status.1 && status.0.contains("Wait a minute"), "{status:?}");
-}
-
-#[test]
 fn sign_in_shows_the_code_then_sends_in_the_testers_name() {
     let scratch = Scratch::new("helper-send-signin");
     let fake = Fake::answering(&[
@@ -239,7 +219,7 @@ fn sign_in_shows_the_code_then_sends_in_the_testers_name() {
     let mut h = tester(&scratch, Sender::with(cfg(true, false), fake.clone(), store.clone(), false));
     assert!(h.query_by_label(NO_ACCOUNT_LABEL).is_none(), "no relay in this build");
     // The fake answers at once (interval 0), so the code screen lasts a frame or two here;
-    // `cancel_stops_the_sign_in` looks at it.
+    // `cancel_stops_the_sign_in_…` looks at it.
     click(&mut h, SIGN_IN_LABEL);
     step_until_helper(&mut h, Duration::from_secs(20), "signed in", |p| {
         matches!(p.panel.report.sender.account, crate::debug_drawer::test_helper::Account::SignedIn(_))
@@ -319,7 +299,7 @@ fn sign_in_and_send_block_each_other() {
 }
 
 #[test]
-fn cancel_stops_the_sign_in() {
+fn cancel_stops_the_sign_in_and_sending_shows_only_while_a_report_is_sent() {
     let scratch = Scratch::new("helper-send-cancel");
     let fake = Fake::answering(&[(200, r#"{"device_code":"dc","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","interval":30}"#)]);
     let mut h = tester(&scratch, Sender::with(cfg(true, false), fake.clone(), Arc::new(MemoryStore::default()), false));
@@ -329,14 +309,31 @@ fn cancel_stops_the_sign_in() {
     });
     h.run_steps(2);
     assert!(h.query_by_label("AAAA-BBBB").is_some(), "the code is on screen");
+    assert!(h.query_by_label("Sending…").is_none(), "nothing is sent during a sign-in");
     click(&mut h, CANCEL_LABEL);
     assert!(h.query_by_label(SIGN_IN_LABEL).is_some());
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(fake.seen().len(), 1, "no poll after Cancel");
+    with_helper(&h, |p| p.panel.report.sender.sending = true);
+    h.run_steps(2);
+    assert!(h.query_by_label("Sending…").is_some(), "a report is on its way");
 }
 
 #[test]
-fn a_token_github_refuses_signs_the_tester_out_and_keeps_the_text() {
+fn a_refused_send_keeps_the_text_and_a_refused_picture_is_told() {
+    // The relay takes no more reports for now.
+    let scratch = Scratch::new("helper-send-429");
+    let fake = Fake::answering(&[(429, "")]);
+    let mut h = tester(&scratch, Sender::with(cfg(false, true), fake, Arc::new(MemoryStore::default()), false));
+    write(&mut h, "Crash on export");
+    click(&mut h, NO_ACCOUNT_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the send failed", |p| !p.panel.report.sender.busy() && p.panel.report.saved.is_some());
+    h.run_steps(2);
+    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "Crash on export");
+    let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
+    assert!(status.1 && status.0.contains("Wait a minute"), "{status:?}");
+
+    // GitHub refuses the saved sign-in: the tester is signed out.
     let scratch = Scratch::new("helper-send-401");
     let store = Arc::new(MemoryStore::default());
     store.save(&SignIn { login: "tester".into(), token: "ghu_old".into() }).unwrap();
@@ -351,30 +348,8 @@ fn a_token_github_refuses_signs_the_tester_out_and_keeps_the_text() {
     assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), "Waveform is blank");
     let status = with_helper(&h, |p| p.panel.report.status.clone()).unwrap();
     assert!(status.1 && status.0.contains("Sign in again"), "{status:?}");
-}
 
-#[test]
-fn sending_shows_only_while_a_report_is_sent() {
-    let scratch = Scratch::new("helper-send-spinner");
-    let fake = Fake::answering(&[(200, r#"{"device_code":"dc","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","interval":30}"#)]);
-    let mut h = tester(&scratch, Sender::with(cfg(true, false), fake, Arc::new(MemoryStore::default()), false));
-    click(&mut h, SIGN_IN_LABEL);
-    step_until_helper(&mut h, Duration::from_secs(20), "the code shows", |p| {
-        matches!(p.panel.report.sender.account, crate::debug_drawer::test_helper::Account::Code(_))
-    });
-    h.run_steps(2);
-    assert!(h.query_by_label("AAAA-BBBB").is_some(), "the code is on screen");
-    assert!(h.query_by_label("Sending…").is_none(), "nothing is sent during a sign-in");
-    with_helper(&h, |p| {
-        p.panel.report.sender.cancel_sign_in();
-        p.panel.report.sender.sending = true;
-    });
-    h.run_steps(2);
-    assert!(h.query_by_label("Sending…").is_some(), "a report is on its way");
-}
-
-#[test]
-fn a_sent_report_says_when_its_picture_did_not_go_up() {
+    // The report goes through, its picture does not.
     let scratch = Scratch::new("helper-send-no-picture");
     let fake = Fake::answering(&[
         (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/9","number":9,"upload_ticket":"t-9"}"#),

@@ -157,21 +157,6 @@ fn planned_a_and_b(name: &str, clean: bool) -> (Set, Vec<Vec<u8>>) {
 }
 
 #[test]
-fn write_volume_curves_plans_off_the_ui_thread() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-thread", &["A", "B"], clean, false);
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.app.write_volume_curves();
-        // The call returns at once: the plan is built on the review worker and only a poll
-        // delivers it.
-        assert!(s.app.jobs.busy, "planning runs on a worker");
-        assert!(s.app.save_export.output_review.is_none(), "no review before the worker finishes");
-        wait(&mut s.app);
-        assert!(s.app.save_export.output_review.is_some(), "{:?}", s.app.shell.error);
-    }
-}
-
-#[test]
 fn write_volume_curves_shows_review_and_writes_nothing_before_apply() {
     for clean in [false, true] {
         let (mut s, before) = planned_a_and_b("volume-write-review", clean);
@@ -190,58 +175,22 @@ fn write_volume_curves_shows_review_and_writes_nothing_before_apply() {
 }
 
 #[test]
-fn write_makes_backups_first() {
+fn a_write_keeps_backups_and_objects_and_what_follows_it_changes_no_byte() {
     for clean in [false, true] {
-        let mut s = set("volume-write-backups", &["A", "B"], clean, false);
+        let mut s = set("volume-write-twice", &["A", "B"], clean, false);
         let before = s.bytes();
         s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.curve(1, &[(1000, 70), (2000, 30), (3000, 90)]);
         s.write();
+        // The order (backup before the target changes) is pinned by
+        // `a_write_without_a_backup_or_over_a_file_changed_meanwhile_changes_no_file`.
         let backups = backup_files(&s.backups());
         for original in &before {
             assert!(backups.contains(original), "every written difficulty has a backup of its old bytes");
         }
-        // The order (backup before the target changes) is pinned by
-        // `write_without_a_backup_changes_no_file`.
-    }
-}
-
-#[test]
-fn second_write_changes_nothing() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-twice", &["A", "B"], clean, false);
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (2000, 30), (3000, 90)]);
-        s.write();
-        let first = s.bytes();
-        s.nothing_to_write();
-        assert_eq!(s.bytes(), first, "a second Write with the same curves changes no byte");
-    }
-}
-
-#[test]
-fn second_write_changes_nothing_on_a_copied_save_pack_map() {
-    for clean in [false, true] {
-        let mut s = open_catalyst("volume-write-twice-catalyst", clean);
-        s.curve(0, &[(4480, 30), (60_000, 80), (120_000, 40), (200_000, 100)]);
-        let before = s.bytes();
-        s.write();
-        let first = s.bytes();
-        assert_ne!(first, before);
-        assert_eq!(objects(&first[0]), objects(&before[0]));
-        s.nothing_to_write();
-        assert_eq!(s.bytes(), first);
-    }
-}
-
-#[test]
-fn clearing_a_curve_and_writing_changes_nothing() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-clear", &["A", "B"], clean, false);
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.write();
         let written = s.bytes();
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), written, "a second Write with the same curves changes no byte");
         // One curve cleared: the other is already written, so nothing changes.
         s.clear(0);
         s.nothing_to_write();
@@ -249,21 +198,27 @@ fn clearing_a_curve_and_writing_changes_nothing() {
         s.clear(1);
         s.nothing_to_write();
         assert_eq!(s.bytes(), written);
-    }
-}
 
-#[test]
-fn write_with_no_changes_says_nothing_to_write() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-nothing", &["A", "B"], clean, false);
+        // Also with green lines that change nothing.
+        let mut s = set("volume-write-objects", &["A", "B"], clean, true);
         let before = s.bytes();
-        // No curves at all.
-        s.nothing_to_write();
-        // A curve at the volume already in force changes no line.
-        s.curve(0, &[(1000, 90), (3000, 90)]);
-        s.nothing_to_write();
-        assert_eq!(s.bytes(), before);
-        assert_eq!(s.backup_count(), 0);
+        s.curve(0, &[(1000, 20), (2000, 90), (5000, 40)]);
+        s.curve(1, &[(500, 60), (6000, 60)]);
+        s.write();
+        for (old, new) in before.iter().zip(s.bytes()) {
+            assert_ne!(old, &new);
+            assert_eq!(objects(old), objects(&new), "same objects at the same times and places");
+        }
+
+        let mut s = set("volume-write-save", &["A", "B"], clean, false);
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.curve(1, &[(1000, 70), (3000, 70)]);
+        s.write();
+        let written = s.bytes();
+        assert!(!s.app.is_dirty(), "the open difficulty is reloaded, not dirty");
+        let backups = s.backups();
+        save_through_summary(&mut s.app, backups);
+        assert_eq!(s.bytes(), written, "Save after a Write with no edits changes no byte");
     }
 }
 
@@ -282,38 +237,6 @@ fn dirty_open_diff_is_refused() {
         assert_eq!(s.app.shell.error.as_deref(), Some(format!("{SAVE_FIRST}.").as_str()));
         assert!(s.app.save_export.output_review.is_none());
         assert_eq!(s.bytes(), before);
-    }
-}
-
-#[test]
-fn failed_self_check_writes_nothing() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-selfcheck", &["A", "B"], clean, false);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 50), (3000, 50)]);
-        s.app.write_volume_curves_with(|_, _, _| Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() }));
-        wait(&mut s.app);
-        let error = s.app.shell.error.clone().unwrap_or_default();
-        assert!(error.contains("self-check failed") && error.contains("Nothing was written"), "{error}");
-        assert!(s.app.save_export.output_review.is_none(), "no plan after a failed self-check");
-        assert_eq!(s.bytes(), before);
-        assert_eq!(s.backup_count(), 0);
-    }
-}
-
-#[test]
-fn write_never_adds_moves_or_removes_objects() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-objects", &["A", "B"], clean, true);
-        let before = s.bytes();
-        s.curve(0, &[(1000, 20), (2000, 90), (5000, 40)]);
-        s.curve(1, &[(500, 60), (6000, 60)]);
-        s.write();
-        for (old, new) in before.iter().zip(s.bytes()) {
-            assert_ne!(old, &new);
-            assert_eq!(objects(old), objects(&new), "same objects at the same times and places");
-        }
     }
 }
 
@@ -341,12 +264,18 @@ fn volume_write_runs_pre_write_verification() {
 }
 
 #[test]
-fn file_changed_on_disk_after_planning_is_refused() {
+fn a_write_without_a_backup_or_over_a_file_changed_meanwhile_changes_no_file() {
     for clean in [false, true] {
-        let mut s = set("volume-write-changed", &["A", "B"], clean, false);
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 50), (3000, 50)]);
-        s.plan();
+        let (mut s, before) = planned_a_and_b("volume-write-no-backup", clean);
+        // The backups root is a file, so no backup can be made: the backup comes first, so no
+        // difficulty is written.
+        std::fs::write(s.backups(), b"not a folder").unwrap();
+        s.apply();
+        let error = s.app.shell.error.clone().unwrap_or_default();
+        assert!(error.contains("creating the backup folder failed"), "a Write without a backup fails: {error}");
+        assert_eq!(s.bytes(), before, "no difficulty changes before its backup exists");
+
+        let (mut s, _) = planned_a_and_b("volume-write-changed", clean);
         assert!(s.app.save_export.output_review.is_some());
         let changed = map("B", true);
         std::fs::write(&s.paths[1], &changed).unwrap();
@@ -364,6 +293,7 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     let cleanup = |bytes: &[u8]| dawsu_hitsounding::cleanup::clean_up_green_lines(&dawsu_osu_format::OsuFile::read(bytes.to_vec()).file).removed;
     // Off: the review counts the lines and the Write keeps them.
     let mut s = set("volume-write-redundant-off", &["A"], false, true);
+    let before = s.bytes();
     s.curve(0, &[(1000, 50), (3000, 50)]);
     s.plan();
     let plan = s.app.save_export.output_review.as_ref().expect("a review");
@@ -373,9 +303,11 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     assert!(plan.details.contains(&expected), "{:?}", plan.details);
     s.apply();
     s.settle();
+    assert_eq!(objects(&s.bytes()[0]), objects(&before[0]), "same objects at the same times and places");
     assert_eq!(cleanup(&s.bytes()[0]), n, "cleanup off keeps them");
     // On: the Write removes them and the review says so.
     let mut s = set("volume-write-redundant-on", &["A"], true, true);
+    let before = s.bytes();
     s.curve(0, &[(1000, 50), (3000, 50)]);
     s.plan();
     let plan = s.app.save_export.output_review.as_ref().expect("a review");
@@ -383,22 +315,8 @@ fn redundant_lines_are_counted_with_cleanup_off_and_removed_with_cleanup_on() {
     assert!(!plan.details.iter().any(|d| d.contains("no longer change any volume")));
     s.apply();
     s.settle();
+    assert_eq!(objects(&s.bytes()[0]), objects(&before[0]), "same objects at the same times and places");
     assert_eq!(cleanup(&s.bytes()[0]), 0, "cleanup on removes them");
-}
-
-#[test]
-fn save_after_volume_write_with_no_edits_changes_no_byte() {
-    for clean in [false, true] {
-        let mut s = set("volume-write-save", &["A", "B"], clean, false);
-        s.curve(0, &[(1000, 50), (3000, 50)]);
-        s.curve(1, &[(1000, 70), (3000, 70)]);
-        s.write();
-        let written = s.bytes();
-        assert!(!s.app.is_dirty(), "the open difficulty is reloaded, not dirty");
-        let backups = s.backups();
-        save_through_summary(&mut s.app, backups);
-        assert_eq!(s.bytes(), written, "Save after a Write with no edits changes no byte");
-    }
 }
 
 #[test]
@@ -456,10 +374,10 @@ fn plan_cluster(name: &str, timing: &[&str], circles: &[&str], points: &[(i64, u
     s.app.save_export.output_review.as_ref().expect("a review").details.clone()
 }
 
-/// A too-close cluster plays its first sound's target: the review names the sound by its time
-/// and the volume it plays, and no longer says it keeps its volume (R-RV-PACK1 choice 2).
+/// A too-close cluster plays its first sound's target, and one with no free millisecond keeps the
+/// volume in force: the review names the sound by its time and says which (R-RV-PACK1 choice 2).
 #[test]
-fn review_names_too_close_sounds_that_play_the_first_sound_s_volume() {
+fn the_review_names_sounds_too_close_for_their_own_volume_and_what_they_play() {
     // The green line at 1005.4 holds millisecond 1005, the only one between the lookups 1004.2
     // and 1005, while the 1000 ms sound still reads the line before it: one cluster.
     let details = plan_cluster(
@@ -476,12 +394,7 @@ fn review_names_too_close_sounds_that_play_the_first_sound_s_volume() {
             diff_name("A")
         )
     );
-}
 
-/// A cluster with no free millisecond keeps the volume in force: the review names that sound as
-/// keeping its volume.
-#[test]
-fn review_names_too_close_sounds_that_keep_their_volume() {
     // A green line at 1000.3 holds millisecond 1000: the red line's own time is taken.
     let details = plan_cluster(
         "volume-write-cluster-keeps",
@@ -519,6 +432,10 @@ fn write_volume_curves_plans_ten_copied_difficulties() {
     }
     let start = Instant::now();
     s.app.write_volume_curves();
+    // The call returns at once: the plan is built on the review worker and only a poll
+    // delivers it.
+    assert!(s.app.jobs.busy, "planning runs on a worker");
+    assert!(s.app.save_export.output_review.is_none(), "no review before the worker finishes");
     for _ in 0..60_000 {
         s.app.poll();
         if !s.app.jobs.busy {
@@ -571,7 +488,7 @@ fn lines_outside_timing_and_objects(bytes: &[u8]) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn lines_outside_timing_points_and_hit_objects_are_byte_identical_after_a_write() {
+fn a_write_into_a_real_map_changes_only_timing_lines_and_volumes_and_a_second_one_nothing() {
     for clean in [false, true] {
         let mut s = open_catalyst("volume-write-other-lines", clean);
         let before = s.bytes();
@@ -590,6 +507,9 @@ fn lines_outside_timing_points_and_hit_objects_are_byte_identical_after_a_write(
             assert_eq!(a, b, "line {i} outside [TimingPoints]/[HitObjects] changed");
         }
         assert_eq!(old.len(), new.len(), "no line added or removed outside [TimingPoints]/[HitObjects]");
+        assert_eq!(objects(&after[0]), objects(&before[0]));
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), after, "a second Write changes no byte");
     }
 }
 
@@ -609,7 +529,7 @@ fn unreadable_folder_entry_stops_planning() {
 }
 
 #[test]
-fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
+fn a_write_that_stops_in_the_middle_restores_the_files_or_names_the_one_it_could_not() {
     for clean in [false, true] {
         let (mut s, before) = planned_a_and_b("volume-write-midway", clean);
         let plan = s.app.save_export.output_review.take().expect("a review");
@@ -621,12 +541,7 @@ fn failure_in_the_middle_of_a_write_restores_the_files_already_written() {
         assert!(error.contains("Previous targets were restored"), "{error}");
         assert!(s.backup_count() > 0, "the first difficulty was written before the stop");
         assert_eq!(s.bytes(), before, "the difficulty already written is restored");
-    }
-}
 
-#[test]
-fn failure_in_the_middle_of_a_write_names_a_file_it_could_not_restore() {
-    for clean in [false, true] {
         let (mut s, before) = planned_a_and_b("volume-write-midway-kept", clean);
         let plan = s.app.save_export.output_review.take().expect("a review");
         let first = plan.files[0].path.clone();
@@ -677,10 +592,19 @@ fn file_that_does_not_decompile_fails_verification_closed() {
 }
 
 #[test]
-fn nothing_to_write_keeps_the_not_written_lines() {
+fn a_write_without_changes_or_with_a_failed_check_writes_nothing_and_says_why() {
     for clean in [false, true] {
-        let mut s = set("volume-write-unsupported", &["A", "B"], clean, false);
+        let mut s = set("volume-write-nothing", &["A", "B"], clean, false);
         let before = s.bytes();
+        // No curves at all.
+        s.nothing_to_write();
+        // A curve at the volume already in force changes no line.
+        s.curve(0, &[(1000, 90), (3000, 90)]);
+        s.nothing_to_write();
+        assert_eq!(s.bytes(), before);
+        assert_eq!(s.backup_count(), 0);
+
+        s.clear(0);
         s.curve(1, &[(1000, 50), (3000, 50)]);
         s.app.shell.error = None;
         s.app.write_volume_curves_with(|_, _, _| Err(RasterError::UnsupportedMode { mode: 1 }));
@@ -691,19 +615,15 @@ fn nothing_to_write_keeps_the_not_written_lines() {
         assert!(error.contains(&line), "{error}");
         assert!(s.app.save_export.output_review.is_none());
         assert_eq!(s.bytes(), before);
-    }
-}
 
-#[test]
-fn write_without_a_backup_changes_no_file() {
-    for clean in [false, true] {
-        let (mut s, before) = planned_a_and_b("volume-write-no-backup", clean);
-        // The backups root is a file, so no backup can be made: the backup comes first, so no
-        // difficulty is written.
-        std::fs::write(s.backups(), b"not a folder").unwrap();
-        s.apply();
+        s.curve(0, &[(1000, 50), (3000, 50)]);
+        s.app.shell.error = None;
+        s.app.write_volume_curves_with(|_, _, _| Err(RasterError::SelfCheck { time_ms: Some(1000.0), detail: "test failure".into() }));
+        wait(&mut s.app);
         let error = s.app.shell.error.clone().unwrap_or_default();
-        assert!(error.contains("creating the backup folder failed"), "a Write without a backup fails: {error}");
-        assert_eq!(s.bytes(), before, "no difficulty changes before its backup exists");
+        assert!(error.contains("self-check failed") && error.contains("Nothing was written"), "{error}");
+        assert!(s.app.save_export.output_review.is_none(), "no plan after a failed self-check");
+        assert_eq!(s.bytes(), before);
+        assert_eq!(s.backup_count(), 0);
     }
 }

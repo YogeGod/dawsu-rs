@@ -218,10 +218,8 @@ fn osu_db_per_difficulty_stats_parse_for_f64_f32_and_byte_versions() {
             assert_eq!(st.stars, [5.29, 0.0, 0.0, 3.1], "version {version}");
         }
     }
-}
 
-#[test]
-fn most_common_bpm_follows_lazer() {
+    // The BPM that lasts longest counts, as in osu!lazer.
     // No red line: lazer's default beat length, 60 BPM.
     assert_eq!(most_common_bpm(&[], 0.0), 60.0);
     assert_eq!(most_common_bpm(&[(500.0, 300.0)], 90_000.0), 120.0);

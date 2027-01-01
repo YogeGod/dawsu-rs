@@ -22,7 +22,7 @@ fn assert_track_has(app: &Application, settings: &str) {
 }
 
 #[test]
-fn a_track_with_big_plug_in_settings_is_there_after_save_and_reopen() {
+fn big_plug_in_settings_survive_a_save_and_come_with_a_keysound_file() {
     let (scratch, mut app) = open_map("keysound-big-own");
     let settings = big_settings();
     handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
@@ -35,10 +35,8 @@ fn a_track_with_big_plug_in_settings_is_there_after_save_and_reopen() {
     app.request_open(map);
     crate::tests::wait(&mut app);
     assert_track_has(&app, &settings);
-}
 
-#[test]
-fn a_keysound_file_with_big_plug_in_settings_is_copied_in() {
+    // Copied in from a keysound file.
     let (scratch, mut app) = open_map("keysound-big-picked");
     let settings = big_settings();
     let mut project = KeysoundProject::new("", "Mine");

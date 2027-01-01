@@ -49,7 +49,7 @@ fn reopened(scratch: &Scratch, map: &Path) -> Harness<'static, Native> {
 }
 
 #[test]
-fn a_hit_that_osu_changed_is_named_in_a_message_that_stays() {
+fn a_layered_hit_that_osu_changed_is_named_until_you_close_the_message() {
     let scratch = Scratch::new("kittest-osu-changed-one");
     let map = saved(&scratch);
     let text = fs::read_to_string(&map).unwrap();
@@ -62,6 +62,14 @@ fn a_hit_that_osu_changed_is_named_in_a_message_that_stays() {
     harness.get_by_label("Dismiss").click();
     harness.run_steps(3);
     assert!(!shows(&harness, "1 hit changed in osu!"), "it goes when it is closed, and does not come back");
+
+    // Nothing is said when every layered hit came back.
+    let scratch = Scratch::new("kittest-osu-changed-none");
+    let map = saved(&scratch);
+    fs::write(&map, format!("{}300,50,9000,1,0,0:0:0:0:\n", fs::read_to_string(&map).unwrap())).unwrap();
+    let harness = reopened(&scratch, &map);
+    assert!(!shows(&harness, "changed in osu!") && !shows(&harness, "were not put back"));
+    assert!(harness.state().app.warnings().is_empty(), "{:?}", harness.state().app.warnings());
 }
 
 #[test]
@@ -87,14 +95,4 @@ fn only_the_message_about_the_newest_open_stays() {
     open_copied_map(&mut harness, other);
     harness.run_steps(3);
     assert!(!shows(&harness, "changed in osu!"), "it was about the other map");
-}
-
-#[test]
-fn nothing_is_said_when_every_layered_hit_came_back() {
-    let scratch = Scratch::new("kittest-osu-changed-none");
-    let map = saved(&scratch);
-    fs::write(&map, format!("{}300,50,9000,1,0,0:0:0:0:\n", fs::read_to_string(&map).unwrap())).unwrap();
-    let harness = reopened(&scratch, &map);
-    assert!(!shows(&harness, "changed in osu!") && !shows(&harness, "were not put back"));
-    assert!(harness.state().app.warnings().is_empty(), "{:?}", harness.state().app.warnings());
 }

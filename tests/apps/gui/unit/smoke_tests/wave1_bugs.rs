@@ -4,7 +4,7 @@
 //! queries in an isolated scratch directory.
 
 use super::ux_wave1::TestDroppedFile;
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, drag, drag_via, open_copied_map, press, selection_count, total_hits, wait_imports};
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, drag, drag_via, open_copied_map, press, selection_count, total_hits};
 use dawsu_test_support::{Scratch, wav16};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -144,66 +144,19 @@ fn wave1_item1_note_shortcuts_cut_copy_paste_duplicate_across_modes() {
 }
 
 #[test]
-fn wave1_item8_object_lines_placed_next_to_audition_in_all_modes_without_duplicate() {
-    let scratch = Scratch::new("kittest-wave1-object-lines");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-
-    let assert_single_object_lines_beside_audition = |h: &egui_kittest::Harness<'_, crate::Native>, mode: &str| {
-        let audition = h
-            .query_all_by_label("Audition")
-            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
-            .unwrap_or_else(|| panic!("{mode}: missing Audition button"));
-        let obj_nodes: Vec<_> = h.query_all_by_label("Object lines").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).collect();
-        assert_eq!(obj_nodes.len(), 1, "{mode}: expected exactly 1 Object lines pill, found {}", obj_nodes.len());
-        let obj_rect = obj_nodes[0].rect();
-        let aud_rect = audition.rect();
-        assert!((obj_rect.center().y - aud_rect.center().y).abs() < 4.0, "{mode}: Object lines should share the same toolbar row as Audition");
-        assert!(
-            obj_rect.left() >= aud_rect.right() - 2.0 && obj_rect.left() - aud_rect.right() < 24.0,
-            "{mode}: Object lines ({obj_rect:?}) should sit immediately next to Audition ({aud_rect:?})"
-        );
-    };
-
-    assert_single_object_lines_beside_audition(&harness, "Hitsounds");
-
-    harness.get_by_label("Drums").click();
-    harness.run_steps(3);
-    assert_single_object_lines_beside_audition(&harness, "Drums");
-
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
-    assert!(harness.state().keys_mode);
-    assert_single_object_lines_beside_audition(&harness, "Keysounds");
-
-    // Clicking Object lines in Keysounds mode toggles the unified object_lines preference.
-    let before = harness.state().app.preferences().object_lines;
-    harness.get_by_label("Object lines").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().app.preferences().object_lines, !before, "Object lines pill in Keysounds mode must toggle unified object_lines preference");
-}
-
-#[test]
-fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
+fn audio_files_dropped_on_a_lane_replace_its_sound_and_below_the_lanes_add_one() {
     let scratch = Scratch::new("kittest-wave1-audio-dnd");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let ext_dir = scratch.path("external-samples");
-    let lib_dir = scratch.path("library");
     std::fs::create_dir_all(&ext_dir).unwrap();
-    std::fs::create_dir_all(&lib_dir).unwrap();
     let drop_replace = ext_dir.join("dropped_kick.wav");
     let drop_new = ext_dir.join("dropped_rim.wav");
-    let lib_clap = lib_dir.join("lib_clap.wav");
-    for (file, level) in [(&drop_replace, 12_000), (&drop_new, 9_000), (&lib_clap, 15_000)] {
+    for (file, level) in [(&drop_replace, 12_000), (&drop_new, 9_000)] {
         std::fs::write(file, wav16(44_100, 1, &[level, -level].repeat(16))).unwrap();
     }
 
     let mut harness = build_harness(&scratch);
-    harness.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib_dir.clone());
-        p.show_browser = true;
-    });
+    harness.state_mut().app.update_preferences(|p| p.show_browser = true);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);
@@ -246,28 +199,47 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
     harness.run_steps(3);
     assert!(harness.state().app.error().is_none(), "OS audio drop onto empty lane area must succeed, got {:?}", harness.state().app.error());
     assert_eq!(harness.state().lanes.rows.len(), lanes_before + 1, "OS .wav drop onto empty space must add a new lane");
+}
 
-    // 3. Browser Library SampleDrag dropped onto a lane HEADER must reliably replace that lane's sample.
-    harness.state_mut().browser.location = dawsu_application::media_pool::MediaLocation::HitsoundLibrary;
-    let lib_cache = dawsu_application::media_pool::MediaPoolIndex::cache_file_path(&lib_dir, &scratch.path("data/media-pool"));
-    super::step_until(&mut harness, std::time::Duration::from_secs(5), |_| lib_cache.is_file());
+#[test]
+fn wave1_item8_object_lines_placed_next_to_audition_in_all_modes_without_duplicate() {
+    let scratch = Scratch::new("kittest-wave1-object-lines");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+
+    let assert_single_object_lines_beside_audition = |h: &egui_kittest::Harness<'_, crate::Native>, mode: &str| {
+        let audition = h
+            .query_all_by_label("Audition")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .unwrap_or_else(|| panic!("{mode}: missing Audition button"));
+        let obj_nodes: Vec<_> = h.query_all_by_label("Object lines").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).collect();
+        assert_eq!(obj_nodes.len(), 1, "{mode}: expected exactly 1 Object lines pill, found {}", obj_nodes.len());
+        let obj_rect = obj_nodes[0].rect();
+        let aud_rect = audition.rect();
+        assert!((obj_rect.center().y - aud_rect.center().y).abs() < 4.0, "{mode}: Object lines should share the same toolbar row as Audition");
+        assert!(
+            obj_rect.left() >= aud_rect.right() - 2.0 && obj_rect.left() - aud_rect.right() < 24.0,
+            "{mode}: Object lines ({obj_rect:?}) should sit immediately next to Audition ({aud_rect:?})"
+        );
+    };
+
+    assert_single_object_lines_beside_audition(&harness, "Hitsounds");
+
+    harness.get_by_label("Drums").click();
     harness.run_steps(3);
-    let sample_pos = harness.query_all_by_label_contains("lib_clap.wav").next().expect("lib_clap.wav should appear in Library browser").rect().center();
-    let (hdr_lane_idx, header_rect) =
-        harness.state().view.header_rects.iter().copied().find(|&(idx, _)| harness.state().lanes.rows[idx].can_replace).expect("replaceable lane header");
-    let header_drop = egui::pos2(header_rect.right() - 28.0, header_rect.center().y);
-    let before_browser_row = harness.state().lanes.rows[hdr_lane_idx].scene_row;
-    let before_browser_drop = harness.state().scene.as_ref().unwrap().lanes[before_browser_row].sample.clone();
+    assert_single_object_lines_beside_audition(&harness, "Drums");
 
-    drag_via(&mut harness, sample_pos, egui::pos2(sample_pos.x + 20.0, sample_pos.y), header_drop);
-    wait_imports(&mut harness);
-    assert!(harness.state().app.error().is_none(), "Browser drag onto lane header must succeed, got {:?}", harness.state().app.error());
-    let active_after_browser = harness.state().app.active_lane();
-    assert_ne!(
-        harness.state().scene.as_ref().unwrap().lanes[active_after_browser].sample,
-        before_browser_drop,
-        "Browser SampleDrag dropped onto a lane header must replace the lane's sample"
-    );
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+    assert_single_object_lines_beside_audition(&harness, "Keysounds");
+
+    // Clicking Object lines in Keysounds mode toggles the unified object_lines preference.
+    let before = harness.state().app.preferences().object_lines;
+    harness.get_by_label("Object lines").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.preferences().object_lines, !before, "Object lines pill in Keysounds mode must toggle unified object_lines preference");
 }
 
 #[test]

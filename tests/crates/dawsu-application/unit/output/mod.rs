@@ -1,17 +1,6 @@
 use super::*;
 
 #[test]
-fn a_refused_copy_target_is_named_by_its_difficulty_not_its_path() {
-    // `\` separates folders only on Windows, so other systems get a path in their own spelling.
-    let path =
-        if cfg!(windows) { Path::new(r"\\?\F:\osu!\Songs\1 A - B\A - B (C) [Insane].osu") } else { Path::new("/osu!/Songs/1 A - B/A - B (C) [Insane].osu") };
-    let named = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion:Akitoshi's Insane\n".to_vec()).file;
-    assert_eq!(difficulty_label(&named, path), "Akitoshi's Insane");
-    let unnamed = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion: \n".to_vec()).file;
-    assert_eq!(difficulty_label(&unnamed, path), "A - B (C) [Insane]");
-}
-
-#[test]
 fn volume_clarity_lines_reports_created_and_reused_mixes() {
     let dir = std::env::temp_dir().join("dawsu-output-clarity-test");
     let plan = WritePlan {

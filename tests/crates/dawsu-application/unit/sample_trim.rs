@@ -8,7 +8,7 @@ fn hit(lead_frames: usize) -> Vec<f32> {
 }
 
 #[test]
-fn the_lead_in_is_cut_up_to_the_hit() {
+fn a_late_sample_is_staged_as_a_trimmed_wav_and_an_on_time_one_is_not() {
     // 48 kHz: 480 frames = 10 ms of silence; the first sound is frame 481 (sin(0) is 0).
     let s = hit(480);
     assert_eq!(lead_frames(&s, 1), 481);
@@ -19,10 +19,7 @@ fn the_lead_in_is_cut_up_to_the_hit() {
     assert_eq!(lead_frames(&[0.0; 100], 1), 0, "silence stays as it is");
     let quiet = [vec![0.0; 480], (1..=960).map(|i| 0.005 * (i as f32 / 144.0).min(1.0)).collect()].concat();
     assert_eq!(lead_frames(&quiet, 1), 480, "a soft attack stays whole");
-}
 
-#[test]
-fn a_late_sample_is_staged_as_a_trimmed_wav_and_an_on_time_one_is_not() {
     let scratch = Scratch::new("sample-trim");
     let late = scratch.path("pack/late kick.wav");
     std::fs::create_dir_all(late.parent().unwrap()).unwrap();

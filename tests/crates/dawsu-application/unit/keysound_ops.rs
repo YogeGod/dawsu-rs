@@ -150,10 +150,8 @@ fn a_note_shortened_under_the_sustain_pedal_plays_until_pedal_up_or_the_clamp() 
     assert_eq!(cues[1].clip.samples.len(), long.samples.len(), "a hold past 2 s rings until pedal up (4500 ms)");
     let clamped = crate::keysound_session::synth_note_clip(64, 127, 10_000.0);
     assert_eq!(cues[2].clip.samples.len(), clamped.samples.len(), "holds past 10 s keep the bounce's clamp");
-}
 
-#[test]
-fn cue_lengths_step_by_25_ms_up_to_2_s_then_share_a_few_long_lengths() {
+    // Lengths step by 25 ms up to 2 s, then notes share a few long ones.
     assert_eq!(cue_bucket_ms(40.0), 50);
     assert_eq!(cue_bucket_ms(712.0), 700);
     assert_eq!(cue_bucket_ms(2000.0), 2000);
@@ -250,20 +248,6 @@ fn a_cue_build_with_missing_clips_returns_at_once_and_resyncs_when_the_worker_is
     assert!(cache.clips.is_empty() && cache.bytes == 0 && cache.pending.is_empty() && !cache.busy());
 }
 
-/// The roll reads the active track's pedal holds from the answer by these key names
-/// (`roll.rs` `sustain_spans_of`): a rename on this side must fail here, not go blank there.
-#[test]
-fn the_answer_names_the_active_tracks_sustain_spans_as_the_roll_reads_them() {
-    let (_scratch, mut app, tid) = piano("keysound-ops-sustain-spans-answer", false);
-    let track = app.keysound.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
-    track.sustain_spans = vec![dawsu_keysounding::SustainSpan { start_ms: 150.0, end_ms: 800.0 }];
-    let view = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
-    assert_eq!(view["activeTrackId"].as_u64(), Some(tid));
-    let track = view["tracks"].as_array().unwrap().iter().find(|t| t["id"].as_u64() == Some(tid)).unwrap();
-    let span = &track["sustainSpans"][0];
-    assert_eq!((span["start_ms"].as_f64(), span["end_ms"].as_f64()), (Some(150.0), Some(800.0)));
-}
-
 #[test]
 fn switching_the_sustain_pedal_off_plays_each_note_to_its_own_end_and_undoes() {
     let (scratch, mut app, tid) = piano("keysound-ops-sustain-pedal-switch", true);
@@ -286,6 +270,12 @@ fn switching_the_sustain_pedal_off_plays_each_note_to_its_own_end_and_undoes() {
     app.keysound.keysound_history.mark_saved(scratch.path("saved.dawsuks"), Vec::new());
     let saved = app.keysounds_action(&json!({ "kind": "view" })).unwrap();
     assert_eq!(saved["dirty"], json!(false));
+    // The roll reads the active track's pedal holds from the answer by these key names
+    // (`roll.rs` `sustain_spans_of`): a rename on this side must fail here, not go blank there.
+    assert_eq!(saved["activeTrackId"].as_u64(), Some(tid));
+    let track = saved["tracks"].as_array().unwrap().iter().find(|t| t["id"].as_u64() == Some(tid)).unwrap();
+    let span = &track["sustainSpans"][0];
+    assert_eq!((span["start_ms"].as_f64(), span["end_ms"].as_f64()), (Some(150.0), Some(800.0)));
     app.set_keysound_sustain_pedal(tid, false).unwrap();
     assert_eq!(app.keysound_sustain_pedal(tid), Some(false));
     assert!(app.editor_view.view_revision > revision, "the switch is a UI-visible change");

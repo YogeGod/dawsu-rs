@@ -31,19 +31,18 @@ fn setting_version_changes_only_that_value_on_every_save_pack_file() {
         let ending = |l: &str| l.len() - l.trim_end_matches(['\r', '\n']).len();
         assert_eq!(ending(&changed[0].0), ending(&changed[0].1), "{name}: the line ending is kept");
     }
+
+    {
+        let bytes = save_pack_bytes("owner/catalyst-impetus-std.osu");
+        let mut file = read(&bytes);
+        assert_eq!(file.set_value("Metadata", "Version", "Impetus"), Ok(SetOutcome::Unchanged), "the value it has changes nothing");
+        assert_eq!(file.to_bytes(), bytes, "the value it has changes nothing");
+        assert!(file.change_summary().is_empty(), "the value it has changes nothing");
+    }
 }
 
 #[test]
-fn setting_the_value_a_line_holds_changes_nothing() {
-    let bytes = save_pack_bytes("owner/catalyst-impetus-std.osu");
-    let mut file = read(&bytes);
-    assert_eq!(file.set_value("Metadata", "Version", "Impetus"), Ok(SetOutcome::Unchanged));
-    assert_eq!(file.to_bytes(), bytes);
-    assert!(file.change_summary().is_empty());
-}
-
-#[test]
-fn a_missing_key_is_added_to_its_section_and_a_missing_section_in_osu_s_order() {
+fn a_value_goes_where_osu_reads_it_or_is_refused() {
     let mut file = read(b"osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:x\r\n\r\n[HitObjects]\r\n");
     assert_eq!(file.set_value("Metadata", "BeatmapID", "0"), Ok(SetOutcome::Changed));
     assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"));
@@ -53,29 +52,26 @@ fn a_missing_key_is_added_to_its_section_and_a_missing_section_in_osu_s_order() 
         text,
         "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:x\r\nBeatmapID:0\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\n\r\n[HitObjects]\r\n"
     );
-}
 
-#[test]
-fn of_two_lines_for_one_key_the_last_is_read_and_set_as_lazer_reads_the_last() {
-    // LegacyBeatmapDecoder.handleMetadata assigns the value for every line (131fe72, :351-380).
-    let mut file = read(b"[Metadata]\r\nVersion:Old\r\nVersion:New\r\n");
-    assert_eq!(file.value("Metadata", "Version").as_deref(), Some("New"));
-    file.set_value("Metadata", "Version", "Hitsounds").unwrap();
-    assert_eq!(String::from_utf8(file.to_bytes()).unwrap(), "[Metadata]\r\nVersion:Old\r\nVersion:Hitsounds\r\n");
-}
+    {
+        // LegacyBeatmapDecoder.handleMetadata assigns the value for every line (131fe72, :351-380).
+        let mut file = read(b"[Metadata]\r\nVersion:Old\r\nVersion:New\r\n");
+        assert_eq!(file.value("Metadata", "Version").as_deref(), Some("New"), "the last of two lines counts");
+        file.set_value("Metadata", "Version", "Hitsounds").unwrap();
+        assert_eq!(String::from_utf8(file.to_bytes()).unwrap(), "[Metadata]\r\nVersion:Old\r\nVersion:Hitsounds\r\n", "the last of two lines counts");
+    }
 
-#[test]
-fn a_value_with_a_line_break_is_refused() {
-    let mut file = read(b"[Metadata]\r\nVersion:Old\r\n");
-    assert_eq!(file.set_value("Metadata", "Version", "a\r\nb"), Err(Refusal::LineBreak));
-    assert_eq!(file.set_value("Metadata", "Version", "a\nb"), Err(Refusal::LineBreak));
-    assert_eq!(file.to_bytes(), b"[Metadata]\r\nVersion:Old\r\n");
-}
+    {
+        let mut file = read(b"[Metadata]\r\nVersion:Old\r\n");
+        assert_eq!(file.set_value("Metadata", "Version", "a\r\nb"), Err(Refusal::LineBreak), "a line break is refused");
+        assert_eq!(file.set_value("Metadata", "Version", "a\nb"), Err(Refusal::LineBreak), "a line break is refused");
+        assert_eq!(file.to_bytes(), b"[Metadata]\r\nVersion:Old\r\n", "a line break is refused");
+    }
 
-#[test]
-fn a_line_that_is_not_utf8_is_refused() {
-    let mut file = read(b"[Metadata]\r\nVersion:Caf\xE9\r\n");
-    assert_eq!(file.set_value("Metadata", "Version", "x"), Err(Refusal::NotUtf8));
+    {
+        let mut file = read(b"[Metadata]\r\nVersion:Caf\xE9\r\n");
+        assert_eq!(file.set_value("Metadata", "Version", "x"), Err(Refusal::NotUtf8), "a line that is not UTF-8 is refused");
+    }
 }
 
 #[test]
@@ -111,7 +107,7 @@ fn storyboard_samples_are_listed_in_both_forms_and_removed_one_by_one() {
 // (last-four-parts plan, part C; lazer's LegacyStoryboardDecoder at 131fe72)
 
 #[test]
-fn osb_variables_are_replaced_before_a_sample_line_is_read_and_the_raw_text_is_kept() {
+fn storyboard_variables_are_replaced_as_in_lazer() {
     let osb = OsuFile::read(b"[Variables]\r\n$fx=sfx/boom\r\n$v=70\r\n$fx=sfx/bang\r\n\r\n[Events]\r\nSample,1000,0,\"$fx.wav\",$v\r\n5,2000,3,\"a\\\\b.wav\"\r\n Sample,3000,0,\"indented.wav\"\r\nSample,4000,0,\"loud.wav\",150.7\r\n".to_vec()).file;
     let s = osb.storyboard_samples();
     assert_eq!(
@@ -120,48 +116,36 @@ fn osb_variables_are_replaced_before_a_sample_line_is_read_and_the_raw_text_is_k
         "last definition wins, no indent, truncated and not clamped"
     );
     assert_eq!(s[0].raw_path, "\"$fx.wav\"", "the field as written, for writing back");
-}
 
-#[test]
-fn a_variable_applies_only_after_it_and_the_osu_s_variables_carry_into_the_osb() {
-    let osu =
-        OsuFile::read(b"osu file format v14\r\n\r\n[Events]\r\nSample,500,0,\"$late.wav\"\r\n\r\n[Variables]\r\n$late=early\r\n$from_osu=shared\r\n".to_vec())
-            .file;
-    assert_eq!(osu.storyboard_samples()[0].path, "$late.wav", "defined after the line, so not replaced");
-    let osb = OsuFile::read(b"[Events]\r\nSample,1000,0,\"$from_osu.wav\"\r\n".to_vec()).file;
-    assert_eq!(osb.storyboard_samples()[0].path, "$from_osu.wav", "alone, the .osb has no such variable");
-    assert_eq!(osb.storyboard_samples_after(&osu)[0].path, "shared.wav");
-    // Plain replacement: `$var` also matches inside `$var56` (lazer's variable-with-suffix test).
-    let osb = OsuFile::read(b"[Variables]\r\n$var=34\r\n[Events]\r\nSample,1000,0,\"$var56.wav\"\r\n".to_vec()).file;
-    assert_eq!(osb.storyboard_samples()[0].path, "3456.wav");
-}
-
-#[test]
-fn chained_variables_expansion_is_bounded_and_empty_key_is_ignored() {
-    let mut bomb = String::from("[Variables]\n=EMPTY_KEY_NOISE\n");
-    for i in 0..24 {
-        bomb.push_str(&format!("$v{i}=$v{next}$v{next}\n", next = i + 1));
+    {
+        let osu = OsuFile::read(
+            b"osu file format v14\r\n\r\n[Events]\r\nSample,500,0,\"$late.wav\"\r\n\r\n[Variables]\r\n$late=early\r\n$from_osu=shared\r\n".to_vec(),
+        )
+        .file;
+        assert_eq!(osu.storyboard_samples()[0].path, "$late.wav", "defined after the line, so not replaced");
+        let osb = OsuFile::read(b"[Events]\r\nSample,1000,0,\"$from_osu.wav\"\r\n".to_vec()).file;
+        assert_eq!(osb.storyboard_samples()[0].path, "$from_osu.wav", "alone, the .osb has no such variable");
+        assert_eq!(osb.storyboard_samples_after(&osu)[0].path, "shared.wav");
+        // Plain replacement: `$var` also matches inside `$var56` (lazer's variable-with-suffix test).
+        let osb = OsuFile::read(b"[Variables]\r\n$var=34\r\n[Events]\r\nSample,1000,0,\"$var56.wav\"\r\n".to_vec()).file;
+        assert_eq!(osb.storyboard_samples()[0].path, "3456.wav");
     }
-    bomb.push_str("$v24=AAAAAAAAAAAAAAAA\n[Events]\nSample,1000,0,\"$v0.wav\"\nSample,2000,0,\"ok.wav\"\n");
-    let osb = OsuFile::read(bomb.into_bytes()).file;
-    let samples = osb.storyboard_samples();
-    assert_eq!(samples.len(), 1, "overflowing expanded line must be skipped without OOM");
-    assert_eq!(samples[0].path, "ok.wav");
-}
 
-#[test]
-fn slider_fill_value_rejects_overflowing_and_excessive_slides() {
-    for bad_slides in ["-2147483648", "999999999"] {
-        let raw = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,1,100\n".to_vec();
-        let mut file = OsuFile::read(raw).file;
-        let slider = file.hit_objects()[0].line();
-        file.set_field(slider, 6, bad_slides).unwrap();
-        assert!(file.set_field(slider, 9, "0:0|0:0").is_err(), "bad slides={bad_slides} must be refused without overflow or huge allocation");
+    {
+        let mut bomb = String::from("[Variables]\n=EMPTY_KEY_NOISE\n");
+        for i in 0..24 {
+            bomb.push_str(&format!("$v{i}=$v{next}$v{next}\n", next = i + 1));
+        }
+        bomb.push_str("$v24=AAAAAAAAAAAAAAAA\n[Events]\nSample,1000,0,\"$v0.wav\"\nSample,2000,0,\"ok.wav\"\n");
+        let osb = OsuFile::read(bomb.into_bytes()).file;
+        let samples = osb.storyboard_samples();
+        assert_eq!(samples.len(), 1, "overflowing expanded line must be skipped without OOM");
+        assert_eq!(samples[0].path, "ok.wav");
     }
 }
 
 #[test]
-fn slider_parse_handles_extreme_negative_slides_without_overflow() {
+fn a_slider_with_an_impossible_number_of_slides_is_harmless() {
     // i32::MIN (-2147483648) is rejected by lazer-compatible `parse_int` (< -i32::MAX).
     let too_low = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,-2147483648,100,0|0,0:0|0:0\n".to_vec();
     let read_low = OsuFile::read(too_low);
@@ -176,4 +160,12 @@ fn slider_parse_handles_extreme_negative_slides_without_overflow() {
     let slider = objects[0].slider().expect("parsed slider");
     assert_eq!(slider.slides, -i32::MAX);
     assert_eq!(slider.edge_sets.as_ref().map(Vec::len), Some(2));
+
+    for bad_slides in ["-2147483648", "999999999"] {
+        let raw = b"osu file format v14\n\n[HitObjects]\n100,100,0,2,0,L|200:100,1,100\n".to_vec();
+        let mut file = OsuFile::read(raw).file;
+        let slider = file.hit_objects()[0].line();
+        file.set_field(slider, 6, bad_slides).unwrap();
+        assert!(file.set_field(slider, 9, "0:0|0:0").is_err(), "bad slides={bad_slides} must be refused without overflow or huge allocation");
+    }
 }

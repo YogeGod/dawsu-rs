@@ -77,39 +77,42 @@ fn land(app: &mut Application, browser: &mut Browser) {
 }
 
 #[test]
-fn a_sample_still_being_cut_does_not_land_in_a_reopened_difficulty() {
-    let scratch = dawsu_test_support::Scratch::new("import-reopened");
-    let (mut app, map) = open_map(&scratch);
-    let late = scratch.path("late.wav");
-    std::fs::write(&late, late_wav(4_800)).unwrap();
-    let lanes = app.document().unwrap().composer.lanes.len();
-    let mut browser = Browser::default();
-    queue(&mut app, &mut browser, map.clone(), vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
-    assert!(!browser.pending_imports.is_empty(), "a worker cuts it");
-    let before = app.document_generation();
-    app.request_open(map.clone());
-    wait_open(&mut app, before);
-    land(&mut app, &mut browser);
-    assert_eq!(app.document().unwrap().composer.lanes.len(), lanes, "the sample was for the difficulty before the reopen");
-    assert!(app.error().is_some(), "the mapper is told");
+fn a_sample_still_being_cut_does_not_land_in_a_reopened_difficulty_or_after_its_file_changed() {
+    // The difficulty is opened again meanwhile.
+    {
+        let scratch = dawsu_test_support::Scratch::new("import-reopened");
+        let (mut app, map) = open_map(&scratch);
+        let late = scratch.path("late.wav");
+        std::fs::write(&late, late_wav(4_800)).unwrap();
+        let lanes = app.document().unwrap().composer.lanes.len();
+        let mut browser = Browser::default();
+        queue(&mut app, &mut browser, map.clone(), vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
+        assert!(!browser.pending_imports.is_empty(), "a worker cuts it");
+        let before = app.document_generation();
+        app.request_open(map.clone());
+        wait_open(&mut app, before);
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes, "the sample was for the difficulty before the reopen");
+        assert!(app.error().is_some(), "the mapper is told");
 
-    app.set_error(None);
-    queue(&mut app, &mut browser, map, vec![ImportSource { path: late, trim: true }], ImportThen::AddLane);
-    land(&mut app, &mut browser);
-    assert_eq!(app.document().unwrap().composer.lanes.len(), lanes + 1, "adding it again works");
-}
+        app.set_error(None);
+        queue(&mut app, &mut browser, map, vec![ImportSource { path: late, trim: true }], ImportThen::AddLane);
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes + 1, "adding it again works");
+    }
 
-#[test]
-fn a_file_that_changed_while_it_was_cut_is_not_added() {
-    let scratch = dawsu_test_support::Scratch::new("import-file-changed");
-    let (mut app, map) = open_map(&scratch);
-    let late = scratch.path("late.wav");
-    std::fs::write(&late, late_wav(4_800)).unwrap();
-    let lanes = app.document().unwrap().composer.lanes.len();
-    let mut browser = Browser::default();
-    queue(&mut app, &mut browser, map, vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
-    std::fs::write(&late, late_wav(9_600)).unwrap();
-    land(&mut app, &mut browser);
-    assert_eq!(app.document().unwrap().composer.lanes.len(), lanes);
-    assert!(app.error().is_some_and(|e| e.contains("late.wav")), "{:?}", app.error());
+    // The file changes meanwhile.
+    {
+        let scratch = dawsu_test_support::Scratch::new("import-file-changed");
+        let (mut app, map) = open_map(&scratch);
+        let late = scratch.path("late.wav");
+        std::fs::write(&late, late_wav(4_800)).unwrap();
+        let lanes = app.document().unwrap().composer.lanes.len();
+        let mut browser = Browser::default();
+        queue(&mut app, &mut browser, map, vec![ImportSource { path: late.clone(), trim: true }], ImportThen::AddLane);
+        std::fs::write(&late, late_wav(9_600)).unwrap();
+        land(&mut app, &mut browser);
+        assert_eq!(app.document().unwrap().composer.lanes.len(), lanes);
+        assert!(app.error().is_some_and(|e| e.contains("late.wav")), "{:?}", app.error());
+    }
 }

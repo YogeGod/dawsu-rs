@@ -32,10 +32,8 @@ fn sounds_are_as_loud_as_in_the_recordings() {
         assert!((over_normal(&lane(sound)) - recorded).abs() < 0.025, "{sound:?}");
     }
     assert!((over_normal(&SampleIdentity::File("named.wav".into())) - 1.249).abs() < 0.01);
-}
 
-#[test]
-fn the_far_side_is_turned_down() {
+    // The side away from the object is turned down.
     for (x, expected) in [(0.0, [1.0, 0.6]), (128.0, [1.0, 0.8]), (256.0, [1.0, 1.0]), (384.0, [0.8, 1.0]), (512.0, [0.6, 1.0]), (900.0, [0.6, 1.0])] {
         let sides = super::sides(x);
         assert!((sides[0] - expected[0]).abs() < 1e-6 && (sides[1] - expected[1]).abs() < 1e-6, "{x}: {sides:?}");

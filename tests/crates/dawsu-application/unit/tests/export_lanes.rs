@@ -192,15 +192,6 @@ fn samples_exported_for_other_difficulties_add_no_rows_on_return() {
 }
 
 #[test]
-fn reloading_right_after_an_export_adds_no_rows() {
-    let (_set, mut app, _) = exported("export-lanes-reload");
-    let expected = rows(&app);
-    app.start_reload_from_disk("Reloaded", false);
-    wait(&mut app);
-    assert_eq!(rows(&app), expected);
-}
-
-#[test]
 fn an_empty_generated_row_shown_on_purpose_stays_in_its_place() {
     let (set, app, made) = exported("export-lanes-shown");
     drop(app);
@@ -249,17 +240,24 @@ fn an_empty_generated_row_shown_on_purpose_stays_in_its_place() {
 }
 
 #[test]
-fn shown_and_hidden_again_in_one_session_is_the_mappers_own_choice() {
-    let (set, app, made) = exported("export-lanes-hidden");
-    drop(app);
-    let mut app = set.start();
-    app.show_lane(&set.source, &made[0]).unwrap();
-    let version = app.document().unwrap().composer.history.version();
-    app.delete_lane(&set.source, &made[0], version).unwrap();
-    app.save_session().unwrap();
-    let hidden = stored(&app).hidden_lanes.unwrap();
-    assert!(hidden.contains(&project::lane_key(&made[0])));
-    assert!(made[1..].iter().all(|lane| !hidden.contains(&project::lane_key(lane))));
+fn a_row_shown_and_hidden_again_is_the_mappers_own_choice_also_through_a_reload() {
+    for reload in [false, true] {
+        let (set, app, made) = exported("export-lanes-hidden");
+        drop(app);
+        let mut app = set.start();
+        app.show_lane(&set.source, &made[0]).unwrap();
+        let version = app.document().unwrap().composer.history.version();
+        app.delete_lane(&set.source, &made[0], version).unwrap();
+        if reload {
+            // Without a session saved before it, only the reload itself can carry the choice.
+            app.reload_from_disk();
+            wait(&mut app);
+        }
+        app.save_session().unwrap();
+        let hidden = stored(&app).hidden_lanes.unwrap_or_default();
+        let by_hand: Vec<_> = made.iter().filter(|lane| hidden.contains(&project::lane_key(lane))).collect();
+        assert_eq!(by_hand, [&made[0]], "reload: {reload}");
+    }
 }
 
 #[test]
@@ -387,7 +385,7 @@ fn a_sample_added_right_after_its_export_stays_a_row() {
 }
 
 #[test]
-fn an_empty_row_of_the_mappers_own_sample_is_left_alone() {
+fn an_empty_row_of_the_mappers_own_sample_and_a_generated_one_with_a_hit_stay() {
     let (set, app, _) = exported("export-lanes-own");
     drop(app);
     wav(&set.folder().join("own hat.wav"), 3000);
@@ -401,6 +399,20 @@ fn an_empty_row_of_the_mappers_own_sample_is_left_alone() {
     drop(app);
     assert_eq!(rows(&set.start()), expected);
     assert_eq!((set.files(), tree(&set.scratch.path("backups"))), (files, backups));
+
+    // A generated row that the mapper draws on stays, too.
+    {
+        let (set, mut app, made) = exported("export-lanes-drawn");
+        open(&mut app, set.source.clone());
+        app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| hits.add_hit(MomentId(0), made[0].clone()));
+        let (rows_then, hits_then) = (rows(&app), hits(&app));
+        assert_eq!(rows_then.len(), 15);
+        set.save(&mut app);
+        drop(app);
+        let app = set.start();
+        assert_eq!((rows(&app), hits(&app)), (rows_then, hits_then));
+        assert!(app.document().unwrap().lane_layout().is_none_or(|layout| layout.lane_order.is_empty()), "hits alone keep it");
+    }
 }
 
 #[test]
@@ -441,21 +453,13 @@ fn rows_with_work_of_their_own_stay() {
 }
 
 #[test]
-fn a_generated_row_the_mapper_draws_on_stays() {
-    let (set, mut app, made) = exported("export-lanes-drawn");
-    open(&mut app, set.source.clone());
-    app.doc_session.document.as_mut().unwrap().composer.apply("Draw", |hits| hits.add_hit(MomentId(0), made[0].clone()));
-    let (rows_then, hits_then) = (rows(&app), hits(&app));
-    assert_eq!(rows_then.len(), 15);
-    set.save(&mut app);
-    drop(app);
-    let app = set.start();
-    assert_eq!((rows(&app), hits(&app)), (rows_then, hits_then));
-    assert!(app.document().unwrap().lane_layout().is_none_or(|layout| layout.lane_order.is_empty()), "hits alone keep it");
-}
+fn a_reload_right_after_an_export_and_a_moved_mapset_add_no_rows() {
+    let (_set, mut app, _) = exported("export-lanes-reload");
+    let expected = rows(&app);
+    app.start_reload_from_disk("Reloaded", false);
+    wait(&mut app);
+    assert_eq!(rows(&app), expected, "a reload right after the Export");
 
-#[test]
-fn a_moved_mapset_keeps_the_same_rows() {
     let (mut set, app, _) = exported("export-lanes-moved");
     let expected = (rows(&app), hits(&app));
     let old = set.folder().to_path_buf();
@@ -585,22 +589,6 @@ fn a_reload_keeps_the_mappers_choices_and_checks_the_other_rows_again() {
         drop(app);
         check(&set.start(), [false, true, true, true], "after a restart");
     }
-}
-
-#[test]
-fn a_forced_reload_carries_who_hid_a_row() {
-    let (set, app, made) = exported("export-lanes-forced-hand");
-    drop(app);
-    let mut app = set.start();
-    app.show_lane(&set.source, &made[0]).unwrap();
-    let version = app.document().unwrap().composer.history.version();
-    app.delete_lane(&set.source, &made[0], version).unwrap();
-    // Without a session saved before it, only the reload itself can carry the choice.
-    app.reload_from_disk();
-    wait(&mut app);
-    app.save_session().unwrap();
-    let hidden = stored(&app).hidden_lanes.unwrap_or_default();
-    assert_eq!(made.iter().filter(|lane| hidden.contains(&project::lane_key(lane))).collect::<Vec<_>>(), [&made[0]]);
 }
 
 #[test]

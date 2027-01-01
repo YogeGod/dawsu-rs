@@ -46,7 +46,8 @@ fn a_marker_held_during_the_whole_save_does_not_fail_it() {
 }
 
 #[test]
-fn transaction_copy_keeps_direct_stamp() {
+fn a_record_that_cannot_be_written_undoes_copy_and_save() {
+    // Without a fault Copy is written and leaves the check of Export as it was.
     let set = mapset("transaction-copy-stamp");
     let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
     let stamp = app.save_export.export.stamp.clone().unwrap();
@@ -54,20 +55,14 @@ fn transaction_copy_keeps_direct_stamp() {
     app.write_reviewed(plan, set.scratch.path("backups"), None);
     wait_main(&mut app);
     assert_eq!(app.save_export.export.stamp, Some(stamp));
-}
 
-#[test]
-fn transaction_copy_tracking_failure_rolls_back() {
     let set = mapset("transaction-copy-error");
     let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
     corrupt_tracking(&app, &set);
     let plan = app.save_export.output_review.take().unwrap();
     assert!(transaction::write(&app.shell.data_root, &plan, &set.scratch.path("backups"), &|| false, None).is_err());
     assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
-}
 
-#[test]
-fn transaction_save_tracking_failure_rolls_back() {
     let set = mapset("transaction-save-error");
     let mut app = opened(&set.source);
     let before = std::fs::read_to_string(&set.source).unwrap();
@@ -84,7 +79,7 @@ fn transaction_save_tracking_failure_rolls_back() {
 }
 
 #[test]
-fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary() {
+fn a_write_that_fails_or_is_cancelled_late_restores_the_ledger_and_leaves_no_mix() {
     let (scratch, mut app) = mixed_preview("transaction-alias");
     let plan = app.save_export.export.preview.take().unwrap().plan;
     let canonical = plan.source.parent().unwrap().canonicalize().unwrap();
@@ -121,6 +116,18 @@ fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary(
     let json = String::from_utf8(observed.into_inner().unwrap()).unwrap();
     assert!(json.contains(&plan.mixes[0].digest()));
     assert!(json.len() < 8192);
+
+    // Cancelled right after the ledger was published.
+    let (scratch, mut app) = mixed_preview("transaction-cancel");
+    let plan = app.save_export.export.preview.take().unwrap().plan;
+    let ledger = plan.ledger.as_ref().unwrap();
+    let ledger_path = ledger.scoped(|p| Ok(p.to_owned())).unwrap();
+    assert!(!ledger_path.exists());
+    let cancel = || ledger_path.exists();
+    let error = transaction::write(&app.shell.data_root, &plan, &scratch.path("backups"), &cancel, None).err().unwrap();
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(!ledger_path.exists());
+    assert!(plan.mix_paths().all(|p| !p.exists()));
 }
 
 #[test]
@@ -151,20 +158,6 @@ fn transaction_external_edit_keeps_binary_recovery_and_blocks_writers() {
     let prior = std::fs::read(entry["prior"].as_str().unwrap()).unwrap();
     assert_eq!(entry["before"], dawsu_foundation::digest::sha256_hex(&prior));
     assert_eq!(Some(prior), first.expected);
-}
-
-#[test]
-fn transaction_cancel_after_ledger_publish_restores_absence() {
-    let (scratch, mut app) = mixed_preview("transaction-cancel");
-    let plan = app.save_export.export.preview.take().unwrap().plan;
-    let ledger = plan.ledger.as_ref().unwrap();
-    let ledger_path = ledger.scoped(|p| Ok(p.to_owned())).unwrap();
-    assert!(!ledger_path.exists());
-    let cancel = || ledger_path.exists();
-    let error = transaction::write(&app.shell.data_root, &plan, &scratch.path("backups"), &cancel, None).err().unwrap();
-    assert!(error.contains("cancelled"), "{error}");
-    assert!(!ledger_path.exists());
-    assert!(plan.mix_paths().all(|p| !p.exists()));
 }
 
 #[test]

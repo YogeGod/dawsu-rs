@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn hit_key_prioritizes_black_keys_over_white_keys() {
+fn the_scale_window_takes_the_clicked_key_and_never_empties_the_scale() {
     let canvas = Rect::from_min_size(pos2(10.0, 20.0), vec2(304.0, 112.0));
     let rects = key_rects(canvas);
     // Center of C# (pc = 1) overlaps the C/D white-key seam and must hit C#.
@@ -12,10 +12,6 @@ fn hit_key_prioritizes_black_keys_over_white_keys() {
     assert_eq!(hit_key(canvas, c_lower), Some(0));
     // Outside canvas returns None.
     assert_eq!(hit_key(canvas, pos2(0.0, 0.0)), None);
-}
-
-#[test]
-fn custom_scale_toggle_never_empties_mask_and_snaps_to_presets() {
     let mut roll = Roll::default();
     assert!(roll.is_chromatic_scale());
     assert_eq!(roll.scale_display_name(), "Chromatic");
@@ -39,14 +35,13 @@ fn custom_scale_toggle_never_empties_mask_and_snaps_to_presets() {
     assert_eq!(roll.active_scale_mask(), 1u16 << 0);
     roll.toggle_scale_pitch_class(0);
     assert_eq!(roll.active_scale_mask(), 1u16 << 0, "scale mask must never become empty");
-}
-
-#[test]
-fn set_scale_root_moves_root_and_keeps_root_bit_in_custom_mask() {
-    let mut roll = Roll::default();
-    roll.toggle_scale_pitch_class(3); // remove D# from chromatic -> custom mask without D#
-    assert_eq!(roll.active_scale_mask() & (1 << 3), 0);
-    roll.set_scale_root_pitch_class(3);
-    assert_eq!(roll.scale_root, 3);
-    assert_ne!(roll.active_scale_mask() & (1 << 3), 0, "root pitch class must stay included");
+    // A new root is always part of the scale.
+    {
+        let mut roll = Roll::default();
+        roll.toggle_scale_pitch_class(3); // remove D# from chromatic -> custom mask without D#
+        assert_eq!(roll.active_scale_mask() & (1 << 3), 0);
+        roll.set_scale_root_pitch_class(3);
+        assert_eq!(roll.scale_root, 3);
+        assert_ne!(roll.active_scale_mask() & (1 << 3), 0, "root pitch class must stay included");
+    }
 }

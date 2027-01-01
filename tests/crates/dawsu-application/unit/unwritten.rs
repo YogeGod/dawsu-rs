@@ -16,7 +16,7 @@ fn record(digest: &[u8], object: usize) -> Record {
 }
 
 #[test]
-fn a_staged_record_counts_for_the_new_file_only_once_promoted_or_after_a_crash() {
+fn left_out_hits_come_back_from_their_record_also_after_a_crash() {
     let (old, new) = (b"old".as_slice(), b"new".as_slice());
     let mut unwritten = Unwritten::default();
     unwritten.set_current(record(old, 0));
@@ -32,10 +32,8 @@ fn a_staged_record_counts_for_the_new_file_only_once_promoted_or_after_a_crash()
     unwritten.promote(new);
     assert!(unwritten.is_empty());
     assert_eq!(times(&unwritten.current.iter().collect::<Vec<_>>()), (Vec::<f64>::new(), 0));
-}
 
-#[test]
-fn the_record_round_trips_and_a_body_list_may_be_missing() {
+    // The record on disk, and one of an older build without a list of bodies.
     let mut unwritten = Unwritten::default();
     unwritten.set_current(record(b"map", 41));
     let json = serde_json::to_value(&unwritten).unwrap();

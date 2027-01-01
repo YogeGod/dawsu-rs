@@ -106,25 +106,19 @@ fn every_sound_the_difficulties_play_arrives_and_no_other() {
         let plays = |names: &[String]| object_samples_for(&target, names, client).into_iter().map(|sample| sample.plays).collect::<Vec<_>>();
         assert_eq!(plays(&out), plays(&there), "{client:?}");
     }
-}
 
-#[test]
-fn a_storyboard_comes_along_only_when_it_plays_a_sound() {
+    // An earlier folder gets the sounds it misses.
+    let clap = set.scratch.path("out").join(sounds[0]);
+    std::fs::remove_file(&clap).unwrap();
+    set.export();
+    assert_eq!(std::fs::read(clap).unwrap(), wave(0));
+
+    // A storyboard comes along only when it plays a sound.
     let mut set = Set::new("hitsound-only-storyboard", [PLAIN; 2], &["sb/laser.wav", "sb/boom.wav"]);
     let mapset = set.scratch.path("set");
     write_new(&mapset.join("sounds.osb"), b"[Events]\nSample,1000,0,\"$sfx\",80\n").unwrap();
     write_new(&mapset.join("pictures.osb"), b"[Events]\nSprite,Foreground,Centre,\"sb/a.png\",320,240\n").unwrap();
     assert_eq!(set.export(), ["Target.osu", "sb/boom.wav", "sb/laser.wav", "sounds.osb"], "the name of the sound is a variable of the difficulty");
-}
-
-#[test]
-fn an_earlier_folder_gets_the_sounds_it_misses() {
-    let mut set = Set::new("hitsound-only-again", [OBJECTS; 2], &["drum-hitclap5.wav"]);
-    set.export();
-    let clap = set.scratch.path("out/drum-hitclap5.wav");
-    std::fs::remove_file(&clap).unwrap();
-    set.export();
-    assert_eq!(std::fs::read(clap).unwrap(), wave(0));
 }
 
 #[test]

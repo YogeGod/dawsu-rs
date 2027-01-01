@@ -120,11 +120,16 @@ fn assert_custom_index_rows_assigned(view: &DecoratedDrumView, what: &str) -> us
 }
 
 /// Owner 2026-12-08 (r1): every built-in drum map, picked or loaded on its own, has its
-/// custom-index rows (Snare 2 ...) shown on their lanes, also after the difficulty is reopened.
+/// custom-index rows (Snare 2 ...) shown on their lanes, also after the difficulty is reopened
+/// and in Drum Map Setup opened while the Drums view is still off.
 #[test]
 fn every_built_in_drum_map_shows_its_custom_index_rows_assigned() {
     let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-builtin-assigned");
     drums.ensure_initialized(&mut app, &map).unwrap();
+    assert!(drums.active_map(&app).is_none(), "the Drums view stays off");
+    let (_, view) = drums.rows_even_when_off(&app).expect("Setup shows the drum rows");
+    assert!(assert_custom_index_rows_assigned(&view, "Drums view off") > 0, "the defaults put rows on a custom index");
+
     app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
     let mut custom_rows = 0;
     for (name, _) in dawsu_hitsounding::drums::BUILTIN_DRUM_MAPS {
@@ -139,18 +144,6 @@ fn every_built_in_drum_map_shows_its_custom_index_rows_assigned() {
     assert!(assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), name) > 0, "{name} has rows on a custom index");
     open(&mut app, &mut drums, map);
     assert!(assert_custom_index_rows_assigned(&drums.build_view(&app, true).unwrap(), "reopened") > 0);
-}
-
-/// Owner 2026-12-08 (r1): Drum Map Setup opened while the Drums view is still off loads the
-/// built-in drum map on the defaults, and every row it puts on a custom index (`Snare 2` on
-/// `soft-hitclap2`) shows on its lane in Setup, never as unassigned.
-#[test]
-fn setup_opened_with_the_drums_view_off_shows_custom_index_rows_assigned() {
-    let (_scratch, mut app, mut drums, map) = open_fixture("drum-defaults-setup-off");
-    drums.ensure_initialized(&mut app, &map).unwrap();
-    assert!(drums.active_map(&app).is_none(), "the Drums view stays off");
-    let (_, view) = drums.rows_even_when_off(&app).expect("Setup shows the drum rows");
-    assert!(assert_custom_index_rows_assigned(&view, "Drums view off") > 0, "the defaults put rows on a custom index");
 }
 
 /// Owner 2026-12-08 (r1): a built-in drum map loaded on its own also takes the current

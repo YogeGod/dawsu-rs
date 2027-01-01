@@ -6,10 +6,7 @@
 //! - Export…: how many slider ends Mute reaches, and the size of the map after Export.
 //! - Dirty `Export .osz…` prompt Bancho budget bar + clean 1-click `.osz` export reporting Bancho limit.
 
-use super::{
-    CTRL, Scratch, build_harness, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map, open_copied_map_to_overview,
-    replace_focused_text, step_until,
-};
+use super::{CTRL, Scratch, build_harness, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map, replace_focused_text, step_until};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
@@ -49,7 +46,7 @@ fn write_slider_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn ctrl_g_jumps_to_osu_timestamp_and_escape_cancels() {
+fn a_mapper_jumps_to_a_pasted_osu_timestamp_and_copies_one() {
     let scratch = Scratch::new("kittest-w2-ctrl-g");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
@@ -65,8 +62,9 @@ fn ctrl_g_jumps_to_osu_timestamp_and_escape_cancels() {
     harness.run_steps(3);
     assert!(harness.query_by_label("Jump to time").is_some(), "Ctrl+G must open the Jump to time text edit");
 
-    // Typing an osu! modding timestamp immediately replaces text and Enter jumps & pans.
-    replace_focused_text(&mut harness, "00:02:500 (1,2) -");
+    // All text is selected, so a paste replaces it at once (no Ctrl+A or Backspace), and Enter jumps & pans.
+    harness.input_mut().events.push(egui::Event::Paste("00:02:500 (1,2) -".into()));
+    harness.step();
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
     assert!((harness.state().app.position_ms() - 2500.0).abs() < 1.0, "position was {}", harness.state().app.position_ms());
@@ -81,24 +79,15 @@ fn ctrl_g_jumps_to_osu_timestamp_and_escape_cancels() {
     harness.run_steps(3);
     assert!((harness.state().app.position_ms() - 2500.0).abs() < 1.0, "Escape must not seek");
     assert!(harness.query_by_label("Jump to time").is_none());
-}
 
-#[test]
-fn ctrl_shift_c_copies_osu_timestamp_in_editor_and_overview() {
-    let scratch = Scratch::new("kittest-w2-ctrl-shift-c");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source.clone());
-    harness.run_steps(2);
-
-    // 1. Playhead timestamp when nothing is selected in Editor.
+    // Ctrl+Shift+C copies the time of the playhead when nothing is selected.
     harness.state_mut().app.seek(1500.0);
     harness.run_steps(2);
     harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
     harness.run_steps(3);
     assert_eq!(harness.state().app.status(), "Copied 00:01:500 -");
 
-    // 2. Selection timestamp when hits are selected in Editor.
+    // With hits selected it copies their time.
     harness.state_mut().app.command("selectAll");
     harness.run_steps(2);
     harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
@@ -108,18 +97,6 @@ fn ctrl_shift_c_copies_osu_timestamp_in_editor_and_overview() {
         "selection copy should include combo numbers, got: {}",
         harness.state().app.status()
     );
-
-    // 3. Works on Mapset Overview as well.
-    let scratch_ov = Scratch::new("kittest-w2-ctrl-shift-c-ov");
-    let (ov_source, _) = copy_synthetic_multi_diff(&scratch_ov);
-    let mut ov_harness = build_harness(&scratch_ov);
-    open_copied_map_to_overview(&mut ov_harness, ov_source);
-    step_until(&mut ov_harness, Duration::from_secs(10), |n| !n.app.mapset_overview_in_flight());
-    ov_harness.state_mut().app.seek(2000.0);
-    ov_harness.run_steps(2);
-    ov_harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
-    ov_harness.run_steps(3);
-    assert_eq!(ov_harness.state().app.status(), "Copied 00:02:000 -");
 }
 
 #[test]
@@ -262,30 +239,14 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
 }
 
 #[test]
-fn ctrl_g_selects_all_for_immediate_paste_and_pans_overview_without_leaking_to_editor() {
+fn jump_and_copy_time_on_the_overview_never_mix_with_the_editor() {
     let scratch = Scratch::new("kittest-w2-ctrl-g-select-all-and-ov");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     harness.run_steps(2);
 
-    // 1. Ctrl+G opens jump field with all text selected so raw Event::Paste replaces immediately (no Ctrl+A/Backspace).
-    harness.state_mut().app.seek(0.0);
-    harness.run_steps(2);
-    harness.key_press_modifiers(CTRL, egui::Key::G);
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Jump to time").is_some());
-    harness.input_mut().events.push(egui::Event::Paste("00:02:500 (1,2) -".into()));
-    harness.step();
-    harness.key_press(egui::Key::Enter);
-    harness.run_steps(2);
-    assert!(
-        (harness.state().app.position_ms() - 2500.0).abs() < 1.0,
-        "immediate paste after Ctrl+G must replace prefilled text and seek to 2500 ms, got {}",
-        harness.state().app.position_ms()
-    );
-
-    // 2. Select hits in Editor, switch to Overview, seek, and verify Ctrl+Shift+C uses Overview playhead (not stale Editor selection).
+    // Select hits in Editor, switch to Overview, seek, and verify Ctrl+Shift+C uses Overview playhead (not stale Editor selection).
     harness.state_mut().app.command("selectAll");
     harness.run_steps(2);
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Overview;

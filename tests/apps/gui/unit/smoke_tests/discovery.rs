@@ -20,6 +20,7 @@ fn mapper_38_find_both_projects_from_start() {
     });
     h.run_steps(4);
     click(&mut h, "More ways to start");
+    assert!(says(&h, "New hitsound difficulty…"), "a hitsound difficulty for any mapset starts here too");
     click(&mut h, "Find copies by song title");
     h.get_by_label("Song title").click();
     h.run_steps(2);

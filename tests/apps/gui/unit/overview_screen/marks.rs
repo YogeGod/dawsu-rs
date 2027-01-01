@@ -48,61 +48,6 @@ fn diamonds(mesh: &Mesh) -> Vec<(Rect, Color32)> {
     rects(mesh).into_iter().filter(|(_, c)| ![GUIDE, RED, GOLD, GREY].contains(c)).collect()
 }
 
-#[test]
-fn hits_on_three_lanes_draw_on_three_lane_rows() {
-    // Lanes 0, 1 and 2, one hit each; a fourth hit sounds lanes 0 and 2 together.
-    let hits = [hit(1000.0, 30, 0b001), hit(3000.0, 60, 0b010), hit(5000.0, 90, 0b100), hit(7000.0, 60, 0b101)];
-    let marks = marks(&hits);
-    assert_eq!(marks.rows, vec![0, 1, 2]);
-    let m = mapping(1.0, 10_000.0);
-    let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, &look(1.0, 2.5), None);
-    assert_eq!(drawn, 5);
-    // Three guide lines, one per lane, 1 px tall, across the whole song.
-    let guides = of_color(&mesh, GUIDE);
-    assert_eq!(guides.len(), 3);
-    assert!(guides.iter().all(|g| g.height() == 1.0 && g.left() == INSIDE.left() && g.right() == INSIDE.right()));
-    let band = INSIDE.height() / 3.0;
-    let mut at: Vec<(f32, usize, Color32)> =
-        diamonds(&mesh).iter().map(|(r, c)| (r.center().x, ((r.center().y - INSIDE.top()) / band).floor() as usize, *c)).collect();
-    at.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let x = |ms: f64| m.x_of(ms).round();
-    let colour = |v: i32| crate::timeline::overview_colour(v);
-    assert_eq!(
-        at,
-        vec![(x(1000.0), 0, colour(30)), (x(3000.0), 1, colour(60)), (x(5000.0), 2, colour(90)), (x(7000.0), 0, colour(60)), (x(7000.0), 2, colour(60))]
-    );
-    // Nothing to show, or no length: no mesh.
-    assert_eq!(row_mesh(&row_marks(&[], &DiffSounds::default(), None), INSIDE, &m, &look(1.0, 2.5), None).1, 0);
-    assert!(row_mesh(&marks, INSIDE, &mapping(1.0, 0.0), &look(1.0, 2.5), None).0.is_empty());
-}
-
-/// Each diamond: 4 corners in its color, then the same corners 1.4 px further out, transparent.
-#[test]
-fn a_diamond_has_a_soft_rim() {
-    for ppp in [1.0, 1.5, 2.0] {
-        let (mesh, _) = row_mesh(&marks(&[hit(5000.0, 90, 1)]), INSIDE, &mapping(1.0, 10_000.0), &look(ppp, 4.0), None);
-        let v = &mesh.vertices[4..];
-        assert_eq!(v.len(), 8);
-        let (inner, outer) = (&v[..4], &v[4..]);
-        assert!(inner.iter().all(|v| v.color == crate::timeline::overview_colour(90)) && outer.iter().all(|v| v.color == Color32::TRANSPARENT));
-        for (a, b) in inner.iter().zip(outer) {
-            assert!((a.pos.distance(b.pos) * ppp - 2.0 * RIM_PX).abs() < 1e-3, "{ppp}: {a:?} {b:?}");
-        }
-        assert_eq!(inner[0].pos.x, inner[2].pos.x, "the tips sit on the hit's time");
-    }
-}
-
-/// Only lane rows with hits show, and each gets the full share of the region's height.
-#[test]
-fn only_lanes_with_hits_show_and_fill_the_region() {
-    // 14 lanes on the 10-row spread, but only slots 0 and 13 sound: rows 0 and 9.
-    let marks = marks(&[hit(1000.0, 80, 1), hit(2000.0, 80, 1 << 13)]);
-    assert_eq!(marks.rows, vec![0, 9]);
-    let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), None);
-    let guides: Vec<f32> = of_color(&mesh, GUIDE).iter().map(|r| r.top()).collect();
-    assert_eq!(guides, vec![(INSIDE.top() + 10.0).floor(), (INSIDE.top() + 30.0).floor()]);
-}
-
 /// The mapset view groups the editor's individual lanes into ten rows, in the same order.
 #[test]
 fn lane_rows_match_the_editor_overview_dots() {
@@ -126,7 +71,7 @@ fn lane_rows_match_the_editor_overview_dots() {
 }
 
 #[test]
-fn hits_closer_than_a_diamond_are_one_in_the_loudest_color() {
+fn marks_that_share_a_place_show_the_loudest_and_stay_while_scrolling() {
     let loud = crate::timeline::overview_colour(90);
     let m = mapping(1.0, 10_000.0);
     for hits in [[hit(5000.0, 90, 1), hit(5010.0, 20, 1)], [hit(5000.0, 20, 1), hit(5010.0, 90, 1)]] {
@@ -138,11 +83,8 @@ fn hits_closer_than_a_diamond_are_one_in_the_loudest_color() {
     let (mesh, drawn) = row_mesh(&marks(&[hit(5000.0, 90, 1), hit(5010.0, 20, 1)]), INSIDE, &mapping(8.0, 10_000.0), &look(1.0, 4.0), None);
     assert_eq!(drawn, 2);
     assert_eq!(diamonds(&mesh).last().unwrap().1, loud);
-}
 
-/// Scrolling moves the marks; it never changes which hits share one.
-#[test]
-fn scrolling_never_regroups_the_marks() {
+    // Scrolling moves the marks; it never changes which hits share one.
     let hits: Vec<OverviewHit> = (0..4000).map(|i| hit(f64::from(i) * 61.0, 60, 1)).collect();
     let marks = marks(&hits);
     let duration = 244_000.0;
@@ -158,35 +100,6 @@ fn scrolling_never_regroups_the_marks() {
     let both = |t: &&i64| **t > 52_000 && **t < 105_000;
     let (a, b): (Vec<&i64>, Vec<&i64>) = (a.iter().filter(both).collect(), b.iter().filter(both).collect());
     assert!(a.len() > 100 && a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| (**a - **b).abs() <= 1), "{} {}", a.len(), b.len());
-}
-
-/// Every centre and guide line lands on a physical pixel at a fractional scale.
-#[test]
-fn marks_snap_to_physical_pixels() {
-    let hits: Vec<OverviewHit> = (0..50).map(|i| hit(37.3 * f64::from(i) + 11.1, 60, 1 << (i % 3))).collect();
-    for (ppp, zoom) in [(1.25, 1.0), (1.5, 3.3), (2.0, 8.0)] {
-        let (mesh, _) = row_mesh(&marks(&hits), INSIDE, &mapping(zoom, 2000.0), &look(ppp, 2.5), None);
-        assert!(!diamonds(&mesh).is_empty());
-        let centres = diamonds(&mesh).into_iter().flat_map(|(r, _)| [r.center().x, r.center().y]);
-        let guides = of_color(&mesh, GUIDE).into_iter().flat_map(|r| [r.left(), r.right(), r.top(), r.bottom()]);
-        for c in centres.chain(guides).map(|c| c * ppp) {
-            assert!((c - c.round()).abs() < 1e-2, "{c} at {ppp}x scale");
-        }
-    }
-}
-
-#[test]
-fn plain_hits_after_the_last_hitsound_are_grey_dots() {
-    let hits = [hit(1000.0, 60, 0b01), hit(2000.0, 60, 0b11), hit(3000.0, 60, 0b01), hit(6000.0, 60, 0b01)];
-    let sounds = DiffSounds { hitsounds: 1, last_hitsound_ms: Some(2000.0), ..DiffSounds::default() };
-    let marks = row_marks(&hits, &sounds, None);
-    assert_eq!(marks.dots, vec![3000.0, 6000.0]);
-    assert_eq!(marks.lanes, vec![vec![(1000.0, 60), (2000.0, 60)], vec![(2000.0, 60)]]);
-    let (mesh, drawn) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), None);
-    assert_eq!((drawn, of_color(&mesh, GREY).len()), (5, 2));
-    let none = row_marks(&hits, &DiffSounds::default(), None);
-    assert_eq!((none.lanes.len(), none.dots.len()), (0, 4), "no hitsounds: only dots");
-    assert_eq!(row_mesh(&none, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), None).1, 4);
 }
 
 fn finding(ms: f64, kind: FindingKind, add: &[SampleIdentity], remove: &[SampleIdentity]) -> Finding {
@@ -228,26 +141,56 @@ fn missing_and_different_hits_sit_on_their_sounds_lane() {
 }
 
 #[test]
-fn a_row_of_several_sounds_says_how_many_more() {
-    let lanes: Vec<SampleIdentity> = (1..=20).map(|i| lane(SampleSet::Drum, Hitsound::Clap, i)).collect();
-    let hits: Vec<OverviewHit> = (0..20u64).map(|i| hit(i as f64 * 100.0, 60, 1 << i)).collect();
-    let sounds = DiffSounds { lanes: lanes.clone(), hitsounds: 20, last_hitsound_ms: Some(1900.0) };
-    let marks = row_marks(&hits, &sounds, None);
-    assert_eq!(marks.names.len(), MAX_LANE_ROWS);
-    assert!(marks.names[0].starts_with(&dawsu_application::lane_name(&lanes[0])) && marks.names[0].contains(" +"), "{:?}", marks.names);
-}
+fn a_row_shows_every_hit_on_its_lane_with_its_volume() {
+    // A volume curve.
+    {
+        let curve = VolumeEnvelope::new(vec![
+            VolumePoint { time_ms: 2000, volume: 20, curve: CurveKind::Linear },
+            VolumePoint { time_ms: 4000, volume: 100, curve: CurveKind::Linear },
+        ]);
+        let marks = marks(&[hit(1000.0, 60, 1), hit(2000.0, 60, 1), hit(4000.0, 60, 1), hit(5000.0, 60, 1)]);
+        let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), Some(&curve));
+        let mut colors: Vec<(f32, Color32)> = diamonds(&mesh).iter().map(|(r, c)| (r.center().x, *c)).collect();
+        colors.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(colors.iter().map(|c| c.1).collect::<Vec<_>>(), [60, 20, 100, 60].map(crate::timeline::overview_colour));
+    }
 
-#[test]
-fn a_curve_gives_the_hits_inside_it_their_color() {
-    let curve = VolumeEnvelope::new(vec![
-        VolumePoint { time_ms: 2000, volume: 20, curve: CurveKind::Linear },
-        VolumePoint { time_ms: 4000, volume: 100, curve: CurveKind::Linear },
-    ]);
-    let marks = marks(&[hit(1000.0, 60, 1), hit(2000.0, 60, 1), hit(4000.0, 60, 1), hit(5000.0, 60, 1)]);
-    let (mesh, _) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), Some(&curve));
-    let mut colors: Vec<(f32, Color32)> = diamonds(&mesh).iter().map(|(r, c)| (r.center().x, *c)).collect();
-    colors.sort_by(|a, b| a.0.total_cmp(&b.0));
-    assert_eq!(colors.iter().map(|c| c.1).collect::<Vec<_>>(), [60, 20, 100, 60].map(crate::timeline::overview_colour));
+    // Lanes 0, 1 and 2, one hit each; a fourth hit sounds lanes 0 and 2 together.
+    let hits = [hit(1000.0, 30, 0b001), hit(3000.0, 60, 0b010), hit(5000.0, 90, 0b100), hit(7000.0, 60, 0b101)];
+    let marks = marks(&hits);
+    assert_eq!(marks.rows, vec![0, 1, 2]);
+    let m = mapping(1.0, 10_000.0);
+    let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, &look(1.0, 2.5), None);
+    assert_eq!(drawn, 5);
+    // Three guide lines, one per lane, 1 px tall, across the whole song.
+    let guides = of_color(&mesh, GUIDE);
+    assert_eq!(guides.len(), 3);
+    assert!(guides.iter().all(|g| g.height() == 1.0 && g.left() == INSIDE.left() && g.right() == INSIDE.right()));
+    let band = INSIDE.height() / 3.0;
+    let mut at: Vec<(f32, usize, Color32)> =
+        diamonds(&mesh).iter().map(|(r, c)| (r.center().x, ((r.center().y - INSIDE.top()) / band).floor() as usize, *c)).collect();
+    at.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let x = |ms: f64| m.x_of(ms).round();
+    let colour = |v: i32| crate::timeline::overview_colour(v);
+    assert_eq!(
+        at,
+        vec![(x(1000.0), 0, colour(30)), (x(3000.0), 1, colour(60)), (x(5000.0), 2, colour(90)), (x(7000.0), 0, colour(60)), (x(7000.0), 2, colour(60))]
+    );
+    // Nothing to show, or no length: no mesh.
+    assert_eq!(row_mesh(&row_marks(&[], &DiffSounds::default(), None), INSIDE, &m, &look(1.0, 2.5), None).1, 0);
+    assert!(row_mesh(&marks, INSIDE, &mapping(1.0, 0.0), &look(1.0, 2.5), None).0.is_empty());
+
+    // After the last hitsound there are only dots.
+    let hits = [hit(1000.0, 60, 0b01), hit(2000.0, 60, 0b11), hit(3000.0, 60, 0b01), hit(6000.0, 60, 0b01)];
+    let sounds = DiffSounds { hitsounds: 1, last_hitsound_ms: Some(2000.0), ..DiffSounds::default() };
+    let marks = row_marks(&hits, &sounds, None);
+    assert_eq!(marks.dots, vec![3000.0, 6000.0]);
+    assert_eq!(marks.lanes, vec![vec![(1000.0, 60), (2000.0, 60)], vec![(2000.0, 60)]]);
+    let (mesh, drawn) = row_mesh(&marks, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), None);
+    assert_eq!((drawn, of_color(&mesh, GREY).len()), (5, 2));
+    let none = row_marks(&hits, &DiffSounds::default(), None);
+    assert_eq!((none.lanes.len(), none.dots.len()), (0, 4), "no hitsounds: only dots");
+    assert_eq!(row_mesh(&none, INSIDE, &mapping(1.0, 10_000.0), &look(1.0, 2.5), None).1, 4);
 }
 
 /// Only the visible part of the song draws, and a dense row stays small: 6 rows x 2000 hits.

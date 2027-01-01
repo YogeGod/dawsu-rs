@@ -1,6 +1,5 @@
 //! Media on a sound that is in the map but not saved yet: what you hear, what Show lane shows and what
-//! Assign puts on a lane are the same sound. And after Add lane › Browse supplied sounds, Add is the
-//! bright button.
+//! Assign puts on a lane are the same sound. And what Add lane › Browse supplied sounds adds.
 
 use super::sample_browser::pack_library;
 use super::*;
@@ -88,6 +87,16 @@ fn an_unsaved_sample_is_the_same_one_for_preview_show_lane_and_assign() {
     activate(&mut h, &file("Tom.wav"));
     media_click(&mut h, "Kick.wav");
     assert!((heard_ms(h.state(), "Kick.wav") - 200.0).abs() < 1.0);
+
+    // The picked row still has an older sound: the preview takes the one of the lane.
+    let n = h.state_mut();
+    let row = row_of(n, &file("Tom.wav"));
+    n.app.request_media_preview_lane("Kick.wav".into(), "Kick.wav".into(), row, None, false);
+    assert!((heard_ms(n, "Kick.wav") - 90.0).abs() < 1.0, "an older sound than the lane has");
+    crate::browser::actions::sync_primary(&mut n.app, &mut n.browser, map.parent(), true);
+    assert!((heard_ms(n, "Kick.wav") - 200.0).abs() < 1.0, "the sound the lane has");
+    assert!(n.app.media_preview_playback().is_none(), "it does not start by itself");
+
     media_click(&mut h, "Show lane");
     wait_imports(&mut h);
     assert_eq!(h.state().app.error(), None);
@@ -159,58 +168,6 @@ fn several_unsaved_and_saved_samples_show_their_lanes_in_one_step() {
     assert!(hidden(h.state(), "Kick.wav") && hidden(h.state(), "Tom.wav"), "one Undo");
 }
 
-/// The fill of the Media button `label`.
-fn fill(h: &Harness<'_, Native>, label: &str) -> egui::Color32 {
-    let rect = h.query_all_by_label_contains(label).find(|n| n.accesskit_node().role() == Role::Button).expect(label).rect();
-    let same = |r: egui::Rect| (r.min - rect.min).length() < 1.0 && (r.max - rect.max).length() < 1.0;
-    let found = h.output().shapes.iter().find_map(|c| match &c.shape {
-        egui::Shape::Rect(r) if same(r.rect) => Some(r.fill),
-        _ => None,
-    });
-    found.unwrap_or_else(|| panic!("{label} has no face"))
-}
-
-#[test]
-fn add_is_the_bright_button_only_after_add_lane_opened_the_supplied_sounds() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("smoke-add-first");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let lib = pack_library(&scratch);
-    let mut h = build_harness(&scratch);
-    open_copied_map(&mut h, source);
-    h.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib);
-        p.sample_browser_hint_seen = true;
-    });
-    h.run_steps(2);
-    let n = h.state_mut();
-    n.add_lane.open(&mut n.app);
-    h.run_steps(3);
-    h.get_by_label("Browse supplied sounds").click();
-    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
-    h.run_steps(5);
-    media_click(&mut h, "kick_punchy_02.wav");
-    h.hover_at(egui::pos2(2.0, 2.0));
-    h.run_steps(2);
-    let accent = theme::palette().accent;
-    assert_eq!(fill(&h, "Add kick_punchy_02.wav"), accent);
-    assert_ne!(fill(&h, "Assign to "), accent, "the lane's own sound is not the first thing to replace");
-
-    // The next sound of the same visit, and then Media by itself: Assign is the bright one again.
-    media_click(&mut h, "hat_closed.wav");
-    assert_eq!(fill(&h, "Add hat_closed.wav"), accent);
-    h.state_mut().browser.switch_location(MediaLocation::Mapset);
-    h.run_steps(3);
-    h.state_mut().browser.switch_location(MediaLocation::HitsoundLibrary);
-    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
-    h.run_steps(3);
-    media_click(&mut h, "kick_punchy_02.wav");
-    h.hover_at(egui::pos2(2.0, 2.0));
-    h.run_steps(2);
-    assert_eq!(fill(&h, "Assign to "), accent);
-    assert_ne!(fill(&h, "Add kick_punchy_02.wav"), accent);
-}
-
 #[test]
 fn filtering_add_lane_keeps_the_library_and_file_buttons_in_place() {
     let scratch = Scratch::new("add-lane-filter-height");
@@ -237,38 +194,10 @@ fn filtering_add_lane_keeps_the_library_and_file_buttons_in_place() {
 }
 
 #[test]
-fn delivered_enter_goes_to_the_focused_sample_even_before_window_activation() {
-    let scratch = Scratch::new("add-lane-delivered-enter");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let lib = pack_library(&scratch);
-    let mut h = build_harness(&scratch);
-    open_copied_map(&mut h, source);
-    h.state_mut().app.update_preferences(|p| {
-        p.hitsound_library = Some(lib);
-        p.sample_browser_hint_seen = true;
-    });
-    let n = h.state_mut();
-    n.add_lane.open(&mut n.app);
-    h.run_steps(4);
-    h.get_by_label("Browse supplied sounds").click();
-    step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
-    h.run_steps(30);
-    h.input_mut().focused = false;
-    let at = h.get_by_label("kick_punchy_02.wav").rect().center();
-    super::click_at(&mut h, at, 1);
-    h.run_steps(3);
-    let has_kick = |h: &Harness<'_, Native>| h.state().app.document().unwrap().composer.hitsounds().lane(&file("kick_punchy_02.wav")).is_some();
-    assert!(!has_kick(&h));
-    h.key_press(egui::Key::Enter);
-    h.run_steps(3);
-    wait_imports(&mut h);
-    assert!(has_kick(&h), "an Enter event delivered to the focused sample adds the same lane as its Add button");
-}
-
-#[test]
-fn activating_a_supplied_sound_from_add_lane_keeps_the_existing_hits() {
-    for clicks in [1, 2] {
-        let scratch = Scratch::new(&format!("add-supplied-{clicks}"));
+fn enter_or_a_double_click_adds_a_supplied_sound_and_keeps_the_existing_hits() {
+    // An Enter that arrives before the window counts as active adds the sound, too.
+    for (clicks, active) in [(1, true), (2, true), (1, false)] {
+        let scratch = Scratch::new(&format!("add-supplied-{clicks}-{active}"));
         let (source, _) = copy_synthetic_multi_diff(&scratch);
         let lib = pack_library(&scratch);
         let mut h = build_harness(&scratch);
@@ -286,8 +215,14 @@ fn activating_a_supplied_sound_from_add_lane_keeps_the_existing_hits() {
         step_until(&mut h, Duration::from_secs(10), |n| n.browser.cached_row_count() == 11);
         // Let the click that opened the library age out of egui's multi-click interval.
         h.run_steps(30);
+        h.input_mut().focused = active;
         let at = h.get_by_label("kick_punchy_02.wav").rect().center();
         super::click_at(&mut h, at, clicks);
+        if !active {
+            h.run_steps(3);
+            let hits = h.state().app.document().unwrap().composer.hitsounds();
+            assert!(hits.lane(&file("kick_punchy_02.wav")).is_none(), "a click alone adds nothing");
+        }
         if clicks == 1 {
             h.key_press(egui::Key::Enter);
         }
@@ -296,7 +231,7 @@ fn activating_a_supplied_sound_from_add_lane_keeps_the_existing_hits() {
         let hits = h.state().app.document().unwrap().composer.hitsounds();
         assert_eq!(hits.lane_slots().count(), before.lane_slots().count(), "Add must not replace the active lane");
         assert_eq!(hits.moments(), before.moments());
-        assert!(hits.lane(&file("kick_punchy_02.wav")).is_some(), "{clicks} click(s) should add the selected sample");
+        assert!(hits.lane(&file("kick_punchy_02.wav")).is_some(), "{clicks} click(s) should add the selected sample, window active: {active}");
     }
 }
 
@@ -330,19 +265,4 @@ fn a_drop_and_a_waiting_assign_of_an_unsaved_sample_keep_to_their_lane() {
     assert!(h.state().app.error().is_some_and(|e| e.contains("Active lane changed")), "{:?}", h.state().app.error());
     let hits = h.state().app.document().unwrap().composer.hitsounds();
     assert_eq!(hits.lane_slots().count(), 0, "no lane got another sound");
-}
-
-#[test]
-fn a_picked_row_whose_sound_changed_previews_the_new_one() {
-    let scratch = Scratch::new("smoke-unsaved-refresh");
-    let (mut h, map) = opened(&scratch);
-    media_click(&mut h, "Kick.wav");
-    assert!((heard_ms(h.state(), "Kick.wav") - 200.0).abs() < 1.0);
-    let n = h.state_mut();
-    let row = row_of(n, &file("Tom.wav"));
-    n.app.request_media_preview_lane("Kick.wav".into(), "Kick.wav".into(), row, None, false);
-    assert!((heard_ms(n, "Kick.wav") - 90.0).abs() < 1.0, "an older sound than the lane has");
-    crate::browser::actions::sync_primary(&mut n.app, &mut n.browser, map.parent(), true);
-    assert!((heard_ms(n, "Kick.wav") - 200.0).abs() < 1.0, "the sound the lane has");
-    assert!(n.app.media_preview_playback().is_none(), "it does not start by itself");
 }

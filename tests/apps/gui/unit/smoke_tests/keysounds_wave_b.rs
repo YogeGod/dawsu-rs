@@ -106,8 +106,8 @@ fn the_instrument_menu_offers_free_soundfonts_and_lists_free_plug_ins() {
 }
 
 #[test]
-fn shared_base_layer_bar_visible_in_keysounds_mode() {
-    let scratch = Scratch::new("keysounds-wave-b-base-bar");
+fn alt_k_piano_window_play_scale_fold_and_hover_shortcuts() {
+    let scratch = Scratch::new("keysounds-wave-b-alt-k-piano");
     let mut harness = open_editor_in_keysounds(&scratch);
 
     harness.get_by_label("Keysounds").click();
@@ -118,15 +118,7 @@ fn shared_base_layer_bar_visible_in_keysounds_mode() {
     assert!(harness.query_by_label("Capture").is_some(), "Shared Base `Capture` button must be visible in Keysounds mode");
     assert!(harness.query_by_label("Base Studio…").is_some(), "Shared Base `Base Studio…` button must be visible in Keysounds mode");
     assert!(harness.query_by_label("Hard").is_some(), "Current difficulty tab must be visible in Shared Base bar");
-}
 
-#[test]
-fn alt_k_piano_window_play_scale_fold_and_hover_shortcuts() {
-    let scratch = Scratch::new("keysounds-wave-b-alt-k-piano");
-    let mut harness = open_editor_in_keysounds(&scratch);
-
-    harness.get_by_label("Keysounds").click();
-    harness.run_steps(3);
     assert!(!harness.state().roll.typing.enabled);
     assert!(harness.query_by_label("Close piano").is_none());
 

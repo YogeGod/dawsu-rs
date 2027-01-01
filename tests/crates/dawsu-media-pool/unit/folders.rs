@@ -71,17 +71,15 @@ fn only_a_name_that_works_everywhere_is_taken() {
 }
 
 #[test]
-fn makes_one_empty_folder_also_inside_another() {
+fn a_new_folder_is_empty_and_never_takes_over_what_is_there() {
     let scratch = Scratch::new("media-folder-make");
     let (root, key) = library(&scratch);
     assert_eq!(create_media_folder(&root, &key, "", "Kicks"), Ok("Kicks".into()));
     assert_eq!(create_media_folder(&root, &key, "Kicks", "Deep one"), Ok("Kicks/Deep one".into()));
     assert!(root.join("Kicks/Deep one").is_dir());
     assert_eq!((count(&root), count(&root.join("Kicks")), count(&root.join("Kicks/Deep one"))), (1, 1, 0));
-}
 
-#[test]
-fn never_takes_over_what_is_there() {
+    // The name is taken.
     let scratch = Scratch::new("media-folder-taken");
     let (root, key) = library(&scratch);
     fs::create_dir_all(root.join("Kicks")).unwrap();
@@ -96,7 +94,7 @@ fn never_takes_over_what_is_there() {
 }
 
 #[test]
-fn stays_inside_the_chosen_folder() {
+fn a_new_folder_stays_inside_the_chosen_library() {
     let scratch = Scratch::new("media-folder-inside");
     let (root, key) = library(&scratch);
     let outside = scratch.path("outside");
@@ -109,10 +107,8 @@ fn stays_inside_the_chosen_folder() {
     }
     assert_eq!(count(&outside), 0);
     assert_eq!(count(&root), 2);
-}
 
-#[test]
-fn a_root_that_leads_somewhere_else_by_now_is_refused() {
+    // The library itself leads somewhere else by now.
     let scratch = Scratch::new("media-folder-root-moved");
     let (one, two, root) = (scratch.path("one"), scratch.path("two"), scratch.path("root"));
     fs::create_dir_all(&one).unwrap();

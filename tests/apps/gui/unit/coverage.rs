@@ -1,19 +1,15 @@
 use super::*;
 use serde_json::Value;
 
-/// R-UX-SHAREDBASE-SETS L5: the Coverage badge never reads like the Objects bar's issue count,
-/// and it does not repeat the "Coverage" title beside it (review R-S4 L3).
-#[test]
-fn the_coverage_badge_neither_repeats_its_title_nor_reads_like_the_issue_count() {
-    assert_eq!([badge_text(0), badge_text(1), badge_text(3)], ["All clear", "1 thing to check", "3 things to check"]);
-}
-
 fn id(issue: &Issue) -> String {
     format!("{}:{}", if issue.empty { "empty" } else { "orphaned" }, issue.index)
 }
 
 #[test]
 fn coverage_review_equals_the_recorded_js() {
+    use dawsu_application::set_merges::{SetMergeGroup, SetMergeInfo};
+    use dawsu_foundation::SampleSet;
+    use dawsu_hitsounding::MomentId;
     let cases: Value = serde_json::from_str(include_str!("cases/coverage.json")).unwrap();
     let ids = |v: &Value| -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() };
     for c in cases.as_array().unwrap() {
@@ -59,13 +55,8 @@ fn coverage_review_equals_the_recorded_js() {
             assert_eq!(active(&s.issues, at).as_ref().map(id), opt(&x[3]), "active {at}");
         }
     }
-}
 
-#[test]
-fn step_merge_time_steps_sorted_unique_timestamps_and_wraps() {
-    use dawsu_application::set_merges::{SetMergeGroup, SetMergeInfo};
-    use dawsu_foundation::SampleSet;
-    use dawsu_hitsounding::MomentId;
+    // Previous and next go through the merged sample sets the same way.
     let merges = vec![
         SetMergeInfo { moment: MomentId(1), time_ms: 2000.0, group: SetMergeGroup::Additions, winning_set: SampleSet::Soft, lanes: Vec::new() },
         SetMergeInfo { moment: MomentId(0), time_ms: 1000.0, group: SetMergeGroup::Normal, winning_set: SampleSet::Normal, lanes: Vec::new() },

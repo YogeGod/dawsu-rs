@@ -1,17 +1,6 @@
 use super::*;
 
 #[test]
-fn header_uses_the_source_capability_chosen_at_startup() {
-    let mut app = Application::headless();
-    assert!(!app.live_sync_view().direct_reader_available);
-    let prefs = Preferences { live_sync_enabled: false, ..Default::default() };
-    app.plugins.live_sync = LiveSyncHandle::from_preferences(&prefs, true);
-    assert_eq!(app.live_sync_view().direct_reader_available, cfg!(windows));
-    app.plugins.live_sync.direct_signatures_missing = true;
-    assert!(!app.live_sync_view().direct_reader_available);
-}
-
-#[test]
 fn visual_follow_holds_the_local_drag_through_stale_ticks_and_resumes_on_landing() {
     let mut app = Application::headless();
     app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;

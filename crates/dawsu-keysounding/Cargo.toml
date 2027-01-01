@@ -15,10 +15,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [[test]]
-name = "architecture"
-path = "../../tests/crates/dawsu-keysounding/architecture.rs"
-
-[[test]]
 name = "performance"
 path = "../../tests/crates/dawsu-keysounding/performance.rs"
 

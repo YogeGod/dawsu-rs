@@ -223,7 +223,3 @@ pub(super) fn paint(
         spans,
     );
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/timeline/song_row.rs"]
-mod tests;

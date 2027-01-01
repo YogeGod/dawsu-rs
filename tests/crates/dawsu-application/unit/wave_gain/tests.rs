@@ -49,10 +49,8 @@ fn the_vertical_zoom_is_saved_per_map_and_comes_back_on_reopen() {
     reopened.set_wave_gain(3.0);
     open(&mut reopened, a);
     assert_eq!(reopened.wave_gain(), 0.5, "the map's saved zoom comes back");
-}
 
-#[test]
-fn the_default_zoom_is_not_written_and_older_projects_read_as_1x() {
+    // 1x is not written, and a project from before the zoom reads as 1x.
     assert_eq!(saved(1.0), None);
     assert_eq!(saved(2.0), Some(2.0));
     assert_eq!(saved(20.0), Some(MAX));

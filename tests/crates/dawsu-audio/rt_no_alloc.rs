@@ -186,7 +186,15 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
 }
 
 #[test]
-fn reversed_cycle_skip_performs_zero_rust_allocations() {
+fn skipping_a_part_again_and_again_never_allocates_while_it_plays() {
+    // The counter counts, so a zero means something.
+    let guard = AllocCountGuard::start();
+    let boxed = std::hint::black_box(Box::new([1_u64; 8]));
+    drop(boxed);
+    let (allocs, deallocs) = guard.finish();
+    assert!(allocs >= 1, "expected Box::new to record an allocation, got {allocs}");
+    assert!(deallocs >= 1, "expected drop(Box) to record a deallocation, got {deallocs}");
+
     let sample_rate = 48_000;
     let channels = 2;
     let song = sine_clip(sample_rate, sample_rate as usize * 8, channels, 440.0);
@@ -301,16 +309,6 @@ fn audio_callback_with_fx_graph_and_dynamic_pdc_performs_zero_rust_allocations()
     assert_eq!(harness.pdc_latency_samples(), 256);
     assert_eq!(allocs, 0, "expected 0 allocs with MixerFxGraph + kLatencyChanged, got {allocs}");
     assert_eq!(deallocs, 0, "expected 0 deallocs with MixerFxGraph + kLatencyChanged, got {deallocs}");
-}
-
-#[test]
-fn counting_allocator_catches_alloc_and_dealloc_on_current_thread() {
-    let guard = AllocCountGuard::start();
-    let boxed = std::hint::black_box(Box::new([1_u64; 8]));
-    drop(boxed);
-    let (allocs, deallocs) = guard.finish();
-    assert!(allocs >= 1, "expected Box::new to record an allocation, got {allocs}");
-    assert!(deallocs >= 1, "expected drop(Box) to record a deallocation, got {deallocs}");
 }
 
 #[test]

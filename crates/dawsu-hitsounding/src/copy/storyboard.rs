@@ -65,7 +65,3 @@ fn number(v: f64) -> String {
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" { "0".into() } else { text.to_string() }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/crates/dawsu-hitsounding/unit/copy/storyboard.rs"]
-mod tests;

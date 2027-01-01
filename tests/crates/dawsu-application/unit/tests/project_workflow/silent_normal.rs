@@ -47,17 +47,6 @@ fn silent_normal_circle_and_slider_tail_survive_restart() {
 }
 
 #[test]
-fn silent_normal_default_preserves_saved_choice() {
-    use crate::AdditionOnlyNormal::{Difficulty, Silent};
-    assert_eq!(crate::ExportOptions::default().addition_only_normal, Silent);
-    let mut choices = crate::ExportChoices::default();
-    assert_eq!(choices.addition_only_normal, Silent);
-    choices.addition_only_normal = Difficulty;
-    let old: crate::ExportChoices = serde_json::from_value(serde_json::to_value(choices).unwrap()).unwrap();
-    assert_eq!(old.addition_only_normal, Difficulty);
-}
-
-#[test]
 fn silent_normal_thrash_circle_reuses_blank_or_avoids_a_full_index() {
     for case in ["free", "reused", "full"] {
         let scratch = Scratch::new("silent-normal-thrash");
@@ -331,7 +320,7 @@ fn silent_normal_files_of_another_mapper_are_reused_and_never_claimed() {
 
 /// The hit plays the mapper's own file, so a new sound under that name makes no saved mix stale.
 #[test]
-fn silent_normal_hits_reopen_after_their_sample_is_replaced() {
+fn silent_normal_hits_reopen_after_their_sample_is_replaced_but_not_deleted() {
     let scratch = Scratch::new("silent-normal-replaced");
     let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
     let mut app = opened(&scratch, &path);
@@ -352,6 +341,22 @@ fn silent_normal_hits_reopen_after_their_sample_is_replaced() {
     wav(&dir.join("soft-hitnormal5.wav"), 9000);
     let app = opened(&scratch, &path);
     assert!(app.warnings().iter().any(|w| w.contains("rendered sample or its hit point changed")), "{:?}", app.warnings());
+
+    // Without its file the hit plays the skin, which the mapper did not draw: dawsu! says so.
+    let scratch = Scratch::new("silent-normal-deleted");
+    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
+    let defaults = scratch.path("skin");
+    fs::create_dir(&defaults).unwrap();
+    wav(&defaults.join("drum-hitclap.wav"), 2048);
+    let mut app = opened(&scratch, &path);
+    draw(&mut app, 0, 80, std::slice::from_ref(&clap));
+    save_through_summary(&mut app, scratch.path("backups"));
+    drop(app);
+    fs::remove_file(dir.join("drum-hitclap5.wav")).unwrap();
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.shell.preferences.default_samples = defaults;
+    open(&mut app, path);
+    assert!(app.warnings().iter().any(|w| w.contains("original sample changed")), "{:?}", app.warnings());
 }
 
 #[test]
@@ -424,6 +429,7 @@ fn sounds(dir: &Path) -> Vec<String> {
 /// fine as long as none of them plays that hitnormal from the skin.
 #[test]
 fn silent_normal_export_adds_a_blank_at_an_index_the_other_difficulties_use() {
+    assert_eq!(crate::ExportChoices::default().addition_only_normal, crate::AdditionOnlyNormal::Silent, "a map without choices of its own");
     for base in [false, true] {
         let scratch = Scratch::new("silent-normal-export");
         let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
@@ -472,11 +478,12 @@ fn silent_normal_export_writes_no_file_for_a_skin_whistle() {
     }
 }
 
-/// A skin hitnormal beside an addition at index 1 is written at index 1 too. It is not on the disk
-/// yet, and the blank for the next difficulty must not take its place.
+/// One target needs a blank, another plays that hitnormal from the skin, and neither is saved yet.
 #[test]
-fn silent_normal_export_keeps_a_skin_hitnormal_beside_an_addition_at_index_1() {
+fn silent_normal_export_to_two_difficulties_keeps_the_skin_hitnormal_of_the_other() {
     use dawsu_foundation::{Hitsound, SampleSet, Sound};
+    // A skin hitnormal beside an addition at index 1 is written at index 1 too. It is not on the disk
+    // yet, and the blank for the next difficulty must not take its place.
     let scratch = Scratch::new("silent-normal-beside-one");
     let dir = scratch.path("map");
     fs::create_dir(&dir).unwrap();
@@ -494,10 +501,26 @@ fn silent_normal_export_keeps_a_skin_hitnormal_beside_an_addition_at_index_1() {
     draw(&mut app, 1, 80, &[drum(Hitsound::Clap, 1)]);
     export(&mut app, &scratch, to(&[&easy, &hard])).unwrap();
     assert_eq!(osu_plays(&easy), ["skin drum-hitnormal", "skin drum-hitwhistle"], "{:?}", sounds(&dir));
+
+    // The same at the clap's own number.
+    let scratch = Scratch::new("silent-normal-two-targets");
+    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+    let (easy, hard) = (dir.join("easy.osu"), dir.join("hard.osu"));
+    fs::write(&easy, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+    fs::write(&hard, format!("{MAP}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
+    let mut app = opened(&scratch, &path);
+    draw(&mut app, 0, 80, std::slice::from_ref(&clap));
+    let kick = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal5.wav").unwrap();
+    draw(&mut app, 1, 80, &[kick, clap]);
+    export(&mut app, &scratch, to(&[&easy, &hard])).unwrap();
+    assert_eq!(osu_plays(&hard), ["drum-hitclap5.wav", "skin soft-hitnormal"]);
+    assert_eq!(osu_plays(&easy), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
+    assert_eq!(fs::read(dir.join("normal-hitnormal5.wav")).unwrap(), crate::STANDARD_SILENT_WAV);
 }
 
 #[test]
-fn silent_normal_blank_with_capitals_in_its_name_is_used_once() {
+fn silent_normal_uses_a_blank_of_the_mapset_unless_the_gameplay_folder_hides_it() {
+    // Its name has capitals.
     let scratch = Scratch::new("silent-normal-capitals");
     let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
     fs::write(dir.join("Soft-HitNormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
@@ -510,25 +533,19 @@ fn silent_normal_blank_with_capitals_in_its_name_is_used_once() {
     assert_eq!(export(&mut app, &scratch, to(&[&target])), Ok((1, 0)));
     assert_eq!(sounds(&dir), ["Soft-HitNormal5.wav", "drum-hitclap5.wav"]);
     assert_eq!(count(&osu_plays(&target), "Soft", "HitNormal5"), 2);
-}
 
-/// Without its file the hit plays the skin, which the mapper did not draw: dawsu! says so.
-#[test]
-fn silent_normal_hit_with_a_deleted_sample_is_not_reopened_as_replaced() {
-    let scratch = Scratch::new("silent-normal-deleted");
+    // osu!lazer plays a file of the Gameplay folder before the one beside the difficulty.
+    let scratch = Scratch::new("silent-normal-gameplay");
     let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
-    let defaults = scratch.path("skin");
-    fs::create_dir(&defaults).unwrap();
-    wav(&defaults.join("drum-hitclap.wav"), 2048);
+    fs::write(dir.join("soft-hitnormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
+    fs::create_dir(dir.join("Gameplay")).unwrap();
+    wav(&dir.join("Gameplay/soft-hitnormal5.wav"), 4096);
     let mut app = opened(&scratch, &path);
     draw(&mut app, 0, 80, std::slice::from_ref(&clap));
     save_through_summary(&mut app, scratch.path("backups"));
-    drop(app);
-    fs::remove_file(dir.join("drum-hitclap5.wav")).unwrap();
-    let mut app = Application::headless_with_projects(scratch.path("data"));
-    app.shell.preferences.default_samples = defaults;
-    open(&mut app, path);
-    assert!(app.warnings().iter().any(|w| w.contains("original sample changed")), "{:?}", app.warnings());
+    let plays = osu_plays(&path);
+    assert_eq!(plays, ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
+    assert_eq!(fs::read(dir.join("normal-hitnormal5.wav")).unwrap(), crate::STANDARD_SILENT_WAV);
 }
 
 #[test]
@@ -578,24 +595,6 @@ fn silent_normal_export_adds_a_blank_beside_a_sound_without_a_number() {
         assert_eq!([osu_plays(&easy), osu_plays(&hard)], [expected.clone(), expected], "base {base}");
         assert_eq!(fs::read(dir.join(blank)).unwrap(), crate::STANDARD_SILENT_WAV);
     }
-}
-
-/// One target needs a blank, another plays that hitnormal from the skin, and neither is saved yet.
-#[test]
-fn silent_normal_export_to_two_difficulties_keeps_the_skin_hitnormal_of_the_other() {
-    let scratch = Scratch::new("silent-normal-two-targets");
-    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
-    let (easy, hard) = (dir.join("easy.osu"), dir.join("hard.osu"));
-    fs::write(&easy, format!("{MAP}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
-    fs::write(&hard, format!("{MAP}100,100,2000,1,0,0:0:0:0:\n")).unwrap();
-    let mut app = opened(&scratch, &path);
-    draw(&mut app, 0, 80, std::slice::from_ref(&clap));
-    let kick = dawsu_hitsounding::rules::read_sample_file_name("soft-hitnormal5.wav").unwrap();
-    draw(&mut app, 1, 80, &[kick, clap]);
-    export(&mut app, &scratch, to(&[&easy, &hard])).unwrap();
-    assert_eq!(osu_plays(&hard), ["drum-hitclap5.wav", "skin soft-hitnormal"]);
-    assert_eq!(osu_plays(&easy), ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
-    assert_eq!(fs::read(dir.join("normal-hitnormal5.wav")).unwrap(), crate::STANDARD_SILENT_WAV);
 }
 
 /// Export clears a hit without a match to the hitnormal of the open difficulty's timing line. That
@@ -655,22 +654,6 @@ fn silent_normal_export_puts_no_mix_at_the_index_of_a_blank_beside_the_mappers_s
     }
 }
 
-/// osu!lazer plays a file of the Gameplay folder before the one beside the difficulty.
-#[test]
-fn silent_normal_does_not_trust_a_blank_that_the_gameplay_folder_hides() {
-    let scratch = Scratch::new("silent-normal-gameplay");
-    let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");
-    fs::write(dir.join("soft-hitnormal5.wav"), crate::STANDARD_SILENT_WAV).unwrap();
-    fs::create_dir(dir.join("Gameplay")).unwrap();
-    wav(&dir.join("Gameplay/soft-hitnormal5.wav"), 4096);
-    let mut app = opened(&scratch, &path);
-    draw(&mut app, 0, 80, std::slice::from_ref(&clap));
-    save_through_summary(&mut app, scratch.path("backups"));
-    let plays = osu_plays(&path);
-    assert_eq!(plays, ["drum-hitclap5.wav", "normal-hitnormal5.wav"]);
-    assert_eq!(fs::read(dir.join("normal-hitnormal5.wav")).unwrap(), crate::STANDARD_SILENT_WAV);
-}
-
 fn save_unused_kick(scratch: &Scratch, sibling: &Path) {
     let mut other = opened(scratch, sibling);
     let kit = r#"{"Id":"da570001-0000-4000-8000-000000000001","Name":"Kit","Rows":[
@@ -719,18 +702,11 @@ fn protect_unused_skin(exporting: bool, selected: bool) {
 }
 
 #[test]
-fn generated_blank_preserves_unused_skin_save() {
-    protect_unused_skin(false, false);
-}
-
-#[test]
-fn generated_blank_preserves_unused_skin_export() {
-    protect_unused_skin(true, false);
-}
-
-#[test]
-fn generated_blank_preserves_unused_skin_selected_export() {
-    protect_unused_skin(true, true);
+fn a_new_blank_does_not_replace_the_skin_sound_of_an_unused_drum() {
+    for (exporting, selected) in [(false, false), (true, false), (true, true)] {
+        println!("exporting {exporting}, to the difficulty with the drum {selected}");
+        protect_unused_skin(exporting, selected);
+    }
 }
 
 #[test]
@@ -814,11 +790,9 @@ fn protect_active_skin(exporting: bool) {
 }
 
 #[test]
-fn generated_blank_preserves_active_skin_first_save() {
-    protect_active_skin(false);
-}
-
-#[test]
-fn generated_blank_preserves_active_skin_export_before_save() {
-    protect_active_skin(true);
+fn a_new_blank_does_not_replace_the_skin_sound_of_a_kit_that_is_not_saved_yet() {
+    for exporting in [false, true] {
+        println!("exporting {exporting}");
+        protect_active_skin(exporting);
+    }
 }

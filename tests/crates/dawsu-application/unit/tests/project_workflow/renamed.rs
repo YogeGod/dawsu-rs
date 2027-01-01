@@ -44,7 +44,7 @@ fn session(scratch: &Scratch, path: &Path) -> PathBuf {
 }
 
 #[test]
-fn layers_come_back_after_a_rename_that_also_changed_the_map() {
+fn layers_come_back_after_a_rename_while_the_difficulty_was_closed_or_open() {
     let scratch = Scratch::new("renamed-layers");
     let (path, expected) = saved(&scratch);
     let new = renamed(&path, "Hitsounds");
@@ -54,53 +54,8 @@ fn layers_come_back_after_a_rename_that_also_changed_the_map() {
     assert!(app.take_notices().iter().any(|note| note.body.starts_with("It was called [HS] before.")));
     assert_eq!(fs::read(&new).unwrap(), bytes);
     assert!(!session(&scratch, &path).exists() && session(&scratch, &new).exists());
-}
 
-#[test]
-fn the_sounds_of_a_renamed_difficulty_stay_when_another_one_is_saved_first() {
-    let scratch = Scratch::new("renamed-other-first");
-    let (path, expected) = saved(&scratch);
-    let sounds = |folder: &Path| {
-        let mut names: Vec<_> = fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).filter(|name| name.to_string_lossy().ends_with(".wav")).collect();
-        names.sort();
-        names
-    };
-    let before = sounds(path.parent().unwrap());
-    let new = renamed(&path, "Hitsounds");
-    let mut other = cold(&scratch, &path.with_file_name("test [Hard].osu"));
-    other.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 44));
-    save_through_summary(&mut other, scratch.path("data/backups"));
-    close(other);
-    assert!(before.iter().all(|name| sounds(path.parent().unwrap()).contains(name)));
-    assert_eq!(before_the_new_circle(&cold(&scratch, &new)), expected);
-}
-
-#[test]
-fn the_sounds_stay_when_the_rename_happens_while_another_one_is_open() {
-    let scratch = Scratch::new("renamed-while-other-open");
-    let (path, expected) = saved(&scratch);
-    let mut other = cold(&scratch, &path.with_file_name("test [Hard].osu"));
-    let new = renamed(&path, "Hitsounds");
-    let folder = path.parent().unwrap().canonicalize().unwrap();
-    assert_eq!(crate::project_file::moved::gone_difficulties(&scratch.path("data/projects"), &scratch.path("data"), &folder), [folder.join("test [HS].osu")]);
-    // A clean-up keeps what the work under the old name still uses.
-    let used = crate::sweep::project_texts(
-        Some(&scratch.path("data/projects")),
-        &scratch.path("data"),
-        &folder,
-        Some(&folder.join("test [Hard].osu")),
-        crate::sweep::HiddenRows::All,
-    )
-    .unwrap();
-    assert!(used.iter().any(|text| text.contains("standard|soft-hitclap20.wav")));
-    other.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 44));
-    save_through_summary(&mut other, scratch.path("data/backups"));
-    close(other);
-    assert_eq!(before_the_new_circle(&cold(&scratch, &new)), expected);
-}
-
-#[test]
-fn the_open_difficulty_opens_under_its_new_name_while_the_view_moves() {
+    // Renamed while it is open, and the view moves during the open.
     let scratch = Scratch::new("renamed-while-open");
     let (path, expected) = saved(&scratch);
     let mut app = cold(&scratch, &path);
@@ -113,6 +68,49 @@ fn the_open_difficulty_opens_under_its_new_name_while_the_view_moves() {
     assert!(!session(&scratch, &path).exists(), "the old name does not come back");
     let recent = &app.preferences().recent;
     assert!(recent.len() == 1 && recent[0].ends_with("test [Hitsounds].osu"), "{recent:?}");
+}
+
+#[test]
+fn the_sounds_of_a_renamed_difficulty_stay_when_another_one_is_saved() {
+    for renamed_first in [true, false] {
+        let scratch = Scratch::new("renamed-other-saved");
+        let (path, expected) = saved(&scratch);
+        let hard = path.with_file_name("test [Hard].osu");
+        let sounds = |folder: &Path| {
+            let mut names: Vec<_> =
+                fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).filter(|name| name.to_string_lossy().ends_with(".wav")).collect();
+            names.sort();
+            names
+        };
+        let before = sounds(path.parent().unwrap());
+        let (new, mut other) = if renamed_first {
+            let new = renamed(&path, "Hitsounds");
+            (new, cold(&scratch, &hard))
+        } else {
+            let other = cold(&scratch, &hard);
+            (renamed(&path, "Hitsounds"), other)
+        };
+        if !renamed_first {
+            let folder = path.parent().unwrap().canonicalize().unwrap();
+            let gone = crate::project_file::moved::gone_difficulties(&scratch.path("data/projects"), &scratch.path("data"), &folder);
+            assert_eq!(gone, [folder.join("test [HS].osu")]);
+            // A clean-up keeps what the work under the old name still uses.
+            let used = crate::sweep::project_texts(
+                Some(&scratch.path("data/projects")),
+                &scratch.path("data"),
+                &folder,
+                Some(&folder.join("test [Hard].osu")),
+                crate::sweep::HiddenRows::All,
+            )
+            .unwrap();
+            assert!(used.iter().any(|text| text.contains("standard|soft-hitclap20.wav")));
+        }
+        other.doc_session.document.as_mut().unwrap().composer.apply("Louder", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 44));
+        save_through_summary(&mut other, scratch.path("data/backups"));
+        close(other);
+        assert!(before.iter().all(|name| sounds(path.parent().unwrap()).contains(name)), "renamed first {renamed_first}");
+        assert_eq!(before_the_new_circle(&cold(&scratch, &new)), expected, "renamed first {renamed_first}");
+    }
 }
 
 /// One object proves nothing, so dawsu! asks.
@@ -131,7 +129,7 @@ fn unsure(scratch: &Scratch) -> (PathBuf, PathBuf) {
 }
 
 #[test]
-fn yes_brings_the_work_along() {
+fn the_work_of_a_renamed_difficulty_goes_where_the_mapper_answers() {
     let scratch = Scratch::new("renamed-yes");
     let (old, new) = unsure(&scratch);
     let mut app = cold(&scratch, &new);
@@ -141,10 +139,8 @@ fn yes_brings_the_work_along() {
     wait(&mut app);
     assert_eq!((app.document().is_some(), app.song_offset(), app.moved_question()), (true, -77., None));
     assert!(!session(&scratch, &old).exists());
-}
 
-#[test]
-fn start_new_leaves_the_old_work_and_does_not_ask_again() {
+    // Start new leaves the old work and does not ask again.
     let scratch = Scratch::new("renamed-new");
     let (old, new) = unsure(&scratch);
     let mut app = cold(&scratch, &new);
@@ -156,10 +152,8 @@ fn start_new_leaves_the_old_work_and_does_not_ask_again() {
     drop(app);
     let again = cold(&scratch, &new);
     assert!(again.document().is_some() && again.moved_question().is_none());
-}
 
-#[test]
-fn cancel_keeps_the_open_difficulty() {
+    // Cancel keeps the open difficulty.
     let scratch = Scratch::new("renamed-cancel");
     let (old, new) = unsure(&scratch);
     let other = scratch.path("other.osu");

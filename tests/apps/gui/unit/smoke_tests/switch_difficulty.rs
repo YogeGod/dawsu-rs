@@ -70,7 +70,7 @@ fn stays(harness: &Harness<'_, Native>, ms: f64, start_ms: f64) {
 }
 
 #[test]
-fn the_strip_goes_there_and_back_at_the_same_passage_with_follow_on_and_off() {
+fn the_strip_goes_there_and_back_at_the_same_passage_also_while_the_timeline_follows() {
     for follow in [false, true] {
         let scratch = Scratch::new("switch-strip");
         for (ms, start, other) in [(30_000.0, VIEW.0, "Takenite"), (60_000.0, 58_000.0, "Aleph-1")] {
@@ -82,21 +82,30 @@ fn the_strip_goes_there_and_back_at_the_same_passage_with_follow_on_and_off() {
             }
         }
     }
+
+    let scratch = Scratch::new("switch-following");
+    let mut harness = at(&scratch, 30_000.0, VIEW.0, true);
+    harness.state_mut().app.update_preferences(|p| p.return_on_stop = true);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
+    harness.state_mut().app.advance_simulated_playback_for_tests(20_000.0);
+    harness.run_steps(2);
+    let start = harness.state().view.start_ms;
+    assert!(start > 40_000.0, "the timeline followed the song to {start}");
+    click_tab(&mut harness, "Takenite");
+    settled(&mut harness, "Takenite");
+    stays(&harness, 50_000.0, start);
 }
 
 #[test]
-fn the_difficulty_menu_stays_at_the_passage() {
-    let scratch = Scratch::new("switch-menu");
+fn the_difficulty_menu_and_the_difficulty_panel_stay_at_the_passage() {
+    let scratch = Scratch::new("switch-panel");
     let mut harness = at(&scratch, 30_000.0, VIEW.0, true);
     click_submenu_item(&mut harness, "Map", "Difficulty", "[Takenite]");
     settled(&mut harness, "Takenite");
     stays(&harness, 30_000.0, VIEW.0);
-}
+    click_tab(&mut harness, "HS");
+    settled(&mut harness, "HS");
 
-#[test]
-fn the_difficulty_panel_stays_at_the_passage() {
-    let scratch = Scratch::new("switch-panel");
-    let mut harness = at(&scratch, 30_000.0, VIEW.0, true);
     harness.state_mut().app.update_preferences(|p| {
         p.show_browser = true;
         p.right_zone_tab = "difficulty".into();
@@ -112,21 +121,6 @@ fn the_difficulty_panel_stays_at_the_passage() {
     assert!(harness.state().app.is_busy() || is_open(harness.state(), "Takenite"), "the click opened nothing: {rows:?} in {zone:?}");
     settled(&mut harness, "Takenite");
     stays(&harness, 30_000.0, VIEW.0);
-}
-
-#[test]
-fn a_switch_while_the_timeline_follows_the_song_takes_the_view_on_screen() {
-    let scratch = Scratch::new("switch-following");
-    let mut harness = at(&scratch, 30_000.0, VIEW.0, true);
-    harness.state_mut().app.update_preferences(|p| p.return_on_stop = true);
-    harness.state_mut().app.set_simulated_playing_for_tests(Some(true));
-    harness.state_mut().app.advance_simulated_playback_for_tests(20_000.0);
-    harness.run_steps(2);
-    let start = harness.state().view.start_ms;
-    assert!(start > 40_000.0, "the timeline followed the song to {start}");
-    click_tab(&mut harness, "Takenite");
-    settled(&mut harness, "Takenite");
-    stays(&harness, 50_000.0, start);
 }
 
 #[test]
@@ -172,7 +166,7 @@ fn clipboard(harness: &mut Harness<'_, Native>, event: egui::Event) {
 }
 
 #[test]
-fn copied_hits_paste_at_their_song_times_in_another_difficulty_by_key_and_by_menu() {
+fn copied_hits_paste_at_their_song_times_in_another_difficulty_and_a_notice_counts_them() {
     let scratch = Scratch::new("switch-paste");
     let map = mapset(&scratch);
     // Only [HS] has a hitnormal and a clap at 4000 ms. Both have the hit at 1000 ms.
@@ -187,35 +181,25 @@ fn copied_hits_paste_at_their_song_times_in_another_difficulty_by_key_and_by_men
     settled(&mut harness, "Takenite");
     let before = hits(harness.state());
 
+    let grid = harness.state().view.drop_geom.timeline.center();
+    harness.event(egui::Event::PointerMoved(grid));
+    harness.run_steps(2);
     clipboard(&mut harness, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
     let after = hits(harness.state());
     assert_eq!((before.len(), &after), (1, &copied));
     assert_eq!(harness.state().app.status(), "Pasted 2 hits · 1 already there (kept)");
+    harness.run_steps(3);
+    super::project_file::shoot(&mut harness, "partial-paste");
+    assert!(harness.query_by_label("Pasted 2 hits · 1 already there (kept)").is_some(), "no notification for a partial paste");
     stays(&harness, 30_000.0, VIEW.0);
     click_menu_item(&mut harness, "Edit", "Undo");
     assert_eq!(hits(harness.state()), before);
     click_menu_item(&mut harness, "Edit", "Paste");
     assert_eq!(hits(harness.state()), after);
-}
-
-#[test]
-fn sibling_paste_shows_partial_and_empty_results_over_the_timeline() {
-    let scratch = Scratch::new("switch-paste-notice");
-    let map = mapset(&scratch);
-    let text = fs::read_to_string(&map).unwrap() + "256,192,4000,1,8,2:2:0:35:\n";
-    fs::write(&map, text).unwrap();
-    let mut harness = open_at(&scratch, map, 30_000.0, VIEW.0, true);
-    harness.state_mut().app.command("selectAll");
-    clipboard(&mut harness, egui::Event::Copy);
-    click_tab(&mut harness, "Takenite");
-    settled(&mut harness, "Takenite");
-    let grid = harness.state().view.drop_geom.timeline.center();
     harness.event(egui::Event::PointerMoved(grid));
     harness.run_steps(2);
-    for expected in ["Pasted 2 hits · 1 already there (kept)", "Pasted 0 hits · 3 already there (kept)"] {
-        clipboard(&mut harness, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
-        harness.run_steps(3);
-        super::project_file::shoot(&mut harness, if expected.starts_with("Pasted 2") { "partial-paste" } else { "empty-paste" });
-        assert!(harness.query_by_label(expected).is_some(), "no notification for {expected}");
-    }
+    clipboard(&mut harness, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+    harness.run_steps(3);
+    super::project_file::shoot(&mut harness, "empty-paste");
+    assert!(harness.query_by_label("Pasted 0 hits · 3 already there (kept)").is_some(), "no notification for an empty paste");
 }

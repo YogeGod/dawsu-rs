@@ -2,27 +2,6 @@ use super::*;
 use dawsu_test_support::Scratch;
 use std::path::PathBuf;
 
-#[test]
-fn helper_settings_default_off_and_load_from_older_files() {
-    assert_eq!(Preferences::default().helper, HelperPreferences::default());
-    let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-    assert!(!old.helper.asked && !old.helper.enabled && !old.helper.developer && !old.helper.intro_seen, "a file from before the helper asks again");
-    let part: Preferences = serde_json::from_str(r#"{"helper":{"asked":true}}"#).unwrap();
-    assert_eq!(part.helper, HelperPreferences { asked: true, ..HelperPreferences::default() }, "missing helper fields take their defaults");
-    let on = Preferences { helper: HelperPreferences { asked: true, enabled: true, developer: true, intro_seen: true }, ..Preferences::default() };
-    let back: Preferences = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
-    assert_eq!(back.helper, on.helper, "the helper settings survive a restart");
-}
-
-#[test]
-fn default_preferences_start_with_side_panel_closed() {
-    let prefs = Preferences::default();
-    assert!(!prefs.show_browser, "Side Panel must start closed");
-    assert!(prefs.show_inspector, "Inspector stays open by default");
-    let saved: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-    assert!(saved.show_browser, "a saved open Side Panel stays open");
-}
-
 /// R-DRUM-DEFAULTS-SETUP: the drum sound defaults survive a restart; only changes are stored,
 /// and a bad value in the file is dropped on load.
 #[test]
@@ -125,24 +104,7 @@ fn first_launch_reads_a_copied_csharp_file_without_changing_it() {
 }
 
 #[test]
-fn songs_folder_auto_detection_respects_existing_value_and_picks_first_existing_dir() {
-    let fixture = Scratch::new("songs-autodetect");
-    let missing = fixture.path("missing");
-    let existing = fixture.path("Songs");
-    std::fs::create_dir_all(&existing).unwrap();
-
-    let mut pref = Preferences::default();
-    detect_songs_folder_with(&mut pref, vec![missing.clone(), existing.clone()]);
-    assert_eq!(pref.songs_folder, existing);
-
-    let custom = fixture.path("CustomSongs");
-    pref.songs_folder = custom.clone();
-    detect_songs_folder_with(&mut pref, vec![existing]);
-    assert_eq!(pref.songs_folder, custom);
-}
-
-#[test]
-fn startup_auto_applies_installed_sample_packs_even_when_songs_folder_is_already_configured() {
+fn the_folders_found_at_the_first_start_never_replace_chosen_ones() {
     let fixture = Scratch::new("startup-packs-with-existing-songs");
     let existing_songs = fixture.path("Songs");
     let exe_without_packs = fixture.path("test-build");
@@ -173,10 +135,19 @@ fn startup_auto_applies_installed_sample_packs_even_when_songs_folder_is_already
     assert_eq!(pref2.songs_folder, existing_songs);
     assert_eq!(pref2.hitsound_library, Some(user_lib));
     assert_eq!(pref2.custom_media_folders, vec![hitsounds, drums]);
+
+    // 3. No songs_folder yet -> the first folder that exists.
+    let mut pref = Preferences::default();
+    detect_songs_folder_with(&mut pref, vec![fixture.path("missing"), existing_songs.clone()]);
+    assert_eq!(pref.songs_folder, existing_songs);
+    let custom = fixture.path("CustomSongs");
+    pref.songs_folder = custom.clone();
+    detect_songs_folder_with(&mut pref, vec![existing_songs]);
+    assert_eq!(pref.songs_folder, custom);
 }
 
 #[test]
-fn autosave_interval_preferences_normalize_when_the_app_loads_them() {
+fn odd_numbers_and_folders_in_the_settings_file_are_put_right() {
     let fixture = Scratch::new("autosave-interval-preferences");
     for (stored, expected) in [(Some(5), 15), (Some(999), 120), (Some(0), 0), (Some(60), 60), (None, 30)] {
         let root = fixture.path(&format!("data-{stored:?}"));
@@ -189,12 +160,8 @@ fn autosave_interval_preferences_normalize_when_the_app_loads_them() {
         let app = crate::Application::with_data_root(root);
         assert_eq!(app.preferences().autosave_interval_secs, expected, "{stored:?}");
     }
-}
 
-#[test]
-fn media_pool_preferences_default_autoplay_true_and_normalize_custom_folders() {
-    let fixture = Scratch::new("media-pool-preferences");
-    let root = fixture.path("data");
+    let root = fixture.path("data-folders");
     std::fs::create_dir_all(&root).unwrap();
     let mut folders = Vec::new();
     for i in 0..20 {
@@ -249,68 +216,77 @@ fn right_zone_tab_normalizes_in_load_and_headless_persistent_and_persists() {
 }
 
 #[test]
-fn mapset_overview_preferences_default_and_round_trip() {
+fn settings_survive_a_restart_and_older_files_get_the_defaults() {
+    assert_eq!(Preferences::default().helper, HelperPreferences::default());
     let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+    assert!(!old.helper.asked && !old.helper.enabled && !old.helper.developer && !old.helper.intro_seen, "a file from before the helper asks again");
+    let part: Preferences = serde_json::from_str(r#"{"helper":{"asked":true}}"#).unwrap();
+    assert_eq!(part.helper, HelperPreferences { asked: true, ..HelperPreferences::default() }, "missing helper fields take their defaults");
     assert!(old.open_mapset_in_overview, "old files without the field open mapsets in the Overview (P3-02b SD2)");
     assert!(Preferences::default().open_mapset_in_overview);
-    // A file from the old panel (P3-02) still loads; its two keys are dropped (P3-02b m5).
-    let panel: Preferences = serde_json::from_str(r#"{"show_browser":false,"show_mapset_overview":false,"mapset_overview_height":150.0}"#).unwrap();
-    assert!(!panel.show_browser, "the other keys still load");
-    assert!(panel.open_mapset_in_overview);
-    let saved = serde_json::to_string(&panel).unwrap();
-    assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
+    assert_eq!(old.last_vst3_instrument, None);
+    assert!(!serde_json::to_string(&old).unwrap().contains("last_vst3_instrument"));
+    assert!(!Preferences::default().show_set_merges);
+    assert!(!old.show_set_merges);
 
-    let fixture = Scratch::new("prefs_mapset_overview");
+    let fixture = Scratch::new("prefs_round_trip");
     let root = fixture.path("data");
     std::fs::create_dir_all(&root).unwrap();
     let mut app = crate::Application::headless_persistent(root.clone());
     assert!(app.preferences().open_mapset_in_overview);
-    app.update_preferences(|p| p.open_mapset_in_overview = false);
+    assert!(!app.preferences().show_set_merges);
+    let token_before = app.view_state_token();
+    app.set_show_set_merges(true);
+    assert!(app.preferences().show_set_merges);
+    assert_ne!(app.view_state_token(), token_before);
+    assert!(crate::Application::headless_persistent(root.clone()).preferences().show_set_merges, "saved at once");
+    let last = LastVst3Instrument {
+        plugin_path: PathBuf::from("C:/VST3/Kontakt 7.vst3"),
+        plugin_uid: Some("UID-K7".into()),
+        plugin_name: "Kontakt 7".into(),
+        state_b64: Some("S0FUQ0g=".into()),
+    };
+    app.shell.preferences.last_vst3_instrument = Some(last.clone());
+    let helper = HelperPreferences { asked: true, enabled: true, developer: true, intro_seen: true };
+    app.update_preferences(|p| {
+        p.open_mapset_in_overview = false;
+        p.helper = helper;
+    });
     app.save_preferences();
     let reloaded = crate::Application::headless_persistent(root);
     assert!(!reloaded.preferences().open_mapset_in_overview, "the choice survives a restart");
+    assert_eq!(reloaded.preferences().last_vst3_instrument, Some(last));
+    assert!(reloaded.preferences().show_set_merges);
+    assert_eq!(reloaded.preferences().helper, helper, "the helper settings survive a restart");
 }
 
 #[test]
-fn a_file_from_the_old_mapset_overview_panel_still_loads() {
-    // The old in-editor panel's two keys (P3-02 S2) are gone (R-OVX-DEL-OLDPANEL); a file that
-    // still carries them loads with every other key kept, and the next save drops them.
-    let fixture = Scratch::new("prefs_old_mapset_overview");
-    let root = fixture.path("data");
-    std::fs::create_dir_all(&root).unwrap();
-    let file = root.join("preferences.json");
-    std::fs::write(&file, r#"{"show_browser":false,"right_zone_tab":"bookmarks","show_mapset_overview":true,"mapset_overview_height":150.0}"#).unwrap();
-    let mut app = crate::Application::headless_persistent(root.clone());
-    assert!(!app.preferences().show_browser, "the other keys load, not the defaults");
-    assert_eq!(app.preferences().right_zone_tab, "bookmarks");
-    app.update_preferences(|p| p.lane_names = !p.lane_names);
-    app.save_preferences();
-    let saved = std::fs::read_to_string(&file).unwrap();
-    assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
-    let reloaded = crate::Application::headless_persistent(root);
-    assert!(!reloaded.preferences().show_browser);
-    assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
-}
-
-#[test]
-fn a_file_with_the_removed_step_pads_switch_still_loads() {
-    // The beat step pads are gone (R-UX-REMOVE-STEP-PADS); a file that still carries
-    // `step_pads_mode: true` loads with every other key kept, and the next save drops it.
-    let fixture = Scratch::new("prefs_old_step_pads");
-    let root = fixture.path("data");
-    std::fs::create_dir_all(&root).unwrap();
-    let file = root.join("preferences.json");
-    std::fs::write(&file, r#"{"show_browser":true,"right_zone_tab":"bookmarks","step_pads_mode":true}"#).unwrap();
-    let mut app = crate::Application::headless_persistent(root.clone());
-    assert!(app.preferences().show_browser, "the other keys load, not the defaults");
-    assert_eq!(app.preferences().right_zone_tab, "bookmarks");
-    app.update_preferences(|p| p.lane_names = !p.lane_names);
-    app.save_preferences();
-    let saved = std::fs::read_to_string(&file).unwrap();
-    assert!(!saved.contains("step_pads_mode"), "{saved}");
-    let reloaded = crate::Application::headless_persistent(root);
-    assert!(reloaded.preferences().show_browser);
-    assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+fn a_file_with_the_switches_of_removed_features_still_loads() {
+    // The old in-editor panel (P3-02 S2, R-OVX-DEL-OLDPANEL) and the beat step pads (R-UX-REMOVE-STEP-PADS) are
+    // gone. A file that still carries their keys loads with every other key kept, and the next save drops them.
+    let fixture = Scratch::new("prefs_removed_features");
+    for (show_browser, old_keys) in [
+        (false, r#""show_mapset_overview":true,"mapset_overview_height":150.0"#),
+        (false, r#""show_mapset_overview":false,"mapset_overview_height":150.0"#),
+        (true, r#""step_pads_mode":true"#),
+    ] {
+        let root = fixture.path(&format!("data-{}", old_keys.len()));
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("preferences.json");
+        std::fs::write(&file, format!(r#"{{"show_browser":{show_browser},"right_zone_tab":"bookmarks",{old_keys}}}"#)).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert_eq!(app.preferences().show_browser, show_browser, "the other keys load, not the defaults");
+        assert_eq!(app.preferences().right_zone_tab, "bookmarks");
+        assert!(app.preferences().open_mapset_in_overview);
+        app.update_preferences(|p| p.lane_names = !p.lane_names);
+        app.save_preferences();
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("show_mapset_overview") && !saved.contains("mapset_overview_height"), "{saved}");
+        assert!(!saved.contains("step_pads_mode"), "{saved}");
+        let reloaded = crate::Application::headless_persistent(root);
+        assert_eq!(reloaded.preferences().show_browser, show_browser);
+        assert_eq!(reloaded.preferences().right_zone_tab, "bookmarks");
+    }
 }
 
 #[test]
@@ -330,48 +306,6 @@ fn vst3_always_on_top_persists_and_initializes_vst3_manager_on_boot() {
     let reloaded = crate::Application::headless_persistent(root);
     assert!(reloaded.preferences().vst3_always_on_top);
     assert!(reloaded.plugins.vst3.always_on_top());
-}
-
-#[test]
-fn the_last_vst3_instrument_survives_a_restart_and_old_files_still_load() {
-    let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-    assert_eq!(old.last_vst3_instrument, None);
-    assert!(!serde_json::to_string(&old).unwrap().contains("last_vst3_instrument"));
-
-    let fixture = Scratch::new("prefs_last_vst3");
-    let root = fixture.path("data");
-    std::fs::create_dir_all(&root).unwrap();
-    let mut app = crate::Application::headless_persistent(root.clone());
-    let last = LastVst3Instrument {
-        plugin_path: PathBuf::from("C:/VST3/Kontakt 7.vst3"),
-        plugin_uid: Some("UID-K7".into()),
-        plugin_name: "Kontakt 7".into(),
-        state_b64: Some("S0FUQ0g=".into()),
-    };
-    app.shell.preferences.last_vst3_instrument = Some(last.clone());
-    app.save_preferences();
-    let reloaded = crate::Application::headless_persistent(root);
-    assert_eq!(reloaded.preferences().last_vst3_instrument, Some(last));
-}
-
-#[test]
-fn show_set_merges_defaults_false_deserializes_from_legacy_json_and_roundtrips() {
-    assert!(!Preferences::default().show_set_merges);
-    let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
-    assert!(!old.show_set_merges);
-
-    let fixture = Scratch::new("prefs_show_set_merges");
-    let root = fixture.path("data");
-    std::fs::create_dir_all(&root).unwrap();
-    let mut app = crate::Application::headless_persistent(root.clone());
-    assert!(!app.preferences().show_set_merges);
-    let token_before = app.view_state_token();
-    app.set_show_set_merges(true);
-    assert!(app.preferences().show_set_merges);
-    assert_ne!(app.view_state_token(), token_before);
-
-    let reloaded = crate::Application::headless_persistent(root);
-    assert!(reloaded.preferences().show_set_merges);
 }
 
 #[test]
@@ -407,7 +341,7 @@ fn workspace_preset_defaults_studio_deserializes_legacy_json_and_roundtrips() {
 }
 
 #[test]
-fn a_value_this_build_does_not_know_costs_only_that_setting() {
+fn an_odd_value_or_a_damaged_settings_file_never_costs_the_other_settings() {
     let fixture = Scratch::new("prefs_odd_value");
     let root = fixture.path("data");
     std::fs::create_dir_all(&root).unwrap();
@@ -420,10 +354,8 @@ fn a_value_this_build_does_not_know_costs_only_that_setting() {
     assert_eq!(saved["songs_folder"], "E:/osu!/Songs", "the Songs folder stays");
     assert_eq!(saved["key_overrides"]["DAW"]["undo"][0], "None+F6", "the changed shortcut stays");
     assert_eq!((app.preferences().workspace_preset, app.preferences().ui_scale_pct), (WorkspacePreset::Studio, 100), "the odd values are the defaults");
-}
 
-#[test]
-fn a_damaged_settings_file_is_kept_aside_and_named() {
+    // A file that is no settings file at all is kept aside, and the message names it.
     let fixture = Scratch::new("prefs_damaged");
     let root = fixture.path("data");
     std::fs::create_dir_all(&root).unwrap();

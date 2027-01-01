@@ -2,7 +2,7 @@ use super::*;
 use crate::query::tests::dated;
 
 #[test]
-fn the_tree_holds_every_audio_folder_with_counts_in_name_order() {
+fn the_tree_holds_every_folder_with_its_number_of_samples_also_when_that_is_none() {
     let entries = ["b/x.wav", "a/y.wav", "a/Deep/z.wav", "a\\Deep\\w.wav", "root.wav", "Ü-Pack/ä.wav", "A/caps.wav"].map(|rel| dated(rel, 0));
     let tree = folder_tree(&entries);
     assert_eq!(tree.file_count, 7);
@@ -16,10 +16,8 @@ fn the_tree_holds_every_audio_folder_with_counts_in_name_order() {
     assert_eq!(tree.find("Ü-Pack").unwrap().file_count, 1);
     assert!(tree.find("missing").is_none());
     assert_eq!(tree.find("").unwrap().file_count, 7);
-}
 
-#[test]
-fn folders_without_samples_are_in_the_tree_with_none_counted() {
+    // Folders without samples.
     let entries = [dated("Kicks/a.wav", 0)];
     let folders = ["Empty", "Empty/Deep", "Kicks", "Kicks/old"].map(String::from);
     let tree = folder_tree_with(&entries, &folders);

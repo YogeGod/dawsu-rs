@@ -4,20 +4,7 @@ use dawsu_test_support::Scratch;
 const MB: u64 = 1024 * 1024;
 
 #[test]
-fn bancho_osz_limit_matches_the_submission_server() {
-    for no_length in [0.0, -5000.0, f64::NAN, f64::INFINITY] {
-        assert_eq!(bancho_osz_limit_bytes(no_length), 5 * MB);
-    }
-    assert_eq!(bancho_osz_limit_bytes(60_000.0), 5 * MB + 10_000_020);
-    assert_eq!(bancho_osz_limit_bytes(90_000.0), 5 * MB + 15_000_030);
-    // Past the 100 MB that osu!stable's wiki page names.
-    assert_eq!(bancho_osz_limit_bytes(720_000.0), 5 * MB + 120_000_240);
-    assert_eq!(bancho_osz_limit_bytes(1_200_000.0), 200_000_000);
-    assert_eq!(bancho_osz_limit_bytes(f64::MAX), 200_000_000);
-}
-
-#[test]
-fn mapset_osz_uncompressed_bytes_recurses_and_excludes_internal_staging() {
+fn the_expected_osz_size_and_the_upload_limit_are_right() {
     let scratch = Scratch::new("osz-budget-scan");
     let root = scratch.path("mapset");
     std::fs::create_dir_all(root.join("SB")).unwrap();
@@ -36,10 +23,18 @@ fn mapset_osz_uncompressed_bytes_recurses_and_excludes_internal_staging() {
     std::fs::write(root.join(".foo.tmp"), vec![9u8; 9999]).unwrap();
 
     assert_eq!(mapset_osz_uncompressed_bytes(&root), 1250);
-}
 
-#[test]
-fn projected_export_and_pack_wav_estimates_are_accurate() {
+    // The limit of the submission server, also for a map without a length.
+    for no_length in [0.0, -5000.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(bancho_osz_limit_bytes(no_length), 5 * MB);
+    }
+    assert_eq!(bancho_osz_limit_bytes(60_000.0), 5 * MB + 10_000_020);
+    assert_eq!(bancho_osz_limit_bytes(90_000.0), 5 * MB + 15_000_030);
+    // Past the 100 MB that osu!stable's wiki page names.
+    assert_eq!(bancho_osz_limit_bytes(720_000.0), 5 * MB + 120_000_240);
+    assert_eq!(bancho_osz_limit_bytes(1_200_000.0), 200_000_000);
+    assert_eq!(bancho_osz_limit_bytes(f64::MAX), 200_000_000);
+
     assert_eq!(projected_export_bytes(10 * MB, 2 * MB, 512 * 1024), 10 * MB + 2 * MB - 512 * 1024);
     assert_eq!(projected_export_bytes(100, 50, 500), 0);
 

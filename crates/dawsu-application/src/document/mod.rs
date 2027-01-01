@@ -20,8 +20,6 @@ pub(crate) use crate::document_verify::build_verify_expected;
 #[cfg(test)]
 pub(crate) use prepare::compile_for_save;
 pub(crate) use prepare::{Pass, PrepareSaveInput, compile_once, compile_snapshot, prepare_save};
-#[cfg(test)]
-pub(crate) use save::unfinished_record;
 pub(crate) use save::{PreparedSave, last_written, sample_digest};
 pub use save::{save_document, save_document_with_cleanup};
 pub use save_report::SaveReport;

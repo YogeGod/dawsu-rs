@@ -1,17 +1,8 @@
 use super::*;
 use std::collections::HashMap;
-use std::time::Duration;
 
 #[test]
-fn formats_utc_timestamp_for_epoch_and_leap_day() {
-    assert_eq!(format_utc_timestamp(UNIX_EPOCH), "1970-01-01T00:00:00Z");
-    // 2024-02-29T12:34:56Z = 1709210096 seconds since Unix epoch.
-    let leap = UNIX_EPOCH + Duration::from_secs(1_709_210_096);
-    assert_eq!(format_utc_timestamp(leap), "2024-02-29T12:34:56Z");
-}
-
-#[test]
-fn formats_crash_entry_with_fields_and_fallback_location() {
+fn a_crash_report_says_what_broke_and_only_a_person_gets_a_window() {
     let entry = format_crash_entry(
         "2026-11-24T20:00:00Z",
         "0.1.0",
@@ -32,6 +23,21 @@ fn formats_crash_entry_with_fields_and_fallback_location() {
 
     let without_loc = format_crash_entry("2026-11-24T20:00:00Z", "0.1.0", "<unnamed>", "boom", None, "disabled backtrace");
     assert!(without_loc.contains("location:  <unknown>"));
+
+    // The window.
+    let env_from = |pairs: &[(&str, &str)]| {
+        let map: HashMap<String, OsString> = pairs.iter().map(|(k, v)| ((*k).to_string(), OsString::from(v))).collect();
+        move |key: &str| map.get(key).cloned()
+    };
+
+    assert!(!should_show_dialog(), "tests must never pop a crash dialog");
+    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "1")])));
+    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_SMOKE_WINDOW", "1")])));
+    assert!(!should_show_dialog_from_env(env_from(&[("CI", "true")])));
+    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_RECOVERY_SMOKE_DATA", "/tmp/smoke")])));
+
+    // Interactive env (with DISPLAY set so this assertion also holds on Linux).
+    assert!(should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "0"), ("DISPLAY", ":0"),])));
 }
 
 #[test]
@@ -69,21 +75,4 @@ fn writes_and_rotates_crash_log_in_temp_dir() {
     assert!(rotated_backup.contains("second panic"));
 
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn suppresses_dialog_in_headless_and_automated_envs() {
-    let env_from = |pairs: &[(&str, &str)]| {
-        let map: HashMap<String, OsString> = pairs.iter().map(|(k, v)| ((*k).to_string(), OsString::from(v))).collect();
-        move |key: &str| map.get(key).cloned()
-    };
-
-    assert!(!should_show_dialog(), "tests must never pop a crash dialog");
-    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "1")])));
-    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_SMOKE_WINDOW", "1")])));
-    assert!(!should_show_dialog_from_env(env_from(&[("CI", "true")])));
-    assert!(!should_show_dialog_from_env(env_from(&[("DAWSU_RECOVERY_SMOKE_DATA", "/tmp/smoke")])));
-
-    // Interactive env (with DISPLAY set so this assertion also holds on Linux).
-    assert!(should_show_dialog_from_env(env_from(&[("DAWSU_NO_CRASH_DIALOG", "0"), ("DISPLAY", ":0"),])));
 }

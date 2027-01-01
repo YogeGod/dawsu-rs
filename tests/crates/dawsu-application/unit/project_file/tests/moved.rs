@@ -138,12 +138,6 @@ fn read(text: &str) -> OsuFile {
 }
 
 #[test]
-fn a_difficulty_name_keeps_its_own_brackets() {
-    let map = PathBuf::from(format!("{SONG} [Hard [v2]].osu"));
-    assert_eq!(crate::project_file::moved::difficulty_name(&map), "Hard [v2]");
-}
-
-#[test]
 fn a_renamed_difficulty_is_found_whatever_else_changed_in_it() {
     let text = map_text("Hard", 0, hard());
     let moved = map_text("Hard", 0, hard().map(|(time, x)| if time < 2000 { (time, 450) } else { (time, x) }));
@@ -164,10 +158,14 @@ fn a_renamed_difficulty_is_found_whatever_else_changed_in_it() {
     fs::rename(set.map("Hard"), set.map("Insane")).unwrap();
     set.opens("Insane");
     assert_eq!(set.offset("Insane"), Some(-77.));
+
+    // The name that the mapper is told keeps its own brackets.
+    let map = PathBuf::from(format!("{SONG} [Hard [v2]].osu"));
+    assert_eq!(crate::project_file::moved::difficulty_name(&map), "Hard [v2]");
 }
 
 #[test]
-fn another_difficulty_gets_nothing_and_nothing_is_asked() {
+fn a_copy_or_another_difficulty_starts_new_and_the_work_stays_where_it_is() {
     let set = Set::new("moved-other", &[("Hard", map_text("Hard", 0, hard()), -77.)]);
     fs::remove_file(set.map("Hard")).unwrap();
     fs::write(set.map("Extra"), map_text("Extra", 0, normal())).unwrap();
@@ -179,6 +177,34 @@ fn another_difficulty_gets_nothing_and_nothing_is_asked() {
     fs::copy(set.map("Hard"), set.map("Copy")).unwrap();
     assert!(set.opens("Copy").maps.is_empty());
     assert_eq!((set.offset("Hard"), set.offset("Copy")), (Some(-77.), None));
+
+    // Mapped anew, beside a copy of the old one.
+    let text = map_text("Hard", 0, hard());
+    for normal_had_work in [false, true] {
+        let set = Set::new("moved-mapped-anew", &[("Hard", text.clone(), -77.), ("Normal", map_text("Normal", 0, normal()), -5.)]);
+        if !normal_had_work {
+            set.forget_session("Normal");
+        }
+        fs::remove_file(set.map("Normal")).unwrap();
+        fs::write(set.map("Hard old"), text.replace("Version:Hard", "Version:Hard old")).unwrap();
+        // The same rhythm at other places.
+        fs::write(set.map("Hard"), map_text("Hard", 0, hard().map(|(time, x)| (time, x + 60)))).unwrap();
+        assert!(set.opens("Hard").maps.is_empty());
+        assert_eq!((set.offset("Hard"), set.offset("Hard old")), (Some(-77.), None));
+    }
+
+    // A copy of the whole mapset.
+    let mut set = full_set("moved-copied-set");
+    let copy = set.scratch.path("Elsewhere/1 Artist - Song");
+    fs::create_dir_all(&copy).unwrap();
+    for version in ["Easy", "Hard"] {
+        fs::copy(set.map(version), copy.join(set.map(version).file_name().unwrap())).unwrap();
+    }
+    let old = std::mem::replace(&mut set.folder, copy.canonicalize().unwrap());
+    let records = set.records();
+    assert!(set.opens("Hard").maps.is_empty());
+    assert_eq!(set.records(), records);
+    assert_eq!(set.offset_at(&old.join(set.map("Hard").file_name().unwrap())), Some(-77.));
 }
 
 #[test]
@@ -208,6 +234,17 @@ fn with_two_that_fit_dawsu_asks() {
     let set = Set::new("moved-copy-with-work", &[("Hard", text.clone(), -77.), ("Copy", text.replace("Version:Hard", "Version:Copy"), -5.)]);
     set.rename("Hard", "Insane", &text);
     assert_eq!(called(&set.asks("Insane")), ["Hard"]);
+
+    // A typo in the name, and back.
+    let set = Set::new("moved-typo", &[("Hard", text.clone(), -77.)]);
+    set.rename("Hard", "Hrad", &text);
+    set.opens("Hrad");
+    set.work("Hrad", -12.);
+    set.rename("Hrad", "Hard", &text);
+    // The original files have a [Hard] too, so it could have been there all the time.
+    assert_eq!(called(&set.asks("Hard")), ["Hrad"]);
+    set.search().run(&set.map("Hard"), Some(&Answer::Was(set.map("Hrad")))).unwrap();
+    assert_eq!((set.offset("Hard"), set.offset("Hrad")), (Some(-12.), None));
 }
 
 #[test]
@@ -227,7 +264,7 @@ fn only_real_ids_say_something() {
 }
 
 #[test]
-fn a_hitsound_difficulty_that_was_saved_once_is_found_by_its_circles() {
+fn a_hitsound_difficulty_is_found_by_its_circles_but_one_full_of_circles_is_not_every_one() {
     let empty = map_text("Hitsounds", 0, std::iter::empty());
     let circles = |n: i64| (0..n).map(|n| format!("256,192,{},1,8,0:0:0:0:\r\n", 1000 + 250 * n)).collect::<String>();
     for with_times in [true, false] {
@@ -247,20 +284,17 @@ fn a_hitsound_difficulty_that_was_saved_once_is_found_by_its_circles() {
             assert_eq!(called(&set.asks("HS")), ["Hitsounds"]);
         }
     }
-}
 
-#[cfg(windows)]
-#[test]
-fn an_open_without_a_gone_name_reads_no_other_difficulty() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let set = Set::new("moved-no-reads", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
-    // Another program holds the one that opens: reading it would fail, and it is read with the others.
-    let _held = fs::OpenOptions::new().read(true).share_mode(0).open(set.map("Hard")).unwrap();
-    assert!(set.open("Hard").unwrap().maps.is_empty());
-    fs::remove_file(set.map("Easy")).unwrap();
-    assert!(
-        matches!(set.open("Hard"), Err(OpenFailed::Error(error)) if error.starts_with("dawsu! found earlier work") && error.ends_with("Nothing is lost. Try again."))
-    );
+    // One from the internet with a circle at every moment.
+    let circles = |step: usize| (1000..6000).step_by(step).map(|time| format!("256,192,{time},1,8,0:0:0:0:\r\n")).collect::<String>();
+    let mut set = Set::new("moved-full-of-circles", &[("Hitsounds", empty.clone(), -77.)]);
+    let saved = format!("{empty}{}", circles(250));
+    let file = read(&saved);
+    let made = file.hit_objects().iter().map(|object| object.line()).collect();
+    let owned = HsCircleOwnership::capture(&file, saved.as_bytes(), &made).unwrap().with_times(&file);
+    set.here.save_session(&set.map("Hitsounds"), |settings| settings.hs_circle_ownership = Some(owned));
+    downloaded(&mut set, "Hitsounds", &format!("{empty}{}", circles(2)));
+    set.asks("Hitsounds");
 }
 
 /// The folder of `set` is gone, and one from the internet has a difficulty with this text.
@@ -270,7 +304,7 @@ fn downloaded(set: &mut Set, version: &str, text: &str) {
 }
 
 #[test]
-fn a_folder_with_a_copied_id_gets_no_work_without_the_question() {
+fn a_folder_that_only_might_be_the_one_gets_no_work_without_the_question() {
     let some = hard().enumerate().map(|(n, (time, x))| if n % 10 < 7 { (time, x) } else { (time, 450) });
     let few: Vec<_> = hard().take(3).collect();
     for (n, circles) in [few, some.collect(), normal().collect()].into_iter().enumerate() {
@@ -285,34 +319,18 @@ fn a_folder_with_a_copied_id_gets_no_work_without_the_question() {
     let records = set.records();
     assert!(set.opens("Hard").maps.is_empty());
     assert_eq!(set.records(), records);
-}
 
-#[test]
-fn a_difficulty_full_of_circles_is_not_every_hitsound_difficulty() {
-    let empty = map_text("Hitsounds", 0, std::iter::empty());
-    let circles = |step: usize| (1000..6000).step_by(step).map(|time| format!("256,192,{time},1,8,0:0:0:0:\r\n")).collect::<String>();
-    let mut set = Set::new("moved-full-of-circles", &[("Hitsounds", empty.clone(), -77.)]);
-    let saved = format!("{empty}{}", circles(250));
-    let file = read(&saved);
-    let made = file.hit_objects().iter().map(|object| object.line()).collect();
-    let owned = HsCircleOwnership::capture(&file, saved.as_bytes(), &made).unwrap().with_times(&file);
-    set.here.save_session(&set.map("Hitsounds"), |settings| settings.hs_circle_ownership = Some(owned));
-    downloaded(&mut set, "Hitsounds", &format!("{empty}{}", circles(2)));
-    set.asks("Hitsounds");
-}
-
-#[cfg(windows)]
-#[test]
-fn a_huge_file_in_the_folder_is_not_read() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let text = map_text("Hard", 0, hard());
-    let set = Set::new("moved-huge", &[("Hard", text.clone(), -77.)]);
-    set.rename("Hard", "Insane", &text);
-    // Reading it would fail.
-    let huge = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(set.map("Huge")).unwrap();
-    huge.set_len(33 * 1024 * 1024).unwrap();
-    set.open("Insane").unwrap();
-    assert_eq!(set.offset("Insane"), Some(-77.));
+    // With one object nothing is sure, so the folder is a question.
+    let text = map_text("Hard", 0, hard().take(1));
+    let mut set = Set::new("moved-ask-folder", &[("Hard", text.clone(), -77.)]);
+    let old = set.move_to("Elsewhere/another name");
+    set.rename("Hard", "Insane", &map_text("Hard", 0, hard().take(2)));
+    let question = set.asks("Insane");
+    assert_eq!(question.was, Was::In(old.clone()));
+    assert_eq!(question.title(), "Did you move this map here?");
+    let said = question.yes(0).unwrap();
+    let moved = set.search().run(&set.map("Insane"), Some(&said)).unwrap();
+    assert_eq!((names(&moved), set.offset("Insane")), (vec![("Hard".into(), "Insane".into())], Some(-77.)));
 }
 
 fn write_keysounds(set: &Set, version: &str, text: &str) {
@@ -340,11 +358,8 @@ fn a_chain_of_new_names_gives_each_difficulty_its_own() {
         set.opens("Extreme");
         assert_eq!((set.offset("Extreme"), set.offset("Hard"), set.offset("Insane")), (Some(-77.), Some(-5.), None));
     }
-}
 
-#[test]
-fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
-    let (hard, normal) = (map_text("Hard", 0, hard()), map_text("Normal", 0, normal()));
+    // One of them was never opened.
     for opened in ["Insane", "Hard"] {
         let set = Set::new("moved-chain-unopened", &[("Hard", hard.clone(), -77.), ("Normal", normal.clone(), -5.)]);
         set.forget_session("Normal");
@@ -359,37 +374,6 @@ fn a_chain_with_a_difficulty_that_was_never_opened_mixes_nothing_up() {
     fs::remove_file(set.map("Normal")).unwrap();
     assert!(set.opens("Hard").maps.is_empty());
     assert_eq!(set.offset("Hard"), Some(-77.));
-}
-
-#[test]
-fn a_difficulty_that_was_mapped_anew_keeps_its_work_beside_a_copy_of_the_old_one() {
-    let text = map_text("Hard", 0, hard());
-    for normal_had_work in [false, true] {
-        let set = Set::new("moved-mapped-anew", &[("Hard", text.clone(), -77.), ("Normal", map_text("Normal", 0, normal()), -5.)]);
-        if !normal_had_work {
-            set.forget_session("Normal");
-        }
-        fs::remove_file(set.map("Normal")).unwrap();
-        fs::write(set.map("Hard old"), text.replace("Version:Hard", "Version:Hard old")).unwrap();
-        // The same rhythm at other places.
-        fs::write(set.map("Hard"), map_text("Hard", 0, hard().map(|(time, x)| (time, x + 60)))).unwrap();
-        assert!(set.opens("Hard").maps.is_empty());
-        assert_eq!((set.offset("Hard"), set.offset("Hard old")), (Some(-77.), None));
-    }
-}
-
-#[test]
-fn a_typo_and_back_shows_the_newest_work() {
-    let text = map_text("Hard", 0, hard());
-    let set = Set::new("moved-typo", &[("Hard", text.clone(), -77.)]);
-    set.rename("Hard", "Hrad", &text);
-    set.opens("Hrad");
-    set.work("Hrad", -12.);
-    set.rename("Hrad", "Hard", &text);
-    // The original files have a [Hard] too, so it could have been there all the time.
-    assert_eq!(called(&set.asks("Hard")), ["Hrad"]);
-    set.search().run(&set.map("Hard"), Some(&Answer::Was(set.map("Hrad")))).unwrap();
-    assert_eq!((set.offset("Hard"), set.offset("Hrad")), (Some(-12.), None));
 }
 
 #[test]
@@ -460,19 +444,6 @@ fn a_rename_that_was_cut_off_goes_on_at_the_next_open() {
     });
 }
 
-#[test]
-fn a_record_at_the_new_name_is_never_replaced() {
-    let text = map_text("Hard", 0, hard());
-    let set = Set::new("moved-taken", &[("Hard", text.clone(), -77.)]);
-    write_keysounds(&set, "Hard", "of hard");
-    write_keysounds(&set, "Insane", "there already");
-    set.rename("Hard", "Insane", &text);
-    let moved = set.opens("Insane");
-    assert_eq!((keysounds(&set, "Hard"), keysounds(&set, "Insane")), (Some("of hard".into()), Some("there already".into())));
-    assert_eq!(set.offset("Insane"), Some(-77.));
-    assert!(moved.notices.iter().any(|note| note.stays && note.body.contains("The work for [Hard] is still kept")), "{:?}", moved.notices);
-}
-
 /// Two difficulties with every record that dawsu! can keep.
 fn full_set(name: &str) -> Set {
     let set = Set::new(name, &[("Easy", map_text("Easy", 0, normal()), -5.), ("Hard", map_text("Hard", 0, hard()), -77.)]);
@@ -515,17 +486,41 @@ fn every_store_comes_along_with_a_moved_folder() {
     assert_eq!((keysounds(&set, "Hard"), keysounds(&set, "Easy")), (Some("Hard".into()), Some("Easy".into())));
     assert_eq!(moved.notices[0].title, "Found this map's earlier work");
     assert!(stores::last_export_path(&set.here.roots(), &set.map("Hard")).unwrap().exists());
-}
 
-#[test]
-fn revert_goes_back_to_the_real_original_after_a_move() {
-    let mut set = full_set("moved-revert");
-    let original = fs::read(set.map("Hard")).unwrap();
-    fs::write(set.map("Hard"), map_text("Hard", 0, hard().skip(2))).unwrap();
-    set.move_to("Elsewhere/1 Artist - Song");
-    set.opens("Hard");
-    assert!(!capture_once(&set.here.data, &set.folder).unwrap(), "the first copy is still the original");
-    assert_eq!(fs::read(snapshot_dir(&set.here.data, &set.folder).join(set.map("Hard").file_name().unwrap())).unwrap(), original);
+    // Revert still goes back to the real original.
+    {
+        let mut set = full_set("moved-revert");
+        let original = fs::read(set.map("Hard")).unwrap();
+        fs::write(set.map("Hard"), map_text("Hard", 0, hard().skip(2))).unwrap();
+        set.move_to("Elsewhere/1 Artist - Song");
+        set.opens("Hard");
+        assert!(!capture_once(&set.here.data, &set.folder).unwrap(), "the first copy is still the original");
+        assert_eq!(fs::read(snapshot_dir(&set.here.data, &set.folder).join(set.map("Hard").file_name().unwrap())).unwrap(), original);
+    }
+
+    // A difficulty got another name as well.
+    {
+        let mut set = full_set("moved-and-renamed");
+        set.move_to("Elsewhere/another name");
+        set.rename("Hard", "Insane", &map_text("Hard", 0, hard()));
+        set.opens("Easy");
+        assert_eq!((set.offset("Insane"), set.offset("Easy")), (Some(-77.), Some(-5.)));
+    }
+
+    // Two windows open it at once.
+    {
+        let mut set = full_set("moved-twice");
+        let before = moving(&set);
+        set.move_to("Elsewhere/another name");
+        let (search, map) = (set.search(), set.map("Hard"));
+        std::thread::scope(|scope| {
+            let opens = [scope.spawn(|| search.run(&map, None).is_ok()), scope.spawn(|| search.run(&map, None).is_ok())];
+            assert!(opens.into_iter().any(|open| open.join().unwrap()));
+        });
+        set.opens("Hard");
+        assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));
+        assert!(!before.iter().any(|record| record.exists()) && moving(&set).iter().all(|record| record.exists()));
+    }
 }
 
 #[test]
@@ -546,6 +541,25 @@ fn a_move_that_was_cut_off_goes_on_at_the_next_open() {
         }
         assert!(after.iter().all(|record| record.exists()) && !before.iter().any(|record| record.exists()));
     });
+
+    // The others come, too, when the same one opens again.
+    stopped_after_each(|open| {
+        let mut set = full_set("moved-cut-off-siblings");
+        set.move_to("Elsewhere/another name");
+        open(&set, "Easy");
+        set.opens("Easy");
+        assert_eq!((set.offset("Easy"), set.offset("Hard")), (Some(-5.), Some(-77.)));
+    });
+
+    // The marker of a write that was cut off stays with the old folder.
+    let mut set = full_set("moved-marker");
+    let [_, marker] = stores::lock_files(&set.here.roots(), &set.folder);
+    stores::create(&marker, b"[]").unwrap();
+    set.move_to("Elsewhere/1 Artist - Song");
+    set.opens("Hard");
+    assert_eq!(set.offset("Hard"), Some(-77.));
+    assert!(marker.exists());
+    crate::original_snapshot::lock(&set.here.data, &set.folder).unwrap();
 }
 
 #[test]
@@ -574,47 +588,69 @@ fn a_whole_songs_folder_moves_and_every_mapset_is_found() {
 }
 
 #[test]
-fn work_at_the_new_place_stays_and_the_rest_comes_along() {
-    let mut set = full_set("moved-has-work");
-    let old = set.move_to("Elsewhere/1 Artist - Song");
-    set.work("Hard", -1.);
-    let moved = set.opens("Easy");
-    assert_eq!((set.offset("Easy"), set.offset("Hard")), (Some(-5.), Some(-1.)));
-    assert_eq!(set.offset_at(&old.join(set.map("Hard").file_name().unwrap())), Some(-77.), "the older work is kept");
-    let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
-    assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
-    assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard] is still kept for the old folder.");
-}
-
-#[test]
-fn the_marker_of_a_cut_off_write_stays_with_the_old_folder() {
-    let mut set = full_set("moved-marker");
-    let [_, marker] = stores::lock_files(&set.here.roots(), &set.folder);
-    stores::create(&marker, b"[]").unwrap();
-    set.move_to("Elsewhere/1 Artist - Song");
-    set.opens("Hard");
-    assert_eq!(set.offset("Hard"), Some(-77.));
-    assert!(marker.exists());
-    crate::original_snapshot::lock(&set.here.data, &set.folder).unwrap();
-}
-
-#[test]
-fn a_mapset_that_was_copied_opens_as_new() {
-    let mut set = full_set("moved-copied-set");
-    let copy = set.scratch.path("Elsewhere/1 Artist - Song");
-    fs::create_dir_all(&copy).unwrap();
-    for version in ["Easy", "Hard"] {
-        fs::copy(set.map(version), copy.join(set.map(version).file_name().unwrap())).unwrap();
+fn work_that_is_there_already_is_never_replaced_and_dawsu_says_so() {
+    // Keysounds under the new name.
+    {
+        let text = map_text("Hard", 0, hard());
+        let set = Set::new("moved-taken", &[("Hard", text.clone(), -77.)]);
+        write_keysounds(&set, "Hard", "of hard");
+        write_keysounds(&set, "Insane", "there already");
+        set.rename("Hard", "Insane", &text);
+        let moved = set.opens("Insane");
+        assert_eq!((keysounds(&set, "Hard"), keysounds(&set, "Insane")), (Some("of hard".into()), Some("there already".into())));
+        assert_eq!(set.offset("Insane"), Some(-77.));
+        assert!(moved.notices.iter().any(|note| note.stays && note.body.contains("The work for [Hard] is still kept")), "{:?}", moved.notices);
     }
-    let old = std::mem::replace(&mut set.folder, copy.canonicalize().unwrap());
-    let records = set.records();
-    assert!(set.opens("Hard").maps.is_empty());
-    assert_eq!(set.records(), records);
-    assert_eq!(set.offset_at(&old.join(set.map("Hard").file_name().unwrap())), Some(-77.));
+
+    // One difficulty in the new folder.
+    {
+        let mut set = full_set("moved-has-work");
+        let old = set.move_to("Elsewhere/1 Artist - Song");
+        set.work("Hard", -1.);
+        let moved = set.opens("Easy");
+        assert_eq!((set.offset("Easy"), set.offset("Hard")), (Some(-5.), Some(-1.)));
+        assert_eq!(set.offset_at(&old.join(set.map("Hard").file_name().unwrap())), Some(-77.), "the older work is kept");
+        let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
+        assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
+        assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard] is still kept for the old folder.");
+    }
+
+    // Another difficulty had the new name before.
+    {
+        let set = Set::new("moved-remade", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Hard2", map_text("Hard2", 0, normal()), -5.)]);
+        fs::remove_file(set.map("Hard")).unwrap();
+        set.rename("Hard2", "Hard", &map_text("Hard2", 0, normal()));
+        let moved = set.opens("Hard");
+        assert_eq!((set.offset("Hard"), set.offset("Hard2")), (Some(-77.), Some(-5.)));
+        let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
+        assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
+        assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard2] is still kept under its old name.");
+        let reload = Search { may_ask: false, ..set.search() };
+        assert!(reload.run(&set.map("Hard"), None).unwrap().notices.is_empty(), "not at each reload");
+    }
+
+    let all = "Its folder was moved or renamed. All difficulties have their lanes, hits and keysounds again.";
+    for has_base in [false, true] {
+        let mut set = full_set("moved-all");
+        set.move_to("Elsewhere/1 Artist - Song");
+        if has_base {
+            stores::create(&stores::MapsetStore::SharedBase.path(&set.here.roots(), &set.folder), b"{}").unwrap();
+        }
+        let moved = set.opens("Hard");
+        assert_eq!(moved.notices[0].body, if has_base { "Its folder was moved or renamed." } else { all });
+    }
 }
 
 #[test]
-fn a_mapset_that_is_open_in_another_window_is_left_alone() {
+fn an_open_that_is_cancelled_or_finds_the_mapset_in_another_window_moves_nothing() {
+    let text = map_text("Hard", 0, hard());
+    let set = Set::new("moved-cancelled", &[("Hard", text.clone(), -77.)]);
+    set.rename("Hard", "Insane", &text);
+    let (records, search) = (set.records(), set.search());
+    search.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(matches!(search.run(&set.map("Insane"), None), Err(OpenFailed::Error(error)) if error == "Open cancelled"));
+    assert_eq!(set.records(), records);
+
     let mut set = full_set("moved-open");
     let marks = set.here.data.join("sessions").join(crate::pending::mapset_key(&set.folder));
     set.move_to("Elsewhere/1 Artist - Song");
@@ -626,30 +662,6 @@ fn a_mapset_that_is_open_in_another_window_is_left_alone() {
     drop(mark);
     set.opens("Hard");
     assert_eq!(set.offset("Hard"), Some(-77.));
-}
-
-/// With one object nothing is sure, so the folder is a question.
-#[test]
-fn a_folder_that_only_might_be_the_one_is_asked_about() {
-    let text = map_text("Hard", 0, hard().take(1));
-    let mut set = Set::new("moved-ask-folder", &[("Hard", text.clone(), -77.)]);
-    let old = set.move_to("Elsewhere/another name");
-    set.rename("Hard", "Insane", &map_text("Hard", 0, hard().take(2)));
-    let question = set.asks("Insane");
-    assert_eq!(question.was, Was::In(old.clone()));
-    assert_eq!(question.title(), "Did you move this map here?");
-    let said = question.yes(0).unwrap();
-    let moved = set.search().run(&set.map("Insane"), Some(&said)).unwrap();
-    assert_eq!((names(&moved), set.offset("Insane")), (vec![("Hard".into(), "Insane".into())], Some(-77.)));
-}
-
-#[test]
-fn a_renamed_difficulty_in_a_moved_folder_is_found_beside_its_sibling() {
-    let mut set = full_set("moved-and-renamed");
-    set.move_to("Elsewhere/another name");
-    set.rename("Hard", "Insane", &map_text("Hard", 0, hard()));
-    set.opens("Easy");
-    assert_eq!((set.offset("Insane"), set.offset("Easy")), (Some(-77.), Some(-5.)));
 }
 
 /// Folders as osu!lazer makes them for Edit externally; removed again at the end.
@@ -759,21 +771,6 @@ fn records_are_found_under_every_spelling_of_the_old_path() {
     assert!(snapshot_dir(&set.here.data, &set.folder).join(META_FILE).is_file());
 }
 
-#[test]
-fn two_opens_at_once_end_with_one_whole_session() {
-    let mut set = full_set("moved-twice");
-    let before = moving(&set);
-    set.move_to("Elsewhere/another name");
-    let (search, map) = (set.search(), set.map("Hard"));
-    std::thread::scope(|scope| {
-        let opens = [scope.spawn(|| search.run(&map, None).is_ok()), scope.spawn(|| search.run(&map, None).is_ok())];
-        assert!(opens.into_iter().any(|open| open.join().unwrap()));
-    });
-    set.opens("Hard");
-    assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));
-    assert!(!before.iter().any(|record| record.exists()) && moving(&set).iter().all(|record| record.exists()));
-}
-
 /// Export wrote [`text`] into a difficulty that was never opened in dawsu!.
 fn only_exported(set: &Set, version: &str, text: &str) {
     set.forget_session(version);
@@ -853,7 +850,7 @@ fn reserved(set: &Set) -> Vec<String> {
 }
 
 #[test]
-fn the_sample_numbers_of_a_difficulty_that_waits_for_the_question_stay_reserved() {
+fn a_difficulty_that_waits_for_the_question_keeps_its_work_and_its_sample_numbers() {
     let new = |name: &str| {
         let set = Set::new(name, &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
         wants(&set, "Hard", "soft-hitclap9.wav");
@@ -877,22 +874,20 @@ fn the_sample_numbers_of_a_difficulty_that_waits_for_the_question_stay_reserved(
     assert_eq!(called(&set.asks("Insane")), ["Hard"]);
     set.search().run(&set.map("Insane"), Some(&Answer::Was(set.map("Hard")))).unwrap();
     assert_eq!((set.offset("Insane"), set.offset("Hard"), keysounds(&set, "Insane")), (Some(-77.), None, Some("of hard".into())));
-}
 
-#[test]
-fn the_sounds_of_a_renamed_difficulty_stay_when_an_older_dawsu_wrote_its_session() {
-    let set = Set::new("moved-reserved-older", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
-    wants(&set, "Hard", "soft-hitclap9.wav");
-    without_its_map(&set, &set.map("Hard"));
-    set.rename("Hard", "Insane", &half_changed("Hard", hard()));
-    assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
-    let clean_up =
-        crate::sweep::project_texts(Some(&set.here.projects), &set.here.data, &set.folder, Some(&set.map("Easy")), crate::sweep::HiddenRows::All).unwrap();
-    assert!(clean_up.iter().any(|text| text.contains("soft-hitclap9.wav")));
-}
+    // An older dawsu! wrote its session.
+    {
+        let set = Set::new("moved-reserved-older", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
+        wants(&set, "Hard", "soft-hitclap9.wav");
+        without_its_map(&set, &set.map("Hard"));
+        set.rename("Hard", "Insane", &half_changed("Hard", hard()));
+        assert_eq!(reserved(&set), ["soft-hitclap9.wav"]);
+        let clean_up =
+            crate::sweep::project_texts(Some(&set.here.projects), &set.here.data, &set.folder, Some(&set.map("Easy")), crate::sweep::HiddenRows::All).unwrap();
+        assert!(clean_up.iter().any(|text| text.contains("soft-hitclap9.wav")));
+    }
 
-#[test]
-fn a_difficulty_that_waits_after_a_move_is_still_known_by_its_last_version() {
+    // It is still known by its last version, also after a move.
     let mut set = Set::new("moved-waits-proof", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
     // Every circle is somewhere else since the first open.
     let remapped = || hard().map(|(time, x)| (time, x + 60));
@@ -906,34 +901,6 @@ fn a_difficulty_that_waits_after_a_move_is_still_known_by_its_last_version() {
     assert_eq!(called(&set.asks("Insane")), ["Hard"]);
     set.opens("Other");
     assert_eq!((set.offset("Hard"), set.offset("Other")), (Some(-77.), None));
-}
-
-#[test]
-fn that_all_difficulties_have_their_work_is_only_said_when_it_is_true() {
-    let all = "Its folder was moved or renamed. All difficulties have their lanes, hits and keysounds again.";
-    for has_base in [false, true] {
-        let mut set = full_set("moved-all");
-        set.move_to("Elsewhere/1 Artist - Song");
-        if has_base {
-            stores::create(&stores::MapsetStore::SharedBase.path(&set.here.roots(), &set.folder), b"{}").unwrap();
-        }
-        let moved = set.opens("Hard");
-        assert_eq!(moved.notices[0].body, if has_base { "Its folder was moved or renamed." } else { all });
-    }
-}
-
-#[test]
-fn a_difficulty_with_other_work_under_its_new_name_says_so() {
-    let set = Set::new("moved-remade", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Hard2", map_text("Hard2", 0, normal()), -5.)]);
-    fs::remove_file(set.map("Hard")).unwrap();
-    set.rename("Hard2", "Hard", &map_text("Hard2", 0, normal()));
-    let moved = set.opens("Hard");
-    assert_eq!((set.offset("Hard"), set.offset("Hard2")), (Some(-77.), Some(-5.)));
-    let [note] = &moved.notices[..] else { panic!("{:?}", moved.notices) };
-    assert_eq!((note.title.as_str(), note.stays), ("Some difficulties already have work here", true));
-    assert_eq!(note.body, "dawsu! did not replace it. The work for [Hard2] is still kept under its old name.");
-    let reload = Search { may_ask: false, ..set.search() };
-    assert!(reload.run(&set.map("Hard"), None).unwrap().notices.is_empty(), "not at each reload");
 }
 
 #[test]
@@ -956,17 +923,6 @@ fn a_rename_after_a_revert_leaves_the_sample_names_trusted() {
     assert!(is_trusted());
 }
 
-#[test]
-fn a_move_that_was_cut_off_brings_the_others_too_when_the_same_one_opens() {
-    stopped_after_each(|open| {
-        let mut set = full_set("moved-cut-off-siblings");
-        set.move_to("Elsewhere/another name");
-        open(&set, "Easy");
-        set.opens("Easy");
-        assert_eq!((set.offset("Easy"), set.offset("Hard")), (Some(-5.), Some(-77.)));
-    });
-}
-
 #[cfg(windows)]
 #[test]
 fn another_file_that_cannot_be_read_does_not_stop_the_open() {
@@ -987,15 +943,22 @@ fn another_file_that_cannot_be_read_does_not_stop_the_open() {
     let _held = hold(set.map("Easy"));
     set.open("Hard").unwrap();
     assert_eq!((set.offset("Hard"), set.offset("Easy")), (Some(-77.), Some(-5.)));
-}
 
-#[test]
-fn a_cancelled_open_moves_nothing() {
-    let text = map_text("Hard", 0, hard());
-    let set = Set::new("moved-cancelled", &[("Hard", text.clone(), -77.)]);
+    // A huge file is not read: reading it would fail.
+    let set = Set::new("moved-huge", &[("Hard", text.clone(), -77.)]);
     set.rename("Hard", "Insane", &text);
-    let (records, search) = (set.records(), set.search());
-    search.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(matches!(search.run(&set.map("Insane"), None), Err(OpenFailed::Error(error)) if error == "Open cancelled"));
-    assert_eq!(set.records(), records);
+    let huge = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(set.map("Huge")).unwrap();
+    huge.set_len(33 * 1024 * 1024).unwrap();
+    set.open("Insane").unwrap();
+    assert_eq!(set.offset("Insane"), Some(-77.));
+
+    // Without a gone name, an open reads no other difficulty.
+    let set = Set::new("moved-no-reads", &[("Hard", map_text("Hard", 0, hard()), -77.), ("Easy", map_text("Easy", 0, normal()), -5.)]);
+    // Another program holds the one that opens: reading it would fail, and it is read with the others.
+    let _held = hold(set.map("Hard"));
+    assert!(set.open("Hard").unwrap().maps.is_empty());
+    fs::remove_file(set.map("Easy")).unwrap();
+    assert!(
+        matches!(set.open("Hard"), Err(OpenFailed::Error(error)) if error.starts_with("dawsu! found earlier work") && error.ends_with("Nothing is lost. Try again."))
+    );
 }

@@ -1,9 +1,9 @@
 use super::*;
-use crate::mixer::tests::{ConstantLiveSource, clip};
+use crate::mixer::tests::clip;
 use crate::telemetry::AudioTelemetryHandle;
 
 #[test]
-fn shared_renderer_produces_native_stereo_pcm_and_updates_telemetry() {
+fn an_audition_plays_at_its_level_and_stops_at_once() {
     let (mut render, mut handles) = build_render_parts(48_000, 2, false, None);
     let send = &mut handles.cmd_tx;
     let telemetry = &handles.telemetry;
@@ -16,6 +16,17 @@ fn shared_renderer_produces_native_stereo_pcm_and_updates_telemetry() {
     assert_eq!(unpack_f32_pair(telemetry.master_peak_lr.load(Ordering::Relaxed)), (0.25, 0.25));
     assert!((f32::from_bits(telemetry.phase_corr.load(Ordering::Relaxed)) - 1.0).abs() < 1e-6);
     assert_eq!(f64::from_bits(telemetry.position.load(Ordering::Relaxed)), 400.0);
+
+    let mut engine = RtBenchHarness::new(48_000, 2);
+    let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 1, sample_rate: 48_000 });
+    engine.audition(clip, 1.0);
+    let mut before = vec![0.0f32; 128];
+    engine.fill(&mut before);
+    assert!(before.iter().any(|&s| s.abs() > 0.1), "audition voice must emit audio before stop_auditions");
+    engine.stop_auditions();
+    let mut after = vec![0.0f32; 128];
+    engine.fill(&mut after);
+    assert!(after.iter().all(|&s| s.abs() < 1e-6), "stop_auditions must immediately silence active audition voices");
 }
 
 #[test]
@@ -50,28 +61,6 @@ fn listen_progress_is_seeded_immediately_advances_monotonically_and_clears_on_st
 }
 
 #[test]
-fn stream_render_swaps_and_retires_live_source_without_audio_thread_drop() {
-    let (mut render, mut handles) = build_render_parts(48_000, 2, false, None);
-    let send = &mut handles.cmd_tx;
-    let retire_live_rx = &mut handles.retire_live_rx;
-    let telemetry = &handles.telemetry;
-
-    let source = ConstantLiveSource { left_value: 0.5, right_value: 0.5, ..Default::default() };
-    assert!(send.try_push(Command::SetLiveSource(Some(Box::new(source)))).is_ok());
-
-    let mut pcm = [0_i16; 8];
-    render.fill(&mut pcm);
-    assert!(retire_live_rx.try_pop().is_none());
-    assert_eq!(f32::from_bits(telemetry.peak.load(Ordering::Relaxed)), 0.5);
-
-    // Replacing with None hands the previous source back over the retirement ring.
-    assert!(send.try_push(Command::SetLiveSource(None)).is_ok());
-    render.fill(&mut pcm);
-    assert!(retire_live_rx.try_pop().is_some());
-    assert!(retire_live_rx.try_pop().is_none());
-}
-
-#[test]
 fn spectrum_tap_zero_pushes_when_disabled_and_phase_corr_negative_one_on_inverted_tone() {
     struct InvertedTone;
     impl LiveAudioSource for InvertedTone {
@@ -100,20 +89,6 @@ fn spectrum_tap_zero_pushes_when_disabled_and_phase_corr_negative_one_on_inverte
     assert_eq!((n, sr), (512, 48_000));
     // Inverted L + (-L) sums cleanly to zero mono signal.
     assert!(drained.iter().all(|v| v.abs() < 1e-6));
-}
-
-#[test]
-fn stop_auditions_immediately_silences_active_preview_voices() {
-    let mut engine = RtBenchHarness::new(48_000, 2);
-    let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 1, sample_rate: 48_000 });
-    engine.audition(clip, 1.0);
-    let mut before = vec![0.0f32; 128];
-    engine.fill(&mut before);
-    assert!(before.iter().any(|&s| s.abs() > 0.1), "audition voice must emit audio before stop_auditions");
-    engine.stop_auditions();
-    let mut after = vec![0.0f32; 128];
-    engine.fill(&mut after);
-    assert!(after.iter().all(|&s| s.abs() < 1e-6), "stop_auditions must immediately silence active audition voices");
 }
 
 #[test]

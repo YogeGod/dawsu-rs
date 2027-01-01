@@ -59,23 +59,6 @@ fn lane_hover_links_the_header_grid_and_overview_without_selecting() {
 }
 
 #[test]
-fn clicking_the_grip_in_a_small_window_keeps_the_preferred_overview_height() {
-    let scratch = Scratch::new("overview-keep-height");
-    let (_, mut h) = opened(&scratch);
-    let edge = overview(&h).center_top();
-    drag(&mut h, PointerButton::Primary, edge, edge - vec2(0., 130.));
-    let preferred = overview(&h).height();
-    h.set_size(vec2(1500., 500.));
-    h.run_steps(3);
-    let smaller = overview(&h);
-    assert!(smaller.height() < preferred);
-    click_at(&mut h, smaller.center_top(), 1);
-    h.set_size(super::DEFAULT_SIZE);
-    h.run_steps(3);
-    assert_eq!(overview(&h).height(), preferred);
-}
-
-#[test]
 fn objects_overview_top_edge_resizes_and_double_click_restores_45_points() {
     let scratch = Scratch::new("objects-overview-height");
     let (_, mut h) = opened(&scratch);
@@ -108,4 +91,19 @@ fn objects_overview_top_edge_resizes_and_double_click_restores_45_points() {
     click_at(&mut h, inside, 1);
     assert_ne!(h.state().view.start_ms, before.1);
     assert_eq!(overview(&h), initial);
+
+    // A smaller window and a click there keep the chosen height. The pause keeps that click from
+    // being the second of a double-click.
+    h.run_steps(60);
+    let edge = overview(&h).center_top();
+    drag(&mut h, PointerButton::Primary, edge, edge - vec2(0., 130.));
+    let preferred = overview(&h).height();
+    h.set_size(vec2(1500., 500.));
+    h.run_steps(3);
+    let smaller = overview(&h);
+    assert!(smaller.height() < preferred);
+    click_at(&mut h, smaller.center_top(), 1);
+    h.set_size(super::DEFAULT_SIZE);
+    h.run_steps(3);
+    assert_eq!(overview(&h).height(), preferred, "a click in a small window lost the chosen height");
 }

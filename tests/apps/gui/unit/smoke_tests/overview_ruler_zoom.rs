@@ -1,7 +1,7 @@
 //! P3-02b SCR-1b: the Overview ruler, zoom, hover, follow and info strip. The ruler and follow are
 //! the editor's own since R-OVX-SHARED-RULER.
 
-use super::overview_screen::{four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, set_stars, settle_overview};
+use super::overview_screen::{four_diff_mapset, history_version, names_w, osu_bytes, row_labels, row_rect, settle_overview};
 use super::*;
 use crate::overview_screen::row::{hover_text, info_text};
 use crate::overview_screen::{LEGEND, Screen, marks, ruler, view};
@@ -493,22 +493,6 @@ fn main_row_is_gold_and_says_what_it_is_for() {
 }
 
 #[test]
-fn unrated_row_shows_dash_and_sorts_by_hits() {
-    let scratch = Scratch::new("overview-unrated");
-    let (mut harness, _) = open(&scratch);
-    assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"], "unrated: by hit count (4, 3, 2)");
-    let dash = |harness: &Harness<'_, Native>, version: &str| texts_in(harness, row_rect(harness, version)).iter().any(|(_, t)| t == "–");
-    for version in ["Hard", "Normal", "Easy"] {
-        assert!(dash(&harness, version), "{version} shows –");
-    }
-    assert!(!dash(&harness, "Hitsounds"), "the main difficulty has its gold diamond there");
-    set_stars(&mut harness, &[("Easy", 2.0)]);
-    assert_eq!(row_labels(&harness), ["Hitsounds", "Easy", "Hard", "Normal"], "rated first, the unrated rest by hits");
-    assert!(!dash(&harness, "Easy"));
-    assert!(dash(&harness, "Hard") && dash(&harness, "Normal"));
-}
-
-#[test]
 fn header_with_zoom_fits_at_1024x640() {
     let scratch = Scratch::new("overview-header-cramped");
     let (harness, _) = open_with(&scratch, CRAMPED_SIZE, |t| t);
@@ -583,7 +567,7 @@ fn sections_lane_shows_separate_named_sections() {
 }
 
 #[test]
-fn zoom_keys_change_the_zoom() {
+fn the_keys_zoom_and_tab_never_stops_on_the_ruler() {
     let scratch = Scratch::new("overview-zoom-keys");
     let (mut harness, _) = open(&scratch);
     let zoom = |harness: &Harness<'_, Native>| harness.state().overview.view.zoom;
@@ -605,12 +589,7 @@ fn zoom_keys_change_the_zoom() {
     assert_eq!(zoom(&harness), view::MIN_ZOOM, "zoom out stops at the minimum");
     assert_eq!(harness.state().app.zoom(), editor_zoom, "the editor's own zoom never changes");
     assert_eq!(harness.state().overview.screen, Screen::Overview);
-}
 
-#[test]
-fn tab_never_focuses_the_ruler() {
-    let scratch = Scratch::new("overview-ruler-focus");
-    let (mut harness, _) = open(&scratch);
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     // Not focusable at all: egui offers the Focus action only for focusable senses.
     assert!(!harness.get_by_label(ruler::LABEL).accesskit_node().data().supports_action(egui::accesskit::Action::Focus), "the ruler is not focusable");
@@ -761,35 +740,6 @@ fn whole_song_strip_moves_the_view() {
     assert!((v.scroll + v.span() / 2.0 - 0.2).abs() < 0.01, "the view stands around the click: {v:?}");
     assert_eq!(harness.state().app.position_ms(), position, "the playhead stays");
     assert_eq!(osu_bytes(&hard), bytes, "no file changes");
-}
-
-#[test]
-fn main_row_stands_right_under_the_song() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("overview-main-on-top");
-    let (harness, _) = open(&scratch);
-    let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
-    let song = harness.get_by_label(crate::overview_screen::screen::SONG).rect();
-    let main = row_rect(&harness, "Hitsounds");
-    let first = ["Hard", "Normal", "Easy"].map(|v| row_rect(&harness, v).top()).into_iter().fold(f32::INFINITY, f32::min);
-    assert!((song.top() - ruler_rect.bottom()).abs() < 0.5 && (main.top() - song.bottom()).abs() < 0.5, "{ruler_rect:?} {song:?} {main:?}");
-    assert!((first - main.bottom()).abs() < 0.5, "the others follow without a gap: {first} under {main:?}");
-}
-
-#[test]
-fn no_main_difficulty_no_gold_row() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("overview-no-main");
-    let (_, hard) = four_diff_mapset(&scratch);
-    let hs = hard.with_file_name("dawsu! - Journey (Tests) [Hitsounds].osu");
-    let text = fs::read_to_string(&hs).unwrap().replace("Version:Hitsounds", "Version:Insane");
-    fs::write(hs.with_file_name("dawsu! - Journey (Tests) [Insane].osu"), text).unwrap();
-    fs::remove_file(&hs).unwrap();
-    let mut harness = build_harness(&scratch);
-    open_copied_map_to_overview(&mut harness, hard);
-    settle_overview(&mut harness);
-    assert!(harness.state().app.mapset_overview().rows.iter().all(|r| !r.is_hs), "no hitsound row");
-    assert!(gold_rows(&harness).is_empty(), "no gold row without a main difficulty");
 }
 
 #[test]

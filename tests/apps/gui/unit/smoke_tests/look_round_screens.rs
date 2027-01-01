@@ -1,8 +1,8 @@
 //! Look round, part 4 (owner, 2026-12-23): the rest, screen by screen. Lit toolbar buttons are one
-//! soft blue, selected hits are pink, windows keep their size and stay inside a small window, and
-//! small buttons are easy to hit.
+//! soft blue, windows keep their size and stay inside a small window, and small buttons
+//! are easy to hit.
 
-use super::color_schemes::{face_and_icon, shapes};
+use super::color_schemes::shapes;
 use super::overview_screen::{four_diff_mapset, settle_overview};
 use super::*;
 use eframe::egui::{Color32, Rect, Shape, vec2};
@@ -18,52 +18,6 @@ fn open(scratch: &Scratch, size: egui::Vec2) -> Harness<'static, Native> {
     settle_jobs(&mut harness, "open the map");
     harness.run_steps(3);
     harness
-}
-
-/// The colors of every painted text that is exactly `text`.
-fn inks(harness: &Harness<'_, Native>, text: &str) -> Vec<Color32> {
-    let ink = |t: &egui::epaint::TextShape| t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color);
-    let found = shapes(harness).filter_map(|s| match s {
-        Shape::Text(t) if t.galley.job.text == text => Some(match ink(t) {
-            Color32::PLACEHOLDER => t.fallback_color,
-            ink => ink,
-        }),
-        _ => None,
-    });
-    found.collect()
-}
-
-fn face(harness: &Harness<'_, Native>, label: &str) -> (Color32, Color32) {
-    face_and_icon(harness, harness.get_by_label(label).rect().center())
-}
-
-#[test]
-fn every_lit_toolbar_button_is_the_same_soft_blue() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("screens-lit");
-    let mut harness = open(&scratch, WIDE);
-    let (fill, _, ink) = crate::ribbon::active_face(&theme::palette());
-    // A tool from the list behind the small arrow shows beside it.
-    harness.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Ramp);
-    harness.run_steps(4);
-    let more = harness.get_by_label("▾").rect();
-    assert_eq!(face_and_icon(&harness, more.left_center() + vec2(15.0, 0.0)), (fill, ink), "Ramp");
-    harness.state_mut().open_keysounds_mode();
-    harness.run_steps(3);
-    let native = harness.state_mut();
-    native.roll.ghosts = true;
-    native.roll.typing.enabled = true;
-    native.app.update_preferences(|p| p.return_on_stop = true);
-    harness.run_steps(3);
-    for (label, on) in [("Follow", !harness.state().follow.mode.is_off()), ("Center", harness.state().follow.centre)] {
-        if !on {
-            harness.get_by_label(label).click();
-            harness.run_steps(3);
-        }
-    }
-    for label in ["Follow", "Center", "Return on stop", "Ghosts", "Typing", "Left Inspector"] {
-        assert_eq!(face(&harness, label), (fill, ink), "{label}");
-    }
 }
 
 /// The outline of the button `label`.
@@ -103,40 +57,6 @@ fn the_instrument_buttons_light_up_and_still_follow_the_mouse() {
     harness.state_mut().open_keysounds_mode();
     harness.run_steps(4);
     follows(&mut harness, "Track instrument");
-}
-
-/// One icon, one meaning: the stacked layers are Default hitsounding.
-#[test]
-fn ghosts_has_an_icon_of_its_own() {
-    let scratch = Scratch::new("screens-ghosts");
-    let mut harness = open(&scratch, WIDE);
-    harness.state_mut().open_keysounds_mode();
-    harness.run_steps(3);
-    let at = harness.get_by_label("Ghosts").rect();
-    let drawn: Vec<_> = shapes(&harness)
-        .filter_map(|s| match s {
-            Shape::Mesh(m) if at.contains_rect(m.calc_bounds()) => Some(m.texture_id),
-            _ => None,
-        })
-        .collect();
-    let icon = |name: &str| crate::chrome::icon(&harness.ctx, name).unwrap().id();
-    assert_eq!(drawn, [icon("Ghosts")]);
-    assert_ne!(icon("Ghosts"), icon("Layers"));
-}
-
-#[test]
-fn the_number_of_selected_hits_is_pink_everywhere() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("screens-pink");
-    let mut harness = open(&scratch, WIDE);
-    harness.key_press_modifiers(CTRL, egui::Key::A);
-    harness.run_steps(3);
-    let count = selection_count(harness.state());
-    assert!(count > 1);
-    let found = inks(&harness, &format!("{count} hits selected"));
-    let pink = |c: &Color32| c.r() > 200 && c.g() < 180 && c.b() < 200;
-    assert!(found.len() >= 2, "in the status bar and the Inspector: {found:?}");
-    assert!(found.iter().all(pink), "{found:?}");
 }
 
 /// The window and its X stay where they are, and only one button is blue.
@@ -217,7 +137,7 @@ fn tab_rect(harness: &Harness<'_, Native>, name: &str) -> Rect {
 }
 
 #[test]
-fn lane_options_opens_under_its_button_and_stays_in_a_small_window() {
+fn lane_options_and_the_color_box_stay_in_a_small_window() {
     let scratch = Scratch::new("screens-lane-options");
     let mut harness = open(&scratch, SMALL);
     let button = harness.get_by_label("Lane options").rect();
@@ -225,21 +145,8 @@ fn lane_options_opens_under_its_button_and_stays_in_a_small_window() {
     harness.run_steps(6);
     let area = popover(&harness, button);
     assert!(area.left() >= 7.9 && area.right() <= SMALL.x - 7.9 && area.bottom() <= SMALL.y - 7.9, "{area:?}");
-}
 
-/// The biggest painted box that starts near the bottom of `button`.
-fn popover(harness: &Harness<'_, Native>, button: Rect) -> Rect {
-    let found = shapes(harness).filter_map(|s| match s {
-        Shape::Rect(r) if r.fill.a() == 255 && r.rect.height() > 90.0 && r.rect.width() > 150.0 && r.rect.width() < 500.0 => Some(r.rect),
-        _ => None,
-    });
-    let near = found.filter(|r| r.left() <= button.right() && r.right() >= button.left()).last();
-    near.expect("a box near the button")
-}
-
-/// It planned 276 px and grew to 600, over the edge of a small window. It is 300 px now.
-#[test]
-fn the_color_box_is_as_narrow_as_planned() {
+    // The color box planned 276 px and grew to 600, over the edge. It is 300 px now.
     for size in [WIDE, SMALL] {
         let scratch = Scratch::new("screens-color");
         let mut harness = open(&scratch, size);
@@ -252,6 +159,16 @@ fn the_color_box_is_as_narrow_as_planned() {
         let area = harness.ctx.memory(|m| m.area_rect(egui::Id::unique("cubase-color-popover"))).unwrap();
         assert!(area.width() < 303.0 && area.right() < size.x - 5.0 && area.contains_rect(words.union(hint)), "{area:?} {words:?} {hint:?}");
     }
+}
+
+/// The biggest painted box that starts near the bottom of `button`.
+fn popover(harness: &Harness<'_, Native>, button: Rect) -> Rect {
+    let found = shapes(harness).filter_map(|s| match s {
+        Shape::Rect(r) if r.fill.a() == 255 && r.rect.height() > 90.0 && r.rect.width() > 150.0 && r.rect.width() < 500.0 => Some(r.rect),
+        _ => None,
+    });
+    let near = found.filter(|r| r.left() <= button.right() && r.right() >= button.left()).last();
+    near.expect("a box near the button")
 }
 
 /// The names of the slider lanes are whole at every width of their column (140 to 250 px).
@@ -301,18 +218,6 @@ fn the_names_in_the_mixer_never_run_over_its_buttons() {
     assert!(seen > 2, "names were checked");
 }
 
-/// Below the ruler and the sections, so it covers no bar numbers and no names.
-#[test]
-fn the_flag_where_you_stopped_stands_on_the_song_row() {
-    let (band, lanes) = (Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(500., 30.)), Rect::from_min_max(egui::pos2(0., 48.), egui::pos2(500., 200.)));
-    let mut harness = Harness::builder().with_size(vec2(500., 220.)).with_context_setup(theme::apply).build_ui(move |ui| {
-        crate::overview_screen::screen::stopped_flag(ui, band, lanes, 100., &theme::palette());
-    });
-    harness.run_steps(2);
-    let words = harness.output().shapes.iter().find(|c| matches!(&c.shape, Shape::Text(t) if t.galley.job.text == crate::overview_screen::screen::STOPPED));
-    assert!(words.unwrap().shape.visual_bounding_rect().top() >= lanes.top());
-}
-
 /// Owner, 2026-12-23: a lit box around the difficulty you hear, blue for the open one, yellow for S.
 #[test]
 fn the_speaker_of_the_difficulty_you_hear_has_a_lit_box() {
@@ -358,21 +263,4 @@ fn small_buttons_are_easy_to_hit() {
     ctx.request_repaint();
     harness.run_steps(3);
     least(&harness, "▶");
-}
-
-/// A step you skipped is a hint, not an error.
-#[test]
-fn a_skipped_step_is_a_yellow_hint() {
-    assert_eq!(crate::toasts::error_tone("Load a Drum VST3 instrument first."), "warning");
-    assert_eq!(crate::toasts::error_tone("The disk is full."), "error");
-    let _palette = palette_lock();
-    let scratch = Scratch::new("screens-hint");
-    let mut harness = open(&scratch, WIDE);
-    let p = theme::palette();
-    for (text, ink) in [("Load a Drum VST3 instrument first.", p.warning), ("The disk is full.", p.error)] {
-        harness.state_mut().app.set_error(Some(text.into()));
-        harness.run_steps(3);
-        let found = inks(&harness, text);
-        assert!(found.contains(&ink), "{text}: {found:?}");
-    }
 }

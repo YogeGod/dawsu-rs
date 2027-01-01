@@ -23,7 +23,7 @@ fn search_renamed(scratch: &Scratch) -> Harness<'static, Native> {
 }
 
 #[test]
-fn review406_search_jump_resumes_after_rename_answer() {
+fn review406_a_search_jump_waits_for_the_rename_answer() {
     let scratch = Scratch::new("search-rename-yes");
     let mut h = search_renamed(&scratch);
     answer(&mut h, YES);
@@ -31,10 +31,8 @@ fn review406_search_jump_resumes_after_rename_answer() {
     assert!(h.state().app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Insane].osu"));
     assert_eq!(h.state().app.song_offset(), -77.);
     assert!(!h.state().start.copies.open);
-}
 
-#[test]
-fn review406_search_cancel_rename_returns_to_results_without_jumping() {
+    // Cancel.
     let scratch = Scratch::new("search-rename-cancel");
     let mut h = search_renamed(&scratch);
     let before = h.state().app.position_ms();
@@ -43,10 +41,8 @@ fn review406_search_cancel_rename_returns_to_results_without_jumping() {
     assert!(h.state().start.copies.open && says(&h, "The selected copy did not open. Search again."));
     assert!(h.state().app.document().is_none());
     assert_eq!(h.state().app.position_ms(), before);
-}
 
-#[test]
-fn review406_search_rechecks_sample_after_rename_answer() {
+    // The sample changed while the question was open.
     let scratch = Scratch::new("search-rename-changed");
     let mut h = search_renamed(&scratch);
     fs::write(scratch.path("mapset/cue.wav"), dawsu_test_support::wav16(44100, 1, &[4000; 1024])).unwrap();

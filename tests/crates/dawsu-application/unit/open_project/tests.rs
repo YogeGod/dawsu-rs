@@ -125,7 +125,7 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 // Task 7: opening.
 
 #[test]
-fn a_project_opens_like_a_map_and_shows_its_own_name() {
+fn a_project_opens_like_a_map_with_its_own_name_and_live_sync_rests() {
     let desk = Desk::new("open-project-open");
     drop(desk.project());
     let mut app = desk.open(&desk.target);
@@ -146,6 +146,21 @@ fn a_project_opens_like_a_map_and_shows_its_own_name() {
     settle(&mut app);
     assert_eq!(app.project_file(), None, "a map outside leaves it");
     assert_eq!(app.preferences().recent.len(), 2);
+
+    // Live Sync rests while it is open.
+    let desk = Desk::new("open-project-live-sync");
+    let mut app = desk.project();
+    app.shell.preferences.live_sync_enabled = true;
+    let view = app.live_sync_view();
+    assert!(view.paused && !view.enabled);
+    app.poll();
+    assert_eq!(app.live_sync_view().status, dawsu_live_sync::LiveSyncStatus::Off);
+    app.set_live_sync_enabled(false);
+    assert!(app.preferences().live_sync_enabled, "the choice for normal maps stays");
+    app.shell.preferences.live_sync_enabled = false;
+    app.request_open(desk.map.clone());
+    settle(&mut app);
+    assert!(!app.live_sync_view().paused);
 }
 
 #[test]
@@ -176,7 +191,7 @@ fn a_second_window_cannot_open_the_same_project() {
 }
 
 #[test]
-fn a_file_that_does_not_open_changes_nothing() {
+fn a_file_that_does_not_open_changes_nothing_and_keeps_the_work() {
     let desk = Desk::new("open-project-refused");
     let mut app = desk.project();
     let open = app.document().unwrap().path.clone();
@@ -189,6 +204,22 @@ fn a_file_that_does_not_open_changes_nothing() {
     assert!(app.error().is_some());
     assert_eq!((app.project_file(), &app.document().unwrap().path), (Some(desk.target.as_path()), &open));
     assert_eq!(tree(&data).keys().collect::<Vec<_>>(), before.keys().collect::<Vec<_>>());
+
+    // Unsaved work that was dropped for the other file.
+    let desk = Desk::new("open-project-keep");
+    let mut app = desk.project();
+    name_lane(&mut app, "Snare");
+    app.request_open(desk.scratch.path("Songs/gone.osu"));
+    assert!(app.has_pending_open());
+    app.discard_and_open();
+    wait(&mut app);
+    assert!(app.error().is_some());
+    assert_eq!(lane_name(&app).as_deref(), Some("Snare"));
+    drop(app);
+    let mut app = desk.window();
+    app.request_open(desk.target.clone());
+    wait(&mut app);
+    assert!(app.project_question().is_some(), "the work is offered after all");
 }
 
 // Task 8: unsaved work.
@@ -310,7 +341,7 @@ fn a_change_is_noticed_by_itself_and_going_back_clears_it() {
 }
 
 #[test]
-fn leaving_with_unsaved_work_asks_first() {
+fn another_map_opens_only_after_the_work_is_saved() {
     let desk = Desk::new("open-project-asks");
     let mut app = desk.project();
     name_lane(&mut app, "Snare");
@@ -328,6 +359,18 @@ fn leaving_with_unsaved_work_asks_first() {
     assert_eq!(app.project_file(), None, "saved, and then the map opened");
     let app = desk.open(&desk.target);
     assert_eq!(app.document().unwrap().version(), "Easy");
+
+    // With an Export after each Save, the map waits until the project is written.
+    let desk = Desk::new("open-project-export-then-open");
+    let mut app = desk.project();
+    app.set_export_on_save(true);
+    add_clap(&mut app);
+    save_until(&mut app, Application::exports_after_save);
+    app.request_open(desk.map.clone());
+    settle(&mut app);
+    assert_eq!(app.project_file(), None, "{}", app.status());
+    assert_eq!(app.document().unwrap().path, desk.map.canonicalize().unwrap());
+    assert!(has_clap(&desk.open(&desk.target)), "and the project was saved first");
 }
 
 // Task 9: Save and Save project as….
@@ -371,7 +414,7 @@ fn open_id(desk: &Desk) -> String {
 }
 
 #[test]
-fn save_writes_the_project_and_keeps_the_version_before() {
+fn save_and_save_project_as_keep_the_version_before() {
     let desk = Desk::new("open-project-save");
     let mut app = desk.project();
     let first = save_id(&desk.target).unwrap();
@@ -395,6 +438,17 @@ fn save_writes_the_project_and_keeps_the_version_before() {
     assert!(backups.keys().any(|path| save_id(path).is_ok_and(|id| id == first)), "{:?}", backups.keys());
     drop(app);
     assert!(has_clap(&desk.open(&desk.target)));
+
+    // Save project as… over another project.
+    let desk = Desk::new("open-project-replaced");
+    drop(desk.project());
+    let (old, id) = (std::fs::read(&desk.target).unwrap(), open_id(&desk));
+    let mut app = desk.open(&desk.map);
+    app.save_project_as(desk.target.clone());
+    settle(&mut app);
+    assert_ne!(open_id(&desk), id, "a map outside a project makes a new one");
+    let backups = tree(&desk.scratch.path("data/backups/projects").join(id));
+    assert!(backups.values().any(|kept| *kept == old));
 }
 
 #[test]
@@ -499,7 +553,7 @@ fn work_after_a_crash_is_offered_inside_the_project() {
 }
 
 #[test]
-fn unsaved_hits_after_a_crash_come_back_inside_the_project() {
+fn unsaved_hits_and_keysounds_after_a_crash_come_back_inside_the_project() {
     let desk = Desk::new("open-project-crash-hits");
     for from_the_card in [true, false] {
         let mut app = if desk.target.exists() { desk.open(&desk.target) } else { desk.project() };
@@ -525,6 +579,20 @@ fn unsaved_hits_after_a_crash_come_back_inside_the_project() {
         assert!(app.recovery_offers().unwrap().is_empty(), "dropped work is not offered again");
         assert_eq!(desk.open(&desk.target).project_question(), None);
     }
+
+    // Keysounds.
+    let desk = Desk::new("open-project-crash-keysounds");
+    let mut app = desk.project();
+    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    app.autosave_recovery_now();
+    let mut app = crash_and_continue(&desk, app);
+    assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
+    assert!(app.has_dirty_keysounds() && !app.has_dirty_beatmap() && app.is_dirty());
+    app.save();
+    settle(&mut app);
+    assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{}", app.status());
+    drop(app);
+    assert_eq!(desk.open(&desk.target).keysound.keysounds.document.tracks.len(), 1);
 }
 
 /// The window is gone in the middle of a Save. Then the file is opened again, with the work.
@@ -555,7 +623,8 @@ fn is_packing(app: &Application) -> bool {
 }
 
 #[test]
-fn work_that_stopped_between_save_and_pack_is_offered() {
+fn a_crash_or_a_change_in_the_middle_of_a_save_loses_nothing() {
+    // A crash after the map is saved and before the project is written.
     let desk = Desk::new("open-project-crash-between");
     let mut app = desk.project();
     add_clap(&mut app);
@@ -569,10 +638,8 @@ fn work_that_stopped_between_save_and_pack_is_offered() {
     app.save();
     settle(&mut app);
     assert!(!app.is_dirty());
-}
 
-#[test]
-fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
+    // A crash right after the project was written.
     let desk = Desk::new("open-project-crash-after");
     let mut app = desk.project();
     let first = save_id(&desk.target).unwrap();
@@ -595,10 +662,21 @@ fn work_goes_on_after_a_crash_right_after_the_file_was_written() {
     app.save();
     settle(&mut app);
     assert!(!app.is_dirty(), "{}", app.status());
+
+    // A change while the project is written.
+    let desk = Desk::new("open-project-change-meanwhile");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save_until(&mut app, is_packing);
+    // The worker got the session before it started.
+    app.set_lane_gain(clap(), 0.5);
+    wait(&mut app);
+    app.check_project_now();
+    assert!(app.project_unsaved());
 }
 
 #[test]
-fn a_recording_goes_on_in_the_project_that_the_map_is_saved_as() {
+fn a_recording_goes_on_in_save_project_as_and_holds_back_another_difficulty() {
     let desk = Desk::new("open-project-save-as-recording");
     let mut app = desk.open(&desk.map);
     app.toggle_tap_recording().unwrap();
@@ -607,10 +685,8 @@ fn a_recording_goes_on_in_the_project_that_the_map_is_saved_as() {
     settle(&mut app);
     assert_eq!(app.project_file(), Some(desk.target.as_path()));
     assert_eq!(app.toggle_tap_recording().unwrap().committed_taps, 1, "in the same difficulty");
-}
 
-#[test]
-fn another_difficulty_of_the_project_waits_for_what_was_recorded() {
+    // Another difficulty of the project waits for what was recorded.
     let desk = Desk::new("open-project-recording-asks");
     let mut app = desk.project();
     app.toggle_tap_recording().unwrap();
@@ -660,7 +736,21 @@ fn a_save_as_that_fails_leaves_the_file_that_was_there() {
 }
 
 #[test]
-fn dropped_hits_stay_dropped_beside_an_unreadable_copy() {
+fn an_unreadable_recovery_copy_stops_neither_opening_nor_dropping() {
+    let desk = Desk::new("open-project-unreadable-copy");
+    let mut app = desk.project();
+    name_lane(&mut app, "Snare");
+    app.save_session().unwrap();
+    app.check_project_now();
+    let broken = desk.scratch.path("data/recovery/x.json");
+    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
+    std::fs::write(&broken, b"{}").unwrap();
+    let app = crash_and_continue(&desk, app);
+    assert_eq!(lane_name(&app).as_deref(), Some("Snare"));
+    assert!(app.shell.warnings.iter().any(|warning| warning.contains("x.json")), "{:?}", app.shell.warnings);
+    assert!(broken.is_file());
+
+    // Dropped hits stay dropped beside it.
     let desk = Desk::new("open-project-drop-unreadable");
     let mut app = desk.project();
     add_clap(&mut app);
@@ -676,19 +766,6 @@ fn dropped_hits_stay_dropped_beside_an_unreadable_copy() {
     settle(&mut app);
     drop(app);
     assert!(desk.open(&desk.target).project_question().is_none());
-}
-
-#[test]
-fn a_project_that_is_replaced_goes_to_its_own_backups() {
-    let desk = Desk::new("open-project-replaced");
-    drop(desk.project());
-    let (old, id) = (std::fs::read(&desk.target).unwrap(), open_id(&desk));
-    let mut app = desk.open(&desk.map);
-    app.save_project_as(desk.target.clone());
-    settle(&mut app);
-    assert_ne!(open_id(&desk), id, "a map outside a project makes a new one");
-    let backups = tree(&desk.scratch.path("data/backups/projects").join(id));
-    assert!(backups.values().any(|kept| *kept == old));
 }
 
 #[test]
@@ -715,22 +792,6 @@ fn dropped_work_stays_dropped_when_the_next_project_has_a_question() {
     assert_eq!((app.project_file(), lane_name(&app).as_deref()), (Some(second.as_path()), Some("Snare")));
     drop(app);
     assert_eq!(lane_name(&desk.open(&desk.target)), None, "and opens without a question");
-}
-
-#[test]
-fn an_unreadable_recovery_copy_does_not_stop_a_project() {
-    let desk = Desk::new("open-project-unreadable-copy");
-    let mut app = desk.project();
-    name_lane(&mut app, "Snare");
-    app.save_session().unwrap();
-    app.check_project_now();
-    let broken = desk.scratch.path("data/recovery/x.json");
-    std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
-    std::fs::write(&broken, b"{}").unwrap();
-    let app = crash_and_continue(&desk, app);
-    assert_eq!(lane_name(&app).as_deref(), Some("Snare"));
-    assert!(app.shell.warnings.iter().any(|warning| warning.contains("x.json")), "{:?}", app.shell.warnings);
-    assert!(broken.is_file());
 }
 
 #[test]
@@ -773,33 +834,6 @@ fn a_copy_of_the_file_does_not_take_the_work_of_the_original() {
     app.request_open(desk.scratch.path("Projects/Renamed.dawsuhs"));
     wait(&mut app);
     assert!(app.project_question().is_some(), "a renamed file is the same one");
-}
-
-#[test]
-fn a_change_while_the_file_is_written_is_not_forgotten() {
-    let desk = Desk::new("open-project-change-meanwhile");
-    let mut app = desk.project();
-    add_clap(&mut app);
-    save_until(&mut app, is_packing);
-    // The worker got the session before it started.
-    app.set_lane_gain(clap(), 0.5);
-    wait(&mut app);
-    app.check_project_now();
-    assert!(app.project_unsaved());
-}
-
-#[test]
-fn a_map_asked_for_during_the_export_after_a_save_opens_once_the_file_is_written() {
-    let desk = Desk::new("open-project-export-then-open");
-    let mut app = desk.project();
-    app.set_export_on_save(true);
-    add_clap(&mut app);
-    save_until(&mut app, Application::exports_after_save);
-    app.request_open(desk.map.clone());
-    settle(&mut app);
-    assert_eq!(app.project_file(), None, "{}", app.status());
-    assert_eq!(app.document().unwrap().path, desk.map.canonicalize().unwrap());
-    assert!(has_clap(&desk.open(&desk.target)), "and the project was saved first");
 }
 
 #[test]
@@ -856,24 +890,6 @@ fn dropped_work_is_not_offered_again() {
     assert!(app.recovery_offers().unwrap().is_empty(), "nor on the start screen");
     drop(app);
     assert!(desk.open(&desk.target).project_question().is_none());
-}
-
-#[test]
-fn a_failed_open_keeps_the_dropped_work() {
-    let desk = Desk::new("open-project-keep");
-    let mut app = desk.project();
-    name_lane(&mut app, "Snare");
-    app.request_open(desk.scratch.path("Songs/gone.osu"));
-    assert!(app.has_pending_open());
-    app.discard_and_open();
-    wait(&mut app);
-    assert!(app.error().is_some());
-    assert_eq!(lane_name(&app).as_deref(), Some("Snare"));
-    drop(app);
-    let mut app = desk.window();
-    app.request_open(desk.target.clone());
-    wait(&mut app);
-    assert!(app.project_question().is_some(), "the work is offered after all");
 }
 
 // Task 11: missing plug-ins and files.
@@ -935,41 +951,6 @@ fn a_plug_in_that_a_scan_finds_is_loaded_again() {
     app.find_project_plugins();
     assert_eq!(app.plugins.drum_vst_saved, Some(kit(&here.to_string_lossy())));
     assert!(app.plugins.drum_vst_loading, "it loads without opening the project again");
-}
-
-// Task 12: osu! features.
-
-#[test]
-fn live_sync_rests_while_a_project_is_open() {
-    let desk = Desk::new("open-project-live-sync");
-    let mut app = desk.project();
-    app.shell.preferences.live_sync_enabled = true;
-    let view = app.live_sync_view();
-    assert!(view.paused && !view.enabled);
-    app.poll();
-    assert_eq!(app.live_sync_view().status, dawsu_live_sync::LiveSyncStatus::Off);
-    app.set_live_sync_enabled(false);
-    assert!(app.preferences().live_sync_enabled, "the choice for normal maps stays");
-    app.shell.preferences.live_sync_enabled = false;
-    app.request_open(desk.map.clone());
-    settle(&mut app);
-    assert!(!app.live_sync_view().paused);
-}
-
-#[test]
-fn unsaved_keysounds_after_a_crash_come_back_inside_the_project() {
-    let desk = Desk::new("open-project-crash-keysounds");
-    let mut app = desk.project();
-    app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
-    app.autosave_recovery_now();
-    let mut app = crash_and_continue(&desk, app);
-    assert_eq!(app.keysound.keysounds.document.tracks.len(), 1);
-    assert!(app.has_dirty_keysounds() && !app.has_dirty_beatmap() && app.is_dirty());
-    app.save();
-    settle(&mut app);
-    assert!(!app.is_dirty() && app.recovery_offers().unwrap().is_empty(), "{}", app.status());
-    drop(app);
-    assert_eq!(desk.open(&desk.target).keysound.keysounds.document.tracks.len(), 1);
 }
 
 /// Another difficulty is saved in between, so the project packs the tracks from their own place.

@@ -32,7 +32,7 @@ fn first_use(difficulty: &str, time: f64, others: usize) -> Option<FirstUse> {
 }
 
 #[test]
-fn a_new_file_names_the_earliest_hit_of_the_difficulties_that_play_it() {
+fn each_warned_file_is_listed_once_with_the_earliest_hit_that_plays_it() {
     let mut set = loud("sample-notes-first-use");
     set.preview();
     let plan = set.plan();
@@ -45,14 +45,8 @@ fn a_new_file_names_the_earliest_hit_of_the_difficulties_that_play_it() {
     for note in numbered {
         assert_eq!(note.first_use, first_use("Easy", 2000.0, 1), "both play it, the first is named: {note:?}");
     }
-}
 
-/// The review of Generate and the data of the review keep the exact names.
-#[test]
-fn every_warned_file_is_in_the_notes_once_and_the_review_keeps_its_name() {
-    let mut set = loud("sample-notes-complete");
-    set.preview();
-    let plan = set.plan();
+    // The review of Generate and the data of the review keep the exact names.
     let review = plan.sample_warning_lines();
     assert!(!review.is_empty());
     let names: Vec<_> = plan.sample_notes().iter().map(|note| note.file_name.as_str()).collect();
@@ -62,12 +56,8 @@ fn every_warned_file_is_in_the_notes_once_and_the_review_keeps_its_name() {
     for note in plan.sample_notes() {
         assert!(review.iter().any(|line| line.starts_with(&note.file_name)), "{note:?}");
     }
-}
 
-#[test]
-fn a_file_that_no_planned_hit_plays_has_no_time() {
-    let mut set = loud("sample-notes-unplaced");
-    set.preview();
+    // A file that no planned hit plays has no time.
     let plan = &mut set.app.save_export.export.preview.as_mut().unwrap().plan;
     plan.files.clear();
     plan.check_staged_mixes();

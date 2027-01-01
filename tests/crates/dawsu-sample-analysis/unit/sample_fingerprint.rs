@@ -11,7 +11,7 @@ fn encode_test_wav(path: &Path, rate: u32, synth: impl FnMut(usize) -> f32, fram
 }
 
 #[test]
-fn cache_reuses_unchanged_and_invalidates_after_windows_mtime_bump() {
+fn a_sound_is_analysed_again_only_when_its_file_changed_and_a_broken_flac_by_its_name() {
     let scratch = dawsu_test_support::Scratch::new("fp-mtime");
     let lib = scratch.path("library");
     let cache_dir = scratch.path("cache");
@@ -51,20 +51,19 @@ fn cache_reuses_unchanged_and_invalidates_after_windows_mtime_bump() {
     let fp3 = idx3.entry("punch.wav").unwrap();
     assert_ne!(fp3.mtime_ms, fp1.mtime_ms, "expected live mtime change");
     assert_eq!(fp3.tag, "Hat", "updated file audio should re-classify tag");
-}
 
-#[test]
-fn indexes_flac_files_and_supports_similarity_anchor_lookup() {
-    let scratch = dawsu_test_support::Scratch::new("fp-flac");
-    let lib = scratch.path("library");
-    let cache_dir = scratch.path("cache");
-    std::fs::create_dir_all(&lib).unwrap();
-    // Filename classification + index inclusion works for .flac even on minimal header-only fixtures.
-    std::fs::write(lib.join("tight_snare.flac"), b"fLaC").unwrap();
-    let idx = SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200);
-    let entry = idx.entry("tight_snare.flac").expect("flac should be indexed");
-    assert_eq!(entry.tag, "Snare");
-    assert_eq!(idx.similarity_between("tight_snare.flac", "tight_snare.flac"), Some(1.0));
+    {
+        let scratch = dawsu_test_support::Scratch::new("fp-flac");
+        let lib = scratch.path("library");
+        let cache_dir = scratch.path("cache");
+        std::fs::create_dir_all(&lib).unwrap();
+        // Filename classification + index inclusion works for .flac even on minimal header-only fixtures.
+        std::fs::write(lib.join("tight_snare.flac"), b"fLaC").unwrap();
+        let idx = SampleFingerprintIndex::load_or_update(&lib, &cache_dir, 200);
+        let entry = idx.entry("tight_snare.flac").expect("flac should be indexed");
+        assert_eq!(entry.tag, "Snare");
+        assert_eq!(idx.similarity_between("tight_snare.flac", "tight_snare.flac"), Some(1.0));
+    }
 }
 
 #[test]

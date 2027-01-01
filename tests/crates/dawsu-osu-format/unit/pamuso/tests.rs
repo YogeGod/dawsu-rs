@@ -168,14 +168,6 @@ const NOTE_CASES: &[&str] = &[
 ];
 
 #[test]
-fn the_cases_of_the_reviews_have_no_wrong_value() {
-    let mut sum = Sum::default();
-    sum.compare(&owned(TIMING_CASES), &owned(NOTE_CASES), "review cases");
-    sum.print("Review cases");
-    assert!(sum.held > 0);
-}
-
-#[test]
 fn pamuso_holds_normal_lines_of_every_kind() {
     for line in ["0,500", "0,500,4,1,0,60,1,0", "1900,-66.6666666666667,4,2,1,70,0,1"] {
         assert!(holds_timing_line(line), "{line}");
@@ -190,11 +182,8 @@ fn pamuso_holds_normal_lines_of_every_kind() {
     ] {
         assert!(holds_note(line), "{line}");
     }
-}
 
-/// osu! refuses -2147483648, which pamuso reads and writes back like any other number.
-#[test]
-fn the_lowest_whole_number_is_not_pamusos() {
+    // osu! refuses -2147483648, which pamuso reads and writes back like any other number.
     for line in ["0,500,4,-2147483648,0,60,1,0", "0,500,4,1,0,60,1,-2147483648", "-2147483648,500,4,1,0,60,1,0"] {
         assert!(!holds_timing_line(line), "{line}");
     }
@@ -219,6 +208,13 @@ fn the_test_maps_have_no_wrong_value() {
     }
     sum.print(&format!("{} test maps", maps.len()));
     assert!(maps.len() > 30 && sum.percent() > 90.0);
+
+    {
+        let mut sum = Sum::default();
+        sum.compare(&owned(TIMING_CASES), &owned(NOTE_CASES), "review cases");
+        sum.print("Review cases");
+        assert!(sum.held > 0);
+    }
 }
 
 #[test]

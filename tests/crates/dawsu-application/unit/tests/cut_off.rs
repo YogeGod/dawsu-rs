@@ -273,27 +273,23 @@ fn after_a_save_that_stopped_the_map_opens_and_saves_again() {
 }
 
 #[test]
-fn a_sound_that_is_listed_but_was_never_written_does_not_stop_revert() {
-    let desk = Desk::new("cut-off-list");
-    desk.arm(&[(desk.file("new.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
-    desk.list("new.wav", b"new sound");
-    assert_eq!(desk.look(Clear::OnOpen), UNSTARTED);
-    assert_eq!(desk.listed(), []);
-    original_snapshot::restore(&desk.data, &desk.folder).unwrap();
-}
-
-#[test]
-fn a_new_sound_stays_listed_when_no_difficulty_was_written() {
-    let desk = Desk::new("cut-off-new-sound");
-    desk.arm(&[(desk.file("new.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
-    desk.list("new.wav", b"new sound");
-    fs::write(desk.file("new.wav"), b"new sound").unwrap();
-    assert_eq!(desk.look(Clear::OnOpen), UNSTARTED);
-    assert_eq!(desk.listed().len(), 1, "the clean-up may remove it later");
-}
-
-#[test]
-fn one_of_two_new_sounds_without_a_difficulty_is_cleared() {
+fn a_new_sound_without_a_difficulty_is_cleared_and_listed_only_when_it_was_written() {
+    for written in [false, true] {
+        let desk = Desk::new("cut-off-new-sound");
+        desk.arm(&[(desk.file("new.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
+        desk.list("new.wav", b"new sound");
+        if written {
+            fs::write(desk.file("new.wav"), b"new sound").unwrap();
+        }
+        assert_eq!(desk.look(Clear::OnOpen), UNSTARTED, "written: {written}");
+        if written {
+            assert_eq!(desk.listed().len(), 1, "the clean-up may remove it later");
+        } else {
+            assert_eq!(desk.listed(), []);
+            original_snapshot::restore(&desk.data, &desk.folder).unwrap();
+        }
+    }
+    // One of two new sounds, and no difficulty at all.
     let desk = Desk::new("cut-off-sounds-only");
     desk.arm(&[(desk.file("a-new.wav"), b"new a"), (desk.file("b-new.wav"), b"new b")]);
     fs::write(desk.file("a-new.wav"), b"new a").unwrap();
@@ -334,16 +330,7 @@ fn the_mappers_own_sound_never_gets_on_the_list() {
 }
 
 #[test]
-fn a_replaced_sound_with_the_old_difficulty_asks() {
-    let desk = Desk::new("cut-off-replaced-sound");
-    desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
-    fs::write(desk.file("own.wav"), b"new sound").unwrap();
-    assert_eq!(desk.look(Clear::All), r#"OnlySounds new ["own.wav"] old ["a.osu"] changed []"#);
-    assert_eq!(markers(&desk.data).len(), 1);
-}
-
-#[test]
-fn a_replaced_sound_on_the_list_is_listed_with_what_it_holds() {
+fn a_replaced_sound_is_listed_with_what_it_holds_or_asks() {
     let desk = Desk::new("cut-off-replaced-listed");
     desk.list("own.wav", &fs::read(desk.file("own.wav")).unwrap());
     desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
@@ -352,10 +339,19 @@ fn a_replaced_sound_on_the_list_is_listed_with_what_it_holds() {
     assert_eq!(desk.look(Clear::OnOpen), COMPLETE);
     assert_eq!(desk.listed()[0].sha256, sha256_hex(b"new sound"));
     original_snapshot::restore(&desk.data, &desk.folder).unwrap();
+
+    // With the old difficulty it asks.
+    {
+        let desk = Desk::new("cut-off-replaced-sound");
+        desk.arm(&[(desk.file("own.wav"), b"new sound"), (desk.file("a.osu"), b"new map")]);
+        fs::write(desk.file("own.wav"), b"new sound").unwrap();
+        assert_eq!(desk.look(Clear::All), r#"OnlySounds new ["own.wav"] old ["a.osu"] changed []"#);
+        assert_eq!(markers(&desk.data).len(), 1);
+    }
 }
 
 #[test]
-fn a_file_that_changed_after_the_stop_keeps_the_block() {
+fn a_marker_stays_after_a_change_during_a_write_and_while_a_save_waits() {
     let desk = Desk::new("cut-off-changed");
     let save = desk.save();
     save.after(1);
@@ -368,19 +364,32 @@ fn a_file_that_changed_after_the_stop_keeps_the_block() {
     assert_eq!(card.kind, CutOffKind::Changed);
     let older = fs::read_dir(card.copies.unwrap()).unwrap().map(|entry| fs::read(entry.unwrap().path()).unwrap()).collect::<Vec<_>>();
     assert!(older.contains(&save.before().files[&desk.file("a.osu")]), "the older copy is still there");
-}
 
-#[test]
-fn a_write_that_is_still_running_is_left_alone() {
-    let desk = Desk::new("cut-off-live");
-    desk.arm(&[(desk.file("a.osu"), b"new map")]);
-    let running = original_snapshot::acquire_for_save(&desk.data, &desk.folder).unwrap();
-    assert_eq!(desk.look(Clear::All), "nothing");
-    let app = desk.app();
-    assert!(!app.shell.status.contains("cut off"), "{}", app.shell.status);
-    assert_eq!(markers(&desk.data).len(), 1);
-    drop(running);
-    assert_eq!(desk.look(Clear::OnOpen), UNSTARTED);
+    // A write that is still running is left alone.
+    {
+        let desk = Desk::new("cut-off-live");
+        desk.arm(&[(desk.file("a.osu"), b"new map")]);
+        let running = original_snapshot::acquire_for_save(&desk.data, &desk.folder).unwrap();
+        assert_eq!(desk.look(Clear::All), "nothing");
+        let app = desk.app();
+        assert!(!app.shell.status.contains("cut off"), "{}", app.shell.status);
+        assert_eq!(markers(&desk.data).len(), 1);
+        drop(running);
+        assert_eq!(desk.look(Clear::OnOpen), UNSTARTED);
+    }
+
+    // One with a receipt waits for its Save, until another one changes the map.
+    {
+        let desk = Desk::new("cut-off-receipt");
+        desk.arm(&[(desk.file("a.osu"), &fs::read(desk.file("a.osu")).unwrap())]);
+        let receipt = markers(&desk.data)[0].with_extension("retry");
+        fs::write(&receipt, b"receipt").unwrap();
+        let mut app = desk.app();
+        assert!(receipt.exists() && markers(&desk.data).len() == 1, "opening leaves both");
+        whistle(&mut app);
+        save_through_summary(&mut app, desk.scratch.path("backups"));
+        assert!(!receipt.exists() && markers(&desk.data).is_empty());
+    }
 }
 
 #[test]
@@ -421,19 +430,6 @@ fn a_marker_for_two_mapsets_asks_also_when_one_of_them_lost_it() {
 }
 
 #[test]
-fn a_marker_with_a_receipt_waits_for_its_save_until_another_one_changes_the_map() {
-    let desk = Desk::new("cut-off-receipt");
-    desk.arm(&[(desk.file("a.osu"), &fs::read(desk.file("a.osu")).unwrap())]);
-    let receipt = markers(&desk.data)[0].with_extension("retry");
-    fs::write(&receipt, b"receipt").unwrap();
-    let mut app = desk.app();
-    assert!(receipt.exists() && markers(&desk.data).len() == 1, "opening leaves both");
-    whistle(&mut app);
-    save_through_summary(&mut app, desk.scratch.path("backups"));
-    assert!(!receipt.exists() && markers(&desk.data).is_empty());
-}
-
-#[test]
 fn a_revert_that_stopped_counts_every_record() {
     let desk = Desk::new("cut-off-revert");
     for name in ["a.osu", "b.osu"] {
@@ -463,7 +459,7 @@ fn a_revert_that_stopped_counts_every_record() {
 }
 
 #[test]
-fn a_clean_up_that_stopped_is_cleared_without_a_word() {
+fn the_marker_of_a_clean_up_is_cleared_without_a_word_and_an_unreadable_one_asks() {
     for first in ["cleanup", "sample ownership"] {
         let desk = Desk::new("cut-off-clean-up");
         desk.list("moved.wav", b"moved");
@@ -477,15 +473,15 @@ fn a_clean_up_that_stopped_is_cleared_without_a_word() {
         assert!(transaction::strict(&desk.data, &desk.folder).unwrap().owned_samples.is_empty());
         original_snapshot::restore(&desk.data, &desk.folder).unwrap();
     }
-}
 
-#[test]
-fn a_marker_that_cannot_be_read_asks() {
-    let desk = Desk::new("cut-off-unreadable");
-    let marker = desk.data.join("mapset-locks").join(crate::pending::mapset_key(&desk.folder)).with_extension("journal");
-    for bytes in [&b"unfinished"[..], b"[]", b"[1,2]", b"[\"somewhere\",3]"] {
-        fs::write(&marker, bytes).unwrap();
-        assert_eq!(desk.look(Clear::All), "Unreadable new [] old [] changed []");
+    // What cannot be read asks.
+    {
+        let desk = Desk::new("cut-off-unreadable");
+        let marker = desk.data.join("mapset-locks").join(crate::pending::mapset_key(&desk.folder)).with_extension("journal");
+        for bytes in [&b"unfinished"[..], b"[]", b"[1,2]", b"[\"somewhere\",3]"] {
+            fs::write(&marker, bytes).unwrap();
+            assert_eq!(desk.look(Clear::All), "Unreadable new [] old [] changed []");
+        }
     }
 }
 

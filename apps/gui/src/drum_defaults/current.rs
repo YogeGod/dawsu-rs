@@ -214,7 +214,3 @@ fn after_text(after: &AfterApply, has_lane: bool) -> (String, bool) {
         AfterApply::SharedSample(with) => (format!("Stays, shares its sample with {with}"), false),
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/drum_defaults/current.rs"]
-mod tests;

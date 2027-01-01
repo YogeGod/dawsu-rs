@@ -29,7 +29,3 @@ impl Line {
         native.app.play_preview_clip(&self.stereo(), Self::RATE);
     }
 }
-
-#[cfg(test)]
-#[path = "../../../../tests/apps/gui/unit/test_helper/voice.rs"]
-mod tests;

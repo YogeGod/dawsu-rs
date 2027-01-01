@@ -87,28 +87,6 @@ fn restart_latency_keeps_the_raised_editor_until_the_confirmed_toggle() {
 }
 
 #[test]
-fn stalled_editor_with_stale_title_never_receives_space() {
-    let mut sys = FakeWindowSys { stalled: true, ..FakeWindowSys::with_editor() };
-    assert!(responsive_editor(&mut sys, "Song [Insane]").is_err());
-    let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
-    assert!(sys.keys.is_empty(), "sent keys to stalled editor");
-    assert!(result.is_err());
-    assert_eq!(sys.foreground, 1);
-}
-
-#[test]
-fn refused_press_or_release_is_reported_without_repeating_the_toggle() {
-    for up in [false, true] {
-        let mut sys = FakeWindowSys { reject_up: Some(up), ..FakeWindowSys::with_editor() };
-        let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
-        assert!(result.is_err());
-        assert_eq!(sys.keys.iter().filter(|(_, released)| !released).count(), 1);
-        assert_eq!(sys.keys.len(), if up { 2 } else { 1 });
-        assert_eq!(sys.foreground, 1);
-    }
-}
-
-#[test]
 fn play_pause_verifies_window_title_and_focus_before_sending_space() {
     assert!(window_title_matches_expected("osu!  - Camellia - Song (Mapper) [Insane].osu", "Song [Insane]"));
     assert!(!window_title_matches_expected("osu!  - Camellia - Song (Mapper) [Hard].osu", "Song [Insane]"));
@@ -131,12 +109,21 @@ fn play_pause_verifies_window_title_and_focus_before_sending_space() {
     assert!(play_pause_stable_with(&mut sys, "Song [Insane]", None).is_err());
     assert_eq!(sys.foreground, 77);
     assert!(sys.keys.is_empty());
-}
 
-#[cfg(windows)]
-#[test]
-fn extract_exe_from_command_handles_quoted_and_unquoted_paths() {
-    assert_eq!(dawsu_live_sync::extract_executable_path(r#""F:\osu!\osu!.exe" "%1""#), r"F:\osu!\osu!.exe");
-    assert_eq!(dawsu_live_sync::extract_executable_path(r"C:\Program Files\osu!\osu!.exe %1"), r"C:\Program Files\osu!\osu!.exe");
-    assert_eq!(dawsu_live_sync::extract_executable_path("   "), "");
+    let mut sys = FakeWindowSys { stalled: true, ..FakeWindowSys::with_editor() };
+    assert!(responsive_editor(&mut sys, "Song [Insane]").is_err());
+    let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
+    assert!(sys.keys.is_empty(), "sent keys to stalled editor");
+    assert!(result.is_err());
+    assert_eq!(sys.foreground, 1);
+
+    // A press or release that Windows refuses is an error, and Space is not pressed again.
+    for up in [false, true] {
+        let mut sys = FakeWindowSys { reject_up: Some(up), ..FakeWindowSys::with_editor() };
+        let result = play_pause_stable_with(&mut sys, "Song [Insane]", None);
+        assert!(result.is_err());
+        assert_eq!(sys.keys.iter().filter(|(_, released)| !released).count(), 1);
+        assert_eq!(sys.keys.len(), if up { 2 } else { 1 });
+        assert_eq!(sys.foreground, 1);
+    }
 }

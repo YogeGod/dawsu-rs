@@ -152,12 +152,6 @@ fn default_mode_paste_onto_an_existing_hit_keeps_its_color_and_volume() {
     assert!(composer.selected_keys_in_order().is_empty(), "nothing new was placed, so nothing is selected");
 }
 
-#[test]
-fn paste_of_an_empty_clipboard_reports_nothing() {
-    let mut composer = empty_composer();
-    assert_eq!(composer.paste(1000.0), PasteReport::default());
-}
-
 /// T4 (build 3 finding 40): the whistle shares the hit's custom index, and its lane gets a row.
 #[test]
 fn a_whistle_on_an_index_2_hit_adds_its_lane_row() {
@@ -177,7 +171,7 @@ fn a_whistle_on_an_index_2_hit_adds_its_lane_row() {
 }
 
 #[test]
-fn drag_undo_restores_the_selected_hits() {
+fn undo_and_redo_of_a_drag_select_its_hits_unless_others_were_picked() {
     let mut c = empty_composer();
     let lane = lane_normal();
     c.add(100., lane.clone(), 95, 5.);
@@ -200,32 +194,31 @@ fn drag_undo_restores_the_selected_hits() {
     assert!(c.selected.is_empty());
     c.redo();
     assert!(c.selected.is_empty());
-}
 
-#[test]
-fn drag_undo_respects_later_picks_and_a_replacement_drag() {
-    let mut c = empty_composer();
-    let lane = lane_normal();
-    let first = HitKey { moment: 0, lane: lane.clone() };
-    let other = HitKey { moment: 1, lane: lane.clone() };
-    c.add(100., lane.clone(), 95, 5.);
-    c.add(200., lane, 90, 5.);
-    let drag = |c: &mut Composer, key: &HitKey| {
-        c.selected.replace([key.clone()]);
-        c.begin("Move");
-        c.move_by_in_view(std::slice::from_ref(key), 30., 0, None);
-        c.commit();
-    };
-    drag(&mut c, &first);
-    c.selected.replace([other.clone()]);
-    c.undo();
-    assert_eq!(c.selected.primary(), Some(&other));
-    // New drag reuses both the abandoned history position and destination ID.
-    drag(&mut c, &other);
-    c.undo();
-    assert_eq!(c.selected.primary(), Some(&other));
-    c.redo();
-    assert_eq!(c.selected.primary().unwrap().moment, 2);
+    {
+        let mut c = empty_composer();
+        let lane = lane_normal();
+        let first = HitKey { moment: 0, lane: lane.clone() };
+        let other = HitKey { moment: 1, lane: lane.clone() };
+        c.add(100., lane.clone(), 95, 5.);
+        c.add(200., lane, 90, 5.);
+        let drag = |c: &mut Composer, key: &HitKey| {
+            c.selected.replace([key.clone()]);
+            c.begin("Move");
+            c.move_by_in_view(std::slice::from_ref(key), 30., 0, None);
+            c.commit();
+        };
+        drag(&mut c, &first);
+        c.selected.replace([other.clone()]);
+        c.undo();
+        assert_eq!(c.selected.primary(), Some(&other));
+        // New drag reuses both the abandoned history position and destination ID.
+        drag(&mut c, &other);
+        c.undo();
+        assert_eq!(c.selected.primary(), Some(&other));
+        c.redo();
+        assert_eq!(c.selected.primary().unwrap().moment, 2);
+    }
 }
 
 #[test]
@@ -247,23 +240,6 @@ fn undo_and_redo_preserve_surviving_selection() {
     composer.redo();
     let after_redo = composer.selected_keys_in_order();
     assert_eq!(after_redo, vec![k1]);
-}
-
-#[test]
-fn volume_for_lanes_updates_no_object_moments() {
-    let mut composer = empty_composer();
-    let normal = lane_normal();
-    let clap = lane_clap();
-    composer.add(100.0, normal.clone(), 80, 5.0);
-    composer.add(100.0, clap.clone(), 80, 5.0);
-    composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }, HitKey { moment: 0, lane: clap.clone() }]);
-
-    let scope = BTreeSet::from([clap.clone()]);
-    assert!(composer.volume_for_lanes(55, false, Some(&scope)));
-    let m = composer.hitsounds().moment(MomentId(0));
-    assert_eq!(m.place(), Place::NoObject);
-    assert_eq!(m.hit_volume(&clap), 55);
-    assert_eq!(m.hit_volume(&normal), 80);
 }
 
 #[test]
@@ -306,6 +282,22 @@ fn set_moment_volume_at_updates_nearest_moment_and_supports_undo() {
 
     // Missing moment returns false cleanly.
     assert!(!composer.set_moment_volume_at(9999.0, 50, None));
+
+    {
+        let mut composer = empty_composer();
+        let normal = lane_normal();
+        let clap = lane_clap();
+        composer.add(100.0, normal.clone(), 80, 5.0);
+        composer.add(100.0, clap.clone(), 80, 5.0);
+        composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }, HitKey { moment: 0, lane: clap.clone() }]);
+
+        let scope = BTreeSet::from([clap.clone()]);
+        assert!(composer.volume_for_lanes(55, false, Some(&scope)), "one lane of a moment without an object");
+        let m = composer.hitsounds().moment(MomentId(0));
+        assert_eq!(m.place(), Place::NoObject, "one lane of a moment without an object");
+        assert_eq!(m.hit_volume(&clap), 55, "one lane of a moment without an object");
+        assert_eq!(m.hit_volume(&normal), 80, "one lane of a moment without an object");
+    }
 }
 
 #[test]

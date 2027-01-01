@@ -38,25 +38,6 @@ fn copy(options: &CopyOptions) -> Vec<OsuFile> {
 }
 
 #[test]
-fn listed_target_gets_copy_volumes_off() {
-    let options = CopyOptions { keep_volumes: vec![1], ..CopyOptions::default() };
-    assert!(for_target(&options, 0).copy_volumes);
-    assert!(!for_target(&options, 1).copy_volumes);
-    assert!(matches!(for_target(&options, 0), Cow::Borrowed(_)));
-    let kept = for_target(&options, 1);
-    assert_eq!(*kept, CopyOptions { copy_volumes: false, ..options.clone() }, "nothing else changes");
-}
-
-#[test]
-fn empty_list_changes_nothing() {
-    let options = CopyOptions::default();
-    assert!(options.keep_volumes.is_empty());
-    assert!(matches!(for_target(&options, 0), Cow::Borrowed(_)));
-    let off = CopyOptions { copy_volumes: false, keep_volumes: vec![0], ..CopyOptions::default() };
-    assert!(!for_target(&off, 0).copy_volumes);
-}
-
-#[test]
 fn copy_keeps_only_the_listed_targets_volumes() {
     let before = volumes(&map(40, 30));
     let source = volumes(&map(60, 80));
@@ -66,4 +47,12 @@ fn copy_keeps_only_the_listed_targets_volumes() {
     assert_eq!(volumes(&files[1]), source, "target 1 gets the master's volumes");
     let plain = copy(&CopyOptions::default());
     assert_eq!(files[1].to_bytes(), plain[1].to_bytes(), "an unlisted target is copied as before");
+
+    // Only the volumes of the listed target stay out, nothing else.
+    let options = CopyOptions { keep_volumes: vec![1], ..CopyOptions::default() };
+    assert!(for_target(&options, 0).copy_volumes);
+    assert!(!for_target(&options, 1).copy_volumes);
+    assert!(matches!(for_target(&options, 0), Cow::Borrowed(_)));
+    let kept = for_target(&options, 1);
+    assert_eq!(*kept, CopyOptions { copy_volumes: false, ..options.clone() }, "nothing else changes");
 }

@@ -15,23 +15,6 @@ fn multi_moment_composer() -> (Composer, SampleIdentity, SampleIdentity) {
 }
 
 #[test]
-fn scale_volume_for_selected_hits_leaves_sibling_lanes_and_other_moments_untouched() {
-    let (mut composer, normal, clap) = multi_moment_composer();
-    composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
-
-    assert!(composer.scale_volume_for_selected_hits(50.0));
-    let m0 = composer.hitsounds().moment(MomentId(0));
-    let m1 = composer.hitsounds().moment(MomentId(1));
-    assert_eq!(m0.hit_volume(&normal), 40);
-    assert_eq!(m0.hit_volume(&clap), 80, "unselected sibling lane must stay untouched");
-    assert_eq!(m1.hit_volume(&normal), 90, "unselected timestamp must stay untouched");
-    assert_eq!(m1.hit_volume(&clap), 90, "unselected timestamp must stay untouched");
-
-    composer.undo();
-    assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
-}
-
-#[test]
 fn scale_volume_for_lanes_only_touches_selected_timestamps_and_allowed_lanes() {
     let (mut composer, normal, clap) = multi_moment_composer();
     composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
@@ -51,4 +34,20 @@ fn scale_volume_for_lanes_only_touches_selected_timestamps_and_allowed_lanes() {
     assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&clap), 40);
     assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&normal), 90);
     assert_eq!(composer.hitsounds().moment(MomentId(1)).hit_volume(&clap), 90);
+
+    {
+        let (mut composer, normal, clap) = multi_moment_composer();
+        composer.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
+
+        assert!(composer.scale_volume_for_selected_hits(50.0));
+        let m0 = composer.hitsounds().moment(MomentId(0));
+        let m1 = composer.hitsounds().moment(MomentId(1));
+        assert_eq!(m0.hit_volume(&normal), 40);
+        assert_eq!(m0.hit_volume(&clap), 80, "unselected sibling lane must stay untouched");
+        assert_eq!(m1.hit_volume(&normal), 90, "unselected timestamp must stay untouched");
+        assert_eq!(m1.hit_volume(&clap), 90, "unselected timestamp must stay untouched");
+
+        composer.undo();
+        assert_eq!(composer.hitsounds().moment(MomentId(0)).hit_volume(&normal), 80);
+    }
 }

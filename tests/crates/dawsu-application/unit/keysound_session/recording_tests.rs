@@ -50,7 +50,7 @@ fn lane_note(app: &Application) -> u8 {
 }
 
 #[test]
-fn a_take_in_keysounds_goes_only_to_the_track() {
+fn a_take_goes_only_to_the_view_you_play_in() {
     let (_scratch, mut app) = fixture("record-in-keysounds");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Track 1" })).unwrap();
     app.set_keysounds_playback(true);
@@ -67,10 +67,8 @@ fn a_take_in_keysounds_goes_only_to_the_track() {
     assert_eq!((done.committed_notes, done.keysounds), (13, true));
     assert_eq!(app.status(), "Recorded 13 notes.");
     assert_eq!(app.playback.cached_listen_version, app.document().unwrap().composer.listen_version, "playback has the new notes");
-}
 
-#[test]
-fn a_take_in_hitsounds_leaves_the_track_alone() {
+    // In Hitsounds the track stays as it is.
     let (_scratch, mut app) = fixture("record-in-hitsounds");
     handle(&mut app, &json!({ "kind": "add_track", "name": "Track 1" })).unwrap();
     let (before, pitch) = (hits(&app), lane_note(&app));
@@ -81,6 +79,16 @@ fn a_take_in_hitsounds_leaves_the_track_alone() {
     assert!(notes(&app).is_empty());
     assert!(!done.keysounds);
     assert_eq!(app.status(), "Recorded 1 hit.");
+
+    // A note that two drums share asks for no row in Keysounds.
+    let (_scratch, mut app) = fixture("record-shared-note");
+    shared_drum_note(&mut app);
+    app.set_keysounds_playback(true);
+    let before = hits(&app);
+    record_button(&mut app);
+    press(&mut app, 1000.0, 36);
+    assert_eq!(record_button(&mut app).committed_notes, 1);
+    assert_eq!((hits(&app), notes(&app)), (before, vec![(1000.0, 36)]));
 }
 
 #[test]
@@ -158,18 +166,6 @@ fn tap(app: &mut Application, time_ms: f64) {
 }
 
 #[test]
-fn a_shared_drum_note_does_not_refuse_a_take_in_keysounds() {
-    let (_scratch, mut app) = fixture("record-shared-note");
-    shared_drum_note(&mut app);
-    app.set_keysounds_playback(true);
-    let before = hits(&app);
-    record_button(&mut app);
-    press(&mut app, 1000.0, 36);
-    assert_eq!(record_button(&mut app).committed_notes, 1);
-    assert_eq!((hits(&app), notes(&app)), (before, vec![(1000.0, 36)]));
-}
-
-#[test]
 fn a_drum_take_that_needs_a_row_waits_while_keysounds_shows() {
     let (_scratch, mut app) = fixture("record-waits-for-row");
     shared_drum_note(&mut app);
@@ -210,21 +206,25 @@ fn stopping_in_keysounds_puts_the_notes_in_the_track_and_the_taps_on_their_lanes
     app.set_keysounds_playback(false);
     assert_eq!((hits(&app), app.tap_recorded_count()), (before + 1, 0));
     assert_eq!(app.status(), "Recorded 1 hit.");
+
+    // Taps that still wait are placed before another difficulty opens.
+    let (_scratch, mut app) = fixture("record-taps-then-open");
+    shared_drum_note(&mut app);
+    let (other, before) = (other_difficulty(&app), hits(&app));
+    record_button(&mut app);
+    press(&mut app, 1125.0, 36);
+    tap(&mut app, 1500.0);
+    app.set_keysounds_playback(true);
+    app.clear_error();
+    record_button(&mut app);
+    assert_eq!((app.tap_recorded_count(), hits(&app)), (1, before));
+    app.request_open(other);
+    assert!(app.has_pending_open());
+    assert_eq!((app.tap_recorded_count(), hits(&app)), (0, before + 1));
 }
 
 #[test]
-fn the_help_for_tap_recording_names_the_keys() {
-    let (_scratch, mut app) = fixture("record-help");
-    app.toggle_tap_recording().unwrap();
-    assert_eq!(app.status(), "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).");
-    app.toggle_tap_recording().unwrap();
-    if record_button(&mut app).port_name.is_none() {
-        assert_eq!(app.status(), "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).");
-    }
-}
-
-#[test]
-fn opening_another_difficulty_places_the_take_and_asks() {
+fn opening_another_difficulty_asks_about_a_take_and_forgets_what_was_not_recorded() {
     for keysounds in [false, true] {
         let (_scratch, mut app) = fixture("record-then-open");
         let (other, before, pitch) = (other_difficulty(&app), hits(&app), lane_note(&app));
@@ -242,6 +242,15 @@ fn opening_another_difficulty_places_the_take_and_asks() {
         assert_eq!(record_button(&mut app).committed_notes, 0, "nothing of it comes along");
         assert_eq!((hits(&app), notes(&app).len()), (before, 0));
     }
+
+    // Played without recording.
+    let (_scratch, mut app) = fixture("played-then-open");
+    let (other, before, pitch) = (other_difficulty(&app), hits(&app), lane_note(&app));
+    press(&mut app, 1125.0, pitch);
+    app.request_open(other);
+    assert_eq!(opened(&mut app), "Insane", "it is no unsaved work");
+    assert_eq!(app.capture_retrospective(None, None).unwrap().committed_hits, 0);
+    assert_eq!(hits(&app), before);
 }
 
 #[test]
@@ -310,35 +319,7 @@ fn a_drum_note_without_a_row_never_goes_to_another_difficulty() {
 }
 
 #[test]
-fn taps_that_wait_for_their_lanes_are_placed_before_another_difficulty_opens() {
-    let (_scratch, mut app) = fixture("record-taps-then-open");
-    shared_drum_note(&mut app);
-    let (other, before) = (other_difficulty(&app), hits(&app));
-    record_button(&mut app);
-    press(&mut app, 1125.0, 36);
-    tap(&mut app, 1500.0);
-    app.set_keysounds_playback(true);
-    app.clear_error();
-    record_button(&mut app);
-    assert_eq!((app.tap_recorded_count(), hits(&app)), (1, before));
-    app.request_open(other);
-    assert!(app.has_pending_open());
-    assert_eq!((app.tap_recorded_count(), hits(&app)), (0, before + 1));
-}
-
-#[test]
-fn what_was_played_without_recording_is_not_kept_for_another_difficulty() {
-    let (_scratch, mut app) = fixture("played-then-open");
-    let (other, before, pitch) = (other_difficulty(&app), hits(&app), lane_note(&app));
-    press(&mut app, 1125.0, pitch);
-    app.request_open(other);
-    assert_eq!(opened(&mut app), "Insane", "it is no unsaved work");
-    assert_eq!(app.capture_retrospective(None, None).unwrap().committed_hits, 0);
-    assert_eq!(hits(&app), before);
-}
-
-#[test]
-fn a_reload_of_the_open_difficulty_leaves_the_take_alone() {
+fn a_take_survives_a_reload_and_a_restore_that_waits_for_it() {
     let (_scratch, mut app) = fixture("record-then-reload");
     let (before, pitch) = (hits(&app), lane_note(&app));
     record_button(&mut app);
@@ -350,6 +331,20 @@ fn a_reload_of_the_open_difficulty_leaves_the_take_alone() {
     }
     assert_eq!(record_button(&mut app).committed_notes, 1);
     assert_eq!(hits(&app), before + 1);
+
+    // After a restore, a failed open closes the map. That ends when the mapper stays with the open one.
+    let (_scratch, mut app) = fixture("record-restore");
+    let other = other_difficulty(&app);
+    record_button(&mut app);
+    tap(&mut app, 1125.0);
+    app.doc_session.restore.reopening = true;
+    app.start_open(crate::OpenSource::Map(other.clone()), false);
+    assert_eq!(opened(&mut app), "Hard");
+    assert!(app.has_pending_open());
+    app.clear_pending_open();
+    std::fs::remove_file(&other).unwrap();
+    app.start_open(crate::OpenSource::Map(other), false);
+    assert_eq!(opened(&mut app), "Hard", "{:?}", app.error());
 }
 
 #[test]
@@ -368,21 +363,4 @@ fn live_sync_does_not_switch_by_itself_while_a_note_waits_for_its_row() {
     app.drop_take();
     app.maybe_auto_switch_live_sync_diff();
     assert_eq!((opened(&mut app).as_str(), hits(&app)), ("Insane", before));
-}
-
-/// After a restore, a failed open closes the map. That ends when the mapper stays with the open one.
-#[test]
-fn a_restore_that_was_put_off_for_a_take_does_not_close_the_map_later() {
-    let (_scratch, mut app) = fixture("record-restore");
-    let other = other_difficulty(&app);
-    record_button(&mut app);
-    tap(&mut app, 1125.0);
-    app.doc_session.restore.reopening = true;
-    app.start_open(crate::OpenSource::Map(other.clone()), false);
-    assert_eq!(opened(&mut app), "Hard");
-    assert!(app.has_pending_open());
-    app.clear_pending_open();
-    std::fs::remove_file(&other).unwrap();
-    app.start_open(crate::OpenSource::Map(other), false);
-    assert_eq!(opened(&mut app), "Hard", "{:?}", app.error());
 }

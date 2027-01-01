@@ -38,33 +38,19 @@ fn dragged(notes: &[(f64, u8)], anchor: usize, dx: f64, rows_up: i32, scale: &'s
 }
 
 #[test]
-fn a_sideways_drag_keeps_the_pitch_of_a_note_below_the_roll() {
+fn dragged_notes_keep_their_distance_and_stop_at_the_edges() {
     assert_eq!(dragged(&[(1000.0, 24), (1000.0, 60)], 1, 50.0, 0, "chromatic"), [(1050.0, 24), (1050.0, 60)]);
-}
-
-#[test]
-fn a_sideways_drag_keeps_the_pitch_of_a_note_outside_the_folded_scale() {
+    // A note outside the folded scale keeps its pitch, too.
     assert_eq!(dragged(&[(1000.0, 61), (1000.0, 60)], 1, 50.0, 0, "major"), [(1050.0, 61), (1050.0, 60)]);
-}
-
-#[test]
-fn a_note_below_the_roll_moves_as_far_as_the_note_under_the_pointer() {
+    // A note below the roll moves as far as the one under the pointer.
     assert_eq!(dragged(&[(1000.0, 24), (1000.0, 60)], 1, 0.0, 2, "chromatic"), [(1000.0, 26), (1000.0, 62)]);
-}
-
-#[test]
-fn a_chord_on_the_top_row_stays_when_dragged_up() {
+    // A chord on the top row stays, and one below it stops there as a whole.
     let chord = [(1000.0, 81), (1000.0, 83), (1000.0, 84)];
     assert_eq!(dragged(&chord, 0, 0.0, 3, "chromatic"), chord);
-}
-
-#[test]
-fn a_chord_stops_as_a_whole_at_the_top_row() {
-    let chord = [(1000.0, 79), (1000.0, 81), (1000.0, 83)];
-    assert_eq!(dragged(&chord, 0, 0.0, 3, "chromatic"), [(1000.0, 80), (1000.0, 82), (1000.0, 84)]);
-}
-
-#[test]
-fn notes_stop_as_a_whole_at_the_start_of_the_song() {
+    {
+        let chord = [(1000.0, 79), (1000.0, 81), (1000.0, 83)];
+        assert_eq!(dragged(&chord, 0, 0.0, 3, "chromatic"), [(1000.0, 80), (1000.0, 82), (1000.0, 84)]);
+    }
+    // Notes stop as a whole at the start of the song.
     assert_eq!(dragged(&[(100.0, 60), (600.0, 64)], 1, -300.0, 0, "chromatic"), [(0.0, 60), (500.0, 64)]);
 }

@@ -19,7 +19,7 @@ fn fill(profile: &Path) {
 }
 
 #[test]
-fn a_first_start_makes_an_empty_profile_and_records_the_build() {
+fn a_new_test_build_starts_empty_the_same_build_keeps_its_work_and_feedback_always_stays() {
     let scratch = Scratch::new("profile-1");
     let (test_root, _) = local(&scratch);
     let prepared = prepare(&test_root, "abc123");
@@ -27,10 +27,19 @@ fn a_first_start_makes_an_empty_profile_and_records_the_build() {
     assert!(prepared.profile.is_dir());
     assert_eq!(fs::read_dir(&prepared.profile).unwrap().count(), 0);
     assert_eq!(fs::read_to_string(test_root.join("build.txt")).unwrap(), "abc123");
-}
 
-#[test]
-fn a_new_build_empties_the_profile_and_keeps_helper_data() {
+    // The same build again.
+    let scratch = Scratch::new("profile-3");
+    let (test_root, _) = local(&scratch);
+    let first = prepare(&test_root, "abc123");
+    fill(&first.profile);
+
+    let again = prepare(&test_root, "abc123");
+    assert!(!again.fresh);
+    assert!(again.profile.join("preferences.json").is_file(), "changes stay within one build");
+    assert!(again.profile.join("projects").join("a.json").is_file());
+
+    // The next build.
     let scratch = Scratch::new("profile-2");
     let (test_root, helper) = local(&scratch);
     let first = prepare(&test_root, "abc123");
@@ -42,19 +51,11 @@ fn a_new_build_empties_the_profile_and_keeps_helper_data() {
     assert_eq!(fs::read_dir(&next.profile).unwrap().count(), 0, "settings from the last build are gone");
     assert_eq!(fs::read_to_string(test_root.join("build.txt")).unwrap(), "def456");
     assert_eq!(fs::read(helper.join("checklist").join("ticks.json")).unwrap(), b"{\"ticked\":1}", "helper ticks, bugs and ideas stay");
-}
 
-#[test]
-fn the_same_build_keeps_the_profile() {
-    let scratch = Scratch::new("profile-3");
-    let (test_root, _) = local(&scratch);
-    let first = prepare(&test_root, "abc123");
-    fill(&first.profile);
-
-    let again = prepare(&test_root, "abc123");
-    assert!(!again.fresh);
-    assert!(again.profile.join("preferences.json").is_file(), "changes stay within one build");
-    assert!(again.profile.join("projects").join("a.json").is_file());
+    // Feedback lives in the real data folder, which no build empties.
+    let real = PathBuf::from("C:/Local/dawsu-rs");
+    assert_eq!(helper_root_for(Path::new("C:/Local/dawsu-rs-test/profile"), true, || real.clone()), real);
+    assert_eq!(helper_root_for(Path::new("C:/scratch/data"), false, || real.clone()), PathBuf::from("C:/scratch/data"));
 }
 
 #[test]
@@ -77,10 +78,7 @@ fn the_guard_refuses_any_folder_but_a_test_profile() {
         assert!(reset(&path).is_err(), "reset refuses {}", path.display());
     }
     assert!(real.join("test-helper").join("checklist").join("ticks.json").is_file(), "nothing was deleted");
-}
 
-#[test]
-fn a_failed_reset_goes_on_with_the_old_profile() {
     let scratch = Scratch::new("profile-5");
     // The test folder's name is wrong, so the guard refuses the delete.
     let wrong = scratch.path("Local").join("not-the-test-folder");
@@ -91,18 +89,4 @@ fn a_failed_reset_goes_on_with_the_old_profile() {
     assert!(next.error.as_deref().is_some_and(|e| e.contains("refused")), "the reason is kept: {:?}", next.error);
     assert!(next.profile.join("preferences.json").is_file(), "the refused profile is not touched");
     assert!(!wrong.join("build.txt").exists(), "no build id is recorded, so the next start tries again");
-}
-
-#[test]
-fn the_helper_folder_stays_in_the_real_data_folder() {
-    let real = PathBuf::from("C:/Local/dawsu-rs");
-    assert_eq!(helper_root_for(Path::new("C:/Local/dawsu-rs-test/profile"), true, || real.clone()), real);
-    assert_eq!(helper_root_for(Path::new("C:/scratch/data"), false, || real.clone()), PathBuf::from("C:/scratch/data"));
-}
-
-#[test]
-fn the_panel_says_when_the_reset_failed() {
-    assert_eq!(status_text("abc123", None), "Test profile: fresh for build abc123");
-    let failed = status_text("abc123", Some("access denied"));
-    assert!(failed.contains("NOT reset") && failed.contains("access denied"), "{failed}");
 }

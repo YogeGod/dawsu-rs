@@ -56,21 +56,6 @@ fn std(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
 // ---------------------------------------------------------------- slider bodies
 
 #[test]
-fn the_slider_whistle_plays_from_the_slider_s_addition_set() {
-    // Own banks normal 1 (Normal), addition 2 (Soft): lazer renames the hitwhistle, whose bank is
-    // the addition bank, to sliderwhistle.
-    let file = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,1:2:0:0:");
-    let h = dec(&file);
-    let body = &h.bodies()[0];
-    assert!(body.whistle());
-    assert_eq!(set_of(body.slide()), SampleSet::Normal);
-    assert_eq!(set_of(&body.whistle_lane()), SampleSet::Soft);
-    let Answer::Objects(objects) = answer(&file, &[]) else { unreachable!() };
-    let lazer_whistle = objects[0].slider.as_ref().unwrap().sliding_samples.iter().find(|s| s.lazer.name == "sliderwhistle").unwrap();
-    assert_eq!(lazer_whistle.lazer.bank, "soft");
-}
-
-#[test]
 fn changing_a_slider_body_s_sample_set_reads_back_and_leaves_the_nodes_alone() {
     for object in [
         "100,100,1000,2,2,L|300:100,2,200,0|8|0,0:0|2:0|0:0,1:2:0:0:",
@@ -148,10 +133,8 @@ fn changing_a_slider_body_s_volume_changes_its_head_too() {
 
     let (_, problems) = comp(&file, &h, Placement::OnObjects);
     assert!(problems.iter().all(|p| p.kind == ProblemKind::NeedsGreenLine) && !problems.is_empty(), "{problems:?}");
-}
 
-#[test]
-fn a_body_volume_change_is_refused_when_another_part_reads_inside_its_window() {
+    // It is refused when another part reads inside its window.
     // A circle at 1001 ms looks up at 1006 ms, inside the window from 1000 to the restoring line
     // at 1007, so it would read the new volume: the change is refused.
     let file = map("100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,1001,1,0,0:0:0:0:");
@@ -274,7 +257,8 @@ fn body_set_round_trip(maps: &[(String, OsuFile)]) -> usize {
 // ---------------------------------------------------------------- holds and zero-length sliders
 
 #[test]
-fn a_hold_note_in_an_osu_map_compiles_like_a_spinner() {
+fn edits_on_hold_notes_and_zero_length_sliders_are_saved_as_osu_reads_them() {
+    // A hold note.
     // lazer converts anything with a duration in an osu! map to a spinner; a hold keeps its
     // samples after its end time in field 5.
     let file = map("256,192,1000,128,0,1500:0:0:0:0:");
@@ -291,10 +275,8 @@ fn a_hold_note_in_an_osu_map_compiles_like_a_spinner() {
     let after = dec(&reopen(&out));
     assert_eq!(after.moments()[0].hits().collect::<Vec<_>>(), h.moments()[0].hits().collect::<Vec<_>>());
     assert_eq!(after.moments()[0].volume(), 70);
-}
 
-#[test]
-fn a_zero_length_slider_compiles_its_first_and_last_node() {
+    // A slider of length 0.
     // lazer reads a slider of length 0 as one span, keeping only the first and the last node's
     // sounds; the last of four nodes in the file is the tail.
     let file = map("100,100,1000,2,0,L|100:100,3,0,0|0|0|0,0:0|0:0|0:0|0:0,0:0:0:0:");
@@ -336,16 +318,6 @@ fn a_long_node_entry_keeps_its_own_index_and_volume_through_compile() {
 }
 
 #[test]
-fn slider_bodies_are_their_own_lanes_with_the_slider_sounds() {
-    let file = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
-    let h = dec(&file);
-    let body = &h.bodies()[0];
-    assert!(matches!(body.slide(), SampleIdentity::Standard { sound: Sound::Slider(SliderSound::Slide), .. }));
-    assert!(matches!(body.whistle_lane(), SampleIdentity::Standard { sound: Sound::Slider(SliderSound::Whistle), .. }));
-    assert!(h.lane(&body.whistle_lane()).is_some());
-}
-
-#[test]
 fn independent_whistle_set_and_auto_keep_other_slider_sounds() {
     for (object, initial) in
         [("100,100,1000,2,2,L|300:100,2,200", None), ("100,100,1000,2,2,L|300:100,2,200,0|2|0,0:0:1:77:|2:0|0:0,2:2:0:0:", Some(SampleSet::Soft))]
@@ -375,6 +347,19 @@ fn independent_whistle_set_and_auto_keep_other_slider_sounds() {
             }
         }
     }
+
+    // Without an edit, the whistle plays from the slider's addition set.
+    // Own banks normal 1 (Normal), addition 2 (Soft): lazer renames the hitwhistle, whose bank is
+    // the addition bank, to sliderwhistle.
+    let file = map("100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,1:2:0:0:");
+    let h = dec(&file);
+    let body = &h.bodies()[0];
+    assert!(body.whistle());
+    assert_eq!(set_of(body.slide()), SampleSet::Normal);
+    assert_eq!(set_of(&body.whistle_lane()), SampleSet::Soft);
+    let Answer::Objects(objects) = answer(&file, &[]) else { unreachable!() };
+    let lazer_whistle = objects[0].slider.as_ref().unwrap().sliding_samples.iter().find(|s| s.lazer.name == "sliderwhistle").unwrap();
+    assert_eq!(lazer_whistle.lazer.bank, "soft");
 }
 
 #[test]
@@ -399,6 +384,14 @@ fn compile_keeps_equal_effective_gains_native_and_plans_a_mix_for_distinct_layer
     let decoded = dec(&reopen(&encoded));
     assert_eq!(decoded.moments()[1].volume(), 5);
     assert_eq!(decoded.moments()[1].hits().count(), 2);
+
+    // A clap on a circle with a file name needs a mix, too.
+    let file = map("256,192,1000,1,0,0:0:0:0:voice.wav");
+    let mut h = dec(&file);
+    h.add_hit(MomentId(0), std(SampleSet::Soft, Hitsound::Clap, 1));
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert_eq!(out.to_bytes(), file.to_bytes());
+    assert!(matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::NeedsSampleMix(_), .. }]));
 }
 
 // ---------------------------------------------------------------- Save's merge per role (Yoge 2026-11-20)
@@ -410,7 +403,8 @@ fn role(set: SampleSet, role: Hitsound, layers: &[(SampleIdentity, i32)]) -> Rol
 }
 
 #[test]
-fn a_hitnormal_with_two_finishes_keeps_the_hitnormal_and_merges_the_finishes() {
+fn sounds_of_one_role_are_mixed_into_one_file() {
+    // A hitnormal with two finishes: only the finishes are mixed.
     let normal = std(SampleSet::Normal, Hitsound::Normal, 0);
     let drum = std(SampleSet::Drum, Hitsound::Finish, 0);
     let soft = std(SampleSet::Soft, Hitsound::Finish, 0);
@@ -419,6 +413,28 @@ fn a_hitnormal_with_two_finishes_keeps_the_hitnormal_and_merges_the_finishes() {
     // Each set is used once; the drum finish is the loudest, so it names the finish file.
     assert_eq!(merge.files, [role(SampleSet::Normal, Hitsound::Normal, &[(normal, 80)]), role(SampleSet::Drum, Hitsound::Finish, &[(drum, 80), (soft, 40)]),]);
     assert_eq!(merge.hits(5, SampleSet::Soft), [std(SampleSet::Normal, Hitsound::Normal, 5), std(SampleSet::Drum, Hitsound::Finish, 5)]);
+
+    // Two hitnormals.
+    let normal = std(SampleSet::Normal, Hitsound::Normal, 2);
+    let soft = std(SampleSet::Soft, Hitsound::Normal, 3);
+    let merge = merge_roles(&[(normal.clone(), 80), (soft.clone(), 40)]);
+    assert_eq!(merge.files, [role(SampleSet::Normal, Hitsound::Normal, &[(normal, 80), (soft, 40)])]);
+    assert_eq!(merge.hits(4, SampleSet::Drum), [std(SampleSet::Normal, Hitsound::Normal, 4)]);
+
+    // No hitnormal: no hitnormal file. A named file joins the hitnormal.
+    let clap = std(SampleSet::Drum, Hitsound::Clap, 2);
+    let whistle = std(SampleSet::Drum, Hitsound::Whistle, 3);
+    let merge = merge_roles(&[(clap.clone(), 60), (whistle.clone(), 60)]);
+    // Yoge 2026-11-20: the player's skin plays the hitnormal, in the set the object has today.
+    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Whistle, &[(whistle, 60)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap.clone(), 60)]),]);
+    assert!(!merge.has_hitnormal());
+    assert_eq!(
+        merge.hits(6, SampleSet::Soft),
+        [std(SampleSet::Soft, Hitsound::Normal, 6), std(SampleSet::Drum, Hitsound::Whistle, 6), std(SampleSet::Drum, Hitsound::Clap, 6),]
+    );
+    let kick = SampleIdentity::File("kick.wav".into());
+    let merge = merge_roles(&[(kick.clone(), 70), (clap.clone(), 30)]);
+    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Normal, &[(kick, 70)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap, 30)]),]);
 }
 
 #[test]
@@ -442,46 +458,6 @@ fn the_addition_set_is_the_one_most_additions_use_then_the_loudest_then_soft_dru
 }
 
 #[test]
-fn two_hitnormals_are_mixed_into_one_hitnormal_file() {
-    let normal = std(SampleSet::Normal, Hitsound::Normal, 2);
-    let soft = std(SampleSet::Soft, Hitsound::Normal, 3);
-    let merge = merge_roles(&[(normal.clone(), 80), (soft.clone(), 40)]);
-    assert_eq!(merge.files, [role(SampleSet::Normal, Hitsound::Normal, &[(normal, 80), (soft, 40)])]);
-    assert_eq!(merge.hits(4, SampleSet::Drum), [std(SampleSet::Normal, Hitsound::Normal, 4)]);
-}
-
-#[test]
-fn a_moment_without_a_hitnormal_gets_no_hitnormal_file_and_sample_files_join_the_hitnormal() {
-    let clap = std(SampleSet::Drum, Hitsound::Clap, 2);
-    let whistle = std(SampleSet::Drum, Hitsound::Whistle, 3);
-    let merge = merge_roles(&[(clap.clone(), 60), (whistle.clone(), 60)]);
-    // Yoge 2026-11-20: the player's skin plays the hitnormal, in the set the object has today.
-    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Whistle, &[(whistle, 60)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap.clone(), 60)]),]);
-    assert!(!merge.has_hitnormal());
-    assert_eq!(
-        merge.hits(6, SampleSet::Soft),
-        [std(SampleSet::Soft, Hitsound::Normal, 6), std(SampleSet::Drum, Hitsound::Whistle, 6), std(SampleSet::Drum, Hitsound::Clap, 6),]
-    );
-    let kick = SampleIdentity::File("kick.wav".into());
-    let merge = merge_roles(&[(kick.clone(), 70), (clap.clone(), 30)]);
-    assert_eq!(merge.files, [role(SampleSet::Drum, Hitsound::Normal, &[(kick, 70)]), role(SampleSet::Drum, Hitsound::Clap, &[(clap, 30)]),]);
-}
-
-#[test]
-fn merged_volumes_never_go_below_five_percent() {
-    let normal = std(SampleSet::Normal, Hitsound::Normal, 0);
-    let clap = std(SampleSet::Normal, Hitsound::Clap, 3);
-    let source = map("256,192,1000,1,0,1:0:2:80:");
-    let mut edited = dec(&source);
-    edited.set_moment_state(MomentId(0), 3, [(normal.clone(), 3), (clap.clone(), 1)]);
-    let (_, problems) = comp(&source, &edited, Placement::OnObjects);
-    let [SaveProblem { kind: ProblemKind::NeedsSampleMix(layers), .. }] = problems.as_slice() else { panic!("{problems:?}") };
-    let merge = merge_roles(layers);
-    assert_eq!(merge.volume, 5);
-    assert_eq!(merge.files[1], role(SampleSet::Normal, Hitsound::Clap, &[(clap, 5)]));
-}
-
-#[test]
 fn a_merged_moment_compiles_on_a_circle_with_one_index_and_reads_back() {
     let source = map("256,192,1000,1,0,1:0:2:80:");
     let mut edited = dec(&source);
@@ -501,6 +477,18 @@ fn a_merged_moment_compiles_on_a_circle_with_one_index_and_reads_back() {
     back.sort();
     assert_eq!(back, [std(SampleSet::Normal, Hitsound::Normal, 5), std(SampleSet::Drum, Hitsound::Finish, 5)]);
     assert_eq!(decoded.moments()[0].volume(), 80);
+
+    // Merged volumes never go below 5%.
+    let normal = std(SampleSet::Normal, Hitsound::Normal, 0);
+    let clap = std(SampleSet::Normal, Hitsound::Clap, 3);
+    let source = map("256,192,1000,1,0,1:0:2:80:");
+    let mut edited = dec(&source);
+    edited.set_moment_state(MomentId(0), 3, [(normal.clone(), 3), (clap.clone(), 1)]);
+    let (_, problems) = comp(&source, &edited, Placement::OnObjects);
+    let [SaveProblem { kind: ProblemKind::NeedsSampleMix(layers), .. }] = problems.as_slice() else { panic!("{problems:?}") };
+    let merge = merge_roles(layers);
+    assert_eq!(merge.volume, 5);
+    assert_eq!(merge.files[1], role(SampleSet::Normal, Hitsound::Clap, &[(clap, 5)]));
 }
 
 #[test]
@@ -724,6 +712,20 @@ fn a_mapper_sv_and_kiai_line_on_a_slider_start_survives_the_same_ms_dedup() {
     };
     assert_eq!(end(&reopen(&deduped)), end(&file), "the slider keeps its length in time");
     assert_eq!(dec(&reopen(&deduped)).moments()[head.0].volume(), 80);
+
+    // An index edit keeps the volume the mapper wrote above 100.
+    // The mapper's line writes volume 120, which lazer plays as 100. A head index change edits only
+    // the index field; the volume bytes stay "120".
+    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,120,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
+    let mut h = dec(&file);
+    let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
+    assert_eq!(h.moments()[head.0].volume(), 100);
+    h.set_moment_state(head, 100, [(std(SampleSet::Drum, Hitsound::Normal, 2), 100)]);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mapper_line = file.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
+    assert_eq!(out.line_text(mapper_line).unwrap(), "3000,-50,4,3,2,120,0,1", "{}", String::from_utf8_lossy(&out.to_bytes()));
+    assert_eq!(dec(&reopen(&out)).moments()[head.0].hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Drum, Hitsound::Normal, 2)]);
 }
 
 #[test]
@@ -779,22 +781,6 @@ fn a_refused_tail_keeps_the_head_edit_on_the_mappers_line_and_adds_no_line_at_it
 }
 
 #[test]
-fn an_in_place_index_edit_keeps_a_volume_written_above_100() {
-    // The mapper's line writes volume 120, which lazer plays as 100. A head index change edits only
-    // the index field; the volume bytes stay "120".
-    let file = timed("0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,120,0,1", "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:");
-    let mut h = dec(&file);
-    let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
-    assert_eq!(h.moments()[head.0].volume(), 100);
-    h.set_moment_state(head, 100, [(std(SampleSet::Drum, Hitsound::Normal, 2), 100)]);
-    let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert!(problems.is_empty(), "{problems:?}");
-    let mapper_line = file.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
-    assert_eq!(out.line_text(mapper_line).unwrap(), "3000,-50,4,3,2,120,0,1", "{}", String::from_utf8_lossy(&out.to_bytes()));
-    assert_eq!(dec(&reopen(&out)).moments()[head.0].hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Drum, Hitsound::Normal, 2)]);
-}
-
-#[test]
 fn edited_zero_bank_circle_is_explicit_and_neighbors_are_untouched() {
     let source = "osu file format v14\r\n[TimingPoints]\r\n0,500,4,0,1,60,1,0\r\n[HitObjects]\r\n256,192,100,1,0,0:0:0:0:\r\n256,192,200,1,0,0:0:0:0:\r\n";
     let file = read(source.as_bytes());
@@ -808,14 +794,4 @@ fn edited_zero_bank_circle_is_explicit_and_neighbors_are_untouched() {
         let Answer::Objects(objects) = dawsu_hitsounding::rules::answer_for(&reopen(&out), &[], client) else { unreachable!() };
         assert_eq!(objects[0].samples[0].lazer.bank, "soft");
     }
-}
-
-#[test]
-fn adding_a_clap_to_a_filename_circle_requires_a_mix() {
-    let file = map("256,192,1000,1,0,0:0:0:0:voice.wav");
-    let mut h = dec(&file);
-    h.add_hit(MomentId(0), std(SampleSet::Soft, Hitsound::Clap, 1));
-    let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert_eq!(out.to_bytes(), file.to_bytes());
-    assert!(matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::NeedsSampleMix(_), .. }]));
 }

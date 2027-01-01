@@ -79,31 +79,25 @@ fn review406_navigation_interrupts_active_and_waiting_passes() {
 }
 
 #[test]
-fn review406_changed_cycle_or_schedule_discards_completed_measurement() {
-    for reload in [false, true] {
+fn review406_a_changed_loop_song_or_volume_discards_the_measurement() {
+    for change in ["loop", "song", "volume"] {
         let (mut h, mut pass, _clip) = start(0.);
         render(&mut h, 20);
         assert!(pass.gain_trace().is_some());
-        if reload {
-            let load = h.prepare_load(None, vec![], 1.);
-            h.push_prepared_load(load);
-        } else {
-            h.cycle(Some((0., 80.)));
+        match change {
+            "loop" => h.cycle(Some((0., 80.))),
+            "song" => {
+                let load = h.prepare_load(None, vec![], 1.);
+                h.push_prepared_load(load);
+            }
+            _ => {
+                let measured = dip(&mut pass);
+                h.seek(measured.0);
+                h.gains(0.25, 0.5);
+            }
         }
         render(&mut h, 1);
-        assert!(pass.ranked().is_err());
-        assert!(pass.gain_trace().is_none());
+        assert!(pass.ranked().is_err(), "{change}");
+        assert!(pass.gain_trace().is_none(), "{change}");
     }
-}
-
-#[test]
-fn review406_gain_change_after_navigation_discards_cached_dips_and_trace() {
-    let (mut h, mut pass, _clip) = start(0.);
-    render(&mut h, 20);
-    let measured = dip(&mut pass);
-    h.seek(measured.0);
-    h.gains(0.25, 0.5);
-    render(&mut h, 1);
-    assert!(pass.ranked().is_err());
-    assert!(pass.gain_trace().is_none());
 }

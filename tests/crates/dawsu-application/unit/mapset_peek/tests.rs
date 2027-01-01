@@ -80,22 +80,30 @@ fn reads_every_difficulty_of_a_closed_mapset_and_writes_nothing() {
     assert!(matches!(broken.status, RowStatus::Unreadable { .. }), "{:?}", broken.status);
     assert_eq!([&done, &half, &plain].map(|f| snapshot(f)).to_vec(), before, "the mapsets are untouched");
     assert!(app.document().is_none(), "nothing was opened");
-}
 
-/// Review of PR 333: a number on the timing line made plain hits count, and a hitsound difficulty
-/// that could not be read counted as none.
-#[test]
-fn plain_hits_with_a_numbered_timing_line_and_an_empty_hitsound_file() {
+    // Review of PR 333: a number on the timing line made plain hits count, and a hitsound difficulty
+    // that could not be read counted as none.
     let scratch = Scratch::new("peek-numbered");
     let [plain, half, empty] = ["Plain", "Half", "Empty"].map(|name| mapset(&scratch, name, &[]));
     write_numbered(&plain, "Hard", 100, 0, 2);
     write_numbered(&half, "Hard", 100, 50, 2);
     write_diff(&empty, "Hard", 30, 0);
     std::fs::write(empty.join("A - S (m) [Hitsounds].osu"), b"").unwrap();
-    let mut app = app(&scratch);
+    let mut app = self::app(&scratch);
     let sets = [plain, half, empty];
     read_all(&mut app, &sets);
     assert_eq!(sets.each_ref().map(|s| state(&app, s)), [MapState::NoHitsounds, MapState::Unfinished, MapState::Unknown]);
+
+    // A mapset with 250 difficulties.
+    let scratch = Scratch::new("peek-many");
+    let set = mapset(&scratch, "Set", &[]);
+    for i in 0..250 {
+        write_diff(&set, &format!("Diff {i:03}"), 10, 10);
+    }
+    let mut app = self::app(&scratch);
+    read_all(&mut app, std::slice::from_ref(&set));
+    assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 250);
+    assert_eq!(state(&app, &set), MapState::Done);
 }
 
 #[test]
@@ -114,6 +122,18 @@ fn a_check_that_finds_nothing_new_changes_nothing() {
     read_all(&mut app, std::slice::from_ref(&set));
     assert_eq!(versions(&app, &set), ["Hard"]);
     assert!(app.editor_view.view_revision > before.0 && peek_revision(&app, &set) > before.1);
+
+    // A difficulty that cannot be read is no change either.
+    let scratch = Scratch::new("peek-same-broken");
+    let set = mapset(&scratch, "Set", &[("Hard", 30, 30)]);
+    std::fs::write(set.join("Broken.osu"), b"").unwrap();
+    let mut app = self::app(&scratch);
+    read_all(&mut app, std::slice::from_ref(&set));
+    assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 2);
+    let before = (app.editor_view.view_revision, peek_revision(&app, &set));
+    app.recheck_mapset_peeks();
+    read_all(&mut app, std::slice::from_ref(&set));
+    assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
 }
 
 #[test]
@@ -136,20 +156,6 @@ fn rows_arrive_one_by_one_and_the_window_never_waits() {
     poll_until(&mut app, "the rest", |a| !a.mapset_peeks_in_flight());
     assert_eq!(state(&app, &set), MapState::Unfinished);
     assert!(app.editor_view.view_revision > view && peek_revision(&app, &set) > peeked);
-}
-
-#[test]
-fn a_difficulty_that_cannot_be_read_is_no_change_either() {
-    let scratch = Scratch::new("peek-same-broken");
-    let set = mapset(&scratch, "Set", &[("Hard", 30, 30)]);
-    std::fs::write(set.join("Broken.osu"), b"").unwrap();
-    let mut app = app(&scratch);
-    read_all(&mut app, std::slice::from_ref(&set));
-    assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 2);
-    let before = (app.editor_view.view_revision, peek_revision(&app, &set));
-    app.recheck_mapset_peeks();
-    read_all(&mut app, std::slice::from_ref(&set));
-    assert_eq!((app.editor_view.view_revision, peek_revision(&app, &set)), before);
 }
 
 fn peek_revision(app: &Application, folder: &Path) -> u64 {
@@ -182,7 +188,7 @@ fn coming_back_into_view_reads_only_what_changed() {
 }
 
 #[test]
-fn a_mapset_that_scrolls_away_is_dropped_and_read_when_it_is_back() {
+fn only_mapsets_on_screen_are_read_and_only_old_ones_are_forgotten() {
     let scratch = Scratch::new("peek-scroll");
     let sets: Vec<PathBuf> = (0..5).map(|i| mapset(&scratch, &format!("Set {i}"), &[("Easy", 10, 0), ("Hard", 30, 30)])).collect();
     let mut app = app(&scratch);
@@ -199,6 +205,21 @@ fn a_mapset_that_scrolls_away_is_dropped_and_read_when_it_is_back() {
     assert!(sets[2..4].iter().all(|s| app.mapset_peek(s).unwrap().rows.is_empty()), "a waiting check never starts");
     read_all(&mut app, &sets);
     assert!(sets.iter().all(|s| state(&app, s) == MapState::Done));
+
+    // Far more mapsets than are kept.
+    let scratch = Scratch::new("peek-memory");
+    // Missing folders are enough: they are checked, and hold nothing.
+    let folders: Vec<PathBuf> = (0..KEPT + 40).map(|i| scratch.path(&format!("Songs/{i}"))).collect();
+    let mut app = self::app(&scratch);
+    for screen in folders.chunks(20) {
+        read_all(&mut app, screen);
+    }
+    assert_eq!(app.jobs.async_jobs.mapset_peek.entries.len(), KEPT);
+    assert!(app.mapset_peek(&folders[0]).is_none(), "the oldest went");
+    assert!(app.mapset_peek(folders.last().unwrap()).is_some());
+    assert_eq!(state(&app, folders.last().unwrap()), MapState::Unknown, "a missing folder is no answer");
+    read_all(&mut app, &folders);
+    assert!(folders.iter().all(|f| app.mapset_peek(f).is_some()), "everything on screen stays");
 }
 
 #[test]
@@ -218,36 +239,6 @@ fn one_folder_has_one_peek_whatever_its_spelling() {
         assert_eq!(state(&app, spelling), MapState::Done, "{}", spelling.display());
         assert_eq!(app.mapset_peek(spelling).unwrap().rows.len(), 1);
     }
-}
-
-#[test]
-fn a_mapset_with_250_difficulties() {
-    let scratch = Scratch::new("peek-many");
-    let set = mapset(&scratch, "Set", &[]);
-    for i in 0..250 {
-        write_diff(&set, &format!("Diff {i:03}"), 10, 10);
-    }
-    let mut app = app(&scratch);
-    read_all(&mut app, std::slice::from_ref(&set));
-    assert_eq!(app.mapset_peek(&set).unwrap().rows.len(), 250);
-    assert_eq!(state(&app, &set), MapState::Done);
-}
-
-#[test]
-fn old_mapsets_are_forgotten_but_never_one_on_screen() {
-    let scratch = Scratch::new("peek-memory");
-    // Missing folders are enough: they are checked, and hold nothing.
-    let folders: Vec<PathBuf> = (0..KEPT + 40).map(|i| scratch.path(&format!("Songs/{i}"))).collect();
-    let mut app = app(&scratch);
-    for screen in folders.chunks(20) {
-        read_all(&mut app, screen);
-    }
-    assert_eq!(app.jobs.async_jobs.mapset_peek.entries.len(), KEPT);
-    assert!(app.mapset_peek(&folders[0]).is_none(), "the oldest went");
-    assert!(app.mapset_peek(folders.last().unwrap()).is_some());
-    assert_eq!(state(&app, folders.last().unwrap()), MapState::Unknown, "a missing folder is no answer");
-    read_all(&mut app, &folders);
-    assert!(folders.iter().all(|f| app.mapset_peek(f).is_some()), "everything on screen stays");
 }
 
 #[test]

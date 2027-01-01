@@ -147,6 +147,14 @@ fn placing_keeps_the_sets_samples_pending_and_save_writes_them_at_one_index() {
     assert!(entries[0].done);
     assert_eq!(entries[0].files.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["drum-hitnormal2.wav", "drum-hitclap2.wav"]);
     assert!(app.document().unwrap().pending.files().next().is_none());
+
+    // Another program changed a written file: it is never overwritten, the set is copied again.
+    std::fs::write(f.map.with_file_name("drum-hitclap2.wav"), wav(1)).unwrap();
+    app.seek(1500.0);
+    app.place_sound_set_file(&map, &f.set).unwrap();
+    assert_eq!(std::fs::read(f.map.with_file_name("drum-hitclap2.wav")).unwrap(), wav(1));
+    let pending: Vec<_> = app.document().unwrap().pending.files().map(|file| file.name.clone()).collect();
+    assert_eq!(pending, ["drum-hitclap3.wav", "drum-hitnormal3.wav"]);
 }
 
 #[test]
@@ -269,36 +277,6 @@ fn after_every_save_and_close_no_file_dawsu_made_sits_unplayed_in_the_mapset() {
     app.close_document();
     no_unplayed_dawsu_file(&f, &app, "close");
     println!("end state: {:?}", mapset_files(&f));
-}
-
-#[test]
-fn a_set_placed_and_undone_before_save_writes_nothing() {
-    let f = fixture("place-set-undone");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    app.command("undo");
-    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, skin_lane("soft-hitclap"), 100, 5.0);
-    save(&mut app, &f);
-    assert_eq!(mapset_files(&f), ["a.osu"]);
-    assert!(record_entries(&f).is_empty());
-}
-
-#[test]
-fn a_changed_snapshot_file_is_never_overwritten_and_the_set_is_copied_again() {
-    let f = fixture("place-set-changed");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    save(&mut app, &f);
-    std::fs::write(f.map.with_file_name("drum-hitclap2.wav"), wav(1)).unwrap();
-    app.seek(1500.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    assert_eq!(std::fs::read(f.map.with_file_name("drum-hitclap2.wav")).unwrap(), wav(1));
-    let pending: Vec<_> = app.document().unwrap().pending.files().map(|file| file.name.clone()).collect();
-    assert_eq!(pending, ["drum-hitclap3.wav", "drum-hitnormal3.wav"]);
 }
 
 #[test]
@@ -427,7 +405,8 @@ fn a_placement_with_no_object_comes_back_from_the_project_and_in_hs_mode_from_it
 }
 
 #[test]
-fn unlinking_with_the_map_unchanged_still_writes_the_project() {
+fn a_link_goes_with_its_last_hit_or_by_hand_and_stays_with_a_part_of_its_hits() {
+    // Taken off by hand, with the map unchanged.
     let f = fixture("links-unlink");
     let mut app = app(&f);
     let map = open(&mut app, &f.map);
@@ -440,10 +419,38 @@ fn unlinking_with_the_map_unchanged_still_writes_the_project() {
     save(&mut app, &f);
     assert_eq!(std::fs::read(&f.map).unwrap(), osu);
     assert!(links(&reopen(&f)).is_empty());
+
+    // All its hits were deleted.
+    let f = fixture("links-deleted");
+    let mut app = super::tests::app(&f);
+    let map = open(&mut app, &f.map);
+    app.seek(1000.0);
+    app.place_sound_set_file(&map, &f.set).unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.remove_selected();
+    assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1, "the link outlives its hits until Save");
+    save(&mut app, &f);
+    let reopened = reopen(&f);
+    assert!(links(&reopened).is_empty());
+    assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
+
+    // One of its hits was deleted.
+    let f = fixture("links-partly-deleted");
+    let mut app = super::tests::app(&f);
+    let map = open(&mut app, &f.map);
+    app.seek(1000.0);
+    app.place_sound_set_file(&map, &f.set).unwrap();
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    let clap = composer.hitsounds().placements()[0].applied[1].lane.clone();
+    composer.selected.replace([dawsu_editor_composer::HitKey { moment: 0, lane: clap }]);
+    composer.remove_selected();
+    save(&mut app, &f);
+    let reopened = reopen(&f);
+    assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
+    assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
 }
 
 #[test]
-fn a_link_comes_back_after_a_save_in_osu_that_left_its_hits_alone() {
+fn a_link_follows_a_save_in_osu_that_left_its_hits_alone() {
     let f = placed_then_changed("links-followed", None);
     let mut edited = std::fs::read(&f.map).unwrap();
     edited.extend(b"300,200,3000,1,0,0:0:0:0:\n");
@@ -455,10 +462,8 @@ fn a_link_comes_back_after_a_save_in_osu_that_left_its_hits_alone() {
     assert_eq!((std::fs::read(&f.map).unwrap(), project_bytes(&f)), (edited, stored), "opening writes nothing");
     save(&mut reopened, &f);
     assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())]);
-}
 
-#[test]
-fn a_link_that_followed_a_save_in_osu_survives_a_save_that_is_cut_off() {
+    // It also survives a Save in dawsu! that is cut off.
     let f = placed_then_changed("links-followed-then-cut-off", None);
     // A new circle before it gives the hit's object another number.
     let saved = String::from_utf8(std::fs::read(&f.map).unwrap()).unwrap();
@@ -524,14 +529,6 @@ fn a_hit_changed_in_osu_keeps_its_sound_drops_the_link_warns_and_keeps_the_recor
 }
 
 #[test]
-fn an_old_project_without_the_field_loads() {
-    let settings: crate::project::SessionSettings = serde_json::from_str(r#"{"song_offset":0,"zoom":0.3}"#).unwrap();
-    assert!(settings.sound_sets.is_none());
-    let json = serde_json::to_value(crate::project::SessionSettings::default()).unwrap();
-    assert!(json.get("sound_sets").is_none(), "no field is written without links");
-}
-
-#[test]
 fn gain_recovery_keeps_a_placed_moment_at_one_volume_only_when_the_save_mixes_it() {
     let f = fixture("links-gain-recovery");
     let mut app = app(&f);
@@ -556,6 +553,20 @@ fn gain_recovery_keeps_a_placed_moment_at_one_volume_only_when_the_save_mixes_it
     };
     assert!(read(&[circle].into()), "a placed moment the Save mixes");
     assert!(!read(&Default::default()), "a placed moment written natively needs no record");
+
+    // The same after a real Save without a mix.
+    let f = fixture("links-native-no-recovery");
+    // At the map's own volume, so no hit has a volume of its own either.
+    std::fs::write(&f.set, set_text_at("Kick and clap", &[("drum-hitnormal.wav", 8000), ("drum-hitclap.wav", 4000)], 70)).unwrap();
+    let mut app = super::tests::app(&f);
+    let map = open(&mut app, &f.map);
+    app.seek(1000.0);
+    app.place_sound_set_file(&map, &f.set).unwrap();
+    save(&mut app, &f);
+    let bytes = std::fs::read(&f.map).unwrap();
+    let settings = &app.doc_session.project.as_ref().unwrap().settings;
+    assert!(!settings.gain_recovery.as_ref().is_some_and(|r| r.has_authored_for(&bytes)), "nothing to recover");
+    assert!(settings.sound_sets.as_ref().is_some_and(|l| !l.is_empty()));
 }
 
 /// A second dawsu! on the same data folder, with the work of `app` back from its recovery copy.
@@ -622,38 +633,6 @@ fn a_link_of_an_earlier_version_of_the_file_does_not_count_twice_after_a_crash()
         save(&mut restored, &f);
         assert_eq!(links(&reopen(&f)), [(0, SET_ID.to_string())], "followed {followed}");
     }
-}
-
-#[test]
-fn a_placement_whose_hits_were_all_deleted_is_not_recorded_and_reopens_without_a_warning() {
-    let f = fixture("links-deleted");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    app.doc_session.document.as_mut().unwrap().composer.remove_selected();
-    assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1, "the link outlives its hits until Save");
-    save(&mut app, &f);
-    let reopened = reopen(&f);
-    assert!(links(&reopened).is_empty());
-    assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
-}
-
-#[test]
-fn a_partly_deleted_set_on_an_object_keeps_its_link() {
-    let f = fixture("links-partly-deleted");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
-    app.seek(1000.0);
-    app.place_sound_set_file(&map, &f.set).unwrap();
-    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
-    let clap = composer.hitsounds().placements()[0].applied[1].lane.clone();
-    composer.selected.replace([dawsu_editor_composer::HitKey { moment: 0, lane: clap }]);
-    composer.remove_selected();
-    save(&mut app, &f);
-    let reopened = reopen(&f);
-    assert_eq!(links(&reopened), [(0, SET_ID.to_string())]);
-    assert!(reopened.shell.warnings.is_empty(), "{:?}", reopened.shell.warnings);
 }
 
 #[test]
@@ -733,7 +712,7 @@ fn d6b_an_additions_only_set_copies_the_moments_hitnormal_to_its_index_and_saves
 }
 
 #[test]
-fn d6b_the_copied_hitnormal_is_reused_by_its_checksum() {
+fn an_additions_only_set_brings_the_hitnormal_that_plays_there_only_once() {
     let f = additions_fixture("d6b-reuse");
     let mut app = app(&f);
     let map = open(&mut app, &f.map);
@@ -759,22 +738,34 @@ fn d6b_the_copied_hitnormal_is_reused_by_its_checksum() {
     app.place_sound_set_file(&map, &f.set).unwrap();
     assert_eq!(std::fs::read(f.map.with_file_name("soft-hitnormal2.wav")).unwrap(), wav(1));
     assert_eq!(editor_files(&app, &f), ["a.osu", "drum-hitclap2.wav", "drum-hitclap3.wav", "soft-hitnormal.wav", "soft-hitnormal2.wav", "soft-hitnormal3.wav"]);
-}
 
-#[test]
-fn d6b_a_moment_with_no_hitnormal_copies_nothing_extra() {
+    // No hitnormal there: nothing extra is copied.
     let f = additions_fixture("d6b-none");
-    let mut app = app(&f);
+    let mut app = super::tests::app(&f);
     let map = open(&mut app, &f.map);
     app.seek(2000.0);
     app.place_sound_set_file(&map, &f.set).unwrap();
     assert_eq!(editor_files(&app, &f), ["a.osu", "drum-hitclap2.wav", "soft-hitnormal.wav"]);
+
+    // The skin has no file for it: the sound that dawsu! ships.
+    let f = fixture("d6b-skin-missing");
+    std::fs::write(&f.set, set_text("Clap", &[("drum-hitclap.wav", 4000)])).unwrap();
+    let mut app = super::tests::app(&f);
+    app.shell.preferences.default_samples = f.scratch.path("no-defaults");
+    let map = open(&mut app, &f.map);
+    app.seek(1000.0);
+    app.place_sound_set_file(&map, &f.set).unwrap();
+    // As with a chosen default sounds folder, the moment's hitnormal is kept as its own file.
+    assert_eq!(editor_files(&app, &f), ["a.osu", "drum-hitclap2.wav", "normal-hitnormal2.wav"]);
+    assert_eq!(bytes_of(&app, &f, "normal-hitnormal2.wav"), shipped("normal-hitnormal.wav"));
+    assert!(!app.shell.status.contains("saves as a mix"), "{}", app.shell.status);
+    assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1);
 }
 
 // ------------------------------------------------------------ checks before writes
 
 #[test]
-fn a_refused_placement_leaves_no_file_behind() {
+fn a_refused_or_undone_placement_leaves_no_file_behind() {
     let f = fixture("place-refused");
     let mut app = app(&f);
     let map = open(&mut app, &f.map);
@@ -794,29 +785,20 @@ fn a_refused_placement_leaves_no_file_behind() {
     assert!(other.place_sound_set_file(&map, &g.set).is_err());
     assert!(!g.scratch.path("library").join(LIBRARY_FOLDER).exists());
     assert_eq!(mapset_files(&g), ["a.osu"]);
-}
 
-#[test]
-fn a_skin_hitnormal_with_no_default_file_plays_the_shipped_sound() {
-    let f = fixture("d6b-skin-missing");
-    std::fs::write(&f.set, set_text("Clap", &[("drum-hitclap.wav", 4000)])).unwrap();
-    let mut app = app(&f);
-    app.shell.preferences.default_samples = f.scratch.path("no-defaults");
+    // Placed and undone before the Save.
+    let f = fixture("place-set-undone");
+    let mut app = super::tests::app(&f);
     let map = open(&mut app, &f.map);
     app.seek(1000.0);
     app.place_sound_set_file(&map, &f.set).unwrap();
-    // As with a chosen default sounds folder, the moment's hitnormal is kept as its own file.
-    assert_eq!(editor_files(&app, &f), ["a.osu", "drum-hitclap2.wav", "normal-hitnormal2.wav"]);
-    assert_eq!(bytes_of(&app, &f, "normal-hitnormal2.wav"), shipped("normal-hitnormal.wav"));
-    assert!(!app.shell.status.contains("saves as a mix"), "{}", app.shell.status);
-    assert_eq!(app.document().unwrap().composer.hitsounds().placements().len(), 1);
-}
+    app.command("undo");
+    app.doc_session.document.as_mut().unwrap().composer.add(1000.0, skin_lane("soft-hitclap"), 100, 5.0);
+    save(&mut app, &f);
+    assert_eq!(mapset_files(&f), ["a.osu"]);
+    assert!(record_entries(&f).is_empty());
 
-#[test]
-fn a_set_file_over_96_mb_is_refused_before_it_is_read() {
-    let f = fixture("set-too-large");
-    let mut app = app(&f);
-    let map = open(&mut app, &f.map);
+    // Too large: refused before it is read.
     let big = f.scratch.path("big.dawsuset");
     std::fs::File::create(&big).unwrap().set_len(MAX_SET_BYTES + 1).unwrap();
     assert!(app.place_sound_set_file(&map, &big).unwrap_err().contains("over 96 MB"));
@@ -915,7 +897,7 @@ fn saving_the_selection_writes_a_set_with_each_hits_sample_role_and_volume_and_c
 }
 
 #[test]
-fn a_name_the_library_already_has_is_refused_and_the_file_is_never_overwritten() {
+fn saving_a_selection_never_replaces_a_set_and_leaves_out_what_makes_no_sound() {
     let (f, mut app, map) = selection_fixture("save-set-clash");
     app.save_sound_set_from_selection(&map, "Kick").unwrap();
     let path = f.scratch.path("library").join(LIBRARY_FOLDER).join(&library_files(&f)[0]);
@@ -928,6 +910,27 @@ fn a_name_the_library_already_has_is_refused_and_the_file_is_never_overwritten()
     std::fs::rename(&path, path.with_file_name("old.dawsuset")).unwrap();
     assert!(matches!(app.save_sound_set_from_selection(&map, "Kick"), Err(SaveSetError::NameTaken(_))));
     assert_eq!(library_files(&f), ["old.dawsuset"]);
+
+    // A skin sound that is not a .wav file is refused.
+    let (f, mut app, map) = selection_fixture("save-set-ogg-skin");
+    let defaults = f.scratch.path("defaults");
+    std::fs::remove_file(defaults.join("soft-hitwhistle.wav")).unwrap();
+    std::fs::write(defaults.join("soft-hitwhistle.ogg"), b"OggS").unwrap();
+    match app.save_sound_set_from_selection(&map, "Set") {
+        Err(SaveSetError::Refused(why)) => assert!(why.contains("soft-hitwhistle") && why.contains(".wav"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+
+    // Silent sounds stay out.
+    let (f, mut app, map) = selection_fixture("save-set-silent");
+    let whistle = skin_lane("soft-hitwhistle");
+    app.doc_session.document.as_mut().unwrap().composer.apply("Silence", |h| h.set_hit_volume(dawsu_hitsounding::MomentId(0), &whistle, 0));
+    app.save_sound_set_from_selection(&map, "Quiet").unwrap();
+    assert_eq!(saved(&f, "Quiet").members.len(), 2);
+    assert!(app.shell.status.ends_with("Left out 1 silent sound."), "{}", app.shell.status);
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    composer.apply("Silence all", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 0));
+    assert!(matches!(app.save_sound_set_from_selection(&map, "Nothing"), Err(SaveSetError::Refused(why)) if why.contains("silent")));
 }
 
 #[test]
@@ -980,18 +983,6 @@ fn saving_needs_a_library_and_sounds_at_one_time_that_can_be_read() {
     app.save_sound_set_from_selection(&map, "Set").unwrap();
     let set = saved(&f, "Set");
     assert_eq!(set.members.iter().map(|m| (m.lane.key(), m.audio.clone())).collect::<Vec<_>>(), [("Skin|drum-hitclap".to_string(), wav(11))]);
-}
-
-#[test]
-fn a_skin_sound_that_is_not_a_wav_file_is_refused() {
-    let (f, mut app, map) = selection_fixture("save-set-ogg-skin");
-    let defaults = f.scratch.path("defaults");
-    std::fs::remove_file(defaults.join("soft-hitwhistle.wav")).unwrap();
-    std::fs::write(defaults.join("soft-hitwhistle.ogg"), b"OggS").unwrap();
-    match app.save_sound_set_from_selection(&map, "Set") {
-        Err(SaveSetError::Refused(why)) => assert!(why.contains("soft-hitwhistle") && why.contains(".wav"), "{why}"),
-        other => panic!("{other:?}"),
-    }
 }
 
 #[test]

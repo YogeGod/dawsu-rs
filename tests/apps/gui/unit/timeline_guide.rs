@@ -17,21 +17,6 @@ fn sample_osu(version: &str, objects: &[&str]) -> String {
 }
 
 #[test]
-fn visible_range_culls_with_partition_point_and_formats_tooltip() {
-    let objects = vec![
-        GuideObject { time_ms: 500.0, kind: GuideObjectKind::Circle },
-        GuideObject { time_ms: 1000.0, kind: GuideObjectKind::SliderHead },
-        GuideObject { time_ms: 1500.0, kind: GuideObjectKind::SliderRepeat },
-        GuideObject { time_ms: 2000.0, kind: GuideObjectKind::SliderTail },
-        GuideObject { time_ms: 65_123.0, kind: GuideObjectKind::SpinnerEnd },
-    ];
-    let range = visible_range(&objects, 1000.0, 2000.0);
-    assert_eq!(range, 1..4);
-    assert_eq!(format_tooltip("Insane", objects[0]), "Insane · Circle at 00:00.500");
-    assert_eq!(format_tooltip("Insane", objects[4]), "Insane · Spinner end at 01:05.123");
-}
-
-#[test]
 fn kittest_reference_guide_renders_switches_diffs_seeks_and_suppresses_in_keysounds() {
     let scratch = Scratch::new("kittest-reference-guide");
     let (hs, hard) = copy_synthetic_multi_diff(&scratch);

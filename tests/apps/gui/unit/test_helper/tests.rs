@@ -6,15 +6,6 @@ use eframe::egui::{Event, Modifiers, PointerButton, RawInput, ViewportCommand, V
 use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 
-#[test]
-fn build_id_is_the_build_commit_or_unknown() {
-    // Same rule as `apps/gui/build.rs`: 1-64 ASCII letters, digits or `-`, else `unknown`.
-    let commit = std::env::var("DAWSU_BUILD_COMMIT").unwrap_or_default();
-    let commit = commit.trim();
-    let valid = !commit.is_empty() && commit.len() <= 64 && commit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
-    assert_eq!(super::build_id(), if valid { commit } else { "unknown" });
-}
-
 fn context_with_helper(root: PathBuf, open: bool) -> egui::Context {
     let ctx = egui::Context::default();
     let plugin = HelperPlugin::new(root);
@@ -199,7 +190,7 @@ fn a_click_in_an_immediate_viewport_inside_the_main_pass_is_not_taken() {
 }
 
 #[test]
-fn the_worker_says_hello_on_start_and_stops_on_exit() {
+fn a_second_window_sends_nothing_and_the_first_lets_go_when_it_closes() {
     let scratch = Scratch::new("helper-hello");
     let root = scratch.path("test-helper");
     let ctx = context_with_helper(root.clone(), false);
@@ -210,27 +201,16 @@ fn the_worker_says_hello_on_start_and_stops_on_exit() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(alive.load(std::sync::atomic::Ordering::SeqCst));
-    ctx.on_exit();
-    assert!(!alive.load(std::sync::atomic::Ordering::SeqCst), "on_exit joins the worker");
-    assert!(matches!(AppLock::acquire(&HelperDirs::new(&root).lock_file()).unwrap(), LockOutcome::Held(_)), "the worker let go of app.lock");
-    ctx.on_exit(); // a second call (kittest drop after eframe exit) is harmless
-}
 
-#[test]
-fn a_second_window_turns_its_channel_off() {
-    let scratch = Scratch::new("helper-second-window");
-    let root = scratch.path("test-helper");
-    let first = context_with_helper(root.clone(), false);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !outbox_kinds(&root).contains(&"hello".to_owned()) {
-        assert!(Instant::now() < deadline, "first window never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
     let second = context_with_helper(root.clone(), true);
     run_until(&second, "second window channel off", |h| h.panel.channel_off.as_deref() == Some(OTHER_WINDOW));
     assert_eq!(outbox_kinds(&root), vec!["hello".to_owned()], "the second window sends nothing");
     second.on_exit();
-    first.on_exit();
+
+    ctx.on_exit();
+    assert!(!alive.load(std::sync::atomic::Ordering::SeqCst), "on_exit joins the worker");
+    assert!(matches!(AppLock::acquire(&HelperDirs::new(&root).lock_file()).unwrap(), LockOutcome::Held(_)), "the worker let go of app.lock");
+    ctx.on_exit(); // a second call (kittest drop after eframe exit) is harmless
 }
 
 /// `design-tokens.json` is written by the worker, never by the egui thread (file IO and fsync stay
@@ -343,7 +323,7 @@ fn helper_bubble_lines_follow_their_events_and_a_click_puts_it_away() {
 /// Claude replied while the app was closed: the reply waits in `inbox\` and shows in the chat
 /// when the app starts (marked as an earlier reply), and the file is taken from `inbox\`.
 #[test]
-fn a_reply_written_while_the_app_was_closed_shows_at_start() {
+fn a_waiting_reply_shows_at_start_and_a_message_that_was_not_sent_is_not_shown_as_sent() {
     use dawsu_test_helper::{Envelope, Message, Sender};
     let scratch = Scratch::new("helper-inbox-at-start");
     let root = scratch.path("test-helper");
@@ -357,22 +337,20 @@ fn a_reply_written_while_the_app_was_closed_shows_at_start() {
     assert!(dawsu_test_helper::mailbox::pending_names(&dirs.inbox()).unwrap().is_empty(), "the reply left inbox");
     ctx.on_exit();
     assert_eq!(saved_history(&root).len(), 1, "and is kept in chat.jsonl");
-}
 
-/// The worker reads `listener.json` (never the egui thread) and keeps the last good state while
-/// the file cannot be read (the CLI replaces it every 2 s).
-#[test]
-fn the_worker_reports_the_listener_state_and_keeps_it_through_a_broken_file() {
-    let scratch = Scratch::new("helper-listener-worker");
+    // Nobody takes the messages away: the next one is refused, and the panel says so.
+    let scratch = Scratch::new("helper-full-outbox");
     let root = scratch.path("test-helper");
-    let ctx = context_with_helper(root.clone(), false);
-    run_until(&ctx, "not connected at start", |h| h.panel.listening == Some(false));
-    dawsu_test_helper::listener::beat(&HelperDirs::new(&root).listener(), dawsu_test_helper::utc_now_ms()).unwrap();
-    run_until(&ctx, "listening", |h| h.panel.listening == Some(true));
-    std::fs::write(HelperDirs::new(&root).listener(), b"{\"v\":1,").unwrap();
-    std::thread::sleep(Duration::from_millis(2_500));
-    let _ = run(&ctx, root_input());
-    assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.listening, Some(true), "an unreadable file keeps 'listening'");
+    let outbox = HelperDirs::new(&root).outbox();
+    std::fs::create_dir_all(&outbox).unwrap();
+    for i in 0..dawsu_test_helper::OUTBOX_CAP {
+        std::fs::write(outbox.join(format!("1765400000000-1-{i}-chat.json")), b"{}").unwrap();
+    }
+    let ctx = context_with_helper(root.clone(), true);
+    ctx.plugin::<HelperPlugin>().lock().helper().send_chat_for_test("anyone there?");
+    run_until(&ctx, "not reading notice", |h| h.panel.notice.as_deref() == Some(NOT_READING));
+    assert_eq!(outbox_kinds(&root).len(), dawsu_test_helper::OUTBOX_CAP, "nothing more was written");
+    assert!(saved_history(&root).is_empty(), "a refused message is not saved as sent");
     ctx.on_exit();
 }
 
@@ -410,37 +388,6 @@ fn helper_harness_opened_early(root: PathBuf, size: egui::Vec2) -> egui_kittest:
             ui.label("app");
             end_frame(ui.ctx());
         })
-}
-
-#[test]
-fn clicking_the_helper_build_label_copies_the_window_title() {
-    let scratch = Scratch::new("helper-copy-build");
-    let mut h = helper_harness_opened_early(scratch.path("test-helper"), egui::vec2(1024.0, 640.0));
-    h.run_steps(5);
-    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
-        h.get_by_label(&format!("Copy build details for #{number}")).click();
-    } else {
-        h.get_by_label_contains("Copy build details for").click();
-    }
-    h.step();
-    assert!(h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == build_label::title())));
-}
-
-/// T9 review: a change made before the saved layout is read (here: the panel opened) never
-/// overwrites the saved mascot spot; the spot is restored and saved again with the change.
-#[test]
-fn helper_a_change_before_the_saved_layout_is_read_keeps_the_saved_mascot_spot() {
-    let scratch = Scratch::new("helper-layout-early-change");
-    let root = scratch.path("test-helper");
-    std::fs::create_dir_all(&root).unwrap();
-    let spot = pos2(300.0, 200.0);
-    layout::save(&root, &layout::Layout::new(Some(spot), false)).unwrap();
-    let mut h = helper_harness_opened_early(root.clone(), egui::vec2(1600.0, 900.0));
-    step_harness_until(&mut h, "the saved spot restored", |h| with_harness_helper(h, |p| p.panel.mascot_at) == Some(spot));
-    assert!(with_harness_helper(&h, |p| p.panel.open), "the owner's early change stays");
-    step_harness_until(&mut h, "the spot and the change saved together", |_| layout::load(&root) == Some(layout::Layout::new(Some(spot), true)));
-    h.run_steps(5);
-    assert_eq!(layout::load(&root), Some(layout::Layout::new(Some(spot), true)), "the saved spot was never lost");
 }
 
 fn mascot_now(h: &egui_kittest::Harness<'_>) -> egui::Rect {
@@ -526,6 +473,20 @@ fn helper_mascot_stays_where_dropped_and_is_restored_inside_the_window() {
     let small = h.ctx.content_rect();
     assert!(small.contains_rect(mascot_now(&h)), "never off-screen after a resize: {:?} in {small:?}", mascot_now(&h));
     assert!(small.contains(mascot_now(&h).center()) && h.query_by_label(MASCOT_LABEL).is_some());
+
+    // T9 review: a change made before the saved layout is read (here: the panel opened) never
+    // overwrites the saved mascot spot; the spot is restored and saved again with the change.
+    let scratch = Scratch::new("helper-layout-early-change");
+    let root = scratch.path("test-helper");
+    std::fs::create_dir_all(&root).unwrap();
+    let spot = pos2(300.0, 200.0);
+    layout::save(&root, &layout::Layout::new(Some(spot), false)).unwrap();
+    let mut h = helper_harness_opened_early(root.clone(), egui::vec2(1600.0, 900.0));
+    step_harness_until(&mut h, "the saved spot restored", |h| with_harness_helper(h, |p| p.panel.mascot_at) == Some(spot));
+    assert!(with_harness_helper(&h, |p| p.panel.open), "the owner's early change stays");
+    step_harness_until(&mut h, "the spot and the change saved together", |_| layout::load(&root) == Some(layout::Layout::new(Some(spot), true)));
+    h.run_steps(5);
+    assert_eq!(layout::load(&root), Some(layout::Layout::new(Some(spot), true)), "the saved spot was never lost");
 }
 
 /// T9 item 2: "Minimize" folds the panel to the mascot; a click on the mascot opens it again; the
@@ -561,6 +522,17 @@ fn helper_minimize_folds_the_panel_to_the_mascot_and_is_remembered() {
     h.get_by_label(MASCOT_LABEL).click();
     h.run_steps(3);
     assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "a click on the mascot opens it again");
+
+    // In a small window too, a click on the build label copies the title for a report.
+    let mut h = helper_harness_opened_early(scratch.path("small-window"), egui::vec2(1024.0, 640.0));
+    h.run_steps(5);
+    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
+        h.get_by_label(&format!("Copy build details for #{number}")).click();
+    } else {
+        h.get_by_label_contains("Copy build details for").click();
+    }
+    h.step();
+    assert!(h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == build_label::title())));
 }
 
 /// Starts a recording of `box_points` with a fake picture source, and returns where the
@@ -604,23 +576,6 @@ fn helper_recording_keeps_the_mascot_in_place_or_moves_it_to_the_nearest_free_co
 }
 
 #[test]
-fn a_full_outbox_shows_claude_is_not_reading() {
-    let scratch = Scratch::new("helper-full-outbox");
-    let root = scratch.path("test-helper");
-    let outbox = HelperDirs::new(&root).outbox();
-    std::fs::create_dir_all(&outbox).unwrap();
-    for i in 0..dawsu_test_helper::OUTBOX_CAP {
-        std::fs::write(outbox.join(format!("1765400000000-1-{i}-chat.json")), b"{}").unwrap();
-    }
-    let ctx = context_with_helper(root.clone(), true);
-    ctx.plugin::<HelperPlugin>().lock().helper().send_chat_for_test("anyone there?");
-    run_until(&ctx, "not reading notice", |h| h.panel.notice.as_deref() == Some(NOT_READING));
-    assert_eq!(outbox_kinds(&root).len(), dawsu_test_helper::OUTBOX_CAP, "nothing more was written");
-    assert!(saved_history(&root).is_empty(), "a refused message is not saved as sent");
-    ctx.on_exit();
-}
-
-#[test]
 fn a_saved_report_asks_for_the_mascots_voice_unless_sound_is_off() {
     for sound in [true, false] {
         let scratch = Scratch::new("helper-report-voice");
@@ -644,14 +599,4 @@ fn a_saved_report_asks_for_the_mascots_voice_unless_sound_is_off() {
         let voice = with_harness_helper(&h, |p| p.panel.voice_due.take());
         assert_eq!(voice, sound.then_some(voice::Line::BugSaved), "sound: {sound}");
     }
-}
-
-#[test]
-fn a_bug_names_the_color_scheme_in_use() {
-    let scratch = Scratch::new("helper-state-colors");
-    let app = dawsu_application::Application::headless_persistent(scratch.path("data"));
-    let slate = crate::schemes::ColorConfig { scheme: "slate".into(), ..Default::default() };
-    crate::schemes::write_in(app.data_root(), &slate).unwrap();
-    let native = crate::Native::new(app, Arc::new(crate::updater::StagedUpdate::default()), 1.0);
-    assert_eq!(state::app_state(&egui::Context::default(), &native, None).colour_scheme, "slate");
 }

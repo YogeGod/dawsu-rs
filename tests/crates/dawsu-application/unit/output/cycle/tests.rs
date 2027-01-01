@@ -79,16 +79,7 @@ impl Set {
 }
 
 #[test]
-fn lazer_layers_a_clap_on_the_named_circle_at_the_excluded_end() {
-    let text = plain("100,100,2000,1,8,2:2:2:70:\n100,100,3000,1,8,2:2:2:70:rim.wav");
-    let set = set("cycle-lazer-named", &text, &[("soft-hitclap2.wav", wave(100)), ("rim.wav", wave(200))]);
-    let mut plan = set.plan(&text);
-    plan.pending.push(set.mix("soft-hitclap2.wav", wave(300), true));
-    set.refused(&plan, "3000 ms");
-}
-
-#[test]
-fn the_section_is_written_and_the_end_marker_belongs_to_the_next_one() {
+fn a_section_is_written_and_no_hit_before_it_or_on_its_end() {
     let set = set("cycle-guard-section", &plain(PLAIN), &[]);
     let plan = set.section();
     assert_eq!(plan.cycle, Some(RANGE));
@@ -97,11 +88,9 @@ fn the_section_is_written_and_the_end_marker_belongs_to_the_next_one() {
     let text = std::fs::read_to_string(&set.target).unwrap();
     let kinds: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("100,100,")?.split(',').nth(2)).collect();
     assert_eq!(kinds, ["0", "8", "0"]);
-}
 
-#[test]
-fn a_hit_before_the_section_or_on_its_end_cannot_change() {
-    let set = set("cycle-guard-tamper", &plain(PLAIN), &[]);
+    // A plan that would change a hit outside is refused.
+    let set = self::set("cycle-guard-tamper", &plain(PLAIN), &[]);
     for (ms, volume) in [(1000, 0), (3000, 0), (3000, 40)] {
         let changed = if volume == 0 { format!("100,100,{ms},1,8,0:0:0:0:") } else { format!("100,100,{ms},1,0,0:0:0:{volume}:") };
         let text = plain(PLAIN).replace(&format!("100,100,{ms},1,0,0:0:0:0:"), &changed);
@@ -111,11 +100,19 @@ fn a_hit_before_the_section_or_on_its_end_cannot_change() {
     assert!(whole.verify_cycle(&[]).is_err());
     whole.cycle = None;
     assert_eq!(whole.verify_cycle(&[]), Ok(()), "the whole song has no outside");
+
+    // A difficulty without a record of the last Export gets none from a section.
+    let set = self::set("cycle-guard-record", &plain(PLAIN), &[]);
+    let mut plan = set.section();
+    assert!(!plan.own[0].skip_record && !OwnHits::default().skip_record);
+    assert_eq!(plan.records().unwrap().len(), 1);
+    plan.own[0].skip_record = true;
+    assert!(plan.records().unwrap().is_empty());
 }
 
-/// The slider starts in the section, and its ticks and slide go on after it.
 #[test]
-fn a_timing_line_may_not_reach_what_plays_after_the_section() {
+fn a_slider_that_goes_on_outside_the_section_keeps_its_sound_there() {
+    // The slider starts in the section, and its ticks and slide go on after it.
     let slider = "100,100,1500,2,0,L|900:100,1,800";
     let set = set("cycle-guard-lines", &plain(slider), &[("soft-sliderslide3.wav", wave(900))]);
     let with = |lines: &str| set.plan(&map(0, "Easy", "", &format!("{LINE}\n{lines}"), slider));
@@ -126,14 +123,11 @@ fn a_timing_line_may_not_reach_what_plays_after_the_section() {
     assert_eq!(with("2100,-100,4,2,3,30,0,0\n2900,-100,4,2,0,70,0,0").verify_cycle(&[]), Ok(()));
     // A timing line that changes the speed moves the end of the slider.
     assert!(with("1400,-50,4,2,0,70,0,0").verify_cycle(&[]).is_err());
-}
 
-/// The turn at 2500 needs a new sample, and the ticks from 3000 on follow it on the same slider.
-#[test]
-fn a_mix_on_a_turn_does_not_reach_the_ticks_after_the_section() {
+    // The turn at 2500 needs a new sample, and the ticks from 3000 on follow it on the same slider.
     let slider = map(0, "Easy", "", "0,500,4,2,0,40,1,0", "100,100,1000,2,0,L|400:100,2,300");
     let files = [("soft-hitnormal3.wav", wave(100)), ("soft-hitclap3.wav", wave(200)), ("drum-hitclap4.wav", wave(300))];
-    let mut set = set("cycle-guard-mixed-turn", &slider, &files);
+    let mut set = self::set("cycle-guard-mixed-turn", &slider, &files);
     let hs = map(0, "HS", "", LINE, "256,192,2500,1,8,2:2:3:70:");
     write_new(&set.source.path, hs.as_bytes()).unwrap();
     set.source = Source::from_document(&crate::Document::read(&set.source.path).unwrap());
@@ -148,11 +142,8 @@ fn a_mix_on_a_turn_does_not_reach_the_ticks_after_the_section() {
     };
     assert_eq!(ticks(&plan.files[0].file), ticks(&OsuFile::from_bytes(slider.into_bytes())));
     plan.apply(&set.scratch.path("backups"), &|| false).unwrap();
-}
 
-/// Less than 10 ms of a long slide lies before the section, and still counts.
-#[test]
-fn a_short_part_of_a_slide_outside_counts() {
+    // Less than 10 ms of a long slide lies before the section, and still counts.
     let file = OsuFile::from_bytes(plain("100,100,1995,2,0,L|900:100,1,800").into_bytes());
     let parts: Vec<_> = slides(&hits_of(&file, &[]).unwrap(), Some(RANGE)).iter().map(|part| (part.from, part.to)).collect();
     assert_eq!(parts, [(1995.0, 2000.0), (3000.0, 5995.0)]);
@@ -181,6 +172,24 @@ fn a_file_that_also_plays_outside_keeps_its_bytes() {
     let same =
         self::set("cycle-guard-same", &plain(FIVES), &[files.as_slice(), &[("soft-hitclap7.wav", wave(100)), ("soft-hitnormal7.wav", wave(200))]].concat());
     assert_eq!(same.plan(&plain(&FIVES.replace(":5:", ":7:"))).verify_cycle(&[]), Ok(()));
+
+    // A difficulty that is switched off has no part that may change, also one of another mode.
+    let inside = "100,100,2000,1,8,2:2:5:70:";
+    for (mode, objects) in [(0, inside), (3, inside)] {
+        let other = map(mode, "Other", "", LINE, objects).into_bytes();
+        let set = self::set(&format!("cycle-guard-other-{mode}"), &plain(inside), &[files.as_slice(), &[("other.osu", other)]].concat());
+        let mut plan = set.plan(&plain(inside));
+        assert_eq!(plan.verify_cycle(&[]), Ok(()));
+        plan.mixes.push(set.mix("soft-hitclap5.wav", wave(300), true));
+        set.refused(&plan, "soft-hitclap5.wav would also change Other");
+    }
+
+    // osu!lazer plays the clap beside the circle's own file, here on the excluded end.
+    let text = plain("100,100,2000,1,8,2:2:2:70:\n100,100,3000,1,8,2:2:2:70:rim.wav");
+    let set = self::set("cycle-lazer-named", &text, &[("soft-hitclap2.wav", wave(100)), ("rim.wav", wave(200))]);
+    let mut plan = set.plan(&text);
+    plan.pending.push(set.mix("soft-hitclap2.wav", wave(300), true));
+    set.refused(&plan, "3000 ms");
 }
 
 #[test]
@@ -203,24 +212,9 @@ fn a_replaced_sound_waits_for_the_save_of_the_open_difficulty() {
     assert_eq!(plan.verify_cycle(&[]), Ok(()));
 }
 
-/// A difficulty that is switched off has no part that may change, also one of another mode.
 #[test]
-fn the_other_difficulties_keep_every_sound() {
-    let files = [("soft-hitclap5.wav", wave(100)), ("soft-hitnormal5.wav", wave(200))];
-    let inside = "100,100,2000,1,8,2:2:5:70:";
-    for (mode, objects) in [(0, inside), (3, inside)] {
-        let other = map(mode, "Other", "", LINE, objects).into_bytes();
-        let set = set(&format!("cycle-guard-other-{mode}"), &plain(inside), &[files.as_slice(), &[("other.osu", other)]].concat());
-        let mut plan = set.plan(&plain(inside));
-        assert_eq!(plan.verify_cycle(&[]), Ok(()));
-        plan.mixes.push(set.mix("soft-hitclap5.wav", wave(300), true));
-        set.refused(&plan, "soft-hitclap5.wav would also change Other");
-    }
-}
-
-/// The hit after the section plays the skin, because an earlier Export left the copy out.
-#[test]
-fn a_default_copy_is_checked_before_and_after_the_choice() {
+fn a_number_that_plays_the_skin_outside_gets_no_file() {
+    // The hit after the section plays the skin, because an earlier Export left the copy out.
     let set = set("cycle-guard-copies", &plain(FIVES), &[("soft-hitnormal5.wav", wave(200))]);
     let mut plan = set.plan(&plain(FIVES));
     let mut held = set.mix("soft-hitclap5.wav", wave(300), false);
@@ -230,11 +224,9 @@ fn a_default_copy_is_checked_before_and_after_the_choice() {
     assert!(plan.verify_cycle(&held).unwrap_err().contains("Leave it out under Default sound copies"));
     crate::default_copies::put_back(&mut plan, &held, &BTreeSet::from(["soft-hitclap5.wav".to_owned()]));
     set.refused(&plan, "Leave it out under Default sound copies");
-}
 
-#[test]
-fn the_mixer_does_not_go_back_to_a_number_that_plays_the_skin_outside() {
-    let set = set("cycle-guard-numbers", &plain(FIVES), &[("soft-hitnormal5.wav", wave(200))]);
+    // The mixer does not go back to that number.
+    let set = self::set("cycle-guard-numbers", &plain(FIVES), &[("soft-hitnormal5.wav", wave(200))]);
     let root = set.target.parent().unwrap();
     let targets = std::slice::from_ref(&set.target);
     assert_eq!(taken_numbers(root, targets, RANGE).unwrap(), BTreeSet::from([5]));
@@ -266,16 +258,14 @@ fn timed_sounds_outside_stay() {
 }
 
 #[test]
-fn a_difficulty_that_changed_since_the_check_is_refused_also_for_a_folder() {
+fn a_section_of_a_changed_or_a_new_difficulty_is_refused() {
     let set = set("cycle-guard-stale", &plain(PLAIN), &[]);
     let plan = set.section();
     write_new(&set.target, plain(CLAPS).as_bytes()).unwrap();
     assert!(plan.verify_planned_files_for_export(true).unwrap_err().contains("changed since the last check"));
-}
 
-#[test]
-fn a_new_hitsound_difficulty_is_no_part_of_a_section() {
-    let set = set("cycle-guard-base", &plain(PLAIN), &[]);
+    // A new hitsound difficulty is no part of a section.
+    let set = self::set("cycle-guard-base", &plain(PLAIN), &[]);
     let options = crate::ExportOptions {
         base: true,
         targets: vec![set.target.clone()],
@@ -285,14 +275,4 @@ fn a_new_hitsound_difficulty_is_no_part_of_a_section() {
     let config = crate::output::ExportConfig { defaults: Path::new(""), settings: None, projects: None, options: &options };
     let error = crate::output::export_report(&set.source, &config, &|| false, &mut Vec::new(), &mut |_, _| {}).err().expect("refused");
     assert!(error.contains("Choose Whole song"), "{error}");
-}
-
-#[test]
-fn a_target_without_a_record_gets_none() {
-    let set = set("cycle-guard-record", &plain(PLAIN), &[]);
-    let mut plan = set.section();
-    assert!(!plan.own[0].skip_record && !OwnHits::default().skip_record);
-    assert_eq!(plan.records().unwrap().len(), 1);
-    plan.own[0].skip_record = true;
-    assert!(plan.records().unwrap().is_empty());
 }

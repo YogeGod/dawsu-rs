@@ -6,38 +6,29 @@ const MAP: &[u8] = b"osu file format v14\r\n// untouched comment\r\n[General]\r\
 fn clap() -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
-/// [`MAP`] in a folder of its own, read, with an unsaved clap on its circle.
-fn map_with_a_new_clap(name: &str) -> (Scratch, std::path::PathBuf, Document) {
-    let scratch = Scratch::new(name);
+
+#[test]
+fn save_keeps_untouched_lines_and_undo_after_a_save_brings_the_old_map_back() {
+    let scratch = Scratch::new("application-save");
     let path = scratch.path("test.osu");
     std::fs::write(&path, MAP).unwrap();
     let mut d = Document::read(&path).unwrap();
     d.composer.add(1000.0, clap(), 80, 5.0);
-    (scratch, path, d)
-}
-#[test]
-fn copied_map_edit_save_reopen_keeps_untouched_bytes_and_history() {
-    let (scratch, path, d) = map_with_a_new_clap("application-save");
-    let result = save_document(&d, scratch.path("backups")).unwrap();
-    assert!(result.problems.is_empty());
+
+    std::fs::write(&path, b"external editor wrote this").unwrap();
+    assert!(save_document(&d, scratch.path("backups")).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"external editor wrote this");
+    assert!(d.composer.dirty());
+    std::fs::write(&path, MAP).unwrap();
+
+    let first = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(first.problems.is_empty());
     let bytes = std::fs::read(&path).unwrap();
     assert!(bytes.starts_with(b"osu file format v14\r\n// untouched comment\r\n"));
     let reopened = Document::read(&path).unwrap();
     assert!(reopened.composer.hitsounds().moments()[0].has_hit(&clap()));
     assert!(d.composer.history.can_undo());
-}
-#[test]
-fn external_edit_is_preserved_and_not_reported_as_a_successful_save() {
-    let (scratch, path, d) = map_with_a_new_clap("application-conflict");
-    std::fs::write(&path, b"external editor wrote this").unwrap();
-    assert!(save_document(&d, scratch.path("backups")).is_err());
-    assert_eq!(std::fs::read(&path).unwrap(), b"external editor wrote this");
-    assert!(d.composer.dirty());
-}
-#[test]
-fn undo_after_save_can_be_saved_again_without_losing_the_undo() {
-    let (scratch, path, mut d) = map_with_a_new_clap("application-save-undo-save");
-    let first = save_document(&d, scratch.path("backups")).unwrap();
+
     d.file = first.file;
     d.composer.mark_saved();
     d.composer.undo();
@@ -424,46 +415,27 @@ fn save_two_claps(scratch: &Scratch, path: &std::path::Path, volume: i32) {
 }
 
 #[test]
-fn a_merged_file_that_would_clip_raises_the_object_volume_instead() {
-    let scratch = Scratch::new("application-save-role-headroom");
-    let (root, path) = mapset(
-        &scratch,
-        "256,192,1000,1,0,1:0:2:50:\r\n",
-        "0,500,4,1,0,100,1,0",
-        &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
-    );
-    // Two claps at 0.75 and 50% each: 0.75 in the editor, 1.5 in one file at 50%.
-    save_two_claps(&scratch, &path, 50);
-    let text = std::fs::read_to_string(&path).unwrap();
-    // Owner Q3 (2026-12-10): both files are turned down by s = 0.96605 / 1.5 so the clap file
-    // stays under -0.3 dBTP, and the volume rises to round(50 / s) = 78.
-    assert!(text.contains("256,192,1000,1,8,1:2:5:78:\r\n"), "{text}");
-    let s = dawsu_export::rc_master::WAV_CEILING / 1.5;
-    assert_frames(&root.join("soft-hitclap5.wav"), &[1.5 * s]);
-    assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * s]);
-}
+fn two_claps_that_would_clip_in_one_file_are_turned_down_and_play_at_a_higher_volume() {
+    // Two claps at 0.75 each are 1.5 in one file. Owner Q3 (2026-12-10): both files are turned down by
+    // s = 0.96605 / 1.5 so the clap file stays under -0.3 dBTP, and the volume rises to round(50 / s) = 78.
+    // From 80% that would need more than 100%: the hit plays 100 x s / 80 of its drawn loudness.
+    for (volume, written) in [(50, 78), (80, 100)] {
+        let scratch = Scratch::new(&format!("application-save-role-headroom-{volume}"));
+        let (root, path) = mapset(
+            &scratch,
+            &format!("256,192,1000,1,0,1:0:2:{volume}:\r\n"),
+            "0,500,4,1,0,100,1,0",
+            &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
+        );
+        save_two_claps(&scratch, &path, volume);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("256,192,1000,1,8,1:2:5:{written}:\r\n")), "{text}");
+        let s = dawsu_export::rc_master::WAV_CEILING / 1.5;
+        assert_frames(&root.join("soft-hitclap5.wav"), &[1.5 * s]);
+        assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * s]);
+    }
 
-#[test]
-fn a_merge_that_would_clip_even_at_full_volume_is_turned_down_in_its_file() {
-    let scratch = Scratch::new("application-save-role-clip");
-    let (root, path) = mapset(
-        &scratch,
-        "256,192,1000,1,0,1:0:2:80:\r\n",
-        "0,500,4,1,0,100,1,0",
-        &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
-    );
-    save_two_claps(&scratch, &path, 80);
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("256,192,1000,1,8,1:2:5:100:\r\n"), "{text}");
-    // 1.2 would be needed at 100%, which clips: the file is turned down under -0.3 dBTP instead,
-    // and the hit plays 100 x s / 80 of its drawn loudness.
-    let s = dawsu_export::rc_master::WAV_CEILING / 1.5;
-    assert_frames(&root.join("soft-hitclap5.wav"), &[1.5 * s]);
-    assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * s]);
-}
-
-#[test]
-fn a_role_file_with_one_sound_at_full_gain_is_its_source_unchanged() {
+    // Beside quiet claps the hitnormal's file is its source unchanged.
     let scratch = Scratch::new("application-save-role-copy");
     let (root, path) =
         mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[("soft-hitclap3.wav", &[4096]), ("drum-hitclap4.wav", &[4096])]);
@@ -524,22 +496,6 @@ fn without_a_project_a_slider_sound_on_a_hit_stops_save() {
     assert!(error.contains("slider sound"), "{error}");
     assert_eq!(std::fs::read(&path).unwrap(), before);
     assert_eq!(file_names(&root), ["normal-hitnormal2.wav", "soft-sliderslide3.wav", "test.osu"]);
-}
-
-#[test]
-fn the_map_chip_reads_the_title_and_version_from_the_osu_metadata() {
-    let scratch = Scratch::new("application-metadata");
-    let path = scratch.path("Artist - Song (Me) [Other name].osu");
-    std::fs::write(&path, MAP).unwrap();
-    let d = Document::read(&path).unwrap();
-    assert_eq!(d.map_title(), "Test");
-    assert_eq!(d.version(), "Hard");
-
-    let bare = scratch.path("bare.osu");
-    std::fs::write(&bare, b"osu file format v14\r\n[General]\r\nMode:0\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n[HitObjects]\r\n").unwrap();
-    let d = Document::read(&bare).unwrap();
-    assert_eq!(d.map_title(), "");
-    assert_eq!(d.version(), "");
 }
 
 #[test]

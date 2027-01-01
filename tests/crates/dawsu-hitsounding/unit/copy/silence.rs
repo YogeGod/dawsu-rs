@@ -82,44 +82,8 @@ fn only_hits_with_a_chosen_sound_and_no_hitnormal_are_silent() {
     assert_eq!(silent(&copy(drawn, &times, &[], &CopyOptions::default())), [0.0; 0], "without a choice the policy decides alone");
     let never = CopyOptions { never_silent_hitnormals: true, ..only(&[snare()]) };
     assert_eq!(silent(&copy(drawn, &times, &[], &never)), [0.0; 0]);
-}
 
-/// Hits that land on one object: together they play alone, and one that gives way has no say.
-#[test]
-fn hits_that_share_an_object_are_decided_by_the_ones_that_stay() {
-    let near: Drawn = &[(1000.0, &[(snare(), 80)]), (1003.0, &[(hat(), 40)])];
-    let merged = copy(near, &[1000.0], &[], &only(&[snare()]));
-    assert!(matches!(merged.problems.as_slice(), [problem] if matches!(problem.kind, ProblemKind::NeedsSampleMix(_))), "two volumes need a mix");
-    assert_eq!(silent(&merged), [1000.0]);
-    let later = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..only(&[snare()]) };
-    assert_eq!(silent(&copy(near, &[1000.0], &[], &later)), [0.0; 0], "only the hat is left");
-    let normal: Drawn = &[(1000.0, &[(snare(), 80)]), (1000.0, &[(skin(SampleSet::Soft, Hitsound::Normal), 40)])];
-    assert_eq!(silent(&copy(normal, &[1000.0], &[], &only(&[snare()]))), [0.0; 0]);
-}
-
-/// With the target's own sets and numbers the snare and its ghost note are one sound.
-#[test]
-fn two_sounds_that_become_one_in_the_target_are_told_apart() {
-    let options = CopyOptions { copy_sample_sets: false, ..only(&[snare()]) };
-    let plan = copy(&[(1000.0, &[(snare(), 80)]), (2000.0, &[(ghost(), 80)])], &[1000.0, 2000.0], &[], &options);
-    assert_eq!(planned(&plan, 0), planned(&plan, 1));
-    assert_eq!(silent(&plan), [1000.0]);
-}
-
-/// The mapper took the snare out of this target, so only the hat lands there.
-#[test]
-fn a_chosen_sound_that_a_change_of_the_mapper_keeps_out_silences_nothing() {
-    let drawn: Drawn = &[(1000.0, &[(snare(), 80), (hat(), 80)])];
-    for (chosen, expected) in [(snare(), vec![]), (hat(), vec![1000.0])] {
-        let own_changes = vec![OwnChanges::from_entries([((0, 0), Parts::CLAP)])];
-        let plan = copy(drawn, &[1000.0], &[], &CopyOptions { own_changes, ..only(&[chosen]) });
-        assert_eq!((planned(&plan, 0), silent(&plan)), (vec![hat()], expected));
-    }
-}
-
-/// The others get what the map asks for, and never the blank file of a chosen sound.
-#[test]
-fn the_other_hits_play_over_the_hitnormal_the_map_asks_for() {
+    // The others get what the map asks for, and never the blank file of a chosen sound.
     let drawn: Drawn = &[(1000.0, &[(snare(), 80)]), (2000.0, &[(hat(), 80)])];
     let options = CopyOptions { addition_only_normal: AdditionOnlyNormal::SkinDrum, ..only(&[snare()]) };
     for (blanks, number) in [(vec![], 5), (vec!["drum-hitnormal5.wav"], 0)] {
@@ -130,5 +94,32 @@ fn the_other_hits_play_over_the_hitnormal_the_map_asks_for() {
         hits.sort();
         assert_eq!((planned(&plan, 0), hits), (vec![snare()], expected));
         assert_eq!(silent(&plan), [1000.0]);
+    }
+}
+
+#[test]
+fn only_the_sounds_that_land_on_an_object_decide_whether_it_is_silent() {
+    // Hits that land on one object: together they play alone, and one that gives way has no say.
+    let near: Drawn = &[(1000.0, &[(snare(), 80)]), (1003.0, &[(hat(), 40)])];
+    let merged = copy(near, &[1000.0], &[], &only(&[snare()]));
+    assert!(matches!(merged.problems.as_slice(), [problem] if matches!(problem.kind, ProblemKind::NeedsSampleMix(_))), "two volumes need a mix");
+    assert_eq!(silent(&merged), [1000.0]);
+    let later = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..only(&[snare()]) };
+    assert_eq!(silent(&copy(near, &[1000.0], &[], &later)), [0.0; 0], "only the hat is left");
+    let normal: Drawn = &[(1000.0, &[(snare(), 80)]), (1000.0, &[(skin(SampleSet::Soft, Hitsound::Normal), 40)])];
+    assert_eq!(silent(&copy(normal, &[1000.0], &[], &only(&[snare()]))), [0.0; 0]);
+
+    // With the target's own sets and numbers the snare and its ghost note are one sound.
+    let options = CopyOptions { copy_sample_sets: false, ..only(&[snare()]) };
+    let plan = copy(&[(1000.0, &[(snare(), 80)]), (2000.0, &[(ghost(), 80)])], &[1000.0, 2000.0], &[], &options);
+    assert_eq!(planned(&plan, 0), planned(&plan, 1));
+    assert_eq!(silent(&plan), [1000.0]);
+
+    // The mapper took the snare out of this target, so only the hat lands there.
+    let drawn: Drawn = &[(1000.0, &[(snare(), 80), (hat(), 80)])];
+    for (chosen, expected) in [(snare(), vec![]), (hat(), vec![1000.0])] {
+        let own_changes = vec![OwnChanges::from_entries([((0, 0), Parts::CLAP)])];
+        let plan = copy(drawn, &[1000.0], &[], &CopyOptions { own_changes, ..only(&[chosen]) });
+        assert_eq!((planned(&plan, 0), silent(&plan)), (vec![hat()], expected));
     }
 }

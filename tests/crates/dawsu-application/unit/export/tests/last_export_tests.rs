@@ -59,7 +59,7 @@ impl Set {
 }
 
 #[test]
-fn a_clap_removed_in_the_other_difficulty_stays_away_and_is_counted() {
+fn a_removed_clap_stays_away_until_the_record_is_damaged() {
     let mut set = claps_into("own-removed-clap", &PLAIN);
     set.export();
     assert_eq!(set.app.status(), "Exported to 1 difficulty.");
@@ -72,6 +72,16 @@ fn a_clap_removed_in_the_other_difficulty_stays_away_and_is_counted() {
         assert_eq!(set.text(0), changed, "byte for byte");
         assert_eq!(set.app.status(), "Nothing new to export. 1 difficulty already up to date. 1 change of yours kept.");
     }
+
+    // A damaged record is no reason to refuse an Export: it counts as the first one.
+    write_new(&set.record(), b"{\"version\":1").unwrap();
+    set.preview();
+    assert_eq!((set.kept(), set.plan().own[0].unknown), (vec![], 2));
+    set.export();
+    assert_eq!(set.sound(2000), "8");
+    set.remove_the_clap_at_2000();
+    set.preview();
+    assert_eq!(set.kept(), [2000.0], "the new record is whole again");
 }
 
 #[test]
@@ -95,6 +105,17 @@ fn the_first_export_replaces_hitsounds_and_says_so_unless_the_mapper_keeps_them(
     assert_eq!([1000, 2000, 3000].map(|ms| replaced.sound(ms)), ["8", "8", "8"]);
     replaced.preview();
     assert_eq!(replaced.plan().own[0].unknown, 0);
+
+    // A folder of its own and the new hitsound difficulty leave no record.
+    let mut set = claps_into("own-no-record", &PLAIN);
+    let elsewhere = Scratch::new("own-no-record-folder");
+    let folder = elsewhere.path("only");
+    let options = ExportOptions { write_mode: ExportWriteMode::HitsoundOnly, hitsound_only_dir: Some(folder), ..set.options() };
+    set.export_with(options);
+    assert!(!set.record().exists());
+    set.export_with(ExportOptions { base: true, ..set.options() });
+    let records = last_export::all(&set.app.shell.data_root, set.targets[0].parent().unwrap()).unwrap();
+    assert_eq!(records, [set.record()], "only [Easy]");
 }
 
 #[test]
@@ -120,24 +141,8 @@ fn a_change_given_to_the_export_stays_given() {
     }
 }
 
-/// The record is no reason to refuse an Export.
 #[test]
-fn a_damaged_record_counts_as_the_first_export() {
-    let mut set = claps_into("own-damaged", &PLAIN);
-    set.export();
-    set.remove_the_clap_at_2000();
-    write_new(&set.record(), b"{\"version\":1").unwrap();
-    set.preview();
-    assert_eq!((set.kept(), set.plan().own[0].unknown), (vec![], 2));
-    set.export();
-    assert_eq!(set.sound(2000), "8");
-    set.remove_the_clap_at_2000();
-    set.preview();
-    assert_eq!(set.kept(), [2000.0], "the new record is whole again");
-}
-
-#[test]
-fn a_failed_write_puts_the_record_back() {
+fn a_failed_write_puts_the_record_back_and_a_changed_record_stops_the_write() {
     let mut set = claps_into("own-failed", &PLAIN);
     let fail = set.app.shell.data_root.join("fail-manifest-commit");
     let failing = |set: &mut Set| {
@@ -157,11 +162,8 @@ fn a_failed_write_puts_the_record_back() {
     assert_eq!((std::fs::read(set.record()).unwrap(), set.text(0)), (record, text));
     set.preview();
     assert_eq!(set.kept(), [2000.0]);
-}
 
-/// Another program that changes a record between the check and the write stops the write.
-#[test]
-fn a_record_that_changed_since_the_check_stops_the_write() {
+    // Another program changes the record between the check and the write.
     let mut set = claps_into("own-record-changed", &PLAIN);
     set.export();
     let id = set.preview();
@@ -171,23 +173,10 @@ fn a_record_that_changed_since_the_check_stops_the_write() {
     assert_eq!(set.app.export_status().write_error, Some("The mapset folder changed in the meantime. Try again."));
 }
 
-#[test]
-fn a_folder_of_its_own_and_the_new_hitsound_difficulty_leave_no_record() {
-    let mut set = claps_into("own-no-record", &PLAIN);
-    let elsewhere = Scratch::new("own-no-record-folder");
-    let folder = elsewhere.path("only");
-    let options = ExportOptions { write_mode: ExportWriteMode::HitsoundOnly, hitsound_only_dir: Some(folder), ..set.options() };
-    set.export_with(options);
-    assert!(!set.record().exists());
-    set.export_with(ExportOptions { base: true, ..set.options() });
-    let records = last_export::all(&set.app.shell.data_root, set.targets[0].parent().unwrap()).unwrap();
-    assert_eq!(records, [set.record()], "only [Easy]");
-}
-
 /// Two sounds at one time become one file with their volume inside, and the object plays it at 100 %.
 /// A volume of the mapper there must not be read as the volume of the sounds.
 #[test]
-fn a_changed_volume_on_a_mixed_hit_stays_the_same_at_every_export() {
+fn a_changed_volume_does_not_creep_at_each_export_with_or_without_a_curve() {
     let source = ["256,192,1000,1,0,2:0:0:70:", "256,192,2000,1,0,2:0:3:70:", "300,192,2000,1,0,3:0:4:70:"];
     let source = difficulty(0, "HS", SKIN, &source);
     let mut set = set("own-mix-volume", &source, &[("easy", difficulty(0, "Easy", SKIN, &PLAIN))], &["soft-hitnormal3.wav", "drum-hitnormal4.wav"]);
@@ -206,6 +195,21 @@ fn a_changed_volume_on_a_mixed_hit_stays_the_same_at_every_export() {
     set.edit(&quieter, &mixed.replace(",1,0,", ",1,2,"));
     set.export();
     assert_eq!(line(&set.text(0), "100,100,2000,"), mixed.replace(",1,0,", ",1,2,"));
+
+    // A volume curve sets the volume at each Export, so a volume cannot be the mapper's too.
+    let mut set = claps_into("own-curve", &PLAIN);
+    set.export();
+    let curve = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
+    set.app.shared_base_set_volume_envelope(None, curve).unwrap();
+    set.edit(line(&set.text(0), "100,100,2000,"), "100,100,2000,1,0,0:0:0:30:");
+    let mut lines = Vec::new();
+    for _ in 0..3 {
+        set.export();
+        assert_eq!(set.sound(2000), "0");
+        lines.push(line(&set.text(0), "100,100,2000,").to_owned());
+    }
+    assert!(!lines[0].contains(":30:"), "{lines:?}");
+    assert_eq!(lines[1], lines[2], "it does not get quieter each time");
 }
 
 /// Sounds with different numbers get one number together, each in a file of its own. Their volume is
@@ -273,24 +277,6 @@ fn a_changed_volume_leaves_a_hit_with_two_volumes_as_it_is() {
         set.write(id);
         assert_eq!(line(&set.text(0), "100,100,2000,"), quieter);
     }
-}
-
-/// The curve sets the volume at each Export, so a volume cannot be the mapper's too.
-#[test]
-fn with_a_volume_curve_the_sounds_stay_and_the_volume_follows() {
-    let mut set = claps_into("own-curve", &PLAIN);
-    set.export();
-    let curve = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
-    set.app.shared_base_set_volume_envelope(None, curve).unwrap();
-    set.edit(line(&set.text(0), "100,100,2000,"), "100,100,2000,1,0,0:0:0:30:");
-    let mut lines = Vec::new();
-    for _ in 0..3 {
-        set.export();
-        assert_eq!(set.sound(2000), "0");
-        lines.push(line(&set.text(0), "100,100,2000,").to_owned());
-    }
-    assert!(!lines[0].contains(":30:"), "{lines:?}");
-    assert_eq!(lines[1], lines[2], "it does not get quieter each time");
 }
 
 #[test]

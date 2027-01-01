@@ -22,16 +22,3 @@ fn section_hit_test_finds_section_by_time_even_when_sub_pixel() {
     assert_eq!(section_at(&sections, f64::NAN), None);
     assert_eq!(section_at(&[], 5.0), None);
 }
-
-#[test]
-fn neighbour_sections_get_different_shades_and_names() {
-    let p = crate::theme::palette();
-    let (a, b) = (fill(SectionKind::Bookmark, 1, &p), fill(SectionKind::Bookmark, 2, &p));
-    assert_ne!(a, b, "neighbours never share a shade");
-    // Clearly apart, not a near-identical grey (the r1 render read as one plain bar).
-    assert!(a.a().abs_diff(b.a()) >= 20 || a.r().abs_diff(b.r()) >= 20, "{a:?} vs {b:?}");
-    assert_eq!(fill(SectionKind::Kiai, 3, &p), super::super::rows::KIAI);
-    assert_eq!(name(SectionKind::Lead, 0), "Start");
-    assert_eq!(name(SectionKind::Kiai, 2), "Kiai");
-    assert_eq!(name(SectionKind::Bookmark, 4), "Section 5");
-}

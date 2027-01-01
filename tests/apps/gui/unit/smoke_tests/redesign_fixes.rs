@@ -31,28 +31,17 @@ fn sent_close(h: &Harness<'_, Native>) -> bool {
     h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::Close))
 }
 
-/// The footer was a band cut short after Save with the buttons hanging off the dialog's bottom
-/// edge: every button sits inside the dialog, in one row, the last one at the dialog's inset.
-#[test]
-fn quit_dialog_buttons_sit_inside_the_dialog_in_one_row() {
-    let scratch = Scratch::new("redesign-quit-layout");
-    let h = quit_dialog(&scratch);
-    let dialog = h.state().closing.dialog_rect.expect("the dialog was drawn");
-    let rects: Vec<egui::Rect> = ["Cancel", "Quit without saving", "Save"].iter().map(|l| h.get_by_label(l).rect()).collect();
-    for (label, r) in ["Cancel", "Quit without saving", "Save"].iter().zip(&rects) {
-        assert!(dialog.shrink(4.0).contains_rect(*r), "{label} {r:?} must sit inside the dialog {dialog:?}");
-        assert!(dialog.bottom() - r.bottom() >= 10.0, "{label} {r:?} needs room under it in the footer of {dialog:?}");
-        assert!((r.center().y - rects[0].center().y).abs() < 0.5, "{label} is in the one footer row");
-    }
-    assert!(rects[0].right() < rects[1].left() && rects[1].right() < rects[2].left(), "Cancel, Quit without saving, Save from left to right");
-    let inset = dialog.right() - rects[2].right();
-    assert!((inset - f32::from(crate::theme::INSET)).abs() <= 2.0, "Save ends at the dialog's inset like the other dialogs, not {inset}");
-}
-
 #[test]
 fn quit_dialog_cancel_escape_close_and_backdrop_keep_the_app_open() {
     let scratch = Scratch::new("redesign-quit-cancel");
     let mut h = quit_dialog(&scratch);
+    // The buttons once hung off the dialog's bottom edge.
+    let dialog = h.state().closing.dialog_rect.expect("the dialog was drawn");
+    let rects = ["Cancel", "Quit without saving", "Save"].map(|label| h.get_by_label(label).rect());
+    for r in rects {
+        assert!(dialog.shrink(4.0).contains_rect(r), "{r:?} must sit inside the dialog {dialog:?}");
+    }
+    assert!(rects[0].right() < rects[1].left() && rects[1].right() < rects[2].left(), "Cancel, Quit without saving, Save from left to right: {rects:?}");
     let ask_again = |h: &mut Harness<'_, Native>| {
         h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
         h.run_steps(3);
@@ -90,7 +79,7 @@ fn quit_dialog_cancel_escape_close_and_backdrop_keep_the_app_open() {
 }
 
 #[test]
-fn quit_dialog_quit_without_saving_closes_the_window() {
+fn quit_dialog_quit_without_saving_and_save_close_the_window() {
     let scratch = Scratch::new("redesign-quit-discard");
     let mut h = quit_dialog(&scratch);
     h.get_by_label("Quit without saving").click();
@@ -98,10 +87,8 @@ fn quit_dialog_quit_without_saving_closes_the_window() {
     assert!(h.state().closing.allowed, "Quit without saving lets the window go");
     assert!(sent_close(&h), "Quit without saving asks the window to close");
     assert!(h.state().app.document().is_none(), "the difficulty is closed without saving");
-}
+    drop(h);
 
-#[test]
-fn quit_dialog_save_saves_then_closes_the_window() {
     let scratch = Scratch::new("redesign-quit-save");
     let mut h = quit_dialog(&scratch);
     h.get_by_label("Save").click();
@@ -405,122 +392,6 @@ fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
     }
     pointer(&mut h, egui::pos2(stop.center().x, 600.0), None);
     pointer(&mut h, egui::pos2(stop.center().x, 600.0), Some(false));
-}
-
-/// Transport buttons align vertically with the transport readout, the outer transport bar, and the
-/// rest of the top bar, and a single connected outer border stroke wraps both the buttons well and
-/// the readout well.
-#[test]
-fn transport_buttons_align_vertically_with_readout_and_outer_capsule() {
-    let scratch = Scratch::new("redesign-transport-align-outline");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut h = build_harness(&scratch);
-    open_copied_map(&mut h, source);
-    h.run_steps(3);
-
-    let transport = crate::top_bar::last_transport_rect(&h.ctx).expect("transport drawn");
-    let (buttons, _) = transport_rects(&h);
-    assert!(buttons.len() >= 6, "transport buttons drawn: {buttons:?}");
-    let readout = h.get_by_role_and_label(egui::accesskit::Role::Button, "00:00.000").rect();
-    let export = h.get_by_role_and_label(egui::accesskit::Role::Button, "Export…").rect();
-
-    for (idx, btn) in buttons.iter().enumerate() {
-        assert!(
-            (btn.center().y - readout.center().y).abs() <= 1.0,
-            "transport button[{idx}] center.y ({}) must match readout center.y ({})",
-            btn.center().y,
-            readout.center().y
-        );
-        assert!(
-            (btn.center().y - transport.center().y).abs() <= 1.0,
-            "transport button[{idx}] center.y ({}) must match outer bar center.y ({})",
-            btn.center().y,
-            transport.center().y
-        );
-    }
-    assert!(
-        (transport.center().y - export.center().y).abs() <= 1.0,
-        "transport bar center.y ({}) must align vertically with top bar Export… ({})",
-        transport.center().y,
-        export.center().y
-    );
-
-    let p = crate::theme::palette();
-    let first_btn = buttons[0];
-    let has_connected_outline = shapes(&h).any(|s| match s {
-        egui::Shape::Rect(r) => r.stroke.width >= 0.5 && r.stroke.color == p.border && r.rect.contains_rect(first_btn) && r.rect.contains_rect(readout),
-        egui::Shape::Path(path) => {
-            let r = path.visual_bounding_rect();
-            path.stroke.width >= 0.5 && path.stroke.color == egui::epaint::ColorMode::Solid(p.border) && r.contains_rect(first_btn) && r.contains_rect(readout)
-        }
-        _ => false,
-    });
-    assert!(
-        has_connected_outline,
-        "a single outer border stroke ({:?}) must wrap both transport buttons ({first_btn:?}) and readout ({readout:?}) inside {transport:?}",
-        p.border
-    );
-}
-
-/// Every filled rect the frame paints.
-fn painted_fills(h: &Harness<'_, Native>) -> Vec<(egui::Rect, egui::Color32)> {
-    fn flatten(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
-        match shape {
-            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
-            egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
-            egui::Shape::Path(p) if p.fill.a() > 0 => out.push((p.visual_bounding_rect(), p.fill)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    for clipped in &h.output().shapes {
-        flatten(&clipped.shape, &mut out);
-    }
-    out
-}
-
-/// Owner rule (transport bug, 2026-12-13) for every other toggle and pill: hovered or held down,
-/// a control keeps its rect, and each fill the new state adds stays inside the control.
-#[test]
-fn toggles_and_pills_stay_inside_their_rect_when_hovered_or_pressed() {
-    use dawsu_editor::tempo::SnapMode;
-    let scratch = Scratch::new("redesign-toggle-states");
-    let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut h = super::build_harness_with_size(&scratch, egui::vec2(1920.0, 900.0));
-    open_copied_map(&mut h, source);
-    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
-    h.run_steps(6);
-    let labels = ["Time signatures", "Hitsounds", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
-    let mut checked = 0;
-    for label in labels {
-        let Some(node) = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0) else { continue };
-        let rect = node.rect();
-        h.event(egui::Event::PointerGone);
-        h.run_steps(2);
-        let idle = painted_fills(&h);
-        for press in [None, Some(true)] {
-            pointer(&mut h, rect.center(), None);
-            if press.is_some() {
-                pointer(&mut h, rect.center(), press);
-            }
-            h.run_steps(2);
-            let now = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0).expect("the control stays").rect();
-            assert_eq!(now, rect, "{label} {press:?}: the control keeps its rect");
-            for (fill, colour) in painted_fills(&h) {
-                if !idle.contains(&(fill, colour)) && fill.intersects(rect) {
-                    assert!(rect.expand(0.5).contains_rect(fill), "{label} {press:?}: the new fill {fill:?} stays inside {rect:?}");
-                }
-            }
-            if press.is_some() {
-                // Release off the toolbar so nothing is clicked.
-                pointer(&mut h, egui::pos2(rect.center().x, 600.0), None);
-                pointer(&mut h, egui::pos2(rect.center().x, 600.0), Some(false));
-                h.run_steps(2);
-            }
-        }
-        checked += 1;
-    }
-    assert!(checked >= 6, "the toggles and pills are found ({checked} of {})", labels.len());
 }
 
 /// The owner's dead snap slider: a toolbar group grip drag whose release was lost (the grip was

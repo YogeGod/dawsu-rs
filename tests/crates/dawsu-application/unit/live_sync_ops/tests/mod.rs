@@ -88,7 +88,20 @@ fn paused_connection_aligns_once_without_play_or_seek_echo() {
 }
 
 #[test]
-fn cycle_rearms_after_a_real_landing_before_the_next_short_loop() {
+fn a_loop_jumps_only_at_its_end_and_again_after_osu_landed() {
+    // Loop (L < R): wrap once leader reaches R - 15 ms.
+    assert_eq!(live_sync_cycle_target(2_980.0, 1_000.0, 3_000.0), None);
+    assert_eq!(live_sync_cycle_target(2_986.0, 1_000.0, 3_000.0), Some(1_000.0));
+
+    // Skip (L > R): jump R -> L inside [R - 15, L - 15), do not loop outside.
+    assert_eq!(live_sync_cycle_target(950.0, 3_000.0, 1_000.0), None);
+    assert_eq!(live_sync_cycle_target(990.0, 3_000.0, 1_000.0), Some(3_000.0));
+    assert_eq!(live_sync_cycle_target(2_990.0, 3_000.0, 1_000.0), None);
+
+    // Narrow span (< 40 ms) never triggers.
+    assert_eq!(live_sync_cycle_target(1_020.0, 1_000.0, 1_030.0), None);
+
+    // A short loop, where osu! lands at its start.
     let scratch = Scratch::new("live-sync-short-loop");
     let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
     app.set_locators(1_000.0, 1_050.0, true);
@@ -100,10 +113,8 @@ fn cycle_rearms_after_a_real_landing_before_the_next_short_loop() {
         app.ingest_live_sync_sample(now, 1_000.0 + ms as f64, 0.0);
         assert_eq!(app.prepare_cycle_seek(now), (ms == 40).then_some(1_000.0));
     }
-}
 
-#[test]
-fn failed_cycle_does_not_repeat_until_the_leader_returns() {
+    // osu! did not jump: no second try before it is back at the start.
     let scratch = Scratch::new("live-sync-failed-loop");
     let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
     app.set_locators(1_000.0, 1_050.0, true);
@@ -224,21 +235,6 @@ fn visual_only_locator_range_does_not_start_local_playback() {
 }
 
 #[test]
-fn visual_only_idle_play_then_stop_uses_the_requested_leader_state() {
-    let scratch = Scratch::new("live-sync-rapid-toggle");
-    let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
-    app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
-    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
-    app.shell.preferences.live_sync_control_osu_play = true;
-    app.set_live_sync_synced_for_tests(true, false);
-    app.command("play");
-    assert!(app.transport_playing(), "Play should be effective before the next leader tick");
-    app.command("stop");
-    assert!(!app.transport_playing());
-    assert_eq!(app.playback.started_play_count, 0);
-}
-
-#[test]
 fn visual_only_play_and_stop_target_osu_without_starting_local_audio() {
     let scratch = Scratch::new("live-sync-visual-transport");
     let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
@@ -262,6 +258,19 @@ fn visual_only_play_and_stop_target_osu_without_starting_local_audio() {
     assert_eq!(app.plugins.live_sync.pending_play_toggle, Some(true), "toolbar Play must start the paused leader");
     assert_eq!(app.position_ms(), 1500.0);
     assert!(!app.is_playing());
+    assert_eq!(app.playback.started_play_count, 0);
+
+    // Play and Stop before osu! reports anything.
+    let scratch = Scratch::new("live-sync-rapid-toggle");
+    let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
+    app.shell.preferences.live_sync_direction = SyncDirection::Bidirectional;
+    app.shell.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+    app.shell.preferences.live_sync_control_osu_play = true;
+    app.set_live_sync_synced_for_tests(true, false);
+    app.command("play");
+    assert!(app.transport_playing(), "Play should be effective before the next leader tick");
+    app.command("stop");
+    assert!(!app.transport_playing());
     assert_eq!(app.playback.started_play_count, 0);
 }
 
@@ -304,21 +313,6 @@ fn play_during_seek_queues_only_the_last_request_without_extending_suppression()
     assert!(app.plugins.live_sync.outbound_job.is_none());
     app.set_live_sync_direction(SyncDirection::EditsOnly);
     assert!(app.plugins.live_sync.pending_play_toggle.is_none(), "must not replay a queued command after changing modes");
-}
-
-#[test]
-fn cycle_target_handles_normal_loop_skip_range_and_narrow_guard() {
-    // Loop (L < R): wrap once leader reaches R - 15 ms.
-    assert_eq!(live_sync_cycle_target(2_980.0, 1_000.0, 3_000.0), None);
-    assert_eq!(live_sync_cycle_target(2_986.0, 1_000.0, 3_000.0), Some(1_000.0));
-
-    // Skip (L > R): jump R -> L inside [R - 15, L - 15), do not loop outside.
-    assert_eq!(live_sync_cycle_target(950.0, 3_000.0, 1_000.0), None);
-    assert_eq!(live_sync_cycle_target(990.0, 3_000.0, 1_000.0), Some(3_000.0));
-    assert_eq!(live_sync_cycle_target(2_990.0, 3_000.0, 1_000.0), None);
-
-    // Narrow span (< 40 ms) never triggers.
-    assert_eq!(live_sync_cycle_target(1_020.0, 1_000.0, 1_030.0), None);
 }
 
 #[test]

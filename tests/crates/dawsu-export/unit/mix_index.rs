@@ -1,30 +1,5 @@
 use super::*;
 
-#[test]
-fn start_index_below_two_clamps_to_two() {
-    let empty = OsuFile::read(Vec::new()).file;
-    let mut from_zero = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 0, BTreeMap::new());
-    assert_eq!(from_zero.reserve().unwrap(), 2);
-    let mut from_one = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 1, BTreeMap::new());
-    assert_eq!(from_one.reserve_unclaimed().unwrap(), 2);
-}
-
-#[test]
-fn has_contents_rejects_path_traversal_and_matches_in_root_files() {
-    let scratch = dawsu_test_support::Scratch::new("mix-index-has-contents");
-    let root = scratch.path("mapset");
-    fs::create_dir(&root).unwrap();
-    let outside = scratch.path("outside.wav");
-    fs::write(&outside, b"SECRET").unwrap();
-    fs::write(root.join("inside.wav"), b"INSIDE").unwrap();
-
-    assert!(has_contents(&root, "inside.wav", b"INSIDE"));
-    assert!(!has_contents(&root, "inside.wav", b"OTHER"));
-    assert!(!has_contents(&root, "../outside.wav", b"SECRET"));
-    assert!(!has_contents(&root, &outside.to_string_lossy(), b"SECRET"));
-    assert!(!has_contents(&root, "missing.wav", b""));
-}
-
 /// An empty mapset folder, which goes when the `Scratch` does, and an empty map.
 fn empty_mapset(name: &str) -> (dawsu_test_support::Scratch, std::path::PathBuf, OsuFile) {
     let scratch = dawsu_test_support::Scratch::new(name);
@@ -34,7 +9,7 @@ fn empty_mapset(name: &str) -> (dawsu_test_support::Scratch, std::path::PathBuf,
 }
 
 #[test]
-fn export_index_schema_keeps_unchanged_mix_indices_stable_across_reexports() {
+fn unchanged_mixes_keep_their_numbers_across_exports_and_no_number_is_below_two() {
     let (_scratch, root, empty) = empty_mapset("mix-index-schema-stability");
 
     let mix_a = vec![1u8, 2, 3, 4];
@@ -75,6 +50,13 @@ fn export_index_schema_keeps_unchanged_mix_indices_stable_across_reexports() {
     let (old_idx_2, _) = exp2.allocate_export(&root, &[], &waves_old, MixFormat::Wav16, &BTreeSet::new()).unwrap();
     assert_eq!(new_idx_2, 3);
     assert_eq!(old_idx_2, 2);
+
+    // 0 and 1 would play the skin's sounds or those without a number.
+    let empty = OsuFile::read(Vec::new()).file;
+    let mut from_zero = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 0, BTreeMap::new());
+    assert_eq!(from_zero.reserve().unwrap(), 2);
+    let mut from_one = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 1, BTreeMap::new());
+    assert_eq!(from_one.reserve_unclaimed().unwrap(), 2);
 }
 
 #[test]
@@ -163,7 +145,7 @@ fn allocate_export_packs_disjoint_roles_and_seed_planned_roles_reuses_across_dif
 }
 
 #[test]
-fn allocate_roles_packed_rejects_on_disk_reuse_shadowed_by_ogg_or_gameplay_and_handles_empty_files() {
+fn a_sample_on_disk_is_reused_only_when_it_has_the_same_sound_and_nothing_hides_it() {
     let scratch = dawsu_test_support::Scratch::new("mix-index-reuse-guards");
     let root = scratch.path("mapset");
     fs::create_dir_all(root.join("Gameplay")).unwrap();
@@ -189,4 +171,18 @@ fn allocate_roles_packed_rejects_on_disk_reuse_shadowed_by_ogg_or_gameplay_and_h
     let empty_folder = FolderIndex::new(&[]);
     assert_eq!(fresh.allocate_roles_packed(&root, &[], &empty_folder, &[], &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
     assert_eq!(fresh.allocate_roles_packed(&root, &[], &empty_folder, &[], &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
+
+    // Only a file inside the mapset with the same bytes counts.
+    let scratch = dawsu_test_support::Scratch::new("mix-index-has-contents");
+    let root = scratch.path("mapset");
+    fs::create_dir(&root).unwrap();
+    let outside = scratch.path("outside.wav");
+    fs::write(&outside, b"SECRET").unwrap();
+    fs::write(root.join("inside.wav"), b"INSIDE").unwrap();
+
+    assert!(has_contents(&root, "inside.wav", b"INSIDE"));
+    assert!(!has_contents(&root, "inside.wav", b"OTHER"));
+    assert!(!has_contents(&root, "../outside.wav", b"SECRET"));
+    assert!(!has_contents(&root, &outside.to_string_lossy(), b"SECRET"));
+    assert!(!has_contents(&root, "missing.wav", b""));
 }

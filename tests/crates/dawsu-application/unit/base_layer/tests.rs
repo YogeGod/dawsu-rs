@@ -324,7 +324,7 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     assert_eq!(app.shared_base_volume_envelope(None).points.len(), 2);
 
     // Simulate moving the mapset folder on disk and relinking to the folder the mapper picks.
-    fs::rename(&old_dir, &moved_dir).unwrap();
+    dawsu_foundation::safe_write::rename_waiting(&old_dir, &moved_dir).unwrap();
     let relinked = app.relink_moved_mapset(&hard, &moved_dir).unwrap();
     assert!(relinked.new_path.contains("Moved"));
 
@@ -341,36 +341,6 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
 }
 
 #[test]
-fn apply_base_to_all_diffs_succeeds_with_volume_envelope() {
-    let scratch = dawsu_test_support::Scratch::new("shared-base-all-diffs-envelope");
-    let mapset = scratch.path("mapset");
-    fs::create_dir_all(&mapset).unwrap();
-
-    let insane = mapset.join("Map - Test (Author) [Insane].osu");
-    let hard = mapset.join("Map - Test (Author) [Hard].osu");
-    fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:"])).unwrap();
-    fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, &insane);
-    app.shared_base_capture_current().unwrap();
-    app.shared_base_set_volume_envelope(
-        None,
-        dawsu_hitsounding::volume_envelope::VolumeEnvelope::new(vec![dawsu_hitsounding::volume_envelope::VolumePoint {
-            time_ms: 0,
-            volume: 60,
-            curve: dawsu_hitsounding::volume_envelope::CurveKind::Step,
-        }]),
-    )
-    .unwrap();
-
-    let res = apply_to_all(&mut app);
-    assert!(res.failed_diffs.is_empty(), "volume envelope must verify pre-envelope hits and succeed: {:?}", res.failed_diffs);
-    let parsed_hard = dawsu_osu_format::OsuFile::read(fs::read(&hard).unwrap()).file;
-    assert!(parsed_hard.timing_points().iter().any(|tp| tp.volume() == Some(60)), "expected Hard green/timing point volume scaled to 60%");
-}
-
-#[test]
 fn a_cleared_curve_of_one_difficulty_wins_over_the_curve_for_all() {
     use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
     let scratch = Scratch::new("shared-base-cleared-curve");
@@ -383,6 +353,12 @@ fn a_cleared_curve_of_one_difficulty_wins_over_the_curve_for_all() {
     let curves = |app: &crate::Application| ["Map [Hard].osu", "Map [Normal].osu"].map(|file| app.shared_base_volume_envelope(Some(file)));
     assert_eq!(curves(&app), [VolumeEnvelope::default(), shared.clone()]);
 
+    let file = fs::read(storage_path(&scratch.path("appdata").join("projects"), &hard).unwrap()).unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
+    let stored: VolumeEnvelope = serde_json::from_value(file["volume_envelopes_by_diff"]["map [hard].osu"].take()).unwrap();
+    // Up to 2.5.0-beta.3 dawsu! takes an empty curve out, and the difficulty follows the one for all again.
+    assert!(!stored.is_empty() && [0.0, 5000.0].iter().all(|&ms| stored.at(ms) == 100.0), "{stored:?}");
+
     drop(app);
     let mut app = app_with_temp_data(&scratch);
     open_map(&mut app, &insane);
@@ -392,20 +368,6 @@ fn a_cleared_curve_of_one_difficulty_wins_over_the_curve_for_all() {
     assert!(result.failed_diffs.is_empty(), "{:?}", result.failed_diffs);
     let first_volume = |path: &Path| dawsu_osu_format::OsuFile::read(fs::read(path).unwrap()).file.timing_points()[0].volume();
     assert_eq!([first_volume(&hard), first_volume(&normal)], [Some(100), Some(40)], "the curve scales [Normal] only");
-}
-
-#[test]
-fn an_older_dawsu_reads_a_cleared_curve_as_full_volume() {
-    use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-    let scratch = Scratch::new("shared-base-cleared-curve-file");
-    let (mut app, _, hard) = insane_and_hard(&scratch);
-    app.shared_base_set_volume_envelope(None, VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 40, curve: CurveKind::Step }])).unwrap();
-    app.shared_base_set_volume_envelope(Some("Map [Hard].osu"), VolumeEnvelope::default()).unwrap();
-    let file = fs::read(storage_path(&scratch.path("appdata").join("projects"), &hard).unwrap()).unwrap();
-    let mut file: serde_json::Value = serde_json::from_slice(&file).unwrap();
-    let stored: VolumeEnvelope = serde_json::from_value(file["volume_envelopes_by_diff"]["map [hard].osu"].take()).unwrap();
-    // Up to 2.5.0-beta.3 dawsu! takes an empty curve out, and the difficulty follows the one for all again.
-    assert!(!stored.is_empty() && [0.0, 5000.0].iter().all(|&ms| stored.at(ms) == 100.0), "{stored:?}");
 }
 
 fn save_map(app: &mut crate::Application) {
@@ -508,7 +470,7 @@ fn temporaries(dir: &Path) -> Vec<String> {
 }
 
 #[test]
-fn save_base_overwrites_existing_file_and_leaves_no_temporaries() {
+fn saving_the_shared_base_replaces_the_file_or_leaves_the_old_one_whole() {
     let scratch = Scratch::new("shared-base-overwrite");
     let dir = scratch.path("data");
     let path = dir.join("shared-base.json");
@@ -517,44 +479,32 @@ fn save_base_overwrites_existing_file_and_leaves_no_temporaries() {
     save_base(&path, &updated).unwrap();
     assert_eq!(load_base(&path).unwrap(), Some(updated));
     assert!(temporaries(&dir).is_empty(), "{:?}", folder_entries(&dir));
-}
 
-#[cfg(windows)]
-#[test]
-fn save_base_waits_out_a_brief_windows_share_lock() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let scratch = Scratch::new("shared-base-brief-lock");
-    let dir = scratch.path("data");
-    let path = dir.join("shared-base.json");
-    save_base(&path, &SharedBaseLayer::default()).unwrap();
-    let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(150));
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Another program holds the file for a moment: Save waits for it.
+        let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            drop(holder);
+        });
+        let updated = SharedBaseLayer { enabled: true, ..Default::default() };
+        let result = save_base(&path, &updated);
+        release.join().unwrap();
+        result.unwrap();
+        assert_eq!(load_base(&path).unwrap(), Some(updated));
+        assert!(temporaries(&dir).is_empty(), "{:?}", folder_entries(&dir));
+
+        // It does not let go of the file.
+        let original = fs::read(&path).unwrap();
+        let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let result = save_base(&path, &SharedBaseLayer::default());
         drop(holder);
-    });
-    let updated = SharedBaseLayer { enabled: true, ..Default::default() };
-    let result = save_base(&path, &updated);
-    release.join().unwrap();
-    result.unwrap();
-    assert_eq!(load_base(&path).unwrap(), Some(updated));
-    assert!(temporaries(&dir).is_empty(), "{:?}", folder_entries(&dir));
-}
-
-#[cfg(windows)]
-#[test]
-fn save_base_keeps_live_file_when_windows_share_lock_persists() {
-    use std::os::windows::fs::OpenOptionsExt;
-    let scratch = Scratch::new("shared-base-held-lock");
-    let dir = scratch.path("data");
-    let path = dir.join("shared-base.json");
-    save_base(&path, &SharedBaseLayer::default()).unwrap();
-    let original = fs::read(&path).unwrap();
-    let holder = fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
-    let result = save_base(&path, &SharedBaseLayer { enabled: true, ..Default::default() });
-    drop(holder);
-    assert!(result.is_err());
-    assert_eq!(fs::read(&path).unwrap(), original);
-    assert!(temporaries(&dir).is_empty(), "{:?}", folder_entries(&dir));
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(temporaries(&dir).is_empty(), "{:?}", folder_entries(&dir));
+    }
 }
 
 #[test]
@@ -1021,10 +971,11 @@ fn moved_set(scratch: &dawsu_test_support::Scratch) -> (crate::Application, Path
 }
 
 #[test]
-fn locate_brings_back_everything() {
+fn a_moved_mapset_is_found_with_all_its_work_and_never_as_another_difficulty() {
     let scratch = dawsu_test_support::Scratch::new("locate-everything");
     let (mut app, old, moved) = moved_set(&scratch);
-    fs::rename(&old, &moved).unwrap();
+    // Windows refuses while dawsu! still reads the other difficulties in the background.
+    dawsu_foundation::safe_write::rename_waiting(&old, &moved).unwrap();
     app.relink_moved_mapset(&old.join("Map [Hard].osu"), &moved).unwrap();
     let mut got = Vec::new();
     for version in ["Hard", "Normal"] {
@@ -1034,10 +985,8 @@ fn locate_brings_back_everything() {
     assert_eq!(got, [("Hard", -77.0, 1), ("Normal", -77.0, 1)]);
     let recent: Vec<String> = app.preferences().recent.iter().map(dawsu_foundation::display_path).collect();
     assert!(recent.len() == 2 && recent.iter().all(|row| row.contains("1 A - T (Moved)")), "{recent:?}");
-}
 
-#[test]
-fn locate_never_takes_another_difficulty() {
+    // The new folder has only another difficulty.
     let scratch = dawsu_test_support::Scratch::new("locate-other");
     let (mut app, old, moved) = moved_set(&scratch);
     fs::create_dir(&moved).unwrap();

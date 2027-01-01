@@ -8,13 +8,53 @@ use egui_kittest::kittest::{NodeT, Queryable};
 type Panel = Harness<'static, (Application, DrumView)>;
 
 #[test]
-fn choices_without_a_kit_cannot_trigger_a_missing_map_error() {
-    let h = Harness::builder().with_context_setup(crate::theme::apply).build_ui(|ui| {
-        choose(ui, &SilentDrums::default());
-    });
-    for label in [PICKED, KICK_SNARE_TOMS] {
-        assert!(h.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+fn silent_drums_are_picked_one_by_one_or_with_one_click_and_keep_their_ticks() {
+    // Without a drum map there is nothing to pick.
+    {
+        let h = Harness::builder().with_context_setup(crate::theme::apply).build_ui(|ui| {
+            choose(ui, &SilentDrums::default());
+        });
+        for label in [PICKED, KICK_SNARE_TOMS] {
+            assert!(h.get_by_label(label).accesskit_node().is_disabled(), "{label}");
+        }
     }
+
+    // A drum is picked, with what shares its sound.
+    let (_scratch, mut h) = panel("silent-tab-pick");
+    click(&mut h, PICKED);
+    assert!(picked(&h).is_empty());
+    tick(&mut h, "Whistle");
+    assert!(is_ticked(&h, "Whistle") && is_ticked(&h, "Drum Tom (Clap)"));
+    assert!(h.state().0.is_dirty());
+    click(&mut h, EVERY_HIT);
+    let (app, drums) = h.state();
+    assert!(!app.silent_drums(drums).selected && !app.is_dirty());
+    click(&mut h, PICKED);
+    assert_eq!(picked(&h), ["Drum Tom (Clap)", "Whistle"]);
+    tick(&mut h, "Drum Tom (Clap)");
+    assert!(picked(&h).is_empty());
+
+    // One click for kick, snare and toms.
+    click(&mut h, KICK_SNARE_TOMS);
+    assert!(h.state().0.silent_drums(&h.state().1).selected);
+    for name in ["Drum Kick", "Soft Snare (Clap)", "Drum Tom (Clap)", "Floor Tom (Finish)"] {
+        assert!(is_ticked(&h, name), "{name}");
+    }
+    assert!(!is_ticked(&h, "Cymbal Finish"));
+    tick(&mut h, "Floor Tom (Finish)");
+    assert!(!is_ticked(&h, "Floor Tom (Finish)") && is_ticked(&h, "Drum Kick"));
+
+    // The switch is the one of the Save menu.
+    click(&mut h, KICK_SNARE_TOMS);
+    let before = picked(&h);
+    click(&mut h, "Silent hitnormals");
+    assert!(!h.state().0.preferences().silent_hitnormals);
+    h.get_by_role_and_label(Role::CheckBox, "Drum Kick").click();
+    h.run_steps(3);
+    assert_eq!(picked(&h), before, "nothing to pick while it is off");
+    click(&mut h, "Silent hitnormals");
+    assert!(h.state().0.preferences().silent_hitnormals);
+    assert_eq!(picked(&h), before);
 }
 
 /// The list for a difficulty with the built-in osu! kit, whose Soft Snare (row 3) has no
@@ -79,49 +119,4 @@ fn the_drums_stand_in_the_order_of_the_drum_map_and_say_what_they_play() {
     assert!(h.query_by_label("no hitsound yet").is_some());
     assert!(h.query_all_by_label_contains("always heard").count() >= 1);
     assert!(h.query_by_label_contains("with Whistle").is_some());
-}
-
-#[test]
-fn picking_a_drum_ticks_what_shares_its_sound_and_every_hit_keeps_the_ticks() {
-    let (_scratch, mut h) = panel("silent-tab-pick");
-    click(&mut h, PICKED);
-    assert!(picked(&h).is_empty());
-    tick(&mut h, "Whistle");
-    assert!(is_ticked(&h, "Whistle") && is_ticked(&h, "Drum Tom (Clap)"));
-    assert!(h.state().0.is_dirty());
-    click(&mut h, EVERY_HIT);
-    let (app, drums) = h.state();
-    assert!(!app.silent_drums(drums).selected && !app.is_dirty());
-    click(&mut h, PICKED);
-    assert_eq!(picked(&h), ["Drum Tom (Clap)", "Whistle"]);
-    tick(&mut h, "Drum Tom (Clap)");
-    assert!(picked(&h).is_empty());
-}
-
-#[test]
-fn one_click_takes_kick_snare_and_toms_and_each_can_go_again() {
-    let (_scratch, mut h) = panel("silent-tab-body");
-    click(&mut h, KICK_SNARE_TOMS);
-    assert!(h.state().0.silent_drums(&h.state().1).selected);
-    for name in ["Drum Kick", "Soft Snare (Clap)", "Drum Tom (Clap)", "Floor Tom (Finish)"] {
-        assert!(is_ticked(&h, name), "{name}");
-    }
-    assert!(!is_ticked(&h, "Cymbal Finish"));
-    tick(&mut h, "Floor Tom (Finish)");
-    assert!(!is_ticked(&h, "Floor Tom (Finish)") && is_ticked(&h, "Drum Kick"));
-}
-
-#[test]
-fn the_switch_is_the_one_of_the_save_menu_and_keeps_the_ticks() {
-    let (_scratch, mut h) = panel("silent-tab-switch");
-    click(&mut h, KICK_SNARE_TOMS);
-    let before = picked(&h);
-    click(&mut h, "Silent hitnormals");
-    assert!(!h.state().0.preferences().silent_hitnormals);
-    h.get_by_role_and_label(Role::CheckBox, "Drum Kick").click();
-    h.run_steps(3);
-    assert_eq!(picked(&h), before, "nothing to pick while it is off");
-    click(&mut h, "Silent hitnormals");
-    assert!(h.state().0.preferences().silent_hitnormals);
-    assert_eq!(picked(&h), before);
 }

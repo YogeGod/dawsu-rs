@@ -26,7 +26,7 @@ fn app_with_tracks(scratch: &Scratch) -> Application {
 }
 
 #[test]
-fn restore_plan_lists_only_vst3_tracks_with_their_saved_state() {
+fn opening_a_map_restores_only_its_own_vst3_instruments() {
     let scratch = Scratch::new("ks-vst3-restore-plan");
     let mut app = app_with_tracks(&scratch);
     let ids: Vec<u64> = app.keysound.keysounds.document.tracks.iter().map(|t| t.id).collect();
@@ -41,6 +41,17 @@ fn restore_plan_lists_only_vst3_tracks_with_their_saved_state() {
     // A track whose instrument already runs is not loaded twice.
     app.keysound.keysound_history.track_instances.insert(ids[0], "vst3-9".into());
     assert_eq!(restore_plan(&app).len(), 1);
+
+    // Another map opens before the restore is done.
+    let scratch = Scratch::new("ks-vst3-restore-stale");
+    let mut app = app_with_tracks(&scratch);
+    let track = restore_plan(&app).remove(0);
+    let (send, receive) = mpsc::channel();
+    app.jobs.async_jobs.keysound_vst3_restore.rx = Some(receive);
+    keysound_session::reset_for_map(&mut app, None);
+    assert!(send.send(RestoredTrack { track, result: Err("no host".into()) }).is_err(), "nobody waits for it any more");
+    app.poll_keysound_vst3_restore();
+    assert!(!app.shell.status.contains("did not load"), "{}", app.shell.status);
 }
 
 #[test]
@@ -98,10 +109,8 @@ fn a_rejected_state_is_not_overwritten_by_the_plugin_default() {
     baselines.insert("vst3-4".to_string(), "DEFAULT".to_string());
     assert_eq!(skip_rejected_default(&mut baselines, "vst3-5", Some("DEFAULT".into())).as_deref(), Some("DEFAULT"));
     assert_eq!(skip_rejected_default(&mut baselines, "vst3-5", Some(String::new())), None);
-}
 
-#[test]
-fn the_drum_rejected_default_is_adopted_only_for_its_own_load() {
+    // The same guard for the drum instrument takes the default of its own load only.
     let scratch = Scratch::new("drum-vst3-rejected-default");
     let mut app = app_with_tracks(&scratch);
     let slot = app.jobs.async_jobs.keysound_vst3_restore.drum_rejected_slot();
@@ -115,7 +124,7 @@ fn the_drum_rejected_default_is_adopted_only_for_its_own_load() {
 }
 
 #[test]
-fn a_throttled_focus_capture_runs_later_from_the_poll() {
+fn changes_in_a_plugin_window_are_kept_later_and_a_dead_plugin_keeps_the_saved_sound() {
     let scratch = Scratch::new("ks-vst3-focus-pending");
     let mut app = app_with_tracks(&scratch);
     let jobs = &mut app.jobs.async_jobs.keysound_vst3_restore;
@@ -129,6 +138,18 @@ fn a_throttled_focus_capture_runs_later_from_the_poll() {
     app.poll_keysound_vst3_restore();
     assert!(!app.jobs.async_jobs.keysound_vst3_restore.focus_capture_pending);
     assert!(app.jobs.async_jobs.keysound_vst3_restore.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL));
+
+    let scratch = Scratch::new("ks-vst3-remember-none");
+    let mut app = app_with_tracks(&scratch);
+    // A dead instance id: the plug-in cannot answer, so the saved state is kept.
+    let id = app.keysound.keysounds.document.tracks[0].id;
+    app.keysound.keysound_history.track_instances.insert(id, "vst3-gone".into());
+    let before = app.keysound.keysounds.document.clone();
+    app.remember_vst3_instruments();
+    assert_eq!(app.keysound.keysounds.document, before);
+    assert!(!app.keysound.keysound_history.dirty);
+    app.remember_vst3_instruments_on_focus();
+    assert_eq!(app.keysound.keysounds.document, before);
 }
 
 #[test]
@@ -150,19 +171,6 @@ fn a_failed_restore_shows_a_message_and_keeps_the_saved_instrument() {
     assert_eq!(app.keysound.keysounds.document, before, "the saved plug-in and state are kept");
     assert!(app.keysound.keysound_history.track_instances.is_empty());
     assert!(!app.keysound.keysound_history.dirty);
-}
-
-#[test]
-fn a_restore_for_an_earlier_map_is_dropped() {
-    let scratch = Scratch::new("ks-vst3-restore-stale");
-    let mut app = app_with_tracks(&scratch);
-    let track = restore_plan(&app).remove(0);
-    let (send, receive) = mpsc::channel();
-    app.jobs.async_jobs.keysound_vst3_restore.rx = Some(receive);
-    keysound_session::reset_for_map(&mut app, None);
-    assert!(send.send(RestoredTrack { track, result: Err("no host".into()) }).is_err(), "nobody waits for it any more");
-    app.poll_keysound_vst3_restore();
-    assert!(!app.shell.status.contains("did not load"), "{}", app.shell.status);
 }
 
 fn kontakt() -> LastVst3Instrument {
@@ -269,19 +277,4 @@ fn a_loaded_or_changed_keysound_vst3_becomes_the_last_instrument() {
     // Another plug-in without a known name is named after its file.
     app.remember_last_vst3_instrument(ids[2], None);
     assert_eq!(app.shell.preferences.last_vst3_instrument.unwrap().plugin_name, "Synth");
-}
-
-#[test]
-fn remembering_without_live_plugins_changes_nothing() {
-    let scratch = Scratch::new("ks-vst3-remember-none");
-    let mut app = app_with_tracks(&scratch);
-    // A dead instance id: the plug-in cannot answer, so the saved state is kept.
-    let id = app.keysound.keysounds.document.tracks[0].id;
-    app.keysound.keysound_history.track_instances.insert(id, "vst3-gone".into());
-    let before = app.keysound.keysounds.document.clone();
-    app.remember_vst3_instruments();
-    assert_eq!(app.keysound.keysounds.document, before);
-    assert!(!app.keysound.keysound_history.dirty);
-    app.remember_vst3_instruments_on_focus();
-    assert_eq!(app.keysound.keysounds.document, before);
 }

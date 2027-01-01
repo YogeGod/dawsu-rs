@@ -84,19 +84,6 @@ fn ctrl_dragging_several_bars_spreads_every_sound_around_their_mean() {
     assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((90, 5), 100));
 }
 
-#[test]
-fn dragging_several_bars_moves_each_moment_by_its_own_change() {
-    let (mut c, normal) = normal_80_clap_50();
-    c.selected.replace([HitKey { moment: 0, lane: clap() }, HitKey { moment: 1, lane: normal.clone() }]);
-    let second = |c: &Composer| c.hitsounds().moments()[1].volume();
-    assert_eq!(second(&c), 100);
-    let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 80.0, Mods::NONE), 1.0, None, None, ToolKind::Select).unwrap();
-    stroke.apply(&mut c, bar(1000.0, 90.0, Mods::NONE));
-    assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((90, 60), 100));
-    stroke.finish(&mut c, bar(1000.0, 20.0, Mods::NONE));
-    assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((20, 5), 40));
-}
-
 /// `normal_80_clap_50` after its hitnormal is deleted: the moment keeps 80, the clap plays at 50.
 fn clap_50_at_a_moment_of_80() -> Composer {
     let (mut c, normal) = normal_80_clap_50();
@@ -128,19 +115,7 @@ fn dragging_a_bar_no_hit_plays_at_moves_from_the_hit_that_plays() {
 }
 
 #[test]
-fn painting_bars_moves_every_lane_together_and_keeps_their_difference() {
-    let (mut c, normal) = normal_80_clap_50();
-    let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::ALT), 1.0, None, None, ToolKind::Select).unwrap();
-    stroke.apply(&mut c, bar(1100.0, 20.0, Mods::ALT));
-    assert_eq!(normal_and_clap(&c, &normal), (20, 5), "the clap stops at 5");
-    stroke.apply(&mut c, bar(1100.0, 90.0, Mods::ALT));
-    stroke.finish(&mut c, bar(900.0, 90.0, Mods::ALT));
-    assert_eq!(normal_and_clap(&c, &normal), (90, 60), "painting back over it in the same stroke");
-    assert_eq!(c.hitsounds().moments()[1].volume(), 100, "the stroke never reached the second circle");
-}
-
-#[test]
-fn painting_two_moments_in_one_stroke_moves_each_from_its_own_start() {
+fn painting_moves_each_bar_from_its_own_start_and_only_the_lanes_in_scope() {
     let (mut c, normal) = normal_80_clap_50();
     c.add(1500.0, clap(), 80, 5.0);
     assert!(c.volume_for_lanes(90, false, Some(&BTreeSet::from([clap()]))));
@@ -157,15 +132,13 @@ fn painting_two_moments_in_one_stroke_moves_each_from_its_own_start() {
     assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((60, 30), (60, 50)));
     c.undo();
     assert_eq!((normal_and_clap(&c, &normal), second(&c)), ((80, 50), (100, 90)), "one stroke is one undo step");
-}
 
-#[test]
-fn scoped_alt_paint_only_changes_lanes_in_scope() {
-    let (mut c, normal) = normal_80_clap_50();
+    // Only the hitnormal row is in scope.
     let scope = BTreeSet::from([normal.clone()]);
     let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 25.0, Mods::ALT), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
     stroke.finish(&mut c, bar(1100.0, 25.0, Mods::ALT));
     assert_eq!(normal_and_clap(&c, &normal), (25, 50), "unscoped clap stays at 50");
+    assert_eq!(second(&c), (100, 90), "the stroke never reached the second circle");
     c.undo();
     assert_eq!(normal_and_clap(&c, &normal), (80, 50));
 }
@@ -211,7 +184,7 @@ fn draw_tool_paints_smoothly_handles_click_in_place_and_cancels_empty_drag() {
 }
 
 #[test]
-fn direct_segment_grab_between_bars_drags_adjacent_endpoints_preserving_slope() {
+fn dragging_the_line_between_two_bars_moves_both_bars_and_no_other_hit() {
     let (mut c, normal) = normal_80_clap_50();
     let scope = BTreeSet::from([normal.clone()]);
     // Moment 0 is at 1000 ms (80%), moment 1 is at 1500 ms (100%). Midpoint 1250 ms expects ~90%.
@@ -224,6 +197,19 @@ fn direct_segment_grab_between_bars_drags_adjacent_endpoints_preserving_slope() 
     assert_eq!(c.hitsounds().moments()[0].hit_volume(&clap()), 50, "unscoped clap stays at 50");
     c.undo();
     assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
+
+    // Default mode: the skin hits move, the kept hit stays at 30, even when it is the only hit selected.
+    {
+        let (mut c, normal) = default_mode_with_kept_hit();
+        c.selected.replace([HitKey { moment: 0, lane: normal_index_2() }]);
+        let at_1500 = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
+        let mut stroke =
+            ControllerStroke::start(&mut c, bar(1250.0, 100.0, Mods::NONE), 1.0, None, None, ToolKind::Select).expect("a click on the segment grabs it");
+        stroke.finish(&mut c, bar(1250.0, 70.0, Mods::NONE));
+        assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((70, 70, 30), 70), "a segment grab keeps the kept hit at 30");
+        c.undo();
+        assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((100, 100, 30), 100), "undo restores both bars");
+    }
 }
 
 fn normal_index_2() -> SampleIdentity {
@@ -301,20 +287,4 @@ fn default_mode_volume_strokes_keep_the_kept_hit_volume() {
     assert_eq!((skin_and_kept(&c, &normal), c.hitsounds().moments()[1].hit_volume(&normal)), ((83, 83, 30), 83), "a spread keeps the kept hit at 30");
     c.undo();
     assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
-}
-
-/// Fix round 2 (tests#2 M2): in Default mode a segment grab between the bars at 1000 and 1500
-/// is a moment edit on both bars: the skin hits move, the kept hit stays at 30, even when the
-/// kept hit is the only hit selected.
-#[test]
-fn default_mode_segment_grab_keeps_the_kept_hit_volume() {
-    let (mut c, normal) = default_mode_with_kept_hit();
-    c.selected.replace([HitKey { moment: 0, lane: normal_index_2() }]);
-    let at_1500 = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
-    let mut stroke =
-        ControllerStroke::start(&mut c, bar(1250.0, 100.0, Mods::NONE), 1.0, None, None, ToolKind::Select).expect("a click on the segment grabs it");
-    stroke.finish(&mut c, bar(1250.0, 70.0, Mods::NONE));
-    assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((70, 70, 30), 70), "a segment grab keeps the kept hit at 30");
-    c.undo();
-    assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((100, 100, 30), 100), "undo restores both bars");
 }

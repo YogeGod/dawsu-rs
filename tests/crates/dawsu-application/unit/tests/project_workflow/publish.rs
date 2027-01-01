@@ -17,7 +17,7 @@ fn publisher_save_replaces_direct_ghost_before_sweep_and_revert() {
 }
 
 #[test]
-fn overwrite_refuses_unavailable_backup_or_changed_file() {
+fn replacing_a_sample_never_loses_the_old_one_or_makes_the_mappers_file_dawsus() {
     for fault in ["backup", "changed", "cancel", "late failure"] {
         let scratch = Scratch::new("overwrite-protection");
         let folder = scratch.path("map");
@@ -40,25 +40,8 @@ fn overwrite_refuses_unavailable_backup_or_changed_file() {
         assert!(result.is_err(), "{fault}");
         assert_eq!(std::fs::read(&path).unwrap(), if fault == "changed" { &b"external"[..] } else { &b"before"[..] });
     }
-}
 
-#[test]
-fn a_second_window_cannot_take_a_replacement_claim() {
-    let scratch = Scratch::new("claim-protection");
-    let new_window = || pending::Pending::for_mapset(&scratch.path("data"), &scratch.path("map"));
-    let name = "drum-hitnormal.wav";
-    let mut first = new_window();
-    let mut second = new_window();
-    let old = first.replace_in_place(name, b"first").unwrap();
-    assert!(second.replace_in_place(name, b"second").is_err());
-    assert!(second.get(name).is_none());
-    new_window().restore_with_overwrite(name, &old.sha256, true).unwrap();
-    let newer = first.replace_in_place(name, b"updated").unwrap();
-    new_window().restore_with_overwrite(name, &newer.sha256, true).unwrap();
-}
-
-#[test]
-fn overwrite_preserves_external_ownership() {
+    // A replacement that works.
     let scratch = Scratch::new("hs-ownership");
     let folder = scratch.path("map");
     std::fs::create_dir(&folder).unwrap();

@@ -73,18 +73,6 @@ fn choke_save_cold_reopen_and_clear() {
 }
 
 #[test]
-fn choke_save_checks_cancel_and_changed_source() {
-    let scratch = Scratch::new("choke-changed");
-    let (app, path, _) = setup(&scratch, "open.wav", "0:0:0:65:open.wav");
-    let doc = app.document().unwrap();
-    let prepare = |cancel: bool| crate::choke_bake::prepare(doc.composer.hitsounds(), &doc.pending, path.parent().unwrap(), &|| cancel);
-    assert!(prepare(true).is_err());
-    fs::write(scratch.path("open.wav"), wave(36)).unwrap();
-    assert!(prepare(false).is_err());
-    assert!(doc.pending.checked_claimed_names().unwrap().is_empty());
-}
-
-#[test]
 fn choke_save_layered_snare_keeps_level_and_tail() {
     let scratch = Scratch::new("choke-layered");
     fs::write(scratch.path("snare.wav"), dawsu_test_support::wav16(48_000, 1, &[4096; 4800])).unwrap();
@@ -180,6 +168,7 @@ fn choke_save_shares_equal_cuts_only_and_releases_cancelled_claims() {
     }
     let prepare = |cancel: &dyn Fn() -> bool| crate::choke_bake::prepare(&hits, &doc.pending, path.parent().unwrap(), cancel);
     let cancel = || !doc.pending.checked_claimed_names().unwrap().is_empty();
+    assert!(prepare(&|| true).is_err(), "cancelled before the first sample");
     assert!(prepare(&cancel).is_err());
     assert!(doc.pending.checked_claimed_names().unwrap().is_empty());
     let baked = prepare(&|| false).unwrap().unwrap();
@@ -193,5 +182,8 @@ fn choke_save_shares_equal_cuts_only_and_releases_cancelled_claims() {
     assert!(baked.hits.moments()[6].has_hit(&open));
     assert!(hits.moments()[0].has_hit(&open));
     drop(baked);
+    assert!(doc.pending.checked_claimed_names().unwrap().is_empty());
+    fs::write(scratch.path("open.wav"), wave(36)).unwrap();
+    assert!(prepare(&|| false).is_err(), "the sample changed since the rule was made");
     assert!(doc.pending.checked_claimed_names().unwrap().is_empty());
 }

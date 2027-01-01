@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn theme_ron_roundtrips_edited_palette_tokens() {
+fn a_theme_file_comes_back_as_saved_and_a_broken_color_is_left_out() {
     let mut custom = theme::DARK;
     custom.canvas = Color32::from_rgb(0x11, 0x12, 0x13);
     custom.accent = Color32::from_rgb(0xaa, 0xbb, 0xcc);
@@ -12,10 +12,8 @@ fn theme_ron_roundtrips_edited_palette_tokens() {
     assert_eq!(parsed.accent, custom.accent);
     assert_eq!(parsed.border, custom.border);
     assert_eq!(parsed.text, custom.text);
-}
 
-#[test]
-fn parse_theme_ron_ignores_non_ascii_six_byte_values_without_panicking() {
+    // A color that is no color.
     let malformed = "(\n  canvas: \"音楽\",\n  accent: \"#123456\",\n)\n";
     let parsed = parse_theme_ron(malformed, theme::DARK);
     assert_eq!(parsed.canvas, theme::DARK.canvas);

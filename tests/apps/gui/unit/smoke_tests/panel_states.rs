@@ -1,6 +1,6 @@
 //! What the Inspector, the Mixer, Preferences and other windows say about the state they are in.
 
-use super::{CTRL, build_harness, click_now, copy_synthetic_multi_diff, drag_via, open_copied_map, settle_jobs};
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, drag_via, open_copied_map};
 use crate::Native;
 use dawsu_application::ExportOptions;
 use dawsu_foundation::{Hitsound, SampleSet};
@@ -9,7 +9,7 @@ use dawsu_test_support::Scratch;
 use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 
 fn opened(scratch: &Scratch) -> Harness<'static, Native> {
@@ -68,19 +68,6 @@ fn n_stays_where_it_is_when_coverage_says_all_clear() {
 }
 
 #[test]
-fn the_grey_trash_button_says_why_it_is_grey() {
-    let scratch = Scratch::new("drum-setup-grey-trash");
-    let mut h = opened(&scratch);
-    h.state_mut().drum_ui.setup = true;
-    h.run_steps(3);
-    settle_jobs(&mut h, "after opening Drum Map Setup");
-    assert!(h.get_by_label("Remove drum map").accesskit_node().is_disabled(), "a built-in drum map is active");
-    h.get_by_label("Remove drum map").hover();
-    h.run_steps(60);
-    assert!(h.query_by_label("Built-in and pack presets cannot be removed").is_some(), "the grey button gives no reason");
-}
-
-#[test]
 fn a_vst3_file_that_was_read_after_drum_map_setup_closed_still_answers() {
     let scratch = Scratch::new("drum-setup-late-vst3");
     let mut h = opened(&scratch);
@@ -101,20 +88,4 @@ fn a_vst3_file_that_was_read_after_drum_map_setup_closed_still_answers() {
     assert!(!h.state().drum_ui.setup, "the window stays closed");
     let error = h.state().app.error().unwrap_or_default();
     assert!(error.starts_with("Load VST3 Broken: "), "the file cannot be loaded, but the message is {error:?}");
-}
-
-#[test]
-fn the_drums_tab_says_what_a_click_does_from_keysounds() {
-    let scratch = Scratch::new("drums-tab-tip-from-keysounds");
-    let mut h = opened(&scratch);
-    for tab in ["Drums", "Keysounds"] {
-        let at = h.get_by_role_and_label(Role::Button, tab).rect().center();
-        click_now(&mut h, at, egui::Modifiers::NONE);
-        h.run_steps(3);
-    }
-    assert!(h.state().keys_mode && h.state().drum_view.as_ref().is_some_and(|v| v.enabled), "Keysounds was opened from Drums");
-    h.get_by_role_and_label(Role::Button, "Drums").hover();
-    h.run_steps(60);
-    // The small tab writes "Drums: show the lanes as drum rows".
-    assert!(h.query_by_label_contains("how the lanes as drum rows").is_some(), "the tip promises something else than the click does");
 }

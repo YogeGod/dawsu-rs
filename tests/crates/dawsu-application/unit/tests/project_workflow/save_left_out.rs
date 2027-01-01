@@ -99,7 +99,7 @@ fn selected_lane_volume_and_shortcut_leave_other_voices_at_the_moment() {
 }
 
 #[test]
-fn save_renders_the_mixes_it_can_and_lists_only_the_parts_it_leaves_out() {
+fn save_lists_only_what_it_leaves_out_and_a_mix_that_fails_stops_it() {
     let scratch = Scratch::new("mix-beside-left-out");
     let (document, hits, project) = mix_and_unwritable(&scratch, "b.wav");
     let mut diagnostics = Vec::new();
@@ -107,6 +107,18 @@ fn save_renders_the_mixes_it_can_and_lists_only_the_parts_it_leaves_out() {
     assert_eq!(diagnostics.iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0], "the rendered mix is not a problem");
     assert_eq!(plan.left_out.len(), 1);
     assert_eq!(plan.mix_files.staged.len(), 1, "the circle's mix is rendered");
+
+    // The mix fails on a file that is in the folder but is not audio. A file that is not in the
+    // folder no longer fails it: osu! plays the normal hitnormal in its place (`Lane::plays_as`),
+    // and dawsu! ships that sound.
+    let scratch = Scratch::new("mix-render-fails");
+    let (document, hits, project) = mix_and_unwritable(&scratch, "broken.wav");
+    let mut diagnostics = Vec::new();
+    let error = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).err().unwrap();
+    assert!(error.contains("Could not mix"), "{error}");
+    // Every moment the Save would mix is named with the error, the tail's mix too.
+    assert_eq!(diagnostics.iter().map(|p| p.time).collect::<Vec<_>>(), [1000.0, 2500.0]);
+    assert!(diagnostics.iter().all(|p| p.message.contains("Could not mix")));
 }
 
 #[test]
@@ -188,28 +200,26 @@ fn a_slider_sound_on_a_hit_is_left_out_and_save_writes_the_rest() {
     );
 }
 
-/// The mix fails on a file that is in the folder but is not audio. A file that is not in the
-/// folder no longer fails it: osu! plays the normal hitnormal in its place (`Lane::plays_as`),
-/// and dawsu! ships that sound.
-#[test]
-fn a_failed_mix_render_stops_the_whole_save() {
-    let scratch = Scratch::new("mix-render-fails");
-    let (document, hits, project) = mix_and_unwritable(&scratch, "broken.wav");
-    let mut diagnostics = Vec::new();
-    let error = prepare(&scratch, &document, &hits, true, Some(&project), &mut diagnostics).err().unwrap();
-    assert!(error.contains("Could not mix"), "{error}");
-    // Every moment the Save would mix is named with the error, the tail's mix too.
-    assert_eq!(diagnostics.iter().map(|p| p.time).collect::<Vec<_>>(), [1000.0, 2500.0]);
-    assert!(diagnostics.iter().all(|p| p.message.contains("Could not mix")));
-}
-
 /// HS mode with a soft and a drum clap on the slider's tail, which no object line can hold, and
 /// a finish on the circle, which Save can write.
 
 #[test]
-fn ctrl_s_with_left_out_moments_shows_the_summary_and_its_save_writes_the_rest() {
+fn left_out_moments_need_a_yes_in_the_summary_before_save_writes_the_rest() {
     let scratch = Scratch::new("save-leaves-out");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
+    // Cancel, or a click on a problem, drops the Save.
+    app.review_save();
+    wait(&mut app);
+    assert!(app.save_problem_review());
+    assert!(app.save_review_files().is_some());
+    app.dismiss_save_problem_review();
+    assert!(!app.save_problem_review());
+    assert!(app.save_review_files().is_none(), "Review Save must not pop up straight after");
+    app.answer_save_review(true);
+    wait(&mut app);
+    assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
+    assert!(app.is_dirty());
+
     app.save_with_backups(scratch.path("backups"));
     wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
@@ -226,6 +236,15 @@ fn ctrl_s_with_left_out_moments_shows_the_summary_and_its_save_writes_the_rest()
     assert!(!app.is_dirty());
     assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0], "the left-out moment stays listed");
     assert!(!app.save_problem_review());
+
+    // Without a project nothing would keep what is left out, so Save refuses.
+    let scratch = Scratch::new("no-project-refuses");
+    let (mut app, map) = open_left_out_fixture(&scratch, false);
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("cannot be written")), "{:?}", app.shell.error);
+    assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
+    assert!(app.is_dirty());
 }
 
 /// Ctrl+S with a mix of `a.wav` and `b.wav` on the circle and a tail that is left out: the summary waits.
@@ -270,10 +289,8 @@ fn a_sound_replaced_while_the_summary_waits_refuses_the_save() {
     assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
     assert_eq!(mapset(folder), before, "no mix is written");
     assert!(app.is_dirty());
-}
 
-#[test]
-fn a_summary_with_a_mix_saves_when_its_sounds_are_the_same() {
+    // With the same sounds it saves.
     let scratch = Scratch::new("summary-same-mix");
     let (mut app, map) = summary_with_a_mix(&scratch);
     let folder = map.parent().unwrap();
@@ -307,15 +324,22 @@ fn written_follows_a_save_even_with_newer_edits_open_and_reproduces_the_file() {
 }
 
 #[test]
-fn a_node_written_by_one_save_keeps_those_fields_when_the_next_save_leaves_it_out() {
-    let scratch = Scratch::new("node-keeps-written");
+fn a_fixed_moment_is_written_and_stays_in_the_file_when_the_next_save_leaves_it_out() {
+    let scratch = Scratch::new("record-cleared");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
-    app.doc_session.document.as_mut().unwrap().composer.apply("Drum clap only later", |hits| {
+    save_through_summary(&mut app, scratch.path("backups"));
+    app.doc_session.document.as_mut().unwrap().composer.apply("Fix", |hits| {
         hits.remove_hit(tail_id(hits), &skin(SampleSet::Drum, Hitsound::Clap));
     });
-    save_through_summary(&mut app, scratch.path("backups"));
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    assert!(!app.save_problem_review(), "nothing is left out, so Save writes straight away");
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    assert_eq!(record_json(&app)["current"]["moments"], serde_json::json!([]));
+    assert!(app.output_problems().is_empty());
     let first = std::fs::read(&map).unwrap();
     assert_ne!(line(&first, "100,100,2000,"), line(LEFT_OUT_MAP, "100,100,2000,"), "save 1 writes the soft clap");
+
     app.doc_session.document.as_mut().unwrap().composer.apply("Drum clap", |hits| {
         hits.add_hit(tail_id(hits), skin(SampleSet::Drum, Hitsound::Clap));
     });
@@ -389,7 +413,7 @@ fn left_out_hits_come_back_after_a_save_in_osu_that_left_their_spot_alone() {
 }
 
 #[test]
-fn a_finish_added_in_osu_where_a_hit_was_left_out_stays_and_the_time_is_named() {
+fn a_left_out_hit_is_not_put_back_but_named_when_its_spot_may_have_changed() {
     let scratch = Scratch::new("record-spot-changed");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -406,10 +430,8 @@ fn a_finish_added_in_osu_where_a_hit_was_left_out_stays_and_the_time_is_named() 
     assert_eq!(record_json(&reopened), record, "the record is kept until the next Save");
     save_through_summary(&mut reopened, scratch.path("backups"));
     assert!(reopen(&app, &map).shell.warnings.is_empty(), "the next Save settles it");
-}
 
-#[test]
-fn a_digest_mismatch_puts_nothing_back_keeps_the_record_and_names_the_times() {
+    // A session of an older dawsu! does not say what the file plays there, so any change counts.
     let scratch = Scratch::new("record-mismatch");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -458,7 +480,7 @@ fn a_record_that_fails_its_checks_puts_nothing_back_warns_and_is_kept() {
 }
 
 #[test]
-fn a_failed_record_write_writes_no_osu() {
+fn a_save_that_cannot_record_left_out_moments_writes_nothing_or_says_so() {
     let scratch = Scratch::new("record-stage-fails");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
     app.save_session().unwrap();
@@ -472,10 +494,8 @@ fn a_failed_record_write_writes_no_osu() {
     assert!(app.shell.error.is_some());
     assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
     assert!(app.is_dirty());
-}
 
-#[test]
-fn a_failed_record_update_after_the_write_names_the_left_out_moments() {
+    // The record fails only after the difficulty is written.
     let scratch = Scratch::new("record-promote-fails");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
     let drawn = tail_hits(&app);
@@ -494,43 +514,10 @@ fn a_failed_record_update_after_the_write_names_the_left_out_moments() {
 }
 
 #[test]
-fn a_crash_after_the_osu_write_restores_the_staged_record_on_reopen() {
-    let scratch = Scratch::new("record-crash");
-    let (mut app, map) = open_left_out_fixture(&scratch, true);
-    let drawn = tail_hits(&app);
-    save_through_summary(&mut app, scratch.path("backups"));
-    // As if dawsu! stopped between the `.osu` write and the promote.
-    let path = app.doc_session.project.as_ref().unwrap().path().to_path_buf();
-    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let current = file["settings"]["unwritten"]["current"].take();
-    file["settings"]["unwritten"] = serde_json::json!({
-        "current": null, "pending": current, "before": dawsu_foundation::digest::sha256_hex(LEFT_OUT_MAP),
-    });
-    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
-    assert_eq!(tail_hits(&reopen(&app, &map)), drawn);
-}
-
-#[test]
-fn fixing_the_moment_and_saving_clears_the_record() {
-    let scratch = Scratch::new("record-cleared");
-    let (mut app, map) = open_left_out_fixture(&scratch, true);
-    save_through_summary(&mut app, scratch.path("backups"));
-    app.doc_session.document.as_mut().unwrap().composer.apply("Fix", |hits| {
-        hits.remove_hit(tail_id(hits), &skin(SampleSet::Drum, Hitsound::Clap));
-    });
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    assert!(!app.save_problem_review(), "nothing is left out, so Save writes straight away");
-    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
-    assert_eq!(record_json(&app)["current"]["moments"], serde_json::json!([]));
-    assert_ne!(line(&std::fs::read(&map).unwrap(), "100,100,2000,"), line(LEFT_OUT_MAP, "100,100,2000,"));
-    assert!(app.output_problems().is_empty());
-}
-
-#[test]
-fn saving_twice_with_a_left_out_moment_changes_neither_file() {
+fn left_out_hits_survive_a_second_save_and_a_crash_after_the_osu_write() {
     let scratch = Scratch::new("record-twice");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
+    let drawn = tail_hits(&app);
     save_through_summary(&mut app, scratch.path("backups"));
     let project = app.doc_session.project.as_ref().unwrap().path().to_path_buf();
     let (osu, json) = (std::fs::read(&map).unwrap(), std::fs::read(&project).unwrap());
@@ -541,6 +528,16 @@ fn saving_twice_with_a_left_out_moment_changes_neither_file() {
     save_through_summary(&mut reopened, scratch.path("backups"));
     assert_eq!(std::fs::read(&map).unwrap(), osu);
     assert_eq!(std::fs::read(&project).unwrap(), json);
+    drop(reopened);
+
+    // As if dawsu! stopped between the `.osu` write and the promote.
+    let mut file: serde_json::Value = serde_json::from_slice(&std::fs::read(&project).unwrap()).unwrap();
+    let current = file["settings"]["unwritten"]["current"].take();
+    file["settings"]["unwritten"] = serde_json::json!({
+        "current": null, "pending": current, "before": dawsu_foundation::digest::sha256_hex(LEFT_OUT_MAP),
+    });
+    std::fs::write(&project, serde_json::to_vec(&file).unwrap()).unwrap();
+    assert_eq!(tail_hits(&reopen(&app, &map)), drawn);
 }
 
 #[test]

@@ -110,7 +110,7 @@ fn generates_keysounds_difficulty_with_custom_filenames_and_deduplicated_manifes
 }
 
 #[test]
-fn bounced_sample_rings_until_the_sustain_pedal_comes_up() {
+fn a_bounced_sample_is_as_long_and_loud_as_the_note_sounds() {
     let reference = parse_sample_map();
     let plan_with = |spans: Vec<crate::model::SustainSpan>| {
         let mut doc = KeysoundDocument::default();
@@ -136,10 +136,8 @@ fn bounced_sample_rings_until_the_sustain_pedal_comes_up() {
     for (a, b) in held.file.hit_objects().iter().zip(dry.file.hit_objects()) {
         assert_eq!(a.time(), b.time());
     }
-}
 
-#[test]
-fn velocity_and_duration_bucketing_is_deterministic_and_bounded() {
+    // Nearly the same loudness and length share one file.
     assert_eq!(quantize_velocity(1, 16), 8);
     assert_eq!(quantize_velocity(127, 16), 127);
     assert_eq!(quantize_duration_ms(12.0, 50.0), 50);
@@ -232,7 +230,7 @@ fn map_with_objects(lines: &[String]) -> OsuFile {
 }
 
 #[test]
-fn windowed_matcher_picks_the_same_slots_as_the_full_scan() {
+fn notes_go_to_the_nearest_object_and_a_long_map_stays_fast() {
     let mut rng = Lcg(7);
     for round in 0..60 {
         // Circles and repeating sliders on a coarse grid: equal times, and slider nodes that
@@ -266,6 +264,21 @@ fn windowed_matcher_picks_the_same_slots_as_the_full_scan() {
             assert_eq!(got, naive_match(&doc, &slots, tolerance), "round {round}, tolerance {tolerance}");
         }
     }
+
+    // 5,000 notes on 5,000 objects.
+    let lines: Vec<String> = (0..5000).map(|i| format!("256,192,{},1,0,0:0:0:0:", i * 100)).collect();
+    let slots = extract_map_slots(&map_with_objects(&lines));
+    assert_eq!(slots.len(), 5000);
+    let mut doc = KeysoundDocument::default();
+    doc.add_track("Lead", 0, false);
+    for i in 0..5000 {
+        let start = i as f64 * 100.0 + 3.0;
+        doc.tracks[0].notes.push(KeysoundNote::new(start, start + 50.0, 60, 100));
+    }
+    let (matches, comparisons) = match_notes(&doc, &slots, 10.0, true);
+    assert_eq!(matches.iter().filter(|m| m.3.is_some()).count(), 5000);
+    // The full scan made 25,000,000 comparisons here.
+    assert!(comparisons <= 5000 * 8, "{comparisons} slot comparisons");
 }
 
 #[test]
@@ -296,24 +309,7 @@ fn sync_flags_agree_with_the_generate_plan_and_leave_out_unconsidered_notes() {
 }
 
 #[test]
-fn matching_five_thousand_notes_to_five_thousand_objects_stays_near_linear() {
-    let lines: Vec<String> = (0..5000).map(|i| format!("256,192,{},1,0,0:0:0:0:", i * 100)).collect();
-    let slots = extract_map_slots(&map_with_objects(&lines));
-    assert_eq!(slots.len(), 5000);
-    let mut doc = KeysoundDocument::default();
-    doc.add_track("Lead", 0, false);
-    for i in 0..5000 {
-        let start = i as f64 * 100.0 + 3.0;
-        doc.tracks[0].notes.push(KeysoundNote::new(start, start + 50.0, 60, 100));
-    }
-    let (matches, comparisons) = match_notes(&doc, &slots, 10.0, true);
-    assert_eq!(matches.iter().filter(|m| m.3.is_some()).count(), 5000);
-    // The full scan made 25,000,000 comparisons here.
-    assert!(comparisons <= 5000 * 8, "{comparisons} slot comparisons");
-}
-
-#[test]
-fn unmuted_polyphonic_chord_auto_flattens_without_muting_or_resolver() {
+fn a_chord_on_one_circle_becomes_one_sound_unless_that_is_switched_off() {
     let reference = parse_sample_map();
     let doc = chord_doc(&[60, 64, 67]);
     let tid = doc.tracks[0].id;
@@ -332,10 +328,21 @@ fn unmuted_polyphonic_chord_auto_flattens_without_muting_or_resolver() {
     assert_eq!(plan.manifest[0].chord_pitches, vec![60, 64, 67]);
     assert_eq!(plan.manifest[0].usage_count, 1);
     assert!(plan.manifest[0].filename.contains("chord_c4_e4_g4"));
+
+    // Switched off: one note plays, the other is left over.
+    let reference = parse_sample_map();
+    let doc = chord_doc(&[60, 64]);
+
+    let settings = ExportSettings { flatten_chords: false, ..ExportSettings::default() };
+    let plan = plan_generate_keysounds(&doc, &reference, "ref.osu", &settings);
+    assert_eq!(plan.sync.synced.len(), 1);
+    assert_eq!(plan.sync.unsynced.len(), 1);
+    assert_eq!(plan.manifest.len(), 1);
+    assert_eq!(plan.manifest[0].chord_pitches, vec![60]);
 }
 
 #[test]
-fn mania_multi_column_chord_keeps_independent_column_slots() {
+fn mania_columns_each_play_one_note_and_only_the_overflow_shares_a_column() {
     let mania = OsuFile::read(
         b"osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n\
               64,192,1000,1,0,0:0:0:0:\n\
@@ -349,10 +356,8 @@ fn mania_multi_column_chord_keeps_independent_column_slots() {
     let plan = plan_generate_keysounds(&doc, &mania, "mania.osu", &ExportSettings::default());
     assert_eq!(plan.manifest.len(), 3, "3 simultaneous mania columns stay independent");
     assert!(plan.manifest.iter().all(|e| e.chord_pitches.len() == 1));
-}
 
-#[test]
-fn mania_overflow_chord_flattens_only_overflow_slot() {
+    // Four notes on two columns.
     let mania = OsuFile::read(
         b"osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n\
               64,192,1000,1,0,0:0:0:0:\n\
@@ -369,19 +374,6 @@ fn mania_overflow_chord_flattens_only_overflow_slot() {
     let chord = plan.manifest.iter().find(|e| e.chord_pitches.len() == 3).expect("column 1 overflow chord");
     assert_eq!(single.chord_pitches, vec![60]);
     assert_eq!(chord.chord_pitches, vec![64, 67, 72]);
-}
-
-#[test]
-fn flatten_chords_false_keeps_one_note_per_slot() {
-    let reference = parse_sample_map();
-    let doc = chord_doc(&[60, 64]);
-
-    let settings = ExportSettings { flatten_chords: false, ..ExportSettings::default() };
-    let plan = plan_generate_keysounds(&doc, &reference, "ref.osu", &settings);
-    assert_eq!(plan.sync.synced.len(), 1);
-    assert_eq!(plan.sync.unsynced.len(), 1);
-    assert_eq!(plan.manifest.len(), 1);
-    assert_eq!(plan.manifest[0].chord_pitches, vec![60]);
 }
 
 #[test]

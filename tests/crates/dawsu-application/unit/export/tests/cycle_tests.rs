@@ -19,18 +19,6 @@ fn one(name: &str, easy: &[&str]) -> Set {
     set(name, &difficulty(0, "HS", SKIN, &CLAPS), &[("easy", difficulty(0, "Easy", SKIN, easy))], &[])
 }
 
-/// Opens the map again with the data folder at `data`, beside the mapset as in use. An .osz takes every
-/// file of the mapset, and dawsu! holds some in its data folder open.
-fn move_data(set: &mut Set, data: PathBuf) {
-    let source = set.app.document().unwrap().path.clone();
-    set.app = Application::headless();
-    std::fs::remove_dir_all(source.parent().unwrap().join("data")).unwrap();
-    set.app = Application::headless_with_projects(data);
-    set.app.request_open(source);
-    wait_main(&mut set.app);
-    assert_eq!(set.app.error(), None);
-}
-
 /// The markers at `range`, with loop playback off, and Export of that range.
 fn section(set: &mut Set, range: (f64, f64)) -> ExportOptions {
     set.app.set_locators(range.0, range.1, false);
@@ -103,11 +91,16 @@ fn files_below(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn only_the_hits_of_the_section_change_in_the_chosen_difficulties() {
+fn a_section_changes_only_its_hits_and_sections_add_up_to_the_whole_song() {
     let source = difficulty(0, "HS", SKIN, &CLAPS);
     let targets = ["Easy", "Hard", "Insane"].map(|name| (name, difficulty(0, name, SKIN, &PLAIN)));
     let mut set = set("cycle-two-of-three", &source, &targets, &[]);
     let before = [0, 1, 2].map(|target| set.text(target));
+    let unused = set.scratch.path("unused-drum.wav");
+    let data = b"unrelated sample";
+    write_new(&unused, data).unwrap();
+    let ledger = set.app.document().unwrap().pending.ledger().unwrap();
+    ledger.add(&[crate::pending::PendingSample { name: "unused-drum.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(data) }]).unwrap();
     set.app.set_locators(MIDDLE.0, MIDDLE.1, false);
     let options = ranged(&set.targets[..2], MIDDLE);
     export(&mut set, options);
@@ -121,10 +114,8 @@ fn only_the_hits_of_the_section_change_in_the_chosen_difficulties() {
     assert_eq!(set.text(2), before[2], "a difficulty that is switched off");
     let backups: Vec<_> = files_below(&set.app.backups_folder()).into_iter().map(|path| std::fs::read(path).unwrap()).collect();
     assert!(before[..2].iter().all(|text| backups.iter().any(|backup| backup == text.as_bytes())), "the maps as they were");
-}
+    assert!(unused.exists(), "a partial export must not sweep unrelated files");
 
-#[test]
-fn sections_add_up_to_the_whole_song_and_a_repeat_changes_nothing() {
     let mut whole = one("cycle-whole", &PLAIN);
     export_song(&mut whole);
     let mut set = one("cycle-sections", &PLAIN);
@@ -198,10 +189,16 @@ fn a_range_that_cannot_be_exported_is_refused_and_ends_the_check_before_it() {
         assert_eq!(error(&set), refused);
     }
     assert_eq!(mapset_files(&set), before);
+
+    // A marker a hair beside a hit counts as on it.
+    let options = section(&mut set, (2000.0000001, 2999.0));
+    assert!(set.app.check_range(&options).is_ok());
+    let options = section(&mut set, (1001.0, 2000.0000001));
+    assert!(set.app.check_range(&options).is_err());
 }
 
 #[test]
-fn a_moved_marker_ends_a_finished_check_and_loop_playback_does_not() {
+fn moved_markers_end_a_finished_check_and_loop_playback_does_not() {
     let mut set = one("cycle-moved", &PLAIN);
     let before = set.text(0);
     let options = section(&mut set, MIDDLE);
@@ -217,10 +214,20 @@ fn a_moved_marker_ends_a_finished_check_and_loop_playback_does_not() {
     set.preview();
     set.app.set_locators(5.0, 500.0, false);
     assert!(!set.app.export_status().stale);
+
+    // The saved markers come back when the song is decoded, which can be long after the open.
+    let mut set = one("cycle-late-song", &PLAIN);
+    let options = section(&mut set, MIDDLE);
+    let id = set.preview_with(options);
+    set.app.editor_view.pending_locators = Some((MIDDLE, (1000.0, Some(2500.0), false)));
+    let generation = set.app.jobs.song_generation;
+    set.app.apply_song_job_result(JobResult::SongReady { generation, song: None, waveform: Vec::new(), levels: None, warning: None });
+    assert_eq!((set.app.locator_left(), set.app.locator_right()), (1000.0, 2500.0));
+    assert!(set.app.export_status().stale && set.app.run_export(id).is_err());
 }
 
 #[test]
-fn a_moved_marker_stops_a_check_that_waits_or_runs() {
+fn a_check_that_waits_or_runs_stops_when_the_markers_move_or_the_section_empties() {
     let mut set = one("cycle-moved-pending", &PLAIN);
     for waits in [true, false] {
         let options = section(&mut set, MIDDLE);
@@ -233,11 +240,8 @@ fn a_moved_marker_stops_a_check_that_waits_or_runs() {
         wait_preview(&mut set.app);
         assert!(error(&set).contains("range changed"));
     }
-}
 
-/// Edits while the check waits can take away the last hit of the section.
-#[test]
-fn a_waiting_check_looks_for_hits_again_when_it_starts() {
+    // Edits while the check waits can take away the last hit of the section.
     let mut set = one("cycle-emptied", &PLAIN);
     let options = section(&mut set, MIDDLE);
     set.app.jobs.busy = true;
@@ -246,19 +250,6 @@ fn a_waiting_check_looks_for_hits_again_when_it_starts() {
     set.app.jobs.busy = false;
     wait_preview(&mut set.app);
     assert!(error(&set).contains("no hits"));
-}
-
-/// The saved markers come back when the song is decoded, which can be long after the open.
-#[test]
-fn markers_that_come_back_with_the_song_end_the_check() {
-    let mut set = one("cycle-late-song", &PLAIN);
-    let options = section(&mut set, MIDDLE);
-    let id = set.preview_with(options);
-    set.app.editor_view.pending_locators = Some((MIDDLE, (1000.0, Some(2500.0), false)));
-    let generation = set.app.jobs.song_generation;
-    set.app.apply_song_job_result(JobResult::SongReady { generation, song: None, waveform: Vec::new(), levels: None, warning: None });
-    assert_eq!((set.app.locator_left(), set.app.locator_right()), (1000.0, 2500.0));
-    assert!(set.app.export_status().stale && set.app.run_export(id).is_err());
 }
 
 #[test]
@@ -290,7 +281,7 @@ fn a_change_of_the_mapper_outside_the_section_is_remembered_and_not_counted() {
 
 /// Without a record nothing tells what is the mapper's, and a section must not make it look known.
 #[test]
-fn a_section_as_the_first_export_leaves_the_question_for_the_whole_song() {
+fn a_section_without_a_readable_record_leaves_the_question_for_the_whole_song() {
     let own = ["100,100,1000,1,4,0:0:0:0:", "100,100,2000,1,2,0:0:0:0:", "100,100,3000,1,4,0:0:0:0:"];
     let mut set = one("cycle-first", &own);
     for _ in 0..2 {
@@ -310,10 +301,8 @@ fn a_section_as_the_first_export_leaves_the_question_for_the_whole_song() {
     let keep = OwnChoices { keep_all: BTreeSet::from([easy]), ..OwnChoices::default() };
     set.preview_with(ExportOptions { own: keep, ..options });
     assert_eq!(kept(&set), [2000.0]);
-}
 
-#[test]
-fn a_record_that_cannot_be_read_stays_as_it_is() {
+    // A record that cannot be read stays as it is.
     let mut set = one("cycle-damaged", &PLAIN);
     export_song(&mut set);
     write_new(&record(&set), b"{\"version\":1").unwrap();
@@ -340,27 +329,6 @@ fn a_failed_section_puts_the_map_and_the_record_back() {
     wait_main(&mut set.app);
     assert!(set.app.export_status().write_error.is_some());
     assert_eq!((set.text(0), std::fs::read(record(&set)).unwrap()), before);
-}
-
-#[test]
-fn cycle_does_not_run_the_sweep_for_the_whole_mapset() {
-    let mut set = one("cycle-sweep", &PLAIN);
-    let file = set.scratch.path("unused-drum.wav");
-    let data = b"unrelated sample";
-    write_new(&file, data).unwrap();
-    let ledger = set.app.document().unwrap().pending.ledger().unwrap();
-    ledger.add(&[crate::pending::PendingSample { name: "unused-drum.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(data) }]).unwrap();
-    export_section(&mut set, MIDDLE);
-    assert!(file.exists(), "a partial export must not sweep unrelated files");
-}
-
-#[test]
-fn cycle_handles_fractional_marker_roundoff_like_the_planner() {
-    let mut set = one("cycle-fractional", &PLAIN);
-    let options = section(&mut set, (2000.0000001, 2999.0));
-    assert!(set.app.check_range(&options).is_ok());
-    let options = section(&mut set, (1001.0, 2000.0000001));
-    assert!(set.app.check_range(&options).is_err());
 }
 
 /// Volume curves, tick sounds, green lines nobody needs and the clean-up all belong to the whole song.
@@ -407,7 +375,6 @@ fn a_folder_and_an_osz_get_the_whole_map_and_the_mapset_stays() {
     let mut direct = one("cycle-direct", &PLAIN);
     export_section(&mut direct, MIDDLE);
     let mut set = one("cycle-isolated", &PLAIN);
-    move_data(&mut set, elsewhere.path("data"));
     let before = mapset_files(&set);
     let to_folder = elsewhere.path("only");
     let options = section(&mut set, MIDDLE);
@@ -444,7 +411,6 @@ fn a_replaced_sound_that_plays_outside_the_section_is_refused_wherever_it_goes()
             let sounds = ["soft-hitclap2.wav", "soft-hitnormal2.wav"];
             let mut set = set(&name, &difficulty(0, "HS", SKIN, &[&hs]), &[("easy", difficulty(0, "Easy", SKIN, &[&easy]))], &sounds);
             let elsewhere = Scratch::new(&format!("{name}-to"));
-            move_data(&mut set, elsewhere.path("data"));
             let new = dawsu_export::mixdown::encode_wav16(&[0.75; 4096]).unwrap();
             // The ledger gives the replacement its place in the mapset.
             set.app.doc_session.document.as_mut().unwrap().pending.replace_in_place("soft-hitclap2.wav", &new).unwrap();

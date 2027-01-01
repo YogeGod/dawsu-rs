@@ -277,20 +277,6 @@ fn a_difference_shows_in_place_and_keeps_the_open_difficulty() {
     assert_eq!(osu_bytes(&hs), before, "no .osu file changed");
 }
 
-/// With the main difficulty closed the others are still compared, with its saved file, and Copy
-/// waits until it is open.
-#[test]
-fn a_closed_main_difficulty_is_compared_from_its_file() {
-    let scratch = Scratch::new("ovi-closed-main");
-    let hs = mapset(&scratch, &["Insane"]);
-    let hard = hs.with_file_name(file_name("Hard"));
-    let harness = open_and_wait(&scratch, hard, 3, &["Hard", "Insane"]);
-    assert!(badge_label(&harness, "Hard").is_some_and(|l| l.contains("4 differences")), "{:?}", badge_label(&harness, "Hard"));
-    assert_eq!(badge_label(&harness, "Insane").as_deref(), Some("Integrity Insane: Matches the main difficulty"));
-    assert!(harness.query_by_label(integrity::SAVED_FILE).is_some(), "the picture says it is the saved file");
-    assert!(copy_button(&harness).accesskit_node().is_disabled(), "Copy needs the main difficulty open");
-}
-
 /// Clicks "Copy to 1 difficulty…" over the picture.
 fn click_import(harness: &mut Harness<'_, Native>) {
     copy_button(harness).click();
@@ -330,15 +316,9 @@ fn import_master_hitsounds_shows_dialog_on_overview_with_flagged_ticked() {
     assert!(!import_dialog_drawn(&harness));
     assert_eq!(harness.state().overview.screen, Screen::Overview);
     assert_eq!(osu_bytes(&hs), before, "no .osu file changed");
-}
 
-/// Opening another difficulty under the Import dialog closes it, so Review output never plans
-/// from a source other than the master.
-#[test]
-fn opening_another_row_under_the_import_dialog_closes_it() {
-    let scratch = Scratch::new("ovi-import-switch");
-    let hs = mapset(&scratch, &["Insane"]);
-    let mut harness = open_and_wait(&scratch, hs, 3, &["Hard", "Insane"]);
+    // Opening another difficulty under the dialog closes it, so Review output never plans from a
+    // source other than the master.
     click_import(&mut harness);
     assert!(harness.state().copy.open);
     let insane = row_path(harness.state(), "Insane").unwrap();
@@ -362,10 +342,14 @@ fn import_button_is_off_when_master_closed_or_nothing_flagged() {
     };
     // The master ([Hitsounds], automatic) is closed: [Hard] is the open document.
     let scratch = Scratch::new("ovi-import-off-closed");
-    let hs = mapset(&scratch, &[]);
-    let mut harness = open_and_wait(&scratch, hs.with_file_name(file_name("Hard")), 2, &[]);
+    let hs = mapset(&scratch, &["Insane"]);
+    let mut harness = open_and_wait(&scratch, hs.with_file_name(file_name("Hard")), 3, &["Hard", "Insane"]);
     assert_eq!(harness.state().overview.screen, Screen::Overview);
     assert!(harness.state().app.mapset_master().path().is_some(), "a master is picked");
+    // The others are still compared, with its saved file.
+    assert!(badge_label(&harness, "Hard").is_some_and(|l| l.contains("4 differences")), "{:?}", badge_label(&harness, "Hard"));
+    assert_eq!(badge_label(&harness, "Insane").as_deref(), Some("Integrity Insane: Matches the main difficulty"));
+    assert!(harness.query_by_label(integrity::SAVED_FILE).is_some(), "the picture says it is the saved file");
     import_off(&mut harness);
     // The master is open and [Hard] is a clean copy of it: nothing is flagged.
     let scratch = Scratch::new("ovi-import-off-clean");

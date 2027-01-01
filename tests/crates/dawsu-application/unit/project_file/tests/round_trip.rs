@@ -154,20 +154,6 @@ fn every_record_comes_back_for_the_new_folder() {
     assert!(!opened.map.parent().unwrap().parent().unwrap().join("sounds").exists(), "no staging folder is left");
 }
 
-/// dawsu! takes a damaged record for none, so it does not stop a save either.
-#[test]
-fn a_damaged_record_of_the_last_export_is_left_out() {
-    let scratch = Scratch::new("project-file-damaged-export");
-    let here = Computer::new(&scratch, "here");
-    let map = mapset(&scratch);
-    fill_records(&here, &map);
-    let record = stores::last_export_path(&here.roots(), &map.canonicalize().unwrap()).unwrap();
-    std::fs::write(&record, b"{ not json").unwrap();
-    let file = scratch.path("Song.dawsuhs");
-    here.pack(&map, &file).unwrap();
-    assert!(entries(&file).keys().all(|name| !name.starts_with("data/last-exports/")));
-}
-
 #[test]
 fn an_old_editor_session_and_an_open_keysound_file_come_along() {
     let scratch = Scratch::new("project-file-legacy");
@@ -214,19 +200,7 @@ fn a_generated_difficulty_with_a_comma_in_its_name_comes_along() {
 }
 
 #[test]
-fn an_open_keysound_file_that_is_gone_stops_the_pack() {
-    let scratch = Scratch::new("project-file-keysounds-gone");
-    let here = Computer::new(&scratch, "here");
-    let map = mapset(&scratch);
-    let gone = scratch.path("moved-away.dawsuks");
-    let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: Some(&gone), origin: None, plugins: &[] };
-    let error = pack_project(&request, &scratch.path("Song.dawsuhs"), RUN, &mut |_, _| {}).unwrap_err();
-    assert!(error.contains("keysound project of hard.osu") && error.contains("so nothing was saved"), "{error}");
-    assert!(!scratch.path("Song.dawsuhs").exists());
-}
-
-#[test]
-fn a_video_that_was_added_later_is_listed_as_left_out() {
+fn a_video_is_left_out_and_listed_unless_a_difficulty_uses_it_as_its_song() {
     let scratch = Scratch::new("project-file-later-video");
     let here = Computer::new(&scratch, "here");
     let map = mapset(&scratch);
@@ -236,10 +210,21 @@ fn a_video_that_was_added_later_is_listed_as_left_out() {
     let again = pack_project(&request, &scratch.path("b.dawsuhs"), RUN, &mut |_, _| {}).unwrap();
     assert_eq!(again.origin.left_out_videos, ["video.mp4", "later.avi"]);
     assert_eq!(again.origin.imported, first.origin.imported);
+
+    {
+        let scratch = Scratch::new("project-file-video-song");
+        let here = Computer::new(&scratch, "here");
+        let map = mapset(&scratch);
+        std::fs::write(&map, MAP_TEXT.replace("audio.mp3", "Video.MP4")).unwrap();
+        std::fs::write(map.with_file_name("other.avi"), b"other").unwrap();
+        let packed = here.pack(&map, &scratch.path("Song.dawsuhs")).unwrap();
+        assert_eq!(packed.origin.left_out_videos, ["other.avi"]);
+        assert!(entries(&scratch.path("Song.dawsuhs")).contains_key("map/video.mp4"));
+    }
 }
 
 #[test]
-fn a_second_save_keeps_what_the_project_was_made_from() {
+fn a_second_save_has_the_same_content_and_keeps_what_the_project_was_made_from() {
     let scratch = Scratch::new("project-file-origin");
     let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
     let map = mapset(&scratch);
@@ -251,39 +236,26 @@ fn a_second_save_keeps_what_the_project_was_made_from() {
     let again = pack_project(&request, &second, RUN, &mut |_, _| {}).unwrap();
     assert_eq!(again.origin, packed.origin, "the hashes and the left-out video of the first import");
     assert_ne!(again.save_id, packed.save_id);
-}
 
-#[test]
-fn packing_twice_gives_the_same_content_but_for_the_ids() {
-    let scratch = Scratch::new("project-file-same");
-    let here = Computer::new(&scratch, "here");
-    let map = mapset(&scratch);
-    fill_records(&here, &map);
-    here.save_session(&map, |s| s.lane_gains = BTreeMap::from([("Skin|soft-hitclap".into(), 0.5)]));
-    let packed = here.pack(&map, &scratch.path("a.dawsuhs")).unwrap();
-    let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: None, origin: Some(&packed.origin), plugins: &[] };
-    pack_project(&request, &scratch.path("b.dawsuhs"), RUN, &mut |_, _| {}).unwrap();
-    let [mut a, mut b] = ["a.dawsuhs", "b.dawsuhs"].map(|name| entries(&scratch.path(name)));
-    for side in [&mut a, &mut b] {
-        edit(side, MANIFEST, |m| m["save_id"] = Value::Null);
+    {
+        let scratch = Scratch::new("project-file-same");
+        let here = Computer::new(&scratch, "here");
+        let map = mapset(&scratch);
+        fill_records(&here, &map);
+        here.save_session(&map, |s| s.lane_gains = BTreeMap::from([("Skin|soft-hitclap".into(), 0.5)]));
+        let packed = here.pack(&map, &scratch.path("a.dawsuhs")).unwrap();
+        let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: None, origin: Some(&packed.origin), plugins: &[] };
+        pack_project(&request, &scratch.path("b.dawsuhs"), RUN, &mut |_, _| {}).unwrap();
+        let [mut a, mut b] = ["a.dawsuhs", "b.dawsuhs"].map(|name| entries(&scratch.path(name)));
+        for side in [&mut a, &mut b] {
+            edit(side, MANIFEST, |m| m["save_id"] = Value::Null);
+        }
+        assert_eq!(a, b);
     }
-    assert_eq!(a, b);
 }
 
 #[test]
-fn a_video_that_a_difficulty_uses_as_its_song_stays_in() {
-    let scratch = Scratch::new("project-file-video-song");
-    let here = Computer::new(&scratch, "here");
-    let map = mapset(&scratch);
-    std::fs::write(&map, MAP_TEXT.replace("audio.mp3", "Video.MP4")).unwrap();
-    std::fs::write(map.with_file_name("other.avi"), b"other").unwrap();
-    let packed = here.pack(&map, &scratch.path("Song.dawsuhs")).unwrap();
-    assert_eq!(packed.origin.left_out_videos, ["other.avi"]);
-    assert!(entries(&scratch.path("Song.dawsuhs")).contains_key("map/video.mp4"));
-}
-
-#[test]
-fn a_kept_sound_that_is_gone_is_named_and_one_that_changed_stops_the_pack() {
+fn what_is_gone_or_damaged_is_named_or_stops_the_pack() {
     let scratch = Scratch::new("project-file-sounds");
     let (here, there) = (Computer::new(&scratch, "here"), Computer::new(&scratch, "there"));
     let map = mapset(&scratch);
@@ -299,4 +271,29 @@ fn a_kept_sound_that_is_gone_is_named_and_one_that_changed_stops_the_pack() {
     let error = here.pack(&map, &scratch.path("again.dawsuhs")).unwrap_err();
     assert!(error.contains("soft-hitclap5.wav changed"), "{error}");
     assert!(!scratch.path("again.dawsuhs").exists());
+
+    // The open keysounds are gone.
+    {
+        let scratch = Scratch::new("project-file-keysounds-gone");
+        let here = Computer::new(&scratch, "here");
+        let map = mapset(&scratch);
+        let gone = scratch.path("moved-away.dawsuks");
+        let request = PackRequest { map: &map, roots: here.roots(), open_keysounds: Some(&gone), origin: None, plugins: &[] };
+        let error = pack_project(&request, &scratch.path("Song.dawsuhs"), RUN, &mut |_, _| {}).unwrap_err();
+        assert!(error.contains("keysound project of hard.osu") && error.contains("so nothing was saved"), "{error}");
+        assert!(!scratch.path("Song.dawsuhs").exists());
+    }
+
+    // dawsu! takes a damaged record of the last Export for none, so it does not stop a save either.
+    {
+        let scratch = Scratch::new("project-file-damaged-export");
+        let here = Computer::new(&scratch, "here");
+        let map = mapset(&scratch);
+        fill_records(&here, &map);
+        let record = stores::last_export_path(&here.roots(), &map.canonicalize().unwrap()).unwrap();
+        std::fs::write(&record, b"{ not json").unwrap();
+        let file = scratch.path("Song.dawsuhs");
+        here.pack(&map, &file).unwrap();
+        assert!(entries(&file).keys().all(|name| !name.starts_with("data/last-exports/")));
+    }
 }

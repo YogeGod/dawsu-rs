@@ -65,7 +65,8 @@ fn assert_bounces_into_its_lane(app: &mut Application) {
 }
 
 #[test]
-fn a_lane_set_aside_by_the_pack_maker_bounces_after_a_save() {
+fn an_edited_sample_still_reaches_its_lane_after_a_save_or_a_change_from_osu() {
+    // Set aside by the pack maker while the map is saved.
     let scratch = Scratch::new("kit-aside-save");
     let (mut app, map) = editing_the_clap_lane(&scratch);
     app.open_kit_sound_editor("Snare".into(), clip(), SampleEditRecipe::default()).unwrap();
@@ -75,10 +76,8 @@ fn a_lane_set_aside_by_the_pack_maker_bounces_after_a_save() {
     assert_ne!(std::fs::read_to_string(&map).unwrap(), MAP, "saved");
     app.close_kit_sound_editor();
     assert_bounces_into_its_lane(&mut app);
-}
 
-#[test]
-fn an_open_lane_bounces_after_changes_from_osu() {
+    // Open while a change from osu! arrives.
     let scratch = Scratch::new("editor-osu-merge");
     let (mut app, map) = editing_the_clap_lane(&scratch);
     std::fs::write(&map, MAP.replace("2000,1,0,", "2000,1,2,")).unwrap();

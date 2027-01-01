@@ -32,7 +32,7 @@ fn sources() -> Vec<(&'static str, &'static str)> {
 }
 
 #[test]
-fn a_checkbox_only_ticks_items_in_a_list() {
+fn switches_sliders_drop_downs_and_folding_headers_come_from_one_place() {
     let mut found = Vec::new();
     for (file, text) in sources() {
         let ticks: usize = [".checkbox(", "Checkbox::new(", "Checkbox::without_text("].map(|call| text.matches(call).count()).iter().sum();
@@ -42,10 +42,7 @@ fn a_checkbox_only_ticks_items_in_a_list() {
         }
     }
     assert!(found.is_empty(), "a setting is a switch: use chrome::switch_row in {found:?}");
-}
 
-#[test]
-fn sliders_drop_downs_and_folding_headers_come_from_one_place() {
     let mut found = Vec::new();
     for (file, text) in sources().into_iter().filter(|(file, _)| *file != "crates/dawsu-ui/src/controls.rs") {
         for call in ["egui::Slider::new(", "ComboBox::from_", ".toggle_value(", ".show_header(", ".add_enabled(", ".add_enabled_ui(", "SubMenuButton::new("] {
@@ -120,6 +117,19 @@ fn everything_that_closes_has_the_same_x() {
     harness.run_steps(4);
     click_the_x(&mut harness, "Close piano");
     assert!(!harness.state().roll.typing.enabled, "the piano closes");
+
+    // Two messages at once: the upper X closes the upper one.
+    for title in ["Saved [Hard]", "Saved [Insane]"] {
+        crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), ..Default::default() });
+    }
+    harness.run_steps(3);
+    assert_eq!(id_clashes(&harness), [""; 0]);
+    let upper = harness.get_all_by_label("Dismiss").map(|x| x.rect()).reduce(|a, b| if a.top() < b.top() { a } else { b }).unwrap();
+    let hard_is_upper = harness.get_by_label("Saved [Hard]").rect().center().y < upper.bottom();
+    super::click_at(&mut harness, upper.center(), 1);
+    harness.run_steps(3);
+    assert_eq!(harness.query_by_label("Saved [Hard]").is_some(), !hard_is_upper);
+    assert_eq!(harness.query_by_label("Saved [Insane]").is_some(), hard_is_upper);
 }
 
 /// All lanes, Kit only or Used only: one of them is always the picked one.
@@ -138,22 +148,6 @@ fn used_lanes_only_in_the_view_menu_ends_kit_only() {
     assert!(options.used.is_some() && !options.kit_only, "{options:?}");
 }
 
-/// The Keysounds inspector paints its own instrument buttons: no box without an instrument.
-#[test]
-fn the_edit_button_without_an_instrument_is_only_a_line() {
-    let scratch = Scratch::new("one-look-instrument");
-    let mut harness = open(&scratch);
-    harness.state_mut().open_keysounds_mode();
-    harness.run_steps(5);
-    let label = harness.get_all_by_label("Instrument").map(|n| n.rect()).find(|r| r.left() < 264.0).expect("the card in the inspector");
-    let card = egui::Rect::from_min_max(label.left_bottom(), egui::pos2(264.0, label.bottom() + 40.0));
-    let boxes = harness.output().shapes.iter().filter_map(|clipped| match &clipped.shape {
-        egui::Shape::Rect(r) if card.contains_rect(r.rect) && r.rect.size() == egui::Vec2::splat(26.0) => Some(r.fill),
-        _ => None,
-    });
-    assert_eq!(boxes.filter(|fill| fill.a() > 0).count(), 0, "no box around the button");
-}
-
 /// The switch before High-pass and Low-pass is wider than the old checkbox.
 #[test]
 fn the_filter_buttons_of_the_equalizer_fit_in_a_small_window() {
@@ -169,37 +163,6 @@ fn the_filter_buttons_of_the_equalizer_fit_in_a_small_window() {
         }
     }
     assert!(harness.query_all_by_label("12").count() + harness.query_all_by_label("24").count() == 2);
-}
-
-/// Two messages at once: the upper X closes the upper one.
-#[test]
-fn every_message_has_its_own_x() {
-    let scratch = Scratch::new("one-look-messages");
-    let mut harness = open(&scratch);
-    for title in ["Saved [Hard]", "Saved [Insane]"] {
-        crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), ..Default::default() });
-    }
-    harness.run_steps(3);
-    assert_eq!(id_clashes(&harness), [""; 0]);
-    let upper = harness.get_all_by_label("Dismiss").map(|x| x.rect()).reduce(|a, b| if a.top() < b.top() { a } else { b }).unwrap();
-    let hard_is_upper = harness.get_by_label("Saved [Hard]").rect().center().y < upper.bottom();
-    super::click_at(&mut harness, upper.center(), 1);
-    harness.run_steps(3);
-    assert_eq!(harness.query_by_label("Saved [Hard]").is_some(), !hard_is_upper);
-    assert_eq!(harness.query_by_label("Saved [Insane]").is_some(), hard_is_upper);
-}
-
-#[test]
-fn the_snap_slider_is_blue_like_the_others() {
-    let _palette = palette_lock();
-    let scratch = Scratch::new("one-look-snap");
-    let harness = open(&scratch);
-    let area = harness.get_by_label("Snap divisor").rect();
-    let knobs = harness.output().shapes.iter().filter_map(|clipped| match &clipped.shape {
-        egui::Shape::Circle(c) if area.expand(2.0).contains(c.center) => Some(c.fill),
-        _ => None,
-    });
-    assert_eq!(knobs.collect::<Vec<_>>(), [theme::palette().accent_mark()]);
 }
 
 /// Owner, 2026-12-23: the same magnifiers and Fit as on the timeline.
@@ -220,20 +183,4 @@ fn the_sample_editor_zooms_with_the_same_buttons() {
     assert_eq!(shown(&harness), 1.0);
     let x = ["Zoom out waveform", "Zoom in waveform", FIT].map(|name| harness.get_by_label(name).rect().left());
     assert!(x[0] < x[1] && x[1] < x[2], "in the order of the timeline: {x:?}");
-}
-
-/// Extra buttons at the left, then Cancel, and the button that does it at the right.
-#[test]
-fn undo_revert_has_its_buttons_at_the_right() {
-    let mut revert = crate::revert::Revert::default();
-    revert.ask_maps_only_for_tests();
-    let mut app = Application::headless();
-    let mut harness = Harness::builder().with_size(egui::vec2(700.0, 400.0)).with_context_setup(theme::apply).build_ui(move |ui| {
-        crate::revert::window(ui.ctx(), &mut app, &mut revert);
-    });
-    harness.run_steps(3);
-    let [cancel, main] = ["Cancel", "Restore maps only"].map(|name| harness.get_by_label(name).rect());
-    let window = harness.get_by_label("Close").rect();
-    assert!(cancel.right() < main.left(), "{cancel:?} {main:?}");
-    assert!((window.right() - main.right()).abs() < 12.0, "at the right edge: {main:?}, the X is at {window:?}");
 }

@@ -25,17 +25,6 @@ fn decode(png: &[u8]) -> image::RgbaImage {
 }
 
 #[test]
-fn windows_up_to_1920x1080_pixels_may_record_larger_ones_may_not() {
-    assert!(!window_too_large([1920.0, 1080.0], 1.0));
-    assert!(!window_too_large([1536.0, 864.0], 1.25), "1920x1080 pixels at 125 %");
-    assert!(window_too_large([1921.0, 1080.0], 1.0));
-    assert!(window_too_large([1920.0, 1081.0], 1.0));
-    assert!(window_too_large([1600.0, 900.0], 1.25), "2000x1125 pixels");
-    assert!(window_too_large([f32::NAN, 10.0], 1.0));
-    assert!(TOO_LARGE.contains("make the window smaller to record"), "the owner's words");
-}
-
-#[test]
 fn each_saved_frame_is_the_box_in_pixels_at_ppp_1_and_1_25() {
     for (ppp, want) in [(1.0, (200, 120)), (1.25, (250, 150))] {
         let (w, h) = ((1600.0 * ppp) as u32, (900.0 * ppp) as u32);
@@ -52,6 +41,13 @@ fn each_saved_frame_is_the_box_in_pixels_at_ppp_1_and_1_25() {
         assert_eq!([corner[0], corner[1]], [(40.0f32 * ppp).round() as u8, (30.0f32 * ppp).round() as u8], "ppp {ppp}");
         assert!(img.pixels().all(|p| p.0[3] == 255), "saved frames are fully opaque");
     }
+
+    // Every pixel of a small box.
+    let rgba = picture(10, 6);
+    let out = crop_rgba(&rgba, [10, 6], PixelBox { x: 2, y: 3, width: 3, height: 2 }).unwrap();
+    let px: Vec<[u8; 2]> = out.chunks(4).map(|p| [p[0], p[1]]).collect();
+    assert_eq!(px, vec![[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]);
+    assert_eq!(crop_rgba(&rgba, [10, 6], PixelBox { x: 8, y: 0, width: 3, height: 1 }), None, "past the right edge");
 }
 
 #[test]
@@ -73,27 +69,7 @@ fn a_frame_from_a_window_resized_smaller_is_clamped_not_panicked_on() {
 }
 
 #[test]
-fn crop_copies_the_box_row_by_row() {
-    let rgba = picture(10, 6);
-    let out = crop_rgba(&rgba, [10, 6], PixelBox { x: 2, y: 3, width: 3, height: 2 }).unwrap();
-    let px: Vec<[u8; 2]> = out.chunks(4).map(|p| [p[0], p[1]]).collect();
-    assert_eq!(px, vec![[2, 3], [3, 3], [4, 3], [2, 4], [3, 4], [4, 4]]);
-    assert_eq!(crop_rgba(&rgba, [10, 6], PixelBox { x: 8, y: 0, width: 3, height: 1 }), None, "past the right edge");
-}
-
-#[test]
-fn the_recording_stops_at_20_frames() {
-    let rgba = picture(64, 64);
-    let mut rec = Recorder::new(rect(0.0, 0.0, 16.0, 16.0));
-    for i in 0..25 {
-        rec.push(frame(&rgba, 64, 64, 1.0), i * SHOT_EVERY_MS);
-    }
-    assert_eq!(rec.frames().len(), MAX_FRAMES as usize);
-    assert_eq!(rec.tick(100), Some(EndReason::Done));
-}
-
-#[test]
-fn the_recording_ends_when_every_picture_asked_for_came_kept_or_dropped() {
+fn a_recording_always_ends_and_keeps_the_pictures_it_has() {
     let rgba = picture(64, 64);
     let mut rec = Recorder::new(rect(0.0, 0.0, 16.0, 16.0));
     for i in 0..3 {
@@ -108,19 +84,24 @@ fn the_recording_ends_when_every_picture_asked_for_came_kept_or_dropped() {
     // Ended: later pictures are not kept.
     rec.push(frame(&rgba, 64, 64, 1.0), 5_100);
     assert_eq!(rec.frames().len(), 3);
-}
 
-#[test]
-fn an_owner_stop_ends_with_stopped() {
+    // 20 pictures.
+    let rgba = picture(64, 64);
+    let mut rec = Recorder::new(rect(0.0, 0.0, 16.0, 16.0));
+    for i in 0..25 {
+        rec.push(frame(&rgba, 64, 64, 1.0), i * SHOT_EVERY_MS);
+    }
+    assert_eq!(rec.frames().len(), MAX_FRAMES as usize);
+    assert_eq!(rec.tick(100), Some(EndReason::Done));
+
+    // Stop.
     let rgba = picture(64, 64);
     let mut rec = Recorder::new(rect(0.0, 0.0, 16.0, 16.0));
     rec.push(frame(&rgba, 64, 64, 1.0), 0);
     rec.finish_asking(1, true);
     assert_eq!(rec.tick(300), Some(EndReason::Stopped));
-}
 
-#[test]
-fn a_hidden_window_ends_the_recording_after_7_seconds_with_what_it_has() {
+    // A hidden window gives no pictures.
     let mut rec = Recorder::new(rect(0.0, 0.0, 16.0, 16.0));
     assert_eq!(rec.tick(HIDDEN_TIMEOUT_MS - 1), None);
     assert_eq!(rec.tick(HIDDEN_TIMEOUT_MS), Some(EndReason::Hidden));

@@ -1,24 +1,5 @@
 use super::*;
 
-#[test]
-fn switch_tracks_have_round_ends_in_both_states() {
-    let ctx = egui::Context::default();
-    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        switch(ui, false);
-        switch(ui, true);
-    });
-    out.textures_delta.clear();
-    let tracks: Vec<_> = out
-        .shapes
-        .iter()
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.rect.size() == vec2(28.0, 16.0) => Some(r.corner_radius),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(tracks, [CornerRadius::from(8u8); 2]);
-}
-
 /// A solid danger button's label reads at 4.5:1 on its fill and its hover fill, for the
 /// built-in error colors and a custom Reverse Cycle color at brightness 0.05 to 1.0.
 #[test]
@@ -95,13 +76,6 @@ fn modal_frame_same_frame_guard_survives_multipass_and_consecutive_reopen() {
     let mut out = ctx.run_ui(key_escape_input(), |ui| draw_test_modal(ui.ctx(), &mut open));
     out.textures_delta.clear();
     assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
-}
-
-#[test]
-fn bundled_window_icon_decodes_at_high_resolution() {
-    let icon = window_icon().expect("bundled apps/gui/icons/icon.png must decode");
-    assert!(icon.width >= 256 && icon.height >= 256, "unexpected icon size {}x{}", icon.width, icon.height);
-    assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
 }
 
 #[test]

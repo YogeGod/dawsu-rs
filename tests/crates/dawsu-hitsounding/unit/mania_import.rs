@@ -2,15 +2,6 @@ use super::*;
 use crate::test_hits::std as std_lane;
 
 #[test]
-fn refuses_non_mania_beatmaps() {
-    for (mode, expected) in [(0, "osu!standard"), (1, "osu!taiko"), (2, "osu!catch")] {
-        let osu = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n");
-        let err = parse_mania_hitsounds_bytes(osu.as_bytes()).unwrap_err();
-        assert!(err.contains(expected) && err.contains("Mode: 3"), "unexpected error for mode {mode}: {err}");
-    }
-}
-
-#[test]
 fn parses_standard_custom_index_filenames_holds_and_volumes() {
     let osu = "\
 osu file format v14
@@ -48,6 +39,13 @@ Mode: 3
 
     // Sorted by time.
     assert!(hits.windows(2).all(|w| w[0].time_ms <= w[1].time_ms));
+
+    // Maps of another mode are refused.
+    for (mode, expected) in [(0, "osu!standard"), (1, "osu!taiko"), (2, "osu!catch")] {
+        let osu = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n");
+        let err = parse_mania_hitsounds_bytes(osu.as_bytes()).unwrap_err();
+        assert!(err.contains(expected) && err.contains("Mode: 3"), "unexpected error for mode {mode}: {err}");
+    }
 }
 
 #[test]

@@ -2,7 +2,7 @@ use super::*;
 use dawsu_test_support::Scratch;
 
 #[test]
-fn legacy_path_key_is_pinned_for_canonical_drive_unc_and_plain_paths() {
+fn legacy_session_is_read_then_saved_separately() {
     // Session file names hash this key: it must never change for paths canonicalize gives.
     for (raw, expected) in [
         (r"\\?\E:\Maps\Song\Hard.osu", r"e:\maps\song\hard.osu"),
@@ -13,10 +13,7 @@ fn legacy_path_key_is_pinned_for_canonical_drive_unc_and_plain_paths() {
     ] {
         assert_eq!(legacy_path_key(Path::new(raw)), expected, "{raw}");
     }
-}
 
-#[test]
-fn legacy_session_is_read_then_saved_separately() {
     let scratch = Scratch::new("legacy-project");
     let legacy_root = scratch.path("legacy");
     let project_root = scratch.path("current");
@@ -128,21 +125,7 @@ fn a_saved_session_names_its_map_and_an_old_one_still_loads() {
 }
 
 #[test]
-fn a_session_file_that_vanished_is_made_again_by_the_next_save() {
-    let scratch = Scratch::new("project-vanished");
-    let map = scratch.path("map.osu");
-    let mut project = Project::load(scratch.dir(), None, &map).unwrap();
-    project.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();
-    fs::remove_file(project.path()).unwrap();
-    project.check_current().expect("Save hitsounds goes on, too");
-    project.save(SessionSettings { song_offset: 6.0, ..project.settings.clone() }).unwrap();
-    assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 6.0);
-    project.save(SessionSettings { song_offset: 7.0, ..project.settings.clone() }).unwrap();
-    assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 7.0);
-}
-
-#[test]
-fn a_session_file_that_vanished_is_made_again_when_nothing_changed() {
+fn a_vanished_session_file_is_made_again_and_a_newer_one_is_never_overwritten() {
     let scratch = Scratch::new("project-vanished-unchanged");
     let map = scratch.path("map.osu");
     let mut project = Project::load(scratch.dir(), None, &map).unwrap();
@@ -151,12 +134,16 @@ fn a_session_file_that_vanished_is_made_again_when_nothing_changed() {
     project.save(project.settings.clone()).unwrap();
     assert!(project.path().exists(), "the session file is back");
     assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 5.0);
-}
 
-#[test]
-fn stale_sessions_cannot_overwrite_current_settings() {
-    let scratch = Scratch::new("project-conflict");
-    let map = scratch.path("map.osu");
+    fs::remove_file(project.path()).unwrap();
+    project.check_current().expect("Save hitsounds goes on, too");
+    project.save(SessionSettings { song_offset: 6.0, ..project.settings.clone() }).unwrap();
+    assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 6.0);
+    project.save(SessionSettings { song_offset: 7.0, ..project.settings.clone() }).unwrap();
+    assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 7.0);
+
+    // Two windows with one map: the later one does not write over what the first one saved.
+    let map = scratch.path("two-windows.osu");
     let mut first = Project::load(scratch.dir(), None, &map).unwrap();
     let mut stale_create = Project::load(scratch.dir(), None, &map).unwrap();
     first.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();

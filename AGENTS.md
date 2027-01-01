@@ -105,6 +105,13 @@ Keep shared rules here. Put details that apply to one app, crate or native compo
 - Manually test saving and exporting changes using copied beatmaps.
 - Never claim a check passed without running it.
 
+### New tests
+
+- A new test checks something that a mapper would see, hear or find in the files. Work that gets lost, a wrong sound, a crash, a file that is not read, an edit that touches too much, and safety always need one.
+- Look for a test of the same thing first, and add your check there. Write a new test only for a new story. One test is one story of at most about 60 lines.
+- Write no tests for the wording of a label, a color, a size in pixels, a default number, or a helper that a bigger test already runs.
+- The name says what the mapper notices.
+
 ### Merge gate
 
 - Require successful verification on the exact commit being merged.

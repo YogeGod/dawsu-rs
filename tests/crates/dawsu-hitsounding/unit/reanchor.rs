@@ -69,10 +69,8 @@ fn the_matcher_finds_the_same_pairs_as_the_loop_it_replaces() {
     let a = circles(&[1000., 1000.4, 1001.2, 2000., 3000., f64::NAN, 4000.]);
     let b = circles(&[1001., 999.5, 1000.5, 2001., 3001.0000001, f64::NAN, 3999., 4001.]);
     assert_eq!(match_moments(&a, &b), old_match(&a, &b));
-}
 
-#[test]
-fn a_moment_is_found_once_and_of_two_equally_near_the_first_wins() {
+    // Each is found once, and of two equally near the first wins.
     assert_eq!(match_moments(&circles(&[1000., 1000., 1000.]), &circles(&[1001., 999.])), [Some(0), Some(1), None]);
     let except = BTreeSet::from([0]);
     assert_eq!(match_moments_except(&circles(&[1000.]), &circles(&[1000., 1001.]), &except), [Some(1)]);
@@ -128,7 +126,7 @@ fn on_own_circle(times: &[f64], step: i64) -> Hitsounds {
 }
 
 #[test]
-fn one_loose_hit_goes_onto_the_circle_that_was_made_for_it() {
+fn a_circle_made_for_a_loose_hit_takes_that_one_hit_only() {
     for step in [0, 10] {
         let hits = on_own_circle(&[3000.25], step);
         assert_eq!(hits.moments().len(), 2, "no second circle");
@@ -136,10 +134,8 @@ fn one_loose_hit_goes_onto_the_circle_that_was_made_for_it() {
         assert_eq!(hits.moments()[1].time().ms(), 3000.25 + step as f64);
         assert_eq!(hits.moments()[1].hits().collect::<Vec<_>>(), [&hit(SampleSet::Normal, Hitsound::Clap)]);
     }
-}
 
-#[test]
-fn an_own_circle_without_one_loose_hit_is_there_without_hits() {
+    // With no or two loose hits, the circle stays without hits.
     let cases: [&[f64]; 2] = [&[], &[3000., 3000.25]];
     for times in cases {
         let hits = on_own_circle(times, 0);
@@ -209,11 +205,8 @@ fn reanchor_remaps_object_ids_after_insertion_and_preserves_unsaved_hits() {
     assert!(problems.is_empty(), "expected clean compile after reanchor, got {problems:?}");
     let round_trip = dec(&out_file);
     assert!(round_trip.moments()[2].has_hit(&clap));
-}
 
-/// A line that osu! adds shifts every object id by one. Each hit still plays from its own side.
-#[test]
-fn reanchor_keeps_each_hit_on_the_side_of_its_object() {
+    // Each hit still plays from its own side.
     let objects = "0,192,1000,1,0,0:0:0:0:\r\n512,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n";
     let mut local = dec(&make_file(objects));
     let sides = |hits: &Hitsounds| {
@@ -249,6 +242,15 @@ fn reanchor_converts_deleted_object_to_no_object_and_preserves_unsaved_hits() {
     assert!(local.moment(MomentId(1)).is_changed());
     assert_eq!(local.placements().len(), 1);
     assert_eq!(local.placements()[0].moment, MomentId(0));
+
+    // A new hit where osu! deleted one has no old strength.
+    let mut hits = dec(&make_file("256,192,1000,1,0,0:0:0:0:\r\n"));
+    let clap = hit(SampleSet::Normal, Hitsound::Clap);
+    hits.add_hit(MomentId(0), clap.clone());
+    assert!(hits.set_strike(MomentId(0), &clap, crate::model::DrumStrike { velocity: 68, row_id: None }));
+    hits.clear_moment_hits(MomentId(0));
+    hits.add_hit(MomentId(0), clap.clone());
+    assert_eq!(hits.moment(MomentId(0)).strike(&clap), None);
 }
 
 #[test]
@@ -273,15 +275,4 @@ fn reanchor_remaps_slider_body_and_preserves_unsaved_body_edits() {
     assert_eq!(local.bodies()[0].set(), Some(SampleSet::Drum));
     assert!(local.bodies()[0].whistle());
     assert!(local.bodies()[0].is_changed());
-}
-
-#[test]
-fn a_hit_put_where_osu_deleted_one_has_no_old_strength() {
-    let mut hits = dec(&make_file("256,192,1000,1,0,0:0:0:0:\r\n"));
-    let clap = hit(SampleSet::Normal, Hitsound::Clap);
-    hits.add_hit(MomentId(0), clap.clone());
-    assert!(hits.set_strike(MomentId(0), &clap, crate::model::DrumStrike { velocity: 68, row_id: None }));
-    hits.clear_moment_hits(MomentId(0));
-    hits.add_hit(MomentId(0), clap.clone());
-    assert_eq!(hits.moment(MomentId(0)).strike(&clap), None);
 }

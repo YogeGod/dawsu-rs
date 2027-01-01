@@ -47,8 +47,10 @@ fn the_start_makes_the_temp_folder_and_removes_what_a_power_cut_left() {
     }
     let scratch = Scratch::new("temp-folder-at-start");
     let (data, temp) = (scratch.path("data"), scratch.path("data/temp"));
-    drop(Application::with_data_root(data.clone()));
+    let app = Application::with_data_root(data.clone());
     assert!(temp.is_dir());
+    assert!(reading_uses(&temp), "a map was read without the folder");
+    drop(app);
 
     let checksum = sha256_hex(MAP);
     for name in [format!("_{checksum}.temp"), format!("_{checksum}_2_answer.temp"), "_left.temp".into(), "mine.temp".into(), "mine.txt".into()] {
@@ -56,16 +58,6 @@ fn the_start_makes_the_temp_folder_and_removes_what_a_power_cut_left() {
     }
     drop(Application::with_data_root(data));
     assert_eq!(file_names(&temp), ["_left.temp", "mine.temp", "mine.txt"], "only dawsu!'s own files go");
-}
-
-#[test]
-fn maps_are_read_in_the_folder_of_the_start() {
-    if !is_own_process("maps_are_read_in_the_folder_of_the_start") {
-        return;
-    }
-    let scratch = Scratch::new("temp-folder-in-use");
-    let _app = Application::with_data_root(scratch.path("data"));
-    assert!(reading_uses(&scratch.path("data/temp")));
 }
 
 #[test]

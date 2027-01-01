@@ -75,6 +75,3 @@ impl Routes {
         Ok(Some((row.0.clone(), strength(Some(row.1.clone())))))
     }
 }
-
-#[cfg(test)]
-include!("../../../../tests/crates/dawsu-application/unit/midi_record/routing.rs");

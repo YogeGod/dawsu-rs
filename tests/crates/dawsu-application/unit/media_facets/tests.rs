@@ -24,6 +24,20 @@ fn media_roles_and_tag_filters_use_whole_titles_then_file_names() {
         let filtered = query_media_pool(&entries, &query, None, 0);
         assert_eq!((role, filtered.total_matched), (expected, 1), "{file} with title {title:?}");
     }
+
+    // The roles that the built-in presets name.
+    for p in built_in_pack_presets() {
+        for s in &p.samples {
+            let role = Role::from_text(&s.role);
+            let is_melodic = ["whistle", "slide"].iter().any(|w| s.role.to_lowercase().contains(w));
+            assert_eq!(role == Role::Other, is_melodic, "{}: {:?} -> {role:?}", p.id, s.role);
+        }
+    }
+    assert_eq!(Role::from_text("Snare 2 or Clap"), Role::Snare);
+    assert_eq!(Role::from_text("Bass Drum (drum set)"), Role::Kick);
+    assert_eq!(Role::from_text("High Floor Tom"), Role::Tom);
+    assert_eq!(Role::from_text("Perc"), Role::Perc);
+    assert_eq!(Role::from_text("Whistle (normal)"), Role::Other);
 }
 
 const ANIME: [&str; 8] = [
@@ -135,7 +149,7 @@ fn a_parent_match_credits_only_the_files_the_preset_names() {
 }
 
 #[test]
-fn a_pack_folder_with_a_copy_in_a_subfolder_keeps_its_own_credits() {
+fn a_folder_gets_the_credits_of_a_pack_only_when_it_is_that_pack() {
     // The pack's files sit in its folder, and an .ogg copy of them in `ogg/`. Both match.
     let mut entries: Vec<MediaSampleEntry> = PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/{n}"))).collect();
     entries.extend(PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/ogg/{}", n.replace(".wav", ".ogg")))));
@@ -145,10 +159,25 @@ fn a_pack_folder_with_a_copy_in_a_subfolder_keeps_its_own_credits() {
         assert!(pack.credit.is_some(), "{rel}: {pack:?}");
         assert_eq!(s.role_source, RoleSource::Pack, "{rel}");
     }
-}
 
-#[test]
-fn a_half_match_or_a_nameless_slot_folder_is_not_a_preset() {
+    // The place itself is the pack folder.
+    let entries: Vec<MediaSampleEntry> = ANIME.iter().map(|n| entry(n)).collect();
+    let f = build_facets(&entries, "[BASIC] Anime");
+    assert_eq!(f.packs.len(), 1);
+    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Anime");
+    assert_eq!(f.packs[0].folder, "");
+
+    // Electronic has the Anime files plus a "2" copy of each: the Anime folder holds half of it.
+    let entries: Vec<MediaSampleEntry> = ANIME.iter().map(|n| entry(&format!("[BASIC] Anime/{n}"))).collect();
+    let f = build_facets(&entries, "Hitsounds");
+    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Anime");
+    let entries: Vec<MediaSampleEntry> =
+        ANIME.iter().flat_map(|n| [n.to_string(), n.replacen('.', "2.", 1)]).map(|n| entry(&format!("[BASIC] Electronic/{n}"))).collect();
+    let f = build_facets(&entries, "Hitsounds");
+    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Electronic");
+    let i = entries.iter().position(|e| e.file_name == "drum-hitnormal2.ogg").unwrap();
+    assert_eq!(f.samples[i].slot.unwrap().label(), "drum-hitnormal2");
+
     // 8 of 15 Practice files: 53 %, under the 60 % share.
     let entries: Vec<MediaSampleEntry> = PRACTICE[..8].iter().map(|n| entry(&format!("Mine/{n}"))).collect();
     let f = build_facets(&entries, "Hitsounds");
@@ -161,36 +190,7 @@ fn a_half_match_or_a_nameless_slot_folder_is_not_a_preset() {
     assert_eq!((f.packs[0].name.as_str(), f.packs[0].credit.is_none()), ("My kit", true));
     let clap = &f.samples[1];
     assert_eq!(clap.slot, Some(Slot { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: 1 }), "the slot still comes from the name");
-}
-
-#[test]
-fn the_anime_folder_never_turns_into_the_electronic_kit() {
-    // Electronic has the Anime files plus a "2" copy of each: the Anime folder holds half of it.
-    let entries: Vec<MediaSampleEntry> = ANIME.iter().map(|n| entry(&format!("[BASIC] Anime/{n}"))).collect();
-    let f = build_facets(&entries, "Hitsounds");
-    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Anime");
-    let entries: Vec<MediaSampleEntry> =
-        ANIME.iter().flat_map(|n| [n.to_string(), n.replacen('.', "2.", 1)]).map(|n| entry(&format!("[BASIC] Electronic/{n}"))).collect();
-    let f = build_facets(&entries, "Hitsounds");
-    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Electronic");
-    let i = entries.iter().position(|e| e.file_name == "drum-hitnormal2.ogg").unwrap();
-    assert_eq!(f.samples[i].slot.unwrap().label(), "drum-hitnormal2");
-}
-
-#[test]
-fn every_built_in_preset_role_maps_to_a_drum_role() {
-    for p in built_in_pack_presets() {
-        for s in &p.samples {
-            let role = Role::from_text(&s.role);
-            let is_melodic = ["whistle", "slide"].iter().any(|w| s.role.to_lowercase().contains(w));
-            assert_eq!(role == Role::Other, is_melodic, "{}: {:?} -> {role:?}", p.id, s.role);
-        }
-    }
-    assert_eq!(Role::from_text("Snare 2 or Clap"), Role::Snare);
-    assert_eq!(Role::from_text("Bass Drum (drum set)"), Role::Kick);
-    assert_eq!(Role::from_text("High Floor Tom"), Role::Tom);
-    assert_eq!(Role::from_text("Perc"), Role::Perc);
-    assert_eq!(Role::from_text("Whistle (normal)"), Role::Other);
+    assert_eq!(build_facets(&[], ""), FacetIndex::default(), "an empty folder has no packs");
 }
 
 #[test]
@@ -222,18 +222,4 @@ fn osu_named_kits_need_their_name_or_author_and_ties_give_no_credit() {
     // Serendipity lists no files: a folder of slot names is never Serendipity's by names alone.
     let f = build_facets(&at("Custom"), "Hitsounds");
     assert!(f.packs.iter().all(|p| p.credit.is_none()));
-}
-
-#[test]
-fn a_place_that_is_the_pack_folder_keeps_the_credits() {
-    let entries: Vec<MediaSampleEntry> = ANIME.iter().map(|n| entry(n)).collect();
-    let f = build_facets(&entries, "[BASIC] Anime");
-    assert_eq!(f.packs.len(), 1);
-    assert_eq!(f.packs[0].name, "midorijeon [BASIC] Anime");
-    assert_eq!(f.packs[0].folder, "");
-}
-
-#[test]
-fn an_empty_index_has_no_packs() {
-    assert_eq!(build_facets(&[], ""), FacetIndex::default());
 }

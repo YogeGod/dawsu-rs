@@ -54,7 +54,7 @@ fn every_message_kind_round_trips_through_json_and_validates() {
 }
 
 #[test]
-fn path_shaped_ids_and_wrong_directions_are_rejected() {
+fn no_id_is_a_path_and_every_message_has_its_own() {
     for idea_id in [r"..\..\Windows", "../x", r"C:\Users", "20261211T045700123Z/..", "", "20261211T045700123Z\\x", "/etc/passwd"] {
         let envelope = Envelope::new("s1", Message::MockupReady { idea_id: idea_id.into(), html_only: false });
         assert!(matches!(envelope.validate(Direction::ToApp), Err(ProtocolError::BadField { field: "idea_id", .. })), "{idea_id:?}");
@@ -68,10 +68,7 @@ fn path_shaped_ids_and_wrong_directions_are_rejected() {
     assert!(reply.validate(Direction::ToApp).is_err());
     let nan = Envelope::new("s1", Message::Highlight { target: HighlightTarget::NodeId { node_id: 1 }, seconds: f32::NAN });
     assert!(nan.validate(Direction::ToApp).is_err());
-}
 
-#[test]
-fn session_and_message_ids_are_unique_tokens() {
     let a = new_session_id();
     let b = new_session_id();
     assert_ne!(a, b);

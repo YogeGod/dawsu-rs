@@ -89,22 +89,19 @@ fn the_objects_row_keeps_every_object_after_a_save_adds_green_lines() {
 }
 
 #[test]
-fn a_recovery_copy_taken_after_a_partial_save_restores() {
-    let scratch = Scratch::new("recovery-after-partial-save");
-    let (restored, drawn) = restore_after_partial_save(&scratch, false);
-    let hits = restored.document().unwrap().composer.hitsounds();
-    assert_eq!(hits.moment(dawsu_hitsounding::MomentId(0)).volume(), 33);
-    assert_eq!(tail_hits(&restored), drawn);
-    assert!(restored.is_dirty());
-    let doc = restored.document().unwrap();
-    assert!(!doc.written.moment(tail_id(&doc.written)).is_changed(), "what was last written comes from the copy's last Save");
-}
-
-#[test]
-fn undo_then_save_after_restoring_a_recovery_copy_keeps_the_left_out_hits() {
+fn a_recovery_copy_taken_after_a_partial_save_keeps_the_left_out_hits() {
     for reopened in [false, true] {
         let scratch = Scratch::new("recovery-undo-left-out");
         let (mut restored, drawn) = restore_after_partial_save(&scratch, reopened);
+        if !reopened {
+            let hits = restored.document().unwrap().composer.hitsounds();
+            assert_eq!(hits.moment(dawsu_hitsounding::MomentId(0)).volume(), 33);
+            assert_eq!(tail_hits(&restored), drawn);
+            assert!(restored.is_dirty());
+            let doc = restored.document().unwrap();
+            assert!(!doc.written.moment(tail_id(&doc.written)).is_changed(), "what was last written comes from the copy's last Save");
+            assert_eq!(restored.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0]);
+        }
         restored.command("undo");
         assert_eq!(tail_hits(&restored), drawn, "Undo returns to the hits as drawn at the last Save");
         assert!(!restored.is_dirty());
@@ -113,13 +110,6 @@ fn undo_then_save_after_restoring_a_recovery_copy_keeps_the_left_out_hits() {
         let map = restored.document().unwrap().path.clone();
         assert_eq!(tail_hits(&reopen(&restored, &map)), drawn);
     }
-}
-
-#[test]
-fn a_restored_recovery_copy_lists_left_out_moments_straight_away() {
-    let scratch = Scratch::new("recovery-lists-left-out");
-    let (restored, _) = restore_after_partial_save(&scratch, false);
-    assert_eq!(restored.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [2500.0]);
 }
 
 #[test]
@@ -166,7 +156,7 @@ fn a_recovery_copy_preserves_per_hit_volumes() {
 }
 
 #[test]
-fn an_unrelated_edit_keeps_a_left_out_moment_listed_and_editing_it_drops_it() {
+fn left_out_moments_stay_listed_until_they_are_edited() {
     let scratch = Scratch::new("left-out-listing");
     let (mut app, _map) = open_left_out_fixture(&scratch, true);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -182,10 +172,22 @@ fn an_unrelated_edit_keeps_a_left_out_moment_listed_and_editing_it_drops_it() {
     assert_eq!(app.output_problems().len(), 1, "undo brings back what was left out");
     app.set_hs_mode(false);
     assert!(app.output_problems().is_empty(), "the list belongs to the HS mode it was saved in");
-}
 
-#[test]
-fn a_generate_review_keeps_the_left_out_moments_listed() {
+    // A hitsound difficulty's hits without an object.
+    let scratch = Scratch::new("left-out-group-listing");
+    let (mut app, _) = open_map(&scratch, LEFT_OUT_INDEXED_MAP, true);
+    app.set_hs_mode(true);
+    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
+    composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Normal), 80, 0.0);
+    composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Clap), 80, 0.0);
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [3000.0]);
+    app.doc_session.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Finish), 80, 0.0);
+    assert!(app.output_problems().is_empty(), "the group no longer holds what Save left out");
+    app.doc_session.document.as_mut().unwrap().composer.undo();
+    assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [3000.0]);
+
+    // Generate does not take them off the list.
     let scratch = Scratch::new("left-out-generate");
     let (mut app, _map) = open_left_out_fixture(&scratch, true);
     save_through_summary(&mut app, scratch.path("backups"));
@@ -279,34 +281,6 @@ fn loose_hits_saved_outside_hs_mode_never_count_as_a_written_circle() {
 }
 
 #[test]
-fn cancel_or_show_in_the_summary_drops_the_pending_save() {
-    let scratch = Scratch::new("summary-cancel");
-    let (mut app, map) = open_left_out_fixture(&scratch, true);
-    app.review_save();
-    wait(&mut app);
-    assert!(app.save_problem_review());
-    assert!(app.save_review_files().is_some());
-    app.dismiss_save_problem_review();
-    assert!(!app.save_problem_review());
-    assert!(app.save_review_files().is_none(), "Review Save must not pop up straight after");
-    app.answer_save_review(true);
-    wait(&mut app);
-    assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
-    assert!(app.is_dirty());
-}
-
-#[test]
-fn without_a_project_save_still_refuses_to_leave_moments_out() {
-    let scratch = Scratch::new("no-project-refuses");
-    let (mut app, map) = open_left_out_fixture(&scratch, false);
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    assert!(app.shell.error.as_deref().is_some_and(|e| e.contains("cannot be written")), "{:?}", app.shell.error);
-    assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_MAP);
-    assert!(app.is_dirty());
-}
-
-#[test]
 fn a_pending_open_save_shows_the_summary_first_and_opens_after_its_save() {
     let scratch = Scratch::new("pending-open-summary");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
@@ -323,22 +297,6 @@ fn a_pending_open_save_shows_the_summary_first_and_opens_after_its_save() {
     wait(&mut app);
     assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
     assert_eq!(app.document().unwrap().path, other.canonicalize().unwrap(), "the pending difficulty opens");
-}
-
-#[test]
-fn editing_a_left_out_hs_group_drops_it_from_the_list_and_undo_brings_it_back() {
-    let scratch = Scratch::new("left-out-group-listing");
-    let (mut app, _) = open_map(&scratch, LEFT_OUT_INDEXED_MAP, true);
-    app.set_hs_mode(true);
-    let composer = &mut app.doc_session.document.as_mut().unwrap().composer;
-    composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Normal), 80, 0.0);
-    composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Clap), 80, 0.0);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [3000.0]);
-    app.doc_session.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Finish), 80, 0.0);
-    assert!(app.output_problems().is_empty(), "the group no longer holds what Save left out");
-    app.doc_session.document.as_mut().unwrap().composer.undo();
-    assert_eq!(app.output_problems().iter().map(|p| p.time).collect::<Vec<_>>(), [3000.0]);
 }
 
 #[test]

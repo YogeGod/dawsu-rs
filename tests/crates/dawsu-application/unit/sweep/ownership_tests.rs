@@ -38,17 +38,15 @@ fn sample_setup(s: &Scratch, played: bool) -> (Application, PathBuf, ExportOwner
 }
 
 #[test]
-fn sweep_forgets_direct_claim() {
+fn a_cleaned_up_file_is_forgotten_everywhere_and_a_replaced_one_stays() {
     let s = Scratch::new("sweep-direct");
     let (mut app, root, _) = setup(&s);
     app.start_sweep(false);
     app.poll_sweep(true);
     assert!(!root.join("voice.wav").exists());
     assert!(load_manifest(&app.shell.data_root, &root).owned_samples.is_empty());
-}
 
-#[test]
-fn archive_forgets_pending_claim() {
+    // After an export.
     let s = Scratch::new("archive-pending");
     let (app, root, manifest) = setup(&s);
     let report = run_commit_cleanup(CommitCleanup {
@@ -64,19 +62,22 @@ fn archive_forgets_pending_claim() {
     });
     assert_eq!(report.moved_to_removed, ["voice.wav"], "{report:?}");
     assert!(app.document().unwrap().pending.ledger().unwrap().strict_entries().unwrap().is_empty());
+
+    // Somebody replaced the sound: it stays, and dawsu! no longer claims it.
+    let s = Scratch::new("sweep-external");
+    let (mut app, root, _) = setup(&s);
+    fs::write(root.join("voice.wav"), b"foreign").unwrap();
+    app.start_sweep(false);
+    app.poll_sweep(true);
+    assert_eq!(fs::read(root.join("voice.wav")).unwrap(), b"foreign");
+    assert!(load_manifest(&app.shell.data_root, &root).owned_samples.is_empty());
+    assert!(app.document().unwrap().pending.ledger().unwrap().strict_entries().unwrap().is_empty());
+    original_snapshot::capture_once(&app.shell.data_root, &root).unwrap();
+    original_snapshot::restore(&app.shell.data_root, &root).unwrap();
 }
 
 #[test]
-fn delete_refuses_busy_mapset() {
-    let s = Scratch::new("delete-busy");
-    let (mut app, root, _) = setup(&s);
-    let _guard = original_snapshot::lock(&app.shell.data_root, &root).unwrap();
-    let path = app.document().unwrap().path.clone();
-    assert!(app.delete_mapset_samples(&path, &["voice.wav".into()]).is_err());
-    assert!(root.join("voice.wav").exists());
-}
-#[test]
-fn sweep_after_revert_can_undo() {
+fn undo_of_a_revert_brings_back_a_swept_file_unless_the_records_changed_outside() {
     let s = Scratch::new("sweep-undo-records");
     let (mut app, root, _) = setup(&s);
     original_snapshot::capture_once(&app.shell.data_root, &root).unwrap();
@@ -86,10 +87,8 @@ fn sweep_after_revert_can_undo() {
     assert!(!root.join("voice.wav").exists());
     original_snapshot::undo_revert(&app.shell.data_root, &root).unwrap();
     assert_eq!(fs::read(root.join("voice.wav")).unwrap(), b"mix");
-}
 
-#[test]
-fn sweep_does_not_bless_external_ledger_change() {
+    // The records changed outside dawsu! before the clean-up.
     let s = Scratch::new("sweep-drift");
     let (mut app, root, mut manifest) = setup(&s);
     original_snapshot::capture_once(&app.shell.data_root, &root).unwrap();
@@ -121,20 +120,6 @@ fn delete_and_lane_undo_keep_both_records_after_revert() {
     original_snapshot::undo_revert(&app.shell.data_root, &root).unwrap();
 }
 
-#[test]
-fn sweep_retains_external_audio_and_releases_old_claims() {
-    let s = Scratch::new("sweep-external");
-    let (mut app, root, _) = setup(&s);
-    fs::write(root.join("voice.wav"), b"foreign").unwrap();
-    app.start_sweep(false);
-    app.poll_sweep(true);
-    assert_eq!(fs::read(root.join("voice.wav")).unwrap(), b"foreign");
-    assert!(load_manifest(&app.shell.data_root, &root).owned_samples.is_empty());
-    assert!(app.document().unwrap().pending.ledger().unwrap().strict_entries().unwrap().is_empty());
-    original_snapshot::capture_once(&app.shell.data_root, &root).unwrap();
-    original_snapshot::restore(&app.shell.data_root, &root).unwrap();
-}
-
 fn stage(s: &Scratch) -> (Application, PathBuf, super::Outcome) {
     let (mut app, root, _) = sample_setup(s, true);
     let path = app.document().unwrap().path.clone();
@@ -149,33 +134,7 @@ fn stage(s: &Scratch) -> (Application, PathBuf, super::Outcome) {
 }
 
 #[test]
-fn finalize_restores_on_bad_ownership() {
-    let s = Scratch::new("bad-ownership");
-    let (app, root, mut staged) = stage(&s);
-    fs::write(manifest_path(&app.shell.data_root, &root), b"bad").unwrap();
-    super::finalize::finish(&app.shell.data_root, &mut staged, None, vec![]);
-    assert!(staged.problem.is_some());
-    assert!(root.join("voice.wav").exists());
-    assert!(!root.join(".voice.wav.dawsu-moving").exists());
-    assert!(!staged.pending.claimed_names().contains("voice.wav"));
-}
-
-#[test]
-fn ownership_snapshot_releases_ledger_and_rejects_drift() {
-    let s = Scratch::new("ledger-drift");
-    let (app, root, _) = setup(&s);
-    let _guard = original_snapshot::lock(&app.shell.data_root, &root).unwrap();
-    let ledger = app.document().unwrap().pending.ledger().unwrap();
-    let path = ledger.scoped(|p| Ok(p.with_extension("lock"))).unwrap();
-    let ownership = crate::pending::ownership::Ownership::read(&app.shell.data_root, &root).unwrap();
-    drop(crate::pending::ownership::try_exclusive(&path).unwrap());
-    ledger.add(&[PendingSample { name: "new.wav".into(), sha256: "new".into() }]).unwrap();
-    assert!(ownership.save(&app.shell.data_root, &root).unwrap_err().contains("changed"));
-    assert_eq!(ledger.strict_entries().unwrap().len(), 2);
-}
-
-#[test]
-fn pending_move_finishes_off_poll_under_the_mapset_lock() {
+fn a_moved_file_is_finished_under_the_mapset_lock_or_put_back() {
     let s = Scratch::new("sweep-finalize");
     let (mut app, root, staged) = stage(&s);
     let (send, recv) = std::sync::mpsc::channel();
@@ -190,6 +149,16 @@ fn pending_move_finishes_off_poll_under_the_mapset_lock() {
     assert!(app.document().unwrap().pending.get("voice.wav").is_some());
     assert!(app.document().unwrap().pending.ledger().unwrap().strict_entries().unwrap().is_empty());
     assert!(load_manifest(&app.shell.data_root, &root).owned_samples.is_empty());
+
+    // The records are damaged: the file goes back.
+    let s = Scratch::new("bad-ownership");
+    let (app, root, mut staged) = stage(&s);
+    fs::write(manifest_path(&app.shell.data_root, &root), b"bad").unwrap();
+    super::finalize::finish(&app.shell.data_root, &mut staged, None, vec![]);
+    assert!(staged.problem.is_some());
+    assert!(root.join("voice.wav").exists());
+    assert!(!root.join(".voice.wav.dawsu-moving").exists());
+    assert!(!staged.pending.claimed_names().contains("voice.wav"));
 }
 
 #[test]
@@ -211,18 +180,31 @@ fn sweep_waits_for_a_ledger_reader_but_delete_refuses_contention() {
     assert!(delete.unwrap_err().contains("busy"));
     assert!(outcome.problem.is_none(), "{:?}", outcome.problem);
     assert!(!root.join("voice.wav").exists());
-}
 
-#[test]
-fn interactive_lock_uses_the_canonical_folder() {
-    let s = Scratch::new("canonical-lock");
-    let (app, root, _) = setup(&s);
+    // Busy with another job on the mapset, also when its folder is written another way.
+    let s = Scratch::new("delete-busy");
+    let (mut app, root, _) = setup(&s);
     let _guard = original_snapshot::lock(&app.shell.data_root, &root).unwrap();
+    let path = app.document().unwrap().path.clone();
+    assert!(app.delete_mapset_samples(&path, &["voice.wav".into()]).is_err());
+    assert!(root.join("voice.wav").exists());
     assert!(crate::pending::ownership::try_mapset(&app.shell.data_root, &s.path("mapset").join("../mapset")).is_err());
 }
 
 #[test]
-fn interactive_save_refuses_a_new_reader() {
+fn records_that_changed_or_are_being_read_are_not_written_over() {
+    let s = Scratch::new("ledger-drift");
+    let (app, root, _) = setup(&s);
+    let _guard = original_snapshot::lock(&app.shell.data_root, &root).unwrap();
+    let ledger = app.document().unwrap().pending.ledger().unwrap();
+    let path = ledger.scoped(|p| Ok(p.with_extension("lock"))).unwrap();
+    let ownership = crate::pending::ownership::Ownership::read(&app.shell.data_root, &root).unwrap();
+    drop(crate::pending::ownership::try_exclusive(&path).unwrap());
+    ledger.add(&[PendingSample { name: "new.wav".into(), sha256: "new".into() }]).unwrap();
+    assert!(ownership.save(&app.shell.data_root, &root).unwrap_err().contains("changed"));
+    assert_eq!(ledger.strict_entries().unwrap().len(), 2);
+
+    // Somebody reads them.
     let s = Scratch::new("interactive-save");
     let (app, root, _) = setup(&s);
     let _guard = original_snapshot::lock(&app.shell.data_root, &root).unwrap();

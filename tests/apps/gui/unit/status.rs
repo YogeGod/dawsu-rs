@@ -43,10 +43,7 @@ fn the_status_bar_helpers_equal_the_recorded_js() {
             assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
         }
     }
-}
-
-#[test]
-fn the_hints_follow_the_users_wheel() {
+    // The hints follow the user's own wheel.
     let mut app = Application::headless();
     for preset in ["osu!", "DAW"] {
         app.choose_key_preset(preset);
@@ -56,12 +53,6 @@ fn the_hints_follow_the_users_wheel() {
     app.choose_wheel(WheelKeys::Ctrl, Some(WheelAction::Nothing));
     assert_eq!(wheel_hints_now(&app, false)[2], Some("Wheel"));
     assert_eq!(wheel_hints_now(&app, true), wheel_hints("osu!"), "the other preset keeps its own");
-}
-
-#[test]
-fn the_counts_use_one_word_each() {
-    assert_eq!(sound_moment_lane_counts(15, 10, 4), "15 sounds · 10 moments · 4 lanes shown");
-    assert_eq!(sound_moment_lane_counts(1, 1, 1), "1 sound · 1 moment · 1 lane shown");
 }
 
 /// Build 3 finding 35: the status bar's "moments" is the same count Export says, and a stacked
@@ -110,18 +101,4 @@ fn kittest_the_status_bar_counts_moments_like_export() {
     assert_eq!(counts.sounds, sounds);
     let label = sound_moment_lane_counts(sounds, export_moments, scene.lane_order.len());
     assert!(harness.query_by_label(&label).is_some(), "the status bar says Export's {export_moments} moments: {label}");
-}
-
-#[test]
-fn tap_record_pill_label_reflects_keyboard_a_to_semicolon_and_midi_port() {
-    let kb = tap_record_pill_label(None);
-    assert!(kb.contains("A–;"), "expected accurate A–; keys, got {kb}");
-    assert!(!kb.contains("Numpad"), "must not advertise unsupported Numpad keys: {kb}");
-    assert!(kb.contains("Esc"), "expected Esc disarm hint: {kb}");
-
-    let midi = tap_record_pill_label(Some("TD-17"));
-    assert!(midi.contains("TD-17") && midi.contains("MIDI"), "expected MIDI port in {midi}");
-
-    let long_midi = tap_record_pill_label(Some("USB MIDI Interface Port With A Very Long Driver Name"));
-    assert!(long_midi.contains('…') && long_midi.chars().count() < 80, "long port name must truncate cleanly: {long_midi}");
 }

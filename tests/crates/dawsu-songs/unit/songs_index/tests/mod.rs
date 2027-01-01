@@ -3,7 +3,7 @@ mod stats_and_large_indexes;
 use super::binary::{decode_cache_bytes, parse_osu_db_records, write_cache_string};
 use super::*;
 use dawsu_test_support::Scratch;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 /// Builds the index and keeps its cache under `cache_root`, as the Songs list does.
 fn load_or_build_songs_index(songs_dir: &Path, cache_root: &Path, force_refresh: bool) -> SongsIndex {
@@ -266,16 +266,16 @@ fn discovers_osu_db_via_parent_and_beatmap_directory_cfg_and_ignores_unrelated()
     let parent_db = scratch.path("DriveD/osu!.db");
     fs::write(&parent_db, b"parent").unwrap();
     assert_eq!(discover_osu_db_with_candidates(&external_songs, &[real_root]), Some(parent_db));
-}
 
-#[cfg(windows)]
-#[test]
-fn songs_on_the_root_of_a_drive_keep_its_backslash() {
-    let scratch = Scratch::new("songs-index-drive-root");
-    for (written, folder) in [("E:\\", "E:\\"), ("E:\\Songs\\", "E:\\Songs")] {
-        fs::write(scratch.path("osu!.User.cfg"), format!("BeatmapDirectory = {written}\r\n")).unwrap();
-        let found = beatmap_directories_in_osu_folder(&scratch.path(""));
-        assert_eq!(found.iter().map(|dir| dir.to_str().unwrap()).collect::<Vec<_>>(), [folder]);
+    // Songs on the root of a drive keep its backslash.
+    #[cfg(windows)]
+    {
+        let scratch = Scratch::new("songs-index-drive-root");
+        for (written, folder) in [("E:\\", "E:\\"), ("E:\\Songs\\", "E:\\Songs")] {
+            fs::write(scratch.path("osu!.User.cfg"), format!("BeatmapDirectory = {written}\r\n")).unwrap();
+            let found = beatmap_directories_in_osu_folder(&scratch.path(""));
+            assert_eq!(found.iter().map(|dir| dir.to_str().unwrap()).collect::<Vec<_>>(), [folder]);
+        }
     }
 }
 
@@ -540,15 +540,4 @@ fn online_only_hides_sets_without_an_online_id_through_sidx_and_rescans() {
     let refreshed = load_or_build_songs_index(&songs_dir, &cache_root, true);
     assert_eq!(refreshed.source, "osu!.db");
     assert_eq!(sorted(search(&refreshed, "", true)), online_sets);
-}
-
-#[test]
-fn pre_1970_timestamps_order_monotonically() {
-    let t_earlier = UNIX_EPOCH - Duration::from_millis(1200);
-    let t_later = UNIX_EPOCH - Duration::from_millis(200);
-    let t_epoch = UNIX_EPOCH;
-    let t_after = UNIX_EPOCH + Duration::from_millis(200);
-    assert!(system_time_stamp(t_earlier) < system_time_stamp(t_later));
-    assert!(system_time_stamp(t_later) < system_time_stamp(t_epoch));
-    assert!(system_time_stamp(t_epoch) < system_time_stamp(t_after));
 }

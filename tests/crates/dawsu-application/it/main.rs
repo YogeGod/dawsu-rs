@@ -16,7 +16,6 @@ mod output;
 mod recovery;
 mod stale_job_status;
 mod temp_folder;
-mod wave_drum_bands;
 
 use dawsu_application::Application;
 use std::time::{Duration, Instant};

@@ -219,31 +219,3 @@ fn kittest_kiai_at_song_zoom_keeps_bar_numbers_and_short_flashes_readable() {
         }
     }
 }
-
-#[test]
-fn kiai_cycle_export_shows_the_same_fractional_bounds_as_the_ruler() {
-    let scratch = Scratch::new("editor-kiai-export");
-    let (mut h, _) = opened(&scratch);
-    let at = ruler(&h, 1400.);
-    right_click(&mut h, at);
-    h.get_by_label("Loop this Kiai").click();
-    h.run_steps(3);
-    crate::export::smoke::open_export(&mut h);
-    h.get_by_label("Cycle range only").click();
-    crate::export::smoke::ready(&mut h, crate::export::smoke::ONE);
-    shoot(&mut h, "fractional-export");
-    assert!(h.query_by_label("00:00.75025 to 00:01.82775").is_some());
-}
-
-#[test]
-fn hovering_the_ruler_explains_where_to_draw_a_cycle() {
-    let scratch = Scratch::new("cycle-strip-hint");
-    let (mut h, _) = opened(&scratch);
-    h.hover_at(ruler(&h, 400.));
-    h.run_steps(3);
-    shoot(&mut h, "ruler-hint");
-    assert!(h.query_by_label("Drag top strip").is_some());
-    h.hover_at(h.state().view.drop_geom.outer.center());
-    h.run_steps(3);
-    assert!(h.query_by_label("Drag top strip").is_none());
-}

@@ -32,7 +32,7 @@ fn downsamples_96khz_to_48khz_with_anti_aliasing() {
 }
 
 #[test]
-fn downmixes_six_channel_input_to_stereo_and_rejects_over_30s() {
+fn a_surround_or_broken_sound_opens_and_a_too_long_one_is_refused() {
     let surround = sine_clip(440.0, 48_000, 1000, 0.6, 6);
     let res = render_sample(&surround, &SampleEditRecipe::default()).unwrap();
     assert_eq!(res.clip.channels, 2);
@@ -42,26 +42,16 @@ fn downmixes_six_channel_input_to_stereo_and_rejects_over_30s() {
     let too_long = AudioClip { samples: vec![0.0; 48_000 * 31], channels: 1, sample_rate: 48_000 };
     let err = render_sample(&too_long, &SampleEditRecipe::default()).unwrap_err();
     assert!(matches!(err, SampleEditError::TooLong { .. }));
+
+    let clip = AudioClip { samples: vec![0.0, f32::NAN, 0.5, f32::INFINITY, -0.5, f32::NEG_INFINITY, 0.25, -0.25], channels: 2, sample_rate: 48_000 };
+    let res = render_sample(&clip, &SampleEditRecipe::default()).unwrap();
+    assert!(res.clip.samples.iter().all(|s| s.is_finite()));
+    let wf = build_waveform_summary(&res.clip, 0.0, 1.0, 4);
+    assert_eq!(wf.columns.len(), 4);
 }
 
 #[test]
-fn dc_remove_runs_before_fades_keeping_exact_zero_endpoints() {
-    // Constant DC offset + sine. If DC ran after fades, endpoints would be non-zero!
-    let mut clip = sine_clip(440.0, 48_000, 4800, 0.25, 2);
-    for s in &mut clip.samples {
-        *s += 0.4;
-    }
-    let recipe = SampleEditRecipe { dc_remove: true, fade_in_ms: 10.0, fade_out_ms: 10.0, zero_cross_snap: false, ..Default::default() };
-    let res = render_sample(&clip, &recipe).unwrap();
-    let len = res.clip.samples.len();
-    assert_eq!(res.clip.samples[0], 0.0, "fade-in frame 0 L must be exact 0.0");
-    assert_eq!(res.clip.samples[1], 0.0, "fade-in frame 0 R must be exact 0.0");
-    assert_eq!(res.clip.samples[len - 2], 0.0, "fade-out last frame L must be exact 0.0");
-    assert_eq!(res.clip.samples[len - 1], 0.0, "fade-out last frame R must be exact 0.0");
-}
-
-#[test]
-fn leading_silence_trim_aligns_impact_within_5ms_and_zero_cross_snaps() {
+fn a_cleaned_sample_starts_on_its_hit_fades_to_zero_and_reverses_exactly() {
     let sr = 48_000u32;
     let mut samples = vec![0.0_f32; 4800]; // 100 ms silence
     // Followed by 100 ms of 440 Hz sine
@@ -77,10 +67,20 @@ fn leading_silence_trim_aligns_impact_within_5ms_and_zero_cross_snaps() {
     let first_audible = res.clip.samples.iter().position(|&s| s.abs() >= 0.01).unwrap();
     assert!(first_audible <= 240, "expected impact <= 5 ms, got frame {first_audible}");
     assert!(res.clip.samples[0].abs() < 0.05, "expected zero-cross snap near 0, got {}", res.clip.samples[0]);
-}
 
-#[test]
-fn reverse_is_exact_involution() {
+    // Constant DC offset + sine. If DC ran after fades, endpoints would be non-zero!
+    let mut clip = sine_clip(440.0, 48_000, 4800, 0.25, 2);
+    for s in &mut clip.samples {
+        *s += 0.4;
+    }
+    let recipe = SampleEditRecipe { dc_remove: true, fade_in_ms: 10.0, fade_out_ms: 10.0, zero_cross_snap: false, ..Default::default() };
+    let res = render_sample(&clip, &recipe).unwrap();
+    let len = res.clip.samples.len();
+    assert_eq!(res.clip.samples[0], 0.0, "fade-in frame 0 L must be exact 0.0");
+    assert_eq!(res.clip.samples[1], 0.0, "fade-in frame 0 R must be exact 0.0");
+    assert_eq!(res.clip.samples[len - 2], 0.0, "fade-out last frame L must be exact 0.0");
+    assert_eq!(res.clip.samples[len - 1], 0.0, "fade-out last frame R must be exact 0.0");
+
     let clip = AudioClip { samples: vec![0.1, -0.1, 0.2, -0.2, 0.3, -0.3, 0.4, -0.4], channels: 2, sample_rate: 48_000 };
     let rev_recipe = SampleEditRecipe { reverse: true, zero_cross_snap: false, safety_limiter: false, ..Default::default() };
     let once = render_sample(&clip, &rev_recipe).unwrap();
@@ -111,15 +111,6 @@ fn peak_and_true_peak_normalize_and_safety_limiter_cap_ceiling() {
     let hot = render_sample(&quiet, &SampleEditRecipe { gain_db: 24.0, safety_limiter: true, ..Default::default() }).unwrap();
     let tp = true_peak_4x_interleaved(&hot.clip.samples, 2, 0, hot.clip.samples.len() / 2);
     assert!(tp <= db_to_linear(-0.29), "expected limited true peak <= -0.3 dBTP, got {tp}");
-}
-
-#[test]
-fn sanitizes_nan_and_inf_and_builds_waveform_summary() {
-    let clip = AudioClip { samples: vec![0.0, f32::NAN, 0.5, f32::INFINITY, -0.5, f32::NEG_INFINITY, 0.25, -0.25], channels: 2, sample_rate: 48_000 };
-    let res = render_sample(&clip, &SampleEditRecipe::default()).unwrap();
-    assert!(res.clip.samples.iter().all(|s| s.is_finite()));
-    let wf = build_waveform_summary(&res.clip, 0.0, 1.0, 4);
-    assert_eq!(wf.columns.len(), 4);
 }
 
 #[test]

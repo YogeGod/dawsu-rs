@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn unsaved_copies_go_on_in_a_second_line_and_the_rest_is_counted() {
+fn every_unsaved_copy_has_its_buttons_or_is_counted() {
     let widths = [200.0; 6];
     let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, [1004.0; 2]);
     assert_eq!(places, [(390.0, 0), (598.0, 0), (20.0, 1), (228.0, 1), (436.0, 1), (644.0, 1)]);
@@ -11,10 +11,7 @@ fn unsaved_copies_go_on_in_a_second_line_and_the_rest_is_counted() {
     let (places, hidden) = in_two_lines(&widths, 390.0, 20.0, [600.0, 400.0]);
     assert_eq!((places, hidden), (vec![(390.0, 0), (20.0, 1)], 4), "room for the count at the end of the second line");
     assert_eq!(in_two_lines(&[], 390.0, 20.0, [600.0; 2]), (vec![], 0));
-}
-
-#[test]
-fn copies_of_one_difficulty_say_how_old_they_are() {
+    // Two copies of one difficulty say how old they are.
     let copy = |difficulty: &str, created_ms: u64| RecoveryOffer {
         id: format!("copy-{created_ms}"),
         mapset: "Song".into(),

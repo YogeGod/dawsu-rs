@@ -68,22 +68,21 @@ fn a_folder_is_named_after_the_archive_and_a_clash_gives_2() {
     );
     assert_eq!(imported(import(&archive, &songs)), songs.join("Map Set (2)"), "never merged into an existing folder");
     assert_eq!(songs_entries(&songs), ["Map Set", "Map Set (2)"], "no staging folder left");
-}
 
-#[test]
-fn the_archive_s_own_name_is_cleaned() {
-    let s = Scratch::new("osz-archive-name");
-    let songs = s.path("Songs");
-    std::fs::create_dir(&songs).unwrap();
-    for (archive, folder) in [("Hello..osz", "Hello"), ("CON.osz", "Imported beatmap"), ("a_b.osz", "a_b")] {
-        let path = s.path(archive);
-        zip(&path, &[("map.osu", b"x")]);
-        assert_eq!(imported(import(&path, &songs)), songs.join(folder), "{archive}");
+    {
+        let s = Scratch::new("osz-archive-name");
+        let songs = s.path("Songs");
+        std::fs::create_dir(&songs).unwrap();
+        for (archive, folder) in [("Hello..osz", "Hello"), ("CON.osz", "Imported beatmap"), ("a_b.osz", "a_b")] {
+            let path = s.path(archive);
+            zip(&path, &[("map.osu", b"x")]);
+            assert_eq!(imported(import(&path, &songs)), songs.join(folder), "{archive}");
+        }
     }
 }
 
 #[test]
-fn unsafe_entry_names_are_refused_and_nothing_is_written() {
+fn an_unsafe_too_big_or_stopped_import_writes_nothing() {
     let s = Scratch::new("osz-unsafe");
     let songs = s.path("Songs");
     std::fs::create_dir(&songs).unwrap();
@@ -119,6 +118,22 @@ fn unsafe_entry_names_are_refused_and_nothing_is_written() {
     w.finish().unwrap();
     assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "a symlink entry");
     assert!(songs_entries(&songs).is_empty(), "the Songs folder is left empty");
+
+    {
+        let s = Scratch::new("osz-limits");
+        let songs = s.path("Songs");
+        std::fs::create_dir(&songs).unwrap();
+        let path = s.path("big.osz");
+        zip(&path, &[("a.wav", &[0u8; 600]), ("b.wav", &[1u8; 600])]);
+        let small = OszLimits { max_bytes: 1000, max_entries: 20000 };
+        assert!(matches!(import_osz(&path, &songs, small, &|| false, &mut |_, _| {}).unwrap(), OszImport::TooLarge));
+        let few = OszLimits { max_bytes: 1 << 30, max_entries: 1 };
+        assert!(matches!(import_osz(&path, &songs, few, &|| false, &mut |_, _| {}).unwrap(), OszImport::TooManyEntries));
+        assert!(matches!(import_osz(&path, &songs, OszLimits::default(), &|| true, &mut |_, _| {}).unwrap(), OszImport::Cancelled));
+        std::fs::write(s.path("not.osz"), b"not a zip").unwrap();
+        assert!(matches!(import(&s.path("not.osz"), &songs), OszImport::NotAnArchive(_)));
+        assert!(songs_entries(&songs).is_empty(), "nothing is left behind");
+    }
 }
 
 #[test]
@@ -152,24 +167,7 @@ fn legacy_question_mark_and_unflagged_utf8_entry_names_import_cleanly() {
 }
 
 #[test]
-fn the_limits_and_a_stop_leave_nothing_behind() {
-    let s = Scratch::new("osz-limits");
-    let songs = s.path("Songs");
-    std::fs::create_dir(&songs).unwrap();
-    let path = s.path("big.osz");
-    zip(&path, &[("a.wav", &[0u8; 600]), ("b.wav", &[1u8; 600])]);
-    let small = OszLimits { max_bytes: 1000, max_entries: 20000 };
-    assert!(matches!(import_osz(&path, &songs, small, &|| false, &mut |_, _| {}).unwrap(), OszImport::TooLarge));
-    let few = OszLimits { max_bytes: 1 << 30, max_entries: 1 };
-    assert!(matches!(import_osz(&path, &songs, few, &|| false, &mut |_, _| {}).unwrap(), OszImport::TooManyEntries));
-    assert!(matches!(import_osz(&path, &songs, OszLimits::default(), &|| true, &mut |_, _| {}).unwrap(), OszImport::Cancelled));
-    std::fs::write(s.path("not.osz"), b"not a zip").unwrap();
-    assert!(matches!(import(&s.path("not.osz"), &songs), OszImport::NotAnArchive(_)));
-    assert!(songs_entries(&songs).is_empty());
-}
-
-#[test]
-fn invariant_13_export_then_import_gives_the_same_names_and_bytes() {
+fn an_exported_osz_holds_every_file_and_a_stopped_export_keeps_the_old_one() {
     let s = Scratch::new("osz-round-trip");
     let target = s.path("pack.osz");
     let mut steps = Vec::new();
@@ -183,22 +181,21 @@ fn invariant_13_export_then_import_gives_the_same_names_and_bytes() {
     let again = s.path("again.osz");
     export_osz(&save_pack_dir(), &again, &|| false, &mut |_, _| {}).unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), std::fs::read(&again).unwrap(), "two exports give the same bytes");
-}
 
-#[test]
-fn invariant_14_a_failed_or_stopped_export_leaves_the_target_as_it_was() {
-    let s = Scratch::new("osz-export-fail");
-    let target = s.path("pack.osz");
-    std::fs::write(&target, b"the old archive").unwrap();
-    assert_eq!(export_osz(&save_pack_dir(), &target, &|| true, &mut |_, _| {}).unwrap(), OszExport::Cancelled);
-    assert_eq!(std::fs::read(&target).unwrap(), b"the old archive");
-    assert_eq!(songs_entries(s.dir()), ["pack.osz"], "no temporary file left");
+    {
+        let s = Scratch::new("osz-export-fail");
+        let target = s.path("pack.osz");
+        std::fs::write(&target, b"the old archive").unwrap();
+        assert_eq!(export_osz(&save_pack_dir(), &target, &|| true, &mut |_, _| {}).unwrap(), OszExport::Cancelled);
+        assert_eq!(std::fs::read(&target).unwrap(), b"the old archive");
+        assert_eq!(songs_entries(s.dir()), ["pack.osz"], "no temporary file left");
 
-    let folder = s.path("Set");
-    std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("map.osu"), b"x").unwrap();
-    assert_eq!(export_osz(&folder, &folder.join("Set.osz"), &|| false, &mut |_, _| {}).unwrap(), OszExport::TargetInsideFolder);
-    assert!(export_osz(&s.path("missing"), &s.path("m.osz"), &|| false, &mut |_, _| {}).is_err(), "a missing folder is an environment failure");
+        let folder = s.path("Set");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("map.osu"), b"x").unwrap();
+        assert_eq!(export_osz(&folder, &folder.join("Set.osz"), &|| false, &mut |_, _| {}).unwrap(), OszExport::TargetInsideFolder);
+        assert!(export_osz(&s.path("missing"), &s.path("m.osz"), &|| false, &mut |_, _| {}).is_err(), "a missing folder is an environment failure");
+    }
 }
 
 #[test]

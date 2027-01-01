@@ -7,17 +7,13 @@ fn own() -> OwnChanges {
 }
 
 #[test]
-fn a_record_reads_back_as_it_was_written() {
+fn a_record_reads_back_for_its_own_map_and_a_damaged_or_newer_one_counts_as_none() {
     let record = encode(WRITTEN, &own()).unwrap();
     let (file, changes) = decode(&record).unwrap();
     assert_eq!(file.to_bytes(), WRITTEN);
     assert_eq!(changes, own());
     assert_eq!(checked(&record).unwrap(), record);
-}
 
-#[test]
-fn a_damaged_or_newer_record_counts_as_none() {
-    let record = encode(WRITTEN, &own()).unwrap();
     for at in [record.len() - 5, 12] {
         let mut damaged = record.clone();
         damaged[at] ^= 1;
@@ -29,10 +25,7 @@ fn a_damaged_or_newer_record_counts_as_none() {
     assert!(decode(text.replacen("\"version\":1", "\"version\":2", 1).as_bytes()).is_none(), "newer");
     assert!(checked(text.replacen("\"version\":1", "\"version\":2", 1).as_bytes()).unwrap_err().contains("Unsupported version"));
     assert!(decode(text.replacen("[12,0,8]", "[12,0,128]", 1).as_bytes()).is_none(), "a part this version does not know");
-}
 
-#[test]
-fn records_belong_to_a_mapset_and_a_name_without_case() {
     let (data, a, b) = (Path::new("data"), Path::new("maps/a"), Path::new("maps/b"));
     let record = |mapset: &Path, name: &str| path(data, &mapset.join(name)).unwrap();
     assert_eq!(record(a, "X [Hard].osu"), record(a, "x [hard].OSU"));

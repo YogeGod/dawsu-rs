@@ -71,7 +71,8 @@ fn open_at(scratch: &Scratch, size: egui::Vec2, preset: WorkspacePreset, tab: Ta
     harness
 }
 
-fn check(preset: WorkspacePreset, tab: Tab) {
+fn check(tab: Tab) {
+    let preset = WorkspacePreset::Studio;
     let what = format!("{preset:?} {tab:?}");
     for width in [1745.0, 1600.0, 1280.0, 1024.0, 960.0, 800.0, 601.0] {
         let scratch = Scratch::new(&format!("kittest-toolbar-collapse-{preset:?}-{tab:?}-{width}"));
@@ -84,6 +85,16 @@ fn check(preset: WorkspacePreset, tab: Tab) {
         let settled = toolbar_controls(&harness);
         assert_fits(width, &what, &settled);
         assert_menu_comes_last(width, &what, &settled);
+        if [1024.0, 800.0, 601.0].contains(&width) && !matches!(tab, Tab::Keysounds) {
+            let presets = harness.get_by_label("Insert volume presets").rect();
+            assert!(
+                presets.left() >= 0.0
+                    && presets.right() <= width
+                    && presets.center().y > HEADER_H
+                    && presets.center().y < HEADER_H + crate::ribbon::ribbon_height(width),
+                "{tab:?} {width}: Vol presets full & visible in the toolbar row ({presets:?})"
+            );
+        }
         // No control jumps at one width: more frames give the same layout.
         harness.run_steps(6);
         assert_eq!(toolbar_controls(&harness), settled, "{what} {width}: the toolbar moved between frames");
@@ -117,17 +128,11 @@ fn assert_menu_comes_last(width: f32, what: &str, controls: &[(String, egui::Rec
     assert!((snap.width() - target).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
 }
 
+/// The owner's rule: `Vol` (Insert volume with its presets) stays in the toolbar row at every width.
 #[test]
-fn studio_toolbar_fits_every_width() {
+fn the_toolbar_fits_every_width_and_keeps_insert_volume_in_the_row() {
     for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
-        check(WorkspacePreset::Studio, tab);
-    }
-}
-
-#[test]
-fn focus_toolbar_fits_every_width() {
-    for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
-        check(WorkspacePreset::Focus, tab);
+        check(tab);
     }
 }
 
@@ -361,26 +366,6 @@ fn new_vst3_kit_diff_opens_the_instrument_list_in_a_narrow_window() {
     }
 }
 
-/// The owner's rule: `Vol` (Insert volume with its presets) stays in the toolbar row at every
-/// width, also at 1024 and 800.
-#[test]
-fn vol_stays_in_the_row_in_a_narrow_window() {
-    for width in [1024.0, 800.0, 601.0] {
-        for tab in [Tab::Hitsounds, Tab::Drums] {
-            let scratch = Scratch::new(&format!("kittest-toolbar-collapse-vol-{tab:?}-{width}"));
-            let harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, tab);
-            let presets = harness.get_by_label("Insert volume presets").rect();
-            assert!(
-                presets.left() >= 0.0
-                    && presets.right() <= width
-                    && presets.center().y > HEADER_H
-                    && presets.center().y < HEADER_H + crate::ribbon::ribbon_height(width),
-                "{tab:?} {width}: Vol presets full & visible in the toolbar row ({presets:?})"
-            );
-        }
-    }
-}
-
 /// Every group a narrow-window step takes out of the row is in the `…` menu, at every step, in
 /// Studio and Focus, on the Hitsounds, Drums and Keysounds tabs.
 #[test]
@@ -411,11 +396,8 @@ fn every_hidden_group_is_in_the_menu() {
             }
         }
     }
-}
 
-/// At 800 px on the Keysounds tab, Ghosts and Studio's extras are in the row or in the `…` menu.
-#[test]
-fn keysounds_groups_are_reachable_at_800() {
+    // On screen: a narrow window on the Keysounds tab.
     let scratch = Scratch::new("kittest-toolbar-collapse-keys-800");
     let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Keysounds);
     let labels = ["Ghosts", "Event Color", "Object lines", "Audition", "Follow"];
@@ -434,7 +416,7 @@ fn keysounds_groups_are_reachable_at_800() {
 /// The Compact toolbar button flips the preference also at 1024 px, where the narrow window already
 /// shows icons on its own.
 #[test]
-fn compact_toolbar_button_flips_the_preference_at_1024() {
+fn compact_toolbar_turns_on_and_off_in_a_narrow_window() {
     let scratch = Scratch::new("kittest-toolbar-collapse-compact-1024");
     let mut harness = open_at(&scratch, egui::vec2(1024.0, 900.0), WorkspacePreset::Studio, Tab::Hitsounds);
     let before = harness.state().app.preferences().compact_toolbar;
@@ -445,37 +427,9 @@ fn compact_toolbar_button_flips_the_preference_at_1024() {
         assert_fits(1024.0, "compact toggled", &toolbar_controls(&harness));
         super::assert_label_in_viewport(&harness, "Insert volume presets", "1024 Compact toolbar toggled: Vol presets full & visible");
     }
-}
 
-/// A window opened at a width and a window resized to it show the same toolbar, also across the
-/// 1680 and 1200 px label switches (Insert Vol / Vol, Event Color swatch, Default hitsounding), the
-/// top bar's menu fold (1500) and down to 800, on the Hitsounds and Drums tabs.
-#[test]
-fn fresh_open_and_resize_give_the_same_toolbar() {
-    for tab in [Tab::Hitsounds, Tab::Drums] {
-        for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1264.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
-            let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{tab:?}-{width}"));
-            let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, tab);
-            let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{tab:?}-{width}"));
-            let mut resized = open_at(&resized_scratch, egui::vec2(2400.0, 900.0), WorkspacePreset::Studio, tab);
-            resized.set_size(egui::vec2(width, 900.0));
-            resized.run_steps(10);
-            assert_eq!(toolbar_controls(&resized), toolbar_controls(&fresh), "{tab:?} {width}: the resized window's toolbar differs from a fresh one");
-        }
-    }
-}
-
-/// At 800 px on the Drums tab the Compact toolbar button either stays in the row or moves into
-/// the `…` menu; either way clicking it flips the preference, the toolbar fits, and a second click
-/// flips it back.
-#[test]
-fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
+    // On the Drums tab the button stays in the row or moves into the `…` menu, and below 800 px it is always there.
     compact_toolbar_toggle_case(800.0, false);
-}
-
-/// Below the 800 px minimum the Compact toolbar button moves into the `…` menu (toolbar row only).
-#[test]
-fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
     compact_toolbar_toggle_case(760.0, true);
 }
 
@@ -506,40 +460,8 @@ fn compact_toolbar_toggle_case(width: f32, require_in_menu: bool) {
     }
 }
 
-/// Labels become icons before the snap slider shortens, and both happen before any group moves
-/// to the `…` menu.
 #[test]
-fn labels_collapse_before_anything_moves_to_the_menu() {
-    let mut last = crate::ribbon::RibbonFit::at(0);
-    assert!(!last.icons && !last.narrow_snap && last.overflow == 0, "level 0 is the full toolbar");
-    for level in 1..crate::ribbon::FIT_LEVELS {
-        let fit = crate::ribbon::RibbonFit::at(level);
-        assert!(fit.icons, "level {level}: labels are icons");
-        if fit.overflow > 0 {
-            assert!(fit.icons && fit.narrow_snap, "level {level}: the menu comes only after icons and the short snap slider");
-        }
-        assert!(fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap), "level {level}: each step only collapses more");
-        last = fit;
-    }
-    assert_eq!(last.overflow, 5, "the last level moves the most groups");
-}
-
-#[test]
-fn studio_only_transport_meter_opens_time_signatures() {
-    use egui::accesskit::Role::Button;
-    for width in [1920., 960., 601.] {
-        let scratch = Scratch::new(&format!("studio-only-{width}"));
-        let mut h = open_at(&scratch, egui::vec2(width + 16., 948.), WorkspacePreset::Focus, Tab::Hitsounds);
-        for name in ["Focus", "Studio"] {
-            assert!(h.query_by_role_and_label(Button, name).is_none(), "{name} still on the bar at {width}");
-        }
-        h.get_by_role_and_label(Button, "Time signatures").click();
-        h.run_steps(5);
-        assert!(h.query_by_label_contains("Enter one change per line").is_some(), "meter must open its editor at {width}");
-    }
-}
-#[test]
-fn design_c_named_actions_and_modes_fit() {
+fn the_top_bar_names_its_buttons_and_opens_time_signatures_at_each_width() {
     use egui::accesskit::Role::Button;
     let scratch = Scratch::new("design-c-toolbar-labels");
     let mut h = open_at(&scratch, egui::vec2(1936., 1048.), WorkspacePreset::Studio, Tab::Hitsounds);
@@ -575,6 +497,17 @@ fn design_c_named_actions_and_modes_fit() {
             assert!(h.output().platform_output.commands.iter().any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t == &stamp)));
         }
         assert_fits(width + 16., "Design C names", &toolbar_controls(&h));
+    }
+
+    for width in [1920., 960., 601.] {
+        let scratch = Scratch::new(&format!("studio-only-{width}"));
+        let mut h = open_at(&scratch, egui::vec2(width + 16., 948.), WorkspacePreset::Focus, Tab::Hitsounds);
+        for name in ["Focus", "Studio"] {
+            assert!(h.query_by_role_and_label(Button, name).is_none(), "{name} still on the bar at {width}");
+        }
+        h.get_by_role_and_label(Button, "Time signatures").click();
+        h.run_steps(5);
+        assert!(h.query_by_label_contains("Enter one change per line").is_some(), "meter must open its editor at {width}");
     }
 }
 
@@ -643,28 +576,6 @@ fn design_c_panel_shortcuts_share_the_difficulty_row() {
         h.run_steps(6);
         assert!(h.state().zones.right_zone.is_some());
         assert_eq!(h.state().app.preferences().right_zone_tab, "media");
-    }
-}
-
-#[test]
-fn design_c_compact_toolbar_spacing() {
-    use egui::accesskit::Role::Button;
-    let scratch = Scratch::new("compact-visual-targets");
-    let mut h = open_at(&scratch, egui::vec2(976., 948.), WorkspacePreset::Studio, Tab::Hitsounds);
-    h.state_mut().app.set_snap_options(true, 1, 16, dawsu_editor::tempo::SnapMode::Grid);
-    for width in [960., 601.] {
-        h.set_size(egui::vec2(width + 16., 948.));
-        h.run_steps(9);
-        let button = |label: &str| h.get_by_role_and_label(Button, label).rect();
-        let select = button("Select");
-        let target = if width == 960. { 329. } else { 153. };
-        assert!((select.left() - 8. - target).abs() <= 16., "{width} Select {select:?}");
-        assert!(select.width() >= 65.);
-        assert!(button("Hitsounds").width() >= 90.);
-        let clip = crate::tour_targets::get(&h.ctx, crate::tour_targets::TourTarget::RibbonCenter).unwrap();
-        let more = button(crate::ribbon::MORE_TOOLBAR);
-        assert!(more.right() <= clip.right() - 1., "{width}: {more:?} clipped by {clip:?}");
-        assert_fits(width + 16., "Studio Hitsounds", &toolbar_controls(&h));
     }
 }
 

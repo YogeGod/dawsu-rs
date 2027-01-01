@@ -6,7 +6,7 @@ fn items_at(times: &[f64]) -> Vec<Item> {
 }
 
 #[test]
-fn items_stand_under_their_section() {
+fn the_list_of_differences_goes_by_section_and_steps_from_the_playhead() {
     let s = |start, end, kind| Section { start, end, kind };
     let sections = [s(0.0, 1000.0, SectionKind::Lead), s(1000.0, 2000.0, SectionKind::Kiai), s(2000.0, 3000.0, SectionKind::Bookmark)];
     let items = items_at(&[100.0, 999.0, 2000.0, 3500.0]);
@@ -18,10 +18,8 @@ fn items_stand_under_their_section() {
     );
     assert_eq!(lines(&items, &[]).len(), 4, "no sections: no headings");
     assert!(lines(&[], &sections).is_empty());
-}
 
-#[test]
-fn previous_and_next_go_from_the_playhead_and_round() {
+    // Previous and next.
     let items = items_at(&[1000.0, 2000.0, 3000.0]);
     assert_eq!(step(&items, None, 1500.0, true), Some(1));
     assert_eq!(step(&items, None, 1500.0, false), Some(0));

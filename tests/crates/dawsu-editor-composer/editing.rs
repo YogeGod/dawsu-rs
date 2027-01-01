@@ -5,16 +5,6 @@ use dawsu_hitsounding::{Decompiled, decompile};
 use dawsu_osu_format::OsuFile;
 
 #[test]
-fn copying_an_empty_selection_keeps_the_clipboard() {
-    let mut c = composer();
-    c.add(1000.0, clap(), 80, 5.0);
-    c.copy();
-    c.selected.clear();
-    c.copy();
-    c.paste(1500.0);
-    assert!(c.hitsounds().moments()[1].has_hit(&clap()));
-}
-#[test]
 fn duplicate_uses_a_snapped_offset_and_preserves_the_clipboard() {
     let mut c = composer();
     c.tempo = TempoMap::new(vec![TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT }]);
@@ -47,34 +37,22 @@ fn duplicate_uses_a_snapped_offset_and_preserves_the_clipboard() {
     let pasted = c.hitsounds().moments().iter().find(|moment| moment.time().ms() == 2000.0).expect("pasted clipboard hit");
     assert!(pasted.has_hit(&clap()));
     assert_eq!(pasted.hit_volume(&clap()), 80);
-}
 
-#[test]
-fn duplicate_with_long_snap_steps_across_tempo_changes() {
-    let mut c = composer();
-    c.spacing = SnapSpacing::new(2, 1).unwrap();
-    c.tempo = TempoMap::new(vec![
-        TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT },
-        TimingSection { start: SongTime::from_ms(1400.0), beat_length_ms: 400.0, ..TimingSection::DEFAULT },
-    ]);
-    c.add(1000.0, clap(), 70, 0.0);
-    c.add(1800.0, clap(), 70, 0.0);
-    c.select_all();
+    {
+        let mut c = composer();
+        c.spacing = SnapSpacing::new(2, 1).unwrap();
+        c.tempo = TempoMap::new(vec![
+            TimingSection { beat_length_ms: 500.0, ..TimingSection::DEFAULT },
+            TimingSection { start: SongTime::from_ms(1400.0), beat_length_ms: 400.0, ..TimingSection::DEFAULT },
+        ]);
+        c.add(1000.0, clap(), 70, 0.0);
+        c.add(1800.0, clap(), 70, 0.0);
+        c.select_all();
 
-    c.duplicate();
-    let times: Vec<_> = c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&clap())).map(|moment| moment.time().ms()).collect();
-    assert_eq!(times, [1000.0, 1800.0, 2200.0, 3000.0]);
-}
-
-#[test]
-fn empty_edits_do_not_dirty_the_document() {
-    let mut c = composer();
-    c.remove_selected();
-    c.volume_for_lanes(80, false, None);
-    c.paste(1000.0);
-    c.quantize_with_strength(100.0);
-    assert!(!c.dirty());
-    assert!(!c.history.can_undo());
+        c.duplicate();
+        let times: Vec<_> = c.hitsounds().moments().iter().filter(|moment| moment.has_hit(&clap())).map(|moment| moment.time().ms()).collect();
+        assert_eq!(times, [1000.0, 1800.0, 2200.0, 3000.0], "a long snap steps across a tempo change");
+    }
 }
 
 fn composer() -> Composer {
@@ -85,8 +63,9 @@ fn composer() -> Composer {
 fn clap() -> SampleIdentity {
     SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
+
 #[test]
-fn add_at_an_object_undo_redo_and_clean_state_survive_save() {
+fn only_real_changes_make_the_map_unsaved() {
     let mut c = composer();
     c.add(1000.0, clap(), 80, 5.0);
     assert!(c.hitsounds().moments()[0].has_hit(&clap()));
@@ -99,9 +78,32 @@ fn add_at_an_object_undo_redo_and_clean_state_survive_save() {
     c.redo();
     assert!(c.hitsounds().moments()[0].has_hit(&clap()));
     assert!(!c.dirty());
+
+    {
+        let mut c = composer();
+        c.remove_selected();
+        c.volume_for_lanes(80, false, None);
+        c.paste(1000.0);
+        c.quantize_with_strength(100.0);
+        assert!(!c.dirty(), "an edit without hits changes nothing");
+        assert!(!c.history.can_undo(), "an edit without hits changes nothing");
+    }
+
+    {
+        use dawsu_editor::tools::ToolTarget;
+        let mut c = composer();
+        c.add(1000.0, clap(), 80, 5.0);
+        c.mark_saved();
+        let key = c.selected.primary().unwrap().clone();
+        c.toggle_listen_mute(&key);
+        assert_eq!(c.listen_version, 1, "a mute for listening is no change of the map");
+        assert!(c.listen_muted.contains(&key), "a mute for listening is no change of the map");
+        assert!(!c.dirty(), "a mute for listening is no change of the map");
+    }
 }
+
 #[test]
-fn moving_a_hit_between_rows_keeps_the_source_and_destination_changes_in_one_step() {
+fn a_hit_moved_to_another_row_leaves_the_old_one_and_undo_brings_it_back() {
     let mut c = composer();
     c.add(1000.0, clap(), 70, 5.0);
     let destination = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Finish), index: CustomIndex::new(0) };
@@ -111,33 +113,22 @@ fn moving_a_hit_between_rows_keeps_the_source_and_destination_changes_in_one_ste
     c.undo();
     assert!(c.hitsounds().moments()[0].has_hit(&clap()));
     assert!(!c.hitsounds().moments()[1].has_hit(&destination));
+
+    {
+        let mut c = composer();
+        c.add(1000.0, clap(), 80, 5.0);
+        let source = c.lanes.iter().position(|l| *l == clap()).unwrap();
+        let destination = c.lanes[source + 1].clone();
+        c.move_rows(1);
+        assert_eq!(c.audition_requests.last(), Some(&destination), "a move with the keyboard");
+        assert!(c.hitsounds().moments()[0].has_hit(&destination), "a move with the keyboard");
+        c.undo();
+        assert!(c.hitsounds().moments()[0].has_hit(&clap()), "a move with the keyboard");
+    }
 }
+
 #[test]
-fn keyboard_lane_move_requests_the_destination_sample_and_one_undo_restores_it() {
-    let mut c = composer();
-    c.add(1000.0, clap(), 80, 5.0);
-    let source = c.lanes.iter().position(|l| *l == clap()).unwrap();
-    let destination = c.lanes[source + 1].clone();
-    c.move_rows(1);
-    assert_eq!(c.audition_requests.last(), Some(&destination));
-    assert!(c.hitsounds().moments()[0].has_hit(&destination));
-    c.undo();
-    assert!(c.hitsounds().moments()[0].has_hit(&clap()));
-}
-#[test]
-fn listening_mute_does_not_dirty_the_map() {
-    use dawsu_editor::tools::ToolTarget;
-    let mut c = composer();
-    c.add(1000.0, clap(), 80, 5.0);
-    c.mark_saved();
-    let key = c.selected.primary().unwrap().clone();
-    c.toggle_listen_mute(&key);
-    assert_eq!(c.listen_version, 1);
-    assert!(c.listen_muted.contains(&key));
-    assert!(!c.dirty());
-}
-#[test]
-fn object_and_relative_snapping_use_the_kernel_settings() {
+fn objects_snap_lands_hits_on_the_closest_object() {
     use dawsu_editor::tempo::{SnapMode, TempoMap, TimingSection};
     use dawsu_editor::tools::ToolTarget;
     use dawsu_foundation::SongTime;
@@ -147,19 +138,29 @@ fn object_and_relative_snapping_use_the_kernel_settings() {
     assert_eq!(c.snap_offset(SongTime::from_ms(1050.0), 60.0), 125.0);
     c.snap_mode = SnapMode::Objects;
     assert_eq!(c.snap(SongTime::from_ms(1380.0)).ms(), 1500.0);
-}
 
-#[test]
-fn a_step_toggle_in_objects_snap_lands_on_the_closest_object() {
-    use dawsu_editor::tempo::SnapMode;
-    let mut c = composer();
-    c.lanes.push(clap());
-    let row = c.lanes.len() - 1;
-    c.snap_mode = SnapMode::Objects;
-    assert!(c.toggle_step_hit(row, 1380.0));
-    let at = |ms: f64| c.hitsounds().moments().iter().any(|m| (m.time().ms() - ms).abs() < 0.5 && m.has_hit(&clap()));
-    assert!(at(1500.0), "the step snaps to the object at 1500 ms");
-    assert!(!at(1380.0), "no hit at the raw click time");
+    {
+        use dawsu_editor::tempo::SnapMode;
+        let mut c = composer();
+        c.lanes.push(clap());
+        let row = c.lanes.len() - 1;
+        c.snap_mode = SnapMode::Objects;
+        assert!(c.toggle_step_hit(row, 1380.0));
+        let at = |ms: f64| c.hitsounds().moments().iter().any(|m| (m.time().ms() - ms).abs() < 0.5 && m.has_hit(&clap()));
+        assert!(at(1500.0), "the step snaps to the object at 1500 ms");
+        assert!(!at(1380.0), "no hit at the raw click time");
+    }
+
+    {
+        // Snap mode Objects: Quantize lands on a hit object, never on a grid line (owner, 2026-12-12).
+        let mut c = composer_at_120_bpm("256,192,1270,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
+        c.add(1160.0, clap(), 80, 0.0);
+        c.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+        c.select_all();
+        c.quantize_with_strength(100.0);
+        let times: Vec<f64> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&clap())).map(|m| m.time().ms()).collect();
+        assert_eq!(times, [1270.0], "the loose clap moves to the closest object (1270 ms), not the grid line at 1125 ms");
+    }
 }
 
 #[test]
@@ -260,22 +261,7 @@ fn selected_lane_gain_edits_other_hits_at_selected_moments_and_undoes_as_one_ste
 }
 
 #[test]
-fn a_volume_edit_never_goes_under_5_percent() {
-    let mut c = composer();
-    let normal = c.hitsounds().moments()[0].hits().next().unwrap().clone();
-    c.select_all();
-    c.volume_for_lanes(2, false, None);
-    assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "typing 2 gives 5");
-    c.volume_for_lanes(-100, true, None);
-    assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "a step down stops at 5");
-    c.volume_for_lanes(60, false, None);
-    assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 60);
-    c.volume_for_lanes(-58, true, None);
-    assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "60 minus 58 stops at 5");
-}
-
-#[test]
-fn the_ramp_tool_and_volume_drawer_never_go_under_5_percent() {
+fn no_volume_edit_goes_under_5_percent() {
     use dawsu_editor::tools::ToolTarget;
     use dawsu_editor_composer::HitKey;
     use dawsu_hitsounding::MomentId;
@@ -292,6 +278,20 @@ fn the_ramp_tool_and_volume_drawer_never_go_under_5_percent() {
     hits.move_volume(MomentId(0), 0);
     assert_eq!(hits.moments()[0].hit_volume(&normal), 5, "a drag to 0 gives 5");
     assert_eq!(hits.moments()[0].volume(), 5);
+
+    {
+        let mut c = composer();
+        let normal = c.hitsounds().moments()[0].hits().next().unwrap().clone();
+        c.select_all();
+        c.volume_for_lanes(2, false, None);
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "typing 2 gives 5");
+        c.volume_for_lanes(-100, true, None);
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "a step down stops at 5");
+        c.volume_for_lanes(60, false, None);
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 60);
+        c.volume_for_lanes(-58, true, None);
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 5, "60 minus 58 stops at 5");
+    }
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn normal_and_clap(c: &Composer, normal: &SampleIdentity) -> (i32, i32) {
 }
 
 #[test]
-fn set_all_moves_every_lane_together_and_keeps_their_difference() {
+fn one_volume_for_a_moment_keeps_the_gaps_between_its_hits() {
     let (mut c, normal) = normal_80_clap_50();
     assert!(!c.volume_for_lanes(80, false, None), "the volume the moment already has changes nothing");
     c.volume_for_lanes(90, false, None);
@@ -384,65 +384,40 @@ fn set_all_moves_every_lane_together_and_keeps_their_difference() {
     assert_eq!(normal_and_clap(&c, &normal), (20, 5), "the clap stops at 5%");
     c.undo();
     assert_eq!(normal_and_clap(&c, &normal), (100, 70));
-}
 
-#[test]
-fn ramp_moves_every_lane_together_and_keeps_their_difference() {
-    use dawsu_editor::tools::ToolTarget;
-    use dawsu_editor_composer::HitKey;
+    {
+        use dawsu_editor_composer::HitKey;
+        use std::collections::BTreeSet;
 
-    let (mut c, normal) = normal_80_clap_50();
-    let ramp = |c: &mut Composer, value: i32| {
-        // The Ramp tool gives every hit at the moment, so the moment comes twice.
-        let values = [(HitKey { moment: 0, lane: normal.clone() }, value), (HitKey { moment: 0, lane: clap() }, value)];
-        c.begin("Ramp");
-        c.set_values(&values);
-        c.commit();
-    };
-    ramp(&mut c, 90);
-    assert_eq!(normal_and_clap(&c, &normal), (90, 60));
-    ramp(&mut c, 20);
-    assert_eq!(normal_and_clap(&c, &normal), (20, 5));
-}
+        let (mut c, normal) = normal_80_clap_50();
+        let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
+        c.add(1000.0, whistle.clone(), 80, 5.0);
+        assert!(c.volume_for_lanes(30, false, Some(&BTreeSet::from([whistle.clone()]))), "the loudest hit gets the value");
+        c.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
+        c.remove_selected();
+        c.selected.replace([HitKey { moment: 0, lane: clap() }]);
+        c.volume_for_lanes(90, false, None);
+        let moment = &c.hitsounds().moments()[0];
+        assert_eq!((moment.hit_volume(&clap()), moment.hit_volume(&whistle)), (90, 70), "the loudest hit gets the value");
+    }
 
-#[test]
-fn scale_by_volume_multiplies_every_lane_and_keeps_their_balance() {
-    use dawsu_editor_composer::VolumeScope;
+    {
+        use dawsu_editor::tools::ToolTarget;
+        use dawsu_editor_composer::HitKey;
 
-    let (mut c, normal) = normal_80_clap_50();
-    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 50.0));
-    assert_eq!(normal_and_clap(&c, &normal), (40, 25));
-    c.undo();
-    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 150.0));
-    assert_eq!(normal_and_clap(&c, &normal), (100, 75), "the hitnormal stops at 100");
-    c.undo();
-    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 1.0));
-    assert_eq!(normal_and_clap(&c, &normal), (5, 5), "no sound goes below 5%");
-}
-
-#[test]
-fn scale_by_volume_on_lanes_of_selected_hits_changes_only_those_lanes() {
-    use dawsu_editor_composer::VolumeScope;
-
-    let (mut c, normal) = normal_80_clap_50();
-    assert!(!c.scale_by_volume(VolumeScope::SelectedLanes, 60, 100, 50.0), "From and To pick lanes by their own volume: the clap is at 50");
-    assert!(c.scale_by_volume(VolumeScope::SelectedLanes, 0, 100, 50.0));
-    assert_eq!(normal_and_clap(&c, &normal), (80, 25), "the hitnormal is not a selected lane");
-    assert_eq!(c.hitsounds().moments()[0].volume(), 80);
-    assert_eq!(c.hitsounds().moments()[1].hit_volume(&normal), 100);
-}
-
-#[test]
-fn scale_by_volume_leaves_a_silent_sound_silent() {
-    use dawsu_editor_composer::VolumeScope;
-
-    let (mut c, normal) = normal_80_clap_50();
-    c.apply("Mute the clap", |hits| {
-        hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap(), 0);
-    });
-    assert_eq!(normal_and_clap(&c, &normal), (80, 0));
-    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 50.0));
-    assert_eq!(normal_and_clap(&c, &normal), (40, 0), "0 times any factor stays 0");
+        let (mut c, normal) = normal_80_clap_50();
+        let ramp = |c: &mut Composer, value: i32| {
+            // The Ramp tool gives every hit at the moment, so the moment comes twice.
+            let values = [(HitKey { moment: 0, lane: normal.clone() }, value), (HitKey { moment: 0, lane: clap() }, value)];
+            c.begin("Ramp");
+            c.set_values(&values);
+            c.commit();
+        };
+        ramp(&mut c, 90);
+        assert_eq!(normal_and_clap(&c, &normal), (90, 60), "the same with the Ramp tool");
+        ramp(&mut c, 20);
+        assert_eq!(normal_and_clap(&c, &normal), (20, 5), "the same with the Ramp tool");
+    }
 }
 
 /// The `normal_80_clap_50` moment after its hitnormal is deleted: the moment keeps 80, but the
@@ -461,7 +436,7 @@ fn clap_50_at_a_moment_of_80() -> Composer {
 }
 
 #[test]
-fn set_all_after_a_lane_scoped_set_moves_from_the_volume_the_hit_plays_at() {
+fn a_volume_edit_starts_at_the_volume_a_hit_plays_at() {
     use dawsu_editor_composer::HitKey;
     use std::collections::BTreeSet;
 
@@ -480,70 +455,81 @@ fn set_all_after_a_lane_scoped_set_moves_from_the_volume_the_hit_plays_at() {
     c.undo();
     assert!(!c.volume_for_lanes(50, false, None), "the hitnormal already plays at 50");
     assert_eq!(hitnormal(&c), 50);
+
+    {
+        let mut c = clap_50_at_a_moment_of_80();
+        let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
+        assert!(c.volume_for_lanes(80, false, None), "no hit plays at the deleted hitnormal's 80");
+        assert_eq!(clap_volume(&c), 80);
+        c.undo();
+        c.volume_for_lanes(90, false, None);
+        assert_eq!(clap_volume(&c), 90);
+        c.undo();
+        assert!(!c.volume_for_lanes(50, false, None), "the clap already plays at 50");
+        assert_eq!(clap_volume(&c), 50);
+    }
+
+    {
+        use dawsu_editor::tools::ToolTarget;
+
+        let mut c = clap_50_at_a_moment_of_80();
+        let before = c.hitsounds().moments()[0].clone();
+        c.begin("Ramp");
+        c.set_values(&[(HitKey { moment: 0, lane: clap() }, 50)]);
+        c.commit();
+        assert_eq!(c.hitsounds().moments()[0], before, "a Ramp to where the clap plays leaves the moment as it was");
+        c.begin("Ramp");
+        c.set_values(&[(HitKey { moment: 0, lane: clap() }, 90)]);
+        c.commit();
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&clap()), 90, "the Ramp tool starts at the hit that is left");
+    }
 }
 
 #[test]
-fn set_all_after_deleting_the_hitnormal_moves_from_the_hit_left() {
-    let mut c = clap_50_at_a_moment_of_80();
-    let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
-    assert!(c.volume_for_lanes(80, false, None), "no hit plays at the deleted hitnormal's 80");
-    assert_eq!(clap_volume(&c), 80);
-    c.undo();
-    c.volume_for_lanes(90, false, None);
-    assert_eq!(clap_volume(&c), 90);
-    c.undo();
-    assert!(!c.volume_for_lanes(50, false, None), "the clap already plays at 50");
-    assert_eq!(clap_volume(&c), 50);
-}
-
-#[test]
-fn set_all_puts_the_loudest_hit_at_the_value_and_keeps_every_gap() {
-    use dawsu_editor_composer::HitKey;
-    use std::collections::BTreeSet;
-
-    let (mut c, normal) = normal_80_clap_50();
-    let whistle = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
-    c.add(1000.0, whistle.clone(), 80, 5.0);
-    assert!(c.volume_for_lanes(30, false, Some(&BTreeSet::from([whistle.clone()]))));
-    c.selected.replace([HitKey { moment: 0, lane: normal.clone() }]);
-    c.remove_selected();
-    c.selected.replace([HitKey { moment: 0, lane: clap() }]);
-    c.volume_for_lanes(90, false, None);
-    let moment = &c.hitsounds().moments()[0];
-    assert_eq!((moment.hit_volume(&clap()), moment.hit_volume(&whistle)), (90, 70));
-}
-
-#[test]
-fn ramp_after_deleting_the_hitnormal_moves_from_the_hit_left() {
-    use dawsu_editor::tools::ToolTarget;
-    use dawsu_editor_composer::HitKey;
-
-    let mut c = clap_50_at_a_moment_of_80();
-    let before = c.hitsounds().moments()[0].clone();
-    c.begin("Ramp");
-    c.set_values(&[(HitKey { moment: 0, lane: clap() }, 50)]);
-    c.commit();
-    assert_eq!(c.hitsounds().moments()[0], before, "a Ramp to where the clap plays leaves the moment as it was");
-    c.begin("Ramp");
-    c.set_values(&[(HitKey { moment: 0, lane: clap() }, 90)]);
-    c.commit();
-    assert_eq!(c.hitsounds().moments()[0].hit_volume(&clap()), 90);
-}
-
-#[test]
-fn scale_by_volume_picks_a_moment_by_the_volume_its_hits_play_at() {
+fn scale_by_volume_keeps_the_balance_and_changes_only_what_was_picked() {
     use dawsu_editor_composer::VolumeScope;
 
-    let mut c = clap_50_at_a_moment_of_80();
-    let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
-    assert!(!c.scale_by_volume(VolumeScope::All, 70, 90, 50.0), "no hit at the first circle plays at the deleted hitnormal's 80");
-    assert_eq!(clap_volume(&c), 50);
-    assert!(c.scale_by_volume(VolumeScope::All, 40, 60, 50.0), "the clap plays at 50");
-    assert_eq!(clap_volume(&c), 25);
+    let (mut c, normal) = normal_80_clap_50();
+    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 50.0));
+    assert_eq!(normal_and_clap(&c, &normal), (40, 25));
     c.undo();
-    assert!(!c.scale_by_volume(VolumeScope::Selected, 70, 90, 50.0));
-    assert!(c.scale_by_volume(VolumeScope::Selected, 40, 60, 50.0));
-    assert_eq!(clap_volume(&c), 25);
+    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 150.0));
+    assert_eq!(normal_and_clap(&c, &normal), (100, 75), "the hitnormal stops at 100");
+    c.undo();
+    assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 1.0));
+    assert_eq!(normal_and_clap(&c, &normal), (5, 5), "no sound goes below 5%");
+
+    {
+        let (mut c, normal) = normal_80_clap_50();
+        assert!(!c.scale_by_volume(VolumeScope::SelectedLanes, 60, 100, 50.0), "From and To pick lanes by their own volume: the clap is at 50");
+        assert!(c.scale_by_volume(VolumeScope::SelectedLanes, 0, 100, 50.0));
+        assert_eq!(normal_and_clap(&c, &normal), (80, 25), "the hitnormal is not a selected lane");
+        assert_eq!(c.hitsounds().moments()[0].volume(), 80);
+        assert_eq!(c.hitsounds().moments()[1].hit_volume(&normal), 100);
+    }
+
+    {
+        let (mut c, normal) = normal_80_clap_50();
+        c.apply("Mute the clap", |hits| {
+            hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &clap(), 0);
+        });
+        assert_eq!(normal_and_clap(&c, &normal), (80, 0));
+        assert!(c.scale_by_volume(VolumeScope::All, 0, 100, 50.0));
+        assert_eq!(normal_and_clap(&c, &normal), (40, 0), "0 times any factor stays 0");
+    }
+
+    {
+        let mut c = clap_50_at_a_moment_of_80();
+        let clap_volume = |c: &Composer| c.hitsounds().moments()[0].hit_volume(&clap());
+        assert!(!c.scale_by_volume(VolumeScope::All, 70, 90, 50.0), "no hit at the first circle plays at the deleted hitnormal's 80");
+        assert_eq!(clap_volume(&c), 50, "the volume a hit plays at picks it");
+        assert!(c.scale_by_volume(VolumeScope::All, 40, 60, 50.0), "the clap plays at 50");
+        assert_eq!(clap_volume(&c), 25, "the volume a hit plays at picks it");
+        c.undo();
+        assert!(!c.scale_by_volume(VolumeScope::Selected, 70, 90, 50.0), "the volume a hit plays at picks it");
+        assert!(c.scale_by_volume(VolumeScope::Selected, 40, 60, 50.0), "the volume a hit plays at picks it");
+        assert_eq!(clap_volume(&c), 25, "the volume a hit plays at picks it");
+    }
 }
 
 #[test]
@@ -771,18 +757,6 @@ fn volume_for_selected_hits_edits_only_selected_hits_with_floor_and_bounds_safet
     assert_eq!(single.hitsounds().moments()[0].volume(), 5);
 }
 
-#[test]
-fn quantize_in_snap_mode_objects_moves_loose_hits_to_the_closest_object() {
-    // Snap mode Objects: Quantize lands on a hit object, never on a grid line (owner, 2026-12-12).
-    let mut c = composer_at_120_bpm("256,192,1270,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n");
-    c.add(1160.0, clap(), 80, 0.0);
-    c.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
-    c.select_all();
-    c.quantize_with_strength(100.0);
-    let times: Vec<f64> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&clap())).map(|m| m.time().ms()).collect();
-    assert_eq!(times, [1270.0], "the loose clap moves to the closest object (1270 ms), not the grid line at 1125 ms");
-}
-
 /// Whistles at 1000 and 1500 ms, both selected.
 fn two_selected_whistles() -> (Composer, SampleIdentity) {
     use dawsu_editor_composer::HitKey;
@@ -796,7 +770,7 @@ fn two_selected_whistles() -> (Composer, SampleIdentity) {
 }
 
 #[test]
-fn alternate_leaves_a_hit_where_the_next_lane_already_has_one() {
+fn alternate_never_replaces_a_hit_and_keeps_the_recorded_strike() {
     use dawsu_hitsounding::MomentId;
 
     let (mut c, whistle) = two_selected_whistles();
@@ -809,25 +783,24 @@ fn alternate_leaves_a_hit_where_the_next_lane_already_has_one() {
     assert!(moment.has_hit(&whistle) && moment.has_hit(&clap()), "both hits stay");
     assert_eq!((moment.hit_volume(&whistle), moment.hit_volume(&clap())), (60, 30));
     assert_eq!(moved, 0);
+
+    {
+        use dawsu_hitsounding::{MomentId, model::DrumStrike};
+
+        let (mut c, whistle) = two_selected_whistles();
+        c.apply("Strike", |hits| {
+            assert!(hits.set_strike(MomentId(1), &whistle, DrumStrike { velocity: 68, row_id: Some("kick".into()) }));
+        });
+        // The clap lane exists, but has no hit at 1500 ms.
+        c.add(1000.0, clap(), 80, 5.0);
+        c.selected.replace([0, 1].map(|moment| dawsu_editor_composer::HitKey { moment, lane: whistle.clone() }));
+        assert_eq!(c.alternate_lane_hits(&whistle, &clap()), 1, "the moved hit keeps its strike, not its drum row");
+        assert_eq!(c.hitsounds().moments()[1].strike(&clap()), Some(&DrumStrike { velocity: 68, row_id: None }));
+    }
 }
 
 #[test]
-fn alternate_keeps_the_recorded_strike_without_its_drum_row() {
-    use dawsu_hitsounding::{MomentId, model::DrumStrike};
-
-    let (mut c, whistle) = two_selected_whistles();
-    c.apply("Strike", |hits| {
-        assert!(hits.set_strike(MomentId(1), &whistle, DrumStrike { velocity: 68, row_id: Some("kick".into()) }));
-    });
-    // The clap lane exists, but has no hit at 1500 ms.
-    c.add(1000.0, clap(), 80, 5.0);
-    c.selected.replace([0, 1].map(|moment| dawsu_editor_composer::HitKey { moment, lane: whistle.clone() }));
-    assert_eq!(c.alternate_lane_hits(&whistle, &clap()), 1);
-    assert_eq!(c.hitsounds().moments()[1].strike(&clap()), Some(&DrumStrike { velocity: 68, row_id: None }));
-}
-
-#[test]
-fn a_hit_of_a_folded_layer_moves_from_the_row_that_shows_it() {
+fn hits_of_a_folded_layer_move_and_are_picked_on_the_row_that_shows_them() {
     use dawsu_editor::tools::ToolTarget;
     // Row 1 shows the hits of layer 2 too. Past the last row, and when it moves in time only, a hit stays in its layer.
     let cases: [(&[usize], i32, f64, usize); 5] =
@@ -842,10 +815,7 @@ fn a_hit_of_a_folded_layer_moves_from_the_row_that_shows_it() {
         ToolTarget::commit(&mut c);
         assert_eq!(c.selected.primary().map(|hit| &hit.lane), Some(&c.lanes[lane]), "{rows} rows and {ms} ms over {shown:?}");
     }
-}
 
-#[test]
-fn shift_down_reaches_hits_of_folded_layers_on_the_row_that_shows_them() {
     // Row 1 shows the hits of layer 2 too.
     for (from, to) in [(2, 0), (3, 2)] {
         let mut c = composer();

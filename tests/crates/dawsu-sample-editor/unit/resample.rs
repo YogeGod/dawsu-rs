@@ -8,34 +8,22 @@ fn opened(frame: &[f32]) -> [f32; 2] {
 }
 
 #[test]
-fn the_centre_of_a_5_1_sound_is_as_loud_on_both_sides() {
+fn a_surround_sound_keeps_its_sides_and_leaves_out_the_bass() {
     let [left, right] = opened(&[0.0, 0.0, 0.8, 0.0, 0.0, 0.0]);
-    assert!(left > 0.1);
-    assert_eq!(left, right);
-}
-
-#[test]
-fn the_front_of_a_5_1_sound_is_as_loud_on_both_sides() {
+    assert!(left > 0.1, "centre: {left}");
+    assert_eq!(left, right, "centre");
     let [left, right] = opened(&[0.8, 0.8, 0.0, 0.0, 0.0, 0.0]);
-    assert!(left > 0.1);
-    assert_eq!(left, right);
-}
+    assert!(left > 0.1, "front: {left}");
+    assert_eq!(left, right, "front");
+    assert_eq!(opened(&[0.0, 0.0, 0.0, 0.8, 0.0, 0.0]), [0.0, 0.0], "the bass is left out");
 
-#[test]
-fn the_bass_channel_of_a_5_1_sound_is_left_out() {
-    assert_eq!(opened(&[0.0, 0.0, 0.0, 0.8, 0.0, 0.0]), [0.0, 0.0]);
-}
-
-#[test]
-fn the_back_of_a_four_channel_sound_stays_on_its_side() {
+    // Four channels.
     let [left, right] = opened(&[0.0, 0.0, 0.0, 0.8]);
     assert!(left == 0.0 && right > 0.1, "back right: {left} and {right}");
     let [left, right] = opened(&[0.0, 0.0, 0.8, 0.0]);
     assert!(left > 0.1 && right == 0.0, "back left: {left} and {right}");
-}
 
-#[test]
-fn a_6_1_sound_keeps_its_sides() {
+    // 6.1.
     let [left, right] = opened(&[0.0, 0.0, 0.0, 0.0, 0.8, 0.0, 0.0]);
     assert!(left > 0.05 && left == right, "back centre: {left} and {right}");
     let [left, right] = opened(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.8, 0.0]);

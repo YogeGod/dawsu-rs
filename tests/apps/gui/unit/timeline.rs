@@ -19,23 +19,6 @@ fn shown(app: &Application) -> Vec<String> {
     lanes_with(&scene, &crate::popovers::LaneOptions::default()).rows.iter().map(|r| r.colour_key.clone()).collect()
 }
 
-/// Tauri `savedLaneRows`: a saved lane order (lane moves) orders the shown rows; without one
-/// the rows keep the scene's order.
-#[test]
-fn a_saved_lane_order_orders_the_shown_lanes() {
-    // Hitnormal and whistle at 1000 ms, a clap at 2000 ms.
-    let (_scratch, mut app) = opened("native-lane-order", "256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n");
-    let before = shown(&app);
-    assert!(before.len() >= 3, "{before:?}");
-    let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
-    layout.lane_order = vec![before[2].clone(), before[0].clone()];
-    app.set_lane_layout(layout).unwrap();
-    let after = shown(&app);
-    let mut want = vec![before[2].clone(), before[0].clone()];
-    want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
-    assert_eq!(after, want);
-}
-
 /// Build 3 findings 73, 40: in default hitsound mode, a lane with hits that is not a skin lane
 /// shows under the "Other lanes in this map" divider, even with its folder folded.
 #[test]
@@ -93,6 +76,31 @@ fn a_saved_lane_order_keeps_numbered_layers_under_their_main_lane() {
     assert_eq!(after.first().map(String::as_str), Some("Skin|normal-hitclap"));
     assert_eq!(after.get(1).map(String::as_str), Some("Standard|normal-hitclap2.wav"));
     assert_eq!(after.get(2).map(String::as_str), Some("Skin|normal-hitnormal"));
+    // The lanes that the order does not name come after it.
+    {
+        // Hitnormal and whistle at 1000 ms, a clap at 2000 ms.
+        let (_scratch, mut app) = opened("native-lane-order", "256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n");
+        let before = shown(&app);
+        assert!(before.len() >= 3, "{before:?}");
+        let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.lane_order = vec![before[2].clone(), before[0].clone()];
+        app.set_lane_layout(layout).unwrap();
+        let after = shown(&app);
+        let mut want = vec![before[2].clone(), before[0].clone()];
+        want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
+        assert_eq!(after, want);
+    }
+    // `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
+    let mains = family_mains(&[
+        (Some("clap"), Some(0)),
+        (Some("clap"), Some(2)),
+        (Some("clap"), Some(1)),
+        (None, Some(1)),
+        (Some("finish"), Some(0)),
+        (Some("finish"), Some(0)),
+        (Some("whistle"), Some(3)),
+    ]);
+    assert_eq!(mains, vec![("clap".to_string(), 2), ("finish".to_string(), 4)]);
 }
 
 /// Gap 1b: a Select right-drag sweeps multiple hits, and Undo restores them.
@@ -273,15 +281,13 @@ fn bookmark_pin_click_seeks() {
     assert!(!view.ruler_scrubbing, "a pin press does not start a ruler scrub");
     app.seek_timeline(seeks[0]);
     assert_eq!(app.position_ms(), 1037.0);
-}
-
-/// FIX-08: a map without bookmarks draws no pins.
-#[test]
-fn no_bookmarks_draws_no_pins() {
-    let (_scratch, app) = opened("native-bookmark-none", "256,192,1000,1,0,0:0:0:0:\n");
-    let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
-    let (_, pins) = pins_frame(&app, &mut view, &egui::Context::default(), Vec::new());
-    assert!(pins.is_empty());
+    // A map without bookmarks draws no pins.
+    {
+        let (_scratch, app) = opened("native-bookmark-none", "256,192,1000,1,0,0:0:0:0:\n");
+        let mut view = View { start_ms: 0.0, ms_per_px: 5.0, ..View::default() };
+        let (_, pins) = pins_frame(&app, &mut view, &egui::Context::default(), Vec::new());
+        assert!(pins.is_empty());
+    }
 }
 
 /// Horizontal zoom leaves the diamond at its lane size, still clipped out of the header.
@@ -330,36 +336,23 @@ fn grid_presses_land_on_the_nearest_hit_within_the_diamond_and_padding() {
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Move, Erase, false), 1000.0);
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Up, Select, true), 1020.0);
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], reach, Down, Select, true), 1020.0, "no lane, no snap");
+
+    // A hit in a short lane is smaller, so a press reaches less far there: its radius and 2 px.
+    for (height, radius) in [(16., 6.), (20., 8.), (21., 8.), (22., 9.), (23., 9.), (24., 10.), (40., 10.), (65., 10.)] {
+        for zoom in [0.1, 1., 5., 50.] {
+            let reach = crate::timeline_paint::hit_reach_ms(height, zoom);
+            assert_eq!(reach, (radius + 2.) * zoom, "a lane of {height} px at {zoom} ms per px");
+            assert_eq!(grid_hit_ms(&lanes, 1000. + reach * 0.9, &scope, reach, Down, Erase, false), 1000.);
+            let beside = 1000. + reach * 1.1;
+            assert_eq!(grid_hit_ms(&lanes, beside, &scope, reach, Down, Erase, false), beside);
+        }
+    }
 }
 
-/// `familyMains`: lane 1 is the main lane, else the first lane 0; no family, no main.
-#[test]
-fn a_family_s_main_lane_is_its_lane_1_else_its_first_lane_0() {
-    let mains = family_mains(&[
-        (Some("clap"), Some(0)),
-        (Some("clap"), Some(2)),
-        (Some("clap"), Some(1)),
-        (None, Some(1)),
-        (Some("finish"), Some(0)),
-        (Some("finish"), Some(0)),
-        (Some("whistle"), Some(3)),
-    ]);
-    assert_eq!(mains, vec![("clap".to_string(), 2), ("finish".to_string(), 4)]);
-}
-
-/// Tauri's drum-vst3 test: a routed lane shows the tag lit, a bypassed one dim, any other none
-/// (no note, or no instrument loaded).
-#[test]
-fn the_vst_tag_is_lit_when_routed_dim_when_bypassed() {
-    assert_eq!(vst_tag(Some(true), Some(false)), Some(true));
-    assert_eq!(vst_tag(Some(false), Some(true)), Some(false));
-    assert_eq!(vst_tag(Some(false), Some(false)), None);
-    assert_eq!(vst_tag(None, None), None);
-}
 use dawsu_test_support::Scratch;
 
 #[test]
-fn a_time_and_its_x_round_trip_and_zoom_keeps_the_time_under_the_pointer() {
+fn zooming_and_panning_keep_the_song_in_sight() {
     let mut view = View { start_ms: 1000.0, ms_per_px: 4.0, ..View::default() };
     assert_eq!(view.x_of(1400.0), 100.0);
     assert_eq!(view.ms_of(100.0), 1400.0);
@@ -376,24 +369,23 @@ fn a_time_and_its_x_round_trip_and_zoom_keeps_the_time_under_the_pointer() {
     assert_eq!(view.ms_per_px, cap, "zoom out reaches the song-end cap");
     view.zoom_at(0.0, 0.99, cap);
     assert!(view.ms_per_px > 1000.0, "a small step from the fit stays near it, at {}", view.ms_per_px);
+    // Panning stops at the lead-in and at the song end.
+    {
+        let mut view = View { start_ms: 80_000.0, ms_per_px: 10.0, ..View::default() };
+        view.clamp_start(60_000.0, 1000.0);
+        assert_eq!(view.start_ms, 50_000.0, "the song end sits at the right edge");
+        view.start_ms = -5000.0;
+        view.clamp_start(60_000.0, 1000.0);
+        assert_eq!(view.start_ms, MIN_START_MS, "the lead-in is the left limit");
+        // A view wider than the song keeps its start and never panics.
+        view.start_ms = 0.0;
+        view.clamp_start(5000.0, 1000.0);
+        assert_eq!(view.start_ms, 0.0);
+    }
 }
 
 #[test]
-fn panning_stops_at_the_lead_in_and_at_the_song_end() {
-    let mut view = View { start_ms: 80_000.0, ms_per_px: 10.0, ..View::default() };
-    view.clamp_start(60_000.0, 1000.0);
-    assert_eq!(view.start_ms, 50_000.0, "the song end sits at the right edge");
-    view.start_ms = -5000.0;
-    view.clamp_start(60_000.0, 1000.0);
-    assert_eq!(view.start_ms, MIN_START_MS, "the lead-in is the left limit");
-    // A view wider than the song keeps its start and never panics.
-    view.start_ms = 0.0;
-    view.clamp_start(5000.0, 1000.0);
-    assert_eq!(view.start_ms, 0.0);
-}
-
-#[test]
-fn rows_list_the_lanes_with_hits_and_their_times() {
+fn the_lanes_show_their_hits_their_file_and_their_vst_tag() {
     let (scratch, app) = open_test_map("native-rows");
     assert!(lanes(&Application::with_data_root(scratch.path("other"))).rows.is_empty(), "no map open: no rows");
     let Lanes { rows, header, .. } = lanes(&app);
@@ -403,21 +395,33 @@ fn rows_list_the_lanes_with_hits_and_their_times() {
     assert_eq!(rows[0].hits_ms, [1000.0, 1500.0]);
     assert_eq!(rows[1].hits_ms, [1000.0]);
     assert_eq!(header, [HeaderRow::Folder { group: "normal".into(), count: 2 }, HeaderRow::Lane(0), HeaderRow::Lane(1)]);
-}
-
-#[test]
-fn lane_rows_populate_sample_caption() {
-    let scratch = Scratch::new("native-lane-caption-icons");
-    let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
-    std::fs::write(scratch.path("soft-hitclap.wav"), tone).unwrap();
-    let map = scratch.path("Artist - Song (Me) [Hard].osu");
-    std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n").unwrap();
-    let mut app = Application::with_data_root(scratch.path("data"));
-    open_without_window(&mut app, map);
-    let rows = lanes(&app).rows;
-    let clap = rows.iter().find(|r| r.name == "Clap").expect("Clap lane present");
-    assert_eq!(clap.icon, LaneIcon::Clap);
-    assert_eq!(clap.caption.as_deref(), Some("soft-hitclap.wav"));
+    // The song row has the objects, the Overview every moment.
+    {
+        let (_scratch, app) = open_test_map("native-song");
+        let song = song(&app);
+        assert_eq!(song.objects, [("circle", 1000.0), ("circle", 1500.0)]);
+        assert_eq!(song.moments, [(1000.0, 100), (1500.0, 100)]);
+        assert!(song.duration_ms >= 1500.0);
+    }
+    // A lane with its own sample names the file.
+    {
+        let scratch = Scratch::new("native-lane-caption-icons");
+        let tone = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+        std::fs::write(scratch.path("soft-hitclap.wav"), tone).unwrap();
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(&map, "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n[TimingPoints]\n0,500,4,2,1,100,1,0\n\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n").unwrap();
+        let mut app = Application::with_data_root(scratch.path("data"));
+        open_without_window(&mut app, map);
+        let rows = lanes(&app).rows;
+        let clap = rows.iter().find(|r| r.name == "Clap").expect("Clap lane present");
+        assert_eq!(clap.icon, LaneIcon::Clap);
+        assert_eq!(clap.caption.as_deref(), Some("soft-hitclap.wav"));
+    }
+    // The VST tag is lit when routed and dim when bypassed.
+    assert_eq!(vst_tag(Some(true), Some(false)), Some(true));
+    assert_eq!(vst_tag(Some(false), Some(true)), Some(false));
+    assert_eq!(vst_tag(Some(false), Some(false)), None);
+    assert_eq!(vst_tag(None, None), None);
 }
 
 /// A whistle object at 1000 ms (hitnormal + hitwhistle) and a plain one at 1500 ms.
@@ -425,39 +429,16 @@ fn open_test_map(name: &str) -> (Scratch, Application) {
     opened(name, "256,192,1000,1,2,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n")
 }
 
-#[test]
-fn the_song_row_has_the_objects_and_the_overview_every_moment() {
-    let (_scratch, app) = open_test_map("native-song");
-    let song = song(&app);
-    assert_eq!(song.objects, [("circle", 1000.0), ("circle", 1500.0)]);
-    assert_eq!(song.moments, [(1000.0, 100), (1500.0, 100)]);
-    assert!(song.duration_ms >= 1500.0);
-}
-
 /// A click on the overview finds the time where that dot is drawn; the header cell finds none.
 #[test]
-fn an_overview_click_maps_like_its_dots() {
+fn an_overview_click_lands_on_the_dot_that_is_drawn_there() {
     assert_eq!(overview_time(100.0, 180.0, 600.0, 1000.0), None);
     assert_eq!(overview_time(180.0, 180.0, 600.0, 1000.0), Some(0.0));
     assert_eq!(overview_time(480.0, 180.0, 600.0, 1000.0), Some(500.0));
     assert_eq!(overview_time(800.0, 180.0, 600.0, 1000.0), Some(1000.0));
     assert_eq!(overview_time(480.0, 180.0, 600.0, 0.0), None);
-}
-
-/// The three bands of `overviewVolumeHex` (ui/src/editor/canvas.js), at their edges.
-#[test]
-fn overview_dots_take_the_js_volume_bands() {
-    use egui::Color32;
-    let (pink, purple, blue) = (Color32::from_rgb(0xff, 0x6b, 0x81), Color32::from_rgb(0xb3, 0x88, 0xff), Color32::from_rgb(0x64, 0xb5, 0xf6));
-    for (volume, colour) in [(100, pink), (75, pink), (74, purple), (45, purple), (44, blue), (5, blue), (0, blue)] {
-        assert_eq!(overview_colour(volume), colour, "volume {volume}");
-    }
-}
-
-/// `overviewLaneDots`: lanes take rows in the order they first sound, one dot per row and
-/// column; `overviewBins`: each object counted once, at its first point.
-#[test]
-fn overview_dots_and_bins_follow_the_js() {
+    // `overviewLaneDots`: lanes take rows in the order they first sound, one dot per row and column; `overviewBins`:
+    // each object counted once, at its first point.
     let moments = vec![(0.0, 100, vec![7]), (10.0, 50, vec![7, 3]), (990.0, 30, vec![3]), (2000.0, 100, vec![7])];
     // Lane 7 sounds first: row 0; lane 3 row 1. The two hits of lane 7 in column 0 are one dot;
     // the moment past the song's end draws nothing.

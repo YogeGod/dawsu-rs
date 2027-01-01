@@ -59,26 +59,17 @@ fn whole_songs(harness: &Harness<'_, Native>, window_h: f32) -> usize {
 }
 
 #[test]
-fn at_least_three_whole_songs_of_the_folder_show_under_a_full_recent_list() {
-    for height in [800.0, 720.0] {
+fn the_songs_folder_shows_whole_songs_under_a_full_recent_list_and_says_when_it_is_empty() {
+    for (height, at_least) in [(800.0, 3), (720.0, 3), (1400.0, 18)] {
         let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, height), 40, 12);
         let songs = whole_songs(&harness, height);
-        assert!(songs >= 3, "{songs} whole songs at 1280x{height}");
+        assert!(songs >= at_least, "{songs} whole songs at 1280x{height}");
+        if at_least == 18 {
+            // Recent (12 maps) is capped, so the Songs folder starts in the upper half.
+            let heading = harness.query_by_label("Songs folder").expect("Songs folder heading").rect().min.y;
+            assert!(heading < 500.0, "the Songs folder starts at {heading}");
+        }
     }
-}
-
-#[test]
-fn songs_fill_a_tall_window_and_recent_stays_compact() {
-    let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, 1400.0), 40, 12);
-    let songs = whole_songs(&harness, 1400.0);
-    assert!(songs >= 18, "{songs} whole songs in a 1400 px window");
-    // Recent (12 maps) is capped, so the Songs folder starts in the upper half.
-    let heading = harness.query_by_label("Songs folder").expect("Songs folder heading").rect().min.y;
-    assert!(heading < 500.0, "the Songs folder starts at {heading}");
-}
-
-#[test]
-fn an_empty_songs_folder_still_shows_its_empty_state() {
     let (_scratch, harness) = start_with_songs(egui::vec2(1280.0, 720.0), 0, 3);
     assert!(harness.query_by_label_contains("No mapsets found").is_some());
     assert!(harness.query_by_label("Recent").is_some());

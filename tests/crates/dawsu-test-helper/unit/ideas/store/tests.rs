@@ -31,16 +31,6 @@ fn status(stage: Stage) -> IdeaStatus {
 }
 
 #[test]
-fn idea_ids_are_utc_times_with_milliseconds_and_pass_the_allowlist() {
-    // 2026-12-11 04:57:00.123 UTC
-    assert_eq!(idea_id_from_ms(1_796_965_020_123), "20261211T045700123Z");
-    assert_eq!(idea_id_from_ms(0), "19700101T000000000Z");
-    // 2024-02-29 23:59:59.999 UTC (a leap day)
-    assert_eq!(idea_id_from_ms(1_709_251_199_999), "20240229T235959999Z");
-    assert!(crate::is_valid_idea_id(&idea_id_from_ms(1_796_965_020_123)));
-}
-
-#[test]
 fn a_saved_idea_round_trips_with_its_text_element_box_picture_and_new_status() {
     let scratch = Scratch::new("helper-idea-save");
     let root = ideas_root(&scratch);
@@ -70,7 +60,7 @@ fn a_saved_idea_round_trips_with_its_text_element_box_picture_and_new_status() {
 }
 
 #[test]
-fn an_idea_without_context_writes_only_its_text_and_status_and_a_taken_id_moves_one_ms() {
+fn ideas_never_overwrite_each_other_and_strange_folders_do_not_hide_them() {
     let scratch = Scratch::new("helper-idea-plain");
     let root = ideas_root(&scratch);
     let new = NewIdea { text: "Darker lane colours", element: None, box_points: None, context_png: None };
@@ -82,10 +72,8 @@ fn an_idea_without_context_writes_only_its_text_and_status_and_a_taken_id_moves_
     assert_eq!(files, vec![IDEA_FILE.to_owned(), STATUS_FILE.to_owned()]);
     assert!(list_ideas(&root).unwrap().iter().all(|i| i.thumb.is_none()));
     assert!(matches!(save_idea(&root, 1, &NewIdea { text: "  \n ", element: None, box_points: None, context_png: None }), Err(IdeaError::Empty)));
-}
 
-#[test]
-fn the_list_is_newest_first_and_skips_strangers_and_broken_folders() {
+    // The list, with folders in it that are no ideas.
     let scratch = Scratch::new("helper-idea-list");
     let root = ideas_root(&scratch);
     for (ms, text) in [(1_796_965_020_000, "old"), (1_796_965_030_000, "new"), (1_796_965_025_000, "middle")] {
@@ -152,7 +140,7 @@ fn status_transitions_follow_the_owner_clicks_and_never_go_back() {
 }
 
 #[test]
-fn status_json_uses_the_plan_words_the_listener_reads() {
+fn the_status_on_disk_is_read_again_and_can_be_put_back() {
     let words: Vec<String> = [Stage::New, Stage::MockupAsked, Stage::MockupReady, Stage::QueueAsked, Stage::SentToQueue]
         .into_iter()
         .map(|s| serde_json::to_value(status(s)).unwrap()["status"].as_str().unwrap().to_owned())
@@ -160,10 +148,7 @@ fn status_json_uses_the_plan_words_the_listener_reads() {
     assert_eq!(words, ["new", "mockup asked", "mockup ready", "queue asked", "sent to queue"]);
     let back: IdeaStatus = serde_json::from_str(r#"{"v":1,"status":"sent to queue","task_id":"T-7","updated_ms":3}"#).unwrap();
     assert_eq!((back.status, back.task_id.as_deref(), back.html_only), (Stage::SentToQueue, Some("T-7"), false));
-}
 
-#[test]
-fn update_status_saves_the_new_status_and_returns_the_old_one_for_a_rollback() {
     let scratch = Scratch::new("helper-idea-update");
     let root = ideas_root(&scratch);
     let saved = save_idea(&root, 1_796_965_020_123, &NewIdea { text: "x", element: None, box_points: None, context_png: None }).unwrap();

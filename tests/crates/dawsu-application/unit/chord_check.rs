@@ -14,8 +14,3 @@ fn rows_name_the_track_and_keep_the_time_to_jump_to() {
     assert_eq!(rows[0], ChordCheckRow { time_ms: 1000.0, track: "Piano".into(), pitch: 64, offset_ms: 0, count: 2, doubled: true });
     assert_eq!(rows[1], ChordCheckRow { time_ms: 1001.0, track: "Piano".into(), pitch: 64, offset_ms: 1, count: 1, doubled: false });
 }
-
-#[test]
-fn no_map_means_no_rows() {
-    assert!(Application::default().keysound_chord_checks().is_empty());
-}

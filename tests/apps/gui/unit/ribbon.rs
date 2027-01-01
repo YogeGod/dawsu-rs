@@ -277,7 +277,7 @@ mod chrome_journey {
     use egui_kittest::kittest::Queryable;
 
     #[test]
-    fn space_plays_after_a_button_click_and_does_not_press_the_button_again() {
+    fn space_plays_with_a_button_focused_and_types_in_a_text_field() {
         let scratch = Scratch::new("kittest-space-after-click");
         let (source, _) = copy_synthetic_multi_diff(&scratch);
         let mut harness = build_harness(&scratch);
@@ -305,43 +305,8 @@ mod chrome_journey {
         harness.run_steps(2);
         assert!(harness.state().app.is_playing(), "a held Space toggles play once");
         assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "the repeats do not press the button");
-    }
-
-    /// Keysounds mode: plain Space plays with a button focused and keeps the focus; Shift+Space does not play.
-    #[test]
-    fn space_plays_in_keysounds_with_a_button_focused() {
-        let scratch = Scratch::new("kittest-space-keysounds");
-        let (source, _) = copy_synthetic_multi_diff(&scratch);
-        let mut harness = build_harness(&scratch);
-        open_copied_map(&mut harness, source);
-        {
-            let native = harness.state_mut();
-            native.keys_mode = true;
-            native.roll.refresh(&mut native.app);
-            native.app.set_simulated_playing_for_tests(Some(false));
-        }
-        harness.run_steps(2);
-        harness.get_by_label("Compact toolbar").focus();
-        harness.run_steps(2);
-        let compact = harness.state().app.preferences().compact_toolbar;
-        let button = harness.ctx.memory(|m| m.focused()).expect("the button has the focus");
-        harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Space);
-        harness.run_steps(2);
-        assert!(!harness.state().app.is_playing(), "Shift+Space does not play in Keysounds");
-        harness.key_press(egui::Key::Space);
-        harness.run_steps(2);
-        assert!(harness.state().app.is_playing(), "Space plays in Keysounds");
-        assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
-        assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus");
-    }
-
-    /// Space in a text field types a space and does not play.
-    #[test]
-    fn space_in_a_text_field_types_and_does_not_play() {
-        let scratch = Scratch::new("kittest-space-in-text");
-        let (source, _) = copy_synthetic_multi_diff(&scratch);
-        let mut harness = build_harness(&scratch);
-        open_copied_map(&mut harness, source);
+        // Space in a text field types a space and does not play.
+        harness.state_mut().app.update_preferences(|p| p.compact_toolbar = !p.compact_toolbar);
         harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
         harness.state_mut().app.update_preferences(|p| p.show_browser = true);
         harness.run_steps(2);
@@ -356,6 +321,28 @@ mod chrome_journey {
         let text = harness.query_all_by_role(Role::TextInput).next().and_then(|n| n.value()).unwrap_or_default();
         assert_eq!(text, " ", "the text field gets the space");
         assert!(harness.ctx.text_edit_focused(), "the text field keeps the keyboard");
+        // Keysounds mode: plain Space plays with a button focused and keeps the focus; Shift+Space does not play.
+        {
+            {
+                let native = harness.state_mut();
+                native.keys_mode = true;
+                native.roll.refresh(&mut native.app);
+                native.app.set_simulated_playing_for_tests(Some(false));
+            }
+            harness.run_steps(2);
+            harness.get_by_label("Compact toolbar").focus();
+            harness.run_steps(2);
+            let compact = harness.state().app.preferences().compact_toolbar;
+            let button = harness.ctx.memory(|m| m.focused()).expect("the button has the focus");
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Space);
+            harness.run_steps(2);
+            assert!(!harness.state().app.is_playing(), "Shift+Space does not play in Keysounds");
+            harness.key_press(egui::Key::Space);
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "Space plays in Keysounds");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
+            assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus");
+        }
     }
 
     /// Keysounds on Studio keeps toolbar buttons expanded (labeled, not collapsed to icons) at

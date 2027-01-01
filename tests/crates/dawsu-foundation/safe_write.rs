@@ -54,16 +54,15 @@ fn all_backups(folder: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn write_new_creates_the_file_and_leaves_no_temporary_file() {
+fn a_save_writes_the_whole_file_and_keeps_the_old_one_as_a_backup() {
+    // A new file.
     let s = Scratch::new("write-new");
     let target = s.path("new.osu");
     safe_write::write_new(&target, b"hello\r\n").unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"hello\r\n");
     assert_eq!(files_in(&s.0), vec!["new.osu"]);
-}
 
-#[test]
-fn replace_writes_the_new_bytes_and_keeps_a_backup_of_the_old_ones() {
+    // A file that is there already.
     let s = Scratch::new("replace");
     let target = s.path("map.osu");
     fs::write(&target, b"old").unwrap();
@@ -80,7 +79,8 @@ fn replace_writes_the_new_bytes_and_keeps_a_backup_of_the_old_ones() {
 }
 
 #[test]
-fn replace_refuses_when_the_target_changed_on_disk_and_writes_nothing() {
+fn a_save_over_a_changed_file_or_without_a_backup_writes_nothing() {
+    // Another program saved the file in the meantime.
     let s = Scratch::new("changed");
     let target = s.path("map.osu");
     fs::write(&target, b"changed by osu!").unwrap();
@@ -92,10 +92,8 @@ fn replace_refuses_when_the_target_changed_on_disk_and_writes_nothing() {
     assert_eq!(fs::read(&target).unwrap(), b"changed by osu!");
     assert!(all_backups(&s.path("backups")).is_empty(), "no backup is kept for a refused write");
     assert_eq!(files_in(&s.0), vec!["map.osu"], "no temporary file is left");
-}
 
-#[test]
-fn a_failed_backup_writes_nothing_and_returns_an_error() {
+    // No backup can be made.
     let s = Scratch::new("backup-fails");
     let target = s.path("map.osu");
     fs::write(&target, b"old").unwrap();
@@ -129,7 +127,7 @@ fn a_new_backup_never_replaces_an_existing_one() {
 }
 
 #[test]
-fn pruning_keeps_the_newest_backups_and_deletes_only_backup_files() {
+fn only_the_newest_backups_are_kept_and_other_files_stay() {
     let s = Scratch::new("prune");
     let target = s.path("map.osu");
     fs::write(&target, b"v0").unwrap();
@@ -152,6 +150,19 @@ fn pruning_keeps_the_newest_backups_and_deletes_only_backup_files() {
     let kept: Vec<Vec<u8>> = backups.iter().filter(|p| !p.ends_with("notes.txt")).map(|p| fs::read(p).unwrap()).collect();
     assert_eq!(kept.len(), 2);
     assert!(kept.contains(&b"v2".to_vec()) && kept.contains(&b"v3".to_vec()), "the newest two are kept: {kept:?}");
+
+    // A version that is kept without a save.
+    let s = Scratch::new("keep-version");
+    let (target, root) = (s.path("Song [Hard].osu"), s.path("backups"));
+    assert_eq!(safe_write::newest_backup(&target, &root), None);
+    for version in [b"one", b"two", b"six"] {
+        safe_write::keep_version(&target, version, &BackupPolicy::new(root.clone(), 2)).unwrap();
+        assert_eq!(fs::read(safe_write::newest_backup(&target, &root).unwrap()).unwrap(), version);
+    }
+    let folder = safe_write::newest_backup(&target, &root).unwrap().parent().unwrap().to_path_buf();
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
+    assert!(!target.exists());
+    assert_eq!(safe_write::newest_backup(&s.path("Song [Easy].osu"), &root), None);
 }
 
 #[test]
@@ -300,30 +311,30 @@ fn replace_never_overwrites_a_change_made_while_it_waited() {
 }
 
 #[test]
-fn removing_a_file_that_is_not_there_is_fine() {
+fn removing_a_file_works_when_it_is_gone_or_briefly_held() {
     let s = Scratch::new("remove-missing");
     safe_write::remove_waiting(&s.path("gone.journal")).unwrap();
     fs::write(s.path("there.journal"), b"marker").unwrap();
     safe_write::remove_waiting(&s.path("there.journal")).unwrap();
     assert!(files_in(&s.0).is_empty());
-}
 
-#[cfg(windows)]
-#[test]
-fn removing_waits_for_another_program_that_briefly_holds_the_file() {
-    let s = Scratch::new("remove-held");
-    let target = s.path("map.journal");
-    fs::write(&target, b"marker").unwrap();
-    let handle = hold_without_delete_sharing(&target);
-    assert!(fs::remove_file(&target).is_err(), "it cannot be removed at once");
-    let release = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        drop(handle);
-    });
-    let removed = safe_write::remove_waiting(&target);
-    release.join().unwrap();
-    removed.unwrap();
-    assert!(!target.exists());
+    // Another program holds it for a moment.
+    #[cfg(windows)]
+    {
+        let s = Scratch::new("remove-held");
+        let target = s.path("map.journal");
+        fs::write(&target, b"marker").unwrap();
+        let handle = hold_without_delete_sharing(&target);
+        assert!(fs::remove_file(&target).is_err(), "it cannot be removed at once");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(handle);
+        });
+        let removed = safe_write::remove_waiting(&target);
+        release.join().unwrap();
+        removed.unwrap();
+        assert!(!target.exists());
+    }
 }
 
 #[cfg(windows)]
@@ -357,7 +368,8 @@ fn finished(s: &Scratch, bytes: &[u8]) -> PathBuf {
 }
 
 #[test]
-fn publish_puts_a_new_file_in_place_without_a_backup() {
+fn a_finished_project_file_goes_in_place_and_the_five_versions_before_it_stay() {
+    // The first version has nothing to back up.
     let s = Scratch::new("publish-new");
     let target = s.path("Song.dawsuhs");
     let temp = finished(&s, b"v1");
@@ -367,10 +379,8 @@ fn publish_puts_a_new_file_in_place_without_a_backup() {
     assert_eq!(outcome, WriteOutcome::Saved { warnings: vec![] });
     assert_eq!(fs::read(&target).unwrap(), b"v1");
     assert_eq!(files_in(&s.0), vec!["Song.dawsuhs"], "no temporary file and no backup");
-}
 
-#[test]
-fn publish_keeps_the_five_versions_before_the_new_one() {
+    // Eight versions.
     let s = Scratch::new("publish-five");
     let target = s.path("Song.dawsuhs");
     let policy = BackupPolicy::new(s.path("backups"), 5);
@@ -382,10 +392,8 @@ fn publish_keeps_the_five_versions_before_the_new_one() {
     let mut kept: Vec<Vec<u8>> = all_backups(&s.path("backups")).iter().map(|p| fs::read(p).unwrap()).collect();
     kept.sort();
     assert_eq!(kept, [b"v2", b"v3", b"v4", b"v5", b"v6"].map(|v| v.to_vec()));
-}
 
-#[test]
-fn a_publish_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version() {
+    // A save that fails keeps no extra copy that would push out an older version.
     let s = Scratch::new("publish-fails-often");
     let target = s.path("Song.dawsuhs");
     let policy = BackupPolicy::new(s.path("backups"), 5);
@@ -421,7 +429,7 @@ fn a_replace_that_fails_keeps_no_extra_copy_that_would_push_out_an_older_version
 }
 
 #[test]
-fn publish_refuses_a_target_that_is_no_longer_the_opened_one() {
+fn a_project_file_that_someone_else_changed_is_never_overwritten() {
     let s = Scratch::new("publish-changed");
     let target = s.path("Song.dawsuhs");
     fs::write(&target, b"from the other computer").unwrap();
@@ -432,10 +440,8 @@ fn publish_refuses_a_target_that_is_no_longer_the_opened_one() {
     assert_eq!(outcome, WriteOutcome::ChangedOnDisk);
     assert_eq!(fs::read(&target).unwrap(), b"from the other computer");
     assert_eq!(files_in(&s.0), vec!["Song.dawsuhs"], "no backup and no temporary file is left");
-}
 
-#[test]
-fn publish_checks_the_target_again_after_the_backup() {
+    // Changed while the backup was made.
     let s = Scratch::new("publish-late-change");
     let target = s.path("Song.dawsuhs");
     fs::write(&target, b"old").unwrap();
@@ -451,7 +457,7 @@ fn publish_checks_the_target_again_after_the_backup() {
 }
 
 #[test]
-fn publish_keeps_the_old_file_when_the_backup_or_the_check_fails() {
+fn a_project_save_that_fails_keeps_the_old_file() {
     let s = Scratch::new("publish-backup-fails");
     let target = s.path("Song.dawsuhs");
     fs::write(&target, b"old").unwrap();
@@ -467,47 +473,30 @@ fn publish_keeps_the_old_file_when_the_backup_or_the_check_fails() {
     assert!(safe_write::publish(&finished(&s, b"new"), &target, &unreadable, &policy).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"old");
     assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
-}
 
-#[test]
-fn publish_without_its_finished_file_keeps_the_old_one() {
+    // The finished file is missing.
     let s = Scratch::new("publish-no-temp");
     let target = s.path("Song.dawsuhs");
     fs::write(&target, b"old").unwrap();
     assert!(safe_write::publish(&s.path("missing"), &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5)).is_err());
     assert_eq!(fs::read(&target).unwrap(), b"old");
-}
 
-#[cfg(windows)]
-#[test]
-fn publish_gives_up_cleanly_when_the_target_stays_held() {
-    let s = Scratch::new("publish-held");
-    let target = s.path("Song.dawsuhs");
-    fs::write(&target, b"old").unwrap();
-    let temp = finished(&s, b"new");
-    let handle = hold_without_delete_sharing(&target);
+    // Another program holds the old file.
+    #[cfg(windows)]
+    {
+        let s = Scratch::new("publish-held");
+        let target = s.path("Song.dawsuhs");
+        fs::write(&target, b"old").unwrap();
+        let temp = finished(&s, b"new");
+        let handle = hold_without_delete_sharing(&target);
 
-    let outcome = safe_write::publish(&temp, &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5));
-    drop(handle);
+        let outcome = safe_write::publish(&temp, &target, &|| Ok(true), &BackupPolicy::new(s.path("backups"), 5));
+        drop(handle);
 
-    assert!(outcome.is_err(), "expected an error, got {outcome:?}");
-    assert_eq!(fs::read(&target).unwrap(), b"old");
-    assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
-}
-
-#[test]
-fn a_kept_version_is_the_newest_backup_and_the_oldest_go() {
-    let s = Scratch::new("keep-version");
-    let (target, root) = (s.path("Song [Hard].osu"), s.path("backups"));
-    assert_eq!(safe_write::newest_backup(&target, &root), None);
-    for version in [b"one", b"two", b"six"] {
-        safe_write::keep_version(&target, version, &BackupPolicy::new(root.clone(), 2)).unwrap();
-        assert_eq!(fs::read(safe_write::newest_backup(&target, &root).unwrap()).unwrap(), version);
+        assert!(outcome.is_err(), "expected an error, got {outcome:?}");
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        assert_eq!(files_in(&s.0), vec!["Song.dawsuhs", "backups"], "no temporary file is left");
     }
-    let folder = safe_write::newest_backup(&target, &root).unwrap().parent().unwrap().to_path_buf();
-    assert_eq!(fs::read_dir(folder).unwrap().count(), 2);
-    assert!(!target.exists());
-    assert_eq!(safe_write::newest_backup(&s.path("Song [Easy].osu"), &root), None);
 }
 
 // ---------------------------------------------------------------- hashing without holding a file

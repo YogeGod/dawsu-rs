@@ -115,15 +115,3 @@ fn queries_4000_entries_well_under_5ms() {
     assert_eq!(res.total_matched, 500);
     assert!(elapsed.as_millis() < 25, "4000-entry query took {:?}", elapsed);
 }
-
-#[test]
-fn skips_tag_classification_when_no_tag_filter_active() {
-    let entries = [sample("drums/snare_tight.wav", 48_000, Some(24), 2, 300.0, 100_000, 0, AudioCodec::Wav)];
-    let plain = query_media_pool(&entries, &MediaQuery::default(), None, 0);
-    assert_eq!(plain.total_matched, 1);
-    assert!(plain.rows[0].tag.is_empty(), "must skip tag classification/allocation when query.tag is None");
-
-    let tagged = query_media_pool(&entries, &MediaQuery { tag: Some("Snare".into()), ..Default::default() }, None, 0);
-    assert_eq!(tagged.total_matched, 1);
-    assert_eq!(tagged.rows[0].tag, "Snare");
-}

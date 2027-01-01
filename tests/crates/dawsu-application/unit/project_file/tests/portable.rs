@@ -51,26 +51,21 @@ fn pack_again(computer: &Computer, opened: &Opened, out: &Path) {
 }
 
 #[test]
-fn a_project_without_them_is_still_one_that_an_older_dawsu_opens() {
+fn a_project_is_one_that_an_older_dawsu_opens_until_it_has_something_newer() {
     let scratch = Scratch::new("project-file-portable-none");
     let here = Computer::new(&scratch, "here");
-    let file = scratch.path("Song.dawsuhs");
-    here.pack(&mapset(&scratch), &file).unwrap();
-    let manifest = manifest(&file);
-    assert_eq!(manifest["format"], 1);
-    assert!(manifest.get("empty_folders").is_none());
-    assert!(manifest["difficulties"].as_array().unwrap().iter().all(|row| row.get("created").is_none()));
-}
-
-#[test]
-fn picked_drums_need_the_newer_format() {
-    let scratch = Scratch::new("project-file-portable-picks");
-    let here = Computer::new(&scratch, "here");
     let map = mapset(&scratch);
-    here.save_session(&map, |s| s.silent_rows = Some(Default::default()));
     let file = scratch.path("Song.dawsuhs");
     here.pack(&map, &file).unwrap();
-    assert_eq!(manifest(&file)["format"], 2);
+    let contents = manifest(&file);
+    assert_eq!(contents["format"], 1);
+    assert!(contents.get("empty_folders").is_none());
+    assert!(contents["difficulties"].as_array().unwrap().iter().all(|row| row.get("created").is_none()));
+
+    here.save_session(&map, |s| s.silent_rows = Some(Default::default()));
+    let file = scratch.path("Picks.dawsuhs");
+    here.pack(&map, &file).unwrap();
+    assert_eq!(manifest(&file)["format"], 2, "picked drums");
 }
 
 #[test]

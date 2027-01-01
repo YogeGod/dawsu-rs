@@ -82,25 +82,42 @@ fn a_slider_head_taking_a_new_index_saves_with_its_body_on_one_green_line() {
 }
 
 #[test]
-fn a_slide_file_at_the_head_s_index_keeps_the_body_volume_refused() {
+fn a_head_s_new_index_is_refused_when_the_slide_ticks_or_whistle_would_change() {
     // soft-sliderslide.wav plays at index 1 but not at index 0: moving the body would change it.
     let folder = vec!["soft-sliderslide.wav".to_string()];
     let file = child(0);
     let (out, problems) = comp(&file, &imported(&file, &folder));
     assert!(body_blocked(&problems), "{problems:?}");
     assert_eq!(out.change_summary().green_lines_added, 0, "the head keeps its line too");
-}
 
-#[test]
-fn a_tick_file_at_the_head_s_index_keeps_the_body_volume_refused() {
     let folder = vec!["soft-slidertick.wav".to_string()];
     let file = child(0);
     let (_, problems) = comp(&file, &imported(&file, &folder));
     assert!(body_blocked(&problems), "the tick reads the body's index: {problems:?}");
-}
 
-#[test]
-fn a_whistle_file_at_the_head_s_index_refuses_only_when_the_body_whistles() {
+    // The head's edge entry holds index 2 itself; a green line cannot change it.
+    let file = map(0, 60, "100,100,1000,2,0,L|300:100,1,200,0|0,0:0:2:0|0:0,0:0:0:0:");
+    let (_, problems) = comp(&file, &imported(&file, &[]));
+    assert!(body_blocked(&problems), "{problems:?}");
+
+    let file = child(0);
+    let index_2 = |h: &mut Hitsounds| {
+        let head = head(h);
+        h.set_moment_state(head, 50, [(lane(Hitsound::Normal, 2), 50), (lane(Hitsound::Clap, 2), 50)]);
+    };
+    let slide = vec!["soft-sliderslide2.wav".to_string()];
+    let mut h = imported(&file, &slide);
+    index_2(&mut h);
+    assert!(body_blocked(&comp(&file, &h).1), "a slide file at index 2");
+
+    let clap = vec!["soft-hitclap2.wav".to_string()];
+    let mut h = imported(&file, &clap);
+    index_2(&mut h);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &clap).unwrap();
+    other_nodes_unchanged(&dec(&file, &clap), &dec(&read(&out.to_bytes()), &clap));
+
     let folder = vec!["soft-sliderwhistle.wav".to_string()];
     let whistling = child(2);
     let mut h = imported(&whistling, &folder);
@@ -112,14 +129,6 @@ fn a_whistle_file_at_the_head_s_index_refuses_only_when_the_body_whistles() {
     let quiet = child(0);
     let (_, problems) = comp(&quiet, &imported(&quiet, &folder));
     assert!(problems.is_empty(), "the slider whistle does not play, so its file does not matter: {problems:?}");
-}
-
-#[test]
-fn a_head_whose_own_entry_holds_an_index_stays_refused() {
-    // The head's edge entry holds index 2 itself; a green line cannot change it.
-    let file = map(0, 60, "100,100,1000,2,0,L|300:100,1,200,0|0,0:0:2:0|0:0,0:0:0:0:");
-    let (_, problems) = comp(&file, &imported(&file, &[]));
-    assert!(body_blocked(&problems), "{problems:?}");
 }
 
 /// A slider head osu! cannot hold as drawn (a clap alone) with its body at 50 %, once a mix of
@@ -145,7 +154,7 @@ fn green_lines(file: &OsuFile) -> Vec<String> {
 }
 
 #[test]
-fn a_body_shares_the_line_of_its_mixed_head() {
+fn a_body_beside_a_mixed_head_gets_a_line_only_when_nothing_else_reads_it() {
     let file = child(0);
     let (left, hits) = with_mixed_head(&file, &[], 1, 50);
     let (out, problems) = comp(&left, &hits);
@@ -153,10 +162,7 @@ fn a_body_shares_the_line_of_its_mixed_head() {
     let lines = green_lines(&out);
     assert_eq!((lines.len(), lines[0].as_str()), (2, "1000,-100,4,2,1,50,0,0"), "{lines:?}");
     verify_compiled_osu(&out.to_bytes(), &hits, &[]).unwrap();
-}
 
-#[test]
-fn a_body_gets_its_own_line_beside_a_mix_at_another_volume_or_slide() {
     let slide = ["soft-sliderslide2.wav".to_string()];
     for (folder, volume) in [(&[][..], 100), (&slide[..], 50)] {
         for (mapper, at_body) in [("", "1006,-100,4,2,0,50,0,0"), ("\r\n1006,-50,4,2,0,60,0,1", "1006,-50,4,2,0,50,0,1")] {
@@ -172,16 +178,23 @@ fn a_body_gets_its_own_line_beside_a_mix_at_another_volume_or_slide() {
             other_nodes_unchanged(&dec(&file, folder), &reread);
         }
     }
-}
 
-#[test]
-fn a_zero_length_slider_gets_no_line_for_its_body_beside_a_mix() {
     // Its tail reads the head's line, so it would play the mix's volume too.
     let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
     let (left, hits) = with_mixed_head(&file, &[], 2, 100);
     let (out, problems) = comp(&left, &hits);
     assert!(body_blocked(&problems), "{problems:?}");
-    assert_eq!(out.to_bytes(), file.to_bytes());
+    assert_eq!(out.to_bytes(), file.to_bytes(), "a zero-length slider beside a mix");
+
+    // The tail reads its line at the head's lookup, so the shared line would reach it too: a new
+    // index stays refused there, and the row stays blocked rather than failing at Save.
+    let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
+    let h = imported(&file, &[]);
+    let (out, problems) = comp(&file, &h);
+    assert!(body_blocked(&problems), "{problems:?}");
+    assert_eq!(out.change_summary().green_lines_added, 0, "a zero-length slider");
+    let r = report(&map(1, 50, "100,100,1000,1,8,0:0:0:0:"), &file, &[]);
+    assert_eq!((r.blocking, r.blocking_slider_heads), (1, 1), "{r:?}");
 }
 
 fn report(master: &OsuFile, child: &OsuFile, folder: &[String]) -> IntegrityReport {
@@ -192,22 +205,19 @@ fn report(master: &OsuFile, child: &OsuFile, folder: &[String]) -> IntegrityRepo
 }
 
 #[test]
-fn import_can_run_on_a_child_whose_slider_head_sits_on_another_index() {
+fn import_runs_on_a_head_at_another_index_and_counts_a_blocked_one_once() {
     // The recipe from the real mapsets: master line index 1 at 50 %, child line index 0 at 60 %,
     // a master clap on the child's slider head.
     let master = map(1, 50, "100,100,1000,1,8,0:0:0:0:");
     let r = report(&master, &child(0), &[]);
     assert_eq!(r.blocking, 0, "{r:?}");
     assert!(r.missing > 0 && r.import_would_change(), "{r:?}");
-}
 
-#[test]
-fn a_blocked_slider_head_is_counted_as_one_slider_head() {
     let master = map(1, 50, "100,100,1000,1,8,0:0:0:0:");
     let folder = vec!["soft-sliderslide.wav".to_string()];
     let r = report(&master, &child(0), &folder);
     assert_eq!((r.blocking, r.blocking_slider_heads), (1, 1), "one slider, its head and body counted once: {r:?}");
-    assert!(!r.import_would_change());
+    assert!(!r.import_would_change(), "a blocked head stops the import");
 }
 
 /// A soft map with its own timing lines (one per line of `lines`).
@@ -231,31 +241,17 @@ fn other_nodes_unchanged(before: &Hitsounds, after: &Hitsounds) {
 }
 
 #[test]
-fn the_read_back_catches_a_tick_file_at_the_head_s_new_index() {
-    // Saved with no tick file; a soft-slidertick.wav at index 1 by read-back time changes the ticks.
-    let file = child(0);
-    let h = imported(&file, &[]);
-    let (out, problems) = comp(&file, &h);
-    assert!(problems.is_empty(), "{problems:?}");
-    let mismatch = verify_compiled_osu(&out.to_bytes(), &h, &["soft-slidertick.wav".to_string()]).unwrap_err();
-    assert!(mismatch.detail.contains("slider tick"), "{mismatch}");
-}
-
-#[test]
-fn repeats_and_ticks_keep_their_index_and_volume() {
+fn a_slider_head_with_a_new_index_changes_nothing_else_of_the_slider() {
     let file = map(0, 60, "100,100,1000,2,0,L|300:100,2,200");
     let h = imported(&file, &[]);
-    assert_eq!(h.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [50, 60]);
+    assert_eq!(h.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [50, 60], "the ticks");
     let (out, problems) = comp(&file, &h);
     assert!(problems.is_empty(), "{problems:?}");
     verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
     let reread = dec(&read(&out.to_bytes()), &[]);
     other_nodes_unchanged(&dec(&file, &[]), &reread);
-    assert_eq!(reread.bodies()[0].ticks().len(), dec(&file, &[]).bodies()[0].ticks().len());
-}
+    assert_eq!(reread.bodies()[0].ticks().len(), dec(&file, &[]).bodies()[0].ticks().len(), "the ticks");
 
-#[test]
-fn the_shared_line_keeps_slider_velocity_and_kiai() {
     let file = map_with("0,500,4,2,0,60,1,0\r\n800,-50,4,2,0,60,0,1", "100,100,1000,2,0,L|300:100,1,200");
     let (out, problems) = comp(&file, &imported(&file, &[]));
     assert!(problems.is_empty(), "{problems:?}");
@@ -264,44 +260,7 @@ fn the_shared_line_keeps_slider_velocity_and_kiai() {
     assert_eq!(added[0], "1000,-50,4,2,1,50,0,1", "{added:?}");
     assert!(added[1].ends_with(",-50,4,2,0,60,0,1"), "{added:?}");
     assert_eq!(dec(&read(&out.to_bytes()), &[]).bodies()[0].end(), dec(&file, &[]).bodies()[0].end(), "the slider keeps its length");
-}
 
-#[test]
-fn a_slide_file_at_index_2_refuses_and_a_hit_file_there_does_not() {
-    let file = child(0);
-    let index_2 = |h: &mut Hitsounds| {
-        let head = head(h);
-        h.set_moment_state(head, 50, [(lane(Hitsound::Normal, 2), 50), (lane(Hitsound::Clap, 2), 50)]);
-    };
-    let slide = vec!["soft-sliderslide2.wav".to_string()];
-    let mut h = imported(&file, &slide);
-    index_2(&mut h);
-    assert!(body_blocked(&comp(&file, &h).1));
-
-    let clap = vec!["soft-hitclap2.wav".to_string()];
-    let mut h = imported(&file, &clap);
-    index_2(&mut h);
-    let (out, problems) = comp(&file, &h);
-    assert!(problems.is_empty(), "{problems:?}");
-    verify_compiled_osu(&out.to_bytes(), &h, &clap).unwrap();
-    other_nodes_unchanged(&dec(&file, &clap), &dec(&read(&out.to_bytes()), &clap));
-}
-
-#[test]
-fn a_zero_length_slider_never_saves_a_changed_tail() {
-    // The tail reads its line at the head's lookup, so the shared line would reach it too: a new
-    // index stays refused there, and the row stays blocked rather than failing at Save.
-    let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
-    let h = imported(&file, &[]);
-    let (out, problems) = comp(&file, &h);
-    assert!(body_blocked(&problems), "{problems:?}");
-    assert_eq!(out.change_summary().green_lines_added, 0);
-    let r = report(&map(1, 50, "100,100,1000,1,8,0:0:0:0:"), &file, &[]);
-    assert_eq!((r.blocking, r.blocking_slider_heads), (1, 1), "{r:?}");
-}
-
-#[test]
-fn a_head_going_back_to_index_0_needs_the_same_slide_too() {
     // Child line index 1, master hits at index 0.
     let file = map(1, 60, "100,100,1000,2,0,L|300:100,1,200");
     let to_0 = |folder: &[String]| {
@@ -318,10 +277,7 @@ fn a_head_going_back_to_index_0_needs_the_same_slide_too() {
 
     let slide = vec!["soft-sliderslide.wav".to_string()];
     assert!(body_blocked(&comp(&file, &to_0(&slide)).1), "the slide file plays at index 1 only");
-}
 
-#[test]
-fn a_head_with_another_addition_set_keeps_the_slider_s_own_banks() {
     let file = child(0);
     let mut h = imported(&file, &[]);
     let head_id = head(&h);
@@ -331,31 +287,41 @@ fn a_head_with_another_addition_set_keeps_the_slider_s_own_banks() {
     assert!(problems.is_empty(), "{problems:?}");
     verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
     let reread = dec(&read(&out.to_bytes()), &[]);
-    assert_eq!(reread.moment(head(&reread)).hits().cloned().collect::<Vec<_>>(), vec![lane(Hitsound::Normal, 1), drum_clap]);
+    assert_eq!(reread.moment(head(&reread)).hits().cloned().collect::<Vec<_>>(), vec![lane(Hitsound::Normal, 1), drum_clap], "a clap of another set");
     let set = |s: &SampleIdentity| match s {
         SampleIdentity::Standard { set, sound, .. } => Some((*set, *sound)),
         SampleIdentity::File(_) => None,
     };
     let original = dec(&file, &[]);
     let (before, after) = (&original.bodies()[0], &reread.bodies()[0]);
-    assert_eq!((set(after.slide()), set(&after.whistle_lane())), (set(before.slide()), set(&before.whistle_lane())));
+    assert_eq!((set(after.slide()), set(&after.whistle_lane())), (set(before.slide()), set(&before.whistle_lane())), "a clap of another set");
 }
 
 #[test]
-fn tick_owner_reverse_volume() {
+fn ticks_keep_their_sound_when_another_part_of_the_slider_changes() {
+    // The reverse gets another volume or sample number, or the whole slider another volume.
     check_reverse(true, false, false);
-}
-
-#[test]
-fn tick_owner_reverse_index() {
     check_reverse(false, true, false);
-}
-
-#[test]
-fn tick_owner_whole_slider() {
     check_reverse(true, false, true);
+
+    // A rendered tick, with a line of the mapper at its time, none, or one before it.
+    check_render_restore(Some(1500), 60);
+    check_render_restore(None, 80);
+    check_render_restore(Some(1300), 60);
+
+    // A line of the mapper inside the slider.
+    for line in ["1200,-100,4,2,1,60,0,1", "1200,-50,4,2,1,60,0,0", "1200,500,4,2,1,60,1,0", "1500,-100,4,2,1,60,0,0"] {
+        check_body_mapper(&format!("0,500,4,2,1,60,1,0\r\n{line}"));
+    }
+    check_body_mapper("1200,500,4,2,1,60,1,0");
+
+    // The reverse gets one more sound.
+    check_repeat_addition("", SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }, &[]);
+    check_repeat_addition("", lane(Hitsound::Clap, 0), &["soft-hitclap.wav".into()]);
+    check_repeat_addition(",0|0|0,0:0|2:0:3:90:|0:0", lane(Hitsound::Whistle, 3), &[]);
 }
 
+#[track_caller]
 fn check_reverse(volume: bool, index: bool, whole: bool) {
     let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
     let folder = ["soft-hitnormal2.wav".into(), "soft-slidertick2.wav".into()];
@@ -378,7 +344,7 @@ fn check_reverse(volume: bool, index: bool, whole: bool) {
 }
 
 #[test]
-fn tick_owner_fractional_render() {
+fn a_rendered_tick_plays_at_its_time_and_volume_also_beside_an_edit() {
     use dawsu_hitsounding::tick_render::{SliderEditHistory, TickWrite, apply_tick_greenlines};
     let file = read(&String::from_utf8(child(0).to_bytes()).unwrap().replace("0,500,", "0,500.6,").into_bytes());
     let base = dec(&file, &[]);
@@ -394,23 +360,23 @@ fn tick_owner_fractional_render() {
     let cues = dawsu_hitsounding::cue_list(&dec(&out, &[]), &[], &[lane]);
     assert_eq!(cues.len(), 1);
     assert_eq!((cues[0].time().ms(), cues[0].gain()), (time_ms, 0.35));
+
+    let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
+    let base = dec(&file, &[]);
+    let mut expected = base.clone();
+    expected.set_volume(MomentId(1), 80);
+    let (compiled, problems) = comp(&file, &expected);
+    assert!(problems.is_empty(), "{problems:?}");
+    let time_ms = base.bodies()[0].ticks()[1].ms();
+    let writes = [TickWrite { time_ms, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
+    SliderEditHistory::default().expect_ticks("diff", &mut expected, &base, &writes);
+    let (out, _) = apply_tick_greenlines(&compiled, &writes);
+    verify_compiled_osu(&out.to_bytes(), &expected, &[]).unwrap();
+    let err = verify_compiled_osu(&compiled.to_bytes(), &expected, &[]).unwrap_err();
+    assert_eq!(err.time_ms, Some(time_ms), "the tick without its render is found");
 }
 
-#[test]
-fn tick_owner_same_ms_restore() {
-    check_render_restore(Some(1500), 60);
-}
-
-#[test]
-fn tick_owner_bare_restore() {
-    check_render_restore(None, 80);
-}
-
-#[test]
-fn tick_owner_mapper_before_render() {
-    check_render_restore(Some(1300), 60);
-}
-
+#[track_caller]
 fn check_render_restore(mapper: Option<i32>, next: i32) {
     use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds};
     let mut file = map(1, 60, "100,100,1000,2,0,L|400:100,1,300");
@@ -430,18 +396,7 @@ fn check_render_restore(mapper: Option<i32>, next: i32) {
     }
 }
 
-#[test]
-fn tick_owner_body_mapper_reset() {
-    for line in ["1200,-100,4,2,1,60,0,1", "1200,-50,4,2,1,60,0,0", "1200,500,4,2,1,60,1,0", "1500,-100,4,2,1,60,0,0"] {
-        check_body_mapper(&format!("0,500,4,2,1,60,1,0\r\n{line}"));
-    }
-}
-
-#[test]
-fn tick_owner_first_point_after_head() {
-    check_body_mapper("1200,500,4,2,1,60,1,0");
-}
-
+#[track_caller]
 fn check_body_mapper(lines: &str) {
     let source = map(1, 60, "100,100,1000,2,0,L|300:100,1,200");
     let file = read(String::from_utf8(source.to_bytes()).unwrap().replace("0,500,4,2,1,60,1,0", lines).as_bytes());
@@ -482,7 +437,15 @@ fn tick_owner_repeat_mapper_reset() {
 }
 
 #[test]
-fn tick_owner_mapper_line_on_return_stays_independent() {
+fn the_check_after_a_save_finds_ticks_that_play_something_else() {
+    // Saved with no tick file; a soft-slidertick.wav at index 1 by read-back time changes the ticks.
+    let file = child(0);
+    let h = imported(&file, &[]);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mismatch = verify_compiled_osu(&out.to_bytes(), &h, &["soft-slidertick.wav".to_string()]).unwrap_err();
+    assert!(mismatch.detail.contains("slider tick"), "{mismatch}");
+
     let mut file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
     file.insert_green_line("1800,-100,4,2,3,40,0,0");
     file.insert_green_line("2100,-100,4,2,1,60,0,0");
@@ -493,53 +456,8 @@ fn tick_owner_mapper_line_on_return_stays_independent() {
     verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
     let corrupted = String::from_utf8(out.to_bytes()).unwrap().replace("2,3,40", "2,4,40");
     let err = verify_compiled_osu(corrupted.as_bytes(), &h, &[]).unwrap_err();
-    assert_eq!(err.time_ms, Some(h.bodies()[0].ticks()[1].ms()));
-}
+    assert_eq!(err.time_ms, Some(h.bodies()[0].ticks()[1].ms()), "the changed line is named");
 
-#[test]
-fn tick_owner_explicit_render_overrides_repeat_edit() {
-    use dawsu_hitsounding::tick_render::{SliderEditHistory, TickWrite, apply_tick_greenlines};
-    let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
-    let base = dec(&file, &[]);
-    let mut expected = base.clone();
-    expected.set_volume(MomentId(1), 80);
-    let (compiled, problems) = comp(&file, &expected);
-    assert!(problems.is_empty(), "{problems:?}");
-    let time_ms = base.bodies()[0].ticks()[1].ms();
-    let writes = [TickWrite { time_ms, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
-    SliderEditHistory::default().expect_ticks("diff", &mut expected, &base, &writes);
-    let (out, _) = apply_tick_greenlines(&compiled, &writes);
-    verify_compiled_osu(&out.to_bytes(), &expected, &[]).unwrap();
-    let err = verify_compiled_osu(&compiled.to_bytes(), &expected, &[]).unwrap_err();
-    assert_eq!(err.time_ms, Some(time_ms));
-}
-
-#[test]
-fn tick_owner_skin_clap_keeps_timing_index() {
-    check_repeat_addition("", SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }, &[]);
-}
-
-#[test]
-fn tick_owner_shadowed_skin_clap_changes_timing_index() {
-    check_repeat_addition("", lane(Hitsound::Clap, 0), &["soft-hitclap.wav".into()]);
-}
-
-#[test]
-fn tick_owner_explicit_edge_keeps_timing_samples() {
-    check_repeat_addition(",0|0|0,0:0|2:0:3:90:|0:0", lane(Hitsound::Whistle, 3), &[]);
-}
-
-fn check_repeat_addition(edges: &str, addition: SampleIdentity, folder: &[String]) {
-    let file = map(1, 60, &format!("100,100,1000,2,0,L|300:100,2,200{edges}"));
-    let mut h = dec(&file, folder);
-    h.add_hit(MomentId(1), addition);
-    let (out, problems) = comp(&file, &h);
-    assert!(problems.is_empty(), "{problems:?}");
-    verify_compiled_osu(&out.to_bytes(), &h, folder).unwrap();
-}
-
-#[test]
-fn tick_owner_repeat_rejects_real_index_and_volume_drift() {
     let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|2:0:3:90:|0:0");
     let mut h = dec(&file, &[]);
     h.add_hit(MomentId(1), lane(Hitsound::Whistle, 3));
@@ -551,39 +469,38 @@ fn tick_owner_repeat_rejects_real_index_and_volume_drift() {
     }
 }
 
-#[test]
-fn rendered_chain_body_and_orphan() {
-    check_chain(1, 60, false, 3, 2, false, false);
+#[track_caller]
+fn check_repeat_addition(edges: &str, addition: SampleIdentity, folder: &[String]) {
+    let file = map(1, 60, &format!("100,100,1000,2,0,L|300:100,2,200{edges}"));
+    let mut h = dec(&file, folder);
+    h.add_hit(MomentId(1), addition);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, folder).unwrap();
 }
 
 #[test]
-fn rendered_chain_repeat() {
+fn rendered_ticks_in_a_row_keep_their_sounds_through_a_save() {
+    check_chain(1, 60, false, 3, 2, false, false);
     for index_edit in [false, true] {
         check_chain(1, 60, true, 3, 2, false, index_edit);
     }
-}
-
-#[test]
-fn rendered_matching_sample() {
+    // The tick sound is the same sample as the rest.
     for repeat in [false, true] {
         check_chain(2, 60, repeat, 3, 2, false, false);
     }
-}
-
-#[test]
-fn rendered_low_volume() {
+    // Under the quietest volume that osu! plays.
     for repeat in [false, true] {
         check_chain(1, 3, repeat, 2, 1, false, false);
     }
-}
-
-#[test]
-fn rendered_mapper_breaks_chain() {
+    // A line of the mapper between the ticks.
     for repeat in [false, true] {
         check_chain(1, 60, repeat, 3, 2, true, false);
     }
+    check_chain(1, 60, false, 16, 16, false, false);
 }
 
+#[track_caller]
 fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: usize, mapper: bool, index_edit: bool) {
     use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds, find_tick_pair, remove_tick_pair};
     let spans = if repeat { 2 } else { 1 };
@@ -662,11 +579,6 @@ fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: us
     }
 }
 
-#[test]
-fn rendered_long_chain() {
-    check_chain(1, 60, false, 16, 16, false, false);
-}
-
 fn save_first_body(points: &str, objects: &str) -> OsuFile {
     save_body_edits(points, objects, |_| {})
 }
@@ -701,41 +613,18 @@ const FIRST: &str = "100,100,1000,2,0,L|400:100,1,300";
 const BOTH: &str = "100,100,1000,2,0,L|400:100,1,300\r\n100,100,5000,2,0,L|400:100,1,300";
 
 #[test]
-fn bounds_downstream_slider() {
+fn a_changed_slider_leaves_the_lines_outside_it_alone() {
     check_untouched(BOTH, 5500);
-}
-
-#[test]
-fn bounds_return_span() {
     check_untouched("100,100,1000,2,0,L|400:100,2,300", 2143);
-}
 
-fn check_untouched(objects: &str, time: usize) {
-    let downstream = format!("{time},-100,4,2,101,40,0,0\r\n{},-100,4,2,1,60,0,0", time + 5);
-    let saved = save_first_body(&format!("0,500,4,2,1,60,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,60,0,0\r\n{downstream}"), objects);
-    assert!(String::from_utf8(saved.to_bytes()).unwrap().contains(&downstream));
-    let summary = saved.change_summary();
-    assert_eq!((summary.green_lines_removed, summary.green_lines_added), (2, 4));
-}
-
-#[test]
-fn bounds_fractional_mapper_sv() {
     let downstream = "5500,-100,4,2,101,40,0,0\r\n5501,-50,4,2,1,90,0,0";
     let saved = save_first_body(&format!("0,500.6,4,2,1,60,1,0\r\n1501,-100.000000,4,2,100,35,0,0\r\n1506,-100.000000,4,2,1,60,0,0\r\n{downstream}"), BOTH);
     assert!(String::from_utf8(saved.to_bytes()).unwrap().contains(downstream));
-}
 
-const LOW: &str = "0,500,4,2,1,3,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,5,0,0";
-
-#[test]
-fn bounds_unsorted_floor() {
     let saved =
         save_first_body(&format!("5000,-100,4,2,1,60,0,0\r\n6000,-100,4,2,1,60,0,0\r\n7000,-100,4,2,1,60,0,0\r\n8000,-100,4,2,1,60,0,0\r\n{LOW}"), FIRST);
-    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(5)));
-}
+    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(5)), "unsorted lines after the slider");
 
-#[test]
-fn bounds_unsorted_mapper() {
     let points = format!("{LOW}\r\n5000,-100,4,2,1,60,0,0\r\n6000,-100,4,2,1,60,0,0\r\n2000,-100,4,2,1,3,0,0");
     save_first_body(&points, FIRST);
     // A second edit after the mapper reset forces a new restore at the first tail.
@@ -744,5 +633,16 @@ fn bounds_unsorted_mapper() {
         h.set_volume(MomentId(i), 75);
         h.set_body_volume(1, 75);
     });
-    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(3)));
+    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(3)), "unsorted lines around the slider");
 }
+
+#[track_caller]
+fn check_untouched(objects: &str, time: usize) {
+    let downstream = format!("{time},-100,4,2,101,40,0,0\r\n{},-100,4,2,1,60,0,0", time + 5);
+    let saved = save_first_body(&format!("0,500,4,2,1,60,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,60,0,0\r\n{downstream}"), objects);
+    assert!(String::from_utf8(saved.to_bytes()).unwrap().contains(&downstream));
+    let summary = saved.change_summary();
+    assert_eq!((summary.green_lines_removed, summary.green_lines_added), (2, 4));
+}
+
+const LOW: &str = "0,500,4,2,1,3,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,5,0,0";

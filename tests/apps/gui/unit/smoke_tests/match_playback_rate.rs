@@ -19,23 +19,6 @@ fn mapper_42_overview_can_change_speed_but_not_the_difficulty() {
 }
 
 #[test]
-fn mapper_42_compact_speed_picker_keeps_song_pitch_separate() {
-    let scratch = Scratch::new("compact-match-playback-rate");
-    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Tempo (Tests) [Hard].osu");
-    let mut h = build_harness_with_size(&scratch, egui::vec2(740., 800.));
-    open_copied_map(&mut h, map);
-    h.state_mut().app.set_speed(0.75);
-    h.run_steps(3);
-    h.get_by_label("75%").click();
-    h.run_steps(3);
-    h.get_by_label("Samples match playback rate").click();
-    h.run_steps(3);
-    assert!(h.state().app.samples_match_playback_rate());
-    assert!(h.state().app.preferences().keep_pitch);
-    assert_eq!(h.state().app.playback_speed(), 0.75);
-}
-
-#[test]
 fn mapper_42_samples_match_playback_rate() {
     let scratch = Scratch::new("match-playback-rate");
     let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Tempo (Tests) [Hard].osu");
@@ -57,4 +40,19 @@ fn mapper_42_samples_match_playback_rate() {
     h.run_steps(3);
     assert!(!h.state().app.samples_match_playback_rate());
     assert!(h.state().app.preferences().keep_pitch);
+
+    // The speed picker of a narrow window.
+    let scratch = Scratch::new("compact-match-playback-rate");
+    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Tempo (Tests) [Hard].osu");
+    let mut h = build_harness_with_size(&scratch, egui::vec2(740., 800.));
+    open_copied_map(&mut h, map);
+    h.state_mut().app.set_speed(0.75);
+    h.run_steps(3);
+    h.get_by_label("75%").click();
+    h.run_steps(3);
+    h.get_by_label("Samples match playback rate").click();
+    h.run_steps(3);
+    assert!(h.state().app.samples_match_playback_rate());
+    assert!(h.state().app.preferences().keep_pitch);
+    assert_eq!(h.state().app.playback_speed(), 0.75);
 }

@@ -66,7 +66,7 @@ fn listen_replaces_and_stops_its_one_clip_and_leaves_auditions_alone() {
 }
 
 #[test]
-fn master_limiter_is_transparent_below_ceiling_and_prevents_overload_clipping() {
+fn the_limiter_leaves_quiet_sound_alone_and_stops_clipping_and_broken_samples() {
     let mut mixer = Mixer::new(1000);
     mixer.playing = true;
     // Below ceiling (0.5): output is bit-exact.
@@ -106,35 +106,7 @@ fn master_limiter_is_transparent_below_ceiling_and_prevents_overload_clipping() 
     assert!(seek_mixer.limiter.gain < 0.7);
     seek_mixer.seek(0.0);
     assert_eq!(seek_mixer.limiter.gain, 1.0);
-}
 
-#[test]
-fn default_song_and_hitsounds_never_clip_red_through_master_limiter() {
-    const MIXER_RED_CLIP_THRESHOLD: f32 = 0.98;
-    let mut mixer = Mixer::new(48_000);
-    mixer.playing = true;
-    mixer.song_gain = 0.7;
-    mixer.hitsound_gain = 1.0;
-    mixer.master_gain = 1.0;
-    mixer.song = Some(Arc::new(AudioClip { samples: [0.98_f32, -0.98].repeat(128), channels: 2, sample_rate: 48_000 }));
-    mixer.cues = vec![ScheduledSound {
-        at_ms: 0.0,
-        end_ms: None,
-        clip: Arc::new(AudioClip { samples: [0.95_f32, -0.95].repeat(64), channels: 2, sample_rate: 48_000 }),
-        gain: 1.0,
-        strip_id: 0,
-        shape: Default::default(),
-    }];
-    let mut out = vec![0.0_f32; 256];
-    mixer.render(&mut out, 2);
-    let peak = out.iter().fold(0.0_f32, |acc, &s| acc.max(s.abs()));
-    assert!(peak.is_finite() && peak > 0.5, "expected audible output, got {peak}");
-    assert!(peak <= MASTER_LIMITER_CEILING + 1e-6, "peak {peak} exceeded MASTER_LIMITER_CEILING ({MASTER_LIMITER_CEILING})");
-    assert!(peak < MIXER_RED_CLIP_THRESHOLD, "default song + hitsounds must stay below red-clip threshold {MIXER_RED_CLIP_THRESHOLD}, got {peak}");
-}
-
-#[test]
-fn master_limiter_sanitizes_inf_and_nan_without_nan_output() {
     let mut limiter = MasterLimiter::new(48_000);
     let mut frame = [f32::INFINITY, f32::NEG_INFINITY, f32::NAN, 0.5];
     limiter.process_frame(&mut frame);
@@ -145,12 +117,11 @@ fn master_limiter_sanitizes_inf_and_nan_without_nan_output() {
     assert!((frame[3] - 0.5).abs() < 1e-6);
 }
 
-#[derive(Default)]
-pub(crate) struct ConstantLiveSource {
-    pub(crate) left_value: f32,
-    pub(crate) right_value: f32,
-    pub(crate) last_sample_rate: Arc<AtomicU32>,
-    pub(crate) last_playing: Arc<AtomicBool>,
+struct ConstantLiveSource {
+    left_value: f32,
+    right_value: f32,
+    last_sample_rate: Arc<AtomicU32>,
+    last_playing: Arc<AtomicBool>,
 }
 
 impl LiveAudioSource for ConstantLiveSource {

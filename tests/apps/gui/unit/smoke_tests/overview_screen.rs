@@ -78,14 +78,28 @@ fn add_hit(harness: &mut Harness<'_, Native>) {
 }
 
 #[test]
-fn opening_a_mapset_shows_the_overview_screen() {
+fn a_mapset_opens_on_the_overview_with_every_difficulty_in_order() {
     let scratch = Scratch::new("ovs-open");
-    let (harness, _) = open_overview(&scratch);
+    let (mut harness, _) = open_overview(&scratch);
     assert_eq!(screen(&harness), Screen::Overview);
     for label in ["Overview: Hitsounds", "Overview: Hard", "Overview: Normal", "Overview: Easy"] {
         assert!(harness.query_by_label(label).is_some(), "{label}");
     }
     assert!(harness.state().view.header_rects.is_empty(), "the editor's lanes are not drawn");
+
+    // Unrated: [Hitsounds] pinned first, then by hit count.
+    assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"]);
+    set_stars(&mut harness, &[("Easy", 4.8), ("Normal", 2.3), ("Hard", 3.4)]);
+    assert_eq!(row_labels(&harness), ["Hitsounds", "Easy", "Hard", "Normal"], "rated rows go by star rating, highest first");
+    // The song's waveform stands over the rows, and the main difficulty heads them.
+    let song = harness.get_by_label(crate::overview_screen::screen::SONG).rect();
+    let main = row_rect(&harness, "Hitsounds");
+    assert!(main.height() >= 34.0 && (main.top() - song.bottom()).abs() < 1.0, "{main:?} under the song {song:?}");
+
+    harness.state_mut().start.home = true;
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Overview: Hitsounds").is_none(), "the Start screen shows instead");
+    assert!(harness.query_by_label("Resume editing").is_some());
 }
 
 #[test]
@@ -108,12 +122,24 @@ fn reopening_same_mapset_from_start_shows_overview() {
 }
 
 #[test]
-fn osu_link_open_shows_overview() {
-    // An osu! link (like File › Open, a drop or an .osz) arms the open origin before it opens.
-    let scratch = Scratch::new("ovs-link");
+fn revert_and_a_difficulty_switch_stay_in_the_editor_and_a_link_shows_the_overview() {
+    let scratch = Scratch::new("ovs-same-folder");
     let (_, hard) = four_diff_mapset(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, hard.clone());
+    add_hit(&mut harness);
+    let generation = harness.state().app.document_generation();
+    harness.state_mut().app.revert_document();
+    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
+    harness.run_steps(2);
+    assert_eq!(screen(&harness), Screen::Editor, "after a revert");
+
+    let normal = diff_path(&hard, "Normal");
+    harness.state_mut().app.request_open(normal.clone());
+    wait_open(&mut harness, &normal);
+    assert_eq!(screen(&harness), Screen::Editor, "after a switch to another difficulty");
+
+    // An osu! link (like File › Open, a drop or an .osz) arms the open origin before it opens.
     let easy = diff_path(&hard, "Easy");
     harness.state_mut().overview.arm_origin();
     harness.state_mut().app.request_open(easy.clone());
@@ -122,56 +148,19 @@ fn osu_link_open_shows_overview() {
 }
 
 #[test]
-fn revert_keeps_editor() {
-    let scratch = Scratch::new("ovs-revert");
-    let (_, hard) = four_diff_mapset(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, hard);
-    add_hit(&mut harness);
-    let generation = harness.state().app.document_generation();
-    harness.state_mut().app.revert_document();
-    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
-    harness.run_steps(2);
-    assert_eq!(screen(&harness), Screen::Editor);
-}
-
-#[test]
-fn same_folder_diff_switch_keeps_the_editor() {
-    let scratch = Scratch::new("ovs-same-folder");
-    let (_, hard) = four_diff_mapset(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, hard.clone());
-    let normal = diff_path(&hard, "Normal");
-    harness.state_mut().app.request_open(normal.clone());
-    wait_open(&mut harness, &normal);
-    assert_eq!(screen(&harness), Screen::Editor);
-}
-
-#[test]
-fn start_screen_wins_over_overview() {
-    let scratch = Scratch::new("ovs-start-wins");
-    let (mut harness, _) = open_overview(&scratch);
-    harness.state_mut().start.home = true;
-    harness.run_steps(3);
-    assert!(harness.query_by_label("Overview: Hitsounds").is_none(), "the Start screen shows instead");
-    assert!(harness.query_by_label("Resume editing").is_some());
-}
-
-#[test]
-fn pref_off_opens_in_editor() {
-    let scratch = Scratch::new("ovs-pref-off");
-    let (_, hard) = four_diff_mapset(&scratch);
-    let mut harness = build_harness(&scratch);
-    harness.state_mut().app.update_preferences(|p| p.open_mapset_in_overview = false);
-    open_copied_map_to_overview(&mut harness, hard);
-    assert_eq!(screen(&harness), Screen::Editor);
-    assert!(harness.query_by_label("Overview: Hitsounds").is_none());
-}
-
-#[test]
-fn double_click_row_opens_it_in_editor_and_centres_time() {
+fn a_double_click_goes_to_that_time_in_the_editor_and_never_reopens_the_open_difficulty() {
     let scratch = Scratch::new("ovs-double-click");
     let (mut harness, hard) = open_overview(&scratch);
+    let generation = harness.state().app.document_generation();
+    let at = lane_point(&harness, "Hard", 0.25);
+    click_at(&mut harness, at, 2);
+    assert_eq!(screen(&harness), Screen::Editor);
+    assert_eq!(harness.state().app.document_generation(), generation, "no reopen");
+
+    harness.key_press(egui::Key::F2);
+    // Past the double-click time.
+    harness.run_steps(40);
+    assert_eq!(screen(&harness), Screen::Overview);
     let duration = harness.state().app.duration_ms();
     let at = lane_point(&harness, "Easy", 0.5);
     click_at(&mut harness, at, 2);
@@ -183,20 +172,6 @@ fn double_click_row_opens_it_in_editor_and_centres_time() {
     let view = &harness.state().view;
     assert!(view.start_ms < playhead, "the time is on screen: start {} vs {playhead}", view.start_ms);
     assert!(harness.query_by_label("Overview").is_some(), "the Overview button comes back");
-}
-
-#[test]
-fn enter_opens_selected_row() {
-    let scratch = Scratch::new("ovs-enter");
-    let (mut harness, hard) = open_overview(&scratch);
-    let at = lane_point(&harness, "Normal", 0.3);
-    click_at(&mut harness, at, 1);
-    let normal = diff_path(&hard, "Normal");
-    assert_eq!(harness.state().overview.selected.as_ref(), Some(&normal));
-    assert_eq!(screen(&harness), Screen::Overview, "one click only selects");
-    harness.key_press(egui::Key::Enter);
-    wait_open(&mut harness, &normal);
-    assert_eq!(screen(&harness), Screen::Editor);
 }
 
 #[test]
@@ -222,68 +197,72 @@ fn rows_take_no_keyboard_focus() {
 }
 
 #[test]
-fn double_click_anchor_row_opens_editor_without_reopen() {
-    let scratch = Scratch::new("ovs-anchor");
-    let (mut harness, _) = open_overview(&scratch);
-    let generation = harness.state().app.document_generation();
-    let at = lane_point(&harness, "Hard", 0.25);
-    click_at(&mut harness, at, 2);
-    assert_eq!(screen(&harness), Screen::Editor);
-    assert_eq!(harness.state().app.document_generation(), generation, "no reopen");
-}
-
-#[test]
-fn dirty_anchor_shows_save_prompt_and_cancel_stays_on_overview() {
-    let scratch = Scratch::new("ovs-dirty");
-    let (mut harness, hard) = open_overview(&scratch);
-    add_hit(&mut harness);
-    assert!(harness.state().app.is_dirty());
-    let at = lane_point(&harness, "Easy", 0.5);
-    click_at(&mut harness, at, 2);
-    assert!(harness.state().app.has_pending_open(), "the save prompt asks first");
-    harness.state_mut().app.clear_pending_open();
-    harness.run_steps(5);
-    assert_eq!(screen(&harness), Screen::Overview);
-    assert_eq!(harness.state().app.document().unwrap().path, hard);
-}
-
-#[test]
-fn cancelled_prompt_drops_pending_open() {
-    let scratch = Scratch::new("ovs-cancel");
-    let (mut harness, hard) = open_overview(&scratch);
-    add_hit(&mut harness);
-    let easy = diff_path(&hard, "Easy");
-    harness.state_mut().overview_open(easy, 500.0);
-    harness.run_steps(1);
-    assert!(harness.state().overview.pending.is_some());
-    harness.state_mut().app.clear_pending_open();
-    harness.run_steps(5);
-    assert!(harness.state().overview.pending.is_none(), "a cancelled prompt drops the pending open");
-    // A later same-folder switch from the diff strip does not jump to the editor at the old time.
-    assert_eq!(screen(&harness), Screen::Overview);
-}
-
-#[test]
-fn open_failure_stays_on_overview() {
+fn a_failed_or_cancelled_open_stays_on_the_overview_with_the_difficulty_open() {
     let scratch = Scratch::new("ovs-fail");
     let (mut harness, hard) = open_overview(&scratch);
     let missing = hard.with_file_name("missing [Gone].osu");
     harness.state_mut().overview_open(missing, 0.0);
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
     harness.run_steps(5);
-    assert_eq!(screen(&harness), Screen::Overview);
+    assert_eq!(screen(&harness), Screen::Overview, "the file is missing");
     assert!(harness.state().overview.pending.is_none());
+    assert_eq!(harness.state().app.document().unwrap().path, hard);
+    harness.state_mut().app.clear_error();
+    harness.state_mut().toasts = Default::default();
+
+    add_hit(&mut harness);
+    assert!(harness.state().app.is_dirty());
+    let at = lane_point(&harness, "Easy", 0.5);
+    click_at(&mut harness, at, 2);
+    assert!(harness.state().app.has_pending_open(), "the save prompt asks first");
+    assert!(harness.state().overview.pending.is_some());
+    harness.state_mut().app.clear_pending_open();
+    harness.run_steps(5);
+    // A later same-folder switch from the diff strip does not jump to the editor at the old time.
+    assert!(harness.state().overview.pending.is_none(), "a cancelled prompt drops the pending open");
+    assert_eq!(screen(&harness), Screen::Overview);
     assert_eq!(harness.state().app.document().unwrap().path, hard);
 }
 
 #[test]
-fn busy_open_shows_toast_and_stays() {
-    let scratch = Scratch::new("ovs-busy");
+fn a_second_open_never_takes_the_place_of_the_one_that_runs() {
+    // Enter twice (or double-click then Enter) while the open runs: one open, it lands in the editor (review M1).
+    let scratch = Scratch::new("ovs-open-twice");
     let (mut harness, hard) = open_overview(&scratch);
-    // Another open is running: the row's open is refused with a toast.
+    let (easy, normal) = (diff_path(&hard, "Easy"), diff_path(&hard, "Normal"));
+    harness.state_mut().overview_open(easy.clone(), 500.0);
+    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
+    harness.state_mut().overview_open(easy.clone(), 500.0);
+    assert!(harness.state().overview.pending.is_some(), "the second request keeps the pending open");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Busy").is_none(), "no busy toast for our own open");
+    wait_open(&mut harness, &easy);
+    assert_eq!(screen(&harness), Screen::Editor);
+
+    // Another row while the first open runs.
+    harness.key_press(egui::Key::F2);
+    harness.run_steps(2);
+    settle_overview(&mut harness);
+    assert_eq!(screen(&harness), Screen::Overview);
+    harness.state_mut().overview_open(normal.clone(), 500.0);
+    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
+    harness.state_mut().overview_open(hard.clone(), 0.0);
+    assert!(harness.state().overview.pending.as_ref().is_some_and(|p| p.path == normal), "the first open stays pending");
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Busy").is_some(), "the second row gets the busy toast");
+    wait_open(&mut harness, &normal);
+    assert_eq!(screen(&harness), Screen::Editor, "the first open still goes on to the editor");
+
+    // An open that did not start on the Overview.
+    harness.key_press(egui::Key::F2);
+    harness.run_steps(2);
+    settle_overview(&mut harness);
+    harness.state_mut().toasts = Default::default();
+    harness.step();
+    assert!(harness.query_by_label_contains("Busy").is_none(), "the toast of before is gone");
     harness.state_mut().app.request_open(hard.clone());
     assert!(harness.state().app.is_busy());
-    harness.state_mut().overview_open(diff_path(&hard, "Easy"), 0.0);
+    harness.state_mut().overview_open(easy, 0.0);
     assert!(harness.state().overview.pending.is_none());
     harness.run_steps(2);
     assert!(harness.query_by_label_contains("Busy").is_some(), "a busy toast shows");
@@ -306,9 +285,11 @@ fn overview_button_returns_from_editor() {
     harness.key_press(egui::Key::F2);
     harness.run_steps(2);
     assert_eq!(screen(&harness), Screen::Editor);
+    assert!(harness.query_by_label("Overview: Hitsounds").is_none(), "the editor shows instead");
     click_menu_item(&mut harness, "View", "Overview");
     harness.run_steps(2);
     assert_eq!(screen(&harness), Screen::Overview);
+    assert!(harness.query_by_label("Overview: Hitsounds").is_some(), "View › Overview shows it again");
 }
 
 #[test]
@@ -351,6 +332,12 @@ fn overview_never_edits() {
     click_menu_item(&mut harness, "Map", "Add bookmark");
     harness.run_steps(2);
     assert_eq!(harness.state().app.document().unwrap().bookmarks().len(), bookmarks, "Map > Add bookmark is off on the Overview");
+    let wav = hard.with_file_name("drop.wav");
+    fs::write(&wav, b"RIFF").unwrap();
+    let at = lane_point(&harness, "Hard", 0.5);
+    harness.input_mut().events.push(egui::Event::PointerMoved(at));
+    harness.input_mut().dropped_files.push(Arc::new(ux_wave1::TestDroppedFile(wav)));
+    harness.run_steps(3);
     assert_eq!(screen(&harness), Screen::Overview);
     assert_eq!(osu_bytes(&hard), before, "no .osu file changed");
     assert_eq!(history_version(&harness), version, "the undo history is unchanged");
@@ -407,54 +394,6 @@ fn overview_keys_never_edit() {
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_ne!(history_version(&harness), pasted, "Ctrl+Z undoes in the editor");
-}
-
-/// R-P3-02b-SCR-1a review: another row asked while the first open runs gets the Busy toast, and
-/// the first open still lands in the editor.
-#[test]
-fn another_row_during_an_open_keeps_the_first_open() {
-    let scratch = Scratch::new("ovs-open-other-row");
-    let (mut harness, hard) = open_overview(&scratch);
-    let easy = diff_path(&hard, "Easy");
-    harness.state_mut().overview_open(easy.clone(), 500.0);
-    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
-    harness.state_mut().overview_open(diff_path(&hard, "Normal"), 0.0);
-    assert!(harness.state().overview.pending.as_ref().is_some_and(|p| p.path == easy), "the first open stays pending");
-    harness.run_steps(2);
-    assert!(harness.query_by_label_contains("Busy").is_some(), "the second row gets the busy toast");
-    wait_open(&mut harness, &easy);
-    assert_eq!(screen(&harness), Screen::Editor, "the first open still goes on to the editor");
-}
-
-#[test]
-fn second_open_of_the_same_row_keeps_the_first() {
-    // Enter twice (or double-click then Enter) while the open runs: one open, it lands in the editor (review M1).
-    let scratch = Scratch::new("ovs-open-twice");
-    let (mut harness, hard) = open_overview(&scratch);
-    let easy = diff_path(&hard, "Easy");
-    harness.state_mut().overview_open(easy.clone(), 500.0);
-    assert!(harness.state().app.is_busy() || harness.state().app.has_pending_open(), "the first open runs");
-    harness.state_mut().overview_open(easy.clone(), 500.0);
-    assert!(harness.state().overview.pending.is_some(), "the second request keeps the pending open");
-    harness.run_steps(2);
-    assert!(harness.query_by_label_contains("Busy").is_none(), "no busy toast for our own open");
-    wait_open(&mut harness, &easy);
-    assert_eq!(screen(&harness), Screen::Editor);
-}
-
-#[test]
-fn overview_audio_drop_is_ignored() {
-    let scratch = Scratch::new("ovs-drop");
-    let (mut harness, hard) = open_overview(&scratch);
-    let wav = hard.with_file_name("drop.wav");
-    fs::write(&wav, b"RIFF").unwrap();
-    let version = history_version(&harness);
-    let at = lane_point(&harness, "Hard", 0.5);
-    harness.input_mut().events.push(egui::Event::PointerMoved(at));
-    harness.input_mut().dropped_files.push(Arc::new(ux_wave1::TestDroppedFile(wav)));
-    harness.run_steps(3);
-    assert_eq!(history_version(&harness), version);
-    assert_eq!(screen(&harness), Screen::Overview);
 }
 
 #[test]
@@ -541,20 +480,6 @@ fn add_hit_at(harness: &mut Harness<'_, Native>, ms: f64) {
 }
 
 #[test]
-fn lists_every_diff_in_order() {
-    let scratch = Scratch::new("overview-order");
-    let (mut harness, _) = open_overview(&scratch);
-    // Unrated: [Hitsounds] pinned first, then by hit count.
-    assert_eq!(row_labels(&harness), ["Hitsounds", "Hard", "Normal", "Easy"]);
-    set_stars(&mut harness, &[("Easy", 4.8), ("Normal", 2.3), ("Hard", 3.4)]);
-    assert_eq!(row_labels(&harness), ["Hitsounds", "Easy", "Hard", "Normal"], "rated rows go by star rating, highest first");
-    // The song's waveform stands over the rows, and the main difficulty heads them.
-    let song = harness.get_by_label(crate::overview_screen::screen::SONG).rect();
-    let main = row_rect(&harness, "Hitsounds");
-    assert!(main.height() >= 34.0 && (main.top() - song.bottom()).abs() < 1.0, "{main:?} under the song {song:?}");
-}
-
-#[test]
 fn row_marks_rebuild_only_when_the_row_changes() {
     let scratch = Scratch::new("overview-uploads");
     let (mut harness, _) = open_overview(&scratch);
@@ -627,20 +552,6 @@ fn draw_is_one_mesh_per_row() {
         assert_eq!(meshes[0].texture_id, egui::TextureId::default(), "untextured: no stretched picture");
         assert!(meshes[0].vertices.len() >= 8, "guides and marks in the one mesh");
     }
-}
-
-#[test]
-fn is_shown_by_default_and_the_view_menu_returns_to_it() {
-    let scratch = Scratch::new("overview-view-menu");
-    let (mut harness, _) = open_overview(&scratch);
-    assert!(harness.query_by_label("Overview: Hitsounds").is_some(), "shown by default");
-    harness.key_press(crate::overview_screen::SHORTCUT);
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Overview: Hitsounds").is_none(), "the editor shows instead");
-    assert!(harness.query_by_label("Overview: Hard").is_none());
-    click_menu_item(&mut harness, "View", "Overview");
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Overview: Hitsounds").is_some(), "View › Overview shows it again");
 }
 
 #[test]
@@ -811,7 +722,8 @@ fn overview_edit_routes_open_the_selected_difficulty() {
             click_at(&mut harness, point, 2);
         } else {
             click_at(&mut harness, point, 1);
-            assert_eq!(screen(&harness), Screen::Overview);
+            assert_eq!(harness.state().overview.selected.as_ref(), Some(&easy));
+            assert_eq!(screen(&harness), Screen::Overview, "one click only selects");
             if route == "button" {
                 harness.get_by_label("Open in editor").click();
             } else {

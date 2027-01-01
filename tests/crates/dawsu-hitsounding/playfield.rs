@@ -20,15 +20,13 @@ fn heights(p: &Playfield) -> Vec<i32> {
 }
 
 #[test]
-fn circle_size_and_approach_rate_set_radius_preempt_and_fade_in() {
+fn circles_are_as_big_and_appear_as_early_as_in_osu() {
     let p = map(14, "CircleSize:4\nOverallDifficulty:8\nApproachRate:9\n", "100,100,1000,1,0\n");
     assert!((p.radius - 64.0 * 0.570_233_7).abs() < 1e-4);
     assert_eq!(p.preempt, 600.0);
     assert_eq!(p.fade_in, 400.0);
-}
 
-#[test]
-fn without_an_approach_rate_the_overall_difficulty_counts() {
+    // Without an approach rate the overall difficulty counts.
     let p = map(14, "CircleSize:4\nOverallDifficulty:10\n", "100,100,1000,1,0\n");
     assert_eq!(p.preempt, 450.0);
     // TimeFadeIn = 400 × min(1, 450 / 450).
@@ -36,23 +34,26 @@ fn without_an_approach_rate_the_overall_difficulty_counts() {
 }
 
 #[test]
-fn circles_on_one_spot_stack_up_and_left_from_the_last() {
+fn objects_on_one_spot_stack_as_in_osu() {
     // Preempt 1200 at AR 5, threshold 1200 × 0.7 = 840 ms.
+    for (what, version, objects, want) in [
+        ("circles stack from the last", 14, "200,200,1000,1,0\n200,200,1100,1,0\n201,201,1200,1,0\n", vec![2, 1, 0]),
+        ("circles too far apart in time", 14, "200,200,1000,1,0\n200,200,1900,1,0\n", vec![0, 0]),
+        ("spinners never stack", 14, "256,192,1000,12,0,1500\n256,192,1600,1,0\n", vec![0, 0]),
+        // applyStackingOld counts up from the first object instead.
+        ("maps before version 6", 5, "200,200,1000,1,0\n200,200,1100,1,0\n", vec![1, 0]),
+        // lazer subtracts the times as C# ints, which wrap; heights [1, 0] as in a release build.
+        ("extreme times wrap", 14, "200,200,-2147483647,1,0\n200,200,2147483647,1,0\n", vec![1, 0]),
+    ] {
+        assert_eq!(heights(&map(version, "ApproachRate:5\n", objects)), want, "{what}");
+    }
+
+    // Up and to the left.
     let p = map(14, "ApproachRate:5\n", "200,200,1000,1,0\n200,200,1100,1,0\n201,201,1200,1,0\n");
-    assert_eq!(heights(&p), vec![2, 1, 0]);
     let offset = p.objects[0].stack_offset(p.scale);
     assert_eq!(offset, Vector2::new(2.0 * p.scale * -6.4, 2.0 * p.scale * -6.4));
-}
 
-#[test]
-fn circles_too_far_apart_in_time_do_not_stack() {
-    let p = map(14, "ApproachRate:5\n", "200,200,1000,1,0\n200,200,1900,1,0\n");
-    assert_eq!(heights(&p), vec![0, 0]);
-}
-
-#[test]
-fn circles_on_a_slider_end_stack_down_and_right() {
-    // A 100 px slider from 100,100 to 200,100; 1 beat at 500 ms (velocity 100 × 1 / 500 per ms).
+    // On a slider end, down and to the right. A 100 px slider from 100,100 to 200,100; 1 beat at 500 ms (velocity 100 × 1 / 500 per ms).
     let p = map(14, "ApproachRate:5\n", "100,100,1000,2,0,L|200:100,1,100\n200,100,1600,1,0\n200,100,1700,1,0\n");
     assert_eq!(p.objects[0].kind, Kind::Slider);
     assert_eq!(p.objects[0].end_time, 1500.0);
@@ -61,34 +62,25 @@ fn circles_on_a_slider_end_stack_down_and_right() {
 }
 
 #[test]
-fn a_slider_with_two_spans_ends_where_it_started() {
+fn sliders_and_spinners_sit_where_osu_puts_them() {
+    // A slider with two spans ends where it started.
     let p = map(14, "ApproachRate:5\n", "100,100,1000,2,0,L|200:100,2,100\n");
     let slider = &p.objects[0];
     assert_eq!(slider.span_count, 2);
     assert_eq!(slider.end_position(), Vector2::new(100.0, 100.0));
     assert_eq!(slider.curve_position_at(0.25), Vector2::new(50.0, 0.0));
     assert_eq!(slider.curve_position_at(0.75), Vector2::new(50.0, 0.0));
-}
 
-#[test]
-fn spinners_never_stack() {
-    let p = map(14, "ApproachRate:5\n", "256,192,1000,12,0,1500\n256,192,1600,1,0\n");
-    assert_eq!(heights(&p), vec![0, 0]);
-}
+    // Slider ticks.
+    // 200 px at velocity 100 px per 500 ms beat, tick rate 1: one tick a beat, at 1500; the tail at 2000.
+    let p = map(14, "ApproachRate:5\n", "100,100,1000,2,0,L|300:100,1,200\n");
+    assert_eq!(p.objects[0].ticks, vec![1500.0]);
+    let p = map(14, "ApproachRate:5\n", "100,100,1000,1,0\n");
+    assert!(p.objects[0].ticks.is_empty());
 
-#[test]
-fn maps_before_version_6_use_the_old_stacking() {
-    // applyStackingOld counts up from the first object instead.
-    let p = map(5, "ApproachRate:5\n", "200,200,1000,1,0\n200,200,1100,1,0\n");
-    assert_eq!(heights(&p), vec![1, 0]);
-}
-
-#[test]
-fn taiko_and_catch_maps_have_no_playfield() {
-    for mode in [1, 2] {
-        let text = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n100,100,1000,1,0\n");
-        assert!(playfield(&OsuFile::read(text.as_bytes().to_vec()).file).is_none(), "mode {mode} must not produce a playfield");
-    }
+    // A spinner sits in the centre, wherever its line puts it.
+    let p = map(14, "ApproachRate:5\n", "10,20,1000,12,0,2000\n");
+    assert_eq!(p.objects[0].position, Vector2::new(256.0, 192.0));
 }
 
 #[test]
@@ -115,28 +107,11 @@ fn every_save_pack_map_has_a_playfield_with_every_object() {
         checked += 1;
     }
     assert!(checked > 0);
-}
 
-#[test]
-fn extreme_times_wrap_as_lazer_does_instead_of_stopping() {
-    // lazer subtracts the times as C# ints, which wrap; heights [1, 0] as in a release build.
-    let p = map(14, "ApproachRate:5\n", "200,200,-2147483647,1,0\n200,200,2147483647,1,0\n");
-    assert_eq!(heights(&p), vec![1, 0]);
-}
-
-#[test]
-fn spinners_sit_in_the_playfield_centre() {
-    let p = map(14, "ApproachRate:5\n", "10,20,1000,12,0,2000\n");
-    assert_eq!(p.objects[0].position, Vector2::new(256.0, 192.0));
-}
-
-#[test]
-fn sliders_carry_their_tick_times() {
-    // 200 px at velocity 100 px per 500 ms beat, tick rate 1: one tick a beat, at 1500; the tail at 2000.
-    let p = map(14, "ApproachRate:5\n", "100,100,1000,2,0,L|300:100,1,200\n");
-    assert_eq!(p.objects[0].ticks, vec![1500.0]);
-    let p = map(14, "ApproachRate:5\n", "100,100,1000,1,0\n");
-    assert!(p.objects[0].ticks.is_empty());
+    for mode in [1, 2] {
+        let text = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n100,100,1000,1,0\n");
+        assert!(playfield(&OsuFile::read(text.as_bytes().to_vec()).file).is_none(), "mode {mode} must not produce a playfield");
+    }
 }
 
 /// osu!catch at 0.2 playfield pixels per ms, with a slider tick each beat of 500 ms.
@@ -151,7 +126,7 @@ fn falling(objects: &str) -> Vec<CatchObject> {
 }
 
 #[test]
-fn a_juice_stream_falls_as_fruits_droplets_and_tiny_droplets() {
+fn an_osu_catch_map_falls_as_in_osu() {
     // Two spans of 200 px: fruits at 1000, 2000 and 3000 ms, droplets at 1500 and 2500 ms.
     let objects = falling("100,100,1000,2,0,L|300:100,2,200\n256,192,4000,1,0\n");
     let of = |kind: CatchKind| objects.iter().filter(|o| o.kind == kind).map(|o| (o.time, o.x)).collect::<Vec<_>>();
@@ -163,36 +138,32 @@ fn a_juice_stream_falls_as_fruits_droplets_and_tiny_droplets() {
     let offsets: Vec<f32> = tiny[..14].iter().map(|(time, x)| (x - (100.0 + (*time as f32 - 1000.0) * 0.2)).round()).collect();
     assert_eq!(offsets, [-14.0, -10.0, -2.0, 15.0, 17.0, 1.0, 0.0, -7.0, -11.0, -3.0, 14.0, 4.0, -8.0, 5.0]);
     assert!(objects.iter().all(|o| o.sounds == (o.kind != CatchKind::TinyDroplet)));
-}
 
-#[test]
-fn bananas_land_where_osu_puts_them() {
+    // Bananas land where osu! puts them.
     let objects = falling("256,192,1000,12,0,1500\n");
     let times: Vec<f64> = objects.iter().map(|o| o.time).collect();
     assert_eq!(times, [1000.0, 1062.5, 1125.0, 1187.5, 1250.0, 1312.5, 1375.0, 1437.5, 1500.0]);
     let places = [65.55, 482.88, 164.77, 315.22, 145.72, 159.17, 310.31, 441.52, 428.5];
     assert!(objects.iter().zip(places).all(|(o, x)| (o.x - x).abs() < 0.01), "{objects:?}");
     assert_eq!(objects.iter().map(|o| o.sounds).collect::<Vec<_>>(), [false, false, false, false, false, false, false, false, true]);
-}
 
-#[test]
-fn everything_that_plays_in_an_osu_catch_map_falls_at_that_time() {
-    use dawsu_hitsounding::rules::{Answer, answer};
-    let file = OsuFile::read(dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).file;
-    let Answer::Objects(answers) = answer(&file, &[]) else { panic!("osu!catch is read") };
-    let mut plays: Vec<f64> = answers
-        .iter()
-        .flat_map(|o| match &o.slider {
-            Some(slider) => slider.parts.iter().map(|part| part.time).collect(),
-            None => vec![o.end_time.unwrap_or(o.start_time)],
-        })
-        .collect();
-    plays.sort_by(f64::total_cmp);
-    let falls: Vec<f64> = catch_field(&file).unwrap().objects.iter().filter(|o| o.sounds).map(|o| o.time).collect();
-    assert_eq!(falls, plays);
-}
-
-#[test]
-fn showers_of_days_stop_at_one_limit_for_the_map() {
+    // Showers of days stop at one limit for the map.
     assert_eq!(falling("256,192,1000,12,0,1000000000\n256,192,1000000000,12,0,2000000000\n").len(), 200_000);
+
+    // Everything that plays falls at that time.
+    {
+        use dawsu_hitsounding::rules::{Answer, answer};
+        let file = OsuFile::read(dawsu_test_support::save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu")).file;
+        let Answer::Objects(answers) = answer(&file, &[]) else { panic!("osu!catch is read") };
+        let mut plays: Vec<f64> = answers
+            .iter()
+            .flat_map(|o| match &o.slider {
+                Some(slider) => slider.parts.iter().map(|part| part.time).collect(),
+                None => vec![o.end_time.unwrap_or(o.start_time)],
+            })
+            .collect();
+        plays.sort_by(f64::total_cmp);
+        let falls: Vec<f64> = catch_field(&file).unwrap().objects.iter().filter(|o| o.sounds).map(|o| o.time).collect();
+        assert_eq!(falls, plays);
+    }
 }

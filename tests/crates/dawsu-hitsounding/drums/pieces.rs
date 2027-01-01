@@ -16,7 +16,7 @@ fn kit() -> DrumMap {
 }
 
 #[test]
-fn a_piece_round_trips_and_a_map_without_one_writes_no_new_field() {
+fn a_drum_piece_is_saved_and_a_broken_one_never_loses_the_kit() {
     let mut m = kit();
     let before = write_dawsudrum(&m).unwrap();
     assert!(!before.contains("Piece"), "{before}");
@@ -24,10 +24,7 @@ fn a_piece_round_trips_and_a_map_without_one_writes_no_new_field() {
     let text = write_dawsudrum(&m).unwrap();
     assert_eq!(read_dawsudrum(&text).unwrap(), m);
     assert_eq!(write_dawsudrum(&read_dawsudrum(&before).unwrap()).unwrap(), before);
-}
 
-#[test]
-fn a_piece_this_version_cannot_read_never_loses_the_kit() {
     for bad in ["7", "null", "\"  \"", "[\"Snare\"]", "\"a\\nb\""] {
         let text = format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null,"Piece":{bad}}}]}}"#);
         let read = read_dawsudrum(&text).unwrap_or_else(|e| panic!("{bad}: {e}"));
@@ -39,7 +36,7 @@ fn a_piece_this_version_cannot_read_never_loses_the_kit() {
 }
 
 #[test]
-fn grouped_rows_stand_together_and_the_first_is_the_main_sound() {
+fn drums_of_one_piece_stand_together_until_they_leave_it() {
     let mut m = kit();
     m.group_rows(&[4, 0]).unwrap();
     assert_eq!(names(&m), ["Snare", "Snare Rim", "Kick", "Snare Ghost", "Ride"]);
@@ -49,34 +46,25 @@ fn grouped_rows_stand_together_and_the_first_is_the_main_sound() {
     assert_eq!(m.piece_rows("SNARE"), [0, 1, 2]);
     m.make_main_row(2).unwrap();
     assert_eq!(names(&m), ["Snare Ghost", "Snare", "Snare Rim", "Kick", "Ride"]);
-}
 
-#[test]
-fn a_row_leaves_its_piece_and_the_last_one_is_ordinary_again() {
     let mut m = kit();
     m.group_rows(&[0, 2, 4]).unwrap();
     m.ungroup_row(0).unwrap();
-    assert_eq!(names(&m), ["Snare Ghost", "Snare Rim", "Snare", "Kick", "Ride"]);
-    assert_eq!(m.piece_rows("Snare"), [0, 1]);
+    assert_eq!(names(&m), ["Snare Ghost", "Snare Rim", "Snare", "Kick", "Ride"], "a row leaves its piece");
+    assert_eq!(m.piece_rows("Snare"), [0, 1], "a row leaves its piece");
     m.ungroup_row(1).unwrap();
-    assert!(m.rows.iter().all(|r| r.piece.is_none()));
-    assert_eq!(m.ungroup_row(0), Err(PieceError::NotInPiece));
-}
+    assert!(m.rows.iter().all(|r| r.piece.is_none()), "a row leaves its piece");
+    assert_eq!(m.ungroup_row(0), Err(PieceError::NotInPiece), "a row leaves its piece");
 
-#[test]
-fn unusable_selections_change_nothing() {
     let mut m = kit();
     let before = m.clone();
-    assert_eq!(m.group_rows(&[1]), Err(PieceError::TooFew));
-    assert_eq!(m.group_rows(&[1, 9]), Err(PieceError::NoRow));
-    assert_eq!(m.make_main_row(9), Err(PieceError::NoRow));
-    assert_eq!(m, before);
-}
+    assert_eq!(m.group_rows(&[1]), Err(PieceError::TooFew), "an unusable selection changes nothing");
+    assert_eq!(m.group_rows(&[1, 9]), Err(PieceError::NoRow), "an unusable selection changes nothing");
+    assert_eq!(m.make_main_row(9), Err(PieceError::NoRow), "an unusable selection changes nothing");
+    assert_eq!(m, before, "an unusable selection changes nothing");
 
-#[test]
-fn a_second_piece_gets_a_free_name() {
     let mut m = map((1..=4).map(|i| row(i, &format!("Hats {i}"), None, Some(42))).collect());
-    assert_eq!(m.group_rows(&[0, 1]).unwrap(), "Hats");
-    assert_eq!(m.group_rows(&[2, 3]).unwrap(), "Hats 2");
+    assert_eq!(m.group_rows(&[0, 1]).unwrap(), "Hats", "a second piece gets a free name");
+    assert_eq!(m.group_rows(&[2, 3]).unwrap(), "Hats 2", "a second piece gets a free name");
     m.validate().unwrap();
 }

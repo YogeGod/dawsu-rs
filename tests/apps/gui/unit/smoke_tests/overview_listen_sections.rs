@@ -73,20 +73,34 @@ fn cycle(harness: &Harness<'_, Native>) -> (f64, f64, bool) {
 }
 
 #[test]
-fn solo_button_marks_row_and_shows_listening_label() {
+fn the_s_buttons_and_the_listening_label_switch_what_you_hear() {
     let scratch = Scratch::new("ovl-solo");
     let (mut harness, _) = open_with(&scratch, |t| t);
     assert!(harness.query_by_label("Listening to: Easy").is_none());
     assert_eq!(harness.state().app.overview_solo(), None, "the open difficulty plays at first");
+    let hard = listen::s_label("Hard");
+    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "S is off on the open row");
+    click_label(&mut harness, &hard);
+    assert_eq!(harness.state().app.overview_solo(), None, "the open row is never soloed");
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open);
     let easy = solo(&mut harness, "Easy");
     assert_eq!(harness.state().app.overview_solo(), Some(easy.as_path()), "S marks the row as soloed");
-    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Soloed(easy));
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Soloed(easy.clone()));
     assert!(harness.query_by_label("Listening to: Easy").is_some(), "the amber label names the heard difficulty");
     assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "still off while another row is soloed");
+    click_label(&mut harness, &hard);
+    assert_eq!(harness.state().app.overview_solo(), Some(easy.as_path()), "a click on the open row's S changes nothing");
     // A second click on the lit S goes back to the open difficulty.
     click_label(&mut harness, &listen::s_label("Easy"));
     assert_eq!(harness.state().app.overview_solo(), None);
     assert!(harness.query_by_label("Listening to: Easy").is_none());
+    // So does a click on the label.
+    solo(&mut harness, "Normal");
+    click_label(&mut harness, "Listening to: Normal");
+    assert_eq!(harness.state().app.overview_solo(), None);
+    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open, "the open difficulty plays again");
+    assert!(harness.query_by_label("Listening to: Normal").is_none(), "the label goes away");
 }
 
 #[test]
@@ -109,17 +123,6 @@ fn solo_button_disabled_on_unsupported_mode_row() {
     assert!(listen::unplayable(&row).contains("osu!taiko"), "the tooltip says why: {}", listen::unplayable(&row));
 }
 
-#[test]
-fn clicking_listening_label_clears_solo() {
-    let scratch = Scratch::new("ovl-label");
-    let (mut harness, _) = open_with(&scratch, |t| t);
-    solo(&mut harness, "Normal");
-    click_label(&mut harness, "Listening to: Normal");
-    assert_eq!(harness.state().app.overview_solo(), None);
-    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open, "the open difficulty plays again");
-    assert!(harness.query_by_label("Listening to: Normal").is_none(), "the label goes away");
-}
-
 /// The section from 1000 to 3000 ms fills the rows, with a little of the song on both sides.
 fn assert_shows_the_section(harness: &Harness<'_, Native>) {
     let (start, end) = (fraction_of(harness, 1000.0), fraction_of(harness, 3000.0));
@@ -127,7 +130,7 @@ fn assert_shows_the_section(harness: &Harness<'_, Native>) {
 }
 
 #[test]
-fn section_click_zooms_to_it_and_keeps_the_playhead() {
+fn a_click_shows_a_section_and_a_double_click_also_cycles_it() {
     let scratch = Scratch::new("ovl-section-click");
     // A long song, so the section is a small part of it.
     let (mut harness, _) = open_with(&scratch, |t| format!("{}256,192,9000,1,0,0:0:0:0:\n", with_bookmarks(t)));
@@ -140,28 +143,16 @@ fn section_click_zooms_to_it_and_keeps_the_playhead() {
     assert!(harness.state().overview.view.zoom > 1.0, "a click on a section zooms in");
     assert_shows_the_section(&harness);
     assert_eq!((harness.state().app.position_ms(), cycle(&harness)), before, "playhead and cycle stay");
-}
 
-#[test]
-fn song_row_section_double_click_sets_cycle_to_section() {
-    let scratch = Scratch::new("ovl-section-cycle");
-    let (mut harness, _) = open_with(&scratch, with_bookmarks);
-    let playhead = harness.state().app.position_ms();
-    let at = strip_at(&harness, 2000.0);
-    click_at(&mut harness, at, 2);
-    assert_eq!(cycle(&harness), (1000.0, 3000.0, true), "the cycle is exactly the section");
-    assert_eq!(harness.state().app.position_ms(), playhead);
-}
-
-#[test]
-fn double_click_shows_the_section_and_cycles_it() {
-    let scratch = Scratch::new("ovl-section-both");
-    let (mut harness, _) = open_with(&scratch, |t| format!("{}256,192,9000,1,0,0:0:0:0:\n", with_bookmarks(t)));
-    // From the whole song: the first click zooms, the second still lands on the sections.
+    // From the whole song again: the first click zooms, the second still lands on the sections.
+    // The pause keeps the click before out of the double-click.
+    harness.state_mut().overview.view = crate::overview_screen::view::View::default();
+    harness.run_steps(60);
     let at = strip_at(&harness, 1100.0);
     click_at(&mut harness, at, 2);
     assert_shows_the_section(&harness);
-    assert_eq!(cycle(&harness), (1000.0, 3000.0, true));
+    assert_eq!(cycle(&harness), (1000.0, 3000.0, true), "the cycle is exactly the section");
+    assert_eq!(harness.state().app.position_ms(), before.0, "a double-click keeps the playhead too");
 }
 
 #[test]
@@ -271,21 +262,6 @@ fn pick(harness: &mut Harness<'_, Native>, current: &str, item: &str) {
 }
 
 #[test]
-fn solo_button_is_off_on_the_open_row() {
-    let scratch = Scratch::new("ovl-solo-open");
-    let (mut harness, _) = open_with(&scratch, |t| t);
-    let hard = listen::s_label("Hard");
-    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "S is off on the open row");
-    click_label(&mut harness, &hard);
-    assert_eq!(harness.state().app.overview_solo(), None, "the open row is never soloed");
-    assert_eq!(harness.state().app.playback_target(), PlaybackTarget::Open);
-    solo(&mut harness, "Easy");
-    assert!(harness.get_by_label(&hard).accesskit_node().is_disabled(), "still off while another row is soloed");
-    click_label(&mut harness, &hard);
-    assert_eq!(harness.state().app.overview_solo(), Some(row_path(&harness, "Easy").as_path()));
-}
-
-#[test]
 fn keys_solo_the_selected_row_and_go_back() {
     let scratch = Scratch::new("ovl-keys-solo");
     let (mut harness, _) = open_with(&scratch, |t| t);
@@ -326,15 +302,12 @@ fn l_key_cycles_the_section_under_the_playhead() {
     press(&mut harness, sections_ui::CYCLE_KEY);
     assert_eq!(cycle(&harness), (1000.0, 3000.0, true), "the cycle is the section under the playhead");
     assert_eq!(harness.state().app.position_ms(), playhead, "the playhead stays");
-}
 
-#[test]
-fn l_key_without_sections_changes_nothing() {
     let scratch = Scratch::new("ovl-keys-cycle-none");
     let (mut harness, _) = open_with(&scratch, |t| t);
     let before = cycle(&harness);
     press(&mut harness, sections_ui::CYCLE_KEY);
-    assert_eq!(cycle(&harness), before);
+    assert_eq!(cycle(&harness), before, "without sections L changes nothing");
 }
 
 #[test]

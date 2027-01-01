@@ -66,11 +66,18 @@ fn an_unwritable_slider_node_is_left_out_and_the_rest_is_written() {
     assert!(matches!(left.problem.kind, ProblemKind::NeedsSampleMix(_)));
     assert_eq!(held(&drawn, &base, left.part), Some(left.held.clone()));
     assert!(!rolled.effective.moment(tail).is_changed());
-}
 
-#[test]
-fn a_node_written_before_keeps_its_last_written_fields() {
-    let base = read(MAP);
+    // Without leaving hits out, the problem refuses the save and nothing changes.
+    let mut drawn = opened.clone();
+    drawn.add_hit(tail, skin(SampleSet::Soft, Hitsound::Clap));
+    drawn.add_hit(tail, skin(SampleSet::Drum, Hitsound::Clap));
+    let inputs = Inputs { base: &base, drawn: &drawn, written: &opened, hs: true, owned: &BTreeSet::new(), loose_in_project: false, roll_back: false };
+    let rolled = compile_with_roll_back(&inputs, &|_| false, &mut |pass, _, _| Ok(Ok(pass.out.clone())), &|| false, &mut |_, _| {}).unwrap();
+    assert_eq!(rolled.refused.len(), 1);
+    assert!(rolled.left_out.is_empty());
+    assert_eq!(rolled.effective, drawn);
+
+    // A node that was written before keeps its last written fields.
     let mut written = dec(&base);
     let tail = node(&written, 1);
     written.add_hit(tail, skin(SampleSet::Soft, Hitsound::Clap));
@@ -105,7 +112,7 @@ fn an_hs_group_under_an_indexed_line_gets_its_circle_and_a_green_line() {
 }
 
 #[test]
-fn a_body_volume_in_hs_mode_is_written_with_one_green_line_pair() {
+fn a_body_volume_in_hs_mode_is_written_or_left_out_together_with_its_head() {
     let base = read(MAP);
     let opened = dec(&base);
     let mut drawn = opened.clone();
@@ -114,6 +121,18 @@ fn a_body_volume_in_hs_mode_is_written_with_one_green_line_pair() {
     assert!(rolled.left_out.is_empty(), "{:?}", rolled.left_out);
     let green = rolled.out.timing_points().iter().filter(|tp| !tp.uninherited()).count();
     assert_eq!(green, 2, "the body's line and the line that gives 70% back");
+
+    // No room for its green line: the body and then its head are left out.
+    let base = read(CROWDED_HEAD);
+    let opened = dec(&base);
+    let mut drawn = opened.clone();
+    drawn.set_body_volume(0, 40);
+    let rolled = roll(&base, &drawn, &opened, true);
+    assert_eq!(rolled.out.to_bytes(), base.to_bytes());
+    assert_eq!(rolled.rounds, 3);
+    let parts: Vec<_> = rolled.left_out.iter().map(|entry| entry.part).collect();
+    let head = drawn.moment(node(&drawn, 0)).place();
+    assert!(parts.contains(&Part::Body(drawn.bodies()[0].object())) && parts.contains(&Part::Moment(head)), "{parts:?}");
 }
 
 #[test]
@@ -133,33 +152,4 @@ fn an_hs_group_written_before_keeps_its_one_circle() {
     assert_eq!(second.circles.keys().copied().collect::<Vec<_>>(), [3000]);
     let [left] = &second.left_out[..] else { panic!("{:?}", second.left_out) };
     assert_eq!(left.part, Part::Group(3000));
-}
-
-#[test]
-fn a_body_volume_in_hs_mode_rolls_back_the_body_then_its_head() {
-    let base = read(CROWDED_HEAD);
-    let opened = dec(&base);
-    let mut drawn = opened.clone();
-    drawn.set_body_volume(0, 40);
-    let rolled = roll(&base, &drawn, &opened, true);
-    assert_eq!(rolled.out.to_bytes(), base.to_bytes());
-    assert_eq!(rolled.rounds, 3);
-    let parts: Vec<_> = rolled.left_out.iter().map(|entry| entry.part).collect();
-    let head = drawn.moment(node(&drawn, 0)).place();
-    assert!(parts.contains(&Part::Body(drawn.bodies()[0].object())) && parts.contains(&Part::Moment(head)), "{parts:?}");
-}
-
-#[test]
-fn without_roll_back_the_problems_refuse_and_nothing_changes() {
-    let base = read(MAP);
-    let opened = dec(&base);
-    let mut drawn = opened.clone();
-    let tail = node(&drawn, 1);
-    drawn.add_hit(tail, skin(SampleSet::Soft, Hitsound::Clap));
-    drawn.add_hit(tail, skin(SampleSet::Drum, Hitsound::Clap));
-    let inputs = Inputs { base: &base, drawn: &drawn, written: &opened, hs: true, owned: &BTreeSet::new(), loose_in_project: false, roll_back: false };
-    let rolled = compile_with_roll_back(&inputs, &|_| false, &mut |pass, _, _| Ok(Ok(pass.out.clone())), &|| false, &mut |_, _| {}).unwrap();
-    assert_eq!(rolled.refused.len(), 1);
-    assert!(rolled.left_out.is_empty());
-    assert_eq!(rolled.effective, drawn);
 }

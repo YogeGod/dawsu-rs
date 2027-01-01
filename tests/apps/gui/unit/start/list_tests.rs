@@ -95,15 +95,6 @@ fn row_top(harness: &Harness<'_, Native>, song: &str) -> f32 {
 }
 
 #[test]
-fn the_newest_songs_come_first_until_another_order_is_picked() {
-    let mut filters = Filters::default();
-    assert_eq!(filters.request().sort, SortMode::DateAdded);
-    filters.sort = SortMode::Title;
-    filters.clear();
-    assert_eq!(filters.request().sort, SortMode::DateAdded, "Clear goes back to it");
-}
-
-#[test]
 fn only_the_songs_on_screen_are_made_and_read() {
     let scratch = Scratch::new("list-many");
     let songs = crate::smoke_tests::start_songs_height::songs_folder(&scratch, 300);
@@ -131,7 +122,7 @@ fn only_the_songs_on_screen_are_made_and_read() {
 }
 
 #[test]
-fn a_click_unfolds_a_song_where_it_is_and_another_click_folds_it() {
+fn a_click_unfolds_a_song_and_a_click_on_a_difficulty_opens_it() {
     let scratch = Scratch::new("list-unfold");
     let songs = three(&scratch);
     let mut harness = list(&scratch, songs, vec![]);
@@ -151,6 +142,11 @@ fn a_click_unfolds_a_song_where_it_is_and_another_click_folds_it() {
     click(&mut harness, "Close song: Charlie");
     assert_eq!(open(&harness), None);
     assert!(has(&harness, "Song: Charlie"));
+    // A click on a difficulty opens that one.
+    click(&mut harness, "Song: Bravo");
+    harness.get_by_label("Open [Normal]").click();
+    step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
+    assert!(harness.state().app.document().unwrap().path.to_string_lossy().contains("[Normal]"));
 }
 
 #[test]
@@ -210,6 +206,7 @@ fn a_double_click_opens_the_song_it_started_on() {
 /// Recent has the difficulty you had open, the Songs folder the one with the hitsounds.
 #[test]
 fn a_double_click_in_the_songs_folder_opens_what_that_row_opens() {
+    // Recent has the difficulty you had open, the Songs folder the one with the hitsounds.
     let scratch = Scratch::new("list-double-section");
     let songs = three(&scratch);
     let hard = |song: &str| songs.join(song).join(format!("Tester - {song} (Kettlefish) [Hard].osu"));
@@ -218,6 +215,7 @@ fn a_double_click_in_the_songs_folder_opens_what_that_row_opens() {
     let mut harness = list(&scratch, songs, recent);
     let rows: Vec<Rect> = harness.query_all_by_label("Song: Alpha").map(|n| n.rect()).collect();
     assert_eq!(rows.len(), 2);
+    assert_eq!(harness.query_all_by_label("Listen: Alpha").count(), 2, "one play button in each list");
     let below = rows.iter().max_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
     let at = below.left_center() + vec2(140.0, 0.0);
     harness.event(egui::Event::PointerMoved(at));
@@ -283,9 +281,17 @@ fn enter_waits_for_the_songs_a_search_finds() {
 
 #[test]
 fn arrows_go_through_the_songs_and_enter_opens_one() {
-    let scratch = Scratch::new("list-keys");
+    // A window over the list has the keys.
+    let scratch = Scratch::new("list-keys-window");
     let songs = three(&scratch);
     let mut harness = list(&scratch, songs, vec![]);
+    harness.state_mut().prefs.show_tab("folders");
+    harness.run_steps(3);
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(3);
+    assert_eq!(open(&harness), None);
+    harness.state_mut().prefs.open = false;
+    harness.run_steps(3);
     press(&mut harness, egui::Key::ArrowDown);
     assert_eq!(open(&harness).as_deref(), Some("Alpha"));
     press(&mut harness, egui::Key::ArrowDown);
@@ -298,18 +304,6 @@ fn arrows_go_through_the_songs_and_enter_opens_one() {
     harness.key_press(egui::Key::Enter);
     step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
     assert!(harness.state().app.document().unwrap().path.to_string_lossy().contains("[Hard]"), "without hitsounds: the one with the most hits");
-}
-
-#[test]
-fn keys_stay_with_the_window_that_is_over_the_list() {
-    let scratch = Scratch::new("list-keys-window");
-    let songs = three(&scratch);
-    let mut harness = list(&scratch, songs, vec![]);
-    harness.state_mut().prefs.show_tab("folders");
-    harness.run_steps(3);
-    harness.key_press(egui::Key::ArrowDown);
-    harness.run_steps(3);
-    assert_eq!(open(&harness), None);
 }
 
 #[test]
@@ -375,17 +369,6 @@ fn the_open_map_is_shown_again_without_reading_it_anew() {
     assert!(!native.start.home && !native.overview.is_editor(), "the Overview of the open map");
     assert_eq!(native.app.document_generation(), generation);
     assert!(native.app.is_dirty() && !native.app.has_pending_open(), "no question about unsaved changes");
-}
-
-#[test]
-fn a_click_on_a_difficulty_opens_that_one() {
-    let scratch = Scratch::new("list-row");
-    let songs = three(&scratch);
-    let mut harness = list(&scratch, songs, vec![]);
-    click(&mut harness, "Song: Bravo");
-    harness.get_by_label("Open [Normal]").click();
-    step_until(&mut harness, WAIT, |n| n.app.document().is_some() && !n.app.is_busy());
-    assert!(harness.state().app.document().unwrap().path.to_string_lossy().contains("[Normal]"));
 }
 
 #[test]
@@ -461,24 +444,6 @@ fn an_unsaved_copy_is_on_its_song() {
 }
 
 #[test]
-fn everything_of_the_old_start_screen_has_a_place() {
-    let scratch = Scratch::new("list-everything");
-    let songs = three(&scratch);
-    let mut harness = list(&scratch, songs, vec![]);
-    for label in [top_actions::OPEN_FILE, top_actions::OPEN_FROM_OSU, top_actions::PRACTICE, "Folders…", "Filters", "Any stars"] {
-        assert!(has(&harness, label), "{label}");
-    }
-    click(&mut harness, "Filters");
-    for label in ["All modes", "osu!catch", "Show converted maps", "My maps", "Hide offline maps", "Refresh"] {
-        assert!(harness.query_all_by_label(label).next().is_some(), "{label}");
-    }
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-    click(&mut harness, "Folders…");
-    assert!(harness.state().prefs.open && harness.state().prefs.tab == "folders");
-}
-
-#[test]
 fn from_stays_under_to_in_the_star_filter() {
     let scratch = Scratch::new("list-stars");
     let songs = three(&scratch);
@@ -500,7 +465,8 @@ fn from_stays_under_to_in_the_star_filter() {
 }
 
 #[test]
-fn groups_open_and_close() {
+fn everything_of_the_old_start_screen_has_a_place() {
+    // Groups open and close.
     let scratch = Scratch::new("list-groups");
     let songs = three(&scratch);
     let mut harness = list(&scratch, songs, vec![]);
@@ -510,20 +476,19 @@ fn groups_open_and_close() {
     assert_eq!(groups.len(), 3, "{groups:?}");
     click(&mut harness, &format!("Group: {}", groups[2]));
     assert!(has(&harness, "Song: Charlie") && !has(&harness, "Song: Alpha"));
-}
-
-/// egui took a song under Recent and the same one in the Songs folder for one row.
-#[test]
-fn a_song_in_both_lists_is_two_rows() {
-    let scratch = Scratch::new("list-both");
-    let songs = three(&scratch);
-    let map = |song: &str| songs.join(song).join(format!("Tester - {song} (Kettlefish) [Hard].osu"));
-    let recent = vec![map("Alpha"), map("Bravo")];
-    let mut harness = list(&scratch, songs, recent);
+    harness.state_mut().start.filters.group = GroupMode::None;
     settle(&mut harness);
-    for label in ["Song: Bravo", "Listen: Bravo"] {
-        assert_eq!(harness.query_all_by_label(label).count(), 2, "{label}");
+    for label in [top_actions::OPEN_FILE, top_actions::OPEN_FROM_OSU, top_actions::PRACTICE, "Folders…", "Filters", "Any stars"] {
+        assert!(has(&harness, label), "{label}");
     }
+    click(&mut harness, "Filters");
+    for label in ["All modes", "osu!catch", "Show converted maps", "My maps", "Hide offline maps", "Refresh"] {
+        assert!(harness.query_all_by_label(label).next().is_some(), "{label}");
+    }
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    click(&mut harness, "Folders…");
+    assert!(harness.state().prefs.open && harness.state().prefs.tab == "folders");
 }
 
 #[test]
@@ -549,7 +514,8 @@ fn osu_files(folder: &Path) -> usize {
 
 /// The starters write a file at once, so the line over them says which and where.
 #[test]
-fn the_starters_say_which_file_they_make_and_where() {
+fn small_windows_show_what_the_starters_make_and_open_the_practice_map() {
+    // The starters write a file at once, so the line over them says which and where.
     for size in [vec2(1280.0, 720.0), vec2(1600.0, 900.0)] {
         let scratch = Scratch::new("list-starter-words");
         let songs = three(&scratch);
@@ -560,6 +526,13 @@ fn the_starters_say_which_file_they_make_and_where() {
         let starter = harness.get_by_label(open_song::STARTERS[0].1).rect();
         assert!(line.bottom() <= starter.top() && starter.top() - line.bottom() < 16.0, "{line:?} over {starter:?}");
         assert!(line.right() <= size.x);
+        assert_eq!(top_actions::PRACTICE, "Open practice map");
+        assert!(has(&harness, top_actions::PRACTICE), "{size:?}");
+        harness.get_by_label_contains("Setup ").click();
+        harness.run_steps(3);
+        harness.get_by_label_contains("First map: Open practice map").click();
+        harness.run_steps(2);
+        assert!(harness.state().start.practice_tried, "{size:?}");
     }
 }
 
@@ -606,33 +579,4 @@ fn a_starter_that_fails_says_so_and_stays_on_the_songs() {
     step_until(&mut harness, WAIT, |n| !n.app.is_busy());
     assert!(harness.state().app.error().is_some() && harness.state().app.document().is_none());
     assert!(harness.query_by_label_contains("Created [").is_none());
-}
-
-#[test]
-fn the_setup_step_says_that_it_opens_the_practice_map() {
-    for size in [vec2(1280.0, 720.0), vec2(1600.0, 900.0)] {
-        let scratch = Scratch::new("list-practice-words");
-        let songs = three(&scratch);
-        let mut harness = list(&scratch, songs, vec![]);
-        harness.set_size(size);
-        harness.run_steps(3);
-        assert_eq!(top_actions::PRACTICE, "Open practice map");
-        assert!(has(&harness, top_actions::PRACTICE), "{size:?}");
-        harness.get_by_label_contains("Setup ").click();
-        harness.run_steps(3);
-        harness.get_by_label_contains("First map: Open practice map").click();
-        harness.run_steps(2);
-        assert!(harness.state().start.practice_tried, "{size:?}");
-    }
-}
-
-/// The index and the last object only tell about how long a song is.
-#[test]
-fn a_song_that_is_not_read_yet_has_a_guessed_length() {
-    let scratch = Scratch::new("list-length");
-    let songs = three(&scratch);
-    let harness = list(&scratch, songs, vec![]);
-    let texts: Vec<String> =
-        harness.output().shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_owned()) } else { None }).collect();
-    assert!(texts.iter().any(|t| t == "~0:22") && !texts.iter().any(|t| t == "0:22"), "{texts:?}");
 }

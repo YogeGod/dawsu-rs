@@ -397,23 +397,6 @@ fn live_tap_lane_and_toggle_tap_recording_commit_in_one_undo_step() {
 }
 
 #[test]
-fn record_button_stops_tap_recording_armed_from_the_playback_menu() {
-    let (_scratch, _map_dir, mut app) = setup_mapset("record-stops-tap", "256,192,1000,1,0,0:0:0:0:\r\n");
-    app.reset_fresh_open_for_tests();
-    let before = app.document().unwrap().composer.hitsounds().moments().len();
-
-    // Playback › Tap record arms; the transport's Record button must stop and commit.
-    assert!(app.toggle_tap_recording().unwrap().armed);
-    app.seek(1122.0);
-    assert!(app.tap_lane(0));
-    let done = app.toggle_midi_recording(None, None, None).unwrap();
-    assert!(!done.armed);
-    assert_eq!(done.committed_notes, 1);
-    assert!(!app.tap_recording_armed());
-    assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), before + 1);
-}
-
-#[test]
 fn a_tap_take_lands_when_its_pass_ends_and_recording_stays_armed_for_the_next() {
     let (_scratch, _map_dir, mut app) = setup_mapset("tap-take-per-pass", "256,192,1000,1,0,0:0:0:0:\r\n");
     app.reset_fresh_open_for_tests();
@@ -446,7 +429,21 @@ fn a_tap_take_lands_when_its_pass_ends_and_recording_stays_armed_for_the_next() 
 }
 
 #[test]
-fn toggle_tap_disarm_commits_armed_midi_and_unarmed_taps_capture_retrospectively() {
+fn either_record_button_keeps_what_was_played_and_so_does_capture() {
+    let (_scratch, _map_dir, mut app) = setup_mapset("record-stops-tap", "256,192,1000,1,0,0:0:0:0:\r\n");
+    app.reset_fresh_open_for_tests();
+    let before = app.document().unwrap().composer.hitsounds().moments().len();
+
+    // Playback › Tap record arms; the transport's Record button must stop and commit.
+    assert!(app.toggle_tap_recording().unwrap().armed);
+    app.seek(1122.0);
+    assert!(app.tap_lane(0));
+    let done = app.toggle_midi_recording(None, None, None).unwrap();
+    assert!(!done.armed);
+    assert_eq!(done.committed_notes, 1);
+    assert!(!app.tap_recording_armed());
+    assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), before + 1);
+
     let (_scratch, _map_dir, mut app) = setup_mapset("retro-and-disarm", "256,192,1000,1,0,0:0:0:0:\r\n");
     app.reset_fresh_open_for_tests();
     let before = app.document().unwrap().composer.hitsounds().moments().len();
@@ -722,23 +719,6 @@ fn rename_track_changes_the_name_rejects_an_empty_one_and_undoes() {
 }
 
 #[test]
-fn delete_notes_removes_several_in_one_undo_step() {
-    let (_scratch, _map_dir, mut app) = setup_mapset("keysound-delete-notes", "256,192,1000,1,0,0:0:0:0:\n");
-    let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
-    let tid = res["tracks"][0]["id"].as_u64().unwrap();
-    for start in [0.0, 250.0, 500.0, 750.0] {
-        add_test_note(&mut app, tid, start, start + 200.0);
-    }
-    // Out of order, repeated and out of range: each listed note goes once, the rest stay.
-    let res = handle(&mut app, &json!({ "kind": "delete_notes", "trackId": tid, "noteIndices": [3, 1, 3, 9] })).unwrap();
-    let starts: Vec<f64> = res["tracks"][0]["notes"].as_array().unwrap().iter().map(|n| n["startMs"].as_f64().unwrap()).collect();
-    assert_eq!(starts, vec![0.0, 500.0]);
-    let res = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
-    assert_eq!(res["tracks"][0]["notes"].as_array().unwrap().len(), 4, "one Undo brings both back");
-    assert!(handle(&mut app, &json!({ "kind": "delete_notes", "trackId": tid })).is_err(), "noteIndices is required");
-}
-
-#[test]
 fn snap_notes_to_grid_follows_each_tempo_section_and_keeps_lengths() {
     // Second red line at 2150 ms with a 400 ms beat: its 1/4 grid is 2150, 2250, 2350, ...
     let (_scratch, _map_dir, mut app) = setup_mapset_with_timing(
@@ -828,7 +808,7 @@ fn a_track_with_a_vst3_can_open_its_window_and_one_without_cannot() {
 }
 
 #[test]
-fn set_velocities_updates_multiple_notes_in_one_undo_step() {
+fn changing_or_deleting_several_notes_is_one_undo_step_and_spares_the_others() {
     let (_scratch, _map_dir, mut app) = setup_mapset("keysound-set-velocities", "256,192,1000,1,0,0:0:0:0:\r\n");
     let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Piano" })).unwrap();
     let tid = res["tracks"][0]["id"].as_u64().unwrap();
@@ -860,4 +840,18 @@ fn set_velocities_updates_multiple_notes_in_one_undo_step() {
     let redone_notes = &redone["tracks"][0]["notes"];
     assert_eq!(redone_notes[0]["velocity"], json!(42));
     assert_eq!(redone_notes[2]["velocity"], json!(127));
+
+    let (_scratch, _map_dir, mut app) = setup_mapset("keysound-delete-notes", "256,192,1000,1,0,0:0:0:0:\n");
+    let res = handle(&mut app, &json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    let tid = res["tracks"][0]["id"].as_u64().unwrap();
+    for start in [0.0, 250.0, 500.0, 750.0] {
+        add_test_note(&mut app, tid, start, start + 200.0);
+    }
+    // Out of order, repeated and out of range: each listed note goes once, the rest stay.
+    let res = handle(&mut app, &json!({ "kind": "delete_notes", "trackId": tid, "noteIndices": [3, 1, 3, 9] })).unwrap();
+    let starts: Vec<f64> = res["tracks"][0]["notes"].as_array().unwrap().iter().map(|n| n["startMs"].as_f64().unwrap()).collect();
+    assert_eq!(starts, vec![0.0, 500.0]);
+    let res = handle(&mut app, &json!({ "kind": "undo" })).unwrap();
+    assert_eq!(res["tracks"][0]["notes"].as_array().unwrap().len(), 4, "one Undo brings both back");
+    assert!(handle(&mut app, &json!({ "kind": "delete_notes", "trackId": tid })).is_err(), "noteIndices is required");
 }

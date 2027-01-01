@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn wide_and_narrow_geometry_have_non_overlapping_pills_inside_lane() {
+fn volume_handles_stay_inside_the_lane_and_hide_without_room() {
     let lane = Rect::from_min_max(Pos2::new(200.0, 500.0), Pos2::new(1000.0, 660.0));
     let wide_bars = [Bar { id: 0, ms: 1000.0, value: 60, selected: true }, Bar { id: 1, ms: 2000.0, value: 80, selected: true }];
     let g = OverlayGeometry::compute(lane, &wide_bars, |ms| 200.0 + (ms / 5.0) as f32).unwrap();
@@ -26,17 +26,7 @@ fn wide_and_narrow_geometry_have_non_overlapping_pills_inside_lane() {
             assert!(!ng.pill_visual_rect(i).intersects(ng.pill_visual_rect(j)), "narrow pills {i} and {j} overlap");
         }
     }
-}
-
-#[test]
-fn t12_inverted_volume_lane_hides_handles() {
-    let bars = [Bar { id: 0, ms: 100.0, value: 60, selected: true }, Bar { id: 1, ms: 500.0, value: 80, selected: true }];
-    let lane = Rect::from_min_max(Pos2::new(300., 0.), Pos2::new(200., 160.));
-    assert!(OverlayGeometry::compute(lane, &bars, |ms| ms as f32).is_none());
-}
-
-#[test]
-fn short_lane_and_single_selection_hide_handles() {
+    // A short lane or one hit has none.
     let short_lane = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 40.0));
     let bars = [Bar { id: 0, ms: 100.0, value: 60, selected: true }, Bar { id: 1, ms: 500.0, value: 80, selected: true }];
     assert!(OverlayGeometry::compute(short_lane, &bars, |ms| ms as f32).is_none());
@@ -44,18 +34,21 @@ fn short_lane_and_single_selection_hide_handles() {
     let normal_lane = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 160.0));
     let single = [Bar { id: 0, ms: 100.0, value: 60, selected: true }];
     assert!(OverlayGeometry::compute(normal_lane, &single, |ms| ms as f32).is_none());
+    // A lane squeezed to less than nothing has none.
+    {
+        let bars = [Bar { id: 0, ms: 100.0, value: 60, selected: true }, Bar { id: 1, ms: 500.0, value: 80, selected: true }];
+        let lane = Rect::from_min_max(Pos2::new(300., 0.), Pos2::new(200., 160.));
+        assert!(OverlayGeometry::compute(lane, &bars, |ms| ms as f32).is_none());
+    }
 }
 
 #[test]
-fn unclamped_delta_v_works_past_lane_edges() {
+fn a_drag_past_the_edge_of_the_volume_lane_still_counts() {
     let d_up = delta_v_from_drag(520.0, 441.5, 160.0, ValueBounds::HITSOUNDS);
     assert!((d_up - 47.5).abs() < 0.05, "dragging up half lane = +47.5%, got {d_up}");
     let d_above = delta_v_from_drag(520.0, 363.0, 160.0, ValueBounds::HITSOUNDS);
     assert!(d_above > 90.0, "dragging above lane top stays unclamped: {d_above}");
-}
-
-#[test]
-fn push_timeline_actions_preserves_negative_marquee_times() {
+    // A box that starts before the song keeps its times.
     let mut actions = Vec::new();
     push_timeline_actions(
         vec![Event::MarqueeSelect { x_lo: 10.0, x_hi: 50.0, additive: false, scope_rows: vec![0] }],

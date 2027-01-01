@@ -9,18 +9,6 @@ use dawsu_hitsounding::MomentId;
 
 const CIRCLE: &str = "100,100,1000,1,0,0:0:0:0:";
 
-#[test]
-fn sample_rate_matching_export_listens_at_the_targets_own_rate() {
-    let source = difficulty(0, "Hard", SKIN, &[CIRCLE]);
-    let other = difficulty(0, "Easy", SKIN, &[CIRCLE]).replace("Mode:0", "Mode:0\nSamplesMatchPlaybackRate: 1");
-    let mut set = set("match-samples-listen", &source, &[("easy", other)], &[]);
-    assert!(!set.app.samples_match_playback_rate());
-    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
-    set.preview();
-    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
-    assert!(!set.app.samples_match_playback_rate());
-}
-
 fn lane(set: SampleSet, role: Hitsound, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(index) }
 }
@@ -102,18 +90,19 @@ fn drawn(name: &str, drawn: &[SampleIdentity], files: &[&str]) -> Set {
 }
 
 #[test]
-fn a_new_mix_plays_from_the_plan_before_it_is_written() {
+fn new_mixes_blanks_and_the_new_difficulty_play_from_the_plan_before_they_are_written() {
     let (scratch, mut app) = mixed_preview("listen-new-mix");
     app.save_export.output_review = None;
     mark_skin(&mut app);
     let target = scratch.path("target.osu").canonicalize().unwrap();
-    let mix = app.export_status().preview.unwrap().plan.mix_clip(0).unwrap();
+    let plan = &app.export_status().preview.unwrap().plan;
+    let (mix, waves) = (plan.mix_clip(0).unwrap(), plan.mix_paths().map(PathBuf::from).collect::<Vec<_>>());
+    assert!(waves.iter().all(|wave| !wave.exists()));
     let before = same_after_the_write(&mut app, &target);
     assert!(before.iter().any(|sound| sound.at_ms == 1000.0 && sound.samples == audible(&mix)), "{before:?}");
-}
+    assert!(waves.iter().all(|wave| wave.exists()), "the export publishes its mixes");
 
-#[test]
-fn a_new_numbered_mix_plays_at_the_volume_of_the_hit() {
+    // A numbered mix plays at the volume of the hit.
     let normals = [lane(SampleSet::Soft, Hitsound::Normal, 5), lane(SampleSet::Drum, Hitsound::Normal, 5)];
     let mut set = drawn("listen-numbered-mix", &normals, &["soft-hitnormal5.wav", "drum-hitnormal5.wav"]);
     let target = set.targets[0].clone();
@@ -121,12 +110,9 @@ fn a_new_numbered_mix_plays_at_the_volume_of_the_hit() {
     let before = same_after_the_write(&mut set.app, &target);
     let [hit] = before.as_slice() else { panic!("one file: {before:?}") };
     assert_eq!(hit.samples, audible(&mix));
-}
 
-/// The blank silences the hitnormal osu! plays by itself. Without it in the list, the skin's
-/// hitnormal was heard under the clap.
-#[test]
-fn a_new_blank_hitnormal_is_silent_under_its_clap() {
+    // The blank silences the hitnormal osu! plays by itself. Without it in the list, the skin's
+    // hitnormal was heard under the clap.
     let clap = lane(SampleSet::Soft, Hitsound::Clap, 5);
     let mut set = drawn("listen-blank", std::slice::from_ref(&clap), &["soft-hitclap5.wav"]);
     let target = set.targets[0].clone();
@@ -139,6 +125,18 @@ fn a_new_blank_hitnormal_is_silent_under_its_clap() {
     assert_eq!((silent.len(), loud.len()), (1, 1), "{before:?}");
     let file = &set.app.playback.samples[&SampleIdentity::File("soft-hitclap5.wav".into())];
     assert_eq!(loud[0].samples, audible(file), "the clap file");
+
+    // The new hitsound difficulty is only in the plan.
+    let (_scratch, source, _, _) = mixed_mapset("listen-base");
+    let mut app = opened(&source);
+    mark_skin(&mut app);
+    app.request_export_preview(with_base(&[], false)).unwrap();
+    wait_preview(&mut app);
+    assert_eq!(app.export_status().error, None);
+    let plan = &app.export_status().preview.unwrap().plan;
+    let (path, mix) = (plan.files[0].path.clone(), plan.mix_clip(0).unwrap());
+    assert!(!path.exists());
+    assert!(heard(&app, &path).iter().any(|sound| sound.samples == audible(&mix)));
 }
 
 #[test]
@@ -219,21 +217,7 @@ fn a_default_copy_plays_only_while_it_is_chosen() {
 }
 
 #[test]
-fn the_new_hitsound_difficulty_plays_its_own_mix() {
-    let (_scratch, source, _, _) = mixed_mapset("listen-base");
-    let mut app = opened(&source);
-    mark_skin(&mut app);
-    app.request_export_preview(with_base(&[], false)).unwrap();
-    wait_preview(&mut app);
-    assert_eq!(app.export_status().error, None);
-    let plan = &app.export_status().preview.unwrap().plan;
-    let (path, mix) = (plan.files[0].path.clone(), plan.mix_clip(0).unwrap());
-    assert!(!path.exists());
-    assert!(heard(&app, &path).iter().any(|sound| sound.samples == audible(&mix)));
-}
-
-#[test]
-fn a_plan_from_before_an_edit_does_not_play() {
+fn an_edit_plays_after_a_new_check_and_other_difficulties_as_they_are_on_disk() {
     let clap = lane(SampleSet::Soft, Hitsound::Clap, 5);
     let mut set = drawn("listen-stale", std::slice::from_ref(&clap), &["soft-hitclap5.wav"]);
     let target = set.targets[0].clone();
@@ -245,11 +229,8 @@ fn a_plan_from_before_an_edit_does_not_play() {
     assert!(!set.app.jobs.async_jobs.mapset_overview.playback.export_preview);
     set.preview();
     assert_ne!(heard(&set.app, &target), first, "the new check plays the edit");
-}
 
-/// A difficulty Export does not write plays as it is on disk, with and without a check.
-#[test]
-fn a_difficulty_outside_the_plan_plays_as_it_is() {
+    // A difficulty Export does not write plays as it is on disk, with and without a check.
     let (_scratch, source, target, other) = mixed_mapset("listen-unplanned");
     let mut app = opened(&source);
     mark_skin(&mut app);
@@ -263,6 +244,16 @@ fn a_difficulty_outside_the_plan_plays_as_it_is() {
     edit(&mut app);
     assert!(app.export_status().stale);
     assert_eq!(heard(&app, &other), on_disk, "an old check does not matter to it");
+
+    // A difficulty whose sounds follow the song speed keeps that, also when the open one does not.
+    let source = difficulty(0, "Hard", SKIN, &[CIRCLE]);
+    let other = difficulty(0, "Easy", SKIN, &[CIRCLE]).replace("Mode:0", "Mode:0\nSamplesMatchPlaybackRate: 1");
+    let mut set = self::set("match-samples-listen", &source, &[("easy", other)], &[]);
+    assert!(!set.app.samples_match_playback_rate());
+    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
+    set.preview();
+    assert!(set.app.export_target_audio(&set.targets[0]).unwrap().1);
+    assert!(!set.app.samples_match_playback_rate());
 }
 
 /// The files are read on the check's worker, once, and only for the window: Listen shares them, and
@@ -283,11 +274,8 @@ fn only_the_check_of_the_window_reads_the_new_files() {
     let worker = app.export_check(source, &options).start();
     let (plan, _, _, _, _, _, clips) = worker.receive.recv().unwrap().0.unwrap();
     assert!(!plan.mixes.is_empty() && clips.is_empty());
-}
 
-#[test]
-fn a_cancelled_check_stops_before_the_next_file() {
-    let (_scratch, app) = mixed_preview("listen-cancel");
+    // A cancelled check stops before the next file.
     let plan = &app.export_status().preview.unwrap().plan;
     let asked = std::cell::Cell::new(0);
     let cancel = || {

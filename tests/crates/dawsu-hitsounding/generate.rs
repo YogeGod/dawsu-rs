@@ -77,17 +77,7 @@ fn invariant_2_a_new_diff_differs_only_in_hit_objects_version_and_beatmap_id() {
 }
 
 #[test]
-fn object_lines_lazer_cannot_read_are_removed_too() {
-    // A decimal in the type field: lazer skips the line (format Responsibility 8).
-    let source =
-        read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:x\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1.5,0,0:0:0:0:\r\n");
-    assert_eq!((hit_object_records(&source), source.hit_objects().len()), (2, 1), "one object line lazer skips");
-    let (file, _) = planned(new_hitsound_diff(&source, "invalid.osu", "Timing", &[]));
-    assert_eq!(hit_object_records(&file), 0);
-}
-
-#[test]
-fn a_new_diff_is_named_from_the_metadata_with_a_fixed_set_of_characters_replaced() {
+fn a_new_diff_gets_a_safe_name_and_never_replaces_a_file() {
     let source = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let (_, file_name) = planned(new_hitsound_diff(&source, "Arch Echo - Catalyst (Yoge God) [Impetus].osu", "  Timing ", &[]));
     assert_eq!(file_name, "Arch Echo - Catalyst (Yoge God) [Timing].osu", "the name is trimmed");
@@ -99,10 +89,11 @@ fn a_new_diff_is_named_from_the_metadata_with_a_fixed_set_of_characters_replaced
     let no_artist = read(b"osu file format v14\r\n\r\n[Metadata]\r\nTitle:t\r\nVersion:Hard\r\n\r\n[HitObjects]\r\n");
     let (_, file_name) = planned(new_hitsound_diff(&no_artist, "song [Hard].osu", "Timing", &[]));
     assert_eq!(file_name, "song [Timing].osu", "without an artist the source's file name is used");
-}
 
-#[test]
-fn a_blank_name_a_taken_version_or_a_taken_file_name_is_refused() {
+    let source = read(b"osu file format v14\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:\r\nVersion:Hard\r\n");
+    assert_eq!(file_name_for(&source, "map.osu", "Hitsounds 2"), "map [Hitsounds 2].osu", "the new name in brackets");
+    assert_eq!(file_name_for(&source, "Song (Mapper) [[4K] Hard].osu", "Hitsounds"), "Song (Mapper) [Hitsounds].osu", "the new name in brackets");
+
     let source = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let source_name = "Arch Echo - Catalyst (Yoge God) [Impetus].osu";
     assert!(matches!(new_hitsound_diff(&source, source_name, "   ", &[]), NewDiff::BlankName));
@@ -110,10 +101,16 @@ fn a_blank_name_a_taken_version_or_a_taken_file_name_is_refused() {
     assert!(matches!(new_hitsound_diff(&source, source_name, "timing", &folder), NewDiff::VersionTaken));
     let folder = vec![("arch echo - catalyst (yoge god) [timing].osu".to_string(), None)];
     assert!(matches!(new_hitsound_diff(&source, source_name, "Timing", &folder), NewDiff::NameTaken));
-}
 
-#[test]
-fn the_plan_is_written_as_a_new_file_and_never_replaces_one() {
+    let source = map("0,500,4,1,0,70,1,0", "256,192,1000,1,0,0:0:0:0:");
+    let h = dec(&source);
+    let name = file_name_for(&source, "map.osu", HITSOUNDS_VERSION);
+    assert_eq!(name, "a - t (c) [Hitsounds].osu");
+    let run = |folder: &[(String, Option<String>)], cancel: &dyn Fn() -> bool| generate(&h, &source, "map.osu", folder, cancel, &mut |_, _| {});
+    assert!(matches!(run(&[(name.to_uppercase(), None)], &|| false), GenerateOutcome::NameTaken));
+    assert!(matches!(run(&[("x.osu".into(), Some("hitsounds".into()))], &|| false), GenerateOutcome::VersionTaken));
+    assert!(matches!(run(&[], &|| true), GenerateOutcome::Cancelled));
+
     let scratch = Scratch::new("new-diff");
     let source_path = scratch.path("source.osu");
     std::fs::write(&source_path, save_pack_bytes("owner/catalyst-impetus-std.osu")).unwrap();
@@ -123,7 +120,7 @@ fn the_plan_is_written_as_a_new_file_and_never_replaces_one() {
     let taken = safe_write::create(&source_path, &file.to_bytes()).unwrap_err();
     assert!(matches!(&taken, dawsu_foundation::Error::Io { source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists), "{taken}");
     safe_write::create(&scratch.path(&file_name), &file.to_bytes()).unwrap();
-    assert_eq!(std::fs::read(&source_path).unwrap(), save_pack_bytes("owner/catalyst-impetus-std.osu"));
+    assert_eq!(std::fs::read(&source_path).unwrap(), save_pack_bytes("owner/catalyst-impetus-std.osu"), "the source is as it was");
 }
 
 // ---------------------------------------------------------------- Generate hitsound diff (Task 4)
@@ -193,32 +190,16 @@ fn invariant_10_and_every_group_read_back_or_named_on_the_save_pack() {
 }
 
 #[test]
-fn an_added_clap_is_generated() {
+fn a_generated_difficulty_plays_edited_hits_and_the_folder_s_own_files() {
     let source = map("0,500,4,1,0,70,1,0", "256,192,1000,1,0,0:0:0:0:\r\n256,192,1500,1,0,0:0:0:0:");
     let mut h = dec(&source);
     h.add_hit(MomentId(1), std(SampleSet::Normal, Hitsound::Clap, 0));
     let (native, kinds) = check("added clap", &source, &h);
-    assert_eq!((native, kinds.len()), (2, 0));
+    assert_eq!((native, kinds.len()), (2, 0), "the added clap");
     let back = dec(&read(&generated(&h, &source).0.to_bytes()));
-    assert!(back.moments()[1].hits().any(|l| *l == std(SampleSet::Normal, Hitsound::Clap, 0)));
-}
+    assert!(back.moments()[1].hits().any(|l| *l == std(SampleSet::Normal, Hitsound::Clap, 0)), "the added clap");
 
-#[test]
-fn an_index_the_green_line_does_not_have_needs_a_green_line() {
-    let source = map("0,500,4,1,2,70,1,0", "256,192,1000,1,0,0:0:0:0:");
-    // Index 0 on an object line means "the timing line's index", so index 0 under a line at
-    // index 2 can only come from a green line.
-    let mut h = dec(&source);
-    h.remove_hit(MomentId(0), &std(SampleSet::Normal, Hitsound::Normal, 2));
-    h.add_hit(MomentId(0), std(SampleSet::Normal, Hitsound::Normal, 0));
-    h.add_hit(MomentId(0), std(SampleSet::Normal, Hitsound::Clap, 0));
-    let (_, problems) = generated(&h, &source);
-    assert!(matches!(problems.as_slice(), [p] if p.kind == ProblemKind::NeedsGreenLine), "{problems:?}");
-}
-
-/// The new difficulty plays the mapset's own files, also those without a number in their name.
-#[test]
-fn a_generated_difficulty_plays_the_folder_s_own_files() {
+    // The new difficulty plays the mapset's own files, also those without a number in their name.
     let folder = ["normal-hitnormal.wav".to_string(), "normal-hitclap2.wav".to_string()];
     let source = map("0,500,4,1,1,70,1,0", "100,100,1000,1,0,0:0:0:0:\r\n100,100,2000,1,8,0:0:2:0:");
     let Decompiled::Done(hits) = decompile(&source, &folder, &|| false, &mut |_, _| {}) else { panic!() };
@@ -229,31 +210,41 @@ fn a_generated_difficulty_plays_the_folder_s_own_files() {
     verify_compiled_osu(&file.to_bytes(), &expected_hitsounds.unwrap(), &folder).unwrap();
     let Decompiled::Done(circles) = decompile(&file, &folder, &|| false, &mut |_, _| {}) else { panic!() };
     let sounds = |hits: &Hitsounds| hits.moments().iter().map(|m| m.hits().cloned().collect::<Vec<_>>()).collect::<Vec<_>>();
-    assert_eq!(sounds(&circles), sounds(&hits));
+    assert_eq!(sounds(&circles), sounds(&hits), "the same sounds as the source");
 }
 
 #[test]
-fn two_volumes_at_one_rounded_time_need_a_mix_and_the_circle_stays_bare() {
+fn a_generated_circle_that_cannot_hold_its_sounds_is_reported() {
+    let source = map("0,500,4,1,2,70,1,0", "256,192,1000,1,0,0:0:0:0:");
+    // Index 0 on an object line means "the timing line's index", so index 0 under a line at
+    // index 2 can only come from a green line.
+    let mut h = dec(&source);
+    h.remove_hit(MomentId(0), &std(SampleSet::Normal, Hitsound::Normal, 2));
+    h.add_hit(MomentId(0), std(SampleSet::Normal, Hitsound::Normal, 0));
+    h.add_hit(MomentId(0), std(SampleSet::Normal, Hitsound::Clap, 0));
+    let (_, problems) = generated(&h, &source);
+    assert!(matches!(problems.as_slice(), [p] if p.kind == ProblemKind::NeedsGreenLine), "{problems:?}");
+
     let source = map("0,500,4,1,0,70,1,0", "256,192,1000,1,0,0:0:0:60:\r\n100,100,1000.4,1,2,0:0:0:40:");
     let (file, problems) = generated(&dec(&source), &source);
     let [p] = problems.as_slice() else { panic!("{problems:?}") };
     let ProblemKind::NeedsSampleMix(layers) = &p.kind else { panic!("{p:?}") };
     let volumes: BTreeSet<i32> = layers.iter().map(|l| l.1).collect();
-    assert_eq!(volumes, BTreeSet::from([40, 60]));
+    assert_eq!(volumes, BTreeSet::from([40, 60]), "two volumes at one time");
     let circle = file.hit_objects()[0].line();
-    assert_eq!(file.line_text(circle).as_deref(), Some("256,192,1000,1,0,0:0:0:0:"));
-}
+    assert_eq!(file.line_text(circle).as_deref(), Some("256,192,1000,1,0,0:0:0:0:"), "two volumes at one time");
 
-#[test]
-fn a_taken_hitsounds_name_or_version_is_refused_and_a_cancel_stops() {
-    let source = map("0,500,4,1,0,70,1,0", "256,192,1000,1,0,0:0:0:0:");
-    let h = dec(&source);
-    let name = file_name_for(&source, "map.osu", HITSOUNDS_VERSION);
-    assert_eq!(name, "a - t (c) [Hitsounds].osu");
-    let run = |folder: &[(String, Option<String>)], cancel: &dyn Fn() -> bool| generate(&h, &source, "map.osu", folder, cancel, &mut |_, _| {});
-    assert!(matches!(run(&[(name.to_uppercase(), None)], &|| false), GenerateOutcome::NameTaken));
-    assert!(matches!(run(&[("x.osu".into(), Some("hitsounds".into()))], &|| false), GenerateOutcome::VersionTaken));
-    assert!(matches!(run(&[], &|| true), GenerateOutcome::Cancelled));
+    let source = map("0,500,4,2,1,60,1,0", "256,192,1000,1,8,0:0:0:60:");
+    let mut edited = dec(&source);
+    let clap = std(SampleSet::Soft, Hitsound::Clap, 1);
+    edited.set_hit_volume(MomentId(0), &clap, 35);
+
+    let (_, problems) = generated(&edited, &source);
+    let [SaveProblem { kind: ProblemKind::NeedsSampleMix(layers), .. }] = problems.as_slice() else {
+        panic!("expected a generated mix: {problems:?}");
+    };
+    assert!(layers.contains(&(clap, 35)), "each layer of the mix keeps its volume");
+    assert!(layers.contains(&(std(SampleSet::Soft, Hitsound::Normal, 1), 60)), "each layer of the mix keeps its volume");
 }
 
 /// The local corpus (not committed): set `DAWSU_CORPUS` to its folder. Every osu!-mode map's
@@ -277,21 +268,6 @@ fn the_local_corpus_generates_every_group_or_names_its_problem() {
     }
     eprintln!("corpus: {maps} maps generated; {native} groups read back, problems {kinds:?}");
 }
-#[test]
-fn generate_offers_a_mix_for_two_lanes_with_independent_gains() {
-    let source = map("0,500,4,2,1,60,1,0", "256,192,1000,1,8,0:0:0:60:");
-    let mut edited = dec(&source);
-    let clap = std(SampleSet::Soft, Hitsound::Clap, 1);
-    edited.set_hit_volume(MomentId(0), &clap, 35);
-
-    let (_, problems) = generated(&edited, &source);
-    let [SaveProblem { kind: ProblemKind::NeedsSampleMix(layers), .. }] = problems.as_slice() else {
-        panic!("expected a generated mix: {problems:?}");
-    };
-    assert!(layers.contains(&(clap, 35)));
-    assert!(layers.contains(&(std(SampleSet::Soft, Hitsound::Normal, 1), 60)));
-}
-
 #[test]
 fn a_hitsounds_diff_s_timing_lines_name_the_skin_sample_so_its_skin_lanes_can_be_written() {
     // HS mode writes on objects only; an object cannot ask for index 0 (it means "as the line"),
@@ -341,7 +317,14 @@ fn hitsound_diff_circles_matches_every_osu_standard_map_in_the_save_pack_and_ora
 }
 
 #[test]
-fn hitsound_diff_circles_handles_zero_length_sliders_and_clamped_spinners() {
+fn a_new_diff_drops_unreadable_objects_and_handles_zero_length_sliders_and_clamped_spinners() {
+    // A decimal in the type field: lazer skips the line (format Responsibility 8).
+    let source =
+        read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:x\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1.5,0,0:0:0:0:\r\n");
+    assert_eq!((hit_object_records(&source), source.hit_objects().len()), (2, 1), "one object line lazer skips");
+    let (file, _) = planned(new_hitsound_diff(&source, "invalid.osu", "Timing", &[]));
+    assert_eq!(hit_object_records(&file), 0, "no object left");
+
     // 1) Zero-length 3-slide slider: osu!lazer drops repeats and uses the last node (index 3, clap + drum) for the tail.
     // 2) Spinner with end < start: osu!lazer clamps end to start (3000), not 2500.
     let source = map("0,500,4,1,0,80,1,0", "100,100,1000,2,0,L|100:100,3,0,2|4|0|8,0:0|0:0|0:0|3:3,0:0:0:0:\r\n256,192,3000,12,4,2500,2:0:0:0:");
@@ -376,11 +359,4 @@ fn generated_hitsound_diffs_set_stack_leniency_zero_and_prevent_diagonal_stackin
     let no_general = read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hard\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n");
     let (added_section, _) = planned(hitsound_diff_circles(&no_general, "map.osu", HITSOUNDS_VERSION, &[]));
     assert_eq!(added_section.value("General", "StackLeniency").as_deref(), Some("0"));
-}
-
-#[test]
-fn a_map_without_an_artist_gets_the_new_name_in_brackets() {
-    let source = read(b"osu file format v14\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:\r\nVersion:Hard\r\n");
-    assert_eq!(file_name_for(&source, "map.osu", "Hitsounds 2"), "map [Hitsounds 2].osu");
-    assert_eq!(file_name_for(&source, "Song (Mapper) [[4K] Hard].osu", "Hitsounds"), "Song (Mapper) [Hitsounds].osu");
 }

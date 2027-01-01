@@ -53,31 +53,26 @@ fn has_whistle(app: &crate::Application) -> bool {
 }
 
 #[test]
-fn a_change_by_hand_stays_when_the_base_file_was_held_for_a_while() {
-    let scratch = Scratch::new("shared-base-held-change");
-    let (mut app, holder) = hard_with_a_held_base(&scratch);
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    assert_eq!(written_overrides(&scratch), [1000], "noted while the file is held");
-    drop(holder);
-    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
-    assert!(has_whistle(&app), "Apply took the whistle back: {result:?}");
-    assert_eq!((result.applied_moments, result.skipped_overrides), (1, 1));
-}
+fn apply_keeps_a_change_by_hand_that_was_made_while_the_base_file_was_held() {
+    for can_be_read in [true, false] {
+        let scratch = Scratch::new("shared-base-held-change");
+        let mut app = hard_with_a_base(&scratch);
+        let holder = fs::OpenOptions::new().read(true).share_mode(u32::from(can_be_read)).open(base_file(&scratch)).unwrap();
+        add_whistle(&mut app, 1000.0);
+        app.refresh_recovery_edit();
+        if can_be_read {
+            assert_eq!(written_overrides(&scratch), [1000], "noted while the file is held");
+        }
+        drop(holder);
+        if !can_be_read {
+            assert_eq!(written_overrides(&scratch), [1000], "not noted when the file could not even be read");
+        }
+        let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+        assert!(has_whistle(&app), "Apply took the whistle back: {result:?}");
+        assert_eq!((result.applied_moments, result.skipped_overrides), (1, 1));
+    }
 
-#[test]
-fn a_change_by_hand_stays_when_the_base_file_could_not_even_be_read() {
-    let scratch = Scratch::new("shared-base-held-unread");
-    let mut app = hard_with_a_base(&scratch);
-    let holder = fs::OpenOptions::new().read(true).share_mode(0).open(base_file(&scratch)).unwrap();
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    drop(holder);
-    assert_eq!(written_overrides(&scratch), [1000]);
-}
-
-#[test]
-fn apply_works_while_the_base_file_is_held_and_keeps_the_change_by_hand() {
+    // Apply works while the file is still held, too.
     let scratch = Scratch::new("shared-base-held-apply");
     let (mut app, holder) = hard_with_a_held_base(&scratch);
     add_whistle(&mut app, 1000.0);
@@ -90,38 +85,7 @@ fn apply_works_while_the_base_file_is_held_and_keeps_the_change_by_hand() {
 }
 
 #[test]
-fn later_edits_and_undo_neither_wait_for_a_held_base_nor_forget_the_change() {
-    let scratch = Scratch::new("shared-base-held-undo");
-    let (mut app, holder) = hard_with_a_held_base(&scratch);
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    let started = Instant::now();
-    add_whistle(&mut app, 1500.0);
-    app.refresh_recovery_edit();
-    app.command("undo");
-    assert!(started.elapsed() < Duration::from_millis(1500), "waited for the file again: {:?}", started.elapsed());
-    drop(holder);
-    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
-    assert!(has_whistle(&app), "Apply took the whistle back: {result:?}");
-}
-
-#[test]
-fn a_change_survives_save_and_another_difficulty_while_the_base_file_is_held() {
-    let scratch = Scratch::new("shared-base-held-switch");
-    let (mut app, holder) = hard_with_a_held_base(&scratch);
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    save_map(&mut app);
-    open_map(&mut app, map_file(&scratch, "Insane"));
-    open_map(&mut app, map_file(&scratch, "Hard"));
-    drop(holder);
-    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
-    assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
-    assert_eq!(written_overrides(&scratch), [1000]);
-}
-
-#[test]
-fn no_change_and_no_undo_waits_for_a_held_base() {
+fn undo_and_later_edits_do_not_wait_for_a_held_base_and_keep_only_changes_by_hand() {
     let scratch = Scratch::new("shared-base-held-wait");
     let mut app = hard_with_a_base(&scratch);
     app.shared_base_apply_to_current(5.0, false).unwrap();
@@ -144,10 +108,22 @@ fn no_change_and_no_undo_waits_for_a_held_base() {
     add_whistle(&mut app, 1700.0);
     app.refresh_recovery_edit();
     assert_eq!(written_overrides(&scratch), [1500, 1700], "the undone change must not stay in the file");
-}
 
-#[test]
-fn hits_of_an_undone_apply_are_no_change_by_hand_while_the_base_file_is_held() {
+    // The change itself still waits for the file, and Undo takes back a later one.
+    let scratch = Scratch::new("shared-base-held-undo");
+    let (mut app, holder) = hard_with_a_held_base(&scratch);
+    add_whistle(&mut app, 1000.0);
+    app.refresh_recovery_edit();
+    let started = Instant::now();
+    add_whistle(&mut app, 1500.0);
+    app.refresh_recovery_edit();
+    app.command("undo");
+    assert!(started.elapsed() < Duration::from_millis(1500), "waited for the file again: {:?}", started.elapsed());
+    drop(holder);
+    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+    assert!(has_whistle(&app), "Apply took the whistle back: {result:?}");
+
+    // Undo goes back over the Apply as well.
     let scratch = Scratch::new("shared-base-held-undo-apply");
     let mut app = hard_with_a_base(&scratch);
     app.shared_base_apply_to_current(5.0, false).unwrap();
@@ -162,28 +138,42 @@ fn hits_of_an_undone_apply_are_no_change_by_hand_while_the_base_file_is_held() {
 }
 
 #[test]
-fn a_change_is_there_after_a_restart_when_the_base_file_was_held_until_then() {
-    let scratch = Scratch::new("shared-base-held-restart");
-    let (mut app, holder) = hard_with_a_held_base(&scratch);
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    save_map(&mut app);
-    drop(app);
-
-    let mut app = app_with_temp_data(&scratch);
-    open_map(&mut app, map_file(&scratch, "Hard"));
-    drop(holder);
-    let result = app.shared_base_apply_to_current(5.0, false).unwrap();
-    assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
-    assert_eq!(written_overrides(&scratch), [1000]);
+fn a_change_survives_save_another_difficulty_and_a_restart_while_the_base_file_is_held() {
+    for restart in [false, true] {
+        let scratch = Scratch::new("shared-base-held-switch");
+        let (mut app, holder) = hard_with_a_held_base(&scratch);
+        add_whistle(&mut app, 1000.0);
+        app.refresh_recovery_edit();
+        save_map(&mut app);
+        if restart {
+            drop(app);
+            app = app_with_temp_data(&scratch);
+        } else {
+            open_map(&mut app, map_file(&scratch, "Insane"));
+        }
+        open_map(&mut app, map_file(&scratch, "Hard"));
+        drop(holder);
+        let result = app.shared_base_apply_to_current(5.0, false).unwrap();
+        assert!(has_whistle(&app), "Apply took the saved whistle back, restart {restart}: {result:?}");
+        assert_eq!(written_overrides(&scratch), [1000], "restart {restart}");
+    }
 }
 
 #[test]
-fn a_change_by_hand_keeps_what_another_window_wrote_since() {
+fn a_change_by_hand_reaches_a_project_and_keeps_what_another_window_wrote_since() {
     let scratch = Scratch::new("shared-base-held-window");
     let (mut app, holder) = hard_with_a_held_base(&scratch);
     add_whistle(&mut app, 1000.0);
     app.refresh_recovery_edit();
+    // A project that is saved now.
+    let data = scratch.path("appdata");
+    let roots = crate::project_file::DataRoots { data: &data, projects: &data.join("projects"), legacy: None };
+    let folder = canonical_mapset_folder(&map_file(&scratch, "Hard")).unwrap();
+    let records = crate::project_file::records_of_mapset(&roots, &folder);
+    let (_, base) = records.into_iter().find(|(name, _)| *name == "data/base.json").unwrap();
+    let layer = parse_base(&base.unwrap().unwrap()).unwrap();
+    assert!(layer.overrides_by_diff.contains_key("song [hard].osu"), "the project would get the old Shared Base");
+
     drop(holder);
     let mut other = app_with_temp_data(&scratch);
     open_map(&mut other, map_file(&scratch, "Insane"));
@@ -209,7 +199,7 @@ fn closed_with_a_waiting_change(scratch: &Scratch) -> PathBuf {
 }
 
 #[test]
-fn what_an_older_dawsu_saved_meanwhile_counts_and_every_change_by_hand_stays() {
+fn a_waiting_change_by_hand_stays_whatever_happened_to_the_base_file_meanwhile() {
     let scratch = Scratch::new("shared-base-held-older");
     // An older dawsu! does not know that a layer waits, and saves its own.
     let path = closed_with_a_waiting_change(&scratch);
@@ -222,10 +212,8 @@ fn what_an_older_dawsu_saved_meanwhile_counts_and_every_change_by_hand_stays() {
     assert_eq!(layer.moments, newer.moments, "the older Shared Base came back");
     assert_eq!(written_overrides(&scratch), [1000, 2000]);
     assert!(!folder_entries(path.parent().unwrap()).iter().any(|name| name.ends_with(".waiting")), "nothing waits any more");
-}
 
-#[test]
-fn a_change_by_hand_stays_when_the_base_file_only_got_a_new_date() {
+    // The file only got a new date.
     let scratch = Scratch::new("shared-base-held-date");
     let path = closed_with_a_waiting_change(&scratch);
     fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
@@ -234,10 +222,8 @@ fn a_change_by_hand_stays_when_the_base_file_only_got_a_new_date() {
     open_map(&mut app, map_file(&scratch, "Hard"));
     let result = app.shared_base_apply_to_current(5.0, false).unwrap();
     assert!(has_whistle(&app), "Apply took the saved whistle back: {result:?}");
-}
 
-#[test]
-fn a_change_by_hand_stays_when_the_waiting_file_is_held_too() {
+    // The file that waits is held, too.
     let scratch = Scratch::new("shared-base-held-both");
     let path = closed_with_a_waiting_change(&scratch);
     fs::OpenOptions::new().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
@@ -246,35 +232,19 @@ fn a_change_by_hand_stays_when_the_waiting_file_is_held_too() {
 }
 
 #[test]
-fn a_base_that_an_older_dawsu_cleared_does_not_come_back() {
+fn a_waiting_change_neither_brings_a_cleared_base_back_nor_replaces_one_it_cannot_read() {
+    // An older dawsu! cleared the Shared Base.
     let scratch = Scratch::new("shared-base-held-cleared");
     let path = closed_with_a_waiting_change(&scratch);
     fs::remove_file(&path).unwrap();
     assert_eq!(load_base(&path).unwrap(), None);
-}
 
-#[test]
-fn a_newer_base_file_that_cannot_be_read_is_left_alone() {
+    // A newer dawsu! wrote it.
     let scratch = Scratch::new("shared-base-held-unknown");
     let path = closed_with_a_waiting_change(&scratch);
     fs::write(&path, b"{\"version\":99}").unwrap();
     assert!(load_base(&path).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"{\"version\":99}", "it was replaced");
-}
-
-#[test]
-fn a_project_gets_the_change_while_the_base_file_is_held() {
-    let scratch = Scratch::new("shared-base-held-project");
-    let (mut app, _holder) = hard_with_a_held_base(&scratch);
-    add_whistle(&mut app, 1000.0);
-    app.refresh_recovery_edit();
-    let data = scratch.path("appdata");
-    let roots = crate::project_file::DataRoots { data: &data, projects: &data.join("projects"), legacy: None };
-    let folder = canonical_mapset_folder(&map_file(&scratch, "Hard")).unwrap();
-    let records = crate::project_file::records_of_mapset(&roots, &folder);
-    let (_, base) = records.into_iter().find(|(name, _)| *name == "data/base.json").unwrap();
-    let layer = parse_base(&base.unwrap().unwrap()).unwrap();
-    assert!(layer.overrides_by_diff.contains_key("song [hard].osu"), "the project would get the old Shared Base");
 }
 
 #[test]

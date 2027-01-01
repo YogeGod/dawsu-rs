@@ -13,23 +13,29 @@ fn sine_stereo(freq_hz: f32, sr: u32, frames: usize, amp: f32) -> Vec<f32> {
 }
 
 #[test]
-fn parses_sfz_note_names_and_numbers() {
+fn a_kit_file_names_its_notes_its_first_take_and_each_missing_sample_once() {
     assert_eq!(parse_sfz_note("60"), Some(60));
     assert_eq!(parse_sfz_note("c4"), Some(60));
     assert_eq!(parse_sfz_note("C#4"), Some(61));
     assert_eq!(parse_sfz_note("bb3"), Some(58));
     assert_eq!(parse_sfz_note("A4"), Some(69));
     assert_eq!(parse_sfz_note("128"), None);
-}
+    assert_eq!(parse_sfz_note("c2147483647"), None);
+    assert_eq!(parse_sfz_note("c-2147483648"), None);
 
-#[test]
-fn a_note_with_several_takes_plays_the_first_one() {
     let text = "<group> key=60 seq_length=2\n<region> seq_position=1 sample=a1.wav\n<region> seq_position=2 sample=a2.wav\n\
                     <group> key=62\n<region> hirand=0.5 sample=b1.wav\n<region> lorand=0.5 sample=b2.wav\n<region> key=64 sample=c.wav\n\
                     <group> key=65 seq_position=2\n<region> lorand=0.0 sample=d2.wav\n<group> key=66 lorand=0.5\n<region> seq_position=1 sample=e2.wav";
     let inst = SfzInstrument::parse(text, Path::new("kit"), "Takes").unwrap();
     let samples: Vec<_> = inst.regions.iter().map(|r| r.sample_path.file_name().unwrap().to_str().unwrap()).collect();
     assert_eq!(samples, ["a1.wav", "b1.wav", "c.wav"]);
+
+    let scratch = Scratch::new("sfz-missing");
+    fs::write(scratch.path("here.wav"), b"here").unwrap();
+    let text = "<region> key=60 sample=here.wav\n<region> key=61 sample=soft\\a.wav\n<region> key=62 sample=soft\\a.wav\n<region> key=63 sample=b.wav\n";
+    let missing = |text: &str| SfzInstrument::parse(text, scratch.dir(), "Piano").unwrap().missing_samples;
+    assert_eq!(missing(text), ["soft\\a.wav", "b.wav"]);
+    assert!(missing("<region> key=60 sample=here.wav\n<region> key=61 sample=*silence\n").is_empty());
 }
 
 #[test]
@@ -135,7 +141,7 @@ fn a_sample_in_the_network_is_not_looked_up() {
 }
 
 #[test]
-fn soft_clip_passes_below_knee_and_saturates_smoothly_above_095() {
+fn a_rendered_note_neither_distorts_nor_clicks_where_its_loop_starts_again() {
     assert_eq!(soft_clip_sample(0.5), 0.5);
     assert_eq!(soft_clip_sample(-0.95), -0.95);
     let over = soft_clip_sample(1.2);
@@ -144,27 +150,7 @@ fn soft_clip_passes_below_knee_and_saturates_smoothly_above_095() {
     assert!(extreme > over && extreme <= 1.0, "extreme={extreme}");
     assert_eq!(soft_clip_sample(-1.2), -over);
     assert_eq!(soft_clip_sample(f32::NAN), 0.0);
-}
 
-#[test]
-fn an_octave_out_of_range_is_no_note() {
-    assert_eq!(parse_sfz_note("c4"), Some(60));
-    assert_eq!(parse_sfz_note("c2147483647"), None);
-    assert_eq!(parse_sfz_note("c-2147483648"), None);
-}
-
-#[test]
-fn an_sfz_names_each_missing_sample_once() {
-    let scratch = Scratch::new("sfz-missing");
-    fs::write(scratch.path("here.wav"), b"here").unwrap();
-    let text = "<region> key=60 sample=here.wav\n<region> key=61 sample=soft\\a.wav\n<region> key=62 sample=soft\\a.wav\n<region> key=63 sample=b.wav\n";
-    let missing = |text: &str| SfzInstrument::parse(text, scratch.dir(), "Piano").unwrap().missing_samples;
-    assert_eq!(missing(text), ["soft\\a.wav", "b.wav"]);
-    assert!(missing("<region> key=60 sample=here.wav\n<region> key=61 sample=*silence\n").is_empty());
-}
-
-#[test]
-fn the_last_frame_of_a_loop_leads_into_its_first() {
     let clip = SamplerClip { samples: vec![0.0, 0.0, 0.2, 0.0, 0.0, 0.6, -1.0, -1.0], channels: 1, sample_rate: 48_000 };
     let mut out = vec![0.0; 16 * 2];
     let params =

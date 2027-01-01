@@ -27,7 +27,7 @@ fn assigned_voices_survive_sorting_and_preserve_strum() {
 }
 
 #[test]
-fn reservations_precede_automatic_matching_and_reset_is_local() {
+fn notes_given_to_a_circle_go_before_automatic_ones_and_stay_with_their_difficulty() {
     let source = "osu file format v14\n[General]\nMode:3\n[Metadata]\nVersion:Hard\n[Difficulty]\nCircleSize:4\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n192,192,1000,128,0,1300:0:0:0:0:\n64,192,2000,1,0,0:0:0:0:\n";
     let map = OsuFile::read(source.as_bytes().to_vec()).file;
     let mut project = dawsu_keysounding::KeysoundProject::new("audio.mp3", "Hard");
@@ -58,6 +58,19 @@ fn reservations_precede_automatic_matching_and_reset_is_local() {
     assert!(groups(&after).contains(&vec![64, 67, 72]));
     after.tracks[0].notes.pop();
     assert!(after.validate_performance(&map).is_err());
+
+    // Two circles are told apart, and so are two difficulties, also with a very long title.
+    let source = format!(
+        "osu file format v14\n[Metadata]\nTitle:{}\nVersion:Hard\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n192,192,1000,1,0,0:0:0:0:\n",
+        "T".repeat(8192)
+    );
+    let targets = |text: &str| dawsu_keysounding::performance::targets(&OsuFile::read(text.as_bytes().to_vec()).file);
+    let list = targets(&source);
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].difficulty.len(), 64);
+    assert_eq!(list[1].difficulty, list[0].difficulty);
+    assert_ne!(list[0].identity(), list[1].identity());
+    assert_ne!(list[0].difficulty, targets(&source.replace("Version:Hard", "Version:Extra"))[0].difficulty);
 }
 
 #[test]
@@ -76,19 +89,4 @@ fn sustain_and_offset_change_the_performance_filename() {
     assert_ne!(original.filename, held.filename);
     d.tracks[0].notes[1].start_ms += 1.;
     assert_ne!(held.filename, entry(&d).filename);
-}
-
-#[test]
-fn target_identity_is_fixed_size_and_includes_the_difficulty() {
-    let source = format!(
-        "osu file format v14\n[Metadata]\nTitle:{}\nVersion:Hard\n[HitObjects]\n64,192,1000,1,0,0:0:0:0:\n192,192,1000,1,0,0:0:0:0:\n",
-        "T".repeat(8192)
-    );
-    let targets = |text: &str| dawsu_keysounding::performance::targets(&OsuFile::read(text.as_bytes().to_vec()).file);
-    let list = targets(&source);
-    assert_eq!(list.len(), 2);
-    assert_eq!(list[0].difficulty.len(), 64);
-    assert_eq!(list[1].difficulty, list[0].difficulty);
-    assert_ne!(list[0].identity(), list[1].identity());
-    assert_ne!(list[0].difficulty, targets(&source.replace("Version:Hard", "Version:Extra"))[0].difficulty);
 }

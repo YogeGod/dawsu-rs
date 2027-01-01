@@ -53,19 +53,14 @@ fn check_edit(save_first: bool, original: bool) {
 }
 
 #[test]
-fn sample_rate_only_edit_survives_restart() {
-    check_edit(false, false);
-    check_edit(false, true);
-}
+fn a_sample_rate_edit_survives_a_restart_and_an_older_copy_takes_it_from_the_difficulty() {
+    for save_first in [false, true] {
+        for original in [false, true] {
+            check_edit(save_first, original);
+        }
+    }
 
-#[test]
-fn sample_rate_inverse_after_save_survives_restart() {
-    check_edit(true, false);
-    check_edit(true, true);
-}
-
-#[test]
-fn sample_rate_legacy_copy_inherits_enabled_difficulty() {
+    // A copy from before the switch existed.
     let scratch = Scratch::new("recover-samples-rate-legacy");
     let text = include_str!("../../project-fixture.osu").replace("Mode:0", "Mode:0\nSamplesMatchPlaybackRate: 1");
     let (mut app, path) = open_text(&scratch, "map.osu", &text);

@@ -8,11 +8,21 @@ fn save_writes_only_the_pending_files_the_written_difficulty_plays() {
         app.set_hs_mode(hs);
         use_layer_2(&mut app);
         let before = mapset(&folder);
+        if !hs {
+            std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
+            app.save_with_backups(scratch.path("backups"));
+            wait(&mut app);
+            assert!(app.shell.error.take().is_some());
+            assert!(ledger(&app).is_empty(), "a taken-back file is not listed");
+            std::fs::remove_file(scratch.path("backups")).unwrap();
+        }
         save_through_summary(&mut app, scratch.path("backups"));
         let after = mapset(&folder);
         assert_eq!(after.iter().filter(|name| !before.contains(name)).collect::<Vec<_>>(), ["normal-hitnormal2.wav"], "hs {hs}");
         assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
         let document = app.document().unwrap();
+        let entries = document.pending.ledger().unwrap().entries().unwrap();
+        assert_eq!(entries, [pending::PendingSample { name: "normal-hitnormal2.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(TONE) }]);
         assert!(document.pending.get("normal-hitnormal2.wav").is_none());
         assert!(document.pending.get("normal-hitnormal3.wav").is_some(), "the unused layer stays pending");
         assert!(document.files.iter().any(|name| name == "normal-hitnormal2.wav"));
@@ -21,6 +31,16 @@ fn save_writes_only_the_pending_files_the_written_difficulty_plays() {
         assert!(reopened.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
         assert_eq!(reopened.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
     }
+
+    // A restored recovery copy plays its pending layer and saves it, too.
+    let scratch = Scratch::new("pending-recovery");
+    let (mut app, _, folder) = two_layers(&scratch, true);
+    use_layer_2(&mut app);
+    let mut restored = restored_copy(&mut app);
+    assert!(restored.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
+    assert_eq!(restored.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
+    save_through_summary(&mut restored, scratch.path("backups"));
+    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
 }
 
 #[test]
@@ -100,23 +120,6 @@ fn a_mix_source_layer_stays_out_of_the_mapset_and_comes_back_on_reopen() {
 }
 
 #[test]
-fn a_loose_hit_on_a_layer_keeps_the_layer_pending_in_the_project() {
-    let scratch = Scratch::new("pending-loose");
-    let (mut app, map, folder) = two_layers(&scratch, true);
-    // A hit with no object: the project keeps it, the `.osu` never plays it.
-    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
-    let before = mapset(&folder);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(mapset(&folder).len(), before.len());
-    let kept = stored(&app).pending_samples.expect("the project lists the loose hit's layer");
-    assert_eq!(kept.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
-    let reopened = reopen(&app, &map);
-    let hits = reopened.document().unwrap().composer.hitsounds();
-    assert!(hits.moments().iter().any(|moment| moment.has_hit(&hitnormal(2))));
-    assert_eq!(reopened.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
-}
-
-#[test]
 fn a_left_out_moment_keeps_its_layer_pending_and_reopen_brings_it_back() {
     let scratch = Scratch::new("pending-left-out");
     let (mut app, map) = open_left_out_fixture(&scratch, true);
@@ -146,7 +149,7 @@ fn a_left_out_moment_keeps_its_layer_pending_and_reopen_brings_it_back() {
 }
 
 #[test]
-fn a_file_another_program_put_under_a_pending_name_refuses_save_and_names_it() {
+fn save_refuses_a_new_layer_whose_file_is_another_programs_or_missing() {
     let scratch = Scratch::new("pending-clash");
     let (mut app, map, folder) = two_layers(&scratch, true);
     use_layer_2(&mut app);
@@ -158,6 +161,22 @@ fn a_file_another_program_put_under_a_pending_name_refuses_save_and_names_it() {
     assert!(error.contains("normal-hitnormal2.wav"), "{error}");
     assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
     assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), b"another program's file");
+
+    // dawsu! claimed the name, but the sound itself is gone.
+    let scratch = Scratch::new("pending-lost");
+    let (mut app, map, folder) = two_layers(&scratch, true);
+    use_layer_2(&mut app);
+    // The editor lost the pending file but its claim is still there: both sides play the
+    // skin's sound, which is not what the mapper drew.
+    let document = app.doc_session.document.as_mut().unwrap();
+    let root = document.path.parent().unwrap().to_path_buf();
+    document.pending = pending::Pending::for_mapset(&app.shell.data_root, &root);
+    let before = (mapset(&folder), std::fs::read(&map).unwrap());
+    app.save_with_backups(scratch.path("backups"));
+    wait(&mut app);
+    let error = app.shell.error.clone().expect("Save refuses");
+    assert!(error.contains("normal-hitnormal2"), "{error}");
+    assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
 }
 
 #[test]
@@ -195,37 +214,7 @@ fn generate_and_copy_write_the_pending_files_their_output_plays() {
 }
 
 #[test]
-fn a_restored_recovery_copy_plays_its_pending_layer_and_saves_it() {
-    let scratch = Scratch::new("pending-recovery");
-    let (mut app, _, folder) = two_layers(&scratch, true);
-    use_layer_2(&mut app);
-    let mut restored = restored_copy(&mut app);
-    assert!(restored.document().unwrap().composer.hitsounds().moments()[0].has_hit(&hitnormal(2)));
-    assert_eq!(restored.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
-    save_through_summary(&mut restored, scratch.path("backups"));
-    assert_eq!(std::fs::read(folder.join("normal-hitnormal2.wav")).unwrap(), TONE);
-}
-
-#[test]
-fn save_refuses_a_name_dawsu_claimed_whose_sound_is_missing() {
-    let scratch = Scratch::new("pending-lost");
-    let (mut app, map, folder) = two_layers(&scratch, true);
-    use_layer_2(&mut app);
-    // The editor lost the pending file but its claim is still there: both sides play the
-    // skin's sound, which is not what the mapper drew.
-    let document = app.doc_session.document.as_mut().unwrap();
-    let root = document.path.parent().unwrap().to_path_buf();
-    document.pending = pending::Pending::for_mapset(&app.shell.data_root, &root);
-    let before = (mapset(&folder), std::fs::read(&map).unwrap());
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    let error = app.shell.error.clone().expect("Save refuses");
-    assert!(error.contains("normal-hitnormal2"), "{error}");
-    assert_eq!((mapset(&folder), std::fs::read(&map).unwrap()), before);
-}
-
-#[test]
-fn another_windows_claim_on_a_name_this_difficulty_looks_up_refuses_save() {
+fn a_name_that_another_window_claimed_is_not_saved_over_or_taken() {
     let scratch = Scratch::new("pending-other-claim");
     let folder = scratch.path("mapset");
     std::fs::create_dir_all(&folder).unwrap();
@@ -247,50 +236,59 @@ fn another_windows_claim_on_a_name_this_difficulty_looks_up_refuses_save() {
     assert!(error.contains("normal-hitnormal.wav"), "{error}");
     assert_eq!(std::fs::read(&map).unwrap(), before);
     other.release("normal-hitnormal.wav");
+
+    // The same for a file that the other window wants to replace.
+    let scratch = Scratch::new("claim-protection");
+    let new_window = || pending::Pending::for_mapset(&scratch.path("data"), &scratch.path("map"));
+    let name = "drum-hitnormal.wav";
+    let mut first = new_window();
+    let mut second = new_window();
+    let old = first.replace_in_place(name, b"first").unwrap();
+    assert!(second.replace_in_place(name, b"second").is_err());
+    assert!(second.get(name).is_none());
+    new_window().restore_with_overwrite(name, &old.sha256, true).unwrap();
+    let newer = first.replace_in_place(name, b"updated").unwrap();
+    new_window().restore_with_overwrite(name, &newer.sha256, true).unwrap();
 }
 
 #[test]
-fn closing_forgets_the_pending_files_nothing_needs_and_frees_their_numbers() {
-    let scratch = Scratch::new("pending-close");
-    let (mut app, map, folder) = two_layers(&scratch, true);
-    // Layer 2 plays a loose hit the project keeps; layer 3 is never used.
-    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
-    app.close_document();
-    assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
-    // Reopening keeps layer 2 and gives the next new layer the freed number 3.
-    let mut reopened = reopen(&app, &map);
-    reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
-    reopened.editor_view.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
-    reopened.command("addNumberedLayer");
-    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
-    assert!(reopened.document().unwrap().pending.get("normal-hitnormal3.wav").is_some());
-}
-
-#[test]
-fn closing_without_waiting_also_frees_the_numbers_nothing_needs() {
-    let scratch = Scratch::new("pending-close-nonblocking");
-    let (mut app, map, folder) = two_layers(&scratch, true);
-    app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
-    save_through_summary(&mut app, scratch.path("backups"));
-    assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
-    app.close_document_nonblocking();
-    assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
-    let deadline = std::time::Instant::now() + Duration::from_secs(60);
-    while app.has_active_background_jobs() {
-        app.poll();
-        assert!(std::time::Instant::now() < deadline, "detached cleanup did not finish");
-        std::thread::sleep(Duration::from_millis(5));
+fn closing_keeps_the_layer_of_a_loose_hit_and_frees_the_numbers_nothing_needs() {
+    for waiting in [true, false] {
+        let scratch = Scratch::new(if waiting { "pending-close" } else { "pending-close-nonblocking" });
+        let (mut app, map, folder) = two_layers(&scratch, true);
+        // Layer 2 plays a hit with no object: the project keeps it, the `.osu` never plays it. Layer 3 is never used.
+        app.doc_session.document.as_mut().unwrap().composer.add(5000.0, hitnormal(2), 100, 0.0);
+        let before = mapset(&folder);
+        save_through_summary(&mut app, scratch.path("backups"));
+        assert_eq!(mapset(&folder).len(), before.len());
+        let kept = stored(&app).pending_samples.expect("the project lists the loose hit's layer");
+        assert_eq!(kept.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["normal-hitnormal2.wav"]);
+        assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav", "normal-hitnormal3.wav"]);
+        if waiting {
+            app.close_document();
+            assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
+        } else {
+            app.close_document_nonblocking();
+            assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"]);
+            let deadline = std::time::Instant::now() + Duration::from_secs(60);
+            while app.has_active_background_jobs() {
+                app.poll();
+                assert!(std::time::Instant::now() < deadline, "detached cleanup did not finish");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"], "after the detached cleanup");
+        }
+        // Reopening keeps layer 2 and gives the next new layer the freed number 3.
+        let mut reopened = reopen(&app, &map);
+        let hits = reopened.document().unwrap().composer.hitsounds();
+        assert!(hits.moments().iter().any(|moment| moment.has_hit(&hitnormal(2))));
+        assert_eq!(reopened.clip_for_lane(&hitnormal(2)).unwrap().samples, [0.5]);
+        reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
+        reopened.editor_view.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+        reopened.command("addNumberedLayer");
+        assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
+        assert!(reopened.document().unwrap().pending.get("normal-hitnormal3.wav").is_some());
     }
-    assert_eq!(claims(&app, &folder), ["normal-hitnormal2.wav"], "after the detached cleanup");
-    // Reopening keeps layer 2 and gives the next new layer the freed number 3.
-    let mut reopened = reopen(&app, &map);
-    reopened.shell.preferences.default_samples = app.shell.preferences.default_samples.clone();
-    reopened.editor_view.active_lane = reopened.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
-    reopened.command("addNumberedLayer");
-    assert!(reopened.shell.error.is_none(), "{:?}", reopened.shell.error);
-    assert!(reopened.document().unwrap().pending.get("normal-hitnormal3.wav").is_some());
 }
 
 #[test]
@@ -358,22 +356,6 @@ fn a_file_another_program_writes_under_a_pending_name_keeps_the_layers_sound() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(!app.shell.status.contains("normal-hitnormal3.wav"), "{}", app.shell.status);
-}
-
-#[test]
-fn the_ledger_lists_each_sample_file_a_save_creates_and_drops_a_taken_back_one() {
-    let scratch = Scratch::new("pending-ledger");
-    let (mut app, _, _) = two_layers(&scratch, true);
-    use_layer_2(&mut app);
-    std::fs::write(scratch.path("backups"), b"not a folder").unwrap();
-    app.save_with_backups(scratch.path("backups"));
-    wait(&mut app);
-    assert!(app.shell.error.take().is_some());
-    assert!(ledger(&app).is_empty(), "a taken-back file is not listed");
-    std::fs::remove_file(scratch.path("backups")).unwrap();
-    save_through_summary(&mut app, scratch.path("backups"));
-    let entries = app.document().unwrap().pending.ledger().unwrap().entries().unwrap();
-    assert_eq!(entries, [pending::PendingSample { name: "normal-hitnormal2.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(TONE) }]);
 }
 
 #[test]

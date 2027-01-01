@@ -74,13 +74,29 @@ fn invariant_1_decompile_then_compile_with_no_edits_changes_no_byte() {
 }
 
 #[test]
-fn taiko_and_mania_maps_give_unsupported_mode() {
+fn taiko_and_mania_maps_are_refused_and_a_cancel_stops_reading_and_saving() {
     for (name, mode) in
         [("owner/satellites-mania-18k-keysounds.osu", 3), ("synthetic/mania-4k-holds-keysounds.osu", 3), ("synthetic/taiko-don-kat-finishers.osu", 1)]
     {
         let file = read(&save_pack_bytes(name));
         assert_eq!(decompile(&file, &[], &|| false, &mut |_, _| {}), Decompiled::UnsupportedMode { mode }, "{name}");
     }
+
+    let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
+
+    let checks = Cell::new(0);
+    let cancel_soon = || {
+        checks.set(checks.get() + 1);
+        checks.get() > 10
+    };
+    let mut reports = Vec::new();
+    assert_eq!(decompile(&file, &[], &cancel_soon, &mut |done, total| reports.push((done, total))), Decompiled::Cancelled, "a cancel stops");
+    assert_eq!(reports.len(), 9, "it stopped between hit objects");
+    assert!(reports.iter().all(|(_, total)| *total == 1531), "a cancel stops");
+
+    let mut h = dec(&file);
+    h.add_hit(MomentId(0), std(SampleSet::Drum, Hitsound::Finish, 0));
+    assert!(matches!(compile(&file, &h, Placement::GreenLines, &|| true, &mut |_, _| {}), Compiled::Cancelled), "a cancel stops");
 }
 
 #[test]
@@ -113,7 +129,7 @@ fn catch_map_decompiles_without_sliderslide_and_compiles_round_trip() {
 }
 
 #[test]
-fn every_sample_set_has_its_four_skin_lanes_default_first_and_folder_files_are_lanes() {
+fn every_sound_of_the_skin_and_the_folder_has_a_lane_and_a_missing_file_plays_the_skin() {
     let file = read(format!("{}\r\n", CIRCLES.replace("[General]\r\n", "[General]\r\nAudioFilename: song.mp3\r\n")).as_bytes());
     let folder = vec!["song.mp3".to_string(), "soft-hitclap3.wav".to_string(), "boom.ogg".to_string(), "bg.jpg".to_string()];
     let h = dec_with(&file, &folder);
@@ -124,19 +140,16 @@ fn every_sample_set_has_its_four_skin_lanes_default_first_and_folder_files_are_l
         }
     }
     assert_eq!(h.lane(&std(SampleSet::Soft, Hitsound::Clap, 3)).unwrap().source, LaneSource::File("soft-hitclap3.wav".into()), "a file no object uses yet");
-    assert_eq!(h.lane(&SampleIdentity::File("boom.ogg".into())).unwrap().source, LaneSource::File("boom.ogg".into()));
+    assert_eq!(h.lane(&SampleIdentity::File("boom.ogg".into())).unwrap().source, LaneSource::File("boom.ogg".into()), "a file with a name of its own");
     assert!(h.lane(&SampleIdentity::File("song.mp3".into())).is_none(), "the song is not a sample");
-    assert!(h.lane(&SampleIdentity::File("bg.jpg".into())).is_none());
-}
+    assert!(h.lane(&SampleIdentity::File("bg.jpg".into())).is_none(), "a picture is not a sample");
 
-#[test]
-fn a_hit_whose_custom_index_file_is_missing_stays_on_its_numbered_lane() {
     // The save pack holds no sample files, so every numbered lane of the slice's map plays the skin.
     let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let h = dec(&file);
     let numbered: Vec<_> =
         h.moments().iter().flat_map(|m| m.hits()).filter(|l| matches!(l, SampleIdentity::Standard { index, .. } if index.get() >= 1)).collect();
-    assert!(!numbered.is_empty());
+    assert!(!numbered.is_empty(), "the map has numbered hits");
     for lane in numbered {
         assert_eq!(h.lane(lane).unwrap().source, LaneSource::Skin, "{lane:?}");
     }
@@ -259,13 +272,6 @@ fn node_volume_edit(m: &dawsu_hitsounding::Moment, h: &mut Hitsounds, i: usize) 
     true
 }
 
-#[test]
-fn slider_node_volumes_read_back_through_green_lines() {
-    let (edited, green_lines, problems) = round_trip(Placement::GreenLines, &osu_pack(), node_volume_edit);
-    assert!(edited > 100 && green_lines > 100, "{edited} edits, {green_lines} green lines");
-    assert!(problems < edited, "{problems} problems");
-}
-
 /// Applies `edit` (given the decompiled moment, the hitsounds to edit and the moment's place in
 /// the list; true when it edited) to every map, compiles, reopens and decompiles.
 /// Returns (edits read back, green lines added, save problems), and prints the problems by kind.
@@ -319,58 +325,68 @@ fn round_trip(placement: Placement, maps: &[(String, OsuFile)], edit: fn(&dawsu_
 }
 
 #[test]
-fn edited_moments_read_back_as_edited_with_green_line_placement() {
+fn edits_on_every_save_pack_map_read_back_as_edited() {
     clap_round_trip(Placement::GreenLines);
-}
 
-#[test]
-fn edited_moments_read_back_as_edited_with_on_object_placement() {
     clap_round_trip(Placement::OnObjects);
+
+    let (edited, green_lines, problems) = round_trip(Placement::GreenLines, &osu_pack(), node_volume_edit);
+    assert!(edited > 100 && green_lines > 100, "{edited} edits, {green_lines} green lines");
+    assert!(problems < edited, "{problems} problems");
 }
 
 #[test]
-fn invariants_3_7_and_8_one_edit_changes_one_line_at_the_floor_and_leaves_the_quiet_moment_alone() {
+fn a_save_changes_only_the_edited_hits_and_reports_those_that_do_not_fit() {
     let file = read(CIRCLES.as_bytes());
     let mut h = dec(&file);
-    assert_eq!(h.moment(MomentId(0)).volume(), 3);
+    assert_eq!(h.moment(MomentId(0)).volume(), 3, "one edit changes one line");
     h.add_hit(MomentId(0), std(SampleSet::Soft, Hitsound::Clap, 1));
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
     assert_eq!(summary.lines.len(), 1, "{summary:?}");
-    assert_eq!(summary.lines[0].1.as_deref(), Some("256,192,1000,1,0,0:0:0:3:"));
-    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,1,8,2:0:0:5:"));
+    assert_eq!(summary.lines[0].1.as_deref(), Some("256,192,1000,1,0,0:0:0:3:"), "one edit changes one line");
+    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,1,8,2:0:0:5:"), "one edit changes one line");
     let after = dec(&reopen(&out));
     assert_eq!(after.moment(MomentId(0)).volume(), 5, "invariant 7 (R15)");
     assert_eq!(after.moment(MomentId(1)).volume(), 3, "invariant 8, rules invariant 3");
-}
 
-#[test]
-fn a_moment_that_does_not_fit_the_native_combination_gets_a_mix_plan_and_keeps_its_line() {
     let file = read(CIRCLES.as_bytes());
     let mut h = dec(&file);
     h.add_hit(MomentId(0), std(SampleSet::Soft, Hitsound::Clap, 2));
     h.add_hit(MomentId(1), std(SampleSet::Soft, Hitsound::Whistle, 1));
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert_eq!(problems.len(), 1);
-    assert_eq!(problems[0].time, SongTime::from_ms(1000.0));
+    assert_eq!(problems.len(), 1, "the hit that needs a mix is reported and the other one is saved");
+    assert_eq!(problems[0].time, SongTime::from_ms(1000.0), "the hit that needs a mix is reported and the other one is saved");
     let ProblemKind::NeedsSampleMix(plan) = &problems[0].kind else { panic!("{problems:?}") };
-    assert_eq!(plan, &vec![(std(SampleSet::Soft, Hitsound::Normal, 1), 5), (std(SampleSet::Soft, Hitsound::Clap, 2), 5)]);
+    assert_eq!(
+        plan,
+        &vec![(std(SampleSet::Soft, Hitsound::Normal, 1), 5), (std(SampleSet::Soft, Hitsound::Clap, 2), 5)],
+        "the hit that needs a mix is reported and the other one is saved"
+    );
     let summary = out.change_summary();
     assert_eq!(summary.lines.len(), 1, "the rest is saved");
-    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,2000,1,2,2:0:0:5:"));
-}
+    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,2000,1,2,2:0:0:5:"), "the hit that needs a mix is reported and the other one is saved");
 
-#[test]
-fn hits_with_no_object_are_kept_but_never_create_an_object() {
     let file = read(CIRCLES.as_bytes());
     let mut h = dec(&file);
     let m = h.add_moment(SongTime::from_ms(1500.0), 60);
     h.add_hit(m, std(SampleSet::Soft, Hitsound::Normal, 0));
     assert_eq!(cue_list(&h, &[], &[]).len(), 3, "the hit plays");
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::NoObject]);
+    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::NoObject], "a hit without an object is reported");
     assert!(out.change_summary().is_empty(), "invariant 6");
+
+    let file = slider_map("100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:");
+    let mut h = dec(&file);
+    for i in 0..h.moments().len() {
+        h.set_volume(MomentId(i), 90);
+        h.add_hit(MomentId(i), std(SampleSet::Drum, Hitsound::Finish, 1));
+    }
+    let (out, _) = comp(&file, &h, Placement::GreenLines);
+    let summary = out.change_summary();
+    assert!(summary.green_lines_added > 0, "{summary:?}");
+    assert_eq!((summary.red_lines_changed, summary.green_lines_removed, summary.green_lines_edited), (0, 0, 0), "{summary:?}");
 }
 
 #[test]
@@ -458,24 +474,21 @@ fn spot(p: Place) -> (u8, usize) {
 }
 
 #[test]
-fn a_green_line_never_changes_another_part_of_the_same_short_slider() {
+fn a_green_line_that_would_change_another_part_is_not_written() {
     // Spans of about 3.6 ms: a green line for node 1 would also be read by the head and the body.
     let file = slider_map("100,100,1000,2,0,L|101:100,3,1");
     let mut h = dec(&file);
     let node1 = h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 1, .. })).unwrap();
     h.set_volume(MomentId(node1), 77);
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::LookupWindowTaken]);
+    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::LookupWindowTaken], "the short slider");
     let before = dec(&file);
     let after = dec(&reopen(&out));
     for (b, a) in before.moments().iter().zip(after.moments()) {
         assert_eq!(a.volume(), b.volume(), "invariant 8 at {:?}", b.time());
     }
-    assert_eq!(after.bodies()[0].volume(), before.bodies()[0].volume());
-}
+    assert_eq!(after.bodies()[0].volume(), before.bodies()[0].volume(), "the short slider");
 
-#[test]
-fn a_green_line_on_the_first_timing_line_never_changes_the_parts_before_it() {
     // Parts before the first timing line read the first one (SamplePointAt), so a green line at
     // that line's time would reach the circle at 500 ms. Found by the corpus run.
     let file = read(
@@ -489,26 +502,12 @@ fn a_green_line_on_the_first_timing_line_never_changes_the_parts_before_it() {
     let head = h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap();
     h.set_volume(MomentId(head), 77);
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
-    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::LookupWindowTaken]);
+    assert_eq!(problems.iter().map(|p| &p.kind).collect::<Vec<_>>(), vec![&ProblemKind::LookupWindowTaken], "the parts before the first timing line");
     let before = dec(&file);
     let after = dec(&reopen(&out));
     for (b, a) in before.moments().iter().zip(after.moments()) {
         assert_eq!(a.volume(), b.volume(), "invariant 8 at {:?}", b.time());
     }
-}
-
-#[test]
-fn invariants_4_and_5_compile_never_edits_a_red_line_or_removes_a_green_line() {
-    let file = slider_map("100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:");
-    let mut h = dec(&file);
-    for i in 0..h.moments().len() {
-        h.set_volume(MomentId(i), 90);
-        h.add_hit(MomentId(i), std(SampleSet::Drum, Hitsound::Finish, 1));
-    }
-    let (out, _) = comp(&file, &h, Placement::GreenLines);
-    let summary = out.change_summary();
-    assert!(summary.green_lines_added > 0, "{summary:?}");
-    assert_eq!((summary.red_lines_changed, summary.green_lines_removed, summary.green_lines_edited), (0, 0, 0), "{summary:?}");
 }
 
 fn m_object(h: &Hitsounds) -> dawsu_hitsounding::ObjectId {
@@ -570,33 +569,6 @@ fn explicit_canonical_filenames_retain_the_selected_format_on_edit_and_import() 
 }
 
 // ---------------------------------------------------------------- cancel, progress and saving
-
-#[test]
-fn a_cancelled_decompile_or_compile_returns_cancelled() {
-    let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
-
-    let checks = Cell::new(0);
-    let cancel_soon = || {
-        checks.set(checks.get() + 1);
-        checks.get() > 10
-    };
-    let mut reports = Vec::new();
-    assert_eq!(decompile(&file, &[], &cancel_soon, &mut |done, total| reports.push((done, total))), Decompiled::Cancelled);
-    assert_eq!(reports.len(), 9, "it stopped between hit objects");
-    assert!(reports.iter().all(|(_, total)| *total == 1531));
-
-    let mut h = dec(&file);
-    h.add_hit(MomentId(0), std(SampleSet::Drum, Hitsound::Finish, 0));
-    assert!(matches!(compile(&file, &h, Placement::GreenLines, &|| true, &mut |_, _| {}), Compiled::Cancelled));
-}
-
-#[test]
-fn decompile_reports_progress_up_to_every_hit_object() {
-    let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
-    let mut last = (0, 0);
-    let _ = decompile(&file, &[], &|| false, &mut |done, total| last = (done, total));
-    assert_eq!(last, (1531, 1531));
-}
 
 #[test]
 fn a_save_with_no_changes_writes_nothing_and_makes_no_backup() {

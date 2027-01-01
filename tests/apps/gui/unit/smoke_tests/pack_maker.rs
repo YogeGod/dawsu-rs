@@ -45,6 +45,13 @@ fn vst3_pack_dialog_opens_above_drum_map_setup_and_accepts_clicks() {
         "pointer click changes the pack row's target sound"
     );
 
+    // Escape while typing leaves the field. A second Escape closes the window.
+    harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.accesskit_node().value().as_deref() == Some("GGD P5")).expect("Preset name").click();
+    harness.run_steps(2);
+    assert!(harness.ctx.egui_wants_keyboard_input());
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.pack.is_some(), "Escape only leaves the text field");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
     assert!(harness.state().drum_ui.pack.is_none(), "Escape closes only the pack dialog");
@@ -104,23 +111,4 @@ fn vst3_pack_dialog_group_edits_in_the_sample_editor() {
     assert_eq!(app.sample_editor_target_lane().cloned(), lane, "the lane's Sample Editor is back");
     assert_eq!(app.sample_editor_snapshot().expect("open again").recipe, mine, "with its unsaved edits");
     assert_eq!(app.document().unwrap().composer.history.version(), version, "the map is untouched");
-}
-
-/// Escape while typing leaves the field; the edits stay. A second Escape closes the window.
-#[test]
-fn escape_while_typing_keeps_the_pack_maker_open() {
-    let scratch = Scratch::new("kittest-vst3-pack-escape");
-    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Escape (Tests) [Test].osu");
-    settle_jobs(&mut harness, "before opening pack dialog");
-    harness.get_by_label("Save samples as preset…").click_accesskit();
-    harness.run_steps(3);
-    harness.query_all_by_role(egui::accesskit::Role::TextInput).find(|n| n.accesskit_node().value().as_deref() == Some("GGD P5")).expect("Preset name").click();
-    harness.run_steps(2);
-    assert!(harness.ctx.egui_wants_keyboard_input());
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_some(), "Escape only leaves the text field");
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(3);
-    assert!(harness.state().drum_ui.pack.is_none());
 }

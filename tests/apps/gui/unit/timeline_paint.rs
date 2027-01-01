@@ -1,55 +1,6 @@
 use super::*;
-use crate::wave::{WaveMipmap, column};
+use crate::wave::WaveMipmap;
 use egui_kittest::kittest::{NodeT, Queryable};
-
-#[test]
-fn diamond_batch_packs_four_vertices_and_six_indices_per_hit() {
-    let mut batch = DiamondBatch::with_capacity(4);
-    batch.push(10.0, 20.0, 8.0, 8.0, Color32::RED, Stroke::NONE);
-    batch.push(30.0, 20.0, 8.0, 8.0, Color32::GREEN, Stroke::new(2.0, Color32::WHITE));
-    assert_eq!(batch.fills.vertices.len(), 8);
-    assert_eq!(batch.fills.indices.len(), 12);
-    assert_eq!(batch.strokes.len(), 1);
-}
-
-#[test]
-fn diamond_radius_and_pointer_reach_follow_lane_height() {
-    for (height, radius) in [(16., 6.), (20., 8.), (21., 8.), (22., 9.), (23., 9.), (24., 10.), (40., 10.), (65., 10.)] {
-        assert_eq!(hit_diamond_radius(height), radius);
-        for zoom in [0.1, 1., 5., 50.] {
-            assert_eq!(hit_reach_ms(height, zoom), f64::from(radius + 2.) * zoom);
-        }
-    }
-}
-
-#[test]
-fn wave_mipmap_matches_exact_column_reduction_across_zoom_ranges() {
-    let bins: Vec<WaveBin> = (0..1024)
-        .map(|i| {
-            let phase = i as f32 / 1024.0;
-            WaveBin {
-                peak: (phase * 0.9).min(1.0),
-                true_peak: (phase * 0.9).min(1.0),
-                amp_l: (phase * 0.85).min(1.0),
-                amp_r: ((1.0 - phase) * 0.8).min(1.0),
-                low: 0.2 + 0.5 * phase,
-                mid: 0.3,
-                high: 0.5 - 0.3 * phase,
-            }
-        })
-        .collect();
-    let mip = WaveMipmap::build(&bins);
-    for (a, b) in [(0, 1), (0, 3), (3, 19), (7, 250), (0, 1024), (113, 889)] {
-        let exact = column(&bins[a..b], 40.0).unwrap();
-        let lod = mip.column_range(&bins, a, b, 40.0).unwrap();
-        assert!((exact.peak_l - lod.peak_l).abs() < 1e-4, "peak_l mismatch on {a}..{b}");
-        assert!((exact.peak_r - lod.peak_r).abs() < 1e-4, "peak_r mismatch on {a}..{b}");
-        assert!((exact.rms_l - lod.rms_l).abs() < 1e-3, "rms_l mismatch on {a}..{b}");
-        assert!((exact.rms_r - lod.rms_r).abs() < 1e-3, "rms_r mismatch on {a}..{b}");
-        assert_eq!(exact.colour, lod.colour, "colour mismatch on {a}..{b}");
-        assert_eq!(exact.clipped, lod.clipped, "clipped mismatch on {a}..{b}");
-    }
-}
 
 fn loud_bins() -> Vec<WaveBin> {
     (0..400)

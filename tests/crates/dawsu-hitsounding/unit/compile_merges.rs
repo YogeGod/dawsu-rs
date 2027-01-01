@@ -25,82 +25,48 @@ fn one_circle_map() -> Hitsounds {
 }
 
 #[test]
-fn native_normal_plus_different_set_addition_is_not_a_merge() {
-    let mut hits = one_circle_map();
-    let m = MomentId(0);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80);
-    assert!(detect_set_merges(&hits).is_empty());
-}
-
-#[test]
-fn mixed_additions_report_only_addition_lanes_and_match_merge_roles() {
-    let mut hits = one_circle_map();
-    let m = MomentId(0);
-    let normal = std_lane(SampleSet::Normal, Hitsound::Normal, 0);
-    let soft_whistle = std_lane(SampleSet::Soft, Hitsound::Whistle, 0);
-    let drum_clap = std_lane(SampleSet::Drum, Hitsound::Clap, 0);
-    hits.add_hit_with_volume(m, normal.clone(), 80);
-    hits.add_hit_with_volume(m, soft_whistle.clone(), 80);
-    hits.add_hit_with_volume(m, drum_clap.clone(), 80);
-
-    let merges = detect_set_merges(&hits);
-    assert_eq!(merges.len(), 1);
-    assert_eq!(merges[0].group, SetMergeGroup::Additions);
-    assert_eq!(merges[0].winning_set, SampleSet::Soft);
-    assert_eq!(merges[0].lanes.len(), 2);
-    assert!(merges[0].lanes.contains(&soft_whistle));
-    assert!(merges[0].lanes.contains(&drum_clap));
-    assert!(!merges[0].lanes.contains(&normal));
-}
-
-#[test]
-fn mixed_hitnormals_report_only_normal_lanes_and_honor_tie_breaks() {
-    let mut hits = one_circle_map();
-    let m = MomentId(0);
-    let normal = std_lane(SampleSet::Normal, Hitsound::Normal, 0);
-    let drum = std_lane(SampleSet::Drum, Hitsound::Normal, 0);
-    let soft_clap = std_lane(SampleSet::Soft, Hitsound::Clap, 0);
-    hits.add_hit_with_volume(m, normal.clone(), 70);
-    hits.add_hit_with_volume(m, drum.clone(), 70);
-    hits.add_hit_with_volume(m, soft_clap.clone(), 70);
-
-    let merges = detect_set_merges(&hits);
-    assert_eq!(merges.len(), 1);
-    assert_eq!(merges[0].group, SetMergeGroup::Normal);
-    assert_eq!(merges[0].winning_set, SampleSet::Drum);
-    assert_eq!(merges[0].lanes.len(), 2);
-    assert!(merges[0].lanes.contains(&normal));
-    assert!(merges[0].lanes.contains(&drum));
-    assert!(!merges[0].lanes.contains(&soft_clap));
-}
-
-#[test]
-fn simultaneous_normal_and_additions_merges_emit_two_entries_with_loudness_and_count_parity() {
-    let mut hits = one_circle_map();
-    let m = MomentId(0);
-    // Normals: Normal at 95 beats Soft at 60 (louder wins).
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Normal, Hitsound::Normal, 0), 95);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Soft, Hitsound::Normal, 0), 60);
-    // Additions: 2 Drum additions beat 1 Soft addition (count wins).
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 70);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Drum, Hitsound::Clap, 0), 70);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Soft, Hitsound::Finish, 0), 90);
-
-    let merges = detect_set_merges(&hits);
-    assert_eq!(merges.len(), 2);
-    assert_eq!(merges[0].group, SetMergeGroup::Normal);
-    assert_eq!(merges[0].winning_set, SampleSet::Normal);
-    assert_eq!(merges[1].group, SetMergeGroup::Additions);
-    assert_eq!(merges[1].winning_set, SampleSet::Drum);
-}
-
-#[test]
-fn same_set_multi_index_and_file_samples_are_not_set_merges() {
-    let mut hits = one_circle_map();
-    let m = MomentId(0);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Soft, Hitsound::Whistle, 1), 80);
-    hits.add_hit_with_volume(m, std_lane(SampleSet::Soft, Hitsound::Clap, 2), 80);
-    hits.add_hit_with_volume(m, SampleIdentity::File("custom.wav".into()), 80);
-    assert!(detect_set_merges(&hits).is_empty());
+fn two_sample_sets_in_one_role_are_reported_with_the_set_that_wins() {
+    use Hitsound::{Clap, Finish, Whistle};
+    use SampleSet::{Drum, Normal, Soft};
+    use SetMergeGroup::{Additions, Normal as Hitnormals};
+    type Want<'a> = &'a [(SetMergeGroup, SampleSet, &'a [SampleIdentity])];
+    type Case<'a> = (&'a str, &'a [(SampleIdentity, i32)], Want<'a>);
+    let lane = std_lane;
+    let hitnormal = |set| std_lane(set, Hitsound::Normal, 0);
+    let (whistle, clap) = (lane(Soft, Whistle, 0), lane(Drum, Clap, 0));
+    let cases: [Case; 5] = [
+        ("an addition of another set than the hitnormal", &[(hitnormal(Normal), 80), (lane(Soft, Clap, 0), 80)], &[]),
+        (
+            "one set with two indexes, and a named file",
+            &[(lane(Soft, Whistle, 1), 80), (lane(Soft, Clap, 2), 80), (SampleIdentity::File("custom.wav".into()), 80)],
+            &[],
+        ),
+        ("two additions", &[(hitnormal(Normal), 80), (whistle.clone(), 80), (clap.clone(), 80)], &[(Additions, Soft, &[whistle, clap])]),
+        (
+            "two hitnormals",
+            &[(hitnormal(Normal), 70), (hitnormal(Drum), 70), (lane(Soft, Clap, 0), 70)],
+            &[(Hitnormals, Drum, &[hitnormal(Normal), hitnormal(Drum)])],
+        ),
+        (
+            // Normals: Normal at 95 beats Soft at 60 (louder wins). Additions: 2 Drum additions beat 1 Soft addition (count wins).
+            "both at once",
+            &[(hitnormal(Normal), 95), (hitnormal(Soft), 60), (lane(Drum, Whistle, 0), 70), (lane(Drum, Clap, 0), 70), (lane(Soft, Finish, 0), 90)],
+            &[
+                (Hitnormals, Normal, &[hitnormal(Normal), hitnormal(Soft)]),
+                (Additions, Drum, &[lane(Drum, Whistle, 0), lane(Drum, Clap, 0), lane(Soft, Finish, 0)]),
+            ],
+        ),
+    ];
+    for (what, layers, want) in cases {
+        let mut hits = one_circle_map();
+        for (lane, volume) in layers {
+            hits.add_hit_with_volume(MomentId(0), lane.clone(), *volume);
+        }
+        let merges = detect_set_merges(&hits);
+        assert_eq!(merges.iter().map(|m| (m.group, m.winning_set)).collect::<Vec<_>>(), want.iter().map(|w| (w.0, w.1)).collect::<Vec<_>>(), "{what}");
+        for (merge, (_, _, lanes)) in merges.iter().zip(want) {
+            assert_eq!(merge.lanes.len(), lanes.len(), "{what}: only the sounds of that role");
+            assert!(lanes.iter().all(|lane| merge.lanes.contains(lane)), "{what}: {merge:?}");
+        }
+    }
 }

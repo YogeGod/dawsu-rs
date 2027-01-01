@@ -170,6 +170,19 @@ fn a_new_kit_has_one_lane_for_each_piece_and_the_plain_hit_is_its_main_sound() {
     let hats = kit.lane("Hats Tight Tip");
     let row = kit.app.document().unwrap().composer.lanes.iter().position(|l| *l == hats).unwrap();
     assert!(kit.app.drum_row_groups().unwrap().is_folded_piece(row));
+
+    // Two crashes of one group are two lanes, with a choke each.
+    {
+        let scratch = Scratch::new("velocity-crashes");
+        let mut kit = instrument(&scratch, "GGD Invasion");
+        let mut preview = kit.preview();
+        preview.set_chokes(true);
+        kit.rebuild(&preview);
+        let map = kit.drums.active_map(&kit.app).unwrap();
+        let names = |piece: &str| map.piece_rows(piece).into_iter().map(|i| map.rows[i].name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names("Main Crash L"), ["Main Crash L", "Main Crash L Choke"]);
+        assert_eq!(names("Main Crash R"), ["Main Crash R", "Main Crash R Choke"]);
+    }
 }
 
 #[test]
@@ -233,32 +246,6 @@ fn a_part_with_hits_cannot_be_removed_and_another_one_leaves_the_map() {
 }
 
 #[test]
-fn two_crashes_of_one_group_are_two_lanes_with_a_choke_each() {
-    let scratch = Scratch::new("velocity-crashes");
-    let mut kit = instrument(&scratch, "GGD Invasion");
-    let mut preview = kit.preview();
-    preview.set_chokes(true);
-    kit.rebuild(&preview);
-    let map = kit.drums.active_map(&kit.app).unwrap();
-    let names = |piece: &str| map.piece_rows(piece).into_iter().map(|i| map.rows[i].name.as_str()).collect::<Vec<_>>();
-    assert_eq!(names("Main Crash L"), ["Main Crash L", "Main Crash L Choke"]);
-    assert_eq!(names("Main Crash R"), ["Main Crash R", "Main Crash R Choke"]);
-}
-
-#[test]
-fn a_part_named_ghost_note_is_still_a_snare() {
-    let scratch = Scratch::new("velocity-names");
-    let mut kit = instrument(&scratch, "GGD Matt Garstka");
-    let mut preview = kit.preview();
-    split_snare(&mut preview);
-    item(&mut preview, "Snare").zones.rename(0, "  Ghost note ");
-    kit.rebuild(&preview);
-    assert_eq!(kit.row("Ghost note").kind, DrumKind::Snare);
-    let lane = kit.lane("Ghost note");
-    assert!(matches!(lane, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), .. }), "{lane:?}");
-}
-
-#[test]
 fn a_remembered_kit_brings_its_parts_and_lanes_back() {
     let scratch = Scratch::new("velocity-remembered");
     let mut kit = remembered_split(&scratch);
@@ -278,23 +265,21 @@ fn a_remembered_kit_brings_its_parts_and_lanes_back() {
         rows
     };
     assert_eq!(sorted(snares(&kit)), sorted(split));
-}
 
-#[test]
-fn a_hit_without_a_velocity_plays_the_part_of_its_lane() {
-    let scratch = Scratch::new("velocity-by-lane");
-    let mut kit = old_kit(&scratch);
-    kit.put(1500.0, "Snare", None);
-    kit.put(2000.0, "Rack Tom 1", None);
-    let mut preview = kit.preview();
-    split_snare(&mut preview);
-    kit.rebuild(&preview);
-    kit.put(2500.0, "Snare Ghost", None);
-    let hits = kit.app.document().unwrap().composer.hitsounds();
-    let (_, cues) = crate::app_playback::cue_schedule::build_cues(&kit.app, hits, &[], |_| None);
-    let velocities: Vec<_> = cues.iter().map(|cue| (cue.at_ms as i64, cue.note, cue.velocity)).collect();
-    // 70 percent volume alone would play the ghost note as a medium hit.
-    assert_eq!(velocities, [(1500, 38, 118), (2000, 42, crate::drum_vst::gain_to_midi_velocity(0.7)), (2500, 38, 30)]);
+    let map = kit.drums.active_map(&kit.app).unwrap();
+    assert_eq!(map.piece_rows("Snare").iter().map(|&i| map.rows[i].name.as_str()).next(), Some("Snare"), "the plain hit is the main sound");
+    assert!(kit.app.document().unwrap().lane_layout().unwrap().collapsed_families.contains(&piece_fold_key("Snare")), "it starts folded");
+
+    // The parts can go on separate lanes as well.
+    {
+        let scratch = Scratch::new("velocity-remembered-apart");
+        let mut kit = remembered_split(&scratch);
+        kit.undo();
+        let mut preview = kit.preview();
+        preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+        kit.rebuild(&preview);
+        assert!(snares(&kit).len() == 3 && kit.rows().iter().all(|row| row.piece.is_none()), "{:?}", snares(&kit));
+    }
 }
 
 #[test]
@@ -349,6 +334,23 @@ fn playback_follows_the_parts_after_rebuild_undo_redo_and_with_the_drums_view_of
     kit.drums.sync_app(&mut kit.app);
     kit.app.sync_audio();
     assert_eq!(scheduled(&kit), [(1500, 110)], "the Hitsounds view plays the same sound");
+
+    // Each hit without a velocity plays the part of its lane.
+    {
+        let scratch = Scratch::new("velocity-by-lane");
+        let mut kit = old_kit(&scratch);
+        kit.put(1500.0, "Snare", None);
+        kit.put(2000.0, "Rack Tom 1", None);
+        let mut preview = kit.preview();
+        split_snare(&mut preview);
+        kit.rebuild(&preview);
+        kit.put(2500.0, "Snare Ghost", None);
+        let hits = kit.app.document().unwrap().composer.hitsounds();
+        let (_, cues) = crate::app_playback::cue_schedule::build_cues(&kit.app, hits, &[], |_| None);
+        let velocities: Vec<_> = cues.iter().map(|cue| (cue.at_ms as i64, cue.note, cue.velocity)).collect();
+        // 70 percent volume alone would play the ghost note as a medium hit.
+        assert_eq!(velocities, [(1500, 38, 118), (2000, 42, crate::drum_vst::gain_to_midi_velocity(0.7)), (2500, 38, 30)]);
+    }
 }
 
 /// A kit split in three that the instrument preset remembers.
@@ -388,39 +390,27 @@ fn what_the_map_has_now_comes_before_the_remembered_kit() {
     kit.rebuild(&preview);
     let mut preview = kit.preview();
     assert_eq!(item(&mut preview, "Snare").zones.zones().len(), 2);
+
+    // Lanes put together by hand stay, although the remembered kit has them apart.
+    {
+        let scratch = Scratch::new("velocity-remembered-hand");
+        let mut kit = instrument(&scratch, "GGD Matt Garstka");
+        kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
+        let mut preview = kit.preview();
+        preview.groups.iter_mut().for_each(|group| group.one_lane = false);
+        kit.rebuild(&preview);
+        kit.drums.remember_instrument_mapping(&kit.app).unwrap();
+        let hats = kit.rows().iter().enumerate().filter(|(_, r)| r.name.starts_with("Hats")).map(|(i, _)| i).collect();
+        kit.act("Snare", |_| DrumMapAction::GroupRows { rows: hats });
+        let rows = kit.rows();
+        let preview = kit.preview();
+        kit.rebuild(&preview);
+        assert_eq!(kit.rows(), rows);
+    }
 }
 
 #[test]
-fn a_remembered_split_keeps_the_plain_hit_as_the_main_sound_on_a_new_map() {
-    let scratch = Scratch::new("velocity-remembered-main");
-    let mut kit = remembered_split(&scratch);
-    kit.undo();
-    let preview = kit.preview();
-    kit.rebuild(&preview);
-    let map = kit.drums.active_map(&kit.app).unwrap();
-    assert_eq!(map.piece_rows("Snare").iter().map(|&i| map.rows[i].name.as_str()).next(), Some("Snare"));
-    assert!(kit.app.document().unwrap().lane_layout().unwrap().collapsed_families.contains(&piece_fold_key("Snare")), "it starts folded");
-}
-
-#[test]
-fn lanes_put_together_by_hand_stay_with_a_kit_remembered_before_that() {
-    let scratch = Scratch::new("velocity-remembered-hand");
-    let mut kit = instrument(&scratch, "GGD Matt Garstka");
-    kit.app.set_drum_vst_state_b64_for_test(Some("c3RhdGU=".into()));
-    let mut preview = kit.preview();
-    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
-    kit.rebuild(&preview);
-    kit.drums.remember_instrument_mapping(&kit.app).unwrap();
-    let hats = kit.rows().iter().enumerate().filter(|(_, r)| r.name.starts_with("Hats")).map(|(i, _)| i).collect();
-    kit.act("Snare", |_| DrumMapAction::GroupRows { rows: hats });
-    let rows = kit.rows();
-    let preview = kit.preview();
-    kit.rebuild(&preview);
-    assert_eq!(kit.rows(), rows);
-}
-
-#[test]
-fn rebuilding_again_keeps_the_extra_sounds_and_leaves_the_unticked_ones_out() {
+fn rebuilding_again_ticks_what_the_map_and_the_preset_have() {
     let scratch = Scratch::new("velocity-ticks");
     let mut kit = instrument(&scratch, "GGD Matt Garstka");
     let mut preview = kit.preview();
@@ -435,19 +425,18 @@ fn rebuilding_again_keeps_the_extra_sounds_and_leaves_the_unticked_ones_out() {
     assert!(item(&mut preview, "Snare Cross Stick").included && !item(&mut preview, "Splash").included);
     kit.rebuild(&preview);
     assert_eq!(kit.rows(), rows);
-}
 
-#[test]
-fn another_preset_of_the_instrument_ticks_its_own_sounds() {
-    let scratch = Scratch::new("velocity-other-preset");
-    let mut kit = instrument(&scratch, "GGD Matt Garstka");
-    let preview = kit.preview();
-    kit.rebuild(&preview);
-    // The same instrument with its kick on another note.
-    kit.act("Kick R", |row_index| DrumMapAction::SetMidiNote { row_index, midi_note: Some(3) });
-    kit.act("Splash", |row_index| DrumMapAction::RemoveRows { row_indexes: vec![row_index] });
-    let mut preview = kit.preview();
-    assert!(item(&mut preview, "Kick R").included && item(&mut preview, "Splash").included);
+    // Another preset of the instrument, with its kick on another note, ticks its own sounds.
+    {
+        let scratch = Scratch::new("velocity-other-preset");
+        let mut kit = instrument(&scratch, "GGD Matt Garstka");
+        let preview = kit.preview();
+        kit.rebuild(&preview);
+        kit.act("Kick R", |row_index| DrumMapAction::SetMidiNote { row_index, midi_note: Some(3) });
+        kit.act("Splash", |row_index| DrumMapAction::RemoveRows { row_indexes: vec![row_index] });
+        let mut preview = kit.preview();
+        assert!(item(&mut preview, "Kick R").included && item(&mut preview, "Splash").included);
+    }
 }
 
 #[test]
@@ -485,18 +474,7 @@ fn a_remembered_split_meets_a_map_with_a_snare_of_its_own() {
 }
 
 #[test]
-fn a_remembered_split_can_go_on_separate_lanes_on_a_new_map() {
-    let scratch = Scratch::new("velocity-remembered-apart");
-    let mut kit = remembered_split(&scratch);
-    kit.undo();
-    let mut preview = kit.preview();
-    preview.groups.iter_mut().for_each(|group| group.one_lane = false);
-    kit.rebuild(&preview);
-    assert!(snares(&kit).len() == 3 && kit.rows().iter().all(|row| row.piece.is_none()), "{:?}", snares(&kit));
-}
-
-#[test]
-fn a_part_split_off_listens_where_the_sound_listens() {
+fn a_part_split_off_listens_and_sounds_like_the_whole() {
     let scratch = Scratch::new("velocity-in-note");
     let mut kit = old_kit(&scratch);
     kit.act("Snare", |row_index| DrumMapAction::SetInputNote { row_index, note: Some(31) });
@@ -506,6 +484,19 @@ fn a_part_split_off_listens_where_the_sound_listens() {
     kit.rebuild(&preview);
     let inputs: Vec<_> = kit.rows().into_iter().filter(|r| r.midi_note == Some(38)).map(|r| (r.name, r.input_note)).collect();
     assert_eq!(inputs, [("Snare".into(), Some(31)), ("Snare Ghost".into(), Some(31)), ("Note 38 46-100".into(), Some(31))]);
+
+    // A part named ghost note is still a snare.
+    {
+        let scratch = Scratch::new("velocity-names");
+        let mut kit = instrument(&scratch, "GGD Matt Garstka");
+        let mut preview = kit.preview();
+        split_snare(&mut preview);
+        item(&mut preview, "Snare").zones.rename(0, "  Ghost note ");
+        kit.rebuild(&preview);
+        assert_eq!(kit.row("Ghost note").kind, DrumKind::Snare);
+        let lane = kit.lane("Ghost note");
+        assert!(matches!(lane, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), .. }), "{lane:?}");
+    }
 }
 
 #[test]

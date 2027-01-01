@@ -35,23 +35,6 @@ fn finish(app: &mut Application, drums: &mut DrumView) -> Result<String, String>
 }
 
 #[test]
-fn library_preserves_pending_bytes_and_refuses_duplicate_name() {
-    let s = Scratch::new("kit-library");
-    let (mut app, mut drums) = setup(&s, "source", Some(500));
-    let bytes = wav16(44100, 1, &[3000; 128]);
-    app.doc_session.document.as_mut().unwrap().pending.add("soft-hitclap2.wav", &bytes).unwrap();
-    app.save_drum_kit(&drums, "Studio".into(), None).unwrap();
-    finish(&mut app, &mut drums).unwrap();
-    let path = app.drum_kits()[0].path.clone();
-    let before = fs::read(&path).unwrap();
-    let kit = drum_kit::decode(&before).unwrap();
-    assert_eq!(kit.audio["soft-hitclap2.wav"], bytes);
-    app.save_drum_kit(&drums, "studio".into(), None).unwrap();
-    assert!(finish(&mut app, &mut drums).is_err());
-    assert_eq!(fs::read(&path).unwrap(), before);
-}
-
-#[test]
 fn portable_preview_cancel_stale_and_confirm() {
     let s = Scratch::new("kit-portable");
     let (mut a, mut drums) = setup(&s, "A", Some(1000));
@@ -118,20 +101,6 @@ fn blank_map_preserves_a_named_snare_in_soft_clap_zero_even_when_loaded_twice() 
         finish(&mut b, &mut drums).unwrap();
         assert_eq!(b.document().unwrap().composer.hitsounds().lane_slot(&backing), Some(&slot));
     }
-}
-
-#[test]
-fn a_sibling_asking_for_a_missing_clap_still_keeps_its_skin_sound() {
-    let s = Scratch::new("kit-sibling-fallback");
-    let (mut a, mut drums) = setup(&s, "A", Some(1000));
-    let path = s.path("Studio.dawsukit");
-    a.save_drum_kit(&drums, "Studio".into(), Some(path.clone())).unwrap();
-    finish(&mut a, &mut drums).unwrap();
-    let (mut b, mut drums) = setup(&s, "B", None);
-    fs::write(s.path("B/Sibling.osu"), format!("{MAP}256,192,1000,1,8,2:2:2:70:\n")).unwrap();
-    b.open_drum_kit(&drums, path).unwrap();
-    finish(&mut b, &mut drums).unwrap();
-    assert!(b.drum_kit_preview().unwrap().changes.iter().any(|change| change.contains("soft-hitclap3.wav")));
 }
 
 #[test]
@@ -231,7 +200,23 @@ fn custom_defaults_inactive_picks_and_skin_warning_survive_capture() {
 }
 
 #[test]
-fn portable_write_never_replaces_and_confirmation_rechecks_source_and_sibling() {
+fn a_saved_kit_is_never_replaced_and_a_kit_or_map_that_changed_is_checked_again() {
+    {
+        let s = Scratch::new("kit-library");
+        let (mut app, mut drums) = setup(&s, "source", Some(500));
+        let bytes = wav16(44100, 1, &[3000; 128]);
+        app.doc_session.document.as_mut().unwrap().pending.add("soft-hitclap2.wav", &bytes).unwrap();
+        app.save_drum_kit(&drums, "Studio".into(), None).unwrap();
+        finish(&mut app, &mut drums).unwrap();
+        let path = app.drum_kits()[0].path.clone();
+        let before = fs::read(&path).unwrap();
+        let kit = drum_kit::decode(&before).unwrap();
+        assert_eq!(kit.audio["soft-hitclap2.wav"], bytes);
+        app.save_drum_kit(&drums, "studio".into(), None).unwrap();
+        assert!(finish(&mut app, &mut drums).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
     let s = Scratch::new("kit-source-changed");
     let (mut a, mut drums) = setup(&s, "A", Some(500));
     let path = s.path("Travel.dawsukit");
@@ -257,17 +242,26 @@ fn portable_write_never_replaces_and_confirmation_rechecks_source_and_sibling() 
 }
 
 #[test]
-fn matching_audio_is_reused_and_a_changed_reuse_is_rejected() {
+fn a_loaded_kit_leaves_the_sounds_of_the_mapset_as_they_are() {
     let s = Scratch::new("kit-reuse");
     let (mut a, mut drums) = setup(&s, "A", Some(500));
     let path = s.path("Travel.dawsukit");
     a.save_drum_kit(&drums, "Travel".into(), Some(path.clone())).unwrap();
     finish(&mut a, &mut drums).unwrap();
-    let (mut b, mut drums) = setup(&s, "B", Some(500));
+
+    // Another difficulty asks for a clap that is not there, so it plays the skin's.
+    let (mut b, mut drums) = setup(&s, "B", None);
+    fs::write(s.path("B/Sibling.osu"), format!("{MAP}256,192,1000,1,8,2:2:2:70:\n")).unwrap();
+    b.open_drum_kit(&drums, path.clone()).unwrap();
+    finish(&mut b, &mut drums).unwrap();
+    assert!(b.drum_kit_preview().unwrap().changes.iter().any(|change| change.contains("soft-hitclap3.wav")));
+
+    // The mapset has the same sound already, until it changes.
+    let (mut b, mut drums) = setup(&s, "C", Some(500));
     b.open_drum_kit(&drums, path).unwrap();
     finish(&mut b, &mut drums).unwrap();
     assert!(b.jobs.async_jobs.drum_kits.preview.as_ref().unwrap().plan.reuse.contains("soft-hitclap2.wav"));
-    fs::write(s.path("B/soft-hitclap2.wav"), wav16(44100, 1, &[900; 128])).unwrap();
+    fs::write(s.path("C/soft-hitclap2.wav"), wav16(44100, 1, &[900; 128])).unwrap();
     b.confirm_drum_kit(&drums).unwrap();
     assert!(finish(&mut b, &mut drums).is_err());
     assert!(b.document().unwrap().pending.is_empty());

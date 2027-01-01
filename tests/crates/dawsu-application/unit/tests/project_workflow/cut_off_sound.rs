@@ -57,8 +57,8 @@ fn replaced(name: &str) -> Replaced {
 }
 
 #[test]
-fn the_only_copy_of_the_old_sound_is_never_cleared_away() {
-    let desk = replaced("cut-off-same-map");
+fn the_old_sound_is_never_cleared_away_and_comes_back_with_its_layers() {
+    let desk = replaced("cut-off-put-back-sound");
     let name = desk.sample.file_name().unwrap().to_str().unwrap();
     assert_eq!(look(&desk.data, &desk.folder, Clear::Restoring), "nothing", "the same Save can still finish it");
     for clear in [Clear::OnOpen, Clear::SameMap, Clear::Refused, Clear::All] {
@@ -68,11 +68,7 @@ fn the_only_copy_of_the_old_sound_is_never_cleared_away() {
     let copies = std::fs::read_dir(locks).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_dir());
     let mut kept = copies.flat_map(|dir| std::fs::read_dir(dir).unwrap()).map(|copy| std::fs::read(copy.unwrap().path()).unwrap());
     assert!(kept.any(|bytes| bytes == desk.old_sound));
-}
 
-#[test]
-fn the_old_sound_comes_back_and_the_map_opens_with_its_layers() {
-    let desk = replaced("cut-off-put-back-sound");
     // Save is paused without the old sound, so the map asks as soon as it opens.
     let mut app = Application::headless_with_projects(desk.data.clone());
     open(&mut app, desk.map.clone());

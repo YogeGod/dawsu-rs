@@ -63,7 +63,7 @@ fn example() -> Vec<(HitKey, SampleIdentity)> {
 }
 
 #[test]
-fn the_six_hit_fill_changes_five_sounds_in_one_step() {
+fn a_fill_changes_only_the_sound_of_its_hits_in_one_step() {
     let mut c = six_snares();
     assert_eq!(c.selection_in_time_order().iter().map(|k| k.moment).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
     let steps = c.history.steps().len();
@@ -77,6 +77,37 @@ fn the_six_hit_fill_changes_five_sounds_in_one_step() {
     assert_eq!(c.history.steps()[steps..], [FILL_STEP]);
     c.undo();
     assert!((0..6).all(|m| volume(&c, m, &snare()) == Some(FILL[m].1)) && !c.dirty());
+
+    {
+        let mut c = six_snares();
+        c.history.update_external(|h| {
+            h.set_hit_color(MomentId(0), &snare(), Some("#102030"));
+            h.set_strike(MomentId(0), &snare(), DrumStrike { velocity: 31, row_id: Some("ghost".into()) });
+        });
+        c.replace_hits(&example()).unwrap();
+        let hits = c.hitsounds();
+        assert_eq!(hits.hit_color(MomentId(0), &tom()), Some("#102030"), "the color and the velocity stay, the old drum row goes");
+        assert_eq!(hits.moments()[0].strike(&tom()), Some(&DrumStrike { velocity: 31, row_id: None }));
+        c.undo();
+        assert_eq!(c.hitsounds().moments()[0].strike(&snare()).unwrap().row_id.as_deref(), Some("ghost"));
+    }
+
+    {
+        // Two moments at one time, and one 3 ms later.
+        let mut c = composer(&[(1000.0, snare(), 80), (1000.0, snare(), 30), (1003.0, snare(), 50)]);
+        c.replace_hits(&[(key(1, snare()), tom())]).unwrap();
+        assert_eq!([0, 1, 2].map(|m| volume(&c, m, &snare())), [Some(80), None, Some(50)], "hits close together are never mixed up");
+        assert_eq!(volume(&c, 1, &tom()), Some(30), "hits close together are never mixed up");
+        c.replace_hits(&[(key(2, snare()), tom())]).unwrap();
+        assert_eq!([0, 1, 2].map(|m| volume(&c, m, &tom())), [None, Some(30), Some(50)], "hits close together are never mixed up");
+    }
+
+    {
+        let mut c = six_snares();
+        assert_eq!(c.replace_hits(&[]), Ok(0), "a fill that keeps every sound adds no step");
+        assert_eq!(c.replace_hits(&[(key(0, snare()), snare())]), Ok(0), "a fill that keeps every sound adds no step");
+        assert!(c.history.steps().is_empty() && !c.dirty(), "a fill that keeps every sound adds no step");
+    }
 }
 
 #[test]
@@ -99,44 +130,42 @@ fn undo_and_redo_keep_the_selection_the_primary_hit_and_the_mutes() {
         c.redo();
         assert_eq!((c.selected.snapshot(), c.listen_muted.clone()), after);
     }
-}
 
-#[test]
-fn a_selection_and_a_mute_made_after_the_fill_stay_on_their_hits() {
-    let mut c = six_snares();
-    c.replace_hits(&example()).unwrap();
-    c.selected.replace([key(5, crash()), key(2, kick())]);
-    c.listen_muted = vec![key(3, floor())];
-    c.undo();
-    assert_eq!(c.selected.snapshot(), (vec![key(5, snare()), key(2, kick())], Some(key(5, snare()))));
-    assert_eq!(c.listen_muted, [key(3, snare())]);
-}
-
-#[test]
-fn a_leftover_mute_never_silences_the_new_hit() {
-    let mut c = six_snares();
-    c.listen_muted = vec![key(0, tom())];
-    c.replace_hits(&example()).unwrap();
-    assert!(c.listen_muted.is_empty());
-}
-
-#[test]
-fn fill_still_follows_its_step_when_history_is_full() {
-    let mut c = six_snares();
-    for i in 0..=dawsu_editor::history::MAX_HISTORY_STEPS {
-        c.apply("Alternate", |h| h.set_hit_volume(MomentId(2), &kick(), 40 + (i % 2) as i32));
+    {
+        let mut c = six_snares();
+        c.replace_hits(&example()).unwrap();
+        c.selected.replace([key(5, crash()), key(2, kick())]);
+        c.listen_muted = vec![key(3, floor())];
+        c.undo();
+        assert_eq!(c.selected.snapshot(), (vec![key(5, snare()), key(2, kick())], Some(key(5, snare()))), "picked after the fill");
+        assert_eq!(c.listen_muted, [key(3, snare())], "picked after the fill");
     }
-    assert!(c.history.evicted() > 0);
-    c.listen_muted = vec![key(0, snare())];
-    c.replace_hits(&example()).unwrap();
-    c.undo();
-    assert_eq!(c.listen_muted, [key(0, snare())]);
-    c.redo();
-    assert_eq!(c.listen_muted, [key(0, tom())]);
+
+    {
+        let mut c = six_snares();
+        c.listen_muted = vec![key(0, tom())];
+        c.replace_hits(&example()).unwrap();
+        assert!(c.listen_muted.is_empty(), "a leftover mute never silences the new hit");
+    }
+
+    {
+        let mut c = six_snares();
+        c.listen_muted = vec![key(4, snare())];
+        c.replace_hits(&example()).unwrap();
+        c.apply("Change volume", |h| h.set_hit_volume(MomentId(2), &kick(), 40));
+        c.history.go_to(0);
+        c.follow_fills_after_jump(2, 0);
+        assert!(c.selected.contains(&key(4, snare())), "after a jump in the list of edits");
+        assert_eq!(c.listen_muted, [key(4, snare())], "after a jump in the list of edits");
+        c.history.go_to(2);
+        c.follow_fills_after_jump(0, 2);
+        assert!(c.selected.contains(&key(4, floor())), "after a jump in the list of edits");
+        assert_eq!(c.listen_muted, [key(4, floor())], "after a jump in the list of edits");
+    }
 }
 
 #[test]
-fn a_dropped_redo_branch_moves_no_selection_or_mute() {
+fn undo_follows_the_right_fill_when_steps_were_dropped() {
     let mut c = six_snares();
     c.replace_hits(&example()).unwrap();
     c.undo();
@@ -152,26 +181,24 @@ fn a_dropped_redo_branch_moves_no_selection_or_mute() {
     assert_eq!(c.listen_muted, [key(0, crash())]);
     c.undo();
     assert_eq!(c.listen_muted, [key(0, snare())]);
+
+    {
+        let mut c = six_snares();
+        for i in 0..=dawsu_editor::history::MAX_HISTORY_STEPS {
+            c.apply("Alternate", |h| h.set_hit_volume(MomentId(2), &kick(), 40 + (i % 2) as i32));
+        }
+        assert!(c.history.evicted() > 0, "the history is full");
+        c.listen_muted = vec![key(0, snare())];
+        c.replace_hits(&example()).unwrap();
+        c.undo();
+        assert_eq!(c.listen_muted, [key(0, snare())], "the history is full");
+        c.redo();
+        assert_eq!(c.listen_muted, [key(0, tom())], "the history is full");
+    }
 }
 
 #[test]
-fn a_jump_in_the_list_of_edits_takes_the_mutes_along() {
-    let mut c = six_snares();
-    c.listen_muted = vec![key(4, snare())];
-    c.replace_hits(&example()).unwrap();
-    c.apply("Change volume", |h| h.set_hit_volume(MomentId(2), &kick(), 40));
-    c.history.go_to(0);
-    c.follow_fills_after_jump(2, 0);
-    assert!(c.selected.contains(&key(4, snare())));
-    assert_eq!(c.listen_muted, [key(4, snare())]);
-    c.history.go_to(2);
-    c.follow_fills_after_jump(0, 2);
-    assert!(c.selected.contains(&key(4, floor())));
-    assert_eq!(c.listen_muted, [key(4, floor())]);
-}
-
-#[test]
-fn a_refused_last_hit_leaves_every_earlier_one_alone() {
+fn a_fill_with_one_refused_hit_changes_nothing() {
     let mut c = six_snares();
     c.history.update_external(|h| h.add_hit_with_volume(MomentId(5), crash(), 60));
     c.listen_muted = vec![key(0, snare())];
@@ -179,67 +206,31 @@ fn a_refused_last_hit_leaves_every_earlier_one_alone() {
     assert_eq!(c.replace_hits(&example()), Err((key(5, snare()), ReplaceRefusal::Occupied)));
     assert_eq!((c.hitsounds(), c.selected.snapshot(), c.history.version()), (&before, selected, version));
     assert_eq!(c.listen_muted, [key(0, snare())]);
-}
 
-#[test]
-fn a_fill_that_keeps_every_sound_adds_no_step() {
-    let mut c = six_snares();
-    assert_eq!(c.replace_hits(&[]), Ok(0));
-    assert_eq!(c.replace_hits(&[(key(0, snare()), snare())]), Ok(0));
-    assert!(c.history.steps().is_empty() && !c.dirty());
-}
+    {
+        let mut c = six_snares();
+        let both = [(key(2, snare()), tom()), (key(2, kick()), tom())];
+        assert_eq!(c.replace_hits(&both), Err((key(2, kick()), ReplaceRefusal::Occupied)), "two hits of a moment for one lane");
+        let after_it_left = [(key(2, snare()), tom()), (key(2, kick()), snare())];
+        assert_eq!(c.replace_hits(&after_it_left), Ok(2), "two hits of a moment for one lane");
+        assert_eq!((volume(&c, 2, &tom()), volume(&c, 2, &snare())), (Some(72), Some(90)), "two hits of a moment for one lane");
+    }
 
-#[test]
-fn hits_at_one_time_or_3_ms_apart_are_never_mixed_up() {
-    // Two moments at one time, and one 3 ms later.
-    let mut c = composer(&[(1000.0, snare(), 80), (1000.0, snare(), 30), (1003.0, snare(), 50)]);
-    c.replace_hits(&[(key(1, snare()), tom())]).unwrap();
-    assert_eq!([0, 1, 2].map(|m| volume(&c, m, &snare())), [Some(80), None, Some(50)]);
-    assert_eq!(volume(&c, 1, &tom()), Some(30));
-    c.replace_hits(&[(key(2, snare()), tom())]).unwrap();
-    assert_eq!([0, 1, 2].map(|m| volume(&c, m, &tom())), [None, Some(30), Some(50)]);
-}
-
-#[test]
-fn two_hits_of_a_moment_cannot_take_one_lane() {
-    let mut c = six_snares();
-    let both = [(key(2, snare()), tom()), (key(2, kick()), tom())];
-    assert_eq!(c.replace_hits(&both), Err((key(2, kick()), ReplaceRefusal::Occupied)));
-    let after_it_left = [(key(2, snare()), tom()), (key(2, kick()), snare())];
-    assert_eq!(c.replace_hits(&after_it_left), Ok(2));
-    assert_eq!((volume(&c, 2, &tom()), volume(&c, 2, &snare())), (Some(72), Some(90)));
-}
-
-#[test]
-fn the_color_and_the_velocity_stay_and_the_old_row_goes() {
-    let mut c = six_snares();
-    c.history.update_external(|h| {
-        h.set_hit_color(MomentId(0), &snare(), Some("#102030"));
-        h.set_strike(MomentId(0), &snare(), DrumStrike { velocity: 31, row_id: Some("ghost".into()) });
-    });
-    c.replace_hits(&example()).unwrap();
-    let hits = c.hitsounds();
-    assert_eq!(hits.hit_color(MomentId(0), &tom()), Some("#102030"));
-    assert_eq!(hits.moments()[0].strike(&tom()), Some(&DrumStrike { velocity: 31, row_id: None }));
-    c.undo();
-    assert_eq!(c.hitsounds().moments()[0].strike(&snare()).unwrap().row_id.as_deref(), Some("ghost"));
-}
-
-#[test]
-fn a_hit_of_a_sound_set_is_left_alone_so_an_update_cannot_undo_the_fill() {
-    let mut c = composer(&[(1000.0, kick(), 80)]);
-    c.history.update_external(|h| _ = h.place_sound_set(MomentId(0), "set", "one", 100, &[("m".into(), snare(), 70)]).unwrap());
-    assert_eq!(c.replace_hits(&[(key(0, snare()), tom())]), Err((key(0, snare()), ReplaceRefusal::Linked)));
-    assert_eq!(c.replace_hits(&[(key(0, kick()), tom())]), Ok(1), "a hit the set does not know changes");
-    c.apply("Update kit", |h| {
-        let id = h.placements()[0].id;
-        assert!(!h.update_placement(id, "two", 100, &[("m".into(), snare(), 60)]));
-    });
-    assert_eq!(volume(&c, 0, &tom()), Some(80));
-    assert_eq!(volume(&c, 0, &snare()), Some(60));
-    // The set's own hit was deleted. A new hit on its lane would count as the set's.
-    c.apply("Delete hits", |h| h.remove_hit(MomentId(0), &snare()));
-    assert_eq!(c.replace_hits(&[(key(0, tom()), snare())]), Err((key(0, tom()), ReplaceRefusal::Linked)));
+    {
+        let mut c = composer(&[(1000.0, kick(), 80)]);
+        c.history.update_external(|h| _ = h.place_sound_set(MomentId(0), "set", "one", 100, &[("m".into(), snare(), 70)]).unwrap());
+        assert_eq!(c.replace_hits(&[(key(0, snare()), tom())]), Err((key(0, snare()), ReplaceRefusal::Linked)), "a hit of a sound set");
+        assert_eq!(c.replace_hits(&[(key(0, kick()), tom())]), Ok(1), "a hit the set does not know changes");
+        c.apply("Update kit", |h| {
+            let id = h.placements()[0].id;
+            assert!(!h.update_placement(id, "two", 100, &[("m".into(), snare(), 60)]), "a hit of a sound set");
+        });
+        assert_eq!(volume(&c, 0, &tom()), Some(80), "a hit of a sound set");
+        assert_eq!(volume(&c, 0, &snare()), Some(60), "a hit of a sound set");
+        // The set's own hit was deleted. A new hit on its lane would count as the set's.
+        c.apply("Delete hits", |h| h.remove_hit(MomentId(0), &snare()));
+        assert_eq!(c.replace_hits(&[(key(0, tom()), snare())]), Err((key(0, tom()), ReplaceRefusal::Linked)), "a hit of a sound set");
+    }
 }
 
 #[test]
@@ -267,20 +258,6 @@ fn protected_hitnormals_and_default_hitsounding_refuse_what_would_change_more() 
 const HATS: [i32; 8] = [80, 35, 55, 35, 80, 35, 55, 35];
 
 #[test]
-fn accents_go_round_and_pinned_ones_stay() {
-    let pin = |at: &[usize]| (0..8).map(|i| at.contains(&i)).collect::<Vec<_>>();
-    let later = rotated(&HATS, &pin(&[0]), 1);
-    assert_eq!(later, [80, 35, 35, 55, 35, 80, 35, 55]);
-    assert_eq!(rotated(&later, &pin(&[0]), -1), HATS);
-    assert_eq!(rotated(&HATS, &pin(&[]), 1), [35, 80, 35, 55, 35, 80, 35, 55]);
-    assert_eq!(rotated(&HATS, &pin(&[0]), 7), HATS);
-    assert_eq!(rotated(&HATS, &pin(&[0]), -8), rotated(&HATS, &pin(&[0]), -1));
-    assert_eq!(rotated(&HATS, &pin(&[0, 1, 2, 3, 4, 5, 6]), 1), HATS);
-    assert_eq!(rotated(&HATS, &pin(&[0, 1, 2, 3, 4, 5, 6, 7]), 3), HATS);
-    assert!(rotated(&[], &[], 1).is_empty());
-}
-
-#[test]
 fn rotating_changes_only_the_named_volumes_in_one_step() {
     let mut c =
         composer(&HATS.map(|v| (0.0, snare(), v)).iter().zip(0..).map(|((_, l, v), i)| (1000.0 + 125.3 * f64::from(i), l.clone(), *v)).collect::<Vec<_>>());
@@ -302,18 +279,30 @@ fn rotating_changes_only_the_named_volumes_in_one_step() {
     let same: Vec<_> = HATS.iter().enumerate().map(|(m, v)| (key(m, snare()), *v)).collect();
     let position = c.history.position();
     assert_eq!((c.set_own_volumes(ROTATE_STEP, &same), c.history.position(), c.dirty()), (Ok(0), position, false));
-}
 
-#[test]
-fn default_hitsounding_never_changes_the_volume_of_a_sibling() {
-    let (normal, clap) = (skin(SampleSet::Normal, Hitsound::Normal), skin(SampleSet::Normal, Hitsound::Clap));
-    let mut c = composer(&[(1000.0, clap.clone(), 70), (1500.0, clap.clone(), 40)]);
-    c.history.update_external(|h| h.add_hit(MomentId(0), normal.clone()));
-    c.default_hitsound_mode = true;
-    let swap = [(key(1, clap.clone()), 70), (key(0, clap.clone()), 40)];
-    assert_eq!(c.set_own_volumes(ROTATE_STEP, &swap), Err((key(0, clap.clone()), VolumeRefusal::Shared)));
-    assert_eq!((volume(&c, 1, &clap), c.history.steps().len()), (Some(40), 0));
-    c.default_hitsound_mode = false;
-    assert_eq!(c.set_own_volumes(ROTATE_STEP, &swap), Ok(2));
-    assert_eq!((volume(&c, 0, &normal), volume(&c, 0, &clap), volume(&c, 1, &clap)), (Some(70), Some(40), Some(70)));
+    {
+        let pin = |at: &[usize]| (0..8).map(|i| at.contains(&i)).collect::<Vec<_>>();
+        let later = rotated(&HATS, &pin(&[0]), 1);
+        assert_eq!(later, [80, 35, 35, 55, 35, 80, 35, 55], "accents go round and pinned ones stay");
+        assert_eq!(rotated(&later, &pin(&[0]), -1), HATS, "accents go round and pinned ones stay");
+        assert_eq!(rotated(&HATS, &pin(&[]), 1), [35, 80, 35, 55, 35, 80, 35, 55], "accents go round and pinned ones stay");
+        assert_eq!(rotated(&HATS, &pin(&[0]), 7), HATS, "accents go round and pinned ones stay");
+        assert_eq!(rotated(&HATS, &pin(&[0]), -8), rotated(&HATS, &pin(&[0]), -1), "accents go round and pinned ones stay");
+        assert_eq!(rotated(&HATS, &pin(&[0, 1, 2, 3, 4, 5, 6]), 1), HATS, "accents go round and pinned ones stay");
+        assert_eq!(rotated(&HATS, &pin(&[0, 1, 2, 3, 4, 5, 6, 7]), 3), HATS, "accents go round and pinned ones stay");
+        assert!(rotated(&[], &[], 1).is_empty(), "accents go round and pinned ones stay");
+    }
+
+    {
+        let (normal, clap) = (skin(SampleSet::Normal, Hitsound::Normal), skin(SampleSet::Normal, Hitsound::Clap));
+        let mut c = composer(&[(1000.0, clap.clone(), 70), (1500.0, clap.clone(), 40)]);
+        c.history.update_external(|h| h.add_hit(MomentId(0), normal.clone()));
+        c.default_hitsound_mode = true;
+        let swap = [(key(1, clap.clone()), 70), (key(0, clap.clone()), 40)];
+        assert_eq!(c.set_own_volumes(ROTATE_STEP, &swap), Err((key(0, clap.clone()), VolumeRefusal::Shared)));
+        assert_eq!((volume(&c, 1, &clap), c.history.steps().len()), (Some(40), 0), "another hit of the moment in default hitsounding");
+        c.default_hitsound_mode = false;
+        assert_eq!(c.set_own_volumes(ROTATE_STEP, &swap), Ok(2), "another hit of the moment in default hitsounding");
+        assert_eq!((volume(&c, 0, &normal), volume(&c, 0, &clap), volume(&c, 1, &clap)), (Some(70), Some(40), Some(70)));
+    }
 }

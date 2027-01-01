@@ -1,10 +1,4 @@
 #[test]
-fn a_tab_is_named_by_the_difficulty() {
-    assert_eq!(super::label(std::path::Path::new("E:/S/Plini - Pan (Stravez0r) [Dignity].osu")), "Dignity");
-    assert_eq!(super::label(std::path::Path::new("E:/S/odd.osu")), "odd");
-}
-
-#[test]
 fn loading_diffs_omitted_from_matched_map_do_not_show_zero_badge() {
     use dawsu_application::{Application, DiffProjectionTab, view::snapshot_scene};
     use dawsu_test_support::Scratch;
@@ -85,4 +79,7 @@ fn loading_diffs_omitted_from_matched_map_do_not_show_zero_badge() {
     assert!(texts.iter().any(|t| t == "Hard"), "expected 'Hard' without count in {texts:?}");
     assert!(!texts.iter().any(|t| t == "Hard (0)"), "loading diff must not show '(0)' in {texts:?}");
     assert!(texts.iter().any(|t| t == "Easy (0)"), "settled zero-match diff shows '(0)' in {texts:?}");
+    // A tab is named by the difficulty, or by the file without one.
+    assert_eq!(super::label(std::path::Path::new("E:/S/Plini - Pan (Stravez0r) [Dignity].osu")), "Dignity");
+    assert_eq!(super::label(std::path::Path::new("E:/S/odd.osu")), "odd");
 }

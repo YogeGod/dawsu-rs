@@ -123,7 +123,7 @@ fn a_mix_reused_on_a_circle_first_plays_on_the_slider_head() {
 }
 
 #[test]
-fn the_warnings_come_back_with_the_difficulty_and_stay_after_an_unchanged_save() {
+fn the_warnings_come_back_with_the_difficulty_and_f8_goes_through_them() {
     let (mut set, listed) = Set::saved("save-warnings-back");
     let bytes = set.bytes();
     set.save();
@@ -136,11 +136,7 @@ fn the_warnings_come_back_with_the_difficulty_and_stay_after_an_unchanged_save()
         assert_eq!(set.listed(), listed);
     }
     assert_eq!(set.bytes(), bytes);
-}
 
-#[test]
-fn f8_goes_through_the_returned_warnings_in_time_order() {
-    let (mut set, _) = Set::saved("save-warnings-f8");
     set.there_and_back();
     let mut at = Vec::new();
     for command in ["nextProblem", "nextProblem", "nextProblem", "nextProblem", "nextProblem", "previousProblem"] {
@@ -148,10 +144,38 @@ fn f8_goes_through_the_returned_warnings_in_time_order() {
         at.push(set.app.position_ms());
     }
     assert_eq!(at, [1000.0, 2000.0, 3000.0, 4000.0, 1000.0, 4000.0]);
+
+    // Without the project the layers do not come back, so nothing shows that the hits are the saved ones.
+    let (mut set, listed) = Set::saved("save-warnings-old");
+    set.open("Normal");
+    set.app.doc_session.project_root = Some(set.scratch.path("elsewhere"));
+    set.open("Aleph-1");
+    let old: Vec<_> = listed.into_iter().map(|(time, message)| (time, format!("From the last Save: {message}"))).collect();
+    assert_eq!(set.listed(), old);
+    set.save();
+    assert_eq!(set.listed(), old, "said once");
 }
 
 #[test]
-fn an_edit_hides_the_warnings_until_the_saved_difficulty_is_open_again() {
+fn a_later_save_or_another_hs_mode_shows_none_of_the_old_warnings() {
+    let (mut set, _) = Set::saved("save-warnings-superseded");
+    set.quieter();
+    set.save();
+    let own = set.listed();
+    assert_eq!(own, [], "this Save made no mix");
+    set.there_and_back();
+    assert_eq!(set.listed(), own);
+
+    let (mut set, _) = Set::saved("save-warnings-hs");
+    set.app.set_hs_mode(true);
+    assert_eq!(set.listed(), []);
+    set.there_and_back();
+    assert!(set.app.document().unwrap().hs_mode);
+    assert_eq!(set.listed(), []);
+}
+
+#[test]
+fn an_edit_hides_the_warnings_until_the_saved_difficulty_is_open_again_also_after_a_failed_save() {
     let (mut set, listed) = Set::saved("save-warnings-edit");
     set.there_and_back();
     set.quieter();
@@ -163,22 +187,7 @@ fn an_edit_hides_the_warnings_until_the_saved_difficulty_is_open_again() {
     assert_eq!(set.listed(), []);
     set.open("Aleph-1");
     assert_eq!(set.listed(), listed);
-}
 
-#[test]
-fn a_later_save_replaces_the_warnings() {
-    let (mut set, _) = Set::saved("save-warnings-superseded");
-    set.quieter();
-    set.save();
-    let own = set.listed();
-    assert_eq!(own, [], "this Save made no mix");
-    set.there_and_back();
-    assert_eq!(set.listed(), own);
-}
-
-#[test]
-fn a_failed_save_leaves_the_warnings_of_the_last_one() {
-    let (mut set, listed) = Set::saved("save-warnings-failed");
     set.quieter();
     let saved = set.bytes();
     // Another program changed the file, so Save refuses.
@@ -211,10 +220,8 @@ fn a_difficulty_or_mix_changed_outside_shows_no_warnings() {
     std::fs::write(set.scratch.path(&format!("mapset/{mix}")), late(0.4).repeat(2)).unwrap();
     set.open("Aleph-1");
     assert_eq!(set.listed(), []);
-}
 
-#[test]
-fn a_replaced_mix_with_the_same_length_and_timestamp_drops_its_old_warning() {
+    // A replaced mix with the same length and time stamp.
     let (mut set, listed) = Set::saved("save-warnings-same-stamp");
     let mix = listed[0].1.split(": ").next().unwrap();
     let path = set.scratch.path(&format!("mapset/{mix}"));
@@ -228,29 +235,6 @@ fn a_replaced_mix_with_the_same_length_and_timestamp_drops_its_old_warning() {
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), modified);
     set.open("Aleph-1");
     assert!(set.listed().is_empty(), "a replacement is not the file that triggered the warning");
-}
-
-#[test]
-fn another_hs_mode_shows_no_warnings() {
-    let (mut set, _) = Set::saved("save-warnings-hs");
-    set.app.set_hs_mode(true);
-    assert_eq!(set.listed(), []);
-    set.there_and_back();
-    assert!(set.app.document().unwrap().hs_mode);
-    assert_eq!(set.listed(), []);
-}
-
-/// Without the project the layers do not come back, so nothing shows that the hits are the saved ones.
-#[test]
-fn unverified_warnings_say_that_they_are_of_the_last_save() {
-    let (mut set, listed) = Set::saved("save-warnings-old");
-    set.open("Normal");
-    set.app.doc_session.project_root = Some(set.scratch.path("elsewhere"));
-    set.open("Aleph-1");
-    let old: Vec<_> = listed.into_iter().map(|(time, message)| (time, format!("From the last Save: {message}"))).collect();
-    assert_eq!(set.listed(), old);
-    set.save();
-    assert_eq!(set.listed(), old, "said once");
 }
 
 #[test]

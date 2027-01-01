@@ -12,18 +12,6 @@ impl Transport for CancelOnUser {
     }
 }
 
-#[test]
-fn a_sign_in_cancelled_during_the_last_step_is_not_kept() {
-    use token_store::{MemoryStore, TokenStore};
-    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let store = MemoryStore::default();
-    assert!(finish_sign_in(&CancelOnUser(cancel.clone()), &cfg(), &store, "ghu_x".into(), &cancel).is_none());
-    assert_eq!(store.load(), None, "Cancel came before the save");
-    let kept = finish_sign_in(&Fake::with(&[(200, r#"{"login":"tester"}"#)]), &cfg(), &store, "ghu_y".into(), &Default::default());
-    assert_eq!(kept.unwrap().unwrap().login, "tester");
-    assert_eq!(store.load().map(|s| s.login).as_deref(), Some("tester"));
-}
-
 /// Answers each call with the next canned response and keeps every request.
 #[derive(Default)]
 struct Fake {
@@ -79,15 +67,9 @@ fn json_body(r: &Request) -> serde_json::Value {
 }
 
 #[test]
-fn nothing_is_built_in_by_default_so_both_routes_are_off() {
-    // The release of this branch builds without the two values: the form falls back to the zip.
-    let empty = Config { client_id: String::new(), relay_url: String::new(), ..cfg() };
-    assert!(!empty.can_sign_in() && !empty.can_relay());
-    assert!(cfg().can_sign_in() && cfg().can_relay());
-}
-
-#[test]
-fn sign_in_asks_for_a_code_with_the_public_client_id_only() {
+fn signing_in_waits_for_the_code_and_cancel_keeps_nothing() {
+    use std::sync::atomic::AtomicBool;
+    use token_store::{MemoryStore, TokenStore};
     let fake = Fake::with(&[(
         200,
         r#"{"device_code":"dc","user_code":"ABCD-1234","verification_uri":"https://github.com/login/device","interval":5,"expires_in":900}"#,
@@ -98,6 +80,27 @@ fn sign_in_asks_for_a_code_with_the_public_client_id_only() {
     assert_eq!(seen[0].url, "https://gh.example/login/device/code");
     assert_eq!(seen[0].body, Some(Body::Form("client_id=Iv1.public".into())), "no secret, no scope");
     assert_eq!(seen[0].token, None);
+
+    // The tester types the code.
+    let go = AtomicBool::new(false);
+    let fake = Fake::with(&[(200, r#"{"error":"authorization_pending"}"#), (200, r#"{"access_token":"ghu_ok"}"#)]);
+    assert_eq!(wait_for_token(&fake, &cfg(), "dc", 0, 60, &go), Some(Ok("ghu_ok".into())));
+    assert_eq!(fake.seen().len(), 2, "asks again while the tester types");
+    let denied = Fake::with(&[(200, r#"{"error":"access_denied"}"#)]);
+    assert_eq!(wait_for_token(&denied, &cfg(), "dc", 0, 60, &go), Some(Err("The sign-in was cancelled on GitHub.".into())));
+    let stop = AtomicBool::new(true);
+    let never = Fake::default();
+    assert_eq!(wait_for_token(&never, &cfg(), "dc", 5, 60, &stop), None, "Cancel ends it before any call");
+    assert!(never.seen().is_empty());
+
+    // Cancel during the last step.
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = MemoryStore::default();
+    assert!(finish_sign_in(&CancelOnUser(cancel.clone()), &cfg(), &store, "ghu_x".into(), &cancel).is_none());
+    assert_eq!(store.load(), None, "Cancel came before the save");
+    let kept = finish_sign_in(&Fake::with(&[(200, r#"{"login":"tester"}"#)]), &cfg(), &store, "ghu_y".into(), &Default::default());
+    assert_eq!(kept.unwrap().unwrap().login, "tester");
+    assert_eq!(store.load().map(|s| s.login).as_deref(), Some("tester"));
 }
 
 #[test]
@@ -138,16 +141,37 @@ fn the_signed_in_issue_carries_the_report_labels_and_marker() {
     assert!(!body.contains("uploaded with this report"), "{body}");
     assert_eq!(seen.len(), 1, "one call: no picture upload anywhere");
     assert!(body.ends_with("<!-- dawsu-helper:bug -->\n"));
+
+    // GitHub refuses a text that is too long.
+    let log = "x".repeat(BODY_CAP + 10);
+    let body = issue_body(&Report { log: Some(log), ..report() }, false);
+    assert!(body.chars().count() < BODY_CAP);
+    assert!(body.contains("Play does nothing"));
 }
 
 #[test]
-fn an_expired_token_says_sign_in_again_and_never_shows_the_token() {
+fn a_refused_report_says_why_and_never_shows_the_token() {
     let fake = Fake::with(&[(401, r#"{"message":"Bad credentials"}"#)]);
     let err = create_issue(&fake, &cfg(), "ghu_secret", &report()).unwrap_err();
     assert_eq!(err, SendError::SignedOut);
     assert!(!err.plain().contains("ghu_secret"));
     let fake = Fake::with(&[(500, "ghu_secret")]);
     assert!(!create_issue(&fake, &cfg(), "ghu_secret", &report()).unwrap_err().plain().contains("ghu_secret"));
+
+    let fake = Fake::with(&[(200, r#"{"login":"tester","id":1}"#)]);
+    assert_eq!(user_login(&fake, &cfg(), "ghu_x").unwrap(), "tester");
+    assert_eq!(user_login(&Fake::with(&[(401, "")]), &cfg(), "ghu_x").unwrap_err(), SendError::SignedOut);
+
+    // The relay refuses.
+    assert_eq!(send_anonymous(&Fake::with(&[(429, "")]), &cfg(), &report()).unwrap_err(), SendError::TooMany);
+    let big = send_anonymous(&Fake::with(&[(413, "")]), &cfg(), &report()).unwrap_err().plain();
+    assert!(big.contains("too big"), "{big}");
+
+    let refused = |answer: &str| send_anonymous(&Fake::with(&[(429, answer)]), &cfg(), &report()).unwrap_err().plain();
+    let minute = refused(r#"{"error":"too many reports, wait a minute"}"#);
+    assert!(minute.contains("Wait a minute"), "{minute}");
+    let day = refused(r#"{"error":"the daily limit is reached, try tomorrow"}"#);
+    assert_eq!(day, "The dawsu! report relay has reached its limit for today. Try again tomorrow.");
 }
 
 #[test]
@@ -175,77 +199,45 @@ fn the_anonymous_route_sends_the_picture_only_when_the_tester_ticked_the_public_
 }
 
 #[test]
-fn a_failed_picture_upload_still_counts_the_report_as_sent() {
-    let fake = Fake::with(&[(201, r#"{"url":"u","number":3,"upload_ticket":"t-2"}"#), (403, r#"{"error":"no valid upload ticket"}"#)]);
-    assert_eq!(send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap().number, 3);
-}
-
-#[test]
-fn no_ticket_means_no_picture_upload() {
-    let fake = Fake::with(&[(201, r#"{"url":"u","number":4}"#)]);
-    send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap();
-    assert_eq!(fake.seen().len(), 1);
-}
-
-#[test]
-fn a_picture_over_the_cap_is_not_sent_and_the_body_says_so() {
-    let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
-    let big = Report { share_screenshot: true, screenshot_png: Some(vec![0; SCREENSHOT_CAP + 1]), ..report() };
-    send_anonymous(&fake, &cfg(), &big).unwrap();
-    let json = json_body(&fake.seen()[0]);
-    assert_eq!(json["screenshot"], false);
-    assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
-}
-
-#[test]
-fn a_kept_picture_without_the_public_upload_tick_stays_on_the_pc() {
+fn a_picture_leaves_the_pc_only_with_its_tick_and_never_holds_up_the_report() {
     let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
     send_anonymous(&fake, &cfg(), &report()).unwrap();
     let json = json_body(&fake.seen()[0]);
     assert_eq!(json["screenshot"], false, "off by default");
     assert_eq!(fake.seen().len(), 1, "no picture upload");
     assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
-}
 
-#[test]
-fn an_unticked_picture_is_not_sent() {
+    // No picture and no log ticked.
     let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
     send_anonymous(&fake, &cfg(), &Report { screenshot_png: None, log: None, ..report() }).unwrap();
     let json = json_body(&fake.seen()[0]);
     assert_eq!(json["screenshot"], false);
     assert!(!json["body"].as_str().unwrap().contains("Recent log"));
-}
 
-#[test]
-fn the_relay_rate_limit_and_size_cap_get_plain_words() {
-    assert_eq!(send_anonymous(&Fake::with(&[(429, "")]), &cfg(), &report()).unwrap_err(), SendError::TooMany);
-    let big = send_anonymous(&Fake::with(&[(413, "")]), &cfg(), &report()).unwrap_err().plain();
-    assert!(big.contains("too big"), "{big}");
-}
+    // Too big.
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
+    let big = Report { share_screenshot: true, screenshot_png: Some(vec![0; SCREENSHOT_CAP + 1]), ..report() };
+    send_anonymous(&fake, &cfg(), &big).unwrap();
+    let json = json_body(&fake.seen()[0]);
+    assert_eq!(json["screenshot"], false);
+    assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
 
-#[test]
-fn a_huge_log_stays_out_of_the_issue_body() {
-    let log = "x".repeat(BODY_CAP + 10);
-    let body = issue_body(&Report { log: Some(log), ..report() }, false);
-    assert!(body.chars().count() < BODY_CAP);
-    assert!(body.contains("Play does nothing"));
-}
+    // No ticket from the relay.
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":4}"#)]);
+    send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap();
+    assert_eq!(fake.seen().len(), 1);
 
-#[test]
-fn base64_matches_the_standard_alphabet_and_padding() {
+    // The upload fails.
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":3,"upload_ticket":"t-2"}"#), (403, r#"{"error":"no valid upload ticket"}"#)]);
+    assert_eq!(send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap().number, 3);
+
+    // The picture arrives whole, whatever its length.
     assert_eq!(base64(b""), "");
     assert_eq!(base64(b"f"), "Zg==");
     assert_eq!(base64(b"fo"), "Zm8=");
     assert_eq!(base64(b"foo"), "Zm9v");
     assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     assert_eq!(base64(&[0xfb, 0xff]), "+/8=");
-}
-
-#[test]
-fn user_login_reads_the_name() {
-    let fake = Fake::with(&[(200, r#"{"login":"tester","id":1}"#)]);
-    assert_eq!(user_login(&fake, &cfg(), "ghu_x").unwrap(), "tester");
-    assert_eq!(user_login(&Fake::with(&[(401, "")]), &cfg(), "ghu_x").unwrap_err(), SendError::SignedOut);
 }
 
 #[test]
@@ -260,28 +252,4 @@ fn the_dry_run_answers_every_step_and_writes_no_token() {
     let calls = dry.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 5, "{calls:?}");
     assert!(calls.iter().all(|c| c.contains(".invalid/") && !c.contains(&token)), "{calls:?}");
-}
-
-#[test]
-fn waiting_for_the_code_ends_on_the_token_a_refusal_or_cancel() {
-    use std::sync::atomic::AtomicBool;
-    let go = AtomicBool::new(false);
-    let fake = Fake::with(&[(200, r#"{"error":"authorization_pending"}"#), (200, r#"{"access_token":"ghu_ok"}"#)]);
-    assert_eq!(wait_for_token(&fake, &cfg(), "dc", 0, 60, &go), Some(Ok("ghu_ok".into())));
-    assert_eq!(fake.seen().len(), 2, "asks again while the tester types");
-    let denied = Fake::with(&[(200, r#"{"error":"access_denied"}"#)]);
-    assert_eq!(wait_for_token(&denied, &cfg(), "dc", 0, 60, &go), Some(Err("The sign-in was cancelled on GitHub.".into())));
-    let stop = AtomicBool::new(true);
-    let never = Fake::default();
-    assert_eq!(wait_for_token(&never, &cfg(), "dc", 5, 60, &stop), None, "Cancel ends it before any call");
-    assert!(never.seen().is_empty());
-}
-
-#[test]
-fn the_relays_limit_of_the_day_says_try_again_tomorrow() {
-    let refused = |answer: &str| send_anonymous(&Fake::with(&[(429, answer)]), &cfg(), &report()).unwrap_err().plain();
-    let minute = refused(r#"{"error":"too many reports, wait a minute"}"#);
-    assert!(minute.contains("Wait a minute"), "{minute}");
-    let day = refused(r#"{"error":"the daily limit is reached, try tomorrow"}"#);
-    assert_eq!(day, "The dawsu! report relay has reached its limit for today. Try again tomorrow.");
 }

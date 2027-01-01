@@ -39,38 +39,8 @@ fn large_roll_frame_shares_notes() {
 
 use super::*;
 
-/// Tauri `syncToObjects`' toast body.
 #[test]
-fn sync_says_how_many_notes_moved() {
-    assert_eq!(sync_text(&json!({ "syncedCount": 1, "unsyncedCount": 0 })), "1 note synced.");
-    assert_eq!(sync_text(&json!({ "syncedCount": 4, "unsyncedCount": 2 })), "4 notes synced (2 not near an object).");
-}
-
-/// The session sends the active track's pedal holds with `start_ms` / `end_ms` keys.
-#[test]
-fn the_active_tracks_sustain_spans_are_read_from_the_answer() {
-    let answer = json!({
-        "activeTrackId": 2,
-        "tracks": [
-            { "id": 1, "sustainSpans": [{ "start_ms": 0.0, "end_ms": 100.0 }] },
-            { "id": 2, "sustainSpans": [{ "start_ms": 500.0, "end_ms": 1500.0 }, { "start_ms": 9.0, "end_ms": 9.0 }] },
-        ],
-    });
-    assert_eq!(sustain_spans_of(&answer), vec![(500.0, 1500.0)]);
-    assert!(sustain_spans_of(&json!({ "tracks": [] })).is_empty());
-}
-
-#[test]
-fn the_sustain_band_is_clipped_to_the_visible_roll() {
-    let spans = [(0.0, 1000.0), (1500.0, 2000.0), (5000.0, 6000.0)];
-    // 10 ms per pixel, the roll starts at 500 ms and spans x = 50..150 (500..1500 ms).
-    assert_eq!(paint::sustain_band(&spans, 500.0, 10.0, 50.0, 150.0), vec![(50.0, 100.0)]);
-    assert_eq!(paint::sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
-    assert!(paint::sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
-}
-
-#[test]
-fn another_track_shows_its_own_sustain_pedal_setting() {
+fn the_sustain_band_shows_the_pedal_of_the_picked_track() {
     let scratch = dawsu_test_support::Scratch::new("roll-sustain-per-track");
     let (source, _) = crate::smoke_tests::copy_synthetic_multi_diff(&scratch);
     let mut app = Application::headless_with_projects(scratch.path("data"));
@@ -88,4 +58,20 @@ fn another_track_shows_its_own_sustain_pedal_setting() {
     roll.run(&mut app, Ask::SelectTrack(ids[1]));
     assert_eq!(roll.track_id(), Some(ids[1]));
     assert!(!roll.sustain_off, "the second track uses its pedal, but its band shows as off");
+    // The session sends the active track's pedal holds with `start_ms` / `end_ms` keys.
+    let answer = json!({
+        "activeTrackId": 2,
+        "tracks": [
+            { "id": 1, "sustainSpans": [{ "start_ms": 0.0, "end_ms": 100.0 }] },
+            { "id": 2, "sustainSpans": [{ "start_ms": 500.0, "end_ms": 1500.0 }, { "start_ms": 9.0, "end_ms": 9.0 }] },
+        ],
+    });
+    assert_eq!(sustain_spans_of(&answer), vec![(500.0, 1500.0)]);
+    assert!(sustain_spans_of(&json!({ "tracks": [] })).is_empty());
+    // The band stops at the edges of the roll.
+    let spans = [(0.0, 1000.0), (1500.0, 2000.0), (5000.0, 6000.0)];
+    // 10 ms per pixel, the roll starts at 500 ms and spans x = 50..150 (500..1500 ms).
+    assert_eq!(paint::sustain_band(&spans, 500.0, 10.0, 50.0, 150.0), vec![(50.0, 100.0)]);
+    assert_eq!(paint::sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
+    assert!(paint::sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
 }

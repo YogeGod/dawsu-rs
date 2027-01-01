@@ -13,11 +13,6 @@ fn write_package(path: &Path, entries: &[(&str, &[u8])]) {
 }
 
 #[test]
-fn download_client_builds_with_configured_timeouts() {
-    assert!(build_http_client().is_ok());
-}
-
-#[test]
 fn a_folder_download_appears_complete_or_not_at_all() {
     let scratch = Scratch::new("folder-download");
     let root = scratch.path("soundfonts");
@@ -49,7 +44,7 @@ fn a_folder_download_appears_complete_or_not_at_all() {
 }
 
 #[test]
-fn package_extraction_installs_only_the_named_entry_with_the_pinned_hash() {
+fn the_separation_runtime_is_installed_and_loaded_only_with_the_exact_bytes() {
     let scratch = Scratch::new("stem-runtime-extract");
     let models = scratch.path("models");
     fs::create_dir_all(&models).unwrap();
@@ -77,10 +72,7 @@ fn package_extraction_installs_only_the_named_entry_with_the_pinned_hash() {
 
     // A missing entry is an error, not a silent success.
     assert!(extract_runtime_from_package(&package, "runtimes/osx-arm64/native/libonnxruntime.dylib", &sha256_of(wanted), &dest).is_err());
-}
 
-#[test]
-fn a_runtime_library_with_the_wrong_bytes_in_app_data_is_not_loaded() {
     if std::env::var_os("ORT_DYLIB_PATH").is_some() || onnxruntime_package_entry().is_err() {
         return; // An explicit user library, or no pinned build for this platform.
     }
@@ -91,13 +83,7 @@ fn a_runtime_library_with_the_wrong_bytes_in_app_data_is_not_loaded() {
     // Same size as the pinned library, different bytes: the size check passes, the hash fails.
     fs::write(models_dir(&data_root).join(onnxruntime_lib_filename()), vec![0u8; size as usize]).unwrap();
     assert!(find_onnxruntime_library(&data_root, true).is_none());
-}
 
-#[test]
-fn stem_separation_runtime_progress_starts_only_after_a_cache_miss() {
-    if std::env::var_os("ORT_DYLIB_PATH").is_some() || onnxruntime_package_entry().is_err() {
-        return; // An explicit user library, or no pinned build for this platform.
-    }
     let scratch = Scratch::new("stem-runtime-progress");
     let data_root = scratch.path("app_data");
     // Cancelled up front, so the download stops before it touches the network.

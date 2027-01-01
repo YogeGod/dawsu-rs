@@ -45,9 +45,21 @@ fn answer(harness: &mut Harness<'_, Native>, label: &str) {
 }
 
 #[test]
-fn yes_opens_the_difficulty_with_its_earlier_work() {
+fn a_renamed_difficulty_gets_its_earlier_work_back_only_after_yes() {
     let scratch = Scratch::new("kittest-moved-yes");
-    let (_, insane) = renamed(&scratch);
+    let (source, insane) = renamed(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    ask(&mut harness, insane.clone());
+    answer(&mut harness, "Cancel");
+    ask(&mut harness, insane.clone());
+    harness.key_press(Key::Escape);
+    harness.run_steps(3);
+    let app = &harness.state().app;
+    assert!(app.moved_question().is_none() && !says(&harness, TITLE));
+    assert!(app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Hitsounds].osu"), "the open difficulty stays");
+    drop(harness);
+
     let mut harness = build_harness(&scratch);
     ask(&mut harness, insane);
     assert!(says(&harness, "dawsu! still has lanes and hits of a difficulty that is not in this folder any more. Is [Insane] the same one?"));
@@ -59,10 +71,7 @@ fn yes_opens_the_difficulty_with_its_earlier_work() {
     assert_eq!(harness.state().app.song_offset(), -77.0);
     assert!(says(&harness, "Found this difficulty's earlier work"));
     assert!(says(&harness, "It was called [Hard] before. Your lanes, hits and keysounds are here again."));
-}
 
-#[test]
-fn start_new_opens_it_without_the_earlier_work() {
     let scratch = Scratch::new("kittest-moved-new");
     let (_, insane) = renamed(&scratch);
     let mut harness = build_harness(&scratch);
@@ -70,23 +79,7 @@ fn start_new_opens_it_without_the_earlier_work() {
     answer(&mut harness, NEW);
     let app = &harness.state().app;
     assert!(app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Insane].osu") && app.song_offset() != -77.0);
-    assert!(!says(&harness, "earlier work"));
-}
-
-#[test]
-fn cancel_and_escape_keep_the_open_difficulty() {
-    let scratch = Scratch::new("kittest-moved-cancel");
-    let (source, insane) = renamed(&scratch);
-    let mut harness = build_harness(&scratch);
-    open_copied_map(&mut harness, source);
-    ask(&mut harness, insane.clone());
-    answer(&mut harness, "Cancel");
-    ask(&mut harness, insane);
-    harness.key_press(Key::Escape);
-    harness.run_steps(3);
-    let app = &harness.state().app;
-    assert!(app.moved_question().is_none() && !says(&harness, TITLE));
-    assert!(app.document().unwrap().path.ends_with("dawsu! - Journey (Tests) [Hitsounds].osu"));
+    assert!(!says(&harness, "earlier work"), "it starts new");
 }
 
 mod search;

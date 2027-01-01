@@ -1,15 +1,6 @@
 use super::*;
 
 #[test]
-fn design_c_layer_names_keep_the_index_and_distinguish_custom_audio() {
-    assert_eq!(layer_name("normal-hitnormal20.wav"), "Normal 20");
-    assert_eq!(layer_name("normal-hitfinish20.wav"), "Finish 20");
-    assert_eq!(layer_name("soft-hitclap3.ogg"), "Clap 3 · Soft");
-    assert_eq!(layer_name("拍手 21.wav"), "拍手 21.wav");
-    assert_eq!(layer_name("normal-drums21.wav"), "normal-drums21.wav");
-}
-
-#[test]
 fn formats_skin_custom_vst3_and_multi_moment_summaries_clearly() {
     let skin = ResolvedSoundSummary { name: "drum-hitnormal.wav".into(), origin: SoundOrigin::Skin, volume: 80, muted_by_mixer: false, vst_note: Some(36) };
     let line = format_sound_line(&skin);
@@ -30,4 +21,11 @@ fn formats_skin_custom_vst3_and_multi_moment_summaries_clearly() {
     assert!(one_line.contains("kick.wav · 95% · muted"));
     assert!(one_line.contains("(+2 more sounds)"));
     assert!(one_line.contains("(+3 more)"));
+
+    // The short names of the files.
+    assert_eq!(layer_name("normal-hitnormal20.wav"), "Normal 20");
+    assert_eq!(layer_name("normal-hitfinish20.wav"), "Finish 20");
+    assert_eq!(layer_name("soft-hitclap3.ogg"), "Clap 3 · Soft");
+    assert_eq!(layer_name("拍手 21.wav"), "拍手 21.wav");
+    assert_eq!(layer_name("normal-drums21.wav"), "normal-drums21.wav");
 }

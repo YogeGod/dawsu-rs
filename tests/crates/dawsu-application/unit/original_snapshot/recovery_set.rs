@@ -59,6 +59,12 @@ fn undo_only_removes_unreferenced_owned_files() {
         assert!(!folder.join(name).exists(), "{name}");
     }
     assert!(!snapshot_dir(&data, &folder).join("created.json").exists());
+
+    // Two spellings of one file with different contents: nobody knows which one is dawsu!'s.
+    let mut manifest = crate::ExportOwnershipManifest::default();
+    manifest.owned_samples.insert("mix.wav".into(), sha256_hex(b"one"));
+    manifest.owned_samples.insert("MIX.WAV".into(), sha256_hex(b"two"));
+    assert!(claims(&[Some(serde_json::to_vec(&manifest).unwrap()), None]).is_err());
 }
 
 #[test]
@@ -83,12 +89,4 @@ fn legacy_maps_only_undo_is_consumed_without_erasing_created_tracking() {
     assert_eq!(fs::read(path).unwrap(), b"edited");
     assert_eq!(preview(&data, &folder).unwrap().set_aside, ["created.osu"]);
     assert_eq!(undo_legacy(&data, &folder), None);
-}
-
-#[test]
-fn ownership_aliases_must_agree() {
-    let mut manifest = crate::ExportOwnershipManifest::default();
-    manifest.owned_samples.insert("mix.wav".into(), sha256_hex(b"one"));
-    manifest.owned_samples.insert("MIX.WAV".into(), sha256_hex(b"two"));
-    assert!(claims(&[Some(serde_json::to_vec(&manifest).unwrap()), None]).is_err());
 }

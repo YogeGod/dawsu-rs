@@ -52,14 +52,13 @@ fn hit_objects_follow_every_edit() {
     file.remove_all_hit_objects();
     assert!(file.hit_objects().is_empty());
     assert!(file.hit_objects_shared().is_empty());
-}
 
-#[test]
-fn a_clone_keeps_its_objects_apart_from_the_original() {
-    let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
-    let before = file.hit_objects();
-    let copy = file.clone();
-    file.remove_all_hit_objects();
-    assert_eq!(copy.hit_objects(), before);
-    assert!(file.hit_objects().is_empty());
+    {
+        let mut file = OsuFile::read(MAP.as_bytes().to_vec()).file;
+        let before = file.hit_objects();
+        let copy = file.clone();
+        file.remove_all_hit_objects();
+        assert_eq!(copy.hit_objects(), before, "a copy keeps its own notes");
+        assert!(file.hit_objects().is_empty(), "a copy keeps its own notes");
+    }
 }

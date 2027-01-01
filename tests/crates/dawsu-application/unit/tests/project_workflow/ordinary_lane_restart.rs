@@ -20,34 +20,20 @@ fn visible(app: &Application) -> Vec<String> {
 }
 
 #[test]
-fn ordinary_lane_restart_hs() {
-    round_trip(true, false, false, false)
-}
-#[test]
-fn ordinary_lane_restart_gameplay() {
-    round_trip(false, false, false, false)
-}
-
-#[test]
-fn same_gain_gameplay() {
-    round_trip(false, true, false, false)
-}
-#[test]
-fn same_gain_hs() {
-    round_trip(true, true, false, false)
-}
-#[test]
-fn changed_source_then_restore() {
-    round_trip(false, false, true, false)
-}
-
-#[test]
-fn mapped_gameplay_and_hs() {
-    for hs in [false, true] {
-        round_trip(hs, true, false, true);
+fn layers_lanes_and_drum_rows_survive_saves_and_restarts() {
+    // The conflict is a sound file that changed while dawsu! was closed and then came back.
+    for (hs, equal, conflict, mapped) in [
+        (false, false, true, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (true, true, false, false),
+        (false, true, false, true),
+        (true, true, false, true),
+    ] {
+        println!("hs {hs}, same volumes {equal}, conflict {conflict}, drum map {mapped}");
+        round_trip(hs, equal, conflict, mapped);
     }
 }
-
 fn round_trip(hs: bool, equal: bool, conflict: bool, mapped: bool) {
     let scratch = Scratch::new("ordinary-lane-restart");
     let folder = scratch.path("map");

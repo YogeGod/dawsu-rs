@@ -45,15 +45,11 @@ fn refused<T: std::fmt::Debug>(r: Result<T, DrumFileRefusal>) -> DrumFileRefusal
 
 // ---------------------------------------------------------------- Task 2: the .dawsudrum file
 
-#[path = "drums/dynamics.rs"]
-mod dynamics;
-#[path = "drums/lane_keys.rs"]
-mod lane_keys;
 #[path = "drums/pieces.rs"]
 mod pieces;
 
 #[test]
-fn midi_assignments_round_trip_and_legacy_defaults_can_be_cleared() {
+fn a_drum_map_file_keeps_its_notes_and_sounds_and_an_old_one_gets_general_midi_notes() {
     let m = map(vec![row(1, "Kick", Some("Skin|drum-hitnormal"), None), row(2, "Snare", None, Some(40))]);
     let back = read_dawsudrum(&write_dawsudrum(&m).unwrap()).unwrap();
     assert_eq!(back, m, "a cleared note on a row named Kick stays cleared");
@@ -63,29 +59,43 @@ fn midi_assignments_round_trip_and_legacy_defaults_can_be_cleared() {
         r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null}},{{"Id":"aaaaaaaa-0000-4000-8000-000000000002","Name":"Cowbell","LaneKey":null,"SlotKey":null}}]}}"#
     );
     let read = read_dawsudrum(&legacy).unwrap();
-    assert_eq!(read.rows.iter().map(|r| r.midi_note).collect::<Vec<_>>(), [Some(36), None]);
+    assert_eq!(read.rows.iter().map(|r| r.midi_note).collect::<Vec<_>>(), [Some(36), None], "an old file gets its General MIDI notes");
     assert!(read.audio.is_empty(), "a missing Audio reads as none");
-}
 
-#[test]
-fn invalid_midi_notes_are_rejected() {
-    for note in ["-1", "128"] {
-        let text = format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null,"MidiNote":{note}}}]}}"#);
-        refused(read_dawsudrum(&text));
+    // The rows of the old app's starter kits, which its older files hold without a note.
+    let names = "Kick, Snare, Ghost Notes, T1, T2, T3, T4, Tight Tip, Tight Edge, Closed Tip, Closed Edge, Hi-Hat Open 1, Hi-Hat Open 2, Hi-Hat Open 3, \
+                 Ride Bell, Bow Ride (Low), Bow Ride (High), Right Crash, Left Crash, Ride Crash, China, Stack, Mini Stack Left, Mini Stack Right, Splash";
+    for name in names.split(", ") {
+        assert!(default_note(name).is_some(), "{name}");
     }
-}
+    assert_eq!(default_note("Ghost Notes"), Some(38));
+    assert_eq!(default_note("Mini Stack Right"), Some(55));
+    assert_eq!(default_note("Cowbell"), None);
 
-#[test]
-fn portable_preset_round_trips_audio_and_aliases() {
     let mut m = map(vec![row(1, "Kick", Some("Skin|drum-hitnormal"), Some(36)), row(2, "Subkick", Some("Skin|drum-hitnormal"), Some(35))]);
     m.audio.push(DrumAudio { lane: "Skin|drum-hitnormal".into(), slot: "Skin|drum-hitnormal".into(), bytes: (0..=255u8).collect() });
     let text = write_dawsudrum(&m).unwrap();
     assert!(text.contains("\"Bytes\": \"AAECAwQF"), "base64 as System.Text.Json writes it");
-    assert_eq!(read_dawsudrum(&text).unwrap(), m);
+    assert_eq!(read_dawsudrum(&text).unwrap(), m, "the sounds come back");
+
+    for len in 0..8usize {
+        let bytes: Vec<u8> = (0..len as u8).map(|b| b.wrapping_mul(37)).collect();
+        assert_eq!(base64_decode(&base64_encode(&bytes)), Some(bytes), "base64 of a sound");
+    }
+    assert_eq!(base64_encode(b"Man"), "TWFu", "base64 of a sound");
+    assert_eq!(base64_encode(b"Ma"), "TWE=", "base64 of a sound");
+    for bad in ["TWE", "TW=u", "T@Fu", "TWFu="] {
+        assert_eq!(base64_decode(bad), None, "{bad}");
+    }
 }
 
 #[test]
-fn invalid_assignments_are_rejected() {
+fn a_drum_map_file_with_a_path_outside_the_folder_or_a_broken_value_is_refused() {
+    for note in ["-1", "128"] {
+        let text = format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null,"MidiNote":{note}}}]}}"#);
+        refused(read_dawsudrum(&text));
+    }
+
     for key in [
         "BeatmapFile|../outside.wav",
         "BeatmapFile|C:/outside.wav",
@@ -104,10 +114,7 @@ fn invalid_assignments_are_rejected() {
         let m = map(vec![row(1, "Kick", Some(key), Some(36))]);
         assert!(write_dawsudrum(&m).is_ok(), "{key}");
     }
-}
 
-#[test]
-fn duplicate_row_ids_and_oversized_audio_are_rejected() {
     let mut m = map(vec![row(1, "Kick", None, None), row(1, "Snare", None, None)]);
     assert!(write_dawsudrum(&m).is_err(), "duplicate row id");
     m.rows.pop();
@@ -139,32 +146,6 @@ fn names_ids_and_text_are_checked_as_the_old_app_checks_them() {
     refused(read_dawsudrum("not json"));
     refused(read_dawsudrum(&format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":null}}"#)));
     refused(read_dawsudrum(&format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":[],"Audio":null}}"#)));
-}
-
-#[test]
-fn base64_round_trips_and_refuses_bad_text() {
-    for len in 0..8usize {
-        let bytes: Vec<u8> = (0..len as u8).map(|b| b.wrapping_mul(37)).collect();
-        assert_eq!(base64_decode(&base64_encode(&bytes)), Some(bytes));
-    }
-    assert_eq!(base64_encode(b"Man"), "TWFu");
-    assert_eq!(base64_encode(b"Ma"), "TWE=");
-    for bad in ["TWE", "TW=u", "T@Fu", "TWFu="] {
-        assert_eq!(base64_decode(bad), None, "{bad}");
-    }
-}
-
-#[test]
-fn every_starter_row_has_a_gm_note_with_articulation_fallbacks() {
-    // The rows of the old app's starter kits, which its older files hold without a note.
-    let names = "Kick, Snare, Ghost Notes, T1, T2, T3, T4, Tight Tip, Tight Edge, Closed Tip, Closed Edge, Hi-Hat Open 1, Hi-Hat Open 2, Hi-Hat Open 3, \
-                 Ride Bell, Bow Ride (Low), Bow Ride (High), Right Crash, Left Crash, Ride Crash, China, Stack, Mini Stack Left, Mini Stack Right, Splash";
-    for name in names.split(", ") {
-        assert!(default_note(name).is_some(), "{name}");
-    }
-    assert_eq!(default_note("Ghost Notes"), Some(38));
-    assert_eq!(default_note("Mini Stack Right"), Some(55));
-    assert_eq!(default_note("Cowbell"), None);
 }
 
 /// The local drum corpus (Yoge's files; not committed): set `DAWSU_DRUM_CORPUS` to its folder.
@@ -252,43 +233,23 @@ fn an_export_reads_as_the_notes_its_mappings_page_shows() {
 }
 
 #[test]
-fn other_files_are_refused() {
+fn a_ggd_export_that_is_broken_or_too_short_is_refused() {
     for text in ["%ArticulationMap\n-1\n24\n", "hello"] {
         refused(ggd_kit(text));
     }
     refused(ggd_kit(&p4_invasion().replace("\n24\n", "\n128\n")));
     refused(ggd_kit(&p4_invasion().replace("\n24\n", "\nC0\n")));
     refused(ggd_kit(&("%ART__articulation_map\n".to_string() + &"-1\n".repeat(70_000))));
-}
 
-#[test]
-fn a_map_too_short_for_every_articulation_is_refused_not_misread() {
     let text = "%ART__articulation_map\n".to_string() + &"24\n".repeat(37);
     refused(ggd_kit(&text));
-    assert!(!ggd_kit(&(text + "24\n")).unwrap().is_empty());
+    assert!(!ggd_kit(&(text + "24\n")).unwrap().is_empty(), "a whole map reads");
     // Blank lines and CRLF are skipped, as the old reader skips them.
-    assert!(ggd_kit(&p4_invasion().replace('\n', "\r\n\r\n")).is_ok());
+    assert!(ggd_kit(&p4_invasion().replace('\n', "\r\n\r\n")).is_ok(), "a whole map reads");
 }
 
 #[test]
-fn hits_are_named_after_their_drum_and_other_articulations_keep_their_own_name() {
-    for (group, item, name) in [
-        ("KICK", "Hit", "Kick"),
-        ("SNARE", "Hit", "Snare"),
-        ("SNARE", "Flam", "Flam"),
-        ("SNARE", "Wires Off", "Wires Off"),
-        ("TOMS", "Rack Tom 1: Hit", "Rack Tom 1"),
-        ("CRASHES", "Main Crash L: Choke", "Main Crash L Choke"),
-        ("CHINA", "Choke", "China Choke"),
-        ("MINI HATS", "Hit", "Mini Hats"),
-        ("RIDE", "Bell", "Bell"),
-    ] {
-        assert_eq!(label(&Articulation { group: group.into(), item: item.into(), note: Some(1) }), name);
-    }
-}
-
-#[test]
-fn the_ggd_matt_garstka_kit_maps_its_mapped_notes_and_leaves_chokes_out() {
+fn the_ggd_matt_garstka_kit_maps_its_mapped_notes_and_its_chokes_only_when_asked_for() {
     let rows = kit_rows(&ggd_matt_garstka(), false);
     assert_eq!(
         rows.iter().map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
@@ -327,10 +288,7 @@ fn the_ggd_matt_garstka_kit_maps_its_mapped_notes_and_leaves_chokes_out() {
             ("Stick Click", 33),
         ]
     );
-}
 
-#[test]
-fn chokes_are_added_when_asked_for() {
     let rows = kit_rows(&ggd_matt_garstka(), true);
     assert_eq!(
         rows.iter().filter(|r| r.name.ends_with("Choke")).map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
@@ -339,20 +297,7 @@ fn chokes_are_added_when_asked_for() {
 }
 
 #[test]
-fn reported_note_names_become_rows_in_note_order_and_unknown_kits_have_no_table() {
-    let names = std::collections::BTreeMap::from([
-        (38, "Snare".to_string()),
-        (36, "Kick".to_string()),
-        (40, " ".to_string()),
-        (200, "Bad".to_string()),
-        (-1, "Low".to_string()),
-    ]);
-    let rows = kit_rows(&kit_from_note_names(&names), false);
-    assert_eq!(rows.iter().map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(), [("Kick", 36), ("Snare", 38)]);
-}
-
-#[test]
-fn bundled_instrument_kits_build_valid_drum_maps_with_hihat_chokes() {
+fn kits_of_instruments_and_reported_note_names_build_valid_drum_maps() {
     let mut seq = 0u64;
     let mut next_id = || {
         seq += 1;
@@ -373,6 +318,20 @@ fn bundled_instrument_kits_build_valid_drum_maps_with_hihat_chokes() {
         assert_eq!(kick.choke_group, None, "{kit_name} kick must not be choked");
         assert!(map.rows.iter().any(|r| r.choke_group == Some(1)), "{kit_name} should auto-assign Hi-Hat Choke Group A");
     }
+
+    let names = std::collections::BTreeMap::from([
+        (38, "Snare".to_string()),
+        (36, "Kick".to_string()),
+        (40, " ".to_string()),
+        (200, "Bad".to_string()),
+        (-1, "Low".to_string()),
+    ]);
+    let rows = kit_rows(&kit_from_note_names(&names), false);
+    assert_eq!(
+        rows.iter().map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
+        [("Kick", 36), ("Snare", 38)],
+        "blank names and impossible notes are left out"
+    );
 }
 
 #[test]
@@ -419,25 +378,57 @@ fn rows_of(m: &DrumMap) -> Vec<(String, Option<u8>)> {
 }
 
 #[test]
-fn a_drm_file_gives_its_named_rows_in_order_with_their_o_notes() {
+fn a_cubase_drum_map_reads_its_named_rows_notes_and_channels() {
     // Position 2 has I-Note 3: reading Order values as I-Notes would put Kick (I-Note 2) first.
     let items = [(0, 0, ""), (1, 1, "Sound 2"), (3, 40, "Snare "), (2, 36, "Kick"), (4, 4, "Sound 3"), (5, 50, "Snare")];
     let m = read_drm(&drm("My Kit", &items, Some(&[2, 3, 1, 0, 4, 5])), "file", &mut ids()).unwrap();
-    assert_eq!(m.name, "My Kit");
+    assert_eq!(m.name, "My Kit", "no row gets a sample");
     assert_eq!(
         rows_of(&m),
         [("Snare".into(), Some(40)), ("Kick".into(), Some(36)), ("Sound 3".into(), Some(4)), ("Snare".into(), Some(50))],
         "blank and placeholder rows dropped, names trimmed, a name twice kept"
     );
-    assert!(m.rows.iter().all(|r| r.lane.is_none() && r.slot.is_none()));
+    assert!(m.rows.iter().all(|r| r.lane.is_none() && r.slot.is_none()), "no row gets a sample");
     m.validate().unwrap();
-}
 
-#[test]
-fn a_drm_file_without_an_order_list_or_a_name_still_reads() {
     let m = read_drm(&drm("  ", &[(0, 0, "Kick"), (1, 38, "Snare")], None), "GGD Map", &mut ids()).unwrap();
     assert_eq!(m.name, "GGD Map", "a blank map name takes the file's name");
     assert_eq!(rows_of(&m), [("Kick".into(), Some(0)), ("Snare".into(), Some(38))], "the Map's own order");
+
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<DrumMap>
+  <string name="Name" value="Cubase Kit" wide="true"/>
+  <list name="Map" type="list">
+    <item>
+      <int name="INote" value="36"/>
+      <int name="ONote" value="36"/>
+      <int name="Channel" value="9"/>
+      <string name="Name" value="Kick" wide="true"/>
+    </item>
+    <item>
+      <int name="INote" value="38"/>
+      <int name="ONote" value="40"/>
+      <int name="Channel" value="0"/>
+      <string name="Name" value="Snare" wide="true"/>
+    </item>
+    <item>
+      <int name="INote" value="42"/>
+      <int name="ONote" value="42"/>
+      <int name="Channel" value="-1"/>
+      <string name="Name" value="Closed Hat" wide="true"/>
+    </item>
+  </list>
+</DrumMap>"#;
+    let m = read_drm(xml, "fallback", &mut ids()).unwrap();
+    assert_eq!(m.rows.len(), 3, "input note, note and channel of each row");
+    assert_eq!((m.rows[0].input_note, m.rows[0].midi_note, m.rows[0].midi_channel), (Some(36), Some(36), Some(10)), "input note, note and channel of each row");
+    assert_eq!((m.rows[1].input_note, m.rows[1].midi_note, m.rows[1].midi_channel), (Some(38), Some(40), Some(1)), "input note, note and channel of each row");
+    assert_eq!((m.rows[2].input_note, m.rows[2].midi_note, m.rows[2].midi_channel), (Some(42), Some(42), None), "input note, note and channel of each row");
+    assert_eq!(
+        m.rows.iter().map(|r| r.kind).collect::<Vec<_>>(),
+        [DrumKind::Kick, DrumKind::Snare, DrumKind::ClosedHat],
+        "input note, note and channel of each row"
+    );
 }
 
 #[test]
@@ -537,22 +528,6 @@ fn file(name: &str) -> Lane {
 }
 
 #[test]
-fn missing_assignments_are_explicit_and_never_create_fake_note_lanes() {
-    let h = small_map();
-    let m = map(vec![
-        row(1, "Kick", Some("Skin|drum-hitnormal"), Some(36)),
-        row(2, "Boom", Some("BeatmapFile|boom.wav"), Some(35)),
-        row(3, "Ghost Notes", None, Some(38)),
-    ]);
-    let view = drum_rows(Some(&m), h.lanes());
-    assert!(matches!(view[0], DrumViewRow::Instrument { lane, .. } if *lane == skin(SampleSet::Drum, Hitsound::Normal, 0)));
-    assert!(matches!(view[1], DrumViewRow::Unassigned(r) if r.name == "Boom"));
-    assert!(matches!(view[2], DrumViewRow::Unassigned(r) if r.name == "Ghost Notes"));
-    check_view(&m, h.lanes());
-    assert_eq!(drum_rows(None, h.lanes()).len(), h.lanes().len(), "with no map, the lanes as they are");
-}
-
-#[test]
 fn invariant_9_on_every_save_pack_map_and_the_corpus_drum_maps() {
     let mut maps = built_in_drum_maps();
     if let Some(files) = corpus("dawsudrum") {
@@ -576,15 +551,45 @@ fn invariant_9_on_every_save_pack_map_and_the_corpus_drum_maps() {
 }
 
 #[test]
-fn lane_keys_are_the_old_app_s_keys() {
-    assert_eq!(lane_key(&skin(SampleSet::Soft, Hitsound::Clap, 0)), "Skin|soft-hitclap");
-    assert_eq!(lane_key(&Lane { identity: SampleIdentity::File("kick.wav".into()), source: LaneSource::File("kick.wav".into()) }), "BeatmapFile|kick.wav");
+fn a_drum_row_keeps_its_lane_by_the_old_app_s_key_also_when_its_file_is_missing() {
+    assert_eq!(lane_key(&skin(SampleSet::Soft, Hitsound::Clap, 0)), "Skin|soft-hitclap", "a sound of the skin");
+    assert_eq!(
+        lane_key(&Lane { identity: SampleIdentity::File("kick.wav".into()), source: LaneSource::File("kick.wav".into()) }),
+        "BeatmapFile|kick.wav",
+        "a file in the folder"
+    );
     assert_eq!(
         lane_key(&Lane { identity: SampleIdentity::File("gone.wav".into()), source: LaneSource::Skin }),
         "BeatmapFile|gone.wav",
         "a named file missing from the folder"
     );
     assert_eq!(lane_key(&skin(SampleSet::Drum, Hitsound::Clap, 2)), "Skin|drum-hitclap2", "a numbered file missing from the folder");
+
+    let lanes = vec![skin(SampleSet::Drum, Hitsound::Normal, 0), file("drum-hitnormal.wav"), file("drum-hitnormal2.ogg"), file("drum-hitnormal11.wav")];
+    for (key, lane) in [
+        ("Skin|drum-hitnormal", Some(0)),
+        ("Skin|drum-hitnormal1", Some(1)),
+        ("Skin|drum-hitnormal2", Some(2)),
+        ("Skin|drum-hitnormal11", Some(3)),
+        ("Skin|drum-hitnormal3", None),
+        ("Skin|drum-hitclap1", None),
+    ] {
+        assert_eq!(lane_for_key(key, &lanes), lane, "{key}");
+    }
+    assert_eq!(lane_for_key("Skin|drum-hitnormal1", &lanes[..1]), None, "the skin's sound is not index 1");
+
+    let h = small_map();
+    let m = map(vec![
+        row(1, "Kick", Some("Skin|drum-hitnormal"), Some(36)),
+        row(2, "Boom", Some("BeatmapFile|boom.wav"), Some(35)),
+        row(3, "Ghost Notes", None, Some(38)),
+    ]);
+    let view = drum_rows(Some(&m), h.lanes());
+    assert!(matches!(view[0], DrumViewRow::Instrument { lane, .. } if *lane == skin(SampleSet::Drum, Hitsound::Normal, 0)));
+    assert!(matches!(view[1], DrumViewRow::Unassigned(r) if r.name == "Boom"));
+    assert!(matches!(view[2], DrumViewRow::Unassigned(r) if r.name == "Ghost Notes"));
+    check_view(&m, h.lanes());
+    assert_eq!(drum_rows(None, h.lanes()).len(), h.lanes().len(), "with no map, the lanes as they are");
 }
 
 #[test]
@@ -732,7 +737,7 @@ fn built_in_drum_maps() -> Vec<DrumMap> {
 }
 
 #[test]
-fn every_built_in_drum_map_reads_and_is_saved_as_dawsu_writes_it() {
+fn every_built_in_drum_map_is_valid_and_saved_as_dawsu_writes_it() {
     assert_eq!(BUILTIN_DRUM_MAPS.len(), 11, "the built-in drum maps");
     for (file, text) in BUILTIN_DRUM_MAPS {
         let m = read_dawsudrum(text).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -740,10 +745,7 @@ fn every_built_in_drum_map_reads_and_is_saved_as_dawsu_writes_it() {
         assert!(!text.contains('\r'), "{file}: LF line endings (.gitattributes)");
         assert_eq!(write_dawsudrum(&m).unwrap() + "\n", *text, "{file}: the text dawsu! writes, and one line break");
     }
-}
 
-#[test]
-fn built_in_drum_maps_name_unnumbered_hit_samples_with_drum_notes_and_carry_no_audio() {
     let slots: Vec<String> = ["soft", "normal", "drum"]
         .iter()
         .flat_map(|set| {
@@ -833,7 +835,7 @@ fn corpus(extension: &str) -> Option<Vec<std::path::PathBuf>> {
 }
 
 #[test]
-fn cubase_row_columns_round_trip_and_reject_invalid_bounds() {
+fn cubase_columns_and_strength_of_a_row_are_saved_and_wrong_values_are_refused() {
     let mut r1 = row(1, "Kick", Some("Skin|drum-hitnormal"), Some(36));
     r1.input_note = Some(35);
     r1.midi_channel = Some(10);
@@ -853,40 +855,15 @@ fn cubase_row_columns_round_trip_and_reject_invalid_bounds() {
         let text = format!(r#"{{"Id":"{ID}","Name":"Kit","Rows":[{{"Id":"{ID}","Name":"Kick","LaneKey":null,"SlotKey":null,"MidiNote":36,{bad_field}}}]}}"#);
         refused(read_dawsudrum(&text));
     }
-}
 
-#[test]
-fn drm_imports_zero_based_channel_and_input_note() {
-    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
-<DrumMap>
-  <string name="Name" value="Cubase Kit" wide="true"/>
-  <list name="Map" type="list">
-    <item>
-      <int name="INote" value="36"/>
-      <int name="ONote" value="36"/>
-      <int name="Channel" value="9"/>
-      <string name="Name" value="Kick" wide="true"/>
-    </item>
-    <item>
-      <int name="INote" value="38"/>
-      <int name="ONote" value="40"/>
-      <int name="Channel" value="0"/>
-      <string name="Name" value="Snare" wide="true"/>
-    </item>
-    <item>
-      <int name="INote" value="42"/>
-      <int name="ONote" value="42"/>
-      <int name="Channel" value="-1"/>
-      <string name="Name" value="Closed Hat" wide="true"/>
-    </item>
-  </list>
-</DrumMap>"#;
-    let m = read_drm(xml, "fallback", &mut ids()).unwrap();
-    assert_eq!(m.rows.len(), 3);
-    assert_eq!((m.rows[0].input_note, m.rows[0].midi_note, m.rows[0].midi_channel), (Some(36), Some(36), Some(10)));
-    assert_eq!((m.rows[1].input_note, m.rows[1].midi_note, m.rows[1].midi_channel), (Some(38), Some(40), Some(1)));
-    assert_eq!((m.rows[2].input_note, m.rows[2].midi_note, m.rows[2].midi_channel), (Some(42), Some(42), None));
-    assert_eq!(m.rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [DrumKind::Kick, DrumKind::Snare, DrumKind::ClosedHat]);
+    let legacy = write_dawsudrum(&map(vec![row(1, "Snare", None, Some(38))])).unwrap();
+    assert!(!legacy.contains("Strength"), "no strength, no field");
+    let custom = legacy.replace("\"MidiNote\"", r#""Strength":69,"InputVelocity":[20,79],"MidiNote""#);
+    assert_ne!(custom, legacy);
+    let saved = write_dawsudrum(&read_dawsudrum(&custom).unwrap()).unwrap();
+    assert!(saved.contains("Strength") && saved.contains("InputVelocity"), "{saved}");
+    assert!(read_dawsudrum(&custom.replace("[20,79]", "[90,10]")).is_err(), "a range that runs backwards");
+    assert!(read_dawsudrum(&custom.replace(":69,", ":128,")).is_err(), "a strength over 127");
 }
 
 // ---------------------------------------------------------------- R-DRUM-KIT-COLORS: kind and color
@@ -1073,7 +1050,7 @@ fn an_old_drum_map_file_opens_unchanged_with_kinds_from_its_names() {
 }
 
 #[test]
-fn a_new_drum_map_keeps_each_instruments_color() {
+fn a_new_drum_map_keeps_the_own_color_of_each_instrument() {
     let mut old = map(vec![row(1, "Kick", None, Some(36)), row(2, "Snare", None, Some(38)), row(3, "Crash", None, Some(49))]);
     old.rows[0].color = Some("#111111".into());
     old.rows[1].color = Some("#222222".into());
@@ -1086,10 +1063,7 @@ fn a_new_drum_map_keeps_each_instruments_color() {
     assert_eq!(new.rows[1].color.as_deref(), Some("#abcdef"), "a row's own color stays");
     assert_eq!(new.rows[2].color, None, "same name, other kind: another instrument");
     assert_eq!(new.rows[3].color, None, "no such instrument before: the standard color");
-}
 
-#[test]
-fn two_rows_with_one_name_keep_their_own_colors() {
     let mut old = map(vec![row(1, "Tom", None, Some(45)), row(2, "Tom", None, Some(47)), row(3, "Kick", None, Some(36))]);
     old.rows[1].color = Some("#222222".into());
     old.rows[2].color = Some("#333333".into());
