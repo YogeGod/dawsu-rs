@@ -618,7 +618,7 @@ fn render_rows(
                 }
             }
             Row::Item { label, command: None, .. } => {
-                crate::controls::add_enabled(ui, false, egui::Button::new(label)).on_disabled_hover_text("Not in the native app yet (rust/MAP.md)");
+                crate::controls::add_enabled(ui, false, egui::Button::new(label)).on_disabled_hover_text("Not in dawsu! yet");
             }
         }
     }

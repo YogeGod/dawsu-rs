@@ -1,4 +1,4 @@
-//! Cubase-inspired Channel Strip tab: vertical colored module strips for
+//! Channel Strip tab: vertical colored module strips for
 //! Pitch & Stretch, Env Shaper (Transient), Compressor (+ transfer curve & GR meter), and Output & Limiter.
 
 use crate::sample_editor::SampleEditorUiState;

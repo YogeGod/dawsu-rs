@@ -22,7 +22,7 @@ pub fn push_quad(mesh: &mut Mesh, rect: Rect, color: Color32) {
     mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// Cubase Drum Editor at 100%: 21 pixels from tip to tip, including the center
+/// A hit at 100% is 21 pixels from tip to tip, including the center
 /// pixel. Only short lanes reduce it. Horizontal zoom changes spacing alone.
 pub fn hit_diamond_radius(row_h: f32) -> f32 {
     ((row_h * 0.5).floor() - 2.).clamp(3., 10.)
@@ -280,7 +280,7 @@ pub fn paint_song_row_wave(
     }
 }
 
-/// Paints the Song row waveform in the sample browser's Cubase-style look: the true min/max of each
+/// Paints the Song row waveform in the sample browser's look: the true min/max of each
 /// pixel column as a light peak band, a stronger RMS core, light outlines and a flat line where the
 /// song is silent. Each column takes its drum color (kick, snare, hats) from `bins`, onset columns
 /// are brighter and clipped columns get red caps. `gain` is the vertical zoom (0.25x-8x). Without

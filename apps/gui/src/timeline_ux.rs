@@ -366,7 +366,7 @@ fn paint_song_stem_control(
     });
 }
 
-/// Pro Tools-style Return-to-Playback anchor alpha at `time_sec`:
+/// Return-to-Playback anchor alpha at `time_sec`:
 /// - `None` when `return_on_stop` is disabled.
 /// - `Some(1.0)` steady when stopped or when `reduced_motion` is enabled.
 /// - Blinks at ~1.5 Hz while playing (`1.0` on-phase / `0.18` off-phase).
@@ -407,7 +407,7 @@ pub fn paint_playheads(
             let line_col = p.accent.gamma_multiply(alpha * 0.85);
             let cap_col = p.accent.gamma_multiply(alpha);
             painter.line_segment([Pos2::new(ax, main.top()), Pos2::new(ax, main.bottom())], Stroke::new(1.5, line_col));
-            // Pro Tools-style top diamond / caret marker at the ruler top edge.
+            // Top diamond / caret marker at the ruler top edge.
             let top = main.top() + 1.0;
             let diamond = vec![Pos2::new(ax, top), Pos2::new(ax + 5.0, top + 5.0), Pos2::new(ax, top + 10.0), Pos2::new(ax - 5.0, top + 5.0)];
             painter.add(Shape::convex_polygon(diamond, cap_col, Stroke::new(1.0, p.canvas)));
@@ -437,7 +437,7 @@ pub fn effective_tool(base: ToolKind, alt_held: bool) -> ToolKind {
 }
 
 /// Resolves the effective Keysounds tool: holding `Alt` temporarily overrides `Select` to `Draw`
-/// (Pencil), while `Split + Alt` remains `Split` so Cubase `Alt+click` repeated splits work.
+/// (Pencil), while `Split + Alt` remains `Split` so `Alt+click` repeated splits work.
 pub fn keysound_effective_tool(base: crate::tools::KeysoundTool, alt_draw_override: bool) -> crate::tools::KeysoundTool {
     if alt_draw_override && base == crate::tools::KeysoundTool::Select { crate::tools::KeysoundTool::Draw } else { base }
 }

@@ -1,4 +1,4 @@
-//! Pure Cubase-style vertical volume/velocity selection transform engine.
+//! Pure vertical volume/velocity selection transform engine.
 //!
 //! Shared by both the Hitsounds Volume lane (`5..=100%`, R15 sub-floor and silent `0%`
 //! preservation) and the Keysounds Velocity lane (`1..=127` MIDI velocity).
@@ -19,7 +19,7 @@ pub enum HandleSlot {
 impl HandleSlot {
     pub const ALL: [Self; 5] = [Self::TopLeft, Self::TopCenterLeft, Self::TopCenterRight, Self::TopRight, Self::BottomRight];
 
-    /// Resolves the active Cubase transform mode for this handle slot given whether `Alt` is held.
+    /// Resolves the active transform mode for this handle slot given whether `Alt` is held.
     pub const fn mode(self, alt: bool) -> TransformMode {
         match (self, alt) {
             (Self::TopLeft, false) => TransformMode::TiltLeft,
@@ -39,7 +39,7 @@ impl HandleSlot {
     }
 }
 
-/// The 8 vertical Cubase Pro 16 Controller Display transform modes (excluding horizontal Stretch).
+/// The 8 vertical transform modes (excluding horizontal Stretch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransformMode {
     /// Handle 1 (TL): right endpoint fixed, left moves by `delta_v`.

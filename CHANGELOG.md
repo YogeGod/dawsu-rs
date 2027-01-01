@@ -294,7 +294,7 @@
 
 ### Changed
 
-- **Cubase-style Sample Editor Channel Strip, Fades & Trim tab, and bottom Waveform:** Reorganized the Sample Editor into a left **Inserts (VST3)** rack, four center tabs (**Channel Strip** with colored vertical cards for Pitch & Stretch, Env Shaper, Compressor + transfer curve/GR meter, and Output & Limiter; **Equalizer**; **Fades & Trim**; and **Layer B**), and a persistent zoomable **Waveform** analyser at the bottom.
+- **Sample Editor Channel Strip, Fades & Trim tab, and bottom Waveform:** Reorganized the Sample Editor into a left **Inserts (VST3)** rack, four center tabs (**Channel Strip** with colored vertical cards for Pitch & Stretch, Env Shaper, Compressor + transfer curve/GR meter, and Output & Limiter; **Equalizer**; **Fades & Trim**; and **Layer B**), and a persistent zoomable **Waveform** analyser at the bottom.
 - **Refreshed v2.2.0 screenshots & documentation:** Added Sample Editor screenshots (`docs/screenshots/sample-editor.png` and `docs/screenshots/sample-editor-eq.png`) and updated `README.md`, `PRIVACY.md`, `docs/FEATURE-COVERAGE.md`, and `docs/wiki/*` to reflect v2.2.0 beta and Windows/macOS/Linux support.
 
 ## 2.1.0-beta.1 (2026-12-16)

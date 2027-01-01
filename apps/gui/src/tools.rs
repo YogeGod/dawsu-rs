@@ -10,7 +10,7 @@ use dawsu_editor::{
 use dawsu_foundation::SongTime;
 use eframe::egui;
 
-/// Active mouse/toolbar tool inside the Keysounds piano-roll tab (Cubase Key Editor layout:
+/// Active mouse/toolbar tool inside the Keysounds piano-roll tab (Key Editor layout:
 /// `1 Select`, `2 Scissor`, `3 Draw` with Pencil, `4 Erase`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum KeysoundTool {
@@ -555,7 +555,7 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
     });
 }
 
-/// Cubase Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
+/// The volume of new hits (`Insert Vol`) toolbar control: compact `5..=100%`
 /// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
 /// Defaults to `Match hit (auto)` when opening a difficulty so drawing additions onto existing
 /// circles/sliders inherits their green-line volume instead of triggering `VolumesDiffer` WAV mixes.

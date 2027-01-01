@@ -1,7 +1,7 @@
 //! Sample-set folder headers (Normal / Soft / Drum):
 //! - Drag a folder header up or down past other sample-set folders (even tall expanded ones) to
 //!   reorder folders in one non-dirty `Application::reorder_folders` undo step.
-//! - `Alt`-click or right-click a folder header to tint it via the Cubase 8×2 color popover, move
+//! - `Alt`-click or right-click a folder header to tint it via the 8×2 color popover, move
 //!   it up/down, color all lanes in the folder, or reset its color.
 
 use crate::lanes::{HeaderRow, folder_name};
@@ -290,7 +290,7 @@ pub fn paint_folder_header(
     }
 }
 
-/// Short Logic Pro-style sample-set label painted on the folder's timeline lane (`Normal`, `Soft`, `Drum`).
+/// Short sample-set label painted on the folder's timeline lane (`Normal`, `Soft`, `Drum`).
 pub fn folder_lane_label(group: &str) -> &str {
     match group {
         "normal" => "Normal",

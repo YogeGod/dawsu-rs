@@ -1,4 +1,4 @@
-//! Shared Cubase Pro 16-style Controller Display smart controls for both the Hitsounds Volume lane
+//! Shared smart controls for both the Hitsounds Volume lane
 //! (`5..=100%`) and the Keysounds Velocity lane (`1..=127`).
 
 use crate::volume_handles_paint as paint;

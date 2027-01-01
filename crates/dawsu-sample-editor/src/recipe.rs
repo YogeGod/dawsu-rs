@@ -172,7 +172,7 @@ impl EqBand {
     }
 }
 
-/// Default 4-band parametric EQ layout matching Cubase's LO / LMF / HMF / HI bands.
+/// Default 4-band parametric EQ layout: LO / LMF / HMF / HI bands.
 pub fn default_eq_bands() -> [EqBand; 4] {
     [
         EqBand { enabled: true, kind: EqBandKind::LowShelf, freq_hz: 100.0, gain_db: 0.0, q: 0.707 },

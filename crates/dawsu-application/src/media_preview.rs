@@ -33,7 +33,7 @@ pub struct MediaPreviewSnapshot {
     pub key: String,
     pub label: String,
     pub outline: Option<SampleOutline>,
-    /// The Cubase-style waveform (min/max/RMS columns) and attack times of the whole sample.
+    /// The waveform (min/max/RMS columns) and attack times of the whole sample.
     pub wave: Option<Arc<SampleThumb>>,
     pub metadata: Option<AudioFileMetadata>,
     pub loading: bool,

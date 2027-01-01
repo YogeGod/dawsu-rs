@@ -163,7 +163,7 @@ impl Dock {
         self.rects.clear();
     }
 
-    /// Initiates a dock drag directly from a Cubase section header bar (no separate `⠿` grip).
+    /// Initiates a dock drag directly from a section header bar (no separate `⠿` grip).
     pub fn begin_header_drag(&mut self, ui: &egui::Ui, section: Section, top: f32, response: &egui::Response) {
         if response.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
