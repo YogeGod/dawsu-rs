@@ -648,6 +648,17 @@ fn mixer_lane_gains_persist_across_difficulty_switch_and_reopen() {
 }
 
 #[test]
+fn protect_hitnormals_is_saved_like_the_other_preferences() {
+    let fixture = Scratch::new("protect-normals-preference");
+    let data = fixture.path("data");
+    let mut app = Application::create(Preferences::default(), false, None, None, true, data.clone());
+    app.set_normal_protection(true);
+    assert!(app.shell.error.is_none(), "{:?}", app.shell.error);
+    let (saved, _) = preferences::load(&data.join("preferences.json"), None);
+    assert!(saved.protect_hitnormals);
+}
+
+#[test]
 fn a_snap_spacing_osu_cannot_use_is_reported_and_changes_nothing() {
     let fixture = Scratch::new("mixed-snap");
     let map = fixture.path("map.osu");
