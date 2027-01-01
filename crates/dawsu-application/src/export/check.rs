@@ -69,6 +69,7 @@ impl Application {
             let there: BTreeSet<_> = document.file.hit_objects().iter().map(|object| object.line()).collect();
             source.hits.forget_empty_circles(|circle| !there.contains(&circle) || document.hs_mode && document.owned_hs_circles.contains(&circle));
         }
+        let projects = self.sessions_of(&source.path);
         Check {
             source,
             before_save,
@@ -76,7 +77,7 @@ impl Application {
             defaults: self.shell.preferences.default_samples.clone(),
             clean_redundant_greenlines: self.shell.preferences.clean_redundant_greenlines && options.copy.range.is_none(),
             settings: self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone()),
-            projects: self.doc_session.project_root.clone(),
+            projects,
             envelopes: self.export_envelopes(options),
             data: self.shell.data_root.clone(),
             cleanup_keeps: (options.auto_cleanup_stale && options.write_mode != ExportWriteMode::HitsoundOnly)

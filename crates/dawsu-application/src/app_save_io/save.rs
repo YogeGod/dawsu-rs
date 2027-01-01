@@ -451,7 +451,7 @@ impl Application {
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
         let silent = self.silent_hitnormals();
         let settings = self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone());
-        let projects = self.doc_session.project_root.clone();
+        let projects = self.doc_session.document.as_ref().and_then(|document| self.sessions_of(&document.path));
         self.review_job(move |source, cancel, diagnostics, progress| {
             let mut plan = output::generate_report(
                 &source,

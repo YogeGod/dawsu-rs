@@ -178,36 +178,46 @@ fn headless_practice_open_loads_cleanly_guards_dirty_and_writes_zero_data_root_f
 
 #[test]
 fn a_hit_deleted_in_hitsounds_made_from_the_practice_map_goes_there_too() {
-    for by_export in [false, true] {
+    for exports in [0, 1, 2] {
         let scratch = Scratch::new("practice-generated");
         let mut app = Application::headless_with_projects(scratch.dir().to_path_buf());
         app.request_open_practice_mapset();
         until(&mut app, "the practice map", |app| !app.is_busy());
         let hard = app.document().unwrap().path.clone();
         let _cleanup = SessionCleanup(Some(hard.clone()));
-        if by_export {
+        if exports == 0 {
+            app.generate_hitsound_diff();
+        }
+        for again in 0..exports {
+            // The second one brings a circle that the first one did not have.
+            if again == 1 {
+                let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(0) };
+                app.doc_session.document.as_mut().unwrap().composer.add(5500., clap, 80, 1.);
+                app.save();
+                until(&mut app, "the Save of the clap", |app| !app.is_busy());
+            }
             app.request_export_preview(crate::ExportOptions { base: true, ..Default::default() }).unwrap();
             until(&mut app, "the check", |app| app.export_status().preview.is_some());
             let id = app.export_status().preview.unwrap().id;
             app.run_export(id).unwrap();
-        } else {
-            app.generate_hitsound_diff();
+            until(&mut app, "the Export", |app| !app.is_busy());
         }
         until(&mut app, "the new difficulty", |app| !app.is_busy());
         let made = app.document().unwrap().difficulties.iter().find(|path| path.to_string_lossy().ends_with("[Hitsounds].osu")).cloned();
         let hitsounds = made.unwrap_or_else(|| app.document().unwrap().path.clone());
         app.request_open(hitsounds.clone());
         until(&mut app, "the open", |app| !app.is_busy() && app.document().is_some_and(|document| document.path == hitsounds));
-        let has = |time: &str| fs::read_to_string(&hitsounds).unwrap().lines().any(|line| line.starts_with(&format!("256,192,{time},")));
-        assert!(has("1500"), "{:?}", app.error());
+        let time = if exports == 2 { 5500. } else { 1500. };
+        let has = || fs::read_to_string(&hitsounds).unwrap().lines().any(|line| line.starts_with(&format!("256,192,{time},")));
+        assert!(has(), "{exports}: {:?}", app.error());
         app.doc_session.document.as_mut().unwrap().composer.apply("Delete", |hits| {
-            let id = (0..hits.moments().len()).map(MomentId).find(|id| hits.moment(*id).time().ms() == 1500.).unwrap();
+            let id = (0..hits.moments().len()).map(MomentId).find(|id| hits.moment(*id).time().ms() == time).unwrap();
             for lane in hits.moment(id).hits().cloned().collect::<Vec<_>>() {
                 hits.remove_hit(id, &lane);
             }
         });
         app.save();
         until(&mut app, "the Save", |app| !app.is_busy());
-        assert_eq!((app.error(), app.is_dirty(), has("1500")), (None, false, false), "by Export: {by_export}");
+        assert_eq!((app.error(), app.is_dirty(), has()), (None, false, false), "{exports} Exports");
     }
 }
