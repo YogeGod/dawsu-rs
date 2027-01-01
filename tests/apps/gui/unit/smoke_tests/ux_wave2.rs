@@ -4,7 +4,7 @@
 //! - `"What plays here"` Inspector summary card (single/multi selection, no duplicate Audition button).
 //! - Difficulty tab `"Mute empty slider ends (N)"` (single Undo step, idempotent, disabled on `[Hitsounds]`).
 //! - Export…: how many slider ends Mute reaches, and the size of the map after Export.
-//! - Dirty `Export .osz…` prompt Bancho budget bar + clean 1-click `.osz` export reporting Bancho limit.
+//! - `Export .osz…` shows the Bancho budget bar, and its message reports the Bancho limit.
 
 use super::{CTRL, Scratch, build_harness, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map, replace_focused_text, step_until};
 use eframe::egui;
@@ -193,7 +193,7 @@ fn export_settings_count_the_slider_ends_and_the_fold_shows_the_size_of_the_map(
 }
 
 #[test]
-fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
+fn export_osz_shows_bancho_budget_and_limit_in_its_status() {
     let scratch = Scratch::new("kittest-w2-export-osz-budget");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let out_dir = scratch.path("out");
@@ -205,7 +205,8 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);
 
-    // Dirty the map and open Export .osz… -> dialog displays Bancho budget bar.
+    // Dirty the map and open Export .osz… -> the window displays the Bancho budget bar.
+    harness.state_mut().app.set_hs_mode(false);
     let lane_count = harness.state().scene.as_ref().expect("scene").lanes.len();
     assert!((0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 1000.0)));
     harness.run_steps(2);
@@ -218,19 +219,21 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
         }
         std::thread::sleep(Duration::from_millis(15));
     }
-    assert!(harness.query_by_label_contains("Mapset size (est. uncompressed):").is_some());
+    assert!(harness.query_by_label_contains("Size of the map:").is_some());
     assert!(harness.query_by_label("Bancho safe").is_some());
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").click();
+    harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
 
-    // Undo back to clean -> 1-click export stays instant and reports Bancho limit in status.
+    // Undo back to clean -> the export reports the Bancho limit in status.
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert!(!harness.state().app.is_dirty());
     crate::prompts::EXPORT_OSZ_PICK_FOR_TEST.with(|slot| *slot.borrow_mut() = Some(target.clone()));
     click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
+    crate::export::smoke::ready(&mut harness, "Export .osz…");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").click();
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
-    assert!(!harness.state().export_osz.open, "clean export stays 1-click");
+    assert!(!harness.state().export.open);
     assert!(
         harness.state().app.status().starts_with("Exported budget.osz (") && harness.state().app.status().contains("Bancho limit"),
         "clean export status should report Bancho limit, got: {}",

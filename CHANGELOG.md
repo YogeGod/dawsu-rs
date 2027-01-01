@@ -5,6 +5,7 @@
 ## Unreleased
 
 - **One Export window for everything.** Choose on top where it goes: **My difficulties**, **.osz file**, **Hitsound-only folder** or **MIDI file**. The line above the button says what will be written. Looking around in the window changes nothing in your map.
+- **File → Export .osz… and Export MIDI… open the Export window.** An `.osz` has the sounds of the open difficulty in the others only where you exported to before, or when a [Hitsounds] difficulty is open. You can switch each difficulty on or off. If something is unsaved, the window says so and has a **Save now** button.
 - **Export saves the open difficulty too.** One click writes the difficulties you chose and then saves the one you have open, with its keysounds. In a project it saves the project file. If the Save does not go through, the export stays, and the message says why and offers to save again.
 - **Claps drawn alone match again in the Overview.** Export puts a silent hitnormal under a clap, whistle or finish without one, and the Overview no longer counts that as a difference. Where Export mixed several sounds into one file, the Overview still says that they are layered and does not compare them.
 - **A [Hitsounds] difficulty no longer holds up Export.** When **New hitsound difficulty** may not replace it, its row says why, and the other difficulties are exported.

@@ -26,7 +26,7 @@ impl Native {
             }
             Some("exportOsz") => {
                 self.app.take_requested_edit();
-                self.export_osz.open(&mut self.app);
+                self.export.open_at(crate::export::places::Place::Osz);
             }
             Some("jumpToTime") => {
                 self.app.take_requested_edit();

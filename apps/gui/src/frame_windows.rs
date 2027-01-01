@@ -18,7 +18,6 @@ impl Native {
             || self.inspector.modal()
             || self.copy.open
             || self.generate.open
-            || self.export_osz.open
             || self.time_sig.open
             || self.edit_dialog.is_open()
             || self.sound_sets.modal()
@@ -204,7 +203,6 @@ impl Native {
             }
         }
         self.show_to_osu(ctx);
-        self.export_osz.show(ctx, &mut self.app);
         self.prompt_open = prompts::show(ctx, &mut self.app, &mut self.prompt_cache)
             || (!blocking_dialog && !showing_start && !self.palette.is_open() && self.show_project_offer(ctx));
         if self.keys_mode {

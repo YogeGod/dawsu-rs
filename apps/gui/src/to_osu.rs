@@ -20,7 +20,7 @@ pub(crate) const USE_PROJECT: &str = "Use the project's instead";
 const KEEP_THEM: &str = "Keep them";
 
 impl Native {
-    /// Export… copies to the other difficulties, also inside a project.
+    /// File > Export…, which opens where the mapper was last, also inside a project.
     pub(crate) fn open_export(&mut self) {
         self.export.open = true;
     }
@@ -36,7 +36,7 @@ impl Native {
     pub(crate) fn show_to_osu(&mut self, ctx: &egui::Context) {
         if show(ctx, &mut self.app) {
             self.app.close_to_osu();
-            self.export_osz.open(&mut self.app);
+            self.export.open_at(crate::export::places::Place::Osz);
         }
     }
 }

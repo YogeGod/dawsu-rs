@@ -79,7 +79,6 @@ impl Native {
             bulk_delete: None,
             copy: copy_dialog::CopyDialog::default(),
             generate: prompts::GenerateDialog::default(),
-            export_osz: prompts::ExportOszDialog::default(),
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),

@@ -1,7 +1,8 @@
-//! Headless `egui_kittest` journeys for `File > Export .osz…`, Command Palette `exportOsz`,
-//! and the unsaved-edits confirmation prompt (`Save & Export…`, `Export saved files as-is…`, `Cancel`).
+//! Headless `egui_kittest` journeys for `File > Export .osz…` and Command Palette `exportOsz`: they open
+//! the Export window at its .osz file, which packs the saved map, and offers to save first.
 
 use super::{CTRL, Scratch, build_harness, click_submenu_item, copy_synthetic_multi_diff, open_copied_map, open_submenu, replace_focused_text, step_until};
+use crate::export::{places::Place, smoke::ready};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
@@ -33,7 +34,7 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
 
-    // Open a mapset: File > Export more > Export .osz… is now enabled and exports immediately when clean.
+    // Open a mapset: File > Export more > Export .osz… is now enabled and opens the Export window there.
     open_copied_map(&mut harness, source);
     assert!(!harness.state().app.is_dirty());
 
@@ -44,7 +45,11 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
     item.click();
     harness.run_steps(2);
 
-    assert!(!harness.state().export_osz.open, "clean map must not show unsaved-edits prompt");
+    assert!(harness.state().export.open && harness.state().export.place() == Place::Osz);
+    ready(&mut harness, "Export .osz…");
+    assert!(harness.query_by_label("Save now").is_none(), "a clean map has nothing to save");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").click();
+    harness.run_steps(2);
     assert_eq!(take_last_suggested().as_deref(), Some("dawsu! - Journey.osz"));
 
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
@@ -55,7 +60,7 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
 }
 
 #[test]
-fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_palette() {
+fn dirty_map_export_osz_supports_escape_as_is_and_save_now_and_palette() {
     let scratch = Scratch::new("kittest-export-osz-dirty");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let original_osu = fs::read(&source).expect("read original .osu");
@@ -64,6 +69,7 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
 
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source.clone());
+    harness.state_mut().app.set_hs_mode(false);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(1);
 
@@ -73,22 +79,21 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
 
-    // 1. File > Export more > Export .osz… opens the unsaved-edits prompt with all three actions.
+    // 1. File > Export more > Export .osz… opens the window, which says what is unsaved.
     click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     harness.run_steps(2);
-    assert!(harness.state().export_osz.open, "dirty map must open unsaved-edits prompt");
-    assert!(harness.query_by_label("Unsaved changes before exporting .osz").is_some());
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Save & Export…").is_some());
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Export saved files as-is…").is_some());
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Cancel").is_some());
+    assert!(harness.state().export.open);
+    assert!(harness.query_by_label("[Hitsounds] has unsaved changes. The .osz gets its last saved version, so save first.").is_some());
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Save now").is_some());
+    super::project_file::shoot(&mut harness, "place-osz-unsaved");
 
-    // Cancel closes prompt without saving or exporting.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Cancel").click();
+    // Escape closes it without saving or exporting.
+    harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    assert!(!harness.state().export_osz.open);
+    assert!(!harness.state().export.open);
     assert!(harness.state().app.is_dirty());
 
-    // 2. Invoke via Command Palette (`exportOsz`) and choose "Export saved files as-is…".
+    // 2. Invoke via Command Palette (`exportOsz`) and export the map as it is saved.
     harness.key_press_modifiers(CTRL, egui::Key::K);
     harness.run_steps(3);
     assert!(harness.state().palette.is_open());
@@ -97,36 +102,42 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").is_some(), "Command Palette must list Export .osz…");
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
-    assert!(harness.state().export_osz.open, "Command Palette exportOsz must open unsaved-edits prompt when dirty");
+    assert!(harness.state().export.open && harness.state().export.place() == Place::Osz);
+    ready(&mut harness, "Export .osz…");
 
     let as_is_target = out_dir.join("as_is.osz");
     queue_export_target(as_is_target.clone());
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export saved files as-is…").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").click();
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && as_is_target.is_file());
 
-    assert!(!harness.state().export_osz.open);
+    assert!(!harness.state().export.open);
     assert_eq!(harness.state().app.error(), None);
-    assert!(harness.state().app.is_dirty(), "Export saved files as-is must leave edits unsaved");
+    assert!(harness.state().app.is_dirty(), "Export without Save now must leave edits unsaved");
     assert_eq!(fs::read(&source).expect("read .osu"), original_osu, "Export as-is must not overwrite .osu");
     let as_is_bytes = fs::read(&as_is_target).expect("read as_is.osz");
     assert!(as_is_bytes.starts_with(b"PK\x03\x04"));
 
-    // 3. Open prompt again and choose "Save & Export…" -> saves edits first, then exports updated mapset.
+    // 3. Open the window again and choose Save now -> saves the edits, and the export has them.
     click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     harness.run_steps(2);
-    assert!(harness.state().export_osz.open);
+    assert!(harness.state().export.open);
 
     let saved_target = out_dir.join("saved.osz");
     queue_export_target(saved_target.clone());
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Save & Export…").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Save now").click();
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_dirty() && !n.app.is_busy());
+    harness.run_steps(3);
+    assert!(harness.state().export.open && harness.query_by_label("Save now").is_none());
+    ready(&mut harness, "Export .osz…");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").click();
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_dirty() && !n.app.is_busy() && saved_target.is_file());
 
-    assert!(!harness.state().export_osz.open);
+    assert!(!harness.state().export.open);
     assert_eq!(harness.state().app.error(), None);
-    assert!(!harness.state().app.is_dirty(), "Save & Export must clear dirty state");
-    assert_ne!(fs::read(&source).expect("read saved .osu"), original_osu, "Save & Export must save edits to .osu before exporting");
+    assert!(!harness.state().app.is_dirty(), "Save now must clear dirty state");
+    assert_ne!(fs::read(&source).expect("read saved .osu"), original_osu, "Save now must save edits to .osu before exporting");
     let saved_bytes = fs::read(&saved_target).expect("read saved.osz");
     assert!(saved_bytes.starts_with(b"PK\x03\x04"));
-    assert_ne!(saved_bytes, as_is_bytes, "Save & Export archive must contain the newly saved .osu");
+    assert_ne!(saved_bytes, as_is_bytes, "The archive must contain the newly saved .osu");
     assert!(harness.state().app.status().starts_with("Exported saved.osz ("), "unexpected status: {}", harness.state().app.status());
 }

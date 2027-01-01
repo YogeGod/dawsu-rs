@@ -183,7 +183,7 @@ impl Native {
                 self.app.request_open(path);
             }
             Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
-            Some(menus::Ask::Window("exportOsz")) => self.export_osz.open(&mut self.app),
+            Some(menus::Ask::Window("exportOsz")) => self.export.open_at(Place::Osz),
             Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
             Some(menus::Ask::Palette) if editor => self.palette.open(),
             Some(menus::Ask::Palette) => {}
@@ -266,25 +266,7 @@ impl Native {
             Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
             Some(menus::Ask::Window("saveKeysoundProject")) => self.roll.run(&mut self.app, keysound_files::save()),
             Some(menus::Ask::Window("saveKeysoundsAs")) => keysound_files::save_as(&mut self.app, &mut self.roll),
-            Some(menus::Ask::Window("exportMidi")) => {
-                let suggested = self
-                    .app
-                    .document()
-                    .and_then(|d| d.path.file_stem())
-                    .map(|s| format!("{}.mid", s.to_string_lossy()))
-                    .unwrap_or_else(|| "hitsounds.mid".into());
-                if let Some(path) = rfd::FileDialog::new().set_title("Export MIDI").set_file_name(&suggested).add_filter("MIDI file", &["mid"]).save_file() {
-                    match self.app.export_midi(&path) {
-                        Ok(count) => toasts::show(toasts::Input {
-                            tone: "success",
-                            title: "MIDI exported".into(),
-                            body: format!("{count} notes written to {}.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
-                            ..Default::default()
-                        }),
-                        Err(error) => toasts::show(toasts::Input { tone: "error", title: "Export MIDI failed".into(), body: error, ..Default::default() }),
-                    }
-                }
-            }
+            Some(menus::Ask::Window("exportMidi")) => self.export.open_at(Place::Midi),
             Some(menus::Ask::Window("importManiaHitsounds")) => {
                 if let Some(paths) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_files()
                     && !paths.is_empty()

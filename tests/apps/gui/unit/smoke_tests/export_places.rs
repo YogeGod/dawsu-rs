@@ -2,16 +2,17 @@
 
 use super::project_file::shoot;
 use super::{
-    CRAMPED_SIZE, Scratch, assert_label_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map,
-    settle_jobs, step_until,
+    CRAMPED_SIZE, Scratch, assert_label_in_viewport, build_harness, build_harness_with_size, click_menu_item, click_submenu_item, copy_synthetic_multi_diff,
+    open_copied_map, settle_jobs, step_until,
 };
 use crate::Native;
 use crate::export::places::Place;
 use crate::export::smoke::{ONE, export, ready};
 use crate::prompts::EXPORT_OSZ_PICK_FOR_TEST;
+use dawsu_application::ExportWriteMode;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,10 @@ fn pick(path: &Path) {
 fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let paths = fs::read_dir(folder).unwrap().flatten().map(|entry| entry.path()).filter(|path| path.is_file());
     paths.map(|path| (path.clone(), fs::read(path).unwrap())).collect()
+}
+
+fn is_on(h: &Harness<'_, Native>, name: &str) -> bool {
+    h.get_by_label(&format!("Include {name}")).accesskit_node().toggled() == Some(eframe::egui::accesskit::Toggled::True)
 }
 
 /// Opens the window at My difficulties, goes to each place and closes it there.
@@ -85,6 +90,66 @@ fn a_look_at_each_place_changes_no_file_and_not_what_save_exports() {
             assert_ne!(fs::read(&hard).unwrap(), before[1]);
         }
     }
+}
+
+/// [Hard] is no [Hitsounds], so an .osz and a folder have its sounds only where it was exported to.
+#[test]
+fn an_osz_has_the_saved_map_until_this_difficulty_was_exported_to_another() {
+    let scratch = Scratch::new("export-places-osz");
+    let (source, hard) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, hard.clone());
+    settle_jobs(&mut h, "the open");
+    let (direct, window) = (scratch.path("direct.osz"), scratch.path("window.osz"));
+    h.state_mut().app.request_export_osz(direct.clone());
+    settle_jobs(&mut h, "the .osz without the window");
+    click_submenu_item(&mut h, "File", "Export more", "Export .osz…");
+    ready(&mut h, "Export .osz…");
+    assert!(!is_on(&h, "Hitsounds"));
+    shoot(&mut h, "place-osz-saved-map");
+    pick(&window);
+    export(&mut h, "Export .osz…");
+    settle_jobs(&mut h, "the .osz");
+    assert_eq!(fs::read(&window).unwrap(), fs::read(&direct).unwrap(), "byte for byte");
+
+    let before = fs::read(&source).unwrap();
+    h.state_mut().app.command("selectAll");
+    h.state_mut().app.selection_volume(40, false);
+    h.get_by_role_and_label(Role::Button, "Export…").click();
+    ready(&mut h, ONE);
+    assert!(h.query_by_label("Saves [Hard], then writes Hitsounds. Changed files are backed up first.").is_some());
+    export(&mut h, ONE);
+    step_until(&mut h, Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
+    settle_jobs(&mut h, "the export and the Save");
+    assert_ne!(fs::read(&source).unwrap(), before);
+    for (tab, on) in [(".osz file", true), ("Hitsound-only folder", true), ("My difficulties", true)] {
+        click_menu_item(&mut h, "File", "Export…");
+        h.get_by_label(tab).click();
+        h.run_steps(3);
+        step_until(&mut h, Duration::from_secs(10), |n| n.app.has_export_records());
+        h.run_steps(3);
+        assert_eq!(is_on(&h, "Hitsounds"), on, "{tab}");
+        h.key_press(eframe::egui::Key::Escape);
+        h.run_steps(3);
+    }
+
+    // The next time File > Export… opens at the folder, because an Export went there.
+    let kept = |h: &Harness<'_, Native>| h.state().app.document().unwrap().export_choices().unwrap().write_mode;
+    assert_eq!(kept(&h), ExportWriteMode::Direct, "a look does not count");
+    click_menu_item(&mut h, "File", "Export…");
+    h.get_by_label("Hitsound-only folder").click();
+    ready(&mut h, ONE);
+    export(&mut h, ONE);
+    settle_jobs(&mut h, "the folder");
+    assert_eq!(kept(&h), ExportWriteMode::HitsoundOnly);
+
+    // The other way round nothing was exported.
+    open_copied_map(&mut h, source);
+    h.state_mut().app.set_hs_mode(false);
+    settle_jobs(&mut h, "the other difficulty");
+    click_submenu_item(&mut h, "File", "Export more", "Export .osz…");
+    ready(&mut h, "Export .osz…");
+    assert!(!is_on(&h, "Hard"));
 }
 
 #[test]
