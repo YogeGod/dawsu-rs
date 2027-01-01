@@ -500,14 +500,6 @@ fn helper_minimize_folds_the_panel_to_the_mascot_and_is_remembered() {
     h.get_by_label(MASCOT_LABEL).click();
     h.run_steps(3);
     assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "the mascot opens the panel");
-    // A click on the build label copies the title for a report.
-    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
-        h.get_by_label(&format!("Copy build details for #{number}")).click();
-    } else {
-        h.get_by_label_contains("Copy build details for").click();
-    }
-    h.step();
-    assert!(h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == build_label::title())));
     wait_for_layout_file(&mut h, &root, "\"open\":true");
     drop(h);
 
@@ -530,6 +522,17 @@ fn helper_minimize_folds_the_panel_to_the_mascot_and_is_remembered() {
     h.get_by_label(MASCOT_LABEL).click();
     h.run_steps(3);
     assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "a click on the mascot opens it again");
+
+    // In a small window too, a click on the build label copies the title for a report.
+    let mut h = helper_harness_opened_early(scratch.path("small-window"), egui::vec2(1024.0, 640.0));
+    h.run_steps(5);
+    if let Some(number) = option_env!("DAWSU_TEST_BUILD_NUMBER") {
+        h.get_by_label(&format!("Copy build details for #{number}")).click();
+    } else {
+        h.get_by_label_contains("Copy build details for").click();
+    }
+    h.step();
+    assert!(h.output().platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::CopyText(text) if text == build_label::title())));
 }
 
 /// Starts a recording of `box_points` with a fake picture source, and returns where the

@@ -94,6 +94,7 @@ fn semver_comparison_handles_stable_prerelease_and_equal() {
     assert!(!is_newer_version("0.2.0", "not-a-version"));
     assert!(parse_semver("0.2.0-").is_none());
     assert!(parse_semver("0.2.0-alpha..1").is_none());
+    assert!(parse_semver(CURRENT_VERSION).is_some(), "without its own number dawsu! never finds an update: {CURRENT_VERSION}");
     assert_eq!(sanitize_semver_dir("v0.2.0-alpha.1").unwrap(), "0.2.0-alpha.1");
 
     // Full roadmap prerelease ladder: alpha.1 < alpha.2 < beta.1 < beta.2 < rc.1 < release.

@@ -32,6 +32,19 @@ fn per_note_volumes_come_back_after_default_hitsounding_and_a_restart() {
 }
 
 #[test]
+fn a_drum_map_that_could_not_be_deleted_stays_in_the_list() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let scratch = Scratch::new("drum-map-held");
+    let mut library = crate::drum_library::DrumMapLibrary::default();
+    let map = library.create_new(scratch.dir(), &Default::default()).unwrap();
+    let file = scratch.path("drum-maps").join(format!("{}.dawsudrum", map.id));
+    let _holder = std::fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+    let error = library.remove(scratch.dir(), &map.id).unwrap_err();
+    assert!(error.starts_with("Removing drum map: "), "{error}");
+    assert!(file.exists() && library.contains_id(&map.id), "the file is still there, so the map is too");
+}
+
+#[test]
 fn a_project_save_of_only_keysounds_says_saved_once() {
     let scratch = Scratch::new("project-keysounds-status");
     let folder = scratch.path("mapset");

@@ -24,6 +24,10 @@ fn links_to_osu_hold_a_valid_time_and_the_picked_circles_and_open_only_stable() 
     assert!(command_targets_osu_stable(r#"C:\Program Files\osu!\osu!.exe "%1""#));
     assert!(command_targets_osu_stable(r#""D:\Games\OSU!\OSU!.EXE" "%1""#));
 
+    for command in [r#""C:\Program Files\osu!\osu!.exe" "%1""#, r"C:\Program Files\osu!\osu!.exe %1"] {
+        assert_eq!(extract_executable_path(command), r"C:\Program Files\osu!\osu!.exe", "{command}");
+    }
+
     assert!(!command_targets_osu_stable(""));
     assert!(!command_targets_osu_stable(r#""C:\Users\alice\AppData\Local\osulazer\current\osu!.exe" "%1""#));
     assert!(!command_targets_osu_stable(r#""C:\Games\osu!lazer\osu!.exe" "%1""#));

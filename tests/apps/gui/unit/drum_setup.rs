@@ -132,6 +132,9 @@ fn kittest_removing_a_custom_drum_map_asks_first() {
     harness.get_by_label("+ New Map").click();
     harness.run_steps(3);
     assert_eq!(custom_map_count(&harness), 1);
+    let id = harness.state().drum_view.as_ref().unwrap().maps.iter().find(|m| !m.builtin).unwrap().id.clone();
+    let file = harness.state().app.data_root().join("drum-maps").join(format!("{id}.dawsudrum"));
+    assert!(file.exists(), "{}", file.display());
 
     settle_jobs(&mut harness, "before Remove drum map");
     harness.get_by_label("Remove drum map").click();
@@ -141,7 +144,7 @@ fn kittest_removing_a_custom_drum_map_asks_first() {
 
     harness.query_all_by_label("Cancel").last().expect("the question's Cancel").click();
     harness.run_steps(3);
-    assert_eq!(custom_map_count(&harness), 1, "Cancel keeps the map");
+    assert!(custom_map_count(&harness) == 1 && file.exists(), "Cancel keeps the map");
     assert!(harness.query_by_label("Yes, remove").is_none());
 
     harness.get_by_label("Remove drum map").click();
@@ -149,7 +152,7 @@ fn kittest_removing_a_custom_drum_map_asks_first() {
     settle_jobs(&mut harness, "before Yes, remove");
     harness.get_by_label("Yes, remove").click();
     harness.run_steps(3);
-    assert_eq!(custom_map_count(&harness), 0, "Yes, remove removes the map");
+    assert!(custom_map_count(&harness) == 0 && !file.exists(), "Yes, remove removes the map and its file");
     assert!(harness.state().app.error().is_none());
 
     // UX review L5: Rename is on the instrument name's right-click menu too.

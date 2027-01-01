@@ -429,6 +429,7 @@ fn sounds(dir: &Path) -> Vec<String> {
 /// fine as long as none of them plays that hitnormal from the skin.
 #[test]
 fn silent_normal_export_adds_a_blank_at_an_index_the_other_difficulties_use() {
+    assert_eq!(crate::ExportChoices::default().addition_only_normal, crate::AdditionOnlyNormal::Silent, "a map without choices of its own");
     for base in [false, true] {
         let scratch = Scratch::new("silent-normal-export");
         let (dir, path, clap) = one_map(&scratch, "186,85,1000,1,0,0:0:0:0:\n");

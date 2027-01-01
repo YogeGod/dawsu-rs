@@ -279,7 +279,7 @@ fn sliders_take_the_body_sounds_of_the_source_and_their_unhit_ends_are_muted() {
 #[test]
 fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target_s_first() {
     let mut source = map("256,192,1000,1,0,0:0:0:0:");
-    source.insert_storyboard_sample("Sample,3000,0,\"whoosh.wav\",70");
+    source.insert_storyboard_sample("Sample,3000.25,0,\"whoosh.wav\",70");
     let source = read(&source.to_bytes());
     let mut target = map("100,100,1000,1,0,0:0:0:0:");
     target.insert_storyboard_sample("Sample,4000,0,\"old.wav\",50");
@@ -287,7 +287,7 @@ fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target
 
     let options = CopyOptions { copy_storyboarded_samples: true, ..CopyOptions::default() };
     let got = plan(&source, &target, &options).file.storyboard_samples();
-    assert_eq!(got.iter().map(|s| (s.time, s.path.as_str(), s.volume)).collect::<Vec<_>>(), vec![(3000.0, "whoosh.wav", 70.0)]);
+    assert_eq!(got.iter().map(|s| (s.time, s.path.as_str(), s.volume)).collect::<Vec<_>>(), vec![(3000.25, "whoosh.wav", 70.0)]);
 
     let options = CopyOptions { copy_storyboarded_samples: true, ..only_defined() };
     let got = plan(&source, &target, &options).file.storyboard_samples();

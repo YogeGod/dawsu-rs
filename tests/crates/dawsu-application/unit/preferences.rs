@@ -29,6 +29,23 @@ fn drum_sound_defaults_survive_a_restart() {
 }
 
 #[test]
+fn recent_dedupes_unc_and_plain_forms() {
+    let mut recent = vec![PathBuf::from(r"E:\Maps\a.osu"), PathBuf::from(r"\\srv\share\b.osu")];
+    remember_recent(&mut recent, PathBuf::from(r"\\?\E:\Maps\a.osu"));
+    assert_eq!(recent, [PathBuf::from(r"\\?\E:\Maps\a.osu"), PathBuf::from(r"\\srv\share\b.osu")]);
+    remember_recent(&mut recent, PathBuf::from(r"\\?\UNC\srv\share\b.osu"));
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0], PathBuf::from(r"\\?\UNC\srv\share\b.osu"));
+    // Case only folds on Windows, where the file system ignores it.
+    remember_recent(&mut recent, PathBuf::from(r"e:\maps\A.osu"));
+    assert_eq!(recent.len(), if cfg!(windows) { 2 } else { 3 });
+    for n in 0..30 {
+        remember_recent(&mut recent, PathBuf::from(format!("{n}.osu")));
+    }
+    assert_eq!(recent.len(), 20);
+}
+
+#[test]
 fn first_launch_reads_a_copied_csharp_file_without_changing_it() {
     let fixture = Scratch::new("legacy-preferences");
     let native = fixture.path("rust.json");

@@ -153,6 +153,8 @@ fn a_sound_mixed_into_the_file_reads_file_playback_on_hover_and_in_the_strip() {
     scene.lanes[normal].rendered = true;
     h.step();
     assert!(h.state().scene.as_ref().unwrap().selection.as_ref().unwrap().rendered);
+    let note = h.get_by_label("Source volumes are already mixed in");
+    assert!(note.rect().right() <= h.ctx.content_rect().right());
     assert_eq!(h.get_by_role_and_label(Role::SpinButton, "File playback").accesskit_node().value().as_deref(), Some("70%"));
 }
 

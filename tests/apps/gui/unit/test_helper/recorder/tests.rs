@@ -32,6 +32,15 @@ fn record_needs_a_box_inside_a_window_of_at_most_1920x1080_pixels() {
     assert_eq!(rec.start(screen(), 1.0, &mut tool).err(), Some(Refused::NoBox), "a box outside the window is no box");
     assert!(matches!(rec.stage, Stage::Boxing));
 
+    for (size, ppp, too_large) in [
+        ([1920.0, 1080.0], 1.0, false),
+        ([1536.0, 864.0], 1.25, false),
+        ([1921.0, 1080.0], 1.0, true),
+        ([1920.0, 1081.0], 1.0, true),
+        ([f32::NAN, 10.0], 1.0, true),
+    ] {
+        assert_eq!(window_too_large(size, ppp), too_large, "{size:?} at {ppp}");
+    }
     let ctx = context(1.25); // 2000x1125 pixels
     let (mut rec, log) = recorder(true);
     rec.stage = Stage::Off;

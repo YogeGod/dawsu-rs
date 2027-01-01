@@ -336,6 +336,17 @@ fn grid_presses_land_on_the_nearest_hit_within_the_diamond_and_padding() {
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Move, Erase, false), 1000.0);
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &scope, reach, Up, Select, true), 1020.0);
     assert_eq!(grid_hit_ms(&lanes, 1020.0, &[], reach, Down, Select, true), 1020.0, "no lane, no snap");
+
+    // A hit in a short lane is smaller, so a press reaches less far there: its radius and 2 px.
+    for (height, radius) in [(16., 6.), (20., 8.), (21., 8.), (22., 9.), (23., 9.), (24., 10.), (40., 10.), (65., 10.)] {
+        for zoom in [0.1, 1., 5., 50.] {
+            let reach = crate::timeline_paint::hit_reach_ms(height, zoom);
+            assert_eq!(reach, (radius + 2.) * zoom, "a lane of {height} px at {zoom} ms per px");
+            assert_eq!(grid_hit_ms(&lanes, 1000. + reach * 0.9, &scope, reach, Down, Erase, false), 1000.);
+            let beside = 1000. + reach * 1.1;
+            assert_eq!(grid_hit_ms(&lanes, beside, &scope, reach, Down, Erase, false), beside);
+        }
+    }
 }
 
 use dawsu_test_support::Scratch;

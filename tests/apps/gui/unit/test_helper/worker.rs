@@ -55,10 +55,11 @@ fn ticks_and_places_are_saved_at_closing_and_a_broken_file_does_no_harm() {
     let scratch = Scratch::new("helper-last-tick");
     let root = scratch.path("test-helper");
     let step = Item::step("Editor", "Play the map", "b1");
-    let place = Layout { mascot: Some([120.0, 40.0]), open: true };
+    let place = Layout::new(Some(egui::pos2(120.5, 40.0)), true);
     assert_eq!(layout::load(&root), None, "no file yet");
     run_worker(root.clone(), true, vec![passed(&step), ToWorker::SaveLayout(place)]);
     assert_eq!(layout::load(&root), Some(place));
+    assert_eq!(layout::load(&root).unwrap().mascot_at(), Some(egui::pos2(120.5, 40.0)));
     assert_eq!(Ticks::load(&HelperDirs::new(&root).ticks()).mark(&step, "b1"), Some(Mark::Passed), "the tick is saved too");
     std::fs::write(root.join(layout::FILE), b"{\"mascot\":[1.0,").unwrap();
     assert_eq!(layout::load(&root), None, "a broken file is ignored");

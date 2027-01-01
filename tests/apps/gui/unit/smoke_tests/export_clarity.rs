@@ -211,3 +211,19 @@ fn next_problem_says_what_where_and_what_to_do() {
     assert_eq!(position(&h), 1500.0, "a problem without a time leaves the playhead alone");
     assert!(h.query_by_label("[Hitsounds] · no time in the song").is_some());
 }
+
+/// The comparison beside the overview strip counts objects, and Export counts hits.
+#[test]
+fn the_diffs_list_says_what_it_counts() {
+    let scratch = Scratch::new("export-clarity-diffs");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.run_steps(3);
+    let button = h.get_by_label("Diffs (1)");
+    assert!(!button.accesskit_node().is_disabled());
+    button.click();
+    h.run_steps(5);
+    assert!(h.query_by_label("Objects with a hit of this difficulty within 5 ms").is_some());
+    assert!(h.query_by_label("1 of 1 other difficulties. Export counts your hits instead, in every difficulty it writes.").is_some());
+}

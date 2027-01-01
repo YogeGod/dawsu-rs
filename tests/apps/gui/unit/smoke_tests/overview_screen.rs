@@ -257,10 +257,15 @@ fn a_second_open_never_takes_the_place_of_the_one_that_runs() {
     harness.key_press(egui::Key::F2);
     harness.run_steps(2);
     settle_overview(&mut harness);
+    harness.state_mut().toasts = Default::default();
+    harness.step();
+    assert!(harness.query_by_label_contains("Busy").is_none(), "the toast of before is gone");
     harness.state_mut().app.request_open(hard.clone());
     assert!(harness.state().app.is_busy());
     harness.state_mut().overview_open(easy, 0.0);
     assert!(harness.state().overview.pending.is_none());
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains("Busy").is_some(), "a busy toast shows");
     wait_open(&mut harness, &hard);
     assert_eq!(harness.state().app.document().unwrap().path, hard);
 }

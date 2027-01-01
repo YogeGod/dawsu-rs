@@ -202,6 +202,47 @@ fn audio_files_dropped_on_a_lane_replace_its_sound_and_below_the_lanes_add_one()
 }
 
 #[test]
+fn wave1_item8_object_lines_placed_next_to_audition_in_all_modes_without_duplicate() {
+    let scratch = Scratch::new("kittest-wave1-object-lines");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+
+    let assert_single_object_lines_beside_audition = |h: &egui_kittest::Harness<'_, crate::Native>, mode: &str| {
+        let audition = h
+            .query_all_by_label("Audition")
+            .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+            .unwrap_or_else(|| panic!("{mode}: missing Audition button"));
+        let obj_nodes: Vec<_> = h.query_all_by_label("Object lines").filter(|n| n.accesskit_node().role() == egui::accesskit::Role::Button).collect();
+        assert_eq!(obj_nodes.len(), 1, "{mode}: expected exactly 1 Object lines pill, found {}", obj_nodes.len());
+        let obj_rect = obj_nodes[0].rect();
+        let aud_rect = audition.rect();
+        assert!((obj_rect.center().y - aud_rect.center().y).abs() < 4.0, "{mode}: Object lines should share the same toolbar row as Audition");
+        assert!(
+            obj_rect.left() >= aud_rect.right() - 2.0 && obj_rect.left() - aud_rect.right() < 24.0,
+            "{mode}: Object lines ({obj_rect:?}) should sit immediately next to Audition ({aud_rect:?})"
+        );
+    };
+
+    assert_single_object_lines_beside_audition(&harness, "Hitsounds");
+
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    assert_single_object_lines_beside_audition(&harness, "Drums");
+
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+    assert_single_object_lines_beside_audition(&harness, "Keysounds");
+
+    // Clicking Object lines in Keysounds mode toggles the unified object_lines preference.
+    let before = harness.state().app.preferences().object_lines;
+    harness.get_by_label("Object lines").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().app.preferences().object_lines, !before, "Object lines pill in Keysounds mode must toggle unified object_lines preference");
+}
+
+#[test]
 fn wave1_item3_lane_header_vertical_drag_to_reorder_with_undo() {
     let scratch = Scratch::new("kittest-wave1-lane-reorder");
     let (source, _) = copy_synthetic_multi_diff(&scratch);

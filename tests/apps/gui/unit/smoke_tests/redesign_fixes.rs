@@ -37,10 +37,11 @@ fn quit_dialog_cancel_escape_close_and_backdrop_keep_the_app_open() {
     let mut h = quit_dialog(&scratch);
     // The buttons once hung off the dialog's bottom edge.
     let dialog = h.state().closing.dialog_rect.expect("the dialog was drawn");
-    for label in ["Cancel", "Quit without saving", "Save"] {
-        let r = h.get_by_label(label).rect();
-        assert!(dialog.shrink(4.0).contains_rect(r), "{label} {r:?} must sit inside the dialog {dialog:?}");
+    let rects = ["Cancel", "Quit without saving", "Save"].map(|label| h.get_by_label(label).rect());
+    for r in rects {
+        assert!(dialog.shrink(4.0).contains_rect(r), "{r:?} must sit inside the dialog {dialog:?}");
     }
+    assert!(rects[0].right() < rects[1].left() && rects[1].right() < rects[2].left(), "Cancel, Quit without saving, Save from left to right: {rects:?}");
     let ask_again = |h: &mut Harness<'_, Native>| {
         h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
         h.run_steps(3);
