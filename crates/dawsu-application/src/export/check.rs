@@ -42,7 +42,11 @@ pub(super) struct Worker {
 
 impl Application {
     /// The check of an Export of `source`, a state of the open difficulty.
-    pub(super) fn export_check(&self, source: output::Source, options: &ExportOptions) -> Check {
+    pub(super) fn export_check(&self, mut source: output::Source, options: &ExportOptions) -> Check {
+        if let Some(document) = &self.doc_session.document {
+            let there: BTreeSet<_> = document.file.hit_objects().iter().map(|object| object.line()).collect();
+            source.hits.forget_empty_circles(|circle| !there.contains(&circle) || document.hs_mode && document.owned_hs_circles.contains(&circle));
+        }
         Check {
             source,
             options: options.clone(),

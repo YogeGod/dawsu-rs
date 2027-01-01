@@ -40,6 +40,7 @@ mod behind_tests;
 mod choke_tests;
 mod copy_switches_tests;
 mod cycle_tests;
+mod deleted_hits_tests;
 mod hitsound_only_tests;
 mod last_export_tests;
 mod left_out_tests;

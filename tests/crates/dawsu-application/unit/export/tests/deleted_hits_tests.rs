@@ -1,0 +1,112 @@
+//! A hit that was deleted or moved in the open difficulty leaves the other difficulties with the next
+//! Export, without opening the map again.
+
+use super::left_out_tests::{SKIN, Set, difficulty, line, set};
+use super::*;
+use crate::export::CopySwitches;
+use dawsu_editor_composer::{Composer, HitKey};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+
+const TIMES: [u32; 3] = [1000, 2000, 3000];
+
+/// [HS] with one circle far away, and claps drawn at 1000 and 2000. They have a number and volume of
+/// their own, so a Save writes a green line for each.
+fn claps_drawn(name: &str, hs_mode: bool) -> Set {
+    let circles = ["100,100,1000,1,0,0:0:0:0:", "100,100,2000,1,0,0:0:0:0:", "100,100,3000,1,0,0:0:0:0:", "100,100,5000,1,0,0:0:0:0:"];
+    let source = difficulty(0, "HS", SKIN, &["256,192,5000,1,0,0:0:0:0:"]);
+    let mut set = set(name, &source, &[("easy", difficulty(0, "Easy", SKIN, &circles))], &["soft-hitnormal3.wav", "soft-hitclap3.wav"]);
+    set.app.set_hs_mode(hs_mode);
+    for ms in [1000.0, 2000.0] {
+        for sound in [Hitsound::Normal, Hitsound::Clap] {
+            composer(&mut set).add(ms, lane(sound), 40, 1.0);
+        }
+    }
+    set
+}
+
+fn lane(sound: Hitsound) -> SampleIdentity {
+    SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(sound), index: CustomIndex::new(3) }
+}
+
+fn composer(set: &mut Set) -> &mut Composer {
+    &mut set.app.doc_session.document.as_mut().unwrap().composer
+}
+
+fn select(set: &mut Set, ms: f64) {
+    let composer = composer(set);
+    let moment = composer.hitsounds().moments().iter().position(|moment| moment.time().ms() == ms && moment.hits().next().is_some()).unwrap();
+    composer.selected.replace([Hitsound::Normal, Hitsound::Clap].map(|sound| HitKey { moment, lane: lane(sound) }));
+}
+
+fn delete(set: &mut Set, ms: f64) {
+    select(set, ms);
+    composer(set).remove_selected();
+}
+
+fn export(set: &mut Set, keep_unmatched: bool) {
+    let switches = CopySwitches { keep_unmatched, ..CopySwitches::default() };
+    let id = set.preview_with(ExportChoices { switches, ..ExportChoices::default() }.options(set.targets.clone()));
+    set.plan();
+    set.write(id);
+}
+
+/// The type field of the three circles: 8 for a clap.
+fn sounds(set: &Set) -> [String; 3] {
+    let text = set.text(0);
+    TIMES.map(|ms| line(&text, &format!("100,100,{ms},")).split(',').nth(4).unwrap().to_owned())
+}
+
+#[test]
+fn a_deleted_or_moved_hit_leaves_the_other_difficulties_with_the_next_export() {
+    for (hs_mode, saved) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("hitsounding mode {hs_mode}, saved {saved}");
+        let mut set = claps_drawn("deleted-hits", hs_mode);
+        if saved {
+            save(&mut set.app);
+        }
+        export(&mut set, false);
+        assert_eq!(sounds(&set), ["8", "8", "0"], "{case}");
+
+        delete(&mut set, 1000.0);
+        select(&mut set, 2000.0);
+        composer(&mut set).move_selected(1000.0, None, 1.0);
+        export(&mut set, false);
+        assert_eq!(sounds(&set), ["0", "0", "8"], "{case}");
+        let text = set.text(0);
+
+        for _ in 0..2 {
+            composer(&mut set).history.undo();
+        }
+        export(&mut set, false);
+        assert_eq!(sounds(&set), ["8", "8", "0"], "{case}, after Undo");
+        for _ in 0..2 {
+            composer(&mut set).history.redo();
+        }
+        export(&mut set, false);
+        assert_eq!(set.text(0), text, "{case}, after Redo");
+
+        save(&mut set.app);
+        let source = set.app.document().unwrap().path.clone();
+        reopen(&mut set.app, &source);
+        export(&mut set, false);
+        assert_eq!(set.text(0), text, "{case}, the same as after opening the map again");
+    }
+}
+
+#[test]
+fn a_deleted_hit_stays_only_with_keep_hits_without_a_match_and_a_save_takes_it_away_too() {
+    let mut set = claps_drawn("deleted-hits-keep", true);
+    save(&mut set.app);
+    export(&mut set, false);
+    delete(&mut set, 1000.0);
+    export(&mut set, true);
+    assert_eq!(sounds(&set), ["8", "8", "0"]);
+    export(&mut set, false);
+    assert_eq!(sounds(&set), ["0", "8", "0"]);
+
+    set.app.set_export_on_save(true);
+    delete(&mut set, 2000.0);
+    save(&mut set.app);
+    until(&mut set.app, "the export after the Save", |app| !app.is_busy() && !app.exports_after_save());
+    assert_eq!(sounds(&set), ["0", "0", "0"], "{}", set.app.status());
+}

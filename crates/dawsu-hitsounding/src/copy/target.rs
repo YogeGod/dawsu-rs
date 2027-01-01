@@ -29,6 +29,8 @@ pub(super) fn plan_target(
 
     // Source moments in time order (moments added to the model come last in it).
     let mut from: Vec<&Moment> = source.moments().iter().filter(|m| range::holds(options.range, m.time().ms())).collect();
+    // A deleted or moved hit leaves an empty moment behind, until the map is opened again.
+    from.retain(|m| m.place() != Place::NoObject || m.hits().next().is_some());
     if options.range.is_some() && from.iter().all(|m| m.hits().next().is_none()) {
         return Some(TargetOutcome::Refused("the open difficulty has no hits in this section".into()));
     }
