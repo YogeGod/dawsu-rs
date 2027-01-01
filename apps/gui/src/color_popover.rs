@@ -1,4 +1,4 @@
-//! Cubase-style 8×2 color swatch popover and the ribbon's Event Color well. Lanes, tracks and folders
+//! 8×2 color swatch popover and the ribbon's Event Color well. Lanes, tracks and folders
 //! take a color of their own; the well colors single hits and notes, independent of their lane.
 
 use crate::event_color::{NoteColors, parse_hex_color32, rgb_to_hex};
@@ -6,7 +6,7 @@ use dawsu_application::{Application, drum_view::DrumView, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use serde_json::json;
 
-/// 16 Cubase-style dark-UI color swatches arranged in an 8×2 grid (matching `w3-q2-colorizing.png` Option A).
+/// 16 dark-UI color swatches arranged in an 8×2 grid (matching `w3-q2-colorizing.png` Option A).
 pub const CUBASE_SWATCHES: [(&str, &str, Color32); 16] = [
     // Row 1: warm -> emerald/teal
     ("Coral Red", "#ef4444", Color32::from_rgb(0xef, 0x44, 0x44)),
@@ -32,7 +32,7 @@ pub const CUBASE_SWATCHES: [(&str, &str, Color32); 16] = [
 /// instrument's color, saved with the drum map (not the osu! lane color).
 pub(crate) const INSTRUMENT_COLOR_HINT: &str = "Instrument color (saved with the drum map)";
 
-/// What an open Cubase 8×2 color popover will colorize on click.
+/// What an open 8×2 color popover will colorize on click.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColorTarget {
     HitsoundTracks { keys: Vec<String>, label: String, current: Option<String> },
@@ -235,7 +235,7 @@ pub fn toolbar_event_color_well(
     }
 }
 
-/// Reusable Cubase 8×2 swatch grid + `Reset to Default` action.
+/// Reusable 8×2 swatch grid + `Reset to Default` action.
 /// Returns `Some(Some(hex))` when a swatch is clicked, `Some(None)` on `Reset to Default`.
 pub fn inline_swatch_grid(
     ui: &mut egui::Ui,
@@ -294,7 +294,7 @@ pub fn inline_swatch_grid(
     picked
 }
 
-/// Renders the floating Cubase 8×2 color swatch popover when open and dispatches color mutations.
+/// Renders the floating 8×2 color swatch popover when open and dispatches color mutations.
 /// `drum_lanes`: the Drums view, whose drum lanes take their instrument's color ([`set_lanes_color`]).
 pub fn show_popover(
     ctx: &egui::Context,

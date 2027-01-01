@@ -1,4 +1,4 @@
-//! Compact Cubase-style Top Info Line above the timeline (`Time | Lane | Hit volume | Set | Sample`).
+//! Compact Top Info Line above the timeline (`Time | Lane | Hit volume | Set | Sample`).
 //!
 //! Renders a single 24 px strip whenever 1+ hits are selected in Hitsounds/Drums mode so mappers
 //! can read and tweak hit volume without opening or scrolling the Left Inspector. It is about the

@@ -95,13 +95,13 @@ Headless UI smoke tests (`egui_kittest`) run inside `cargo test` (`tests/apps/gu
 ## Developer guides
 
 - [Choose verification checks and confirm corpus coverage](testing/verification.md), [compare osu! results](testing/oracles.md) and [run a blind listening test](testing/listening-test.md).
-- [Write UI tests and capture screenshots](testing/ui.md), [compare mockups](MOCKUPS.md) and [look up DAW controls and colour conventions](research/daw-ui-presets.md).
+- [Write UI tests and capture screenshots](testing/ui.md) and [compare mockups](MOCKUPS.md).
 - [Connect the GUI Test Helper listener](../tools/test-helper/README.md) for chat, bug reports, local mockups and confirmed backlog requests.
 - [Build and debug the VST3 host](vst3-host.md) and [prepare and verify a release](release.md).
 
 ### Continuing a feature
 
-For work split across sessions, keep the approved scope, checkout, branch, base, starting Git status, design revision, finish criteria and checks in the ignored `.handoff/PLAN.md`. Point `.handoff/HANDOFF.md` there. Record approval, build results and outstanding manual checks separately. Review staged, unstaged and new files against the base with the [scope checklist](../.agents/agents/scope-reviewer.md) and the [format checklist](../.agents/agents/format-guardian.md) for map changes. Update the tracker and [feature coverage](FEATURE-COVERAGE.md) after verification.
+For work split across sessions, keep the approved scope, checkout, branch, base, starting Git status, design revision, finish criteria and checks in the ignored `.handoff/PLAN.md`. Point `.handoff/HANDOFF.md` there. Record approval, build results and outstanding manual checks separately. Review staged, unstaged and new files against the base. Map changes also need a check that untouched lines stay the same. Update the tracker and [feature coverage](FEATURE-COVERAGE.md) after verification.
 
 ### Research notes
 

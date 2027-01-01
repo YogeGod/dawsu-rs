@@ -1,4 +1,4 @@
-//! Cubase 3-Zone workspace shell (Beta Batch Wave 2, W2-Q1):
+//! 3-Zone workspace shell (Beta Batch Wave 2, W2-Q1):
 //! - Left edge: **Inspector** (`Selection`, `Lane`, `Map preview`, plus `Keysounds` in Keysounds mode).
 //! - Right edge: **Right Zone** with a top horizontal tab bar (`Media | History | Bookmarks | Difficulty`).
 //!

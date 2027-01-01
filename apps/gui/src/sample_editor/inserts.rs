@@ -1,4 +1,4 @@
-//! Left VST3 FX Inserts rack for the Sample Editor (Cubase-style vertical insert slots).
+//! Left VST3 FX Inserts rack for the Sample Editor (vertical insert slots).
 
 use dawsu_application::Application;
 use dawsu_application::sample_editor::{MAX_SAMPLE_EDITOR_VST3, SampleEditorSnapshot};

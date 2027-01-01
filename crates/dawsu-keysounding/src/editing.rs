@@ -254,7 +254,7 @@ pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64, min_length_
     cuts
 }
 
-/// Splits all notes listed in `indices` repeatedly at intervals of `step_ms` (Cubase `Split` + `Alt`).
+/// Splits all notes listed in `indices` repeatedly at intervals of `step_ms` (`Split` + `Alt`).
 pub fn split_notes_repeated(notes: &[KeysoundNote], indices: &[usize], step_ms: f64, next_split_group: u64, min_length_ms: f64) -> Vec<KeysoundNote> {
     if !step_ms.is_finite() {
         return notes.to_vec();

@@ -1,4 +1,4 @@
-//! Right-pane Cubase-style drum sound table (plain headers; MIDI columns optional)
+//! Right-pane drum sound table (plain headers; MIDI columns optional)
 //! for the Drum Map Setup modal (`apps/gui/src/drum_setup.rs`).
 
 use crate::drum_setup::{drum_setup_drag, drum_setup_keys, drum_setup_listen, drum_setup_slots};
@@ -174,7 +174,7 @@ fn confirm_auto_detect(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     });
 }
 
-/// The table's columns in cell order: header, width, hover text (the Cubase term), and whether it
+/// The table's columns in cell order: header, width, hover text (with the short name in brackets), and whether it
 /// is a MIDI column shown only with "Show MIDI columns". `sound_row` draws its cells in this order
 /// and skips the same MIDI ones.
 const COLUMNS: [(&str, f32, &str, bool); 12] = [

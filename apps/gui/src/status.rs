@@ -259,7 +259,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
     let busy = app.is_busy();
-    // Paint the Logic Pro for iPad deep status-bar surface + crisp 1 px top divider across the full panel width.
+    // Paint the deep status-bar surface + crisp 1 px top divider across the full panel width.
     let bar = ui.max_rect();
     let compact = bar.width() < 1080.;
     let tight = bar.width() < 740.;

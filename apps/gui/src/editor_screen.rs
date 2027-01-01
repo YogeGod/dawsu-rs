@@ -74,7 +74,7 @@ impl Native {
         crate::problems::card::show(ui, &mut self.app);
         crate::perf_probe::probe_end!(status_probe);
         crate::perf_probe::probe!(zones_probe = "editor.zones");
-        // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
+        // 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
         self.inspector.selected_slider_bodies = self.view.slider_lanes.selected_bodies_vec(&self.app);
         let mixer_visible = self.mixer.open && self.app.preferences().show_controller;
         let zone_outcome = workspace_zones::show(

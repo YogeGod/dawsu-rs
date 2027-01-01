@@ -83,7 +83,7 @@ impl Frame<'_, '_> {
             song_splitter_active,
             actions,
         );
-        // The waveform: Cubase-style min/max/RMS in drum colors, shifted by the audio offset.
+        // The waveform: min/max/RMS in drum colors, shifted by the audio offset.
         let (x_span, show) = ((time_left, width), view.show_waveform);
         let view_span = (view.start_ms, view.ms_per_px, song.duration_ms);
         // Reserve the tick strip even on hover so the waveform does not move.
@@ -172,7 +172,7 @@ impl Frame<'_, '_> {
         {
             rows_painter.set(hover_shape, tint);
         }
-        // The Cubase-style corner sliders (P2-02 S3): time zoom beside the overview, lane height on the
+        // The corner sliders (P2-02 S3): time zoom beside the overview, lane height on the
         // lanes' right edge. The time zoom keeps the playhead where it is when it is on screen.
         let strip = Rect::from_min_max(Pos2::new(overview.right(), overview.top()), rect.max);
         let steps = std::mem::take(&mut view.zoom_steps);

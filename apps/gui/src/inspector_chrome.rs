@@ -56,7 +56,7 @@ pub(crate) fn roomy(ui: &egui::Ui) -> bool {
     ui.ctx().content_rect().height() >= 920.
 }
 
-/// Renders a high-contrast full-width Cubase Inspector section bar + optional bordered body card.
+/// Renders a high-contrast full-width Inspector section bar + optional bordered body card.
 ///
 /// Open state is keyed strictly on `("inspector-section", spec.id)` so dynamic titles like
 /// `"Selection · 1 hit"` -> `"Selection · 92 hits"` preserve user collapse state without leaking

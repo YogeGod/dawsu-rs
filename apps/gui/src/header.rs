@@ -14,7 +14,7 @@ pub fn brand(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
 
 fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     let p = crate::theme::palette();
-    // Paint the Logic Pro for iPad jet-black top bar surface + crisp 1 px bottom separator across
+    // Paint the jet-black top bar surface + crisp 1 px bottom separator across
     // the full panel width before any header widgets draw.
     let bar = ui.max_rect();
     let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 16.0, bar.top()), egui::pos2(bar.right() + 16.0, bar.bottom()));

@@ -1,4 +1,4 @@
-//! Cubase Info Line number entry for several selected hits (P2-04 S3): Enter applies the change
+//! Info Line number entry for several selected hits (P2-04 S3): Enter applies the change
 //! from the shown value to every selected hit (differences kept), Ctrl/Cmd+Enter sets them all to
 //! the typed value. The shown value is the earliest selected hit's.
 

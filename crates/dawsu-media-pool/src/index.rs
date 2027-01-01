@@ -1,5 +1,5 @@
 //! Background NTFS-safe audio metadata indexing, canonical root containment, and persistent
-//! cache for the Cubase-style Media/Pool browser.
+//! cache for the Media/Pool browser.
 
 pub use dawsu_audio::{AudioCodec, AudioFileMetadata};
 use serde::{Deserialize, Serialize};

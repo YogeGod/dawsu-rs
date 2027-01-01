@@ -1,4 +1,4 @@
-//! Floating non-modal Sample Editor window: Cubase-style VST3 Inserts rack,
+//! Floating non-modal Sample Editor window: VST3 Inserts rack,
 //! Channel Strip, Interactive 4-Band Parametric EQ, Fades & Trim, Layer B, and bottom Waveform analyser.
 
 mod channel_strip;

@@ -62,7 +62,7 @@ pub fn column(bins: &[WaveBin], height: f32) -> Option<Column> {
     })
 }
 
-/// The drum colors of the Song row waveform (R-SONG-WAVE-CUBASE): low band (20-100 Hz) is the
+/// The drum colors of the Song row waveform (R-SONG-WAVE): low band (20-100 Hz) is the
 /// kick, mid band (100-2000 Hz) the snare, high band (2-12 kHz) the hi-hats. They are the sample
 /// browser's role colors (`role_color`), so one drum has one color on every screen.
 pub fn drum_colors() -> [Color32; 3] {

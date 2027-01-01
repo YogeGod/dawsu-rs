@@ -224,7 +224,7 @@ pub struct Native {
     prompt_cache: prompts::PromptCache,
     /// Right-click quick tool picker position when open (`picker_requested`).
     tool_picker: Option<egui::Pos2>,
-    /// Floating Cubase 8x2 Track/Event color swatch popover.
+    /// Floating 8x2 Track/Event color swatch popover.
     color_popover: color_popover::ColorPopoverState,
     /// Floating Song-bar slider body/whistle/tick popover.
     slider_popover: slider_popover::SliderPopoverState,

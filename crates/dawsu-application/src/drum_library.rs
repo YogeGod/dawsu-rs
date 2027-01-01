@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 const MAX_LIBRARY_MAPS: usize = 64;
 const BUILTIN_PREFIX: &str = "builtin:";
 
-/// One entry in the Cubase 2-pane Drum Map Setup left sidebar.
+/// One entry in the 2-pane Drum Map Setup left sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DrumMapListItem {

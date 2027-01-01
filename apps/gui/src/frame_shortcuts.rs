@@ -155,7 +155,7 @@ impl Native {
     }
 
     fn keysound_shortcuts(&mut self, ctx: &egui::Context, browser_keys: bool) {
-        // Plain 1-4 in Keysounds map to Cubase Key Editor tools: 1 Select, 2 Scissor, 3 Draw (Pencil), 4 Erase.
+        // Plain 1-4 in Keysounds map to Key Editor tools: 1 Select, 2 Scissor, 3 Draw (Pencil), 4 Erase.
         let now = ctx.input(|i| i.time) * 1000.0;
         let tool_keys =
             [('1', tools::KeysoundTool::Select), ('2', tools::KeysoundTool::Split), ('3', tools::KeysoundTool::Draw), ('4', tools::KeysoundTool::Erase)];
