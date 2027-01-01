@@ -39,7 +39,7 @@ pub fn format_pitch_short(note: Option<u8>) -> String {
     }
 }
 
-/// Parses a MIDI note from either an integer (`"0"`..`"127"`) or pitch name
+/// Parses a MIDI note from either an integer (`"0"`..`"127"`) or a pitch name
 /// (`"C1"` = 36, `"F#1"` = 42, `"Db1"` = 37, `"C-2"` = 0, `"G8"` = 127).
 pub fn parse_midi_note_input(text: &str) -> Option<u8> {
     let trimmed = text.trim();

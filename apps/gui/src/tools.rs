@@ -555,7 +555,7 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
     });
 }
 
-/// Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
+/// The volume of new hits (`Insert Vol`) toolbar control: compact `5..=100%`
 /// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
 /// Defaults to `Match hit (auto)` when opening a difficulty so drawing additions onto existing
 /// circles/sliders inherits their green-line volume instead of triggering `VolumesDiffer` WAV mixes.

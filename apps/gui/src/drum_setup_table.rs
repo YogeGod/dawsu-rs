@@ -174,7 +174,7 @@ fn confirm_auto_detect(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     });
 }
 
-/// The table's columns in cell order: header, width, hover text (the short term), and whether it
+/// The table's columns in cell order: header, width, hover text (with the short name in brackets), and whether it
 /// is a MIDI column shown only with "Show MIDI columns". `sound_row` draws its cells in this order
 /// and skips the same MIDI ones.
 const COLUMNS: [(&str, f32, &str, bool); 12] = [

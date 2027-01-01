@@ -39,7 +39,7 @@ impl HandleSlot {
     }
 }
 
-/// The 8 vertical Controller Display transform modes (excluding horizontal Stretch).
+/// The 8 vertical transform modes (excluding horizontal Stretch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransformMode {
     /// Handle 1 (TL): right endpoint fixed, left moves by `delta_v`.
