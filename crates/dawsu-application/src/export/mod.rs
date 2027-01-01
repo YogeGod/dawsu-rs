@@ -1,6 +1,7 @@
 //! The Export window's preview, kept apart from main's job, error, problem list and review.
 
 mod actions;
+pub(crate) mod behind;
 mod check;
 mod cycle;
 mod hitsound_only;

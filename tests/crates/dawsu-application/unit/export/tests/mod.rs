@@ -36,6 +36,7 @@ fn opened(source: &std::path::Path) -> Application {
     app
 }
 
+mod behind_tests;
 mod choke_tests;
 mod cycle_tests;
 mod hitsound_only_tests;

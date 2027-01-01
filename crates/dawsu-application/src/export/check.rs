@@ -105,6 +105,8 @@ impl Check {
             plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.unknown = hits);
         }
         plan.skipped.extend(own.skipped);
+        let from = super::behind::MadeFrom::of(&source.file, &source.hits);
+        plan.own.iter_mut().for_each(|own| own.from = Some(from.clone()));
         cycle::remember(&mut plan, own.outside);
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {

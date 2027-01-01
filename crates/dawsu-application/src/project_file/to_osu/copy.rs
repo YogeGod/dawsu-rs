@@ -31,7 +31,7 @@ pub(super) struct Copied {
 }
 
 /// The timed sounds of `file`, each as one text that is the same after it was written and read.
-pub(super) fn timed(file: &OsuFile) -> BTreeSet<String> {
+pub(crate) fn timed(file: &OsuFile) -> BTreeSet<String> {
     file.storyboard_samples().iter().map(timed_key).collect()
 }
 

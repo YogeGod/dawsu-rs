@@ -324,6 +324,8 @@ pub(crate) struct SaveExportState {
     pub(crate) on_save: Option<export::OnSave>,
     /// The Save that follows an Export, until its message.
     pub(crate) then: Option<export::Then>,
+    /// Where the hits in the other difficulties came from.
+    pub(crate) records: export::behind::Records,
     pub(crate) saves: SaveEvents,
     pub(crate) pending_save_review: Option<PendingSave>,
     pub(crate) output_problems: Vec<OutputProblem>,

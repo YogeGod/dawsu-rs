@@ -492,7 +492,15 @@ pub(super) fn copy_after(
                 // One time for each object, also for a slider that lost sounds on both ends.
                 let mut objects = BTreeSet::new();
                 let gave_way = target.gave_way.iter().filter(|new| new.lost && objects.insert(new.object())).map(|new| new.time).collect();
-                plan.own.push(OwnHits { path: path.clone(), kept: target.kept_changes, unknown: 0, gave_way, changes: target.own_changes, skip_record: false });
+                plan.own.push(OwnHits {
+                    path: path.clone(),
+                    kept: target.kept_changes,
+                    unknown: 0,
+                    gave_way,
+                    changes: target.own_changes,
+                    skip_record: false,
+                    from: None,
+                });
                 plan.details.push(format!("{}: {} matched, {} unmatched source moments", display_file_name(&path), target.matched, target.dropped.len()));
                 for collision in &target.collisions {
                     let displaced = collision.displaced_source_times.iter().map(|time| format!("{} ms", time.ms())).collect::<Vec<_>>().join(", ");

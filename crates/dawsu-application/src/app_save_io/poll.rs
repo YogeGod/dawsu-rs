@@ -67,6 +67,7 @@ impl Application {
         self.poll_keysound_live_assets();
         // Before main's job: its arms can return early.
         self.poll_export();
+        self.poll_export_records();
         self.poll_export_on_save();
         self.poll_cut_off();
         match try_take_channel(&mut self.jobs.song_job) {

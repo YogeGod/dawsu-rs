@@ -13,6 +13,14 @@ fn a_record_reads_back_for_its_own_map_and_a_damaged_or_newer_one_counts_as_none
     assert_eq!(file.to_bytes(), WRITTEN);
     assert_eq!(changes, own());
     assert_eq!(checked(&record).unwrap(), record);
+    // A project file takes it along with where the hits came from.
+    let hits = match dawsu_hitsounding::decompile(&file, &[], &|| false, &mut |_, _| {}) {
+        dawsu_hitsounding::Decompiled::Done(hits) => hits,
+        other => panic!("{other:?}"),
+    };
+    let known = encode_from(WRITTEN, &own(), Some(MadeFrom::of(&file, &hits))).unwrap();
+    assert_ne!(known, record);
+    assert_eq!(checked(&known).unwrap(), known);
 
     for at in [record.len() - 5, 12] {
         let mut damaged = record.clone();
