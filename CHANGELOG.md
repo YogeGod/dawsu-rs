@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- **Export saves the open difficulty too.** One click writes the difficulties you chose and then saves the one you have open, with its keysounds. In a project it saves the project file. If the Save does not go through, the export stays, and the message says why and offers to save again.
+- **No false differences after an export.** The Overview no longer counts a clap as different because Export put a silent hitnormal under it.
+- **A [Hitsounds] difficulty no longer holds up Export.** When **New hitsound difficulty** may not replace it, its row says why, and the other difficulties are exported.
 - **Unsaved work comes back when you open the map.** After a crash, dawsu! now asks **Continue your unsaved work?** when you open the difficulty, however you open it. Choose **Continue** to get your hits and keysounds back, or **Drop it** to open the map as it was last saved. Work that you continue and then discard is not offered again. Before, only a small button on the start screen offered them.
 - **A hitsound-only export stays together.** **Choose folder…** now makes a folder of its own inside the one you pick, such as osu!'s Songs folder. Before, the difficulty, the song and the samples landed loose in it, and osu! left the samples behind.
 - **Snap by half a bar or a whole bar.** Choose **½ Bar** or **Whole Bar** for steps of two or four beats. You can also reach them with the snap wheel or arrow keys.

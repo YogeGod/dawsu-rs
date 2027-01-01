@@ -309,7 +309,7 @@ impl Export {
         self.stop_listening(app);
         let started = match self.osz_target.take().filter(|_| self.osz()) {
             Some(target) => app.run_export_osz(preview, target),
-            None => app.run_export(preview),
+            None => app.run_export_and_save(preview),
         };
         match started {
             Ok(id) => (self.writing, self.error) = (Some(id), None),
@@ -582,7 +582,7 @@ fn body(ui: &mut egui::Ui, app: &Application, export: &mut Export, targets: &[Pa
     }
 }
 
-/// Which part of the song, where Export saves, what it does not save and the first warning, right
+/// Which part of the song, where Export saves, what it also saves and the first warning, right
 /// above the button. Answers with a click on the part of the song.
 fn stays_in_view(ui: &mut egui::Ui, app: &Application, export: &mut Export, warnings: &[written::Warning], has_fold: bool) -> Option<bool> {
     let cycle = section::draw(ui, export.choices.cycle, section::markers(app));

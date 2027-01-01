@@ -396,6 +396,26 @@ fn an_export_that_left_a_hit_out_says_so() {
     shows(&harness, &["no hits land here, the nearest object is 250 ms away"]);
 }
 
+/// A [Hitsounds] that has to stay says so in the row, and the others are exported.
+#[test]
+fn the_new_hitsound_difficulty_stays_off_with_its_reason_when_one_exists() {
+    let scratch = Scratch::new("kittest-export-hitsounds-stays");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let (own, before) = (fs::read(&source).unwrap(), fs::read(&target).unwrap());
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source.clone());
+    open_export(&mut harness);
+    harness.get_by_label("Include New hitsound difficulty").click();
+    harness.run_steps(3);
+    ready(&mut harness, ONE);
+    shows(&harness, &["✓ all 4 hits", "[Hitsounds] was not made from this difficulty, so it stays"]);
+    assert!(harness.get_by_label("Include New hitsound difficulty").accesskit_node().is_disabled());
+    export(&mut harness, ONE);
+    settle(&mut harness);
+    assert_ne!(fs::read(&target).unwrap(), before);
+    assert_eq!(fs::read(&source).unwrap(), own);
+}
+
 /// The new hitsound difficulty is no file yet. It can be heard, and its row has its slider option.
 #[test]
 fn the_new_hitsound_difficulty_is_a_row_like_the_others() {

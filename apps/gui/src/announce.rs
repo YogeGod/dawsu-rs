@@ -51,10 +51,11 @@ impl Seen {
             if after.lazer {
                 return Some(("Saved to osu!lazer", format!("{summary} Click Finish in osu!lazer to apply your changes.")));
             }
+            let title = if summary.starts_with("Exported to ") { "Exported" } else { "Saved" };
             if after.remind_reload {
-                return Some(("Saved", format!("{summary} Check for unsaved work in osu! before reloading with Ctrl+L.")));
+                return Some((title, format!("{summary} Check for unsaved work in osu! before reloading with Ctrl+L.")));
             }
-            return Some(("Saved", summary.clone()));
+            return Some((title, summary.clone()));
         }
         if before.status == after.status && before.output_save_revision == after.output_save_revision {
             return None;
@@ -102,7 +103,9 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
     // An .osz is named after the song, so only what comes after its size counts.
     let notes = if title == "Exported .osz" { body.rsplit_once("Bancho limit").map_or("", |(_, notes)| notes) } else { body };
-    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "Open Export once", "no Level curves"].iter().any(|part| notes.contains(part));
+    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "Open Export once", "no Level curves", "] is not saved: "]
+        .iter()
+        .any(|part| notes.contains(part));
     if title == "Exported .osz" && notes.contains("over limit") || title != "Saved" && left_out { "warning" } else { "success" }
 }
 

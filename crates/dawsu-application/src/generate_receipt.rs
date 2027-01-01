@@ -1,4 +1,5 @@
 use crate::output::WritePlan;
+use crate::refusals::{CHANGED_SINCE, GenerateRefusal, NOT_MADE_HERE};
 use dawsu_foundation::{
     digest::sha256_hex,
     safe_write::{self, BackupPolicy, WriteOutcome},
@@ -34,19 +35,21 @@ pub(super) fn output_path(root: &Path, source: &Path) -> Option<PathBuf> {
     Some(source.parent()?.join(receipt.file_name))
 }
 
-pub(super) fn previous(receipt_path: Option<&Path>, target: &Path) -> Result<Option<Previous>, String> {
+pub(super) fn previous(receipt_path: Option<&Path>, target: &Path) -> Result<Option<Previous>, GenerateRefusal> {
     let metadata = match fs::symlink_metadata(target) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("Reading the Generate target: {error}")),
+        Err(error) => return Err(format!("Reading the Generate target: {error}").into()),
     };
-    let source_changed = || "The output changed since Generate. The existing difficulty was kept.".to_string();
+    let source_changed =
+        || GenerateRefusal::Stays { row: CHANGED_SINCE, message: "The output changed since Generate. The existing difficulty was kept.".into() };
     if !metadata.file_type().is_file() {
         return Err(source_changed());
     }
     let receipt = receipt_path.map(read).transpose()?.flatten();
     let Some(receipt) = receipt.filter(|receipt| target.file_name().is_some_and(|name| name == receipt.file_name.as_str())) else {
-        return Err("A difficulty already has the Generate output name. Only an earlier output tracked by this editor can be replaced.".into());
+        let message = "A difficulty already has the Generate output name. Only an earlier output tracked by this editor can be replaced.".into();
+        return Err(GenerateRefusal::Stays { row: NOT_MADE_HERE, message });
     };
     let bytes = fs::read(target).map_err(|error| format!("Reading the Generate target: {error}"))?;
     if sha256_hex(&bytes) != receipt.sha256 {

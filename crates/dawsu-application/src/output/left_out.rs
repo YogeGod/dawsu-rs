@@ -20,6 +20,8 @@ pub struct SkippedTarget {
     pub reason: String,
     /// It has hitsounds and no Export into it is known, so the mapper has to choose first.
     pub unknown: bool,
+    /// It is the new hitsound difficulty, and `path` is the file it would be.
+    pub new_difficulty: bool,
 }
 
 /// One difficulty's hits, counted one way everywhere: source moments that have a sound, so a kick

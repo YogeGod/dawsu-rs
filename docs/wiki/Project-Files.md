@@ -20,7 +20,7 @@ Open a project with **File → Open map…**, from **Recent** on the start scree
 | In a project | What happens |
 | :--- | :--- |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Saves everything into the `.dawsuhs` file. The map in osu! does not change. |
-| **Export…** | Copies the hitsounds to the other difficulties inside the project. Save the project afterwards. The map in osu! does not change. |
+| **Export…** | Copies the hitsounds to the other difficulties inside the project, and then saves the project. The map in osu! does not change. |
 | **File → Export to osu!…** | Writes to the map in osu! (see below). |
 | **File → Import → Open keysound project…** | Copies the tracks of a `.dawsuks` file into the open difficulty. They are saved in the project; the `.dawsuks` file does not change. |
 | Lanes, colors, faders, effects, kit, Shared Base, volume curves, new sample folders | Count as unsaved work, just like hits. |

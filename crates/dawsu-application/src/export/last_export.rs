@@ -181,7 +181,7 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
                 let (all, _) = in_range(OwnChanges::all_hitsounds(&now, folder_files, cancel));
                 if !all.is_empty() && options.own.skip_unknown {
                     let reason = "It has hitsounds of its own.".into();
-                    own.skipped.push(SkippedTarget { name: difficulty_label(&now, &path), path, reason, unknown: true });
+                    own.skipped.push(SkippedTarget { name: difficulty_label(&now, &path), path, reason, unknown: true, new_difficulty: false });
                     continue;
                 }
                 if !all.is_empty() {

@@ -1,5 +1,5 @@
 //! The open difficulty after an Export into its mapset. Export writes the other difficulties from the
-//! edits on screen, and the open one keeps its unsaved edits until the mapper saves it.
+//! edits on screen. When the Save after it (`then`) did not go through, its message offers that again.
 
 use crate::Application;
 use std::path::PathBuf;
@@ -40,11 +40,15 @@ impl Application {
         })
     }
 
+    pub(super) fn is_same_open(&self, from: &ExportedFrom) -> bool {
+        self.sound_set_prompt_open() == from.open && self.document().is_some_and(|document| document.path == from.source)
+    }
+
     /// The open difficulty, while it still is what the last good Export into its mapset was made from
-    /// and is not saved. A later edit, Save, open or Export ends it.
+    /// and is not saved. Nothing while the Save after the Export still goes on. A later edit, Save, open or Export ends it.
     pub fn unsaved_after_export(&self) -> Option<UnsavedSource> {
         let landed = self.save_export.export.landed.as_ref()?;
-        if !self.has_dirty_beatmap() || self.exported_from(landed.write_id).as_ref() != Some(landed) {
+        if self.save_export.then.is_some() || !self.has_dirty_beatmap() || self.exported_from(landed.write_id).as_ref() != Some(landed) {
             return None;
         }
         Some(UnsavedSource {

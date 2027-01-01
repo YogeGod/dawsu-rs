@@ -1,5 +1,6 @@
 use super::{left_out_problem, project_hits};
 use crate::document::{PrepareSaveInput, prepare_save};
+use crate::save_job::ThenExport;
 use crate::{Application, JobResult, OpenSource, OutputProblem, PendingSave, generate_receipt, keysound_session, output, project, roll_back};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,12 +48,13 @@ impl Application {
         {
             self.shell.status = self.save_ended(review.then_export, "Save cancelled.");
         }
+        self.settle_then();
         self.bump_view_revision();
     }
 
     pub fn review_save(&mut self) {
         let backups = self.default_save_backups_dir();
-        self.begin_save(backups, true, true);
+        self.begin_save(backups, true, ThenExport { by_hand: true, ..Default::default() });
     }
 
     pub fn save_review_files(&self) -> Option<Vec<(&'static str, &Path)>> {
@@ -93,6 +95,7 @@ impl Application {
         self.save_export.save_problem_review = false;
         if !apply {
             self.shell.status = self.save_ended(review.then_export, "Save review cancelled.");
+            self.settle_then();
             self.bump_view_revision();
             return;
         }
@@ -113,6 +116,7 @@ impl Application {
         ];
         if let Some((_, reason)) = refused.into_iter().find(|(refused, _)| *refused) {
             self.shell.error = Some(self.save_ended(review.then_export, reason));
+            self.settle_then();
             self.bump_view_revision();
             return;
         }
@@ -120,7 +124,7 @@ impl Application {
         if let Some(doc) = &mut self.doc_session.document {
             doc.unsaved_lanes.save_starts();
         }
-        review.then_export = crate::save_job::ThenExport { by_hand: true, dropped: self.drop_export_on_save().or(review.then_export.dropped) };
+        review.then_export = ThenExport { by_hand: true, dropped: self.drop_export_on_save().or(review.then_export.dropped), ..review.then_export };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;
@@ -141,7 +145,7 @@ impl Application {
     /// Live Sync's own Save after an edit. It never exports.
     pub(crate) fn save_for_live_sync(&mut self) {
         let backups = self.default_save_backups_dir();
-        self.begin_save(backups, false, false);
+        self.begin_save(backups, false, ThenExport::default());
     }
 
     fn default_save_backups_dir(&self) -> PathBuf {
@@ -155,21 +159,27 @@ impl Application {
     }
 
     pub(crate) fn save_with_backups(&mut self, backups: PathBuf) {
-        self.begin_save(backups, false, true);
+        self.begin_save(backups, false, ThenExport { by_hand: true, ..Default::default() });
     }
 
-    fn begin_save(&mut self, backups: PathBuf, review: bool, by_hand: bool) {
+    /// The Save after an Export, which is by hand as well: the mapper clicked Export.
+    pub(crate) fn save_exported(&mut self) {
+        let backups = self.default_save_backups_dir();
+        self.begin_save(backups, false, ThenExport { by_hand: true, after_export: true, dropped: None });
+    }
+
+    fn begin_save(&mut self, backups: PathBuf, review: bool, then_export: ThenExport) {
         if self.is_busy() {
             return;
         }
         self.record_shared_base_overrides_if_needed();
-        let done = self.start_save(backups, review, by_hand);
+        let done = self.start_save(backups, review, then_export);
         self.project_save_started(done);
     }
 
     /// Starts the Save job, or refuses. True when there was only a keysound project to save, and
     /// that is done.
-    fn start_save(&mut self, backups: PathBuf, review: bool, by_hand: bool) -> bool {
+    fn start_save(&mut self, backups: PathBuf, review: bool, then_export: ThenExport) -> bool {
         if self.is_stroke_open() {
             self.shell.error = Some("Finish or cancel the current drag before saving.".into());
             self.bump_view_revision();
@@ -254,7 +264,7 @@ impl Application {
         // A question about the Save before this one goes, and what that one knew comes along.
         let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
         let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
-        let then_export = crate::save_job::ThenExport { by_hand, dropped };
+        let then_export = ThenExport { dropped, ..then_export };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;

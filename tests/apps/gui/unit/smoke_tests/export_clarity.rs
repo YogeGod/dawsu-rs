@@ -25,13 +25,19 @@ fn edit(h: &mut Harness<'_, Native>, volume: i32) {
     h.run_steps(2);
 }
 
+/// After an Export whose own Save was refused, because the file changed on disk for a moment.
 fn exported(scratch: &Scratch, size: egui::Vec2) -> (Harness<'static, Native>, PathBuf, PathBuf) {
     let (source, target) = copy_synthetic_multi_diff(scratch);
     let mut h = build_harness_with_size(scratch, size);
     open_copied_map(&mut h, source.clone());
     edit(&mut h, 40);
     open_export(&mut h);
-    export(&mut h, ONE);
+    let saved = fs::read(&source).unwrap();
+    h.get_by_label(ONE).click();
+    super::step_until(&mut h, std::time::Duration::from_secs(10), |n| !n.export.open);
+    fs::write(&source, [saved.as_slice(), b"\n"].concat()).unwrap();
+    super::step_until(&mut h, std::time::Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
+    fs::write(&source, saved).unwrap();
     settle_jobs(&mut h, "the export and its clean-up");
     h.run_steps(3);
     (h, source, target)
@@ -89,7 +95,7 @@ fn after_an_export_the_message_names_the_unsaved_difficulty_and_saves_it() {
         let scratch = Scratch::new("export-clarity-save");
         let (mut h, source, target) = exported(&scratch, size);
         let written = fs::read(&target).unwrap();
-        assert!(h.state().app.has_dirty_beatmap(), "Export never saves the difficulty itself");
+        assert!(h.state().app.has_dirty_beatmap(), "the Save after the Export did not go through");
         assert_eq!((count(&h, &source), count(&h, &target)), (0, 1));
         assert!(h.query_by_label(UNSAVED).is_some(), "the message says what is not saved");
         assert!(h.query_by_label_contains("Save also exports").is_none());
@@ -116,6 +122,25 @@ fn after_an_export_the_message_names_the_unsaved_difficulty_and_saves_it() {
         assert_eq!(fs::read(&target).unwrap(), written);
         assert!(h.query_by_label(UNSAVED).is_none() && h.query_by_label(SAVE).is_none(), "nothing is left to save");
     }
+}
+
+#[test]
+fn one_click_on_export_saves_the_open_difficulty_too() {
+    let scratch = Scratch::new("export-clarity-one-click");
+    let (source, target) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1280.0, 720.0));
+    open_copied_map(&mut h, source.clone());
+    edit(&mut h, 40);
+    open_export(&mut h);
+    assert!(h.query_by_label("[Hitsounds] has unsaved edits. Export uses them, and saves [Hitsounds] too.").is_some());
+    export(&mut h, ONE);
+    super::step_until(&mut h, std::time::Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
+    settle_jobs(&mut h, "the export and the Save");
+    h.run_steps(3);
+    assert_eq!((h.state().app.error(), h.state().app.is_dirty()), (None, false));
+    assert_eq!((count(&h, &source), count(&h, &target)), (1, 1));
+    assert_eq!(h.query_all_by_label_contains("Exported to 1 difficulty. Saved [Hitsounds].").count(), 1, "one message: {}", h.state().app.status());
+    assert!(h.query_by_label(UNSAVED).is_none() && h.query_by_label("Saved").is_none(), "nothing is left to save");
 }
 
 /// The message can be right under the pointer that clicked Export. The keys still go to the timeline.

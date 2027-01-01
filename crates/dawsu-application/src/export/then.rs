@@ -1,0 +1,107 @@
+//! After an Export into the mapset the open difficulty is saved by itself, as Ctrl+S does, and one
+//! message tells about both. The Export window starts this and can close meanwhile. In a project the
+//! Save ends with the project file.
+
+use super::unsaved_source::ExportedFrom;
+use crate::Application;
+
+/// One run, moved on by [`Application::poll_then`] until its message.
+pub(crate) struct Then {
+    from: ExportedFrom,
+    step: Step,
+}
+
+enum Step {
+    Writing,
+    /// The write is good, and this is its message. The Save waits for the clean-up after it.
+    Written(String),
+    /// The Save runs, or its summary waits for the mapper.
+    Saving(String),
+}
+
+impl Application {
+    /// Writes the preview with this id, and then saves the open difficulty. A hitsound-only folder
+    /// leaves the mapset alone, so nothing follows it.
+    pub fn run_export_and_save(&mut self, preview_id: u64) -> Result<u64, String> {
+        let write = self.run_export(preview_id)?;
+        self.save_export.then = self.save_export.export.direct_from.clone().map(|from| Then { from, step: Step::Writing });
+        Ok(write)
+    }
+
+    /// An Export into the mapset runs, or the Save after it. False while the Save summary waits.
+    pub fn saves_after_export(&self) -> bool {
+        self.save_export.then.is_some() && !self.save_review_pending()
+    }
+
+    /// The write is good. Its message waits for the Save, when there is something to save.
+    pub(crate) fn exported(&mut self, message: String) {
+        let saves = self.is_dirty() && self.save_export.then.as_ref().is_some_and(|then| self.is_exported(&then.from));
+        match &mut self.save_export.then {
+            Some(then) if saves => {
+                then.step = Step::Written(message);
+                self.shell.status = format!("Saving [{}]…", self.version_name());
+            }
+            _ => {
+                self.save_export.then = None;
+                self.record_output_save(message);
+            }
+        }
+    }
+
+    pub(crate) fn poll_then(&mut self) {
+        let Some(Then { from, step: Step::Written(message) }) = &self.save_export.then else { return self.settle_then() };
+        if self.is_busy() || self.exports_after_save() || self.is_stroke_open() || self.has_pending_open() {
+            return;
+        }
+        let (message, goes_on) = (message.clone(), self.is_exported(from));
+        if let Some(then) = &mut self.save_export.then {
+            then.step = Step::Saving(message);
+        }
+        if goes_on {
+            // An older error is not about this Save.
+            let older = self.shell.error.take();
+            self.save_exported();
+            self.settle_then();
+            self.shell.error = self.shell.error.take().or(older);
+        } else {
+            self.settle_then();
+        }
+    }
+
+    /// The Save went through: the whole message, from what the Save itself says.
+    pub(crate) fn told_after_export(&mut self, saved: String) -> String {
+        match self.save_export.then.take() {
+            Some(Then { step: Step::Written(message) | Step::Saving(message), .. }) => format!("{message} {saved}"),
+            _ => saved,
+        }
+    }
+
+    /// Ends a run whose Save is over without a message of its own: there were only keysounds, or it
+    /// did not go through. The Export stays, and its message can offer the Save again.
+    pub(crate) fn settle_then(&mut self) {
+        if self.jobs.busy || self.save_review_pending() || self.doc_session.project_save.is_some() {
+            return;
+        }
+        let Some(Then { from, step: Step::Saving(message) }) = &self.save_export.then else { return };
+        let (message, name) = (message.clone(), self.version_name());
+        let (unwritten, same_map) = (self.is_exported(from), self.is_same_open(from));
+        self.save_export.then = None;
+        let text = match self.shell.error.take() {
+            None if same_map && !self.is_dirty() => format!("{message} Saved [{name}]."),
+            Some(error) if unwritten && self.is_dirty() => format!("{message} [{name}] is not saved: {error}"),
+            // The difficulty is written, and something after it went wrong.
+            Some(error) => {
+                self.shell.error = Some(format!("{message}\n{error}"));
+                message
+            }
+            None if unwritten => format!("{message} [{name}] is not saved: you cancelled the Save."),
+            None if same_map => format!("{message} [{name}] is not saved: it changed after the export."),
+            None => message,
+        };
+        self.record_output_save(text);
+    }
+
+    fn is_exported(&self, from: &ExportedFrom) -> bool {
+        self.exported_from(from.write_id).as_ref() == Some(from)
+    }
+}

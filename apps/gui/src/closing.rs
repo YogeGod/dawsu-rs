@@ -10,10 +10,10 @@ pub struct Closing {
     pub(crate) asking: bool,
     /// The close was answered: let the window go.
     pub(crate) allowed: bool,
-    /// User chose "Save" in the quit prompt, or closed right after a Save that also exports; finish
+    /// User chose "Save" in the quit prompt, or closed right after an Export or a Save that also exports; finish
     /// closing once that succeeds.
     pub(crate) pending_close_after_save: bool,
-    /// That close waits for the export after a Save. Edits made since get the question.
+    /// That close waits for the export after a Save, or the Save after an export. Edits made since get the question.
     waits_for_export: bool,
     /// Why the last look for unsaved work could not save the volume curves. The question says it.
     curves_not_saved: Option<String>,
@@ -85,7 +85,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     }
     if ctx.input(|i| i.viewport().close_requested()) && !state.allowed {
         // A bounce still writes files: `is_busy` does not count it.
-        if app.exports_after_save() || app.is_saving_project() {
+        if app.exports_after_save() || app.saves_after_export() || app.is_saving_project() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             state.pending_close_after_save = true;
             state.waits_for_export = true;

@@ -44,6 +44,51 @@ pub(crate) fn generate(outcome: &GenerateOutcome) -> String {
     }
 }
 
+/// Why Generate writes nothing.
+pub(crate) enum GenerateRefusal {
+    /// The [Hitsounds] that is there stays. `row` is what Export says beside the new difficulty.
+    Stays {
+        row: &'static str,
+        message: String,
+    },
+    Failed(String),
+}
+
+pub(crate) const NOT_MADE_HERE: &str = "[Hitsounds] was not made from this difficulty, so it stays";
+pub(crate) const CHANGED_SINCE: &str = "[Hitsounds] was changed since dawsu! made it, so it stays";
+const NAME_TAKEN: &str = "another file is called [Hitsounds] already, so it stays";
+
+impl GenerateRefusal {
+    pub(crate) fn of(outcome: &GenerateOutcome) -> Self {
+        let message = generate(outcome);
+        match outcome {
+            GenerateOutcome::NameTaken => Self::Stays { row: NOT_MADE_HERE, message },
+            GenerateOutcome::VersionTaken => Self::Stays { row: NAME_TAKEN, message },
+            _ => Self::Failed(message),
+        }
+    }
+}
+
+impl From<String> for GenerateRefusal {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<&str> for GenerateRefusal {
+    fn from(error: &str) -> Self {
+        Self::Failed(error.into())
+    }
+}
+
+impl From<GenerateRefusal> for String {
+    fn from(refusal: GenerateRefusal) -> Self {
+        match refusal {
+            GenerateRefusal::Stays { message, .. } | GenerateRefusal::Failed(message) => message,
+        }
+    }
+}
+
 pub(crate) fn copy(outcome: &CopyOutcome) -> String {
     match outcome {
         CopyOutcome::Targets(_) => unreachable!("planned Copy targets are not a refusal"),

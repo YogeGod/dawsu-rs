@@ -9,6 +9,7 @@ mod on_save;
 mod osz;
 pub(crate) mod published;
 mod slot;
+mod then;
 pub(crate) mod transaction;
 mod unsaved_source;
 pub(crate) mod volume_curves;
@@ -19,6 +20,7 @@ pub use dawsu_export::{ExportChoices, ExportOptions, ExportWriteMode, OwnChoices
 pub(crate) use on_save::{OnSave, SavedMap};
 pub use slot::{ExportPreview, ExportStatus};
 pub(crate) use slot::{PendingManifestCommit, Slot};
+pub(crate) use then::Then;
 
 #[cfg(test)]
 use crate::{Application, OutputProblem, export_manifest, output};

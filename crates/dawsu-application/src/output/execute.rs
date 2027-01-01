@@ -548,7 +548,7 @@ pub(super) fn copy_after(
             }
             other if copy_opts.leave_out => {
                 let (name, reason) = (difficulty_label(&original, &path), crate::refusals::skipped_target(&other));
-                plan.skipped.push(SkippedTarget { path, name, reason, unknown: false });
+                plan.skipped.push(SkippedTarget { path, name, reason, unknown: false, new_difficulty: false });
             }
             other => return Err(format!("{}: {}", path.display(), crate::refusals::copy_target(&other))),
         }

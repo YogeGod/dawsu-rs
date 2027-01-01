@@ -585,7 +585,7 @@ impl Application {
                 }
                 JobResult::Output(result) => match result {
                     Err(e) => {
-                        self.save_export.export.exported = None;
+                        (self.save_export.export.exported, self.save_export.then) = (None, None);
                         self.publish_kept_after_failed_write();
                         self.shell.status = "Output did not complete".into();
                         if !self.save_export.export.take_write(&Err(e.clone())) {
@@ -604,7 +604,7 @@ impl Application {
                         self.load_published_clips(&published);
                         let cycle = match self.save_export.export.exported.take() {
                             Some((exported, range)) => {
-                                self.record_output_save(exported.message());
+                                self.exported(exported.message());
                                 range.is_some()
                             }
                             None => {
@@ -644,6 +644,9 @@ impl Application {
                 JobResult::Save { job, result } => {
                     let done = self.finish_save(job, result);
                     self.project_save_wrote(done);
+                    if !done {
+                        self.settle_then();
+                    }
                 }
             }
         }
@@ -651,6 +654,7 @@ impl Application {
         self.poll_osu_watch();
         self.poll_live_sync();
         self.poll_project();
+        self.poll_then();
         // While paused, audition requests below still play immediately. Build
         // the song schedule once at playback start, using the latest edit.
         if self.is_playing() {

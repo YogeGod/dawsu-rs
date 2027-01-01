@@ -564,3 +564,52 @@ fn integrity_rev_never_repeats_after_folder_round_trip() {
     poll_until(&mut s.app, "the new report", |a| has_report(a, "Hard") && report(a, "Hard").is_clean());
     assert!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path) > before, "a new result never reuses an old integrity_rev");
 }
+
+/// Export puts a silent hitnormal under a clap that is drawn alone. Nobody hears it, so it is not a
+/// difference. The same hitnormal with a sound in it is one.
+#[test]
+fn a_clap_that_was_exported_alone_is_no_difference_until_its_hitnormal_can_be_heard() {
+    let scratch = Scratch::new("integrity-silent-hitnormal");
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let master = write_diff(&folder, "Hitsounds", NO_CLAPS);
+    let hard = write_diff(&folder, "Hard", NO_CLAPS);
+    wav(&folder.join("drum-hitclap5.wav"), 4096);
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    open(&mut app, master);
+    let clap = dawsu_hitsounding::rules::read_sample_file_name("drum-hitclap5.wav").unwrap();
+    app.doc_session.document.as_mut().unwrap().composer.apply("Clap", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), 80, [(clap.clone(), 80)]));
+
+    app.request_export_preview(crate::ExportOptions { targets: app.export_targets(), ..Default::default() }).unwrap();
+    poll_until(&mut app, "the check", |a| !a.export_status().running && !a.export_status().waiting);
+    let id = app.export_status().preview.unwrap().id;
+    app.run_export(id).unwrap();
+    poll_until(&mut app, "the export", |a| !a.is_busy());
+    let blanks: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("hitnormal") && crate::sample_checks::is_blank_wav(&std::fs::read(path).unwrap()))
+        .collect();
+    assert_eq!(blanks.len(), 1, "the export wrote a silent hitnormal");
+
+    app.request_mapset_overview(true, None);
+    poll_until(&mut app, "the report", |a| has_report(a, "Hard"));
+    settle(&mut app);
+    assert!(report(&app, "Hard").is_clean(), "{:?}", report(&app, "Hard"));
+
+    let blank = std::fs::read(&blanks[0]).unwrap();
+    wav(&blanks[0], 4096);
+    trigger(&mut app);
+    poll_until(&mut app, "the hitnormal that can be heard now", |a| report(a, "Hard").discrepancies() == 1);
+    std::fs::write(&blanks[0], blank).unwrap();
+    trigger(&mut app);
+    poll_until(&mut app, "the silent one", |a| report(a, "Hard").is_clean());
+
+    app.save();
+    poll_until(&mut app, "the Save", |a| !a.is_busy());
+    assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
+    open(&mut app, hard);
+    poll_until(&mut app, "the report with [Hitsounds] closed", |a| has_report(a, "Hard"));
+    settle(&mut app);
+    assert!(report(&app, "Hard").is_clean(), "{:?}", report(&app, "Hard"));
+}

@@ -60,7 +60,7 @@ pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, map
     });
     if c.write_mode == ExportWriteMode::Direct {
         let place = match app.project_name() {
-            Some(project) => format!("Writes into the difficulties in {project}. Changed files are backed up first. Save the project afterwards."),
+            Some(project) => format!("Writes into the difficulties in {project}. Changed files are backed up first. Then the project is saved."),
             None => format!("Writes into the difficulties in the folder “{mapset}”. Changed files are backed up first."),
         };
         small(ui, place, p.secondary);
@@ -68,7 +68,7 @@ pub(super) fn save_as(ui: &mut egui::Ui, app: &Application, c: &mut Choices, map
             small(ui, IN_OSU, p.secondary);
         }
         if let Some(name) = unsaved {
-            small(ui, format!("[{name}] has unsaved edits. Export uses them, and does not save [{name}] itself."), p.secondary);
+            small(ui, format!("[{name}] has unsaved edits. Export uses them, and saves [{name}] too."), p.secondary);
         }
     }
     if c.write_mode == ExportWriteMode::Osz {
