@@ -264,7 +264,9 @@ impl Application {
         // A question about the Save before this one goes, and what that one knew comes along.
         let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
         let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
-        let then_export = ThenExport { dropped, ..then_export };
+        // Live Sync's own Save can take the place of one that asks. The difficulties have these hits still.
+        let after_export = then_export.after_export || !then_export.by_hand && self.saves_what_was_exported();
+        let then_export = ThenExport { dropped, after_export, ..then_export };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);
         self.jobs.busy = true;

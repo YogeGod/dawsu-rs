@@ -64,8 +64,10 @@ fn the_review_lists_each_copy_with_both_choices_and_leaves_it_out_by_default() {
 mod kittest_journey {
     use super::super::WRITE;
     use crate::export::smoke::{ONE, export, map_with_a_default_copy, open_export};
+    use crate::smoke_tests::step_until;
     use dawsu_test_support::Scratch;
     use egui_kittest::kittest::Queryable;
+    use std::time::Duration;
 
     #[test]
     fn write_the_copy_in_the_export_window_writes_the_file_and_names_it_after_export() {
@@ -88,7 +90,8 @@ mod kittest_journey {
 
         assert!(harness.query_by_label("What gets written").is_some(), "nothing is left out any more");
         export(&mut harness, ONE);
+        step_until(&mut harness, Duration::from_secs(10), |native| !native.app.is_busy() && !native.app.saves_after_export());
         assert!(mapset.join(&name).is_file(), "the chosen copy is written into the mapset");
-        assert_eq!(harness.state().app.status(), "Exported to 1 difficulty.");
+        assert_eq!(harness.state().app.status(), "Exported to 1 difficulty. Saved [Hitsounds].");
     }
 }

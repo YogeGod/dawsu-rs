@@ -117,18 +117,26 @@ fn an_export_stays_when_the_save_after_it_is_cancelled_or_refused() {
 /// Answering the question of the Save goes on with it, and "Also export" has nothing to do again.
 #[test]
 fn the_save_after_an_export_goes_on_after_its_question() {
-    let set = crowded("export-then-answer");
-    let mut app = set.opened();
-    set.draw(&mut app, 0);
-    draw_what_does_not_fit(&mut app);
-    export(&mut app);
-    until(&mut app, "the question", |app| app.save_review_pending());
-    app.answer_save_review(true);
-    while app.is_busy() || app.saves_after_export() {
-        assert!(!app.exports_after_save(), "the other difficulties are written already");
-        app.poll();
+    for live_sync in [false, true] {
+        let set = crowded("export-then-answer");
+        let mut app = set.opened();
+        set.draw(&mut app, 0);
+        draw_what_does_not_fit(&mut app);
+        export(&mut app);
+        until(&mut app, "the question", |app| app.save_review_pending());
+        if live_sync {
+            // Its own Save meanwhile asks the same question again.
+            app.save_for_live_sync();
+            wait(&mut app);
+            assert!(app.save_review_pending());
+        }
+        app.answer_save_review(true);
+        while app.is_busy() || app.saves_after_export() {
+            assert!(!app.exports_after_save(), "the other difficulties are written already");
+            app.poll();
+        }
+        assert_eq!(app.error(), None);
+        assert!(app.status().starts_with("Exported to 2 difficulties. Saved [HS].") && app.status().contains("left out"), "{}", app.status());
+        assert_eq!([set.backups("Easy"), set.backups("HS"), set.backups("Hard")], [1, 1, 1], "Live Sync {live_sync}");
     }
-    assert_eq!(app.error(), None);
-    assert!(app.status().starts_with("Exported to 2 difficulties. Saved [HS].") && app.status().contains("left out"), "{}", app.status());
-    assert_eq!([set.backups("Easy"), set.backups("HS"), set.backups("Hard")], [1, 1, 1]);
 }

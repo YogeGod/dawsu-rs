@@ -35,7 +35,7 @@ impl Application {
 
     /// The write is good. Its message waits for the Save, when there is something to save.
     pub(crate) fn exported(&mut self, message: String) {
-        let saves = self.is_dirty() && self.save_export.then.as_ref().is_some_and(|then| self.is_exported(&then.from));
+        let saves = self.is_dirty() && self.saves_what_was_exported();
         match &mut self.save_export.then {
             Some(then) if saves => {
                 then.step = Step::Written(message);
@@ -95,10 +95,15 @@ impl Application {
                 message
             }
             None if unwritten => format!("{message} [{name}] is not saved: you cancelled the Save."),
-            None if same_map => format!("{message} [{name}] is not saved: it changed after the export."),
+            None if same_map => format!("{message} [{name}] has newer edits that are not saved."),
             None => message,
         };
         self.record_output_save(text);
+    }
+
+    /// The open difficulty is still what the Export before this Save wrote to the others.
+    pub(crate) fn saves_what_was_exported(&self) -> bool {
+        self.save_export.then.as_ref().is_some_and(|then| self.is_exported(&then.from))
     }
 
     fn is_exported(&self, from: &ExportedFrom) -> bool {

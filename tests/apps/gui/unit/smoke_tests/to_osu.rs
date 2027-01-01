@@ -186,14 +186,12 @@ fn export_in_a_project_copies_to_its_other_difficulties_and_leaves_osu_alone() {
     assert!(says(&harness, "Writes into the difficulties in Journey.dawsuhs.") && says(&harness, "The map in osu! stays as it is."));
     shoot(&mut harness, "export-in-project");
     export(&mut harness, ONE);
-    step_until(&mut harness, WAIT, |n| !n.app.is_busy());
+    step_until(&mut harness, WAIT, |n| !n.app.is_busy() && !n.app.saves_after_export());
     assert_ne!(std::fs::read(&hard).unwrap(), before, "written inside the project");
-    assert!(harness.state().app.is_dirty(), "and not saved yet");
+    assert!(!harness.state().app.is_dirty(), "and saved in the project file");
     assert_eq!(in_osu(&scratch), osu);
 
     click_menu_item(&mut harness, "File", ROW);
-    assert!(says(&harness, "unsaved changes") && !harness.state().app.can_export_to_osu());
-    harness.state_mut().app.save();
     checked(&mut harness);
     assert!(harness.state().app.can_export_to_osu());
     assert_eq!(in_osu(&scratch), osu, "nothing goes there before the click");
