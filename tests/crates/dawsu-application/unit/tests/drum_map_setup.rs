@@ -138,12 +138,14 @@ fn editing_builtin_row_does_not_bleed_into_sibling_difficulty() {
     let mut drums = DrumView::for_editor();
     drums.sync_on_document_open(&mut app);
     drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::LoadBuiltin { name: DEFAULT_OSU_KIT_NAME.into() }).unwrap();
+    assert!(app.saved_drum_map().0.is_some(), "LoadBuiltin persists per-diff so sibling switches never clobber it");
     let before = drums.build_view(&app, true).unwrap().drum_view.rows;
     let first_name = before[0].name.clone();
     let second_name = before[1].name.clone();
 
     // Edit Hard's built-in kit; this must promote Hard to per_diff without mutating mapsets.
     drums.apply_action_and_sync(&mut app, &hard_path, DrumMapAction::MoveRow { from_index: 0, to_index: 1 }).unwrap();
+    assert!(app.saved_drum_map().0.is_some());
 
     // Switch to sibling Insane difficulty: Hard's drum map must never bleed into Insane.
     open(&mut app, insane);
@@ -548,45 +550,47 @@ fn saved_kick(name: &str) -> SavedKick {
 
 #[test]
 fn a_replaced_drum_sample_is_written_in_place_by_save_and_not_after_undo() {
-    let SavedKick { _scratch, mut app, folder, map, lane, first, other, other_bytes } = saved_kick("drum-assign-undo-no-write");
+    for undone_first in [false, true] {
+        let SavedKick { _scratch, mut app, folder, map, lane, first, other, other_bytes } = saved_kick("drum-assign-undo-no-write");
+        let save = |app: &mut Application| {
+            app.command("save");
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while app.jobs.busy {
+                app.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
 
-    // 2. Assign sample 2 in place, then immediately Ctrl+Z -> releases pending overwrite, Save leaves the first sound intact!
-    app.replace_lane_sample(&map, &lane, &other).unwrap();
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
-    assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
-    app.command("undo");
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), first, "undone overwrite must not touch disk");
+        // Assign sample 2 to the same drum lane.
+        app.replace_lane_sample(&map, &lane, &other).unwrap();
+        assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
+        assert!(app.is_dirty(), "in-place slot replacement must mark beatmap dirty for Save");
+        if undone_first {
+            // Ctrl+Z releases the pending overwrite, and Save leaves the first sound intact.
+            app.command("undo");
+            assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_none(), "Undo must release pending overwrite");
+            save(&mut app);
+            assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), first, "undone overwrite must not touch disk");
+            app.command("redo");
+            assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
+        }
 
-    // 3. Redo + Save -> writes the other sound and backs up the first into removed-samples!
-    app.command("redo");
-    assert!(app.document().unwrap().pending.get("drum-hitnormal.wav").is_some_and(|p| p.overwrite));
-    app.command("save");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while app.jobs.busy {
-        app.poll();
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(5));
+        // Save writes the other sound in place and backs up the first into removed-samples.
+        save(&mut app);
+        assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
+        assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
+        let wavs: Vec<String> = std::fs::read_dir(&folder)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".wav"))
+            .collect();
+        assert_eq!(wavs, vec!["drum-hitnormal.wav"], "must have zero duplicate .wav files in mapset folder");
+        let prev_sha = dawsu_foundation::digest::sha256_hex(&first);
+        let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
+        assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
     }
-    assert!(app.shell.error.is_none(), "save 2 failed: {:?}", app.shell.error);
-    assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), other_bytes);
-    let wavs: Vec<String> = std::fs::read_dir(&folder)
-        .unwrap()
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.ends_with(".wav"))
-        .collect();
-    assert_eq!(wavs, vec!["drum-hitnormal.wav"], "must have zero duplicate .wav files in mapset folder");
-    let prev_sha = dawsu_foundation::digest::sha256_hex(&first);
-    let backup = app.data_root().join("removed-samples").join(format!("{prev_sha}.wav"));
-    assert!(backup.exists(), "overwritten previous sample must be backed up in removed-samples");
 }
 
 #[test]

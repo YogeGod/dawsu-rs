@@ -168,6 +168,7 @@ fn choke_save_shares_equal_cuts_only_and_releases_cancelled_claims() {
     }
     let prepare = |cancel: &dyn Fn() -> bool| crate::choke_bake::prepare(&hits, &doc.pending, path.parent().unwrap(), cancel);
     let cancel = || !doc.pending.checked_claimed_names().unwrap().is_empty();
+    assert!(prepare(&|| true).is_err(), "cancelled before the first sample");
     assert!(prepare(&cancel).is_err());
     assert!(doc.pending.checked_claimed_names().unwrap().is_empty());
     let baked = prepare(&|| false).unwrap().unwrap();

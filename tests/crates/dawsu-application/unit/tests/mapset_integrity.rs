@@ -263,7 +263,9 @@ fn every_difficulty_is_compared_and_an_open_and_a_closed_master_give_the_same_re
 fn a_closed_master_written_again_is_compared_again() {
     let mut s = set("integrity-closed-rewrite", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
     assert_eq!(report(&s.app, "Hard").missing, 2);
-    take_checked(&s.app);
+    let mut wanted = vec![row(&s.app, "Easy").path, row(&s.app, "Hard").path];
+    wanted.sort();
+    assert_eq!(take_checked(&s.app), wanted, "each child once, in the first job");
     trigger(&mut s.app);
     settle(&mut s.app);
     assert!(take_checked(&s.app).is_empty(), "nothing changed: the cache answers");
@@ -420,6 +422,21 @@ fn master_pick_during_job_discards_old_results() {
     s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
     poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard"));
     assert_eq!(report(&s.app, "HS").missing, 2);
+}
+
+#[test]
+fn open_row_rebuild_keeps_integrity() {
+    let mut s = set("integrity-open-row-rebuild", &[("Hitsounds", HS), ("Hard", SAME)]);
+    let before = report(&s.app, "Hard");
+    let rev = row(&s.app, "Hitsounds").revision;
+    s.app.jobs.async_jobs.mapset_overview.debounce = Duration::ZERO;
+    hold(&mut s.app);
+    set_open_volume(&mut s.app, 30);
+    poll_until(&mut s.app, "the rebuilt open row", |a| row(a, "Hitsounds").revision > rev);
+    assert_eq!(report(&s.app, "Hard"), before, "the rebuild keeps the child's result until the new one arrives");
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    release(&mut s.app);
+    poll_until(&mut s.app, "the new result", |a| report(a, "Hard").volume_only == 1);
 }
 
 #[test]
