@@ -2,14 +2,14 @@
 //! says what is wrong, where, and what to do.
 
 use super::export_review_list::position;
-use super::{assert_rect_in_viewport, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map, settle_jobs};
+use super::{assert_rect_in_viewport, build_harness, build_harness_with_size, click_menu_item, copy_synthetic_multi_diff, open_copied_map, settle_jobs};
 use crate::Native;
 use crate::export::smoke::{ONE, export, open_export, ready};
 use dawsu_foundation::safe_write::backups;
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
 

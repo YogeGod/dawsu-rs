@@ -7,7 +7,7 @@ use super::ux_wave1::TestDroppedFile;
 use super::{CTRL, build_harness, copy_synthetic_multi_diff, drag, drag_via, open_copied_map, press, selection_count, total_hits};
 use dawsu_test_support::{Scratch, wav16};
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use serde_json::json;
 
 #[test]
