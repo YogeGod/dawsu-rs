@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
-/// What the next Save in hitsounding mode starts from.
+/// What the next Save of a hitsound difficulty starts from.
 struct BeforeSave {
     file: OsuFile,
     hits: Hitsounds,
@@ -26,8 +26,8 @@ struct BeforeSave {
 /// Everything a check needs, read from the editor before the worker starts.
 pub(super) struct Check {
     source: output::Source,
-    /// Only when a hit was deleted or moved in hitsounding mode: the last Save may have written a green
-    /// line for its circle, which goes with the next one.
+    /// Only when a hit of a hitsound difficulty was deleted or moved since the last Save, which may have
+    /// written a green line for its circle. That line goes with the next Save.
     before_save: Option<BeforeSave>,
     options: ExportOptions,
     defaults: PathBuf,
@@ -58,7 +58,10 @@ impl Application {
         let mut before_save = None;
         if let Some(document) = &self.doc_session.document {
             let is_gone = |moment: &Moment| matches!(moment.place(), Place::NoObject | Place::Circle(_)) && moment.hits().next().is_none();
-            before_save = (document.hs_mode && source.hits.moments().iter().any(is_gone)).then(|| BeforeSave {
+            // A slider end, and a hit that another one cuts off, get green lines that only the Save knows.
+            let knows_lines = document.hs_mode && source.hits.bodies().is_empty() && source.hits.choke_rules().is_empty();
+            let has_gone = document.composer.history.is_dirty() && source.hits.moments().iter().any(is_gone);
+            before_save = (knows_lines && has_gone).then(|| BeforeSave {
                 file: crate::volume_line::compile_base_for_save(document),
                 hits: source.hits.clone(),
                 owned_circles: document.owned_hs_circles.clone(),
@@ -88,6 +91,11 @@ impl Check {
         Self { listen: true, ..self }
     }
 
+    /// Of hits that were just saved, so the file has their green lines.
+    pub(super) fn after_save(self) -> Self {
+        Self { before_save: None, ..self }
+    }
+
     pub(super) fn start(self) -> Worker {
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(None));
@@ -110,7 +118,7 @@ impl Check {
             self;
         if let Some(BeforeSave { file, hits, owned_circles }) = before_save {
             let saved = crate::compile_pass(&file, &hits, true, &owned_circles, false, cancel, &mut |_, _| {})?;
-            // A mix changes only its own hit. Anything else the Save puts back as it was, with its green line.
+            // A mix changes only its own circle. Anything else the Save puts back as it was, with its green line.
             let is_mix = |problem: &SaveProblem| matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if !layers.is_empty());
             if saved.problems.iter().all(is_mix) {
                 source.file = saved.out;

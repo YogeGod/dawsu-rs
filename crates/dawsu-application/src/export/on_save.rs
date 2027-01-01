@@ -110,7 +110,7 @@ impl Application {
         let options = document.silent_hitnormals.export(ExportOptions { own, ..options });
         let source = Source { hits: drawn, version: saved.version, ..Source::from_document(document) };
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
-        let step = Step::Checking(self.export_check(source, &options).start());
+        let step = Step::Checking(self.export_check(source, &options).after_save().start());
         self.save_export.on_save = Some(OnSave { saved, options, step, open_next: None });
         // A project first writes its file, and then opens it.
         if self.doc_session.project_file.is_none()

@@ -138,6 +138,30 @@ fn an_object_under_a_deleted_hit_sounds_the_same_before_and_after_the_save() {
     assert_eq!(unsaved, set.text(0));
 }
 
+/// The Save mixes two sounds on a slider end into one file and gives it a green line, which the next
+/// object plays under too.
+#[test]
+fn a_deleted_hit_leaves_an_object_under_the_mix_of_a_slider_end_alone() {
+    let source = difficulty(0, "HS", "0,500,4,2,2,70,1,0", &["100,100,1000,2,0,L|200:100,1,100,0|0,0:0|0:0,0:0:0:0:", "256,192,2000,1,0,0:0:0:0:"]);
+    let easy = difficulty(0, "Easy", SKIN, &["100,100,1750,1,0,0:0:0:0:", "100,100,3000,1,0,0:0:0:0:"]);
+    let mut set = set("deleted-hits-mix", &source, &[("easy", easy)], &["soft-hitnormal2.wav", "soft-hitnormal3.wav"]);
+    set.app.set_hs_mode(true);
+    let normal = |index| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
+    let end = composer(&mut set).hitsounds().moments().iter().position(|moment| moment.time().ms() == 1500.0).unwrap();
+    composer(&mut set).apply("Two sounds", |hits| hits.set_moment_state(MomentId(end), 70, [(normal(2), 70), (normal(3), 70)]));
+    for sound in [Hitsound::Normal, Hitsound::Clap] {
+        composer(&mut set).add(3000.0, lane(sound), 40, 1.0);
+    }
+    save(&mut set.app);
+    export(&mut set, false);
+    let under_the_mix = |set: &Set| line(&set.text(0), "100,100,1750,").to_owned();
+    let before = under_the_mix(&set);
+    assert_ne!(before, "100,100,1750,1,0,2:0:2:0:", "the number of the mix");
+    delete(&mut set, 3000.0);
+    export(&mut set, false);
+    assert_eq!(under_the_mix(&set), before);
+}
+
 /// The Save puts the last sound of a circle of the mapper back, and with it the green line that other
 /// objects play under.
 #[test]
