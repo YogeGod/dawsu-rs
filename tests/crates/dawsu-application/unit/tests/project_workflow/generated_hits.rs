@@ -120,12 +120,28 @@ fn circles_of_the_mapper_keep_their_sound_when_their_hit_is_deleted() {
     }
 }
 
+#[test]
+fn a_hit_deleted_in_a_generated_difficulty_goes_also_when_its_source_has_another_name_now() {
+    let scratch = Scratch::new("generated-renamed-source");
+    let (hard, hitsounds) = generated(&scratch, From::Export);
+    fs::rename(&hard, hard.with_file_name("Artist - Song (Mapper) [Insane].osu")).unwrap();
+    let mut app = cold(&scratch, &hitsounds);
+    delete_hits_at(&mut app, &[1500.]);
+    save_through_summary(&mut app, scratch.path("backups"));
+    assert_eq!(object(&hitsounds, 1500), None);
+}
+
 /// Puts what dawsu! noted about Generate aside, or back. Without it a difficulty opens and saves as
 /// before dawsu! knew the generated circles as its own.
-fn note_of_generate(scratch: &Scratch, there: bool) {
+fn note_of_generate(scratch: &Scratch, hitsounds: &Path, there: bool) {
     let (note, aside) = (scratch.path("data/projects/generated"), scratch.path("data/projects/aside"));
     let (from, to) = if there { (aside, note) } else { (note, aside) };
     fs::rename(from, to).unwrap();
+    if !there {
+        let mut session = project::Project::load(&scratch.path("data/projects"), None, &hitsounds.canonicalize().unwrap()).unwrap();
+        assert!(session.settings.hs_circle_ownership.is_some(), "from now on the session has them, too");
+        session.save(project::SessionSettings { hs_circle_ownership: None, ..session.settings.clone() }).unwrap();
+    }
 }
 
 #[test]
@@ -133,7 +149,7 @@ fn a_hit_deleted_before_the_update_goes_with_the_next_save() {
     for drawn in [false, true] {
         let scratch = Scratch::new("generated-before-update");
         let (_, hitsounds) = generated(&scratch, From::Export);
-        note_of_generate(&scratch, false);
+        note_of_generate(&scratch, &hitsounds, false);
         let mut app = cold(&scratch, &hitsounds);
         if drawn {
             app.doc_session.document.as_mut().unwrap().composer.add(5000., skin(SampleSet::Soft, Hitsound::Clap), 80, 0.);
@@ -142,7 +158,7 @@ fn a_hit_deleted_before_the_update_goes_with_the_next_save() {
         save_through_summary(&mut app, scratch.path("backups"));
         assert!(object(&hitsounds, 1500).is_some(), "the circle stayed with its sound");
         assert_eq!(stored(&app).hs_circle_ownership.is_some(), drawn);
-        note_of_generate(&scratch, true);
+        note_of_generate(&scratch, &hitsounds, true);
 
         let mut app = cold(&scratch, &hitsounds);
         delete_hits_at(&mut app, &[2500.]);
@@ -156,7 +172,7 @@ fn a_hit_deleted_before_the_update_goes_with_the_next_save() {
 fn unsaved_work_from_before_the_update_still_opens_after_a_crash() {
     let scratch = Scratch::new("generated-recovery");
     let (_, hitsounds) = generated(&scratch, From::Export);
-    note_of_generate(&scratch, false);
+    note_of_generate(&scratch, &hitsounds, false);
     let mut app = cold(&scratch, &hitsounds);
     delete_hits_at(&mut app, &[1500.]);
     // The file changes too, so the copy brings this Save along and makes it again.
@@ -164,7 +180,7 @@ fn unsaved_work_from_before_the_update_still_opens_after_a_crash() {
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(object(&hitsounds, 1500).is_some(), "the circle stayed with its sound");
     delete_hits_at(&mut app, &[2500.]);
-    note_of_generate(&scratch, true);
+    note_of_generate(&scratch, &hitsounds, true);
 
     let mut restored = restored_copy(&mut app);
     drop(app);

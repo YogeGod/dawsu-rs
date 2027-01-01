@@ -341,8 +341,7 @@ impl Application {
                 let mut settings = proj.settings.clone();
                 settings.hs_mode = Some(true);
                 // All of its circles are dawsu!'s own, so one leaves the map with its last hit.
-                let circles = project::circles_by_time(&planned).into_values().flatten().collect();
-                settings.hs_circle_ownership = project::HsCircleOwnership::capture(&planned, &bytes, &circles).map(|made| made.with_times(&planned));
+                settings.hs_circle_ownership = project::HsCircleOwnership::of_generated(&planned, &bytes);
                 return Ok(Some((proj, settings)));
             }
             Ok(None)

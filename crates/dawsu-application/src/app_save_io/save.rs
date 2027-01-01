@@ -575,12 +575,12 @@ impl Application {
                 let made = super::export_lanes::made_by(&data, &plan);
                 let published = crate::export::published::Published::list(published, &made);
                 if let Some(root) = project_root.as_deref() {
-                    for path in &plan.hs_mode_targets {
-                        if let Ok(mut proj) = project::Project::load(root, None, path)
-                            && proj.settings.hs_mode.is_none()
-                        {
+                    for file in plan.files.iter().filter(|file| plan.hs_mode_targets.contains(&file.path)) {
+                        if let Ok(mut proj) = project::Project::load(root, None, &file.path) {
                             let mut next = proj.settings.clone();
-                            next.hs_mode = Some(true);
+                            next.hs_mode.get_or_insert(true);
+                            // The receipt is about the source, which can be renamed or deleted later.
+                            next.hs_circle_ownership = project::HsCircleOwnership::of_generated(&file.file, &file.file.to_bytes());
                             let _ = proj.save(next);
                         }
                     }

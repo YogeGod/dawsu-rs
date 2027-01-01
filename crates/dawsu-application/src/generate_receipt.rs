@@ -36,10 +36,11 @@ pub(super) fn output_path(root: &Path, source: &Path) -> Option<PathBuf> {
 }
 
 /// Whether Generate made `map` from one of `others`, the difficulties of its folder. A receipt that
-/// can't be read says nothing.
+/// can't be read says nothing. The name has to be the same letter for letter: on Linux, two
+/// difficulties can differ in nothing but that.
 pub(super) fn is_output(root: &Path, map: &Path, others: &[PathBuf]) -> bool {
     let Some(name) = map.file_name().and_then(|name| name.to_str()) else { return false };
-    let made = |source: &PathBuf| read(&path(root, source)).ok().flatten().is_some_and(|receipt| receipt.made(name));
+    let made = |source: &PathBuf| read(&path(root, source)).ok().flatten().is_some_and(|receipt| receipt.file_name == name);
     others.iter().filter(|source| *source != map).any(made)
 }
 
