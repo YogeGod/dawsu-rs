@@ -448,4 +448,13 @@ fn a_timed_sample_deleted_or_changed_in_osu_does_not_come_back() {
             assert_eq!(events, expected);
         }
     }
+    // The project gives it another volume, and so does the mapper in osu!.
+    let desk = Desk::new("newer-timed-both");
+    desk.edit(&desk.osu("hard.osu"), TICK, "Sample,1250,0,\"tick.wav\",40\n");
+    desk.edit(&desk.project("hard.osu"), TICK, "Sample,1250,0,\"tick.wav\",80\n");
+    for _ in 0..2 {
+        desk.export();
+        let hard = text(&desk.osu("hard.osu"));
+        assert_eq!(hard.lines().filter(|line| line.starts_with("Sample,")).collect::<Vec<_>>(), ["Sample,1250,0,\"tick.wav\",40"]);
+    }
 }

@@ -184,7 +184,7 @@ fn save_menu(ui: &mut egui::Ui, app: &mut Application) {
         app.set_silent_hitnormals(silent);
     }
     let which = if app.is_silent_by_drum() { "the drums you picked for this difficulty" } else { "custom whistles, finishes and claps" };
-    hint(ui, &format!("Silence the automatic hitnormal on {which}. Applies to Save, Export and Copy hitsounds."));
+    hint(ui, &format!("Silence the automatic hitnormal on {which}. Applies to Save and Export."));
     hint(ui, "Choose drums in Drum Map Setup → Drum sound defaults.");
     ui.separator();
     let targets = on_save_targets(ui.ctx(), app);

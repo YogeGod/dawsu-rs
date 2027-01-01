@@ -5,17 +5,30 @@
 use super::slot::{PreviewResult, Previewed, StagedClips};
 use super::{ExportOptions, ExportWriteMode, cycle, last_export, transaction, volume_curves};
 use crate::{Application, OutputProblem, export_manifest, output};
+use dawsu_hitsounding::copy::MomentOutcome;
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
+use dawsu_hitsounding::{Hitsounds, Moment, Place, ProblemKind, SaveProblem};
+use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
+/// What the next Save of a hitsound difficulty starts from.
+struct BeforeSave {
+    file: OsuFile,
+    hits: Hitsounds,
+    owned_circles: BTreeSet<LineId>,
+}
+
 /// Everything a check needs, read from the editor before the worker starts.
 pub(super) struct Check {
     source: output::Source,
+    /// Only when a hit of a hitsound difficulty was deleted or moved since the last Save, which may have
+    /// written a green line for its circle. That line goes with the next Save.
+    before_save: Option<BeforeSave>,
     options: ExportOptions,
     defaults: PathBuf,
     clean_redundant_greenlines: bool,
@@ -41,9 +54,24 @@ pub(super) struct Worker {
 
 impl Application {
     /// The check of an Export of `source`, a state of the open difficulty.
-    pub(super) fn export_check(&self, source: output::Source, options: &ExportOptions) -> Check {
+    pub(super) fn export_check(&self, mut source: output::Source, options: &ExportOptions) -> Check {
+        let mut before_save = None;
+        if let Some(document) = &self.doc_session.document {
+            let is_gone = |moment: &Moment| matches!(moment.place(), Place::NoObject | Place::Circle(_)) && moment.hits().next().is_none();
+            // A slider end, and a hit that another one cuts off, get green lines that only the Save knows.
+            let knows_lines = document.hs_mode && source.hits.bodies().is_empty() && source.hits.choke_rules().is_empty();
+            let has_gone = document.composer.history.is_dirty() && source.hits.moments().iter().any(is_gone);
+            before_save = (knows_lines && has_gone).then(|| BeforeSave {
+                file: crate::volume_line::compile_base_for_save(document),
+                hits: source.hits.clone(),
+                owned_circles: document.owned_hs_circles.clone(),
+            });
+            let there: BTreeSet<_> = document.file.hit_objects().iter().map(|object| object.line()).collect();
+            source.hits.forget_empty_circles(|circle| !there.contains(&circle) || document.hs_mode && document.owned_hs_circles.contains(&circle));
+        }
         Check {
             source,
+            before_save,
             options: options.clone(),
             defaults: self.shell.preferences.default_samples.clone(),
             clean_redundant_greenlines: self.shell.preferences.clean_redundant_greenlines && options.copy.range.is_none(),
@@ -61,6 +89,11 @@ impl Application {
 impl Check {
     pub(super) fn for_listen(self) -> Self {
         Self { listen: true, ..self }
+    }
+
+    /// Of hits that were just saved, so the file has their green lines.
+    pub(super) fn after_save(self) -> Self {
+        Self { before_save: None, ..self }
     }
 
     pub(super) fn start(self) -> Worker {
@@ -81,7 +114,16 @@ impl Check {
     }
 
     fn run(self, cancel: &dyn Fn() -> bool, problems: &mut Vec<OutputProblem>, progress: &mut dyn FnMut(usize, usize)) -> Result<Previewed, String> {
-        let Check { mut source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps, listen } = self;
+        let Check { mut source, before_save, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps, listen } =
+            self;
+        if let Some(BeforeSave { file, hits, owned_circles }) = before_save {
+            let saved = crate::compile_pass(&file, &hits, true, &owned_circles, false, cancel, &mut |_, _| {})?;
+            // A mix changes only its own circle. Anything else the Save puts back as it was, with its green line.
+            let is_mix = |problem: &SaveProblem| matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if !layers.is_empty());
+            if saved.problems.iter().all(is_mix) {
+                source.file = saved.out;
+            }
+        }
         let root = source.path.parent().ok_or("Missing mapset folder")?;
         transaction::settle::look(&data, root, transaction::settle::Clear::All)?;
         let _guard = crate::original_snapshot::lock(&data, root)?;
@@ -105,7 +147,17 @@ impl Check {
             plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.unknown = hits);
         }
         plan.skipped.extend(own.skipped);
+        let from = super::behind::MadeFrom::of(&source.file, &source.hits);
+        plan.own.iter_mut().for_each(|own| own.from = Some(from.clone()));
         cycle::remember(&mut plan, own.outside);
+        for (path, now, mut sounds) in own.kept_unmatched {
+            let reports = plan.moments.iter().filter(|(target, _)| *target == path).flat_map(|(_, reports)| reports);
+            let landed = reports
+                .filter(|report| !report.lanes.is_empty())
+                .filter_map(|report| if let MomentOutcome::Matched { target_place, .. } = report.outcome { Some(target_place) } else { None });
+            sounds.forget_places(&now, landed);
+            plan.own.iter_mut().filter(|own| own.path == path).for_each(|own| own.changes.merge_outside(sounds.clone()));
+        }
         let known = source.export_index_schema.len();
         if !options.allow_schema_growth && known > 0 && plan.export_index_schema.as_ref().map_or(0, |schema| schema.len()) > known {
             return Err("Export needs a sample number this mapset does not have yet. Turn on Allow new sample numbers in Settings.".into());
@@ -117,7 +169,7 @@ impl Check {
         if options.addition_only_normal != AdditionOnlyNormal::Silent {
             plan.details.push(format!("Addition-only hitnormal policy: {:?}.", options.addition_only_normal));
         }
-        if options.tick_policy == TickPolicy::Render {
+        if options.tick_policy == TickPolicy::Render && options.copy.copy_hitsounds {
             render_slider_ticks(&mut plan, prepared.source(), root, &defaults, &options, &manifest.slider_history, cancel)?;
         }
         let mut plan = prepared.finish(plan)?;
@@ -193,6 +245,12 @@ fn render_slider_ticks(
             dawsu_hitsounding::Decompiled::Done(h) => h,
             _ => continue,
         };
+        // A hit that became a timed sample here already sounds.
+        let reports = plan.moments.iter().filter(|(path, _)| *path == planned_file.path).flat_map(|(_, reports)| reports);
+        let timed: Vec<_> = reports.filter(|report| matches!(report.outcome, MomentOutcome::OnSliderBody { .. })).collect();
+        let is_timed = |moment: &dawsu_hitsounding::Moment| {
+            timed.iter().any(|report| report.source_time.ms().to_bits() == moment.time().ms().to_bits() && report.lanes.iter().eq(moment.hits()))
+        };
         let node_times: Vec<f64> = target_hits.moments().iter().map(|m| m.time().ms()).collect();
         let mut writes: Vec<dawsu_hitsounding::tick_render::TickWrite> = Vec::new();
         for body in target_hits.bodies() {
@@ -203,7 +261,7 @@ fn render_slider_ticks(
                 }
                 let mut layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = Vec::new();
                 let mut max_vol = 0i32;
-                for sm in &source_moments {
+                for sm in source_moments.iter().filter(|moment| !is_timed(moment)) {
                     if (sm.time().ms() - tick_ms).abs() <= options.copy.leniency {
                         for lane in sm.hits() {
                             let v = sm.hit_volume(lane).clamp(5, 100);

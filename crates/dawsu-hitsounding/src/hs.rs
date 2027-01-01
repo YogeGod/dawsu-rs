@@ -11,7 +11,7 @@ use crate::lazer::control_points::offset_for;
 use crate::model::{Hitsounds, MomentId, ObjectId, Place};
 use crate::rules::saved_volume;
 use dawsu_foundation::{SampleIdentity, SongTime};
-use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The outcome of compile in HS mode.
@@ -38,6 +38,18 @@ pub(crate) fn group_time(offset: f64, time: SongTime) -> i64 {
 }
 
 impl crate::Hitsounds {
+    /// Empty circles that `is_gone` stop being objects: the Save removes the ones that HS mode made.
+    pub fn forget_empty_circles(&mut self, is_gone: impl Fn(LineId) -> bool) {
+        for moment in &mut self.moments {
+            if let Place::Circle(circle) = moment.place()
+                && moment.hits().next().is_none()
+                && is_gone(circle.line())
+            {
+                moment.place = Place::NoObject;
+            }
+        }
+    }
+
     /// Restore sub-millisecond timing only within the verified circle's file millisecond.
     pub fn restore_hs_circle_time(&mut self, id: MomentId, time: SongTime, file: &OsuFile) -> bool {
         let Some(moment) = self.moments.get_mut(id.0) else { return false };

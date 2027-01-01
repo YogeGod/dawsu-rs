@@ -22,7 +22,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 40] = [
+pub const WINDOWS: [&str; 38] = [
     "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
@@ -46,14 +46,12 @@ pub const WINDOWS: [&str; 40] = [
     "freePlugins",
     "revertOriginal",
     "undoRevert",
-    "copyHitsounds",
     "importMidi",
     "sharedBase",
     "addLane",
     "fit",
     "deleteActiveLane",
     "openKeysoundProject",
-    "saveKeysoundProject",
     "saveKeysoundsAs",
     "exportMidi",
     "importManiaHitsounds",
@@ -83,13 +81,12 @@ const WITHOUT_MAP: [&str; 13] = [
 ];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
-const DOCUMENT_ROWS: [&str; 14] = [
+const DOCUMENT_ROWS: [&str; 13] = [
     "importMidi",
     "importManiaHitsounds",
     "exportOsz",
     "exportMidi",
     "openKeysoundProject",
-    "saveKeysoundProject",
     "saveKeysoundsAs",
     "reloadInOsu",
     "export",
@@ -279,6 +276,8 @@ pub struct Rules {
     pub overview: bool,
     /// A project is open, which has Export to osu!.
     pub project: bool,
+    /// A Save could not keep the keysounds, which has Save keysounds as….
+    pub keysounds_refused: bool,
 }
 
 pub fn enabled(id: &str, has_map: bool, r: &Rules) -> bool {
@@ -463,6 +462,7 @@ fn render_rows(
             }
             // A map that is no project is in osu! already.
             Row::Item { id: "exportToOsu", .. } if !checks.rules.project => {}
+            Row::Item { id: "saveKeysoundsAs", .. } if !checks.rules.keysounds_refused => {}
             // Open map… is the native file dialog here (keeps its catalogue shortcut text).
             Row::Item { id: "openMap", label, command } => {
                 let allow = enabled("openMap", has_map, &checks.rules);

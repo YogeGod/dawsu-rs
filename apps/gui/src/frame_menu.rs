@@ -1,6 +1,7 @@
 //! Draw the header and apply menu requests before choosing the visible screen.
 
 use super::*;
+use crate::export::places::Place;
 
 impl Native {
     pub(super) fn frame_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, editor: bool, other_modal: bool) -> bool {
@@ -29,6 +30,7 @@ impl Native {
                 undo_revert: self.app.can_undo_revert(),
                 overview: !editor,
                 project: self.app.project_file().is_some(),
+                keysounds_refused: self.app.keysounds_need_another_file(),
             }
         };
         let menu_checks = menus::Checks {
@@ -145,7 +147,7 @@ impl Native {
             self.palette.open();
         }
         if header_right.export {
-            self.open_export();
+            self.export.open_at(Place::Difficulties);
         }
         if (header_right.overview || matches!(asked, Some(menus::Ask::Window("mapsetOverview")))) && !self.keys_mode {
             self.overview.screen = overview_screen::Screen::Overview;
@@ -182,7 +184,7 @@ impl Native {
                 self.app.request_open(path);
             }
             Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
-            Some(menus::Ask::Window("exportOsz")) => self.export_osz.open(&mut self.app),
+            Some(menus::Ask::Window("exportOsz")) => self.export.open_at(Place::Osz),
             Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
             Some(menus::Ask::Palette) if editor => self.palette.open(),
             Some(menus::Ask::Palette) => {}
@@ -207,13 +209,6 @@ impl Native {
             Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
             Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
             Some(menus::Ask::Window("generate")) => self.generate.open(&self.app),
-            Some(menus::Ask::Window("copyHitsounds")) => {
-                if !self.app.is_busy()
-                    && let Some(scene) = self.scene.as_ref()
-                {
-                    self.copy = copy_dialog::CopyDialog::start(scene);
-                }
-            }
             Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
             Some(menus::Ask::Window("openCrashLogs")) => {
                 let folder = dawsu_application::folders::Folder::CrashLogs;
@@ -263,27 +258,8 @@ impl Native {
                 }
             }
             Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
-            Some(menus::Ask::Window("saveKeysoundProject")) => self.roll.run(&mut self.app, keysound_files::save()),
             Some(menus::Ask::Window("saveKeysoundsAs")) => keysound_files::save_as(&mut self.app, &mut self.roll),
-            Some(menus::Ask::Window("exportMidi")) => {
-                let suggested = self
-                    .app
-                    .document()
-                    .and_then(|d| d.path.file_stem())
-                    .map(|s| format!("{}.mid", s.to_string_lossy()))
-                    .unwrap_or_else(|| "hitsounds.mid".into());
-                if let Some(path) = rfd::FileDialog::new().set_title("Export MIDI").set_file_name(&suggested).add_filter("MIDI file", &["mid"]).save_file() {
-                    match self.app.export_midi(&path) {
-                        Ok(count) => toasts::show(toasts::Input {
-                            tone: "success",
-                            title: "MIDI exported".into(),
-                            body: format!("{count} notes written to {}.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
-                            ..Default::default()
-                        }),
-                        Err(error) => toasts::show(toasts::Input { tone: "error", title: "Export MIDI failed".into(), body: error, ..Default::default() }),
-                    }
-                }
-            }
+            Some(menus::Ask::Window("exportMidi")) => self.export.open_at(Place::Midi),
             Some(menus::Ask::Window("importManiaHitsounds")) => {
                 if let Some(paths) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_files()
                     && !paths.is_empty()

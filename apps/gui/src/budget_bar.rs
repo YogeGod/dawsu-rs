@@ -61,13 +61,6 @@ impl MapsetBytesProbe {
         }
         self.bytes
     }
-
-    /// Resets cached state (e.g. when switching mapsets).
-    pub fn clear(&mut self) {
-        self.key = None;
-        self.bytes = None;
-        self.rx = None;
-    }
 }
 
 /// Classifies `total_bytes` against `limit_bytes` for the Bancho budget bar

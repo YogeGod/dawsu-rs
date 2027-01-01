@@ -14,16 +14,23 @@ pub struct Choice<'a, T> {
     tip: &'a str,
     on: bool,
     enabled: bool,
+    icon: Option<egui::TextureId>,
 }
 
 impl<'a, T> Choice<'a, T> {
     pub fn new(value: T, label: &'a str, on: bool) -> Self {
-        Choice { value, label, name: label, tip: "", on, enabled: true }
+        Choice { value, label, name: label, tip: "", on, enabled: true, icon: None }
     }
 
     /// The tip under the mouse, also while the choice is grayed out.
     pub fn tip(mut self, tip: &'a str) -> Self {
         self.tip = tip;
+        self
+    }
+
+    /// A picture before the label, in the ink of the label. The choices need a `width` for it.
+    pub fn icon(mut self, icon: Option<egui::TextureId>) -> Self {
+        self.icon = icon;
         self
     }
 
@@ -148,7 +155,14 @@ impl Pick {
         };
         crate::shape::squircle_filled(ui.painter(), rect, theme::CONTROL, fill);
         focus_ring(ui, rect, &response);
-        ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).galley(rect.center() - text.size() * 0.5, text, ink);
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        let mut at = rect.center() - text.size() * 0.5;
+        if let Some(icon) = choice.icon {
+            at.x += 10.;
+            let place = Rect::from_center_size(egui::pos2(at.x - 13., rect.center().y), vec2(14., 14.));
+            painter.image(icon, place, Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(1., 1.)), ink);
+        }
+        painter.galley(at, text, ink);
         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, choice.on, choice.name));
         if choice.tip.is_empty() { response } else { response.on_hover_text(choice.tip).on_disabled_hover_text(choice.tip) }
     }

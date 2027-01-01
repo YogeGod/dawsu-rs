@@ -294,6 +294,30 @@ fn storyboard_samples_are_copied_once_and_overwrite_everything_clears_the_target
     assert_eq!(got.len(), 2, "the target's own stays");
     let twice = plan(&source, &read(&plan(&source, &target, &options).file.to_bytes()), &options).file.storyboard_samples();
     assert_eq!(twice.len(), 2, "never doubled");
+
+    // One that is there already stays as it is, also its volume. On another layer it is another one.
+    let mut target = map("100,100,1000,1,0,0:0:0:0:");
+    target.insert_storyboard_sample("Sample,3000.25,1,\"whoosh.wav\",40");
+    let mut source = read(&source.to_bytes());
+    source.insert_storyboard_sample("Sample,3000.25,0,\"whoosh.wav\",50");
+    let source = read(&source.to_bytes());
+    let volumes = |target: &OsuFile| {
+        let got = plan(&source, &read(&target.to_bytes()), &options).file.storyboard_samples();
+        let mut got: Vec<_> = got.iter().map(|s| (s.layer.clone(), s.volume as i32)).collect();
+        got.sort();
+        got
+    };
+    assert_eq!(volumes(&target), [("0".into(), 50), ("0".into(), 70), ("1".into(), 40)], "both of the open difficulty");
+    target.insert_storyboard_sample("Sample,3000.25,0,\"whoosh.wav\",40");
+    assert_eq!(volumes(&target), [("0".into(), 40), ("1".into(), 40)]);
+
+    // A time is written with three decimals, and the next Export still finds it.
+    let mut source = map("256,192,1000,1,0,0:0:0:0:");
+    source.insert_storyboard_sample("Sample,3000.123456,0,\"whoosh.wav\",70");
+    let (source, target) = (read(&source.to_bytes()), map("100,100,1000,1,0,0:0:0:0:"));
+    let once = plan(&source, &target, &options).file;
+    let twice = plan(&source, &read(&once.to_bytes()), &options).file;
+    assert_eq!((once.storyboard_samples().len(), twice.storyboard_samples().len()), (1, 1));
 }
 
 // ---------------------------------------------------------------- outcomes

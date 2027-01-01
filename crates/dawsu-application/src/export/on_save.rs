@@ -5,7 +5,7 @@
 use super::actions::failed_check;
 use super::check::Worker;
 use super::slot::Previewed;
-use super::{ExportOptions, ExportWriteMode, OwnChoices};
+use super::{ExportChoices, ExportOptions, ExportWriteMode, OwnChoices};
 use crate::output::{Exported, Source, difficulties};
 use crate::save_job::ThenExport;
 use crate::{Application, BeatmapSaveOutcome};
@@ -48,7 +48,7 @@ enum Step {
 impl Application {
     /// The "Also export to my difficulties" switch in the Save menu, kept with the map.
     pub fn export_on_save(&self) -> bool {
-        self.doc_session.document.as_ref().and_then(|document| document.export_choices()).is_some_and(|choices| choices.on_save)
+        self.doc_session.document.as_ref().and_then(|document| document.export_choices()).is_some_and(ExportChoices::runs_on_save)
     }
 
     /// Kept at once, also without a Save after it.
@@ -57,7 +57,7 @@ impl Application {
             return;
         }
         let Some(document) = self.doc_session.document.as_mut() else { return };
-        document.export_choices.get_or_insert_default().on_save = on;
+        document.export_choices.get_or_insert_default().set_runs_on_save(on);
         if let Err(error) = self.save_session() {
             self.shell.error = Some(error);
         }
@@ -73,7 +73,10 @@ impl Application {
         }
         let choices = document.export_choices().cloned().unwrap_or_default();
         if choices.write_mode == ExportWriteMode::HitsoundOnly {
-            return Err("Export writes to a folder of its own. Change that in Export first.");
+            return Err("The last Export went to a folder. Export once to My difficulties first.");
+        }
+        if choices.switches.clears_timed_samples() {
+            return Err("It would take away timed samples in your other difficulties. Turn on Keep hits without a match in Export.");
         }
         let others = self.export_targets();
         let alone = others.is_empty();
@@ -107,7 +110,7 @@ impl Application {
         let options = document.silent_hitnormals.export(ExportOptions { own, ..options });
         let source = Source { hits: drawn, version: saved.version, ..Source::from_document(document) };
         self.shell.status = format!("Saved [{}]. Exporting to your other difficulties…", self.version_name());
-        let step = Step::Checking(self.export_check(source, &options).start());
+        let step = Step::Checking(self.export_check(source, &options).after_save().start());
         self.save_export.on_save = Some(OnSave { saved, options, step, open_next: None });
         // A project first writes its file, and then opens it.
         if self.doc_session.project_file.is_none()
@@ -205,7 +208,7 @@ impl Application {
             return Err(reason);
         }
         crate::default_copies::put_back(&mut plan, &held, &BTreeSet::new());
-        let exported = Exported::of(&plan, copies.len());
+        let exported = Exported { no_hitsounds: !options.copy.copy_hitsounds, ..Exported::of(&plan, copies.len()) };
         if exported.written == 0 && plan.recorded && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
             return Ok((exported, false));
         }

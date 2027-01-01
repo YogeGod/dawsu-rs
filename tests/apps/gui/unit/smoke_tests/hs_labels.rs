@@ -1,4 +1,4 @@
-//! P3-01 S4: Export, Copy hitsounds and Shared Base name the same options the same way
+//! P3-01 S4: Export and Shared Base name the same options the same way
 //! (`hs_labels`).
 
 use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map};
@@ -25,19 +25,14 @@ fn export_copy_and_shared_base_use_the_shared_labels() {
     harness.get_by_label("Settings").click();
     harness.run_steps(3);
     assert_labels(&harness, "Export", &[MATCH_WITHIN, TWO_HITS, COPY_VOLUMES, EXPORT_MUTE_UNMATCHED]);
+    harness.get_by_label("More options").scroll_to_me();
+    harness.run_steps(20);
+    harness.get_by_label("More options").click();
+    harness.run_steps(10);
+    assert_labels(&harness, "Export's More options", &[COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES]);
     harness.key_press(eframe::egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().export.open);
-
-    click_menu_item(&mut harness, "Map", "Copy hitsounds…");
-    harness.run_steps(3);
-    assert!(harness.state().copy.open);
-    harness.get_by_label("Advanced options").click();
-    harness.run_steps(8);
-    assert_labels(&harness, "Copy hitsounds", &[MATCH_WITHIN, TWO_HITS, COPY_VOLUMES, COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES]);
-    harness.key_press(eframe::egui::Key::Escape);
-    harness.run_steps(3);
-    assert!(!harness.state().copy.open);
 
     click_menu_item(&mut harness, "Map", "Shared Base layer…");
     harness.run_steps(3);

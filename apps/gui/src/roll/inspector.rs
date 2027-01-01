@@ -30,7 +30,11 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         scale_controls(ui, roll, p);
 
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| crate::keysound_files::inspector_buttons(ui, app, summary.dirty, &mut asks));
+        ui.horizontal_wrapped(|ui| {
+            if crate::inspector::button(ui, true, "Open keysound project…").clicked() {
+                asks.extend(crate::keysound_files::ask_open());
+            }
+        });
     });
     crate::inspector::static_grip(ui, top);
     for ask in asks {

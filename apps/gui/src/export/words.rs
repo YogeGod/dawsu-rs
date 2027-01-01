@@ -107,10 +107,44 @@ pub(super) fn own_dropped(count: usize) -> String {
     format!("{}.", counted(count, "change of yours gives way to the export", "changes of yours give way to the export"))
 }
 
+/// What an Export takes from a difficulty that has sounds of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Takes {
+    All,
+    /// Keep hits without a match is on.
+    WhereHitsLand,
+    /// Copy hitsounds is off.
+    NoSounds,
+}
+
+impl Takes {
+    pub(super) fn of(switches: &dawsu_application::CopySwitches) -> Self {
+        match (switches.hitsounds, switches.keep_unmatched) {
+            (false, _) => Takes::NoSounds,
+            (true, true) => Takes::WhereHitsLand,
+            (true, false) => Takes::All,
+        }
+    }
+
+    /// What the closed row says about the sounds it has.
+    pub(super) fn row(self) -> &'static str {
+        match self {
+            Takes::All => "replaces the hitsounds it has",
+            Takes::WhereHitsLand => "objects without a hit keep their sounds",
+            Takes::NoSounds => "only volumes, sample sets and numbers change",
+        }
+    }
+}
+
 /// Before the first Export into a difficulty with hitsounds, or into a folder of its own.
-pub(super) fn unknown(count: usize, into_mapset: bool) -> String {
+pub(super) fn unknown(count: usize, into_mapset: bool, takes: Takes) -> String {
     let has = counted(count, "object here has its own sound or volume", "objects here have their own sound or volume");
     let them = if count == 1 { "it" } else { "them" };
+    match takes {
+        Takes::WhereHitsLand => return format!("{has}. Objects without a hit keep theirs."),
+        Takes::NoSounds => return format!("{has}. Only volumes, sample sets and numbers change."),
+        Takes::All => {}
+    }
     if into_mapset { format!("{has}. This first Export replaces {them}.") } else { format!("{has}. The copy in the folder does not get {them}.") }
 }
 

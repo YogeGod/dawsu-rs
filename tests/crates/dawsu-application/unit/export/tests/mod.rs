@@ -36,8 +36,11 @@ fn opened(source: &std::path::Path) -> Application {
     app
 }
 
+mod behind_tests;
 mod choke_tests;
+mod copy_switches_tests;
 mod cycle_tests;
+mod deleted_hits_tests;
 mod hitsound_only_tests;
 mod last_export_tests;
 mod left_out_tests;
@@ -415,7 +418,8 @@ fn export_choices_are_kept_per_map_and_older_ones_still_load() {
     chosen.copy.leniency = 3.0;
     chosen.copy.copy_volumes = false;
     app.request_export_preview(chosen).unwrap();
-    let expected = ExportChoices { left_out: vec!["Target.osu".into()], match_within: 3.0, copy_volumes: false, ..ExportChoices::default() };
+    let switches = CopySwitches { storyboard: true, ..CopySwitches::default() };
+    let expected = ExportChoices { left_out: vec!["Target.osu".into()], match_within: 3.0, copy_volumes: false, switches, ..ExportChoices::default() };
     assert_eq!(app.document().unwrap().export_choices(), Some(&expected));
     wait_preview(&mut app);
     app.save_session().unwrap();

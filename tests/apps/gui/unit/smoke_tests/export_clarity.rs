@@ -64,7 +64,7 @@ fn the_destination_stays_beside_the_button_with_seven_rows() {
         click_menu_item(&mut h, "File", "Export…");
         ready(&mut h, "Export to 7 difficulties");
         let modes = [
-            (".osu files", "Export to 7 difficulties", "Changed files are backed up first."),
+            ("My difficulties", "Export to 7 difficulties", "Changed files are backed up first."),
             (".osz file", "Export .osz…", "The .osz gets its last saved version, so save first."),
             ("Hitsound-only folder", "Export to 7 difficulties", "Your mapset stays as it is."),
         ];
@@ -78,6 +78,7 @@ fn the_destination_stays_beside_the_button_with_seven_rows() {
             assert_rect_in_viewport(h.get_by_label(tab).rect(), h.ctx.content_rect(), tab);
             // The list scrolls under it.
             let row = h.get_by_label("Details of Easy").rect().center();
+            assert!(h.get_by_label(tab).rect().bottom() < row.y, "{tab} at {size} is above the list");
             super::scroll_at(&mut h, row, -200.0);
             h.run_steps(20);
             assert_eq!(place(&h), line, "{tab} at {size} does not scroll away");
@@ -132,7 +133,7 @@ fn one_click_on_export_saves_the_open_difficulty_too() {
     open_copied_map(&mut h, source.clone());
     edit(&mut h, 40);
     open_export(&mut h);
-    assert!(h.query_by_label("[Hitsounds] has unsaved edits. Export uses them, and saves [Hitsounds] too.").is_some());
+    assert!(h.query_by_label("Writes Hard, then saves [Hitsounds]. Changed files are backed up first.").is_some());
     export(&mut h, ONE);
     super::step_until(&mut h, std::time::Duration::from_secs(10), |n| !n.app.is_busy() && !n.app.saves_after_export());
     settle_jobs(&mut h, "the export and the Save");
@@ -193,7 +194,7 @@ fn the_first_warning_links_to_all_of_them() {
     h.run_steps(60);
     let second = h.get_by_label_contains("The map will be").rect();
     assert_rect_in_viewport(second, h.ctx.content_rect(), "the second warning");
-    assert!(second.bottom() < h.get_by_label(".osu files").rect().top(), "it is not under the part that stays");
+    assert!(second.bottom() < h.get_by_label("Hits from").rect().top(), "it is not under the part that stays");
     assert!(h.query_by_label("Warnings (2). They are about files or the whole map, so they have no time to go to.").is_some());
 }
 

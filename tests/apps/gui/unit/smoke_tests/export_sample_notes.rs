@@ -68,7 +68,7 @@ fn a_loud_mix_names_its_hit_and_what_is_left_to_do() {
     let view = h.ctx.content_rect();
     assert_rect_in_viewport(first.rect(), view, "the first warning");
     assert!(first.rect().height() < 50.0, "at most three short lines: {:?}", first.rect());
-    for label in [".osu files", ONE] {
+    for label in ["My difficulties", ONE] {
         assert_rect_in_viewport(h.get_by_label(label).rect(), view, label);
     }
     assert!(h.query_by_label_contains("Lower the level slightly").is_none(), "one sound has one warning");

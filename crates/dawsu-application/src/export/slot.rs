@@ -97,8 +97,12 @@ pub(crate) struct Slot {
     pub(super) osz_write: Option<mpsc::Receiver<osz::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
     pub(crate) stamp: Option<String>,
+    /// The same of the check that the last write was asked for with.
+    pub(super) written_stamp: Option<String>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
     pub(super) write_id: Option<u64>,
+    /// The difficulty of the running write and where it goes, unless it is for a cycle range.
+    pub(super) place: Option<(PathBuf, super::ExportWriteMode)>,
     /// Where the last hitsound-only Export wrote, for Open folder. Kept when Export closes.
     pub(super) last_hitsound_only_dir: Option<PathBuf>,
     /// The last Export write's result: files written, or why nothing was.
@@ -197,6 +201,9 @@ impl Slot {
     /// Takes a finished write's result for the Export window. False when the window closed
     /// during the write, so main reports it instead.
     pub(crate) fn take_write(&mut self, result: &Result<usize, String>) -> bool {
+        if result.is_err() {
+            self.place = None;
+        }
         // Also when the window closed during the write.
         self.landed = self.direct_from.take().filter(|_| result.is_ok());
         if !std::mem::take(&mut self.writing) {
@@ -221,7 +228,7 @@ impl Slot {
         self.written = None;
         self.write_error = None;
         self.cleanup = None;
-        (self.direct_from, self.landed) = (None, None);
+        (self.direct_from, self.landed, self.place) = (None, None, None);
         let id = self.write_id.map_or(1, |last| last + 1);
         self.write_id = Some(id);
         id

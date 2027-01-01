@@ -98,7 +98,7 @@ with [`rules.rs`](../crates/dawsu-hitsounding/src/rules.rs) answering what osu! 
 | Sample browser, Sample Editor | [`browser/`](../apps/gui/src/browser/mod.rs), [`sample_editor/`](../apps/gui/src/sample_editor/mod.rs) |
 | Mixer | [`mixer.rs`](../apps/gui/src/mixer.rs) |
 | Overview (all difficulties) | [`overview_screen.rs`](../apps/gui/src/overview_screen.rs) |
-| Shared Base, Copy hitsounds, Export | [`shared_base.rs`](../apps/gui/src/shared_base.rs), [`copy_dialog.rs`](../apps/gui/src/copy_dialog.rs), [`export.rs`](../apps/gui/src/export.rs) |
+| Shared Base, Import master hitsounds, Export | [`shared_base.rs`](../apps/gui/src/shared_base.rs), [`copy_dialog.rs`](../apps/gui/src/copy_dialog.rs), [`export.rs`](../apps/gui/src/export.rs) |
 | Preferences | [`prefs.rs`](../apps/gui/src/prefs.rs), [`prefs/general.rs`](../apps/gui/src/prefs/general.rs), [`prefs/devices.rs`](../apps/gui/src/prefs/devices.rs) |
 | Shared colours, sizes and controls | [`theme.rs`](../crates/dawsu-ui/src/theme.rs), [`contrast.rs`](../crates/dawsu-ui/src/contrast.rs), [`controls.rs`](../crates/dawsu-ui/src/controls.rs) |
 | Desktop fonts and colour schemes | [`theme.rs`](../apps/gui/src/theme.rs), [`schemes.rs`](../apps/gui/src/schemes.rs) |

@@ -9,6 +9,8 @@ use eframe::egui::{self, Align, Layout, RichText, vec2};
 
 pub(super) const WIDTH: f32 = 330.0;
 const ROW_H: f32 = 26.0;
+/// Under the sound for objects without a hit, which has nothing to do then.
+const KEPT: &str = "Keep hits without a match is on, so these objects keep the sounds they have.";
 
 fn file_type(format: MixFormat) -> &'static str {
     match format {
@@ -37,7 +39,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
 }
 
 /// A label on the left and its control on the right.
-fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
+pub(super) fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut egui::Ui, egui::Id) -> R) -> R {
     ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_height(ROW_H);
         let text = ui.label(RichText::new(label).size(12.5));
@@ -50,7 +52,7 @@ fn row<R>(ui: &mut egui::Ui, label: &str, tip: &str, control: impl FnOnce(&mut e
     .inner
 }
 
-fn switch(ui: &mut egui::Ui, label: &str, tip: &str, on: &mut bool) -> bool {
+pub(super) fn switch(ui: &mut egui::Ui, label: &str, tip: &str, on: &mut bool) -> bool {
     row(ui, label, tip, |ui, id| {
         let flipped = crate::chrome::switch(ui, *on).labelled_by(id).clicked();
         *on ^= flipped;
@@ -68,7 +70,7 @@ fn whole_song_switch(ui: &mut egui::Ui, cycle: bool, label: &str, tip: &str, on:
     false
 }
 
-fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, label: &str, tip: &str, now: &mut T, items: &[(T, &str)]) {
+pub(super) fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, label: &str, tip: &str, now: &mut T, items: &[(T, &str)]) {
     row(ui, label, tip, |ui, id| {
         let shown = items.iter().find(|(item, _)| item == now).map_or("", |(_, name)| *name);
         let combo = crate::controls::combo(salt).selected_text(shown).show_ui(ui, |ui| {
@@ -81,7 +83,7 @@ fn choice<T: Copy + PartialEq>(ui: &mut egui::Ui, salt: &str, label: &str, tip: 
 }
 
 /// A number, red while it is out of range (a typed value from an older version).
-fn number(ui: &mut egui::Ui, id: egui::Id, valid: bool, value: egui::DragValue<'_>) {
+pub(super) fn number(ui: &mut egui::Ui, id: egui::Id, valid: bool, value: egui::DragValue<'_>) {
     if !valid {
         ui.visuals_mut().override_text_color = Some(crate::theme::palette().error);
     }
@@ -104,7 +106,12 @@ pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<u
     });
 
     section(ui, "Objects without a hit");
-    without_a_hit(ui, c);
+    let kept = c.switches.keep_unmatched;
+    crate::controls::enabled_ui(ui, !kept, |ui| without_a_hit(ui, c));
+    if kept {
+        let text = RichText::new(KEPT).size(12.0).color(crate::theme::palette().muted);
+        ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Wrap));
+    }
     switch(
         ui,
         crate::hs_labels::EXPORT_MUTE_UNMATCHED,
@@ -157,6 +164,7 @@ pub(super) fn draw(ui: &mut egui::Ui, c: &mut Choices, mute_candidates: Option<u
         &mut c.take_over_samples,
     );
     switch(ui, "Allow new sample numbers", "Off: Export stops when it needs a sample number the mapset does not have yet.", &mut c.allow_schema_growth);
+    super::more_options::draw(ui, &mut c.switches, c.copy_volumes);
     flipped
 }
 

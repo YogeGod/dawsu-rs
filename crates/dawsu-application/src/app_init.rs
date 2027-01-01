@@ -231,6 +231,7 @@ impl Application {
                 export: export::Slot::default(),
                 on_save: None,
                 then: None,
+                records: Default::default(),
                 saves: Default::default(),
                 pending_save_review: None,
                 output_problems: Vec::new(),

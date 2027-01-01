@@ -1,7 +1,9 @@
 //! The choices of the Export window, and what they ask the application for.
 
-use dawsu_application::{AdditionOnlyNormal, ExportChoices, ExportOptions, ExportWriteMode, MixFormat, OwnChoices, SingleSampleFormat, TickPolicy};
-use dawsu_hitsounding::copy::{CopyCollisionPolicy, CopyOptions, FallbackSound, SliderEndMuteOptions};
+use dawsu_application::{
+    AdditionOnlyNormal, CopySwitches, ExportChoices, ExportOptions, ExportWriteMode, MixFormat, OwnChoices, SingleSampleFormat, TickPolicy,
+};
+use dawsu_hitsounding::copy::{CopyOptions, FallbackSound, SliderEndMuteOptions};
 use std::path::PathBuf;
 
 /// What the mapper chose in the window.
@@ -27,6 +29,8 @@ pub struct Choices {
     pub auto_cleanup_stale: bool,
     pub take_over_samples: bool,
     pub apply_volume_envelope: bool,
+    /// The ones under More options.
+    pub switches: CopySwitches,
     /// For the next Export only.
     pub own: OwnChoices,
     /// Only the hits between the ruler's markers. For the next Export only.
@@ -55,6 +59,7 @@ impl Default for Choices {
             auto_cleanup_stale: true,
             take_over_samples: false,
             apply_volume_envelope: true,
+            switches: CopySwitches::default(),
             own: OwnChoices::default(),
             cycle: false,
         }
@@ -84,15 +89,11 @@ impl From<ExportChoices> for Choices {
             auto_cleanup_stale: c.auto_cleanup_stale,
             take_over_samples: c.take_over_samples,
             apply_volume_envelope: c.apply_volume_envelope,
+            switches: c.switches,
             own: OwnChoices::default(),
             cycle: false,
         }
     }
-}
-
-/// The sound of objects without a hit plays at 5 to 100 %.
-pub fn clamp_fallback_volume(volume: i32) -> i32 {
-    volume.clamp(5, 100)
 }
 
 /// The beat snaps slider ends are muted on.
@@ -121,7 +122,9 @@ pub fn min_beats_valid(beats: f64) -> bool {
 }
 
 pub(super) fn valid(choices: &Choices) -> bool {
-    match_within_valid(choices.match_within) && (!choices.slider_end_mute.enabled || min_beats_valid(choices.slider_end_mute.min_beats))
+    match_within_valid(choices.match_within)
+        && (!choices.slider_end_mute.enabled || min_beats_valid(choices.slider_end_mute.min_beats))
+        && super::more_options::valid(&choices.switches)
 }
 
 /// The difficulties that are switched on.
@@ -131,14 +134,8 @@ pub fn included_targets(targets: &[PathBuf], choices: &Choices) -> Vec<PathBuf> 
 
 /// Copy's part of the choices.
 pub fn copy_options(choices: &Choices) -> CopyOptions {
-    CopyOptions {
-        leniency: choices.match_within,
-        collision_policy: if choices.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
-        copy_volumes: choices.copy_volumes,
-        slider_end_mute: choices.slider_end_mute.clone(),
-        fallback_sound: choices.fallback_sound.map(|f| FallbackSound { volume: clamp_fallback_volume(f.volume), ..f }),
-        ..CopyOptions::default()
-    }
+    let Choices { match_within, later_wins, copy_volumes, slider_end_mute, fallback_sound, switches, .. } = choices;
+    dawsu_application::copy_options(*match_within, *later_wins, *copy_volumes, slider_end_mute, *fallback_sound, switches)
 }
 
 /// What the check and the write are asked for. With a `range`, what works on the whole map stays off.

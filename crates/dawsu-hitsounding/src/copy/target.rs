@@ -29,6 +29,8 @@ pub(super) fn plan_target(
 
     // Source moments in time order (moments added to the model come last in it).
     let mut from: Vec<&Moment> = source.moments().iter().filter(|m| range::holds(options.range, m.time().ms())).collect();
+    // A deleted or moved hit leaves an empty moment behind, until the map is opened again.
+    from.retain(|m| m.place() != Place::NoObject || m.hits().next().is_some());
     if options.range.is_some() && from.iter().all(|m| m.hits().next().is_none()) {
         return Some(TargetOutcome::Refused("the open difficulty has no hits in this section".into()));
     }
@@ -98,6 +100,9 @@ pub(super) fn plan_target(
         // a hit just before a green line plays that line.
         let target_state = state_at(&target_cp, time + target_offset + CONTROL_POINT_LENIENCY);
         let source_state = state_at(&source_cp, time + source_offset + CONTROL_POINT_LENIENCY);
+        if !options.copy_hitsounds && own.stays(m.place()) {
+            continue;
+        }
         let current: Vec<SampleIdentity> = m.hits().cloned().collect();
         let preserve_volume = options.copy_volumes && options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
         let mut overrides = None;
@@ -237,7 +242,9 @@ pub(super) fn plan_target(
     let silent = under.silent;
 
     // Muting and the fallback sound also leave the mapper's own changes and other sections alone.
-    let own_hits = before.iter().enumerate().filter(|(_, m)| own.keeps_hit(m.place())).map(|(i, _)| i);
+    // Without copying hitsounds no end loses a sound to muting.
+    let stays = |m: &Moment| own.keeps_hit(m.place()) || !options.copy_hitsounds && !own_changes::own_sounds(m.hits()).is_empty();
+    let own_hits = before.iter().enumerate().filter(|(_, m)| stays(m)).map(|(i, _)| i);
     let matched_indices: HashSet<usize> = matched.keys().copied().chain(own_hits).chain(0..inside.start).chain(inside.end..before.len()).collect();
     let mute_candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
         &to,
@@ -258,6 +265,7 @@ pub(super) fn plan_target(
     };
     let mut fallback_applied = HashSet::new();
     if options.copy_hitsounds
+        && options.mode == CopyMode::OverwriteEverything
         && let Some(fb) = options.fallback_sound
     {
         let fb_volume = fb.clamped_volume();
@@ -267,13 +275,17 @@ pub(super) fn plan_target(
                 continue;
             }
             fallback_applied.insert(i);
-            if set_moment(&mut to, MomentId(i), &fb_lanes, fb_volume) && changed_moments.insert(i) {
+            let stays_quiet = options.always_preserve_5_volume && m.volume() == MINIMUM_PLAYED_VOLUME;
+            let volume = if stays_quiet { MINIMUM_PLAYED_VOLUME } else { fb_volume };
+            if set_moment(&mut to, MomentId(i), &fb_lanes, volume) && changed_moments.insert(i) {
                 changed += 1;
             }
         }
     }
     let copied = if options.copy_hitsounds { copy_bodies(source, &mut to, &before, &matched, &from, options) } else { HashSet::new() };
-    own.keep_bodies(&mut to, &copied, options.copy_volumes);
+    if options.copy_hitsounds {
+        own.keep_bodies(&mut to, &copied, options.copy_volumes);
+    }
     let own_changes::Finished { changes: mut own_changes, kept: mut kept_changes, mut gave_way } = own.finish(&before, &to, &problems);
 
     let storyboard = left_out::Storyboard { source_file, target_times: &target_times, folder_files, options };

@@ -106,6 +106,8 @@ pub struct OwnHits {
     pub(crate) changes: dawsu_hitsounding::copy::own_changes::OwnChanges,
     /// This Export writes no record: a cycle Export into a difficulty without a known one.
     pub(crate) skip_record: bool,
+    /// Where the hits came from, for the record.
+    pub(crate) from: Option<crate::export::behind::MadeFrom>,
 }
 
 pub struct WritePlan {
@@ -170,7 +172,9 @@ impl WritePlan {
     /// ([`crate::export`]'s `last_export`).
     pub(crate) fn records(&self) -> Result<Vec<(&Path, Vec<u8>)>, String> {
         let targets = self.own.iter().filter(|own| !own.skip_record).filter_map(|own| Some((own, self.files.iter().find(|planned| planned.path == own.path)?)));
-        targets.map(|(own, planned)| Ok((own.path.as_path(), crate::export::last_export::encode(&planned.file.to_bytes(), &own.changes)?))).collect()
+        targets
+            .map(|(own, planned)| Ok((own.path.as_path(), crate::export::last_export::encode_from(&planned.file.to_bytes(), &own.changes, own.from.clone())?)))
+            .collect()
     }
 
     /// The base hitsound difficulty this plan writes, if Generate is part of it.

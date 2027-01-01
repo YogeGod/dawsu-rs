@@ -5,7 +5,7 @@ use dawsu_keysounding::{KeysoundProject, ProjectError};
 use std::path::Path;
 
 /// The difficulty's own keysounds are newer. Also the error when Save would write over them.
-pub(super) const NEWER: &str = "The keysounds of this difficulty were saved by a newer dawsu!, so they stay as they are. Update dawsu! to open them. Save keysounds as… keeps what you draw here in another file.";
+pub(super) const NEWER: &str = "The keysounds of this difficulty were saved by a newer dawsu!, so they stay as they are. Update dawsu! to open them. File > Save keysounds as… keeps what you draw here in another file.";
 pub(super) const UNREADABLE_TARGET: &str = "could not be read, so it was not replaced. Choose another name.";
 
 pub(super) enum Unreadable {

@@ -13,6 +13,7 @@ mod plan;
 mod sounds;
 mod write;
 
+pub(crate) use copy::timed;
 pub(crate) use plan::plan;
 pub(crate) use write::write;
 

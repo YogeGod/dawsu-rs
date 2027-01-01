@@ -32,9 +32,6 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
             if button(ui, ready, "New…").clicked() {
                 asked = Some(Ask::NewDifficulty);
             }
-            if button(ui, ready, "Copy…").clicked() {
-                asked = Some(Ask::Copy);
-            }
             if button(ui, ready, "Merge settings…").clicked() {
                 asked = Some(Ask::MergeSettings);
             }

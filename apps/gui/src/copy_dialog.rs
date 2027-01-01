@@ -1,4 +1,4 @@
-//! Map › Copy hitsounds…: copy the open difficulty's hitsounds into the mapset's other difficulties.
+//! Import master hitsounds… in the Overview: copy the open main difficulty's hitsounds into the mapset's other difficulties.
 //! Review output sends `copy_hitsounds`, whose plan the output review (`prompts.rs`) shows before
 //! anything is written.
 
@@ -101,20 +101,13 @@ fn display_label(path: &std::path::Path, all: &[&std::path::Path]) -> String {
 }
 
 /// Tauri `positiveDivisors`: whole numbers from 1, split on commas or spaces; `None` on anything else.
-fn divisors(text: &str) -> Option<Vec<u32>> {
+pub(crate) fn divisors(text: &str) -> Option<Vec<u32>> {
     let values: Option<Vec<u32>> =
         text.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()).map(|t| parse_u32_digits(t).filter(|&v| v >= 1)).collect();
     values.filter(|v| !v.is_empty())
 }
 
 impl CopyDialog {
-    /// Opens with the mapset's other difficulties to pick from (Tauri `openCopy`).
-    pub fn start(scene: &SceneSnapshot) -> Self {
-        let targets = scene.difficulties.iter().filter(|p| **p != scene.path).map(|p| (p.clone(), false)).collect();
-        let open_id = COPY_DIALOG_SEQ.fetch_add(1, Ordering::Relaxed);
-        CopyDialog { open: true, open_id, source: scene.path.clone(), targets, ..CopyDialog::default() }
-    }
-
     /// Opens for the Overview's "Import master hitsounds…": the open master is the source, the
     /// `ticked` difficulties start ticked, and "Keep unmatched hits" is on, so Review output sends
     /// `integrity::import_options()` (the overview check's options) until the mapper changes one.
@@ -215,8 +208,7 @@ impl CopyDialog {
         let source_label = display_label(&self.source, &all_paths);
         let target_labels: Vec<(String, String)> = self.targets.iter().map(|(p, _)| (display_label(p, &all_paths), file_name(p))).collect();
         let empty = self.targets.is_empty();
-        let title = if self.import_mode { IMPORT_TITLE } else { "Copy hitsounds" };
-        let spec = crate::chrome::ModalSpec::new("copy-hitsounds", title, 480.0);
+        let spec = crate::chrome::ModalSpec::new("copy-hitsounds", IMPORT_TITLE, 480.0);
         let rect = crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 if empty {

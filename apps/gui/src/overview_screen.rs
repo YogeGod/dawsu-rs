@@ -100,7 +100,7 @@ pub(crate) enum Ask {
     },
     /// Picks the integrity master (`None`: the automatic pick again; P3-03 S6). Never the document.
     Master(Option<PathBuf>),
-    /// Opens Copy hitsounds in import mode, these difficulties ticked (P3-03 OD5). Writes nothing.
+    /// Opens Import master hitsounds, these difficulties ticked (P3-03 OD5). Writes nothing.
     Import(Vec<PathBuf>),
 }
 

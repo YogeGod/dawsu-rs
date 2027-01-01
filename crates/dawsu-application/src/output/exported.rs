@@ -11,6 +11,8 @@ pub struct Exported {
     pub skipped: usize,
     /// The names of the difficulties left out because the mapper has to choose first.
     pub unknown: Vec<String>,
+    /// Copy hitsounds is off, so an Export does not make them known.
+    pub no_hitsounds: bool,
     /// The mapper's own changes that stay in the difficulties.
     pub kept: usize,
     /// The new objects that lost a sound of their own to a hit of the open difficulty.
@@ -48,6 +50,7 @@ impl Exported {
             unchanged,
             skipped: plan.skipped.iter().filter(|skipped| !skipped.unknown).count(),
             unknown: plan.skipped.iter().filter(|skipped| skipped.unknown).map(|skipped| skipped.name.clone()).collect(),
+            no_hitsounds: false,
             kept: plan.own.iter().map(|own| own.kept.len()).sum(),
             gave_way: plan.own.iter().map(|own| own.gave_way.len()).sum(),
             hits,
@@ -101,7 +104,12 @@ impl Exported {
         }
         if !self.unknown.is_empty() {
             let has = if self.unknown.len() == 1 { "has hitsounds of its own" } else { "have hitsounds of their own" };
-            notes.push(format!("{} {has}. Open Export once to choose what stays.", self.unknown.join(" and ")));
+            let advice = match (self.no_hitsounds, self.unknown.len()) {
+                (false, _) => ". Open Export once to choose what stays.",
+                (true, 1) => " and was left out. To change its volumes, use Export.",
+                (true, _) => " and were left out. To change their volumes, use Export.",
+            };
+            notes.push(format!("{} {has}{advice}", self.unknown.join(" and ")));
         }
         if self.default_sounds > 0 {
             let sounds = if self.default_sounds == 1 { "default sound" } else { "default sounds" };

@@ -2,9 +2,9 @@
 //! write the same `.osu` bytes that Save writes for that document?
 //!
 //! Measured answer: no. `request_export_osz` packs the mapset folder as it is on disk
-//! (`app_save_io/osz_export.rs`), so unsaved edits are left out. The app's unsaved-edits prompt
-//! offers "Save & Export…" (Save first, then the archive holds the Save bytes) or "Export saved
-//! files as-is…" (the archive holds the last saved bytes). This test pins both results.
+//! (`app_save_io/osz_export.rs`), so unsaved edits are left out. The Export window
+//! says so and has a "Save now" button (then the archive holds the Save bytes). This test pins both
+//! results.
 
 use super::export_osz::minimal_osu;
 use crate::poll_until_idle;

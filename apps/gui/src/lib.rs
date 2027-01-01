@@ -267,8 +267,6 @@ pub struct Native {
     bulk_delete: Option<lane_select::BulkDelete>,
     copy: copy_dialog::CopyDialog,
     generate: prompts::GenerateDialog,
-    /// File › Export .osz… confirmation & post-save export handoff.
-    pub(crate) export_osz: prompts::ExportOszDialog,
     /// Transport time signature editor.
     time_sig: time_sig::TimeSignatures,
     /// Quantize…, Repeat…, Edit range… and Scale by volume….

@@ -67,6 +67,7 @@ impl Application {
         self.poll_keysound_live_assets();
         // Before main's job: its arms can return early.
         self.poll_export();
+        self.poll_export_records();
         self.poll_export_on_save();
         self.poll_cut_off();
         match try_take_channel(&mut self.jobs.song_job) {
@@ -592,6 +593,7 @@ impl Application {
                     Ok((count, tracking_warning, published, index_schema, cleanup)) => {
                         self.save_export.export.cleanup_work = cleanup;
                         self.save_export.export.take_write(&Ok(count));
+                        self.keep_place();
                         self.note_exported_lanes(&published);
                         let published: Vec<_> = published.into_iter().map(|file| file.name).collect();
                         self.pending_published(&published, &[]);

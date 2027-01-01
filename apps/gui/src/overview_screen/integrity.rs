@@ -185,7 +185,7 @@ pub(crate) fn notice(app: &Application, stale: bool) -> Option<(String, Color32)
 /// The copy button's words before the count, also how screen readers and tests find it.
 pub(crate) const COPY_TO: &str = "Copy to";
 
-/// "Copy to 4 difficulties…": asks for Copy hitsounds in import mode with the flagged
+/// "Copy to 4 difficulties…": asks for Import master hitsounds with the flagged
 /// difficulties ticked (`Ask::Import`). Off, with the reason on hover, until the open main
 /// difficulty's results are current and something is flagged. `None` without a main difficulty.
 pub(super) fn copy_button(app: &Application, stale: bool) -> Option<(String, Vec<std::path::PathBuf>, Result<String, String>)> {
@@ -205,7 +205,7 @@ pub(super) fn copy_button(app: &Application, stale: bool) -> Option<(String, Vec
         1 => format!("{COPY_TO} 1 difficulty…"),
         n => format!("{COPY_TO} {n} difficulties…"),
     };
-    let tip = "Opens Copy hitsounds with the difficulties that differ ticked. Nothing is written until you review and apply.".to_string();
+    let tip = "Opens Import master hitsounds with the difficulties that differ ticked. Nothing is written until you review and apply.".to_string();
     Some((text, targets, why_not.map_or(Ok(tip), Err)))
 }
 

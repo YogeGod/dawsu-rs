@@ -94,7 +94,7 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 - One object cannot play every combination. When your change does not go together with the new sounds, the object stays as it is. Hold the pointer over the sound in the list to see that.
 - An open row lists your changes, and they are blue diamonds in the small timeline. **Use the export** gives one of them up, **Use the export instead** all of them. Both count until you close the window.
 - A new object gets the hits of the open difficulty, and the row says when it had a sound of its own. Where no hit lands, it keeps its whistle, finish, clap or sound file.
-- **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also parts that are quieter or have another sample set than the rest of the difficulty. With **Also export to my difficulties** on, Ctrl+S leaves such a difficulty out until you export to it once. An `.osz` or a hitsound-only folder does not count as that, so dawsu! asks again after it.
+- **The first export** to a difficulty with hitsounds replaces them. Click **Keep mine** in its row to keep them, also parts that are quieter or have another sample set than the rest of the difficulty. With **Copy hitsounds** off or **Keep hits without a match** on, the row says what changes instead. With **Also export to my difficulties** on, Ctrl+S leaves such a difficulty out until you export to it once. These do not count as that, and dawsu! asks again after them: an `.osz`, a hitsound-only folder, an export of the **Cycle range only**, and one with **Copy hitsounds** off and without **Keep mine**.
 - While a volume curve is on, the curve sets the volumes and only your sounds stay.
 - **Revert mapset to original…** starts over: the next export counts as the first one. It does too when a guest mapper sends a version with other objects. After you rename a difficulty or move the mapset folder, dawsu! still knows your changes, unless you also changed much of it in osu!.
 
@@ -114,12 +114,15 @@ Export to `[Easy]`, take a clap away there in osu!'s editor or in dawsu!, and ex
 
 ### Where it goes
 
-- **Save as → .osu files** changes the difficulties in your mapset folder. Each changed file is backed up first, outside the mapset.
-- **Save as → .osz file** packs the whole mapset with the new hitsounds into one `.osz` and asks where to put it. Your mapset stays as it is. Unsaved changes in the open difficulty are not in it, so save first. With every difficulty switched off, it packs the mapset as it is saved.
-- **Save as → Hitsound-only folder** makes a folder of its own with the song, the difficulties and every sample they play, also samples that were already in your mapset. A storyboard file (.osb) comes along only when it plays sounds, without its pictures. Your mapset stays as it is. **Choose folder…** puts that folder inside the one you pick, so you can pick osu!'s Songs folder. A file that is already there with other contents is never overwritten: Export names it and stops.
+Pick it on top of the window, under **Where to**. The line above the button says what will be written.
+
+- **My difficulties** writes the other difficulties in your mapset folder and then saves the open one. Each changed file is backed up first, outside the mapset.
+- **.osz file** packs the whole mapset into one `.osz` and asks where to put it. Your mapset stays as it is. Switched on are only the difficulties you exported to before, or all of them when a `[Hitsounds]` difficulty is open. A difficulty that is off under **My difficulties** starts off here and in the folder too, and so does one that appears in the mapset folder while the window is open. Is something not saved yet? The window says so and has a **Save now** button. With every difficulty switched off, it packs the mapset as it is saved.
+- **Hitsound-only folder** makes a folder of its own with the song, the difficulties and every sample they play, also samples that were already in your mapset. A storyboard file (.osb) comes along only when it plays sounds, without its pictures. Your mapset stays as it is. **Choose folder…** puts that folder inside the one you pick, so you can pick osu!'s Songs folder. A file that is already there with other contents is never overwritten: Export names it and stops.
+- **MIDI file** writes the hits of the open difficulty as notes into one `.mid` file, also the ones you have not saved.
 - **What gets written** lists every new sample file, the files that are used again, the old dawsu! files that move out, and the size of the map. A sample that would hold only osu!'s default sounds is left out unless you pick **Write the copy** here.
 
-When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check fails, **Try again** only checks again.
+When Export is done the window closes and one message tells what it did, for example `Exported to 2 difficulties. 34 of 36 hits. 2 keep the sound the map had.` If a write fails, the window stays open with the reason and **Try again**. If the check failed, or you changed something since, **Try again** only checks again.
 
 To export at every save, turn on **Also export to my difficulties** in the menu of the arrow next to **Save**.
 
@@ -129,15 +132,26 @@ To export at every save, turn on **Also export to my difficulties** in the menu 
 
 - **Match hits within:** how far a hit may be from an object to be copied onto it (`5 ms`).
 - **Copy volumes**, and **Two hits on one object:** combine them, or let the later one win.
-- **Sound they get:** what objects without a hit play, either their plain hitnormal or a `Normal`, `Soft` or `Drum` one at a volume you pick.
+- **Sound they get:** what objects without a hit play, either their plain hitnormal or a `Normal`, `Soft` or `Drum` one at a volume you pick. It does nothing while **Keep hits without a match** is on.
 - **Mute slider ends (5%):** sets slider ends without a hit to `5%` volume with green lines. Pick the shortest slider, the beat snap, and whether spinner ends count too. Slider ends with a hit are never muted.
 - **Silent hitnormals** uses the same switch as the menu next to **Save**. You can [pick the drums](Drums-Stems-and-Keysounds.md#pick-which-hits-get-a-silent-hitnormal) that get a blank hitnormal for this difficulty. A hitnormal you placed yourself stays audible.
 - **File type** of the samples dawsu! makes: WAV 16-bit, WAV 32-bit float or OGG. **Convert single sounds too** does the same for sounds that need no mixing.
 - **Trim and fix samples:** takes the silence before a sound away, so it plays on time, and makes samples shorter than `25 ms` long enough for the Ranking Criteria.
-- **Also use slider ticks:** a hit without an object that falls on a slider tick becomes the sound of that tick.
+- **Also use slider ticks:** a hit without an object that falls on a slider tick becomes the sound of that tick, unless it already plays as a timed sample there.
 - **Use the Shared Base volume curve:** writes the curve as green lines. Each export can lower the volumes that are in the map again, so export with a curve once. **Also export to my difficulties** waits while this is on and one of the chosen difficulties has a curve.
 - **Move old dawsu! files out** and **Move unused samples out:** moves files nothing plays any more to dawsu!'s own folder. They are never deleted. A file that any difficulty, storyboard, other game mode or Undo still needs stays.
 - **Allow new sample numbers:** off, Export stops when it needs a sample number the mapset does not have yet.
+
+**More options** at the end has the switches of the old **Copy hitsounds** window. Most maps don't need them, and **Also export to my difficulties** uses them too.
+
+- **Keep hits without a match:** objects without a hit keep the sounds they have. If you take a hit away in the open difficulty later, the others keep it too.
+- **Copy hitsounds**, **Copy slider body sounds**, and **Copy sample sets and numbers:** switch off what should stay as it is in the other difficulties.
+- **Keep hits at 5%:** objects at `5%` volume stay that quiet.
+- **First sample number:** new mixed sounds get numbers from here on.
+- **Never create silent hitnormals:** an object that would get one keeps its own sound.
+- **Copy storyboard samples:** the timed samples of the open difficulty come along. With **Keep hits without a match** on, timed samples that are already in the other difficulties stay as they are, also their volume. With it off, Export replaces them all, and **Also export to my difficulties** stops and says why.
+- **Timed samples at slider ticks** and **Timed samples during slides:** a hit without an object plays as a timed sample there. Both need **Keep hits without a match**, **Copy hitsounds**, and **Copy sample sets and numbers**.
+- **Mute slider ends by beat divisor:** pick the beats where a slider end goes to `5%`, with a shortest slider, a sample number and a sample set. It is used instead of **Mute slider ends (5%)**.
 
 ### The check before writing
 

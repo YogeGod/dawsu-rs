@@ -159,6 +159,36 @@ fn render_keysounds() {
     save(&mut h, "keysounds.png");
 }
 
+/// The tour steps that show the Difficulty tab or the Keysounds view, in the size of the other tour pictures.
+#[test]
+#[ignore = "makes a picture, checks nothing"]
+fn render_tour_steps() {
+    use crate::tour_catalog::TourKind;
+    if !enabled() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    let steps = [
+        (TourKind::Extended, 23, "../tour-extended/step-23-ext-23-difficulty-tab.png"),
+        (TourKind::Extended, 29, "../tour-extended/step-29-ext-29-keysounds-instrument.png"),
+        (TourKind::Extended, 30, "../tour-extended/step-30-ext-30-keysounds-tools.png"),
+        (TourKind::Extended, 31, "../tour-extended/step-31-ext-31-keysounds-ghosts-typing.png"),
+        (TourKind::Extended, 32, "../tour-extended/step-32-ext-32-keysounds-roll-export.png"),
+        (TourKind::Guided, 23, "../tour/step-23-keysounds-toolbar.png"),
+        (TourKind::Guided, 24, "../tour/step-24-keysounds-piano-roll.png"),
+    ];
+    for (kind, step, name) in steps {
+        let root = DataRoot::create();
+        let mut h = shared::build(&root, egui::vec2(1440.0, 810.0), None);
+        open_practice(&mut h);
+        to_editor(&mut h);
+        h.state_mut().quick.jump_for_test(kind, step, false);
+        h.run_steps(40);
+        settle_jobs(&mut h, name);
+        save(&mut h, name);
+    }
+}
+
 #[test]
 #[ignore = "makes a picture, checks nothing"]
 fn render_sample_editor() {

@@ -31,7 +31,7 @@ pub(super) struct Copied {
 }
 
 /// The timed sounds of `file`, each as one text that is the same after it was written and read.
-pub(super) fn timed(file: &OsuFile) -> BTreeSet<String> {
+pub(crate) fn timed(file: &OsuFile) -> BTreeSet<String> {
     file.storyboard_samples().iter().map(timed_key).collect()
 }
 
@@ -91,7 +91,7 @@ pub(super) fn hitsounds(
     let (our_timed, our_samples) = (timed(ours), ours.storyboard_samples());
     for sample in target.file.storyboard_samples() {
         let key = timed_key(&sample);
-        // Copy leaves one alone that is there already, but only when it is exactly the same.
+        // Copy leaves one alone that is there already, so an older one of the project goes first.
         let same = || our_samples.iter().any(|ours| ours.time == sample.time && ours.volume == sample.volume && timed_key(ours) == key);
         if (last.contains(&key) || our_timed.contains(&key)) && !same() {
             let _ = target.file.remove_storyboard_sample(sample.line);

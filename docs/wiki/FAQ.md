@@ -10,7 +10,7 @@ Quick jump: [File Safety](#file-safety) · [Editing & Export](#editing--export) 
 
 ### Does dawsu! modify my `.osu` files when I open them?
 
-No. Opening a difficulty only reads it into memory. Your existing `.osu` files stay as they are until you press **Save** (<kbd>Ctrl</kbd>+<kbd>S</kbd>), apply changes across difficulties in **Shared Base**, or run **Export** (**File → Export…**) into **This mapset**. Before overwriting any `.osu` file, dawsu! backs up the original outside your mapset folder and leaves unedited lines byte-identical.
+No. Opening a difficulty only reads it into memory. Your existing `.osu` files stay as they are until you press **Save** (<kbd>Ctrl</kbd>+<kbd>S</kbd>), apply changes across difficulties in **Shared Base**, or run **Export** (**File → Export…**) to **My difficulties**. Before overwriting any `.osu` file, dawsu! backs up the original outside your mapset folder and leaves unedited lines byte-identical.
 
 Starting a new hitsound difficulty is different because it adds a file. When you click **Custom samples only**, **12 osu! default lanes**, or **Drum VST3 kit**, dawsu! creates a new `[Hitsounds]` `.osu` file in the mapset folder right away.
 

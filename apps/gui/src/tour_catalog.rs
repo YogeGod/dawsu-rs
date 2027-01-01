@@ -529,7 +529,7 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
             target: TourTarget::RightBrowser,
             side: CardSide::Left,
             title: "Difficulty Coverage Audit & Spread Tools",
-            body: "Switch the right panel to Difficulty to audit empty objects, missing hitsounds, and sets-merged markers, check your .osz upload-size budget, mute empty slider ends in one click, or launch Generate…, New…, and Copy….".into(),
+            body: "Switch the right panel to Difficulty to audit empty objects, missing hitsounds, and sets-merged markers, check your .osz upload-size budget, mute empty slider ends in one click, or launch Generate… and New….".into(),
             slug: "ext-23-difficulty-tab",
             stage: TourStage { mode: TourMode::Hitsounds, inspector: false, controller: true, mixer: false, browser_tab: Some("difficulty"), slider_lanes: false },
         },

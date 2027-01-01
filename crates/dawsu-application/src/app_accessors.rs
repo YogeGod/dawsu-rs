@@ -22,9 +22,17 @@ impl Application {
     pub fn has_dirty_keysounds(&self) -> bool {
         self.keysound.keysound_history.dirty
     }
+    /// The last Save could not write the keysounds with the difficulty, or a newer dawsu! wrote those there.
+    pub fn keysounds_need_another_file(&self) -> bool {
+        self.keysound.keysound_history.save_refused
+    }
     pub(crate) fn outgoing_edits(&self) -> Option<crate::app_state::OutgoingEdits> {
         let hits = self.doc_session.document.as_ref()?.composer.history.version();
         Some(crate::app_state::OutgoingEdits { hits, keysounds: self.keysound.keysound_history.edits })
+    }
+    /// Whether there are keysounds, which go into a MIDI file too.
+    pub fn has_keysound_tracks(&self) -> bool {
+        !self.keysound.keysounds.document.tracks.is_empty()
     }
     /// Goes up with every change of the keysounds, also one the piano roll did not ask for.
     pub fn keysounds_revision(&self) -> u64 {

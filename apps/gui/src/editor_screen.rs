@@ -113,13 +113,6 @@ impl Native {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
             Some(inspector::Ask::SwitchDifficulty(path)) => self.app.switch_difficulty(path, self.view.start_ms, self.view.ms_per_px.recip()),
             Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
-            Some(inspector::Ask::Copy) => {
-                if !self.app.is_busy()
-                    && let Some(scene) = self.scene.as_ref()
-                {
-                    self.copy = copy_dialog::CopyDialog::start(scene);
-                }
-            }
             Some(inspector::Ask::MergeSettings) => self.inspector.open_merge_settings(&self.app),
             Some(inspector::Ask::TrackColor { keys, label, current, at }) => {
                 self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })

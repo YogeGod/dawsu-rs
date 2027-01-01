@@ -5,15 +5,18 @@
 //! of the difficulty. A record that is missing, damaged or from a newer version counts as "no Export
 //! yet", never as an error.
 
+use super::behind::MadeFrom;
 use crate::ExportOptions;
 use crate::original_snapshot::recovery_set::optional;
 use crate::output::{SkippedTarget, difficulty_label};
 use crate::project::path_digest;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
+use dawsu_hitsounding::copy::CopyMode;
 use dawsu_hitsounding::copy::own_changes::{OwnChanges, Parts, Since};
 use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 const VERSION: u32 = 1;
@@ -25,6 +28,9 @@ struct Header {
     sha256: String,
     /// The mapper's own changes: object number, slider part, and which sounds.
     yours: Vec<(usize, usize, u8)>,
+    /// Where the hits came from. Missing in the records of an older dawsu!, which ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<MadeFrom>,
 }
 
 /// The records of one mapset.
@@ -74,9 +80,14 @@ pub(crate) fn all_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(records)
 }
 
+/// A record that does not say where its hits came from.
 pub(crate) fn encode(written: &[u8], own: &OwnChanges) -> Result<Vec<u8>, String> {
+    encode_from(written, own, None)
+}
+
+pub(crate) fn encode_from(written: &[u8], own: &OwnChanges, from: Option<MadeFrom>) -> Result<Vec<u8>, String> {
     let yours = own.entries().map(|((object, node), parts)| (object, node, parts.bits())).collect();
-    let mut bytes = serde_json::to_vec(&Header { version: VERSION, sha256: sha256_hex(written), yours }).map_err(|e| e.to_string())?;
+    let mut bytes = serde_json::to_vec(&Header { version: VERSION, sha256: sha256_hex(written), yours, from }).map_err(|e| e.to_string())?;
     bytes.push(b'\n');
     bytes.extend_from_slice(written);
     Ok(bytes)
@@ -85,6 +96,19 @@ pub(crate) fn encode(written: &[u8], own: &OwnChanges) -> Result<Vec<u8>, String
 fn split(record: &[u8]) -> Option<(Header, &[u8])> {
     let end = record.iter().position(|byte| *byte == b'\n')?;
     Some((serde_json::from_slice(&record[..end]).ok()?, &record[end + 1..]))
+}
+
+/// Where the hits of a record came from.
+fn from_of(record: &[u8]) -> Option<MadeFrom> {
+    split(record).and_then(|(header, _)| header.from)
+}
+
+/// The same from the file at `path`, of which only the first line is read. The outer `None` is for a
+/// difficulty without a record.
+pub(crate) fn made_from(path: &Path) -> Option<Option<MadeFrom>> {
+    let mut line = Vec::new();
+    BufReader::new(fs::File::open(path).ok()?).read_until(b'\n', &mut line).ok()?;
+    serde_json::from_slice::<Header>(&line).ok().filter(|header| header.version == VERSION).map(|header| header.from)
 }
 
 pub(crate) fn decode(record: &[u8]) -> Option<(OsuFile, OwnChanges)> {
@@ -108,7 +132,7 @@ pub(crate) fn checked(record: &[u8]) -> Result<Vec<u8>, String> {
         return Err(format!("Unsupported version {}.", header.version));
     }
     let (_, own) = decode(record).ok_or("The record of the last Export is damaged.")?;
-    encode(written, &own)
+    encode_from(written, &own, header.from)
 }
 
 pub(crate) fn save(data: &Path, difficulty: &Path, record: &[u8]) -> Result<(), String> {
@@ -130,23 +154,27 @@ pub(super) struct Own {
     pub(super) unknown: Vec<(PathBuf, usize)>,
     /// The targets that `options.own.skip_unknown` took out.
     pub(super) skipped: Vec<SkippedTarget>,
-    /// Export of a cycle range: what the record of each target says about the rest of the song.
+    /// Export of a cycle range, or without hitsounds: what the record of each target says about the rest.
     pub(super) outside: Vec<(PathBuf, Outside)>,
+    /// The targets where the export may have all sounds, but objects without a hit keep theirs: these sounds.
+    pub(super) kept_unmatched: Vec<(PathBuf, OsuFile, OwnChanges)>,
 }
 
-/// The mapper's own hitsounds outside the cycle range that Export writes.
+/// The mapper's own hitsounds that Export does not write: outside its cycle range, or all of them.
 pub(super) enum Outside {
-    /// They stay in the record.
-    Known(OwnChanges),
-    /// No Export is known for the rest of the song, so this one writes no record that says there is.
+    /// They stay in the record, and so does where its hits came from.
+    Known(OwnChanges, Option<MadeFrom>),
+    /// No Export is known for the rest, so this one writes no record that says there is.
     Unknown,
 }
 
 /// Reads what the mapper changed in each target since the last Export into it, and applies the
 /// choices in `options.own`.
 pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[String], cancel: &dyn Fn() -> bool) -> Result<Own, String> {
-    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new(), outside: Vec::new() };
+    let mut own = Own { changes: Vec::new(), unknown: Vec::new(), skipped: Vec::new(), outside: Vec::new(), kept_unmatched: Vec::new() };
     let mut targets = Vec::new();
+    // Then the sounds in the target are still the ones from before.
+    let no_hitsounds = !options.copy.copy_hitsounds;
     for target in std::mem::take(&mut options.targets) {
         if cancel() {
             return Err("Export preview cancelled.".into());
@@ -159,7 +187,8 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         };
         let now = OsuFile::read(bytes).file;
         let path = target.canonicalize().unwrap_or_else(|_| target.clone());
-        let since = match optional(&self::path(data, &path)?)?.as_deref().and_then(decode) {
+        let record = optional(&self::path(data, &path)?)?;
+        let since = match record.as_deref().and_then(decode) {
             Some((last, carried)) => OwnChanges::since(&last, &carried, &now, folder_files, cancel),
             // Without a record it is as if every object were another one.
             None => Since::OtherObjects,
@@ -172,8 +201,10 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
         let mut outside = Outside::Unknown;
         let mut changes = match since {
             Since::Changes(changes) => {
-                let (inside, rest) = in_range(changes);
-                outside = Outside::Known(rest);
+                let sounds = no_hitsounds.then(|| changes.clone().without_volumes());
+                let (inside, mut rest) = in_range(changes);
+                rest.merge_outside(sounds.unwrap_or_default());
+                outside = Outside::Known(rest, record.as_deref().and_then(from_of));
                 inside
             }
             Since::NotRead => OwnChanges::default(),
@@ -187,16 +218,30 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
                 if !all.is_empty() {
                     own.unknown.push((path.clone(), all.objects()));
                 }
-                if options.own.keep_all.contains(&target) { all } else { OwnChanges::default() }
+                let whole = options.copy.range.is_none();
+                if options.own.keep_all.contains(&target) {
+                    if no_hitsounds && whole {
+                        outside = Outside::Known(all.clone().without_volumes(), None);
+                    }
+                    all
+                } else {
+                    if options.copy.mode == CopyMode::OverwriteOnlyDefined && !no_hitsounds && whole {
+                        own.kept_unmatched.push((path.clone(), now.clone(), all));
+                    }
+                    OwnChanges::default()
+                }
             }
         };
         if options.own.drop_all.contains(&target) {
+            if options.copy.mode == CopyMode::OverwriteOnlyDefined && !no_hitsounds {
+                own.kept_unmatched.push((path.clone(), now.clone(), changes));
+            }
             changes = OwnChanges::default();
         }
         if let Some(keys) = options.own.drop.get(&target) {
             changes.forget(&now, keys);
         }
-        if options.copy.range.is_some() {
+        if options.copy.range.is_some() || no_hitsounds {
             own.outside.push((path, outside));
         }
         targets.push(target);

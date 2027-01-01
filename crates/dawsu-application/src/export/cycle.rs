@@ -84,13 +84,17 @@ pub(super) fn only_range(mut options: ExportOptions) -> ExportOptions {
     options
 }
 
-/// Puts the mapper's changes outside the range back for the record, after the plan and its list of
-/// kept changes are made.
+/// Puts the mapper's changes that this Export does not write back for the record, after the plan and its
+/// list of kept changes are made. The rest did not come along, so where its hits came from stays as it
+/// was.
 pub(super) fn remember(plan: &mut output::WritePlan, outside: Vec<(PathBuf, Outside)>) {
     for (path, outside) in outside {
         let Some(own) = plan.own.iter_mut().find(|own| own.path == path) else { continue };
         match outside {
-            Outside::Known(changes) => own.changes.merge_outside(changes),
+            Outside::Known(changes, from) => {
+                own.changes.merge_outside(changes);
+                own.from = from;
+            }
             Outside::Unknown => own.skip_record = true,
         }
     }
