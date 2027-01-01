@@ -199,7 +199,7 @@ fn a_save_says_why_it_cannot_export() {
         change(choices);
     };
     choose(&mut app, &|choices| choices.write_mode = ExportWriteMode::HitsoundOnly);
-    assert_eq!(app.export_on_save_targets(), Err("Export writes to a folder of its own. Change that in Export first."));
+    assert_eq!(app.export_on_save_targets(), Err("The last Export went to a folder. Export once to My difficulties first."));
     choose(&mut app, &|choices| choices.left_out = vec!["test [Easy].osu".into(), "test [Hard].osu".into()]);
     assert_eq!(app.export_on_save_targets(), Err("All other difficulties are switched off in Export."));
     set.draw(&mut app, 0);

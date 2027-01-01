@@ -169,9 +169,6 @@ pub(super) fn says(ui: &mut egui::Ui, app: &Application, export: &mut Export, ke
                 None if edited => line(ui, format!("Saves [{open}], then writes {names}. Changed files are backed up first."), p.secondary),
                 None => line(ui, format!("Writes {names}. Changed files are backed up first."), p.secondary),
             }
-            if edited {
-                line(ui, format!("[{open}] has unsaved edits. Export uses them, and saves [{open}] too."), p.secondary);
-            }
         }
         Place::Osz => {
             let text = if on {

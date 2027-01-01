@@ -73,7 +73,7 @@ impl Application {
         }
         let choices = document.export_choices().cloned().unwrap_or_default();
         if choices.write_mode == ExportWriteMode::HitsoundOnly {
-            return Err("Export writes to a folder of its own. Change that in Export first.");
+            return Err("The last Export went to a folder. Export once to My difficulties first.");
         }
         let others = self.export_targets();
         let alone = others.is_empty();
