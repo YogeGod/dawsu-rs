@@ -30,6 +30,7 @@ mod export_clarity;
 mod export_cleanup;
 mod export_copy;
 mod export_osz;
+mod export_places;
 mod export_review_list;
 mod export_sample_notes;
 mod f8_problems;

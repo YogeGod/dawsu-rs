@@ -99,25 +99,32 @@ impl Application {
             .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
             .collect();
         let silent = self.silent_hitnormals();
-        // A range is for this Export only, and so is all that was chosen with it.
+        // A range is for this Export only, and so is all that was chosen with it. The place is kept
+        // only when an Export runs (`keep_place`).
         if let Some(document) = self.doc_session.document.as_mut().filter(|_| options.copy.range.is_none()) {
             // The switch beside Save goes before the map's own choice, and never replaces it.
             let silences_all = silent == crate::SilentHitnormals::All;
             let own_choice = document.export_choices.as_ref().filter(|_| silences_all).map(|choices| choices.addition_only_normal);
             let on_save = document.export_choices.as_ref().is_some_and(|choices| choices.on_save);
-            let mode_before = document.export_choices.as_ref().map(|choices| choices.write_mode).unwrap_or_default();
+            let before = document.export_choices.take().unwrap_or_default();
+            // The list of difficulties is the one of My difficulties. An `.osz` and a folder have their own.
+            let (left_out, base) = if options.write_mode == ExportWriteMode::Direct {
+                (crate::export::kept_names(&before.left_out, left_out, &targets), options.base)
+            } else {
+                (before.left_out, before.base)
+            };
             document.export_choices = Some(ExportChoices {
                 left_out,
                 match_within: options.copy.leniency,
                 copy_volumes: options.copy.copy_volumes,
-                base: options.base,
+                base,
                 slider_audio: options.slider_audio,
                 later_wins: options.copy.collision_policy == dawsu_hitsounding::copy::CopyCollisionPolicy::LaterWins,
                 mix_format: options.mix_format,
                 slider_end_mute: options.copy.slider_end_mute.clone(),
                 fallback_sound: options.copy.fallback_sound,
                 auto_fix_staged_mixes: options.auto_fix_staged_mixes,
-                write_mode: options.write_mode.kept(mode_before),
+                write_mode: before.write_mode,
                 single_format: options.single_format,
                 addition_only_normal: own_choice.unwrap_or(options.addition_only_normal),
                 tick_policy: options.tick_policy,
@@ -210,6 +217,7 @@ impl Application {
     /// Answers with the write's id, which the window matches against `write_id`.
     pub(crate) fn run_export_in(&mut self, preview_id: u64, backups: PathBuf) -> Result<u64, String> {
         let (mut preview, exported) = self.take_checked_preview(preview_id, false)?;
+        self.keep_place(&preview.options);
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             // The folder gets every file, also those that did not change.
             let notes = output::Exported { unchanged: 0, ..exported }.notes();
@@ -224,6 +232,14 @@ impl Application {
         let id = self.save_export.export.begin_write();
         self.save_export.export.direct_from = self.exported_from(id);
         Ok(id)
+    }
+
+    /// Keeps where an Export of the whole song went with the map, for the next time the window opens.
+    fn keep_place(&mut self, options: &ExportOptions) {
+        if let Some(choices) = self.doc_session.document.as_mut().and_then(|document| document.export_choices.as_mut()).filter(|_| options.copy.range.is_none())
+        {
+            choices.write_mode = options.write_mode.kept(choices.write_mode);
+        }
     }
 
     /// Takes the preview with this id for a write, with the default sound copies the mapper chose.

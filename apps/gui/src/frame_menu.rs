@@ -1,6 +1,7 @@
 //! Draw the header and apply menu requests before choosing the visible screen.
 
 use super::*;
+use crate::export::places::Place;
 
 impl Native {
     pub(super) fn frame_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, editor: bool, other_modal: bool) -> bool {
@@ -145,7 +146,7 @@ impl Native {
             self.palette.open();
         }
         if header_right.export {
-            self.open_export();
+            self.export.open_at(Place::Difficulties);
         }
         if (header_right.overview || matches!(asked, Some(menus::Ask::Window("mapsetOverview")))) && !self.keys_mode {
             self.overview.screen = overview_screen::Screen::Overview;

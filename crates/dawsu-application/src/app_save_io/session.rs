@@ -390,7 +390,11 @@ impl Application {
             pending_samples: self.doc_session.project.as_ref().and_then(|p| p.settings.pending_samples.clone()),
             time_signatures: Some(document.time_signatures.clone()),
             export_settings: document.export_settings.clone(),
-            export_choices: document.export_choices.clone(),
+            // A look at Export leaves the map's own file as it is.
+            export_choices: document
+                .export_choices
+                .clone()
+                .filter(|choices| *choices != Default::default() || self.doc_session.project.as_ref().is_some_and(|p| p.settings.export_choices.is_some())),
             export_index_schema: document.export_index_schema.clone(),
             lane_slots: saved_slots.or_else(|| self.doc_session.project.as_ref().and_then(|p| p.settings.lane_slots.clone())),
             drum_vst: saved_drum_vst.unwrap_or_else(|| {

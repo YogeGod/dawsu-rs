@@ -26,6 +26,10 @@ impl Application {
         let hits = self.doc_session.document.as_ref()?.composer.history.version();
         Some(crate::app_state::OutgoingEdits { hits, keysounds: self.keysound.keysound_history.edits })
     }
+    /// Whether there are keysounds, which go into a MIDI file too.
+    pub fn has_keysound_tracks(&self) -> bool {
+        !self.keysound.keysounds.document.tracks.is_empty()
+    }
     /// Goes up with every change of the keysounds, also one the piano roll did not ask for.
     pub fn keysounds_revision(&self) -> u64 {
         self.keysound.keysound_history.revision

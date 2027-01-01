@@ -116,9 +116,17 @@ pub(crate) fn pick_export_osz_file(suggested: &str) -> Option<PathBuf> {
     rfd::FileDialog::new().set_title("Export .osz").add_filter("osu! Beatmap Archive", &["osz"]).set_file_name(suggested).save_file()
 }
 
+/// The same for a MIDI file.
+pub(crate) fn pick_export_midi_file(suggested: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    return pick_export_osz_file(suggested);
+    #[cfg(not(test))]
+    rfd::FileDialog::new().set_title("Export MIDI").add_filter("MIDI file", &["mid"]).set_file_name(suggested).save_file()
+}
+
 #[cfg(test)]
 thread_local! {
-    /// The file `pick_export_osz_file` answers in a test.
+    /// The file `pick_export_osz_file` and `pick_export_midi_file` answer in a test.
     pub(crate) static EXPORT_OSZ_PICK_FOR_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// The suggested filename last passed to `pick_export_osz_file` in a test.
     pub(crate) static EXPORT_OSZ_LAST_SUGGESTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

@@ -373,7 +373,7 @@ fn an_export_that_left_a_hit_out_says_so() {
     assert_eq!(crate::announce::toast_tone("Hitsound-only export written", &status), "warning");
 
     open_export(&mut harness);
-    harness.get_by_label(".osu files").click();
+    harness.get_by_label("My difficulties").click();
     ready(&mut harness, ONE);
     export(&mut harness, ONE);
     let text = "Exported to 1 difficulty. 3 of 4 hits. 1 keeps the sound the map had.";
