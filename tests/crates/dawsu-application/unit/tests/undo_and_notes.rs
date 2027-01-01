@@ -31,6 +31,7 @@ fn per_note_volumes_come_back_after_default_hitsounding_and_a_restart() {
     assert!(!app.preferences().volume_lane_line_mode, "the mapper's own choice is Per note");
 }
 
+#[cfg(windows)]
 #[test]
 fn a_drum_map_that_could_not_be_deleted_stays_in_the_list() {
     use std::os::windows::fs::OpenOptionsExt;
