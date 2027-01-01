@@ -29,6 +29,13 @@ impl HsCircleOwnership {
         (!object_ordinals.is_empty()).then(|| Self { map_digest: sha256_hex(bytes), object_ordinals, times: None })
     }
 
+    /// Of a difficulty that dawsu! makes from another one: all of its circles. `bytes` is the file as
+    /// it is written.
+    pub(crate) fn of_generated(file: &OsuFile, bytes: &[u8]) -> Option<Self> {
+        let circles = circles_by_time(file).into_values().flatten().collect();
+        Self::capture(file, bytes, &circles).map(|made| made.with_times(file))
+    }
+
     /// Notes when the circles play in `file`, the one they were captured in. Of two circles at one
     /// time nothing could tell later which one dawsu! made, so such a time is left out.
     pub(crate) fn with_times(mut self, file: &OsuFile) -> Self {

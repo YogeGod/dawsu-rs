@@ -263,12 +263,16 @@ impl Application {
     pub(super) fn begin_generate(&mut self) -> Result<(), String> {
         self.queue_create(self.saved_source()?, None)
     }
+    /// Where the sessions of the mapset of `map` are. The practice map has a place of its own.
+    pub(crate) fn sessions_of(&self, map: &Path) -> Option<PathBuf> {
+        if crate::practice::is_practice_mapset_path(map) { crate::practice::practice_project_root_for(map) } else { self.doc_session.project_root.clone() }
+    }
     fn queue_create(&mut self, path: PathBuf, starter: Option<project::HsStarterMode>) -> Result<(), String> {
         if self.is_mapset_busy() || self.has_disk_write_in_flight() || self.is_stroke_open() {
             return Err("Finish the current operation first.".into());
         }
         let data = self.shell.data_root.clone();
-        let projects = self.doc_session.project_root.clone();
+        let projects = self.sessions_of(&path);
         let generation = self.doc_session.document_generation;
         let (tx, rx) = std::sync::mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -334,11 +338,14 @@ impl Application {
         }
 
         let target = folder.join(&file_name);
-        create_file(data, &target, &planned.bytes_to_write(), cancel, |canonical_target| {
+        let bytes = planned.bytes_to_write();
+        create_file(data, &target, &bytes, cancel, |canonical_target| {
             if let Some(project_root) = project_root {
                 let proj = project::Project::load(project_root, None, canonical_target)?;
                 let mut settings = proj.settings.clone();
                 settings.hs_mode = Some(true);
+                // All of its circles are dawsu!'s own, so one leaves the map with its last hit.
+                settings.hs_circle_ownership = project::HsCircleOwnership::of_generated(&planned, &bytes);
                 return Ok(Some((proj, settings)));
             }
             Ok(None)

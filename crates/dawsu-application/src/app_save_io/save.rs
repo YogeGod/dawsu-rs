@@ -451,7 +451,7 @@ impl Application {
         let clean_redundant_greenlines = self.shell.preferences.clean_redundant_greenlines;
         let silent = self.silent_hitnormals();
         let settings = self.doc_session.document.as_ref().and_then(|document| document.export_settings.clone());
-        let projects = self.doc_session.project_root.clone();
+        let projects = self.doc_session.document.as_ref().and_then(|document| self.sessions_of(&document.path));
         self.review_job(move |source, cancel, diagnostics, progress| {
             let mut plan = output::generate_report(
                 &source,
@@ -554,7 +554,7 @@ impl Application {
             let _ = send.send(refused);
             return;
         }
-        let project_root = self.doc_session.project_root.clone();
+        let project_root = self.sessions_of(&plan.source);
         if plan.starter.is_some() {
             let generation = self.document_generation();
             let data = self.shell.data_root.clone();
@@ -575,12 +575,15 @@ impl Application {
                 let made = super::export_lanes::made_by(&data, &plan);
                 let published = crate::export::published::Published::list(published, &made);
                 if let Some(root) = project_root.as_deref() {
-                    for path in &plan.hs_mode_targets {
-                        if let Ok(mut proj) = project::Project::load(root, None, path)
+                    for file in plan.files.iter().filter(|file| plan.hs_mode_targets.contains(&file.path)) {
+                        // A session that is there stays as it is: another window can have it open.
+                        if let Ok(mut proj) = project::Project::load(root, None, &file.path)
                             && proj.settings.hs_mode.is_none()
                         {
                             let mut next = proj.settings.clone();
                             next.hs_mode = Some(true);
+                            // The receipt is about the source, which can be renamed or deleted later.
+                            next.hs_circle_ownership = project::HsCircleOwnership::of_generated(&file.file, &file.file.to_bytes());
                             let _ = proj.save(next);
                         }
                     }

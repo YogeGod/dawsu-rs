@@ -210,7 +210,7 @@ impl Application {
         let Some(d) = self.doc_session.document.as_ref() else {
             return Vec::new();
         };
-        let generated = self.doc_session.project_root.as_deref().and_then(|projects| crate::generate_receipt::output_path(projects, &d.path));
+        let generated = self.sessions_of(&d.path).and_then(|projects| crate::generate_receipt::output_path(&projects, &d.path));
         d.difficulties.iter().filter(|path| **path != d.path && Some(path.as_path()) != generated.as_deref()).cloned().collect()
     }
 

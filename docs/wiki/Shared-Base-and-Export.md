@@ -75,7 +75,7 @@ Each difficulty has one row. The switch on the left includes it or leaves it out
 | `off, keeps its own hitsounds` | You switched it off. |
 | `dawsu! made a mistake here, nothing is written` | The check found a mistake (see below). Switch this difficulty off to export the others. |
 
-**New hitsound difficulty** makes a `[Hitsounds]` difficulty with a circle for every hit. Its open row has a switch to also add slider slide, whistle and tick sounds.
+**New hitsound difficulty** makes a `[Hitsounds]` difficulty with a circle for every hit. Delete a hit there and its circle goes too, with the next Save. Its open row has a switch to also add slider slide, whistle and tick sounds.
 
 ### An open row
 
