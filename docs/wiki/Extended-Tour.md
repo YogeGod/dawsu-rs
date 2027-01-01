@@ -152,7 +152,7 @@ Your installed Hitsound and Drum Sample Packs load here automatically alongside 
 
 ![Step 23: Difficulty Coverage Audit & Spread Tools](../tour-extended/step-23-ext-23-difficulty-tab.png)
 
-Switch the right panel to Difficulty to audit empty objects, missing hitsounds, and sets-merged markers, check your .osz upload-size budget, mute empty slider ends in one click, or launch Generate…, New…, and Copy….
+Switch the right panel to Difficulty to audit empty objects, missing hitsounds, and sets-merged markers, check your .osz upload-size budget, mute empty slider ends in one click, or launch Generate… and New….
 
 ### 24. Undo History & Bookmarks Navigation
 

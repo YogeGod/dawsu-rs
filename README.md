@@ -167,7 +167,7 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 </p>
 
 - Every diff has a row with a **Listen** button. Open it to see each hit on a small timeline, why some don't fit, and the lines of the `.osu` file that change.
-- Save into the `.osu` files of your mapset, into one `.osz` with the whole mapset, or into a separate hitsound-only folder. New samples are WAV or OGG, your pick.
+- Export into the `.osu` files of your mapset, one `.osz` with the whole mapset, a separate hitsound-only folder, or a MIDI file. New samples are WAV or OGG, your pick.
 - Mute slider ends without a hit with `5%` green lines. A lone whistle, finish, or clap plays without the skin's hitnormal under it, unless you want it there.
 - **Trim and fix samples** takes the silence before a sound away, so hits don't chew into tight OD windows, and makes samples under 25 ms long enough for the Ranking Criteria.
 - Before writing, dawsu! reads its own output back: the `.osu` is valid, objects and red lines stayed put, every hitsound is right, and every sample exists. If a diff looks wrong, Export waits until you switch it off.

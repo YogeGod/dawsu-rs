@@ -96,7 +96,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Turn on "Also export to my difficulties" in the Save menu, draw a hit and press Ctrl+S — the other difficulties get it too, and one message says so.
 - Turn Silent hitnormals off in the Save menu and press Ctrl+S again — in osu! the skin's hitnormal plays under the snare.
 - Open a copied map where your own green line sits on a hit, change that hit's sound, then Save — the .osu has one green line there, not two.
-- Copy hitsounds to another difficulty that has its own green line on a hit — that difficulty keeps one green line there.
+- Export to another difficulty that has its own green line on a hit — that difficulty keeps one green line there.
 
 ## Songs browser
 
