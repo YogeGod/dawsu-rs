@@ -324,7 +324,7 @@ fn live_diff_projections_and_volume_envelope_and_relink_moved_mapset() {
     assert_eq!(app.shared_base_volume_envelope(None).points.len(), 2);
 
     // Simulate moving the mapset folder on disk and relinking to the folder the mapper picks.
-    fs::rename(&old_dir, &moved_dir).unwrap();
+    dawsu_foundation::safe_write::rename_waiting(&old_dir, &moved_dir).unwrap();
     let relinked = app.relink_moved_mapset(&hard, &moved_dir).unwrap();
     assert!(relinked.new_path.contains("Moved"));
 
@@ -974,7 +974,8 @@ fn moved_set(scratch: &dawsu_test_support::Scratch) -> (crate::Application, Path
 fn a_moved_mapset_is_found_with_all_its_work_and_never_as_another_difficulty() {
     let scratch = dawsu_test_support::Scratch::new("locate-everything");
     let (mut app, old, moved) = moved_set(&scratch);
-    fs::rename(&old, &moved).unwrap();
+    // Windows refuses while dawsu! still reads the other difficulties in the background.
+    dawsu_foundation::safe_write::rename_waiting(&old, &moved).unwrap();
     app.relink_moved_mapset(&old.join("Map [Hard].osu"), &moved).unwrap();
     let mut got = Vec::new();
     for version in ["Hard", "Normal"] {

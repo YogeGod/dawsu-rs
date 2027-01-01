@@ -287,7 +287,7 @@ fn a_project_without_a_known_map_asks_for_the_folder_once() {
     let mut app = desk.project();
     let songs = desk.map.parent().unwrap();
     let moved = desk.scratch.path("Songs/moved");
-    std::fs::rename(songs, &moved).unwrap();
+    dawsu_foundation::safe_write::rename_waiting(songs, &moved).unwrap();
     app.open_to_osu();
     polls(&mut app);
     let window = app.to_osu().unwrap();
