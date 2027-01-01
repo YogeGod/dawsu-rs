@@ -83,7 +83,7 @@ pub struct View {
     /// The held press started in the Volume lane (Paint, Drag, or Ramp): keep clamping `value` even
     /// if the pointer leaves `volume_lane` vertically.
     pub volume_stroke: bool,
-    /// Shared Cubase-style Volume-lane smart handles & marquee state.
+    /// Shared Volume-lane smart handles & marquee state.
     pub vol_handles: crate::volume_handles::State,
     /// Continuous Volume Line drag & double-click state when `Line` mode is selected.
     pub(crate) volume_line: volume_line::State,
@@ -390,7 +390,7 @@ pub enum Action {
         row_index: usize,
         step: i32,
     },
-    /// Alt/Opt-click on a lane's color bar or header: opens the Cubase 8x2 Track Color popover.
+    /// Alt/Opt-click on a lane's color bar or header: opens the 8x2 Track Color popover.
     OpenTrackColor {
         keys: Vec<String>,
         label: String,
@@ -402,7 +402,7 @@ pub enum Action {
         row: usize,
         at: Pos2,
     },
-    /// Volume-lane smart-handle transform lifecycle (Cubase 8 vertical modes).
+    /// Volume-lane smart-handle transform lifecycle (8 vertical modes).
     VolumeTransform(crate::volume_handles::TransformAction),
     /// Volume-lane marquee box selection.
     VolumeMarquee {

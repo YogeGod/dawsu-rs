@@ -460,7 +460,7 @@ impl SnapScene {
     }
 }
 
-/// Computes split cut positions across `(start_ms, end_ms)` for Cubase Scissor `Alt+click`
+/// Computes split cut positions across `(start_ms, end_ms)` for Scissor `Alt+click`
 /// preview and cut-step calculation (`NOTE_FLOOR_MS` minimum segment spacing).
 pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64) -> Vec<f64> {
     let step = step_ms.round().max(NOTE_FLOOR_MS);

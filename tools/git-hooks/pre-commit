@@ -4,8 +4,6 @@
 # Install with tools/install-git-hooks.ps1 (copies into .git/hooks; never set core.hooksPath).
 
 git_dir=$(git rev-parse --absolute-git-dir) || exit 1
-# Ravenseat queue track worktrees run their own gates.
-[ -e "$git_dir/ravenseat-track" ] && exit 0
 
 if ! git diff --cached --check; then
     echo "pre-commit: fix the whitespace errors or conflict markers above" >&2

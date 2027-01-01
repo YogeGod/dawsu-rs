@@ -1,4 +1,4 @@
-//! Pure egui painting routines for Cubase-style Volume/Velocity smart handles:
+//! Pure egui painting routines for Volume/Velocity smart handles:
 //! Pass 1 translucent ghost bars, Option A dashed pivot/mean guides + floating HUD pill,
 //! and minimal vector glyphs for all 8 vertical transform modes.
 
@@ -157,7 +157,7 @@ fn dashed_line(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke, dash: 
     }
 }
 
-/// Paints crisp minimal vector glyphs inside each `18×18 px` handle pill for the 8 Cubase modes.
+/// Paints crisp minimal vector glyphs inside each `18×18 px` handle pill for the 8 modes.
 pub(crate) fn paint_mode_glyph(painter: &egui::Painter, rect: Rect, mode: TransformMode, col: Color32) {
     let c = rect.center();
     let s = Stroke::new(1.4, col);

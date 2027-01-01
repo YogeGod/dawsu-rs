@@ -177,7 +177,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
 }
 
 /// Collapsible Inspector section header delegating to [`cubase_section`] so `roll::inspector`
-/// inherits the Cubase elevated header style with zero churn.
+/// inherits the elevated header style with zero churn.
 pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl FnOnce(&mut egui::Ui)) {
     cubase_section(
         ui,
@@ -188,7 +188,7 @@ pub fn collapsing(ui: &mut egui::Ui, title: &str, default_open: bool, add: impl 
 }
 
 /// Legacy no-op retained so `roll::inspector` stays untouched (dock drags now initiate from
-/// Cubase section headers directly with no `⠿` glyph overpaint).
+/// section headers directly with no `⠿` glyph overpaint).
 pub fn static_grip(_ui: &egui::Ui, _top: f32) {}
 
 /// A line of Inspector text (Tauri `.insp-summary`): inset 12 px from the rows' edge.

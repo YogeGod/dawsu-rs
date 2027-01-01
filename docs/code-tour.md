@@ -145,5 +145,5 @@ Two more stand outside the layers: `test-support` is shared by the tests and nev
 - **Mix**: a sample file rendered from several sounds.
 - **HS mode**: editing a hitsound difficulty, where a hit without an object gets its own circle.
 - **Scene**: the read-only picture the window draws.
-- **MAP.md** and **LOOK.md** in comments: the log of the finished move to this app, in
-  [`rust/`](../rust/MAP.md). **Tauri** is the old app it replaced.
+- **MAP.md** and **LOOK.md** in comments: the log of the finished move to this app, in the
+  `rust/` folder of older commits (`git show e02307aa:rust/MAP.md`). **Tauri** is the old app it replaced.

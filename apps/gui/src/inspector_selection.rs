@@ -1,4 +1,4 @@
-//! Decluttered Selection Inspector split into 2 Cubase collapsible sub-sections (Wave 2, `W2-Q3`):
+//! Decluttered Selection Inspector split into 2 collapsible sub-sections (Wave 2, `W2-Q3`):
 //! 1. **`Selection · N hits`** (`id: "selection-core"`, open by default) — core hit metadata,
 //!    Start + Move, Volume + inline Audition + `−5`/`+5` + osu! volume slider, Soft/Normal/Drum
 //!    and W/F/C pills, action row (`Quantize… | Repeat… | Dup | Delete`), and conditional Slider
@@ -335,7 +335,7 @@ fn commit_volume_slider(app: &mut Application, lanes: &Lanes, scope: VolumeScope
     }
 }
 
-/// Renders the 3 Cubase collapsible Selection sub-sections.
+/// Renders the 3 collapsible Selection sub-sections.
 #[expect(clippy::too_many_arguments, reason = "explicit borrowed selection inspector view state")]
 pub fn show(
     ui: &mut egui::Ui,

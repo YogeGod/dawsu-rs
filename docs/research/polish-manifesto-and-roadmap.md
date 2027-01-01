@@ -5,7 +5,7 @@
 **Target Codebase:** dawsu-rs (Native Rust \+ egui / eframe / winit desktop workspace)  
 **Baseline Release:** v1.6.0-alpha.1 \-\> Target Polished Releases: v1.6.0-alpha.2 \-\> v1.6.0-beta.1 \-\> v1.6.0-beta.2 \-\> v1.7.0  
 **Date:** December 3, 2026  
-Synthesized From: osu\! Community & Hitsounding Deep Research (Dec 2026), dawsu-rs Codebase Audit (Dec 3, 2026), Alpha UI/UX Critique & Onboarding Walkthrough, Native Rust \+ egui Bugfix & Feature Spec (FIX-01..11, FEAT-01..05), Cubase Pro 16 MIDI/Drum Editor Invariants, Velocity-Tiered VST3 Drum Bounce Spec, Mapset-as-Tracks Overview & Difficulty Automation Engineering Spec, and dawsu-feature-workbench Slices A-O.
+Synthesized From: osu\! Community & Hitsounding Deep Research (Dec 2026), dawsu-rs Codebase Audit (Dec 3, 2026), Alpha UI/UX Critique & Onboarding Walkthrough, Native Rust \+ egui Bugfix & Feature Spec (FIX-01..11, FEAT-01..05), MIDI/Drum Editor Invariants, Velocity-Tiered VST3 Drum Bounce Spec, Mapset-as-Tracks Overview & Difficulty Automation Engineering Spec, and dawsu-feature-workbench Slices A-O.
 
 # **1\. Product Manifesto & Non-Negotiable Engineering Invariants**
 
@@ -55,7 +55,7 @@ Do **not** build big new features (especially Mapset-as-Tracks Overview or deep 
 | **Phase 1** | v1.6.0-alpha.2 (Part A) | **Clear Trust-Killers:** 0 ms audio sync, 60/144 fps egui pass, Keysounds VST3 playback \+ tests, initial draw fix, VST3 window Z-order, mixer clipping | Track A: Audio/VST3 (FIX-01, FIX-02, FIX-10, FIX-12); Track B: egui Renderer (FIX-11, FIX-03) |
 | **Phase 2** | v1.6.0-alpha.2 (Part B) | **Timeline Feel & First-5-Minutes UX:** Remaining \#205 fixes, Split-Zone Cycle Region, workspace declutter, protruding bottom mode tabs, Start Screen/Preferences/Tour fixes | Track A: Timeline Interaction (FIX-04..09, FEAT-01); Track B: Shell/UX Polish (UX-01, UX-02) |
 | **Phase 3** | v1.6.0-beta.1 | **Workflow Consolidation, 2026 RC Safety & Lazer Wedge:** Unify 4 multi-diff entry points, gate AI detection per 2026 RC, live RC/MV validator \+ conflict auto-fix, cleanup/backup timeline, Stable \<-\> Lazer parity | Track A: Multi-diff & Copy Review (WF-01, RC-02); Track B: RC Guardrails & AI Gate (WF-02, RC-01); Track C: Lazer Oracle & Round-Trip (LAZER-01) |
-| **Phase 4** | v1.6.0-beta.2 | **Power Differentiators:** Multi-lane editing, Velocity-Tiered VST3 Drum Bounce \+ Co-Occurrence Index Packer, Cubase-grade MIDI/Drum FSM \+ .drm \+ non-destructive quantize \+ CC lanes, Sample Kits & Live Take Recording | Track A: Multi-Lane & Kits (FEAT-02, PRO-01); Track B: VST3 Drum Bounce (FEAT-03); Track C: Cubase MIDI/Drum Core (FEAT-05) |
+| **Phase 4** | v1.6.0-beta.2 | **Power Differentiators:** Multi-lane editing, Velocity-Tiered VST3 Drum Bounce \+ Co-Occurrence Index Packer, MIDI/Drum FSM \+ .drm \+ non-destructive quantize \+ CC lanes, Sample Kits & Live Take Recording | Track A: Multi-Lane & Kits (FEAT-02, PRO-01); Track B: VST3 Drum Bounce (FEAT-03); Track C: MIDI/Drum Core (FEAT-05) |
 | **Phase 5** | v1.7.0-rc.1 | **Flagship Showcase:** Mapset-as-Tracks Overview & Continuous Difficulty Volume Automation System (Dual-Zone Project Window \+ Lower Zone) | Built cleanly on top of Phase 1 LOD/textures, Phase 2 protruding tabs/playhead cluster, Phase 3 unified multi-diff model |
 | **Phase 6** | v1.7.0 / Post-1.7 | **Producer Depth & Ecosystem:** ADR 0050 multi-out VST3 returns & FX sends, Magnetic MIDI Alignment, Pitch Vision, macOS/Linux builds, Client Link live reload, ASIO | Independent modules after 1.7 stabilization |
 

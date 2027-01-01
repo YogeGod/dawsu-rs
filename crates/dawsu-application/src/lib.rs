@@ -218,7 +218,7 @@ pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 pub use dawsu_editor::commands::KeyMap;
 #[cfg(test)]
 use dawsu_editor::keys::KeyChord;
-/// The song's min/max/RMS columns per zoom level (Song row waveform, R-SONG-WAVE-CUBASE).
+/// The song's min/max/RMS columns per zoom level (Song row waveform, R-SONG-WAVE).
 pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use edit_workflows::{MAX_REPEAT_GAP, RangeOperation, RepeatCounts, RepeatPreview, RepeatSuggestion, RepeatView, TimelineEdit, VolumeScope};

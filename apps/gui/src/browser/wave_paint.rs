@@ -1,4 +1,4 @@
-//! Cubase-style waveform painting: a light peak band from the true min/max of each pixel column,
+//! Waveform painting: a light peak band from the true min/max of each pixel column,
 //! a stronger RMS core inside it, and outline lines on both edges. Shapes only, no textures.
 
 use dawsu_application::media_facets::Role;

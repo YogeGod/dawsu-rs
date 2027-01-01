@@ -1,4 +1,4 @@
-//! Collapsible Cubase-style filter drawer for the Right Zone Media tab
+//! Collapsible filter drawer for the Right Zone Media tab
 //! (`w4-q1-media-search.png` Option A): Sample Rate, Bit Depth, Channels, Size, Date modified,
 //! plus the active acoustic similarity chip. Pack, role, slot and tag filters are in `browser::facets_ui`.
 

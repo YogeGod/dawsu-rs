@@ -1,4 +1,4 @@
-//! Cubase Pro 16 Drum Editor paint/insert stroke state machine.
+//! Drum Editor paint/insert stroke state machine.
 //!
 //! - Drag horizontally -> repeat-insert hits along snapped steps on the active lane.
 //! - Drag up/down (past 18 px deadzone) -> adjust newly inserted hit(s)' volume/velocity (`5..=100%`).

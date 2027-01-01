@@ -1,4 +1,4 @@
-//! Cubase-style zoom sliders: the time zoom (`−` slider `+` `Fit`) in the timeline's bottom-right
+//! Zoom sliders: the time zoom (`−` slider `+` `Fit`) in the timeline's bottom-right
 //! corner beside the overview strip, and the lane-height slider on the lanes' right edge below the
 //! scroll bar.
 

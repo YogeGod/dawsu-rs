@@ -145,7 +145,7 @@ pub(super) fn handle_input(
             (start, length, pitch)
         };
 
-        // Cubase double-click on existing note selects & previews (Shift extends later same pitch);
+        // Double-click on existing note selects & previews (Shift extends later same pitch);
         // double-click on empty roll still places a note in Select tool.
         let mut handled_double = false;
         if on_roll && double && eff_tool == crate::tools::KeysoundTool::Select && !alt && !ctrl {

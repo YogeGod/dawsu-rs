@@ -19,7 +19,7 @@ use look::Look;
 use strip_icon::{StripIcon, draw_strip_icon};
 
 const FADER_STOPS: [(f64, f64); 8] = [(6.0, 0.0), (0.0, 0.14), (-5.0, 0.27), (-10.0, 0.4), (-20.0, 0.6), (-30.0, 0.75), (-40.0, 0.85), (-60.0, 1.0)];
-/// The EBU/REAPER-style meter: dB to the bar's fill.
+/// The EBU-style meter: dB to the bar's fill.
 const METER_STOPS: [(f64, f64); 8] = [(0.0, 1.0), (-6.0, 0.85), (-12.0, 0.70), (-18.0, 0.55), (-24.0, 0.42), (-36.0, 0.24), (-48.0, 0.10), (-60.0, 0.0)];
 
 fn to_db(gain: f64) -> f64 {
@@ -186,7 +186,7 @@ pub struct Mixer {
     /// The width of the lane names' column, which its tabs share with the Volume lane's.
     pub(crate) names_w: f32,
     /// When enabled (or while holding Shift+Alt), dragging one selected lane's fader scales all
-    /// selected lanes together (Cubase-style Q-Link).
+    /// selected lanes together.
     pub(crate) q_link: bool,
     /// Drag-start snapshot `(anchor_row, anchor_start_gain, other_start_gains)` so Q-Link relative
     /// offsets survive hitting `0.0` or `2.0` mid-drag.

@@ -1,5 +1,5 @@
 //! The browser's sortable, virtualized sample list, for the docked tab (adaptive rows) and the window
-//! (40 px rows with star, slot and date). Each row shows a Cubase-style waveform thumbnail tinted
+//! (40 px rows with star, slot and date). Each row shows a waveform thumbnail tinted
 //! by its drum role, the pack, the role and a "+12 ms" mark for a hit that starts late.
 //!
 //! Smooth 60 Hz scrolling over thousands of samples (`ScrollArea::show_rows`), keyboard navigation

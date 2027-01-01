@@ -113,7 +113,7 @@ pub(crate) struct Choice {
 }
 
 /// What the Drums view holds between frames: its windows, the scanned instruments, and the
-/// Cubase 2-pane Drum Map Setup state.
+/// 2-pane Drum Map Setup state.
 #[derive(Default)]
 pub struct DrumUi {
     pub(crate) kits: kits::Kits,

@@ -1,4 +1,4 @@
-//! Cubase-style 2-pane Drum Map Setup modal (`W3-Q1` Option A): left Drum maps sidebar +
+//! 2-pane Drum Map Setup modal (`W3-Q1` Option A): left Drum maps sidebar +
 //! Output selector, delegating the right 11-column sound table to `crate::drum_setup_table`.
 
 use crate::drum_setup_table::right_sound_table;
@@ -31,7 +31,7 @@ pub(crate) mod drum_setup_slots;
 
 const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
-/// Short Yamaha/Cubase pitch label matching `drums::format_midi_note_label` (`C1` = 36, `C-2` = 0, `G8` = 127).
+/// Short pitch label matching `drums::format_midi_note_label` (`C1` = 36, `C-2` = 0, `G8` = 127).
 pub fn format_pitch_short(note: Option<u8>) -> String {
     match note.filter(|n| *n <= 127) {
         Some(n) => format!("{}{}", PITCH_NAMES[usize::from(n % 12)], i32::from(n / 12) - 2),
@@ -39,7 +39,7 @@ pub fn format_pitch_short(note: Option<u8>) -> String {
     }
 }
 
-/// Parses a MIDI note from either an integer (`"0"`..`"127"`) or Yamaha/Cubase pitch name
+/// Parses a MIDI note from either an integer (`"0"`..`"127"`) or pitch name
 /// (`"C1"` = 36, `"F#1"` = 42, `"Db1"` = 37, `"C-2"` = 0, `"G8"` = 127).
 pub fn parse_midi_note_input(text: &str) -> Option<u8> {
     let trimmed = text.trim();
@@ -183,7 +183,7 @@ pub(crate) fn maps_list_height(body_h: f32) -> f32 {
     generous.min(body_h - 320.0).max(240.0)
 }
 
-/// Renders the Cubase 2-pane Drum Map Setup modal when `state.setup` is true.
+/// Renders the 2-pane Drum Map Setup modal when `state.setup` is true.
 pub fn show_setup_window(
     ctx: &egui::Context,
     app: &mut Application,

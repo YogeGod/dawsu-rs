@@ -1,4 +1,4 @@
-//! Interactive 4-Band Parametric EQ + PRE HP/LP Cut Filters tab (Cubase Equalizer style).
+//! Interactive 4-Band Parametric EQ + PRE HP/LP Cut Filters tab.
 
 use crate::sample_editor::SampleEditorUiState;
 use crate::sample_editor::fades_trim::{apply_recipe_change, track_drag};

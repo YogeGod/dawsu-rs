@@ -136,7 +136,7 @@
 | SRC-2026-12-05-A22 T4 | Mute unmatched slider ends | exists | apps/gui/src/hs_labels.rs:13 |
 | SRC-2026-12-05-B1 T1 | Remove Pattern Stamp (code, menu, Rhythm Gallery) | exists | apps/gui/src/smoke_tests/palette_menus_prefs_modes.rs (`menus_have_no_pattern_stamp`); smoke_tests/wave2_layout.rs:640 |
 | SRC-2026-12-05-B1 T2 | Side Panel closed on first launch; Batch Volume only with selection or range | exists | crates/dawsu-application/src/preferences.rs; smoke_tests/timeline_inspector_edit.rs (`batch_volume_shows_only_with_selection…`) |
-| SRC-2026-12-05-B1 T3 | Cubase corner zoom sliders; status-bar and ruler-row zoom removed | exists | apps/gui/src/smoke_tests/zoom_sliders.rs:99 |
+| SRC-2026-12-05-B1 T3 | Corner zoom sliders; status-bar and ruler-row zoom removed | exists | apps/gui/src/smoke_tests/zoom_sliders.rs:99 |
 | SRC-2026-12-05-B1 T4 | Media table Name/Folder/Length, Folder sort | exists | crates/dawsu-media-pool/src/query.rs:382,429 |
 | SRC-2026-12-05-B1 T5 | Drum Map plain headers + "Show MIDI columns" | exists | apps/gui/src/drum_setup_table.rs (`show_midi_columns`); smoke_tests/drum_map_setup.rs (`drum_map_midi_columns_toggle`) |
 | SRC-2026-12-05-B1 T6 | Menus fold into one button; transport centred | exists | apps/gui/src/smoke_tests/fix09_transport_center.rs; apps/gui/src/top_bar.rs:31 |
