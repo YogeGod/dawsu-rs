@@ -91,7 +91,7 @@ pub(super) fn hitsounds(
     let (our_timed, our_samples) = (timed(ours), ours.storyboard_samples());
     for sample in target.file.storyboard_samples() {
         let key = timed_key(&sample);
-        // Copy leaves one alone that is there already, but only when it is exactly the same.
+        // Copy leaves one alone that is there already, so an older one of the project goes first.
         let same = || our_samples.iter().any(|ours| ours.time == sample.time && ours.volume == sample.volume && timed_key(ours) == key);
         if (last.contains(&key) || our_timed.contains(&key)) && !same() {
             let _ = target.file.remove_storyboard_sample(sample.line);

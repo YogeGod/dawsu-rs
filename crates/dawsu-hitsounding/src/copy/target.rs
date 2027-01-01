@@ -242,7 +242,9 @@ pub(super) fn plan_target(
     let silent = under.silent;
 
     // Muting and the fallback sound also leave the mapper's own changes and other sections alone.
-    let own_hits = before.iter().enumerate().filter(|(_, m)| own.keeps_hit(m.place())).map(|(i, _)| i);
+    // Without copying hitsounds no end loses a sound to muting.
+    let stays = |m: &Moment| own.keeps_hit(m.place()) || !options.copy_hitsounds && !own_changes::own_sounds(m.hits()).is_empty();
+    let own_hits = before.iter().enumerate().filter(|(_, m)| stays(m)).map(|(i, _)| i);
     let matched_indices: HashSet<usize> = matched.keys().copied().chain(own_hits).chain(0..inside.start).chain(inside.end..before.len()).collect();
     let mute_candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
         &to,

@@ -162,6 +162,7 @@ fn a_failed_write_puts_the_record_back_and_a_changed_record_stops_the_write() {
     assert_eq!((std::fs::read(set.record()).unwrap(), set.text(0)), (record, text));
     set.preview();
     assert_eq!(set.kept(), [2000.0]);
+    assert!(set.app.is_folder_as_before(), "Try again writes at once");
 
     // Another program changes the record between the check and the write.
     let mut set = claps_into("own-record-changed", &PLAIN);

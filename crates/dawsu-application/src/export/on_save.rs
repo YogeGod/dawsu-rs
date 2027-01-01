@@ -208,7 +208,7 @@ impl Application {
             return Err(reason);
         }
         crate::default_copies::put_back(&mut plan, &held, &BTreeSet::new());
-        let exported = Exported::of(&plan, copies.len());
+        let exported = Exported { no_hitsounds: !options.copy.copy_hitsounds, ..Exported::of(&plan, copies.len()) };
         if exported.written == 0 && plan.recorded && plan.mixes.iter().chain(&plan.pending).all(|file| file.is_reused()) {
             return Ok((exported, false));
         }

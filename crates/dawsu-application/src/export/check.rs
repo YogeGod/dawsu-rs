@@ -8,15 +8,28 @@ use crate::{Application, OutputProblem, export_manifest, output};
 use dawsu_hitsounding::copy::MomentOutcome;
 use dawsu_hitsounding::index_packing::AdditionOnlyNormal;
 use dawsu_hitsounding::tick_render::TickPolicy;
+use dawsu_hitsounding::{Hitsounds, Moment, Place};
+use dawsu_osu_format::{LineId, OsuFile};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
+/// What the next Save starts from.
+struct BeforeSave {
+    file: OsuFile,
+    hits: Hitsounds,
+    hs_mode: bool,
+    owned_circles: BTreeSet<LineId>,
+}
+
 /// Everything a check needs, read from the editor before the worker starts.
 pub(super) struct Check {
     source: output::Source,
+    /// Only when a hit was deleted or moved: the last Save may have written a green line for it, which
+    /// goes with the next one.
+    before_save: Option<BeforeSave>,
     options: ExportOptions,
     defaults: PathBuf,
     clean_redundant_greenlines: bool,
@@ -43,12 +56,21 @@ pub(super) struct Worker {
 impl Application {
     /// The check of an Export of `source`, a state of the open difficulty.
     pub(super) fn export_check(&self, mut source: output::Source, options: &ExportOptions) -> Check {
+        let mut before_save = None;
         if let Some(document) = &self.doc_session.document {
+            let is_gone = |moment: &Moment| matches!(moment.place(), Place::NoObject | Place::Circle(_)) && moment.hits().next().is_none();
+            before_save = source.hits.moments().iter().any(is_gone).then(|| BeforeSave {
+                file: crate::volume_line::compile_base_for_save(document),
+                hits: source.hits.clone(),
+                hs_mode: document.hs_mode,
+                owned_circles: document.owned_hs_circles.clone(),
+            });
             let there: BTreeSet<_> = document.file.hit_objects().iter().map(|object| object.line()).collect();
             source.hits.forget_empty_circles(|circle| !there.contains(&circle) || document.hs_mode && document.owned_hs_circles.contains(&circle));
         }
         Check {
             source,
+            before_save,
             options: options.clone(),
             defaults: self.shell.preferences.default_samples.clone(),
             clean_redundant_greenlines: self.shell.preferences.clean_redundant_greenlines && options.copy.range.is_none(),
@@ -86,7 +108,11 @@ impl Check {
     }
 
     fn run(self, cancel: &dyn Fn() -> bool, problems: &mut Vec<OutputProblem>, progress: &mut dyn FnMut(usize, usize)) -> Result<Previewed, String> {
-        let Check { mut source, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps, listen } = self;
+        let Check { mut source, before_save, mut options, defaults, clean_redundant_greenlines, settings, projects, envelopes, data, cleanup_keeps, listen } =
+            self;
+        if let Some(BeforeSave { file, hits, hs_mode, owned_circles }) = before_save {
+            source.file = crate::compile_pass(&file, &hits, hs_mode, &owned_circles, false, cancel, &mut |_, _| {})?.out;
+        }
         let root = source.path.parent().ok_or("Missing mapset folder")?;
         transaction::settle::look(&data, root, transaction::settle::Clear::All)?;
         let _guard = crate::original_snapshot::lock(&data, root)?;

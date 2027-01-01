@@ -345,7 +345,7 @@ impl Pairs {
 }
 
 /// The sounds a mapper put on a hit: a whistle, finish, clap or sound file.
-fn own_sounds<'a>(lanes: impl Iterator<Item = &'a SampleIdentity>) -> Parts {
+pub(super) fn own_sounds<'a>(lanes: impl Iterator<Item = &'a SampleIdentity>) -> Parts {
     let is_own = |lane: &&SampleIdentity| matches!(lane, SampleIdentity::File(_)) || Parts::of(lane) != Parts::NORMAL;
     lanes.filter(is_own).map(Parts::of).fold(Parts::default(), Parts::with)
 }

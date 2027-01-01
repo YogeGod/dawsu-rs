@@ -156,7 +156,7 @@ pub(super) struct Own {
     pub(super) skipped: Vec<SkippedTarget>,
     /// Export of a cycle range, or without hitsounds: what the record of each target says about the rest.
     pub(super) outside: Vec<(PathBuf, Outside)>,
-    /// The `unknown` targets where objects without a hit keep their sounds, with the sounds they have.
+    /// The targets where the export may have all sounds, but objects without a hit keep theirs: these sounds.
     pub(super) kept_unmatched: Vec<(PathBuf, OsuFile, OwnChanges)>,
 }
 
@@ -233,6 +233,9 @@ pub(super) fn read(data: &Path, options: &mut ExportOptions, folder_files: &[Str
             }
         };
         if options.own.drop_all.contains(&target) {
+            if options.copy.mode == CopyMode::OverwriteOnlyDefined && !no_hitsounds {
+                own.kept_unmatched.push((path.clone(), now.clone(), changes));
+            }
             changes = OwnChanges::default();
         }
         if let Some(keys) = options.own.drop.get(&target) {

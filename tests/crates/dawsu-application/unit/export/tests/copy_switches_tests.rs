@@ -352,3 +352,64 @@ fn a_hit_on_a_slider_sounds_once_with_timed_samples_and_slider_ticks() {
         }
     }
 }
+
+/// "Use the export instead" is about the changes that a hit lands on. The others stay in the file.
+#[test]
+fn a_change_without_a_hit_stays_the_mappers_after_use_the_export_instead() {
+    for range in [None, Some((3000.0, 7000.0))] {
+        let mut set = opened_set("switches-give-way", false);
+        export(&mut set, &CopySwitches::default());
+        edit_in_osu(&set, 3500, 4);
+        edit_in_osu(&set, 6000, 4);
+        set.app.set_locators(3000.0, 7000.0, false);
+        let mut options = choices(&CopySwitches { keep_unmatched: true, ..CopySwitches::default() }).options(set.targets.clone());
+        options.copy.range = range;
+        options.own.drop_all = set.targets.iter().cloned().collect();
+        let id = set.preview_with(options);
+        set.write(id);
+        assert_eq!([3500, 6000].map(|ms| sound(&set, ms)), ["4", "8"]);
+        let id = set.preview_with(choices(&CopySwitches::default()).options(set.targets.clone()));
+        assert_eq!(kept(&set), [3500.0], "range: {range:?}");
+        set.write(id);
+        assert_eq!([3500, 6000].map(|ms| sound(&set, ms)), ["4", "8"]);
+    }
+}
+
+#[test]
+fn a_folder_export_that_failed_does_not_switch_also_export_off() {
+    for closed in [false, true] {
+        let mut set = opened_set("switches-failed-folder", false);
+        export(&mut set, &CopySwitches::default());
+        set.app.set_export_on_save(true);
+        let folder = set.scratch.path("folder");
+        std::fs::create_dir_all(&folder).unwrap();
+        write_new(&folder.join("easy.osu"), b"a file of the mapper").unwrap();
+        let options = choices(&CopySwitches::default()).options(set.targets.clone());
+        let id = set.preview_with(ExportOptions { write_mode: ExportWriteMode::HitsoundOnly, hitsound_only_dir: Some(folder), ..options });
+        set.app.run_export(id).unwrap();
+        if closed {
+            set.app.cancel_export_preview();
+        }
+        wait_main(&mut set.app);
+        assert!(set.app.export_status().write_error.is_some() != closed);
+        set.app.cancel_export_preview();
+        draw(&mut set, 9000.0, &[Hitsound::Normal, Hitsound::Clap]);
+        set.app.shell.error = None;
+        save_and_export(&mut set);
+        assert_eq!(sound(&set, 9000), "8", "{}", set.app.status());
+        assert_eq!(set.app.export_on_save_targets(), Ok(set.targets.clone()), "closed: {closed}");
+    }
+}
+
+#[test]
+fn a_save_without_hitsounds_says_how_to_change_the_volumes_of_a_difficulty_it_left_out() {
+    let mut set = opened_set("switches-left-out", false);
+    export(&mut set, &CopySwitches { hitsounds: false, ..CopySwitches::default() });
+    let before = set.text(0);
+    set.app.set_export_on_save(true);
+    composer(&mut set).apply("Volume", |hits| hits.set_volume(MomentId(0), 30));
+    save_and_export(&mut set);
+    assert_eq!(set.text(0), before);
+    let says = "Easy has hitsounds of its own and was left out. To change its volumes, use Export.";
+    assert!(set.app.status().contains(says), "{}", set.app.status());
+}

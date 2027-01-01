@@ -97,6 +97,8 @@ pub(crate) struct Slot {
     pub(super) osz_write: Option<mpsc::Receiver<osz::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
     pub(crate) stamp: Option<String>,
+    /// The same of the check that the last write was asked for with.
+    pub(super) written_stamp: Option<String>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
     pub(super) write_id: Option<u64>,
     /// The difficulty of the running write and where it goes, unless it is for a cycle range.
@@ -199,6 +201,9 @@ impl Slot {
     /// Takes a finished write's result for the Export window. False when the window closed
     /// during the write, so main reports it instead.
     pub(crate) fn take_write(&mut self, result: &Result<usize, String>) -> bool {
+        if result.is_err() {
+            self.place = None;
+        }
         // Also when the window closed during the write.
         self.landed = self.direct_from.take().filter(|_| result.is_ok());
         if !std::mem::take(&mut self.writing) {

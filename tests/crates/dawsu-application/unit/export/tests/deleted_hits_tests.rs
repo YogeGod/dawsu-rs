@@ -110,3 +110,28 @@ fn a_deleted_hit_stays_only_with_keep_hits_without_a_match_and_a_save_takes_it_a
     until(&mut set.app, "the export after the Save", |app| !app.is_busy() && !app.exports_after_save());
     assert_eq!(sounds(&set), ["0", "0", "0"], "{}", set.app.status());
 }
+
+/// The Save wrote a green line for the hit, which the next Save takes away with it.
+#[test]
+fn an_object_under_a_deleted_hit_sounds_the_same_before_and_after_the_save() {
+    let source = difficulty(0, "HS", "0,500,4,2,2,70,1,0", &["256,192,5000,1,0,0:0:0:0:"]);
+    let easy = difficulty(0, "Easy", SKIN, &["100,100,1000,1,0,0:0:0:0:", "100,100,5000,1,0,0:0:0:0:"]);
+    let mut set = set("deleted-hits-line", &source, &[("easy", easy)], &["soft-hitnormal2.wav"]);
+    set.app.set_hs_mode(true);
+    let skin = |sound| SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
+    for sound in [Hitsound::Normal, Hitsound::Clap] {
+        composer(&mut set).add(1000.0, skin(sound), 40, 1.0);
+    }
+    save(&mut set.app);
+    assert!(set.app.document().unwrap().file.to_bytes().windows(5).any(|line| line == b"1000,"), "a green line at the hit");
+    let moment = composer(&mut set).hitsounds().moments().iter().position(|moment| moment.time().ms() == 1000.0).unwrap();
+    composer(&mut set).selected.replace([Hitsound::Normal, Hitsound::Clap].map(|sound| HitKey { moment, lane: skin(sound) }));
+    composer(&mut set).remove_selected();
+    export(&mut set, false);
+    let unsaved = set.text(0);
+    save(&mut set.app);
+    let path = set.app.document().unwrap().path.clone();
+    reopen(&mut set.app, &path);
+    export(&mut set, false);
+    assert_eq!(unsaved, set.text(0));
+}

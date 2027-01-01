@@ -178,6 +178,12 @@ impl Application {
         })
     }
 
+    /// Whether the finished check found the mapset as it was when the last write was asked for.
+    pub fn is_folder_as_before(&self) -> bool {
+        let slot = &self.save_export.export;
+        slot.stamp.is_some() && slot.stamp == slot.written_stamp
+    }
+
     pub fn export_status(&self) -> ExportStatus<'_> {
         let slot = &self.save_export.export;
         ExportStatus {
@@ -255,6 +261,7 @@ impl Application {
     /// Takes the preview with this id for a write, with the default sound copies the mapper chose.
     /// `osz`: the write packs an `.osz`, which needs a check made for one.
     pub(super) fn take_checked_preview(&mut self, preview_id: u64, osz: bool) -> Result<(ExportPreview, output::Exported), String> {
+        self.save_export.export.written_stamp = self.save_export.export.stamp.clone();
         if self.is_busy() || self.exports_after_save() {
             return Err("Wait for the current job to finish.".into());
         }
