@@ -13,8 +13,8 @@
 #include <pamuso/writer.h>
 
 // The one call running on this thread: the text it put into its first file, both files, and how many times
-// pamuso opened the first without getting exactly that text. pamuso reads the file ten times and trusts that
-// it stays the same: with other text its counts no longer fit its lists, and it reads past their end.
+// pamuso opened the first without getting exactly that text. pamuso reads the file nine times, once for
+// each part of the map: with other text in between, the parts would not belong together.
 static _Thread_local struct {
     const char* text;
     size_t length;
@@ -100,17 +100,17 @@ void dawsu_pamuso_free(dawsu_pamuso_reading* reading) {
         map->editor.bookmarks, (void*)map->metadata.title, (void*)map->metadata.title_unicode, (void*)map->metadata.artist,
         (void*)map->metadata.artist_unicode, (void*)map->metadata.creator, (void*)map->metadata.difficulty_name,
         (void*)map->metadata.source, (void*)map->metadata.tags, map->events.background.filename, map->events.video.filename,
-        map->events.breaks, map->timingpoints, map->colors.combo_colours, reading->text,
+        map->events.breaks, map->timingpoints.timingpoints, map->colors.combo_colours.colours, reading->text,
     };
     for (size_t i = 0; i < sizeof pointers / sizeof *pointers; i++) free(pointers[i]);
-    for (size_t i = 0; i < map->hitobjects_count; i++) {
-        pamuso_hitobject* object = &map->hitobjects[i];
+    for (size_t i = 0; i < map->hitobjects.count; i++) {
+        pamuso_hitobject* object = &map->hitobjects.hitobjects[i];
         free(object->slider.curve_points);
         free(object->slider.edge_sounds);
         free(object->slider.edge_sets);
         free((void*)object->hitsample.filename);
     }
-    free(map->hitobjects);
+    free(map->hitobjects.hitobjects);
     free(reading);
 }
 
@@ -130,15 +130,11 @@ static bool read_and_write_back(whole_reading* whole, const char* content, size_
     if (call.input == NULL || call.output == NULL) return false;
     if (fwrite(content, 1, content_length, call.input) != content_length || fflush(call.input) != 0) return false;
     whole->beatmap = pamuso_read_beatmap("");
-    if (call.failed != 0) {
-        // The counts may be wrong. What single notes own is lost, a few bytes each.
-        whole->beatmap.hitobjects_count = 0;
-        return false;
-    }
-    whole->seen.timingpoints = whole->beatmap.timingpoints;
-    whole->seen.timingpoints_count = whole->beatmap.timingpoints_count;
-    whole->seen.hitobjects = whole->beatmap.hitobjects;
-    whole->seen.hitobjects_count = whole->beatmap.hitobjects_count;
+    if (call.failed != 0) return false;
+    whole->seen.timingpoints = whole->beatmap.timingpoints.timingpoints;
+    whole->seen.timingpoints_count = whole->beatmap.timingpoints.count;
+    whole->seen.hitobjects = whole->beatmap.hitobjects.hitobjects;
+    whole->seen.hitobjects_count = whole->beatmap.hitobjects.count;
     return pamuso_write_beatmap("", &whole->beatmap) && read_answer(&whole->seen);
 }
 
@@ -177,6 +173,7 @@ size_t dawsu_pamuso_layout(size_t i) {
         sizeof(pamuso_timingpoint), FIELD(pamuso_timingpoint, time), FIELD(pamuso_timingpoint, beat_length),
         FIELD(pamuso_timingpoint, meter), FIELD(pamuso_timingpoint, sample_set), FIELD(pamuso_timingpoint, sample_index),
         FIELD(pamuso_timingpoint, volume), FIELD(pamuso_timingpoint, uninherited), FIELD(pamuso_timingpoint, effects),
+        sizeof(pamuso_effects), FIELD(pamuso_effects, kiai), FIELD(pamuso_effects, omit_barline),
         sizeof(pamuso_position), FIELD(pamuso_position, x), FIELD(pamuso_position, y),
         sizeof(pamuso_hitsample_set), FIELD(pamuso_hitsample_set, normal_set), FIELD(pamuso_hitsample_set, addition_set),
         sizeof(pamuso_hitsample), FIELD(pamuso_hitsample, hitset), FIELD(pamuso_hitsample, index),

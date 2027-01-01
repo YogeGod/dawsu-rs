@@ -55,6 +55,7 @@ fn c_and_rust_agree_on_every_field() {
     let rust = layout! {
         RawReading { timing_points, timing_points_count, hit_objects, hit_objects_count, text, text_length }
         TimingPoint { time, beat_length, meter, sample_set, sample_index, volume, uninherited, effects }
+        Effects { kiai, omit_barline }
         Position { x, y }
         SampleSet { normal_set, addition_set }
         HitSample { set, index, volume, filename }

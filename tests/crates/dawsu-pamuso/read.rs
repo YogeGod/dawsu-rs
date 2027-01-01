@@ -29,7 +29,8 @@ fn values_and_text_belong_to_their_line() {
     let (green, text) = reading.timing_point(3).unwrap();
     assert_eq!(text, b"250,-66.6666666666667,3,2,7,45,0,1");
     assert_eq!((green.time, green.beat_length, green.uninherited), (250.0, -66.6666666666667, false));
-    assert_eq!((green.meter, green.sample_set, green.sample_index, green.volume, green.effects), (3, 2, 7, 45, 1));
+    assert_eq!((green.meter, green.sample_set, green.sample_index, green.volume), (3, 2, 7, 45));
+    assert!(green.effects.kiai && !green.effects.omit_barline);
 
     assert!(reading.hit_object(0).is_none());
     let (circle, text) = reading.hit_object(1).unwrap();

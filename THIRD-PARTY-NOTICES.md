@@ -99,7 +99,7 @@ Each is used under its MIT Licence (where a crate offers a choice, MIT is the on
 
 ## pamuso (nisico3/pamuso)
 
-`crates/dawsu-pamuso/pamuso/` is an unchanged copy of [pamuso](https://github.com/nisico3/pamuso) 1.0.1, Nisico's C library for `.osu` files, at commit `a1d80dc4a5e1b7393b1a7afab93df65d2b6efa09b4ed75fd093013d38062e68c`, licensed under the MIT Licence:
+`crates/dawsu-pamuso/pamuso/` is an unchanged copy of [pamuso](https://github.com/nisico3/pamuso) 1.1, Nisico's C library for `.osu` files, at commit `533b5e901e2b76676be8bc0a25c4ed4dfa6ccaac7fdca12279fe11a574d77617`, licensed under the MIT Licence:
 
 ```
 Copyright (c) 2026 Nicolo' Sireti

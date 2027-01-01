@@ -43,6 +43,11 @@ typedef struct pamuso_hitobject {
     pamuso_hitsample hitsample;
 } pamuso_hitobject;
 
+typedef struct pamuso_hitobjects_list {
+    pamuso_hitobject* hitobjects;
+    size_t count;
+} pamuso_hitobjects_list;
+
 bool pamuso_is_circle(int type);
 bool pamuso_is_slider(int type);
 bool pamuso_is_spinner(int type);

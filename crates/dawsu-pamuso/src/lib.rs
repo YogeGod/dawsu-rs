@@ -18,7 +18,15 @@ pub struct TimingPoint {
     pub sample_index: c_int,
     pub volume: c_int,
     pub uninherited: bool,
-    pub effects: c_int,
+    pub effects: Effects,
+}
+
+/// `pamuso_effects`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct Effects {
+    pub kiai: bool,
+    pub omit_barline: bool,
 }
 
 /// `pamuso_position`.

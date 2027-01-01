@@ -36,7 +36,7 @@ pamuso_general pamuso_read_general(const char* file) {
 
     line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* option = ++line;
         line = strchr(option, '\n');
         if (line != NULL) *line = '\0';
@@ -87,7 +87,7 @@ pamuso_editor pamuso_read_editor(const char* file) {
     char* line = strstr(content, "\n[Editor]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* option = ++line;
         line = strchr(option, '\n');
         if (line != NULL) *line = '\0';
@@ -133,7 +133,7 @@ pamuso_metadata pamuso_read_metadata(const char* file) {
     char* line = strstr(content, "\n[Metadata]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* option = ++line;
         line = strchr(option, '\n');
         if (line != NULL) *line = '\0';
@@ -178,7 +178,7 @@ pamuso_difficulty pamuso_read_difficulty(const char* file) {
     if (content != NULL) line = strstr(content, "\n[Difficulty]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* option = ++line;
         line = strchr(option, '\n');
         if (line != NULL) *line = '\0';
@@ -216,7 +216,7 @@ pamuso_events pamuso_read_events(const char* file) {
     char* line = strstr(content, "\n[Events]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* type = ++line;
         line = strchr(type, '\n');
         if (line != NULL) *line = '\0';
@@ -272,40 +272,50 @@ pamuso_events pamuso_read_events(const char* file) {
     return events;
 }
 
-pamuso_timingpoint* pamuso_read_timingpoints(const char* file) {
+pamuso_timingpoints_list pamuso_read_timingpoints(const char* file) {
     pamuso_timingpoint* timingpoints = NULL;
-    size_t count = 0;
 
     char* content = load_osu_file(file);
-    if (content == NULL) return NULL;
+    if (content == NULL) return (pamuso_timingpoints_list){};
 
-    char* line = strstr(content, "\n[TimingPoints]");
+    char* line = strstr(content, TIMING_POINTS_FILE_NAME);
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
-        char* text = ++line;
-        line = strchr(text, '\n');
+    size_t count = 0;
+
+    while (line != NULL && line[1] != SECTION_START) {
+        char* line_start = ++line;
+        line = strchr(line_start, '\n');
         if (line != NULL) *line = '\0';
-        if (strchr(text, ',') == NULL) continue;
-        pamuso_timingpoint point = { .meter = 4, .volume = 100 };
+        if (strchr(line_start, ',') == NULL) continue;
+
+
+        pamuso_timingpoint timepoint = { .meter = 4, .volume = 100 };
+
         int uninherited = 1;
-        sscanf(text, "%lf,%lf,%d,%d,%d,%d,%d,%d", &point.time, &point.beat_length, &point.meter,
-               &point.sample_set, &point.sample_index, &point.volume, &uninherited, &point.effects);
-        point.uninherited = uninherited == 1;
+        int effects = 0;
+
+        sscanf(line_start, "%lf,%lf,%d,%d,%d,%d,%d,%d", &timepoint.time, &timepoint.beat_length, &timepoint.meter,
+               &timepoint.sample_set, &timepoint.sample_index, &timepoint.volume, &uninherited, &effects);
+
+        timepoint.uninherited = uninherited == 1;
+        timepoint.effects.kiai = (effects & 0x01) == 1;
+        timepoint.effects.omit_barline = (effects >> 3) == 1;
 
         pamuso_timingpoint* bigger = realloc(timingpoints, (count + 1) * sizeof(pamuso_timingpoint));
         if (bigger == NULL) {
             free(timingpoints);
             free(content);
-            return NULL;
+            return (pamuso_timingpoints_list){};
         }
         timingpoints = bigger;
-        timingpoints[count] = point;
+        timingpoints[count] = timepoint;
         count++;
     }
 
     free(content);
-    return timingpoints;
+
+    return (pamuso_timingpoints_list){ timingpoints, count };
 }
 
 pamuso_colours pamuso_read_colours(const char* file) {
@@ -317,7 +327,7 @@ pamuso_colours pamuso_read_colours(const char* file) {
     char* line = strstr(content, "\n[Colours]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    while (line != NULL && line[1] != SECTION_START) {
         char* option = ++line;
         line = strchr(option, '\n');
         if (line != NULL) *line = '\0';
@@ -341,29 +351,30 @@ pamuso_colours pamuso_read_colours(const char* file) {
         }
         if (strncmp(key, "Combo", strlen("Combo")) != 0) continue;
 
-        pamuso_colour* bigger = realloc(colours.combo_colours, (colours.combo_colours_count + 1) * sizeof(pamuso_colour));
+        pamuso_colour* bigger = realloc(colours.combo_colours.colours, (colours.combo_colours.count + 1) * sizeof(pamuso_colour));
         if (bigger == NULL) continue;
 
-        colours.combo_colours = bigger;
-        colours.combo_colours[colours.combo_colours_count] = colour;
-        colours.combo_colours_count++;
+        colours.combo_colours.colours = bigger;
+        colours.combo_colours.colours[colours.combo_colours.count] = colour;
+        colours.combo_colours.count++;
     }
 
     free(content);
     return colours;
 }
 
-pamuso_hitobject* pamuso_read_hitobjects(const char* file) {
+pamuso_hitobjects_list pamuso_read_hitobjects(const char* file) {
     pamuso_hitobject* hitobjects = NULL;
-    size_t count = 0;
 
     char* content = load_osu_file(file);
-    if (content == NULL) return NULL;
+    if (content == NULL) return (pamuso_hitobjects_list){};
 
     char* line = strstr(content, "\n[HitObjects]");
     if (line != NULL) line = strchr(++line, '\n');
 
-    while (line != NULL && line[1] != '[') {
+    size_t count = 0;
+
+    while (line != NULL && line[1] != SECTION_START) {
         char* text = ++line;
         line = strchr(text, '\n');
         if (line != NULL) *line = '\0';
@@ -450,7 +461,7 @@ pamuso_hitobject* pamuso_read_hitobjects(const char* file) {
         if (bigger == NULL) {
             free(hitobjects);
             free(content);
-            return NULL;
+            return (pamuso_hitobjects_list){};
         }
         hitobjects = bigger;
         hitobjects[count] = object;
@@ -458,7 +469,7 @@ pamuso_hitobject* pamuso_read_hitobjects(const char* file) {
     }
 
     free(content);
-    return hitobjects;
+    return (pamuso_hitobjects_list){ hitobjects, count};
 }
 
 pamuso_beatmap pamuso_read_beatmap(const char* file) {
@@ -474,28 +485,5 @@ pamuso_beatmap pamuso_read_beatmap(const char* file) {
         .hitobjects = pamuso_read_hitobjects(file),
     };
 
-    char* content = load_osu_file(file);
-    if (content == NULL) return beatmap;
-
-    char* timingpoint = strstr(content, "\n[TimingPoints]");
-    char* hitobject = strstr(content, "\n[HitObjects]");
-    if (timingpoint != NULL) timingpoint = strchr(++timingpoint, '\n');
-    if (hitobject != NULL) hitobject = strchr(++hitobject, '\n');
-
-    while (beatmap.timingpoints != NULL && timingpoint != NULL && timingpoint[1] != '[') {
-        const char* text = ++timingpoint;
-        timingpoint = strchr(timingpoint, '\n');
-        if (timingpoint != NULL) *timingpoint = '\0';
-        if (strchr(text, ',') != NULL) beatmap.timingpoints_count++;
-    }
-
-    while (beatmap.hitobjects != NULL && hitobject != NULL && hitobject[1] != '[') {
-        const char* text = ++hitobject;
-        hitobject = strchr(hitobject, '\n');
-        if (hitobject != NULL) *hitobject = '\0';
-        if (strchr(text, ',') != NULL) beatmap.hitobjects_count++;
-    }
-
-    free(content);
     return beatmap;
 }
