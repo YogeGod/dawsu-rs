@@ -270,3 +270,21 @@ fn each_project_has_its_own_hitsound_only_folder() {
     assert_ne!(folders[0], folders[1]);
     assert_eq!(tree(desk.map.parent().unwrap()), osu);
 }
+
+/// With only keysounds unsaved there is one message, the one of the project.
+#[test]
+fn an_export_in_a_project_with_new_keysounds_gives_one_message() {
+    let desk = Desk::new("open-project-export-keysounds");
+    let mut app = desk.project();
+    add_clap(&mut app);
+    save(&mut app);
+    crate::keysound_session::handle(&mut app, &serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    let id = check(&mut app, ExportWriteMode::Direct);
+    app.run_export_and_save(id).unwrap();
+    until(&mut app, "the project", |app| {
+        assert!(!app.status().starts_with("Saved Keysound project"), "{}", app.status());
+        !app.is_busy() && !app.saves_after_export()
+    });
+    assert!(app.status().starts_with("Exported to ") && app.status().ends_with(" Saved Thrash.dawsuhs."), "{}", app.status());
+    assert!(!app.is_dirty());
+}

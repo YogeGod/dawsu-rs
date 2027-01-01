@@ -12,7 +12,7 @@ pub(super) struct ExportedFrom {
     /// The open it belongs to: opening the same file again is another one.
     open: u64,
     generation: u64,
-    version: u64,
+    edits: u64,
     hs_mode: bool,
 }
 
@@ -35,7 +35,7 @@ impl Application {
             source: document.path.clone(),
             open: self.sound_set_prompt_open(),
             generation: self.document_generation(),
-            version: document.composer.history.version(),
+            edits: document.composer.history.edits(),
             hs_mode: document.hs_mode,
         })
     }

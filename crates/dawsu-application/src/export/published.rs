@@ -28,9 +28,22 @@ pub(crate) fn names(plan: &output::WritePlan) -> Vec<String> {
 }
 
 impl Application {
+    /// A reviewed write did not go through. The Export window tells why, or the error line when it is
+    /// closed, and nothing waits for the write any more.
+    pub(crate) fn export_not_written(&mut self, error: &str) {
+        (self.save_export.export.exported, self.save_export.then) = (None, None);
+        self.publish_kept_after_failed_write();
+        self.shell.status = "Output did not complete".into();
+        if !self.save_export.export.take_write(&Err(error.to_owned())) {
+            self.shell.error = Some(error.to_owned());
+        }
+        self.wrote_after_save(Some(error.to_owned()));
+        self.look_after_refusal(error, self.open_folder());
+    }
+
     /// A failed write may keep some of its sample files (a rollback that could not remove them):
     /// those still on disk are marked as published, so the folder watch skips them.
-    pub(crate) fn publish_kept_after_failed_write(&mut self) {
+    fn publish_kept_after_failed_write(&mut self) {
         let publishing = std::mem::take(&mut self.save_export.export.publishing);
         let root = self.doc_session.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf));
         let left: Vec<String> =

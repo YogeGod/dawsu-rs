@@ -78,3 +78,19 @@ fn toasts_behave_as_tauri_s() {
         assert_eq!(ids(&list), [3, 2], "the newest copy stays, a different text keeps its own card");
     }
 }
+
+/// The clean-up after the Save adds a sentence. The message grows, and keeps its Save button.
+#[test]
+fn an_export_has_one_message_that_keeps_its_save_button() {
+    let card = |title: &str, body: &str, saves_after, id| make_toast(&Input { title: title.into(), body: body.into(), saves_after, ..Input::default() }, id);
+    let text = "Exported to 1 difficulty. Saved [HS].";
+    let reminder = "Check for unsaved work in osu! before reloading with Ctrl+L.";
+    let first = push_toast(&[], card("Exported", &format!("{text} {reminder}"), Some(7), 1), 3);
+    let list = push_toast(&first, card("Exported", &format!("{text} Removed 1 unused sample file."), None, 2), 3);
+    assert_eq!(ids(&list), [2]);
+    assert_eq!((list[0].saves_after, list[0].sticky), (Some(7), true));
+    assert!(list[0].body.contains("Removed 1 unused sample file.") && list[0].body.contains(reminder), "{}", list[0].body);
+    let list = push_toast(&list, card("Exported", "Exported to 3 difficulties.", None, 3), 3);
+    assert_eq!(ids(&list), [3, 2], "another export has a message of its own");
+    assert_eq!(crate::announce::toast_tone("Exported", "Exported to 1 difficulty. [HS] has newer edits that are not saved."), "warning");
+}

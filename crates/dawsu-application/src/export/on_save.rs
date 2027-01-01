@@ -99,7 +99,7 @@ impl Application {
     /// everything else that follows a Save wait for it.
     pub(crate) fn start_export_on_save(&mut self, targets: Vec<PathBuf>, drawn: Hitsounds, saved: SavedMap) {
         // This message tells about the Save and the export.
-        self.save_export.then = None;
+        self.told_after_export(String::new());
         let Some(document) = self.doc_session.document.as_ref() else { return };
         let options = document.export_choices().cloned().unwrap_or_default().options(targets);
         let own = OwnChoices { skip_unknown: true, ..OwnChoices::default() };

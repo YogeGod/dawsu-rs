@@ -117,16 +117,20 @@ fn an_export_stays_when_the_save_after_it_is_cancelled_or_refused() {
 /// Answering the question of the Save goes on with it, and "Also export" has nothing to do again.
 #[test]
 fn the_save_after_an_export_goes_on_after_its_question() {
-    for live_sync in [false, true] {
+    for asks_again in [None, Some("Live Sync"), Some("Ctrl+S")] {
         let set = crowded("export-then-answer");
         let mut app = set.opened();
         set.draw(&mut app, 0);
         draw_what_does_not_fit(&mut app);
         export(&mut app);
         until(&mut app, "the question", |app| app.save_review_pending());
-        if live_sync {
-            // Its own Save meanwhile asks the same question again.
-            app.save_for_live_sync();
+        if let Some(by) = asks_again {
+            // Another Save meanwhile asks the same question again.
+            if by == "Live Sync" {
+                app.save_for_live_sync()
+            } else {
+                app.save()
+            }
             wait(&mut app);
             assert!(app.save_review_pending());
         }
@@ -137,6 +141,39 @@ fn the_save_after_an_export_goes_on_after_its_question() {
         }
         assert_eq!(app.error(), None);
         assert!(app.status().starts_with("Exported to 2 difficulties. Saved [HS].") && app.status().contains("left out"), "{}", app.status());
-        assert_eq!([set.backups("Easy"), set.backups("HS"), set.backups("Hard")], [1, 1, 1], "Live Sync {live_sync}");
+        assert_eq!([set.backups("Easy"), set.backups("HS"), set.backups("Hard")], [1, 1, 1], "{asks_again:?}");
     }
+}
+
+/// The thread that writes is gone. The window can close, and another difficulty opens.
+#[test]
+fn an_export_that_stops_says_so_and_holds_nothing_up() {
+    let set = set("export-then-stops");
+    let mut app = set.open();
+    set.draw(&mut app, 0);
+    export(&mut app);
+    let (send, receive) = std::sync::mpsc::channel();
+    drop(send);
+    let writes = app.jobs.jobs.replace(receive).unwrap();
+    app.poll();
+    assert!(!app.saves_after_export());
+    assert_eq!((app.export_status().write_error, app.error()), (Some("The write stopped unexpectedly."), None), "the Export window tells it");
+    assert!(app.is_dirty() && !app.is_mapset_busy());
+    // The folder is free again before the scratch goes.
+    let _ = writes.recv_timeout(Duration::from_secs(60));
+}
+
+/// A sound that lands in the map folder meanwhile is no edit.
+#[test]
+fn a_sample_copied_in_during_the_export_does_not_stop_the_save() {
+    let set = set("export-then-sample");
+    let mut app = set.open();
+    set.draw(&mut app, 0);
+    export(&mut app);
+    until(&mut app, "the write", |app| app.export_status().written.is_some());
+    wav(&set.dir.join("new.wav"), 4096);
+    let clip = dawsu_audio::decode(&set.dir.join("new.wav")).unwrap();
+    app.register_added_samples(vec![("new.wav".into(), clip)]);
+    done(&mut app);
+    assert_eq!((app.error(), app.is_dirty(), set.claps("HS")), (None, false, vec![1000]), "{}", app.status());
 }

@@ -601,6 +601,11 @@ fn a_clap_that_was_exported_alone_is_no_difference_until_its_hitnormal_can_be_he
     wav(&blanks[0], 4096);
     trigger(&mut app);
     poll_until(&mut app, "the hitnormal that can be heard now", |a| report(a, "Hard").discrepancies() == 1);
+    // A file that says it is empty, with sound after that.
+    std::fs::write(&blanks[0], [blank.as_slice(), &[0, 32].repeat(4800)].concat()).unwrap();
+    trigger(&mut app);
+    settle(&mut app);
+    assert_eq!(report(&app, "Hard").discrepancies(), 1);
     std::fs::write(&blanks[0], blank).unwrap();
     trigger(&mut app);
     poll_until(&mut app, "the silent one", |a| report(a, "Hard").is_clean());

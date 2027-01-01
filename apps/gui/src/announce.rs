@@ -1,6 +1,10 @@
 //! Beatmap notifications follow confirmed writes. Other outputs keep their own messages.
 use dawsu_application::{Application, BeatmapSaveOutcome};
 
+const EXPORTED: &str = "Exported to ";
+/// Ends the message of a Save into the map.
+pub(crate) const RELOAD_REMINDER: &str = "Check for unsaved work in osu! before reloading with Ctrl+L.";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
     status: String,
@@ -51,9 +55,9 @@ impl Seen {
             if after.lazer {
                 return Some(("Saved to osu!lazer", format!("{summary} Click Finish in osu!lazer to apply your changes.")));
             }
-            let title = if summary.starts_with("Exported to ") { "Exported" } else { "Saved" };
+            let title = if summary.starts_with(EXPORTED) { "Exported" } else { "Saved" };
             if after.remind_reload {
-                return Some((title, format!("{summary} Check for unsaved work in osu! before reloading with Ctrl+L.")));
+                return Some((title, format!("{summary} {RELOAD_REMINDER}")));
             }
             return Some((title, summary.clone()));
         }
@@ -84,8 +88,10 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
         "Drum Kit"
     } else if wrote_reviewed(status) {
         "Files written"
-    } else if status.starts_with("Exported to ") {
+    } else if status.starts_with(EXPORTED) {
         "Exported"
+    } else if status.starts_with("Nothing new to export.") && status.contains(" Saved [") {
+        "Saved"
     } else if status.starts_with("Nothing new to export.") {
         "Already up to date"
     } else if exported_hitsound_only(status) {
@@ -103,9 +109,19 @@ fn output_announcement(status: &str) -> Option<(&'static str, String)> {
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
     // An .osz is named after the song, so only what comes after its size counts.
     let notes = if title == "Exported .osz" { body.rsplit_once("Bancho limit").map_or("", |(_, notes)| notes) } else { body };
-    let left_out = ["the sound the map had", "not in [Hitsounds]", " skipped,", "Open Export once", "no Level curves", "] is not saved: "]
-        .iter()
-        .any(|part| notes.contains(part));
+    let left_out = [
+        "the sound the map had",
+        "not in [Hitsounds]",
+        " skipped,",
+        "Open Export once",
+        "no Level curves",
+        "] is not saved: ",
+        "newer edits that are not saved",
+        "clean-up stopped: ",
+        "Then it stopped: ",
+    ]
+    .iter()
+    .any(|part| notes.contains(part));
     if title == "Exported .osz" && notes.contains("over limit") || title != "Saved" && left_out { "warning" } else { "success" }
 }
 

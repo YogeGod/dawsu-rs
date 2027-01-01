@@ -28,9 +28,6 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
     let own = plan.generated.as_ref().map_or(0, |(_, count)| plan.mixes[..(*count).min(plan.mixes.len())].iter().filter(|mix| is_held(mix)).count());
     let before = problems.len();
     let (copies, held) = super::hold_back(plan, timeline, problems);
-    if let Some((_, count)) = plan.generated.as_mut() {
-        *count -= own;
-    }
     for problem in &mut problems[before..] {
         if let Some(copy) = copies.iter().find(|copy| problem.message == super::problem_words(copy)) {
             problem.message = problem_words(copy);

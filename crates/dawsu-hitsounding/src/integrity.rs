@@ -165,8 +165,8 @@ pub fn check(
     check_heard(master, master_file, child_file, folder_files, &HashSet::new(), options, cancel)
 }
 
-/// Same as [`check`] for a caller that knows which files of the folder are `silent`, by name in
-/// lower case: a hitnormal that plays one of them is no difference.
+/// Same as [`check`] for a caller that knows which files of the folder are `silent`, by name as
+/// `folder_files` lists them: a hitnormal that plays one of them is no difference.
 pub fn check_heard(
     master: &Hitsounds,
     master_file: &OsuFile,
@@ -186,13 +186,11 @@ pub fn check_heard(
         CopyOutcome::Targets(outcomes) => match outcomes.into_iter().next() {
             Some(TargetOutcome::Planned(mut plan)) => {
                 drop_silent_hitnormals(&mut plan.expected_hitsounds, folder_files, silent);
-                let wanted = plan.expected_hitsounds.moments();
-                let exported: HashSet<Place> = drop_silent_hitnormals(&mut child, folder_files, silent)
-                    .into_iter()
-                    .filter(|&index| wanted.get(index).is_some_and(|want| diff(want, &child.moments()[index], folder_files).is_none()))
-                    .map(|index| child.moments()[index].place())
-                    .collect();
-                plan.problems.retain(|p| !(exported.contains(&p.place) && problem_is_mixable(p, Placement::GreenLines)));
+                let had_one = drop_silent_hitnormals(&mut child, folder_files, silent);
+                plan.problems.retain(|problem| {
+                    let moments = had_one.iter().map(|&index| &child.moments()[index]);
+                    !moments.filter(|m| m.place() == problem.place && m.time() == problem.time).any(|m| plays_just(m, problem, folder_files, silent))
+                });
                 compare(&plan.expected_hitsounds, &plan.moments, &plan.problems, &child, folder_files)
             }
             Some(TargetOutcome::UnsupportedMode { mode }) => IntegrityOutcome::UnsupportedMode { mode },
@@ -204,18 +202,31 @@ pub fn check_heard(
     }
 }
 
+fn is_silent_hitnormal(lane: &SampleIdentity, folder_files: &[String], silent: &HashSet<String>) -> bool {
+    matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })
+        && matches!(resolve_one(&legacy_sample(lane), folder_files).plays, Plays::BeatmapFile(name) if silent.contains(&name))
+}
+
+/// Whether `have` plays the layers that `problem` wants mixed, each once and at its volume. The plan's
+/// expected hitsounds cannot tell: where layers need a mix they keep the child's own.
+fn plays_just(have: &Moment, problem: &SaveProblem, folder_files: &[String], silent: &HashSet<String>) -> bool {
+    let ProblemKind::NeedsSampleMix(layers) = &problem.kind else { return false };
+    let own = sounds(have, folder_files);
+    let heard: Vec<_> = layers.iter().filter(|(lane, _)| !is_silent_hitnormal(lane, folder_files, silent)).collect();
+    let keys: HashSet<String> = heard.iter().map(|(lane, _)| plays_key(lane, folder_files)).collect();
+    keys.len() == heard.len()
+        && own.len() == heard.len()
+        && heard.iter().all(|(lane, volume)| own.get(&plays_key(lane, folder_files)).is_some_and(|(_, played)| *played == played_volume(*volume)))
+}
+
 /// Answers with the moments that had one.
 fn drop_silent_hitnormals(hits: &mut Hitsounds, folder_files: &[String], silent: &HashSet<String>) -> Vec<usize> {
     let mut had_one = Vec::new();
     if silent.is_empty() {
         return had_one;
     }
-    let is_silent = |lane: &SampleIdentity| {
-        matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })
-            && matches!(resolve_one(&legacy_sample(lane), folder_files).plays, Plays::BeatmapFile(name) if silent.contains(&name.to_lowercase()))
-    };
     for index in 0..hits.moments().len() {
-        let lanes: Vec<SampleIdentity> = hits.moments()[index].hits().filter(|lane| is_silent(lane)).cloned().collect();
+        let lanes: Vec<SampleIdentity> = hits.moments()[index].hits().filter(|lane| is_silent_hitnormal(lane, folder_files, silent)).cloned().collect();
         lanes.iter().for_each(|lane| hits.remove_hit(MomentId(index), lane));
         if !lanes.is_empty() {
             had_one.push(index);

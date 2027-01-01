@@ -9,6 +9,8 @@ use crate::Application;
 pub(crate) struct Then {
     from: ExportedFrom,
     step: Step,
+    /// The error that was there before the Save. It is not about this Save, and stays.
+    older_error: Option<String>,
 }
 
 enum Step {
@@ -24,7 +26,7 @@ impl Application {
     /// leaves the mapset alone, so nothing follows it.
     pub fn run_export_and_save(&mut self, preview_id: u64) -> Result<u64, String> {
         let write = self.run_export(preview_id)?;
-        self.save_export.then = self.save_export.export.direct_from.clone().map(|from| Then { from, step: Step::Writing });
+        self.save_export.then = self.save_export.export.direct_from.clone().map(|from| Then { from, step: Step::Writing, older_error: None });
         Ok(write)
     }
 
@@ -49,31 +51,48 @@ impl Application {
     }
 
     pub(crate) fn poll_then(&mut self) {
-        let Some(Then { from, step: Step::Written(message) }) = &self.save_export.then else { return self.settle_then() };
+        let Some(Then { from, step: Step::Written(message), .. }) = &self.save_export.then else { return self.settle_then() };
         if self.is_busy() || self.exports_after_save() || self.is_stroke_open() || self.has_pending_open() {
             return;
         }
         let (message, goes_on) = (message.clone(), self.is_exported(from));
         if let Some(then) = &mut self.save_export.then {
-            then.step = Step::Saving(message);
+            (then.step, then.older_error) = (Step::Saving(message), self.shell.error.take());
         }
         if goes_on {
-            // An older error is not about this Save.
-            let older = self.shell.error.take();
             self.save_exported();
-            self.settle_then();
-            self.shell.error = self.shell.error.take().or(older);
-        } else {
-            self.settle_then();
         }
+        self.settle_then();
     }
 
     /// The Save went through: the whole message, from what the Save itself says.
     pub(crate) fn told_after_export(&mut self, saved: String) -> String {
-        match self.save_export.then.take() {
-            Some(Then { step: Step::Written(message) | Step::Saving(message), .. }) => format!("{message} {saved}"),
-            _ => saved,
+        let Some(Then { step, older_error, .. }) = self.save_export.then.take() else { return saved };
+        self.add_error(older_error);
+        match step {
+            Step::Written(message) | Step::Saving(message) => format!("{message} {saved}"),
+            Step::Writing => saved,
         }
+    }
+
+    /// Something the clean-up did. While the Save after an Export is still to come, its message says
+    /// it too; else the status line does.
+    pub(crate) fn note_cleanup(&mut self, note: &str) {
+        let message = match &mut self.save_export.then {
+            Some(Then { step: Step::Written(message) | Step::Saving(message), .. }) => message,
+            _ => &mut self.shell.status,
+        };
+        *message = crate::sweep::with_note(message, note);
+    }
+
+    /// Whether the message of an Export waits for its Save.
+    pub(crate) fn tells_after_save(&self) -> bool {
+        matches!(&self.save_export.then, Some(Then { step: Step::Written(_) | Step::Saving(_), .. }))
+    }
+
+    fn add_error(&mut self, older: Option<String>) {
+        let both = [older, self.shell.error.take()].into_iter().flatten().collect::<Vec<_>>();
+        self.shell.error = (!both.is_empty()).then(|| both.join("\n"));
     }
 
     /// Ends a run whose Save is over without a message of its own: there were only keysounds, or it
@@ -82,10 +101,10 @@ impl Application {
         if self.jobs.busy || self.save_review_pending() || self.doc_session.project_save.is_some() {
             return;
         }
-        let Some(Then { from, step: Step::Saving(message) }) = &self.save_export.then else { return };
+        let Some(Then { from, step: Step::Saving(message), .. }) = &self.save_export.then else { return };
         let (message, name) = (message.clone(), self.version_name());
         let (unwritten, same_map) = (self.is_exported(from), self.is_same_open(from));
-        self.save_export.then = None;
+        let older_error = self.save_export.then.take().and_then(|then| then.older_error);
         let text = match self.shell.error.take() {
             None if same_map && !self.is_dirty() => format!("{message} Saved [{name}]."),
             Some(error) if unwritten && self.is_dirty() => format!("{message} [{name}] is not saved: {error}"),
@@ -98,6 +117,11 @@ impl Application {
             None if same_map => format!("{message} [{name}] has newer edits that are not saved."),
             None => message,
         };
+        // An older error covers the message, so the refusal stands beside it.
+        if older_error.is_some() && unwritten && self.is_dirty() {
+            self.shell.error = Some(text.clone());
+        }
+        self.add_error(older_error);
         self.record_output_save(text);
     }
 

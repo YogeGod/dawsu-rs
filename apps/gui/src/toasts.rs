@@ -67,13 +67,25 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
 }
 
 /// Newest first; the same message again replaces its card, and duplicate non-sticky `"Saved"` toasts
-/// coalesce so a single save plus its post-save sweep never stacks two `"Saved"` cards; over the cap
-/// the oldest timed toast goes, a sticky one never.
-pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
+/// coalesce so a single save plus its post-save sweep never stacks two `"Saved"` cards. The message of
+/// an Export that says more takes the place of its own card, with its Save button. Over the cap the oldest timed toast goes, a sticky one never.
+pub fn push_toast(list: &[Toast], mut item: Toast, cap: usize) -> Vec<Toast> {
+    let says = |t: &Toast| t.body.trim_end_matches(crate::announce::RELOAD_REMINDER).trim_end_matches(['.', ' ']).to_owned();
+    let is_same_export = |t: &Toast| (t.title.as_str(), item.title.as_str()) == ("Exported", "Exported") && item.body.starts_with(&says(t));
+    let earlier = list.iter().find(|t| is_same_export(t));
+    let (earlier_id, earlier) = (earlier.map(|t| t.id), earlier.cloned());
+    if let Some(earlier) = earlier {
+        if earlier.body.ends_with(crate::announce::RELOAD_REMINDER) && !item.body.ends_with(crate::announce::RELOAD_REMINDER) {
+            item.body = format!("{} {}", item.body, crate::announce::RELOAD_REMINDER);
+        }
+        if item.saves_after.is_none() && earlier.saves_after.is_some() {
+            (item.saves_after, item.sticky, item.remaining_ms, item.about_map) = (earlier.saves_after, true, None, earlier.about_map);
+        }
+    }
     let coalesce_saved = !item.sticky && item.title == "Saved";
     let same = |t: &Toast| (t.tone, &t.title, &t.body) == (item.tone, &item.title, &item.body);
     let mut next = vec![item.clone()];
-    next.extend(list.iter().filter(|t| !same(t) && !(coalesce_saved && !t.sticky && t.title == "Saved")).cloned());
+    next.extend(list.iter().filter(|t| !same(t) && Some(t.id) != earlier_id && !(coalesce_saved && !t.sticky && t.title == "Saved")).cloned());
     while next.len() > cap {
         let Some(oldest) = next.iter().rposition(|t| !t.sticky) else { break };
         next.remove(oldest);

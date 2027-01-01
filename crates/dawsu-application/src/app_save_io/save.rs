@@ -204,7 +204,8 @@ impl Application {
             }
             if !self.has_dirty_beatmap() {
                 if self.doc_session.project_file.is_some() {
-                    self.shell.status = "Saved Keysound project.".into();
+                    // After an Export there is one message, once the project file is written.
+                    self.shell.status = if self.save_export.then.is_some() { "Saved with backup" } else { "Saved Keysound project." }.into();
                     return true;
                 }
                 self.record_output_save("Saved Keysound project.".into());
@@ -264,8 +265,8 @@ impl Application {
         // A question about the Save before this one goes, and what that one knew comes along.
         let waiting = self.save_export.pending_save_review.take().and_then(|review| review.then_export.dropped);
         let dropped = if review { None } else { self.drop_export_on_save() }.or(waiting);
-        // Live Sync's own Save can take the place of one that asks. The difficulties have these hits still.
-        let after_export = then_export.after_export || !then_export.by_hand && self.saves_what_was_exported();
+        // Another Save can take the place of one that asks. The difficulties have these hits still.
+        let after_export = then_export.after_export || self.saves_what_was_exported();
         let then_export = ThenExport { dropped, after_export, ..then_export };
         let (send, receive) = mpsc::channel();
         self.jobs.jobs = Some(receive);

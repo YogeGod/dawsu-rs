@@ -21,6 +21,7 @@
 
 use super::{DiffSummary, RowStatus};
 use crate::Application;
+use crate::sample_checks::is_blank_wav;
 use crate::sample_watch::file_stamp;
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::integrity::{IntegrityOutcome, IntegrityReport, check_heard, import_options};
@@ -271,10 +272,16 @@ fn saved_master(path: &Path, cancelled: &dyn Fn() -> bool) -> Result<Option<Mast
     Ok(Some(Master { key, hits, file, folder_files }))
 }
 
-/// The hitnormals of `folder_files` that are files without a sound, by name in lower case.
+/// The hitnormals of `folder_files` that are files without a sound, as Export writes and knows them.
+#[allow(clippy::disallowed_methods)]
 fn silent_hitnormals(folder: &Path, folder_files: &[String]) -> HashSet<String> {
-    let is_hitnormal = |name: &&String| matches!(read_sample_file_name(name), Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
-    folder_files.iter().filter(is_hitnormal).filter(|name| dawsu_export::rc_master::is_blank_file(&folder.join(name))).map(|name| name.to_lowercase()).collect()
+    let is_silent = |name: &&String| {
+        let hitnormal = matches!(read_sample_file_name(name), Some(SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+        let path = folder.join(name);
+        // Only such a short file is read.
+        hitnormal && std::fs::metadata(&path).is_ok_and(|file| file.len() < 100) && std::fs::read(&path).is_ok_and(|bytes| is_blank_wav(&bytes))
+    };
+    folder_files.iter().filter(is_silent).cloned().collect()
 }
 
 /// The worker step: checks every child against the master the fresh rows give. `None` when

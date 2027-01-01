@@ -53,6 +53,8 @@ pub struct EditHistory<D: Clone> {
     clean: Option<usize>,
     open: Option<OpenTransaction<D>>,
     version: u64,
+    /// How many of these versions came from outside ([`Self::update_external`]).
+    external: u64,
     /// Total oldest steps evicted due to `MAX_HISTORY_STEPS`; lets external metadata track steps monotonically.
     evicted: u64,
 }
@@ -60,7 +62,7 @@ pub struct EditHistory<D: Clone> {
 impl<D: Clone> EditHistory<D> {
     /// A history over a freshly opened document, which counts as saved.
     pub fn new(doc: D) -> Self {
-        EditHistory { doc, done: Vec::new(), undone: Vec::new(), clean: Some(0), open: None, version: 0, evicted: 0 }
+        EditHistory { doc, done: Vec::new(), undone: Vec::new(), clean: Some(0), open: None, version: 0, external: 0, evicted: 0 }
     }
 
     pub fn document(&self) -> &D {
@@ -70,6 +72,11 @@ impl<D: Clone> EditHistory<D> {
     /// Bumps on every change of the document or the history; views compare it each frame.
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Like `version`, for what the mapper did: a new file in the map folder does not change it.
+    pub fn edits(&self) -> u64 {
+        self.version - self.external
     }
 
     /// Total number of oldest steps evicted to stay within `MAX_HISTORY_STEPS`.
@@ -215,6 +222,7 @@ impl<D: Clone> EditHistory<D> {
             update(&mut open.before);
         }
         self.version += 1;
+        self.external += 1;
     }
 
     /// Every state undo or redo can reach, the current one first, then the done and undone
